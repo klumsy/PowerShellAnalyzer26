@@ -18,6 +18,7 @@
 - Treat IntelliSense parity as full-shell completion parity: cmdlets, parameters, variables, aliases, PowerShell object members, and .NET static/instance members must all work from the editor and command surfaces.
 - Avalonia Accelerate Community Edition is allowed in this OSS rewrite where it materially improves the result.
 - Treat UI inspection and verification as a first-class engineering requirement: build the app so the agent can render it, capture screenshots/artifacts, and drive it through repeatable UI automation tests.
+- Keep the in-app help/shortcut reference up to date whenever hotkeys, focus behavior, transcript navigation, or core workflow UI changes.
 - Make git commits when it makes sense: checkpoint meaningful, verified slices of work so progress is preserved in sensible increments instead of accumulating as one large uncommitted change.
 
 ## Execution Expectation

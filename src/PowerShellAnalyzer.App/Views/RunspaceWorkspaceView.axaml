@@ -208,6 +208,23 @@
       </TabItem>
       <TabItem Header="Help">
         <DockPanel Margin="8">
+          <Border DockPanel.Dock="Top"
+                  Margin="0,0,0,8"
+                  Padding="10"
+                  Background="{DynamicResource ThemeControlLowBrush}"
+                  BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                  BorderThickness="1"
+                  CornerRadius="8">
+            <StackPanel Spacing="8">
+              <TextBlock Text="App Help" FontWeight="Bold" FontSize="16"/>
+              <TextBlock Text="Keyboard Shortcuts" FontWeight="SemiBold"/>
+              <TextBlock Text="Global: F5 debug/continue, Shift+F5 stop, F6 run paragraph, F7 run line, F8 parse, F9 breakpoint, F10 step over, F11 step into, Shift+F11 step out, F4 property pane." TextWrapping="Wrap"/>
+              <TextBlock Text="Bookmarks and Regions: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap"/>
+              <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion." TextWrapping="Wrap"/>
+              <TextBlock Text="Transcript History: Cmd/Ctrl+[ older item, Cmd/Ctrl+] newer item, Cmd/Ctrl+Shift+[ collapse, Cmd/Ctrl+Shift+] expand, Cmd/Ctrl+Shift+\ focus latest history item. Inside transcript focus: Up/Down navigate, Left/Right collapse-expand, Home/End jump, Enter toggle." TextWrapping="Wrap"/>
+              <TextBlock Text="Maintenance Note: keep this in-app help section up to date whenever hotkeys, focus rules, or workflow behavior change." TextWrapping="Wrap" FontStyle="Italic"/>
+            </StackPanel>
+          </Border>
           <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
             <TextBox Text="{Binding SelectedRunspace.HelpQuery}" Watermark="Command name, e.g. Get-Process"/>
             <ComboBox Grid.Column="1"

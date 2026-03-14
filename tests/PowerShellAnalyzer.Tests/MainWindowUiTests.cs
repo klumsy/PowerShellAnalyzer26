@@ -152,6 +152,27 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task HelpTabShowsAppShortcutReference()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 4);
+
+        await UiTestHost.WaitForAsync(() =>
+        {
+            var textBlocks = workspace.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
+            return textBlocks.Any(text => string.Equals(text, "App Help", StringComparison.Ordinal)) &&
+                   textBlocks.Any(text => text?.Contains("Ctrl+1..Ctrl+9", StringComparison.Ordinal) == true) &&
+                   textBlocks.Any(text => text?.Contains("Cmd/Ctrl+[", StringComparison.Ordinal) == true) &&
+                   textBlocks.Any(text => text?.Contains("keep this in-app help section up to date", StringComparison.OrdinalIgnoreCase) == true);
+        });
+    }
+
+    [AvaloniaFact]
     public async Task SelectingProviderPopulatesInspectorFromRealProviderObject()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
