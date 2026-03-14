@@ -1,0 +1,9 @@
+namespace PowerShellAnalyzer.Application.Models;
+
+public sealed record ExecutionRequest(
+    string ScriptText,
+    ExecutionKind Kind = ExecutionKind.Script,
+    string? DisplayName = null,
+    string? SourcePath = null,
+    bool AddToHistory = true,
+    bool StartInDebugger = false);

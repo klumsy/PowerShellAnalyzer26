@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="PowerShell" extensions=".ps1;.psm1;.psd1"
+                  xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="#6A9955" />
+  <Color name="Keyword" foreground="#569CD6" fontWeight="bold" />
+  <Color name="Command" foreground="#DCDCAA" />
+  <Color name="String" foreground="#CE9178" />
+  <Color name="Number" foreground="#B5CEA8" />
+  <Color name="Variable" foreground="#9CDCFE" />
+  <Color name="Type" foreground="#4EC9B0" />
+  <Color name="Operator" foreground="#C586C0" />
+  <Color name="Attribute" foreground="#D7BA7D" />
+  <Color name="Boolean" foreground="#4FC1FF" fontWeight="bold" />
+  <Color name="Region" foreground="#808080" />
+
+  <RuleSet ignoreCase="true">
+    <Span color="Comment" begin="#" end="\n" />
+    <Span color="String" begin="@'" end="'@" multiline="true" />
+    <Span color="String" begin="@&quot;" end="&quot;@" multiline="true" />
+    <Span color="String" begin="'" end="'" multiline="true" />
+    <Span color="String" begin="&quot;" end="&quot;" multiline="true" />
+
+    <Keywords color="Region">
+      <Word>#region</Word>
+      <Word>#endregion</Word>
+    </Keywords>
+
+    <Keywords color="Boolean">
+      <Word>$true</Word>
+      <Word>$false</Word>
+      <Word>$null</Word>
+    </Keywords>
+
+    <Keywords color="Keyword">
+      <Word>begin</Word>
+      <Word>break</Word>
+      <Word>catch</Word>
+      <Word>class</Word>
+      <Word>continue</Word>
+      <Word>data</Word>
+      <Word>define</Word>
+      <Word>do</Word>
+      <Word>dynamicparam</Word>
+      <Word>else</Word>
+      <Word>elseif</Word>
+      <Word>end</Word>
+      <Word>enum</Word>
+      <Word>exit</Word>
+      <Word>filter</Word>
+      <Word>finally</Word>
+      <Word>for</Word>
+      <Word>foreach</Word>
+      <Word>from</Word>
+      <Word>function</Word>
+      <Word>hidden</Word>
+      <Word>if</Word>
+      <Word>in</Word>
+      <Word>param</Word>
+      <Word>process</Word>
+      <Word>return</Word>
+      <Word>switch</Word>
+      <Word>throw</Word>
+      <Word>trap</Word>
+      <Word>try</Word>
+      <Word>until</Word>
+      <Word>using</Word>
+      <Word>var</Word>
+      <Word>while</Word>
+      <Word>workflow</Word>
+    </Keywords>
+
+    <Keywords color="Operator">
+      <Word>-and</Word>
+      <Word>-as</Word>
+      <Word>-band</Word>
+      <Word>-bnot</Word>
+      <Word>-bor</Word>
+      <Word>-bxor</Word>
+      <Word>-contains</Word>
+      <Word>-eq</Word>
+      <Word>-exact</Word>
+      <Word>-f</Word>
+      <Word>-ge</Word>
+      <Word>-gt</Word>
+      <Word>-icontains</Word>
+      <Word>-ieq</Word>
+      <Word>-iexact</Word>
+      <Word>-ige</Word>
+      <Word>-igt</Word>
+      <Word>-ilike</Word>
+      <Word>-imatch</Word>
+      <Word>-in</Word>
+      <Word>-ine</Word>
+      <Word>-inotcontains</Word>
+      <Word>-inotin</Word>
+      <Word>-is</Word>
+      <Word>-isnot</Word>
+      <Word>-join</Word>
+      <Word>-le</Word>
+      <Word>-like</Word>
+      <Word>-lt</Word>
+      <Word>-match</Word>
+      <Word>-ne</Word>
+      <Word>-not</Word>
+      <Word>-notcontains</Word>
+      <Word>-notin</Word>
+      <Word>-or</Word>
+      <Word>-replace</Word>
+      <Word>-shl</Word>
+      <Word>-shr</Word>
+      <Word>-split</Word>
+    </Keywords>
+
+    <Rule color="Variable">\$[A-Za-z_][A-Za-z0-9_:]*</Rule>
+    <Rule color="Attribute">\[[A-Za-z_][A-Za-z0-9_.]*\]</Rule>
+    <Rule color="Type">\[[A-Za-z_][A-Za-z0-9_.`\[\], ]*\]</Rule>
+    <Rule color="Number">\b\d+(\.\d+)?\b</Rule>
+    <Rule color="Command">\b[A-Za-z_][A-Za-z0-9_]*-[A-Za-z_][A-Za-z0-9_]*\b</Rule>
+  </RuleSet>
+</SyntaxDefinition>

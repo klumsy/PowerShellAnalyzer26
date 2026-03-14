@@ -1,0 +1,373 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using AvaloniaEdit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class MainWindowUiTests
+{
+    [AvaloniaFact]
+    public async Task ShellBootsAndProducesSnapshotArtifact()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+
+        Assert.NotNull(shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace"));
+        Assert.NotNull(shell.Window.FindControl<DocumentAreaView>("DocumentArea"));
+        Assert.NotEmpty(shell.ViewModel.Runspaces);
+        Assert.NotEmpty(shell.ViewModel.Documents);
+
+        var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "main-shell.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task RunningCommandUpdatesConsoleGridAndChartSurfaces()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        runspace.CommandText = """
+            [ordered]@{ Name = 'alpha'; Count = 3 }
+            [ordered]@{ Name = 'beta'; Count = 7 }
+            """;
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count >= 2);
+
+        Assert.Contains("alpha", runspace.ConsoleTranscript, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Name", runspace.VisibleResultColumns);
+        Assert.Contains("Count", runspace.VisibleResultColumns);
+        Assert.True(runspace.VisibleResultRows.Count >= 2);
+        Assert.Equal(2, runspace.ChartBars.Count);
+
+        var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "results-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshotPath));
+
+        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(runspaceWorkspace);
+        var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 6);
+        var chartScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "chart-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(chartScreenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task ResultsExplorerSupportsGroupingAndSortingControls()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.CommandText = """
+            [pscustomobject]@{ Name = 'alpha'; Status = 'Ready'; Count = 2 }
+            [pscustomobject]@{ Name = 'zeta'; Status = 'Ready'; Count = 9 }
+            [pscustomobject]@{ Name = 'beta'; Status = 'Blocked'; Count = 4 }
+            """;
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 3);
+
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedResultGrouping = "Status";
+            runspace.SelectedResultSortColumn = "Name";
+            runspace.IsResultSortDescending = true;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.ResultGroups.Any(group => group.Name == "Ready") &&
+            runspace.ResultGroups.Any(group => group.Name == "Blocked"));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedResultGroup = runspace.ResultGroups.First(group => group.Name == "Ready");
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.VisibleResultRows.Count == 2 &&
+            string.Equals(runspace.VisibleResultRows[0]["Name"], "zeta", StringComparison.Ordinal));
+
+        var groupedScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "grouped-results-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(groupedScreenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task XmlOutputIsFormattedAndCapturableInXmlTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.CommandText = "[xml]'<root><item id=\"1\">value</item></root>'";
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.XmlText.Contains("<root>", StringComparison.Ordinal) &&
+            runspace.XmlText.Contains("  <item", StringComparison.Ordinal));
+
+        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(runspaceWorkspace);
+        var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 1);
+
+        var xmlScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "xml-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(xmlScreenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlOutputRendersStructuredPreviewAndCapturableInHtmlTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.CommandText = "Get-Process | Select-Object -First 2 ProcessName, Id | ConvertTo-Html -Fragment | Out-String";
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.HtmlBlocks.Count > 0 &&
+            runspace.HtmlFallbackText.Contains("<table", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Contains(runspace.HtmlBlocks, static block => block is HtmlTableBlockViewModel);
+
+        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(runspaceWorkspace);
+        var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 5);
+
+        var htmlScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "html-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(htmlScreenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task SelectingProviderPopulatesInspectorFromRealProviderObject()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 3);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedProvider = runspace.ProviderItems.First();
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.InspectorEntries.Count > 0 &&
+            !string.IsNullOrWhiteSpace(runspace.DetailsText));
+
+        var providerScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "provider-explorer-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(providerScreenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task EditorSurfaceLoadsHighlightingAndParseFeedback()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        document.Text = "Get-Process | ForEach-Object {";
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F8, RawInputModifiers.None, PhysicalKey.F8, null);
+        await UiTestHost.WaitForAsync(() => document.ParseIssues.Count > 0);
+
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+
+        Assert.NotNull(editor.SyntaxHighlighting);
+        Assert.True(editor.TextArea.LeftMargins.Count >= 2);
+        Assert.True(document.HasParseIssues);
+        Assert.Contains("issue", document.ParseSummary, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact]
+    public async Task BookmarkHotkeysToggleAndNavigateBookmarks()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        document.Text = """
+            'alpha'
+            'beta'
+            'gamma'
+            """;
+
+        document.CaretLine = 1;
+        document.CaretColumn = 1;
+        document.CaretOffset = 0;
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F2, RawInputModifiers.Control, PhysicalKey.F2, null);
+        await UiTestHost.WaitForAsync(() => document.BookmarkLines.Contains(1));
+
+        document.CaretLine = 3;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.LastIndexOf("'gamma'", StringComparison.Ordinal);
+
+        shell.Window.KeyPress(Key.F2, RawInputModifiers.Control, PhysicalKey.F2, null);
+        await UiTestHost.WaitForAsync(() => document.BookmarkLines.Contains(3));
+
+        document.CaretLine = 1;
+        document.CaretColumn = 1;
+        document.CaretOffset = 0;
+        shell.Window.KeyPress(Key.F2, RawInputModifiers.None, PhysicalKey.F2, null);
+        await UiTestHost.WaitForAsync(() => document.CaretLine == 3);
+
+        shell.Window.KeyPress(Key.F2, RawInputModifiers.Shift, PhysicalKey.F2, null);
+        await UiTestHost.WaitForAsync(() => document.CaretLine == 1);
+    }
+
+    [AvaloniaFact]
+    public async Task KeyboardToggleCanHideAndShowPropertyPane()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        Assert.True(shell.ViewModel.IsPropertyPaneVisible);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        await UiTestHost.WaitForAsync(() => !shell.ViewModel.IsPropertyPaneVisible);
+
+        shell.Window.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.IsPropertyPaneVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task F6RunsCurrentParagraphFromActiveDocument()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            'para-one'
+            'para-two'
+
+            'outside'
+            """;
+        document.CaretLine = 2;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("'para-two'", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F6, RawInputModifiers.None, PhysicalKey.F6, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("para-one", StringComparison.Ordinal));
+
+        Assert.Contains("para-two", runspace.ConsoleTranscript, StringComparison.Ordinal);
+        Assert.DoesNotContain("outside", runspace.ConsoleTranscript, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
+    public async Task CommandBarEnterAndHistoryNavigationWork()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var commandBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            commandBox.Focus();
+            commandBox.Text = "'history-one'";
+        });
+
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("history-one", StringComparison.Ordinal));
+
+        shell.Window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+        await UiTestHost.WaitForAsync(() => string.Equals(runspace.CommandText, "'history-one'", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task F7RunsCurrentLineFromActiveDocument()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            'line-one'
+            'line-two'
+            """;
+        document.CaretLine = 2;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("'line-two'", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F7, RawInputModifiers.None, PhysicalKey.F7, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("line-two", StringComparison.Ordinal));
+
+        Assert.DoesNotContain("line-one", runspace.ConsoleTranscript, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
+    public async Task DebugHotkeysMarkStoppedExecutionLineInEditor()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            param(
+                [string]$Name = "Debugger"
+            )
+
+            $greeting = "hello-$Name"
+            Write-Output "pre-break"
+            Write-Output $greeting
+            Write-Output "post-break"
+            """;
+        document.CaretLine = 6;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("Write-Output \"pre-break\"", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(6));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.IsDebuggerStopped &&
+            document.CurrentExecutionLine == 6,
+            timeoutMs: 12000);
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            !runspace.IsDebuggerStopped &&
+            document.CurrentExecutionLine is null,
+            timeoutMs: 12000);
+    }
+
+    [AvaloniaFact]
+    public async Task RegionCommandRunsFromDocumentInRealUiShell()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            #region @1 deterministic
+            'region-hit'
+            #endregion
+            """;
+        document.CaretLine = 1;
+        document.CaretColumn = 1;
+        document.CaretOffset = 0;
+
+        await shell.ViewModel.RunRegion1Command.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("region-hit", StringComparison.Ordinal));
+    }
+}

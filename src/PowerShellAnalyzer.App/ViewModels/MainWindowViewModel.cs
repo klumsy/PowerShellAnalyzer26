@@ -1,0 +1,1729 @@
+using System.Collections.ObjectModel;
+using System.Collections;
+using System.Diagnostics;
+using System.Threading.Channels;
+using System.Xml;
+using CommunityToolkit.Mvvm.Input;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
+{
+    private readonly IChartProjectionService _chartProjectionService;
+    private readonly string _contentRoot;
+    private readonly Dictionary<RunspaceTabViewModel, CancellationTokenSource> _completionRefreshes = [];
+    private readonly ICommandTextEditService _commandTextEditService;
+    private readonly IHtmlPresentationService _htmlPresentationService;
+    private readonly IHelpContentCache _helpContentCache;
+    private readonly IObjectInspectionService _objectInspectionService;
+    private readonly HashSet<RunspaceTabViewModel> _resultPresentationSync = [];
+    private readonly IResultTableProjectionService _resultTableProjectionService;
+    private readonly IRegionExecutionService _regionExecutionService;
+    private readonly IPowerShellSessionManager _sessionManager;
+    private readonly ISnippetCatalog _snippetCatalog;
+    private readonly IXmlPresentationService _xmlPresentationService;
+    private bool _initialized;
+
+    public MainWindowViewModel(
+        IPowerShellSessionManager sessionManager,
+        IChartProjectionService chartProjectionService,
+        ICommandTextEditService commandTextEditService,
+        IHelpContentCache helpContentCache,
+        IHtmlPresentationService htmlPresentationService,
+        IObjectInspectionService objectInspectionService,
+        IResultTableProjectionService resultTableProjectionService,
+        IRegionExecutionService regionExecutionService,
+        ISnippetCatalog snippetCatalog,
+        IXmlPresentationService xmlPresentationService,
+        string contentRoot)
+    {
+        _sessionManager = sessionManager;
+        _chartProjectionService = chartProjectionService;
+        _commandTextEditService = commandTextEditService;
+        _helpContentCache = helpContentCache;
+        _htmlPresentationService = htmlPresentationService;
+        _objectInspectionService = objectInspectionService;
+        _resultTableProjectionService = resultTableProjectionService;
+        _regionExecutionService = regionExecutionService;
+        _snippetCatalog = snippetCatalog;
+        _xmlPresentationService = xmlPresentationService;
+        _contentRoot = contentRoot;
+
+        RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, CanExecuteAgainstRunspace);
+        RunDocumentCommand = new AsyncRelayCommand(RunDocumentAsync, CanExecuteAgainstDocument);
+        RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanExecuteAgainstDocument);
+        RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanExecuteAgainstDocument);
+        DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
+        StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
+        ParseDocumentCommand = new AsyncRelayCommand(ParseDocumentAsync, CanExecuteAgainstDocument);
+        ToggleBreakpointCommand = new AsyncRelayCommand(ToggleBreakpointAsync, CanExecuteAgainstDocument);
+        ToggleBookmarkCommand = new AsyncRelayCommand(ToggleBookmarkAsync, CanExecuteAgainstDocument);
+        NextBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(1), CanNavigateBookmarks);
+        PreviousBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(-1), CanNavigateBookmarks);
+        TogglePropertyPaneCommand = new AsyncRelayCommand(TogglePropertyPaneAsync);
+        StopCommand = new AsyncRelayCommand(StopAsync, () => SelectedRunspace is not null);
+        NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync);
+        RefreshProvidersCommand = new AsyncRelayCommand(RefreshProvidersAsync, CanExecuteAgainstRunspace);
+        LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace);
+        OpenHtmlPreviewCommand = new AsyncRelayCommand(OpenHtmlPreviewAsync, CanOpenHtmlPreview);
+        RunRegion1Command = CreateRegionCommand(1);
+        RunRegion2Command = CreateRegionCommand(2);
+        RunRegion3Command = CreateRegionCommand(3);
+        RunRegion4Command = CreateRegionCommand(4);
+        RunRegion5Command = CreateRegionCommand(5);
+        RunRegion6Command = CreateRegionCommand(6);
+        RunRegion7Command = CreateRegionCommand(7);
+        RunRegion8Command = CreateRegionCommand(8);
+        RunRegion9Command = CreateRegionCommand(9);
+        ContinueDebugCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.Continue), CanResumeDebugger);
+        StepIntoCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepInto), CanResumeDebugger);
+        StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
+        StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
+        EvaluateWatchExpressionCommand = new AsyncRelayCommand(EvaluateWatchExpressionAsync, CanResumeDebugger);
+    }
+
+    public ObservableCollection<RunspaceTabViewModel> Runspaces { get; } = [];
+
+    public ObservableCollection<DocumentTabViewModel> Documents { get; } = [];
+
+    public ObservableCollection<SnippetDefinition> Snippets { get; } = [];
+
+    public IReadOnlyList<string> HelpModes { get; } = ["Rich", "Full", "Detailed", "Concise", "Examples"];
+
+    public IAsyncRelayCommand RunCommandCommand { get; }
+
+    public IAsyncRelayCommand RunDocumentCommand { get; }
+
+    public IAsyncRelayCommand RunParagraphCommand { get; }
+
+    public IAsyncRelayCommand RunSingleLineCommand { get; }
+
+    public IAsyncRelayCommand DebugDocumentCommand { get; }
+
+    public IAsyncRelayCommand StartOrContinueDebugCommand { get; }
+
+    public IAsyncRelayCommand ParseDocumentCommand { get; }
+
+    public IAsyncRelayCommand ToggleBreakpointCommand { get; }
+
+    public IAsyncRelayCommand ToggleBookmarkCommand { get; }
+
+    public IAsyncRelayCommand NextBookmarkCommand { get; }
+
+    public IAsyncRelayCommand PreviousBookmarkCommand { get; }
+
+    public IAsyncRelayCommand TogglePropertyPaneCommand { get; }
+
+    public IAsyncRelayCommand StopCommand { get; }
+
+    public IAsyncRelayCommand NewRunspaceCommand { get; }
+
+    public IAsyncRelayCommand RefreshProvidersCommand { get; }
+
+    public IAsyncRelayCommand LoadHelpCommand { get; }
+
+    public IAsyncRelayCommand OpenHtmlPreviewCommand { get; }
+
+    public IAsyncRelayCommand RunRegion1Command { get; }
+
+    public IAsyncRelayCommand RunRegion2Command { get; }
+
+    public IAsyncRelayCommand RunRegion3Command { get; }
+
+    public IAsyncRelayCommand RunRegion4Command { get; }
+
+    public IAsyncRelayCommand RunRegion5Command { get; }
+
+    public IAsyncRelayCommand RunRegion6Command { get; }
+
+    public IAsyncRelayCommand RunRegion7Command { get; }
+
+    public IAsyncRelayCommand RunRegion8Command { get; }
+
+    public IAsyncRelayCommand RunRegion9Command { get; }
+
+    public IAsyncRelayCommand ContinueDebugCommand { get; }
+
+    public IAsyncRelayCommand StepIntoCommand { get; }
+
+    public IAsyncRelayCommand StepOverCommand { get; }
+
+    public IAsyncRelayCommand StepOutCommand { get; }
+
+    public IAsyncRelayCommand EvaluateWatchExpressionCommand { get; }
+
+    private RunspaceTabViewModel? _selectedRunspace;
+
+    public RunspaceTabViewModel? SelectedRunspace
+    {
+        get => _selectedRunspace;
+        set
+        {
+            if (SetProperty(ref _selectedRunspace, value))
+            {
+                if (value is not null)
+                {
+                    RefreshBreakpointDisplay(value);
+                }
+
+                UpdateCommandStates();
+            }
+        }
+    }
+
+    private DocumentTabViewModel? _selectedDocument;
+
+    public DocumentTabViewModel? SelectedDocument
+    {
+        get => _selectedDocument;
+        set
+        {
+            if (SetProperty(ref _selectedDocument, value))
+            {
+                if (_selectedRunspace is not null)
+                {
+                    RefreshBreakpointDisplay(_selectedRunspace);
+                }
+
+                UpdateCommandStates();
+            }
+        }
+    }
+
+    private string _statusText = "Starting PowerShell Analyzer 2026...";
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetProperty(ref _statusText, value);
+    }
+
+    private bool _isPropertyPaneVisible = true;
+
+    public bool IsPropertyPaneVisible
+    {
+        get => _isPropertyPaneVisible;
+        set => SetProperty(ref _isPropertyPaneVisible, value);
+    }
+
+    public async Task InitializeAsync()
+    {
+        if (_initialized)
+        {
+            return;
+        }
+
+        _initialized = true;
+
+        var snippets = await _snippetCatalog.GetSnippetsAsync().ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            foreach (var snippet in snippets)
+            {
+                Snippets.Add(snippet);
+            }
+        });
+
+        var starterText = """
+            #region @1 Processes
+            Get-Process | Select-Object -First 5 Name, Id, CPU
+            #endregion
+
+            #region @2 XML
+            [xml]'<root><item>Hello from PowerShell Analyzer 2026</item></root>'
+            #endregion
+
+            #region @3 Module
+            Get-Module | Select-Object -First 5 Name, Version
+            #endregion
+            """;
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            Documents.Add(new DocumentTabViewModel("Workspace.ps1", starterText));
+            SelectedDocument = Documents[0];
+        });
+
+        await NewRunspaceAsync().ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _sessionManager.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private async Task NewRunspaceAsync()
+    {
+        var name = $"runspace{Runspaces.Count + 1}";
+        var session = await _sessionManager.CreateSessionAsync(name).ConfigureAwait(false);
+        var runspace = new RunspaceTabViewModel(name, session);
+        runspace.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedOutput))
+            {
+                UpdateInspectorFromSelection(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultRow))
+            {
+                UpdateInspectorFromResultRow(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedInspectorTarget))
+            {
+                UpdateInspectorFromTarget(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.CommandText))
+            {
+                QueueCompletionRefresh(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedProvider))
+            {
+                _ = LoadProviderChildrenAsync(runspace);
+                UpdateProviderInspector(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedProviderChild))
+            {
+                if (runspace.SelectedProviderChild is not null)
+                {
+                    runspace.SelectedProvider = runspace.SelectedProviderChild;
+                }
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultGroup))
+            {
+                RefreshVisibleResultRows(runspace);
+                RefreshChartProjection(runspace);
+            }
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.SelectedResultGrouping)
+                or nameof(RunspaceTabViewModel.SelectedResultSortColumn)
+                or nameof(RunspaceTabViewModel.IsResultSortDescending))
+            {
+                if (_resultPresentationSync.Contains(runspace))
+                {
+                    return;
+                }
+
+                RebuildResultGroups(runspace);
+                RefreshVisibleResultRows(runspace);
+                RefreshChartProjection(runspace);
+            }
+        };
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            Runspaces.Add(runspace);
+            SelectedRunspace = runspace;
+        });
+
+        await RefreshProvidersAsync().ConfigureAwait(false);
+        UpdateCommandStates();
+    }
+
+    private async Task RunCommandAsync()
+    {
+        var runspace = SelectedRunspace;
+        if (runspace is null)
+        {
+            return;
+        }
+
+        var commandText = runspace.CommandText.Trim();
+        if (string.IsNullOrWhiteSpace(commandText))
+        {
+            return;
+        }
+
+        if (runspace.IsDebuggerStopped)
+        {
+            runspace.AddCommandToHistory(commandText);
+            var summary = await runspace.Session.ExecuteDebuggerCommandAsync(commandText).ConfigureAwait(false);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                ApplyDebuggerExecutionSummary(runspace, summary, commandText);
+                runspace.CommandText = string.Empty;
+            });
+            return;
+        }
+
+        runspace.AddCommandToHistory(commandText);
+        await RunAgainstRunspaceAsync(
+            runspace,
+            new ExecutionRequest(commandText, ExecutionKind.SingleLine, commandText, null, AddToHistory: true)).ConfigureAwait(false);
+    }
+
+    private async Task RunDocumentAsync()
+    {
+        var runspace = SelectedRunspace;
+        var document = SelectedDocument;
+        if (runspace is null || document is null)
+        {
+            return;
+        }
+
+        await RunAgainstRunspaceAsync(
+            runspace,
+            new ExecutionRequest(
+                document.Text,
+                ExecutionKind.Script,
+                document.DisplayTitle,
+                document.SourcePath,
+                AddToHistory: true)).ConfigureAwait(false);
+    }
+
+    private async Task RunParagraphAsync()
+    {
+        var runspace = SelectedRunspace;
+        var document = SelectedDocument;
+        if (runspace is null || document is null)
+        {
+            return;
+        }
+
+        var paragraph = GetCurrentParagraph(document);
+        if (string.IsNullOrWhiteSpace(paragraph))
+        {
+            return;
+        }
+
+        await RunAgainstRunspaceAsync(
+            runspace,
+            new ExecutionRequest(
+                paragraph,
+                ExecutionKind.Paragraph,
+                $"Paragraph {document.CaretLine}",
+                document.SourcePath,
+                AddToHistory: true)).ConfigureAwait(false);
+    }
+
+    private async Task RunSingleLineAsync()
+    {
+        var runspace = SelectedRunspace;
+        var document = SelectedDocument;
+        if (runspace is null || document is null)
+        {
+            return;
+        }
+
+        var line = GetCurrentLine(document);
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return;
+        }
+
+        await RunAgainstRunspaceAsync(
+            runspace,
+            new ExecutionRequest(
+                line,
+                ExecutionKind.SingleLine,
+                $"Line {document.CaretLine}",
+                document.SourcePath,
+                AddToHistory: true)).ConfigureAwait(false);
+    }
+
+    private async Task DebugDocumentAsync()
+    {
+        var runspace = SelectedRunspace;
+        var document = SelectedDocument;
+        if (runspace is null || document is null)
+        {
+            return;
+        }
+
+        var debugSourcePath = await PrepareDebugSourceAsync(document).ConfigureAwait(false);
+        var escapedPath = debugSourcePath.Replace("'", "''", StringComparison.Ordinal);
+        var invocation = $"& '{escapedPath}'";
+
+        await RunAgainstRunspaceAsync(
+            runspace,
+            new ExecutionRequest(
+                invocation,
+                ExecutionKind.File,
+                $"Debug {document.DisplayTitle}",
+                debugSourcePath,
+                AddToHistory: true,
+                StartInDebugger: true)).ConfigureAwait(false);
+    }
+
+    private async Task StartOrContinueDebugAsync()
+    {
+        if (SelectedRunspace?.IsDebuggerStopped == true)
+        {
+            await ResumeDebuggerAsync(DebugResumeActionKind.Continue).ConfigureAwait(false);
+            return;
+        }
+
+        await DebugDocumentAsync().ConfigureAwait(false);
+    }
+
+    private async Task ParseDocumentAsync()
+    {
+        var runspace = SelectedRunspace;
+        var document = SelectedDocument;
+        if (runspace is null || document is null)
+        {
+            return;
+        }
+
+        var issues = await runspace.Session.ParseAsync(document.Text).ConfigureAwait(false);
+        var summary = issues.Count switch
+        {
+            0 => "Parse succeeded.",
+            1 => $"1 issue at line {issues[0].Line}, column {issues[0].Column}: {issues[0].Message}",
+            _ => $"{issues.Count} issues. First: line {issues[0].Line}, column {issues[0].Column}: {issues[0].Message}"
+        };
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            document.ParseSummary = summary;
+            document.ParseIssues.Clear();
+            foreach (var issue in issues)
+            {
+                document.ParseIssues.Add(new ParseIssueViewModel(issue.Message, issue.Line, issue.Column, issue.ExtentText ?? string.Empty));
+            }
+            StatusText = summary;
+        });
+    }
+
+    private async Task ToggleBreakpointAsync()
+    {
+        var runspace = SelectedRunspace;
+        var document = SelectedDocument;
+        if (runspace is null || document is null)
+        {
+            return;
+        }
+
+        var sourcePath = await PrepareBreakpointSourceAsync(document).ConfigureAwait(false);
+        var line = Math.Max(document.CaretLine, 1);
+        var breakpoint = await runspace.Session.ToggleLineBreakpointAsync(sourcePath, line).ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.StatusText = breakpoint is null
+                ? $"Breakpoint cleared at line {line}."
+                : $"Breakpoint set at line {line}.";
+            StatusText = runspace.StatusText;
+        });
+
+        RefreshBreakpointDisplay(runspace);
+    }
+
+    private Task ToggleBookmarkAsync()
+    {
+        var document = SelectedDocument;
+        if (document is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var line = Math.Max(document.CaretLine, 1);
+        if (document.BookmarkLines.Contains(line))
+        {
+            document.BookmarkLines.Remove(line);
+            StatusText = $"Bookmark cleared at line {line}.";
+        }
+        else
+        {
+            document.BookmarkLines.Add(line);
+            SortLineCollection(document.BookmarkLines);
+            StatusText = $"Bookmark set at line {line}.";
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task MoveToBookmarkAsync(int direction)
+    {
+        var document = SelectedDocument;
+        if (document is null || document.BookmarkLines.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var ordered = document.BookmarkLines.OrderBy(static line => line).ToArray();
+        var currentLine = Math.Max(document.CaretLine, 1);
+        var targetLine = direction >= 0
+            ? ordered.FirstOrDefault(line => line > currentLine)
+            : ordered.LastOrDefault(line => line < currentLine);
+
+        if (targetLine == 0)
+        {
+            targetLine = direction >= 0 ? ordered[0] : ordered[^1];
+        }
+
+        MoveCaretToLine(document, targetLine);
+        StatusText = $"Moved to bookmark on line {targetLine}.";
+        return Task.CompletedTask;
+    }
+
+    private async Task StopAsync()
+    {
+        if (SelectedRunspace is not null)
+        {
+            await SelectedRunspace.Session.StopAsync().ConfigureAwait(false);
+        }
+    }
+
+    private Task TogglePropertyPaneAsync()
+    {
+        IsPropertyPaneVisible = !IsPropertyPaneVisible;
+        StatusText = IsPropertyPaneVisible ? "Property pane shown." : "Property pane hidden.";
+        return Task.CompletedTask;
+    }
+
+    private async Task RefreshProvidersAsync()
+    {
+        var runspace = SelectedRunspace;
+        if (runspace is null)
+        {
+            return;
+        }
+
+        var drives = await runspace.Session.GetDrivesAsync().ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.ProviderItems.Clear();
+            runspace.ProviderChildren.Clear();
+            foreach (var drive in drives)
+            {
+                runspace.ProviderItems.Add(new ProviderItemViewModel(
+                    drive.Name,
+                    drive.DisplayPath,
+                    drive.ProviderName,
+                    drive.IsContainer,
+                    drive.Description,
+                    drive.RawValue));
+            }
+
+            runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
+            StatusText = runspace.StatusText;
+        });
+    }
+
+    private async Task LoadHelpAsync()
+    {
+        var runspace = SelectedRunspace;
+        if (runspace is null || string.IsNullOrWhiteSpace(runspace.HelpQuery))
+        {
+            return;
+        }
+
+        var help = await _helpContentCache
+            .GetOrAddAsync(runspace.HelpQuery.Trim(), cancellationToken => runspace.Session.GetHelpAsync(runspace.HelpQuery.Trim(), cancellationToken))
+            .ConfigureAwait(false);
+        var selectedText = runspace.SelectedHelpMode switch
+        {
+            "Rich" => help.FullText,
+            "Full" => help.FullText,
+            "Detailed" => help.DetailedText,
+            "Examples" => help.ExamplesText,
+            _ => help.ConciseText
+        };
+        var renderTitle = $"{help.CommandName} ({runspace.SelectedHelpMode})";
+        var contentIsHtml = runspace.SelectedHelpMode == "Rich" && _htmlPresentationService.LooksLikeHtml(selectedText);
+        var htmlSurface = await Task.Run(() => BuildHtmlSurfacePayload(renderTitle, selectedText, contentIsHtml)).ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.HelpText = selectedText;
+            ApplyHtmlSurface(runspace, selectedText, htmlSurface.DocumentContent, htmlSurface.DocumentUri, htmlSurface.RenderDocument);
+            runspace.StatusText = $"Loaded {runspace.SelectedHelpMode} help for {help.CommandName}.";
+            StatusText = runspace.StatusText;
+        });
+    }
+
+    private AsyncRelayCommand CreateRegionCommand(int hotkeyNumber) =>
+        new(() => RunRegionAsync(hotkeyNumber), CanExecuteAgainstDocument);
+
+    private async Task RunRegionAsync(int hotkeyNumber)
+    {
+        var runspace = SelectedRunspace;
+        var document = SelectedDocument;
+        if (runspace is null || document is null)
+        {
+            return;
+        }
+
+        var region = _regionExecutionService.TryGetRegion(document.Text, hotkeyNumber);
+        if (region is null)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                StatusText = $"No #region @{hotkeyNumber} found in {document.DisplayTitle}.";
+            });
+
+            return;
+        }
+
+        await RunAgainstRunspaceAsync(
+            runspace,
+            new ExecutionRequest(
+                region.ScriptText,
+                ExecutionKind.Selection,
+                $"Region @{hotkeyNumber}",
+                document.SourcePath,
+                AddToHistory: true)).ConfigureAwait(false);
+    }
+
+    private async Task ResumeDebuggerAsync(DebugResumeActionKind action)
+    {
+        if (SelectedRunspace is null)
+        {
+            return;
+        }
+
+        await SelectedRunspace.Session.ResumeDebuggerAsync(action).ConfigureAwait(false);
+    }
+
+    private async Task EvaluateWatchExpressionAsync()
+    {
+        var runspace = SelectedRunspace;
+        if (runspace is null || !runspace.IsDebuggerStopped || string.IsNullOrWhiteSpace(runspace.WatchExpressionInput))
+        {
+            return;
+        }
+
+        var expression = runspace.WatchExpressionInput.Trim();
+        var summary = await runspace.Session.ExecuteDebuggerCommandAsync(BuildWatchCommand(expression)).ConfigureAwait(false);
+        var display = summary.OutputObjects.Count == 0
+            ? "<no result>"
+            : string.Join(", ", summary.OutputObjects.Select(DescribeObjectForDisplay));
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            UpsertWatchEntry(runspace, expression, display);
+            runspace.StatusText = $"Watch evaluated: {expression}";
+            StatusText = runspace.StatusText;
+        });
+    }
+
+    private async Task RefreshWatchEntriesAsync(RunspaceTabViewModel runspace)
+    {
+        var expressions = runspace.WatchEntries
+            .Select(static item => item.Name)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        foreach (var expression in expressions)
+        {
+            if (!runspace.IsDebuggerStopped)
+            {
+                return;
+            }
+
+            var summary = await runspace.Session.ExecuteDebuggerCommandAsync(BuildWatchCommand(expression)).ConfigureAwait(false);
+            var display = summary.OutputObjects.Count == 0
+                ? "<no result>"
+                : string.Join(", ", summary.OutputObjects.Select(DescribeObjectForDisplay));
+
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => UpsertWatchEntry(runspace, expression, display));
+        }
+    }
+
+    private static void UpsertWatchEntry(RunspaceTabViewModel runspace, string expression, string display)
+    {
+        var existing = runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Name, expression, StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            runspace.WatchEntries.Remove(existing);
+        }
+
+        runspace.WatchEntries.Add(new PropertyEntryViewModel(expression, display));
+    }
+
+    private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request)
+    {
+        var reader = await runspace.Session.ExecuteAsync(request).ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.IsBusy = true;
+            runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
+            StatusText = runspace.StatusText;
+            runspace.CommandText = string.Empty;
+        });
+
+        _ = Task.Run(() => ConsumeEventsAsync(runspace, reader));
+    }
+
+    private async Task ConsumeEventsAsync(RunspaceTabViewModel runspace, ChannelReader<SessionEvent> reader)
+    {
+        await foreach (var sessionEvent in reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ApplyEvent(runspace, sessionEvent));
+        }
+    }
+
+    private void ApplyEvent(RunspaceTabViewModel runspace, SessionEvent sessionEvent)
+    {
+        switch (sessionEvent)
+        {
+            case ExecutionStartedEvent started:
+                ClearActiveDebugLineIndicators();
+                runspace.StatusText = $"Started {started.CommandText}.";
+                runspace.CurrentProgress = string.Empty;
+                runspace.ResultRows.Clear();
+                runspace.VisibleResultRows.Clear();
+                runspace.VisibleResultColumns.Clear();
+                runspace.ResultGroups.Clear();
+                runspace.ResultGroupingOptions.Clear();
+                runspace.ResultGroupingOptions.Add(RunspaceTabViewModel.NoResultGrouping);
+                runspace.ResultGroupingOptions.Add(RunspaceTabViewModel.TypeResultGrouping);
+                runspace.ResultSortColumns.Clear();
+                runspace.ResultSortColumns.Add("Type");
+                runspace.SelectedResultGrouping = RunspaceTabViewModel.TypeResultGrouping;
+                runspace.SelectedResultSortColumn = "Type";
+                runspace.IsResultSortDescending = false;
+                runspace.ClearChart();
+                runspace.InspectorTargets.Clear();
+                runspace.PropertyTree.Clear();
+                runspace.InspectorEntries.Clear();
+                runspace.SelectedInspectorTarget = null;
+                runspace.SelectedResultGroup = null;
+                runspace.SelectedResultRow = null;
+                runspace.SelectedOutput = null;
+                runspace.HtmlDocumentUri = null;
+                runspace.HtmlFallbackText = "HTML output will appear here.";
+                runspace.HtmlBlocks.Clear();
+                runspace.HtmlDocumentContent = _htmlPresentationService.BuildDocument("HTML Output", runspace.HtmlFallbackText, contentIsHtml: false);
+                break;
+
+            case ConsoleTextReceivedEvent consoleText:
+                runspace.ConsoleEntries.Add(new OutputEntryViewModel("console", consoleText.Text, null, consoleText.Timestamp));
+                AppendConsoleLine(runspace, consoleText.Text);
+                break;
+
+            case OutputReceivedEvent output:
+                var outputEntry = new OutputEntryViewModel("output", output.Text, output.Value, output.Timestamp);
+                if (runspace.SelectedOutput is null)
+                {
+                    runspace.SelectedOutput = outputEntry;
+                }
+
+                if (output.Value is XmlDocument xmlDocument)
+                {
+                    runspace.XmlText = _xmlPresentationService.Format(xmlDocument);
+                }
+                else if (_xmlPresentationService.LooksLikeXml(output.Text))
+                {
+                    runspace.XmlText = _xmlPresentationService.Format(output.Text);
+                }
+
+                _ = TryCaptureHtmlSurfaceAsync(runspace, output.Value, output.Text);
+
+                runspace.ResultRows.Add(output.Value ?? output.Text);
+                RebuildResultGroups(runspace);
+                RefreshVisibleResultRows(runspace);
+                RefreshChartProjection(runspace);
+                TrackInspectorTarget(runspace, output.Value);
+
+                break;
+
+            case ErrorReceivedEvent error:
+                runspace.ConsoleEntries.Add(new OutputEntryViewModel("error", error.Text, null, error.Timestamp));
+                AppendConsoleLine(runspace, error.Text);
+                break;
+
+            case WarningReceivedEvent warning:
+                runspace.ConsoleEntries.Add(new OutputEntryViewModel("warning", warning.Text, null, warning.Timestamp));
+                AppendConsoleLine(runspace, $"WARNING: {warning.Text}");
+                break;
+
+            case VerboseReceivedEvent verbose:
+                runspace.ConsoleEntries.Add(new OutputEntryViewModel("verbose", verbose.Text, null, verbose.Timestamp));
+                AppendConsoleLine(runspace, $"VERBOSE: {verbose.Text}");
+                break;
+
+            case DebugReceivedEvent debug:
+                runspace.ConsoleEntries.Add(new OutputEntryViewModel("debug", debug.Text, null, debug.Timestamp));
+                AppendConsoleLine(runspace, $"DEBUG: {debug.Text}");
+                break;
+
+            case InformationReceivedEvent information:
+                runspace.ConsoleEntries.Add(new OutputEntryViewModel("info", information.Text, null, information.Timestamp));
+                AppendConsoleLine(runspace, information.Text);
+                break;
+
+            case ProgressUpdatedEvent progress:
+                runspace.CurrentProgress = $"{progress.Progress.Activity}: {progress.Progress.StatusDescription} ({progress.Progress.PercentComplete}%)";
+                runspace.StatusText = runspace.CurrentProgress;
+                break;
+
+            case BreakpointChangedEvent breakpointChanged:
+                RefreshBreakpointDisplay(runspace);
+                if (breakpointChanged.Breakpoint is not null)
+                {
+                    runspace.StatusText = breakpointChanged.IsRemoved
+                        ? $"Breakpoint removed from line {breakpointChanged.Breakpoint.Line}."
+                        : $"Breakpoint updated at line {breakpointChanged.Breakpoint.Line}.";
+                }
+
+                break;
+
+            case DebuggerStoppedEvent debugStop:
+                runspace.IsDebuggerStopped = true;
+                runspace.DebugLocation = $"{Path.GetFileName(debugStop.StopInfo.ScriptPath)}:{debugStop.StopInfo.Line}:{debugStop.StopInfo.Column}";
+                ActivateDebugLocation(debugStop.StopInfo.ScriptPath, debugStop.StopInfo.Line);
+                runspace.CallStack.Clear();
+                foreach (var frame in debugStop.StopInfo.CallStack)
+                {
+                    runspace.CallStack.Add(frame);
+                }
+
+                runspace.InspectorEntries.Clear();
+                foreach (var local in debugStop.StopInfo.Locals)
+                {
+                    runspace.InspectorEntries.Add(new PropertyEntryViewModel(local.Name, $"{local.TypeName} = {local.DisplayValue}"));
+                }
+
+                runspace.DetailsText = $"Stopped in {runspace.DebugLocation} via {debugStop.StopInfo.InvocationName}.";
+                runspace.StatusText = runspace.DetailsText;
+                _ = RefreshWatchEntriesAsync(runspace);
+                break;
+
+            case DebuggerResumedEvent debugResume:
+                runspace.IsDebuggerStopped = false;
+                ClearActiveDebugLineIndicators();
+                runspace.DebugLocation = $"Debugger resumed: {debugResume.Action}.";
+                runspace.StatusText = runspace.DebugLocation;
+                break;
+
+            case ExecutionCompletedEvent completed:
+                runspace.IsBusy = false;
+                runspace.IsDebuggerStopped = false;
+                ClearActiveDebugLineIndicators();
+                runspace.StatusText = completed.Summary.WasStopped
+                    ? "Execution stopped."
+                    : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.";
+                runspace.CurrentProgress = string.Empty;
+                break;
+        }
+
+        StatusText = runspace.StatusText;
+        UpdateCommandStates();
+    }
+
+    private static void AppendConsoleLine(RunspaceTabViewModel runspace, string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            runspace.ConsoleTranscript += Environment.NewLine;
+            return;
+        }
+
+        runspace.ConsoleTranscript += text + Environment.NewLine;
+    }
+
+    private void ActivateDebugLocation(string scriptPath, int line)
+    {
+        ClearActiveDebugLineIndicators();
+
+        var document = FindDocumentForPath(scriptPath);
+        if (document is null)
+        {
+            return;
+        }
+
+        document.CurrentExecutionLine = line;
+        MoveCaretToLine(document, line);
+        SelectedDocument = document;
+    }
+
+    private void ClearActiveDebugLineIndicators()
+    {
+        foreach (var document in Documents)
+        {
+            document.CurrentExecutionLine = null;
+        }
+    }
+
+    private DocumentTabViewModel? FindDocumentForPath(string? scriptPath)
+    {
+        if (string.IsNullOrWhiteSpace(scriptPath))
+        {
+            return null;
+        }
+
+        return Documents.FirstOrDefault(document =>
+            PathsEqual(document.SourcePath, scriptPath) ||
+            PathsEqual(document.WorkingCopyPath, scriptPath));
+    }
+
+    private async Task<string> PrepareDebugSourceAsync(DocumentTabViewModel document)
+    {
+        return await PrepareExecutableSourceAsync(document).ConfigureAwait(false);
+    }
+
+    private void ApplyDebuggerExecutionSummary(RunspaceTabViewModel runspace, ExecutionSummary summary, string commandText)
+    {
+        foreach (var outputObject in summary.OutputObjects)
+        {
+            var text = DescribeObjectForDisplay(outputObject);
+            runspace.ConsoleEntries.Add(new OutputEntryViewModel("debugger", text, outputObject, DateTimeOffset.UtcNow));
+            AppendConsoleLine(runspace, text);
+        }
+
+        foreach (var error in summary.Errors)
+        {
+            runspace.ConsoleEntries.Add(new OutputEntryViewModel("error", error, null, DateTimeOffset.UtcNow));
+            AppendConsoleLine(runspace, error);
+        }
+
+        runspace.StatusText = summary.Errors.Count > 0
+            ? $"Debugger command failed: {commandText}"
+            : $"Debugger command completed: {commandText}";
+    }
+
+    private async Task TryCaptureHtmlSurfaceAsync(RunspaceTabViewModel runspace, object? rawValue, string outputText)
+    {
+        if (rawValue is string htmlText && _htmlPresentationService.LooksLikeHtml(htmlText))
+        {
+            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", htmlText, contentIsHtml: true)).ConfigureAwait(false);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                ApplyHtmlSurface(runspace, htmlText, rendered.DocumentContent, rendered.DocumentUri, rendered.RenderDocument));
+            return;
+        }
+
+        if (_htmlPresentationService.LooksLikeHtml(outputText))
+        {
+            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", outputText, contentIsHtml: true)).ConfigureAwait(false);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                ApplyHtmlSurface(runspace, outputText, rendered.DocumentContent, rendered.DocumentUri, rendered.RenderDocument));
+        }
+    }
+
+    private static void ApplyHtmlSurface(
+        RunspaceTabViewModel runspace,
+        string fallbackText,
+        string documentContent,
+        Uri? documentUri,
+        HtmlRenderDocument renderDocument)
+    {
+        runspace.HtmlFallbackText = fallbackText;
+        runspace.HtmlDocumentContent = documentContent;
+        runspace.HtmlDocumentUri = documentUri;
+        runspace.HtmlBlocks.Clear();
+        foreach (var block in renderDocument.Blocks.Select(ToHtmlBlockViewModel))
+        {
+            runspace.HtmlBlocks.Add(block);
+        }
+    }
+
+    private static HtmlBlockViewModel ToHtmlBlockViewModel(HtmlRenderBlock block)
+    {
+        return block switch
+        {
+            HtmlHeadingBlock heading => new HtmlHeadingBlockViewModel(heading.Text, GetHeadingFontSize(heading.Level)),
+            HtmlParagraphBlock paragraph => new HtmlParagraphBlockViewModel(paragraph.Text),
+            HtmlPreformattedBlock preformatted => new HtmlPreformattedBlockViewModel(preformatted.Text),
+            HtmlListBlock list => new HtmlListBlockViewModel(list.Items.Select((item, index) =>
+                new HtmlListItemViewModel(list.Ordered ? $"{index + 1}." : "•", item))),
+            HtmlTableBlock table => new HtmlTableBlockViewModel(
+                table.Headers,
+                table.Rows.Select(static row => new HtmlTableRowViewModel(row))),
+            _ => new HtmlParagraphBlockViewModel(block.ToString() ?? string.Empty)
+        };
+    }
+
+    private static double GetHeadingFontSize(int level)
+    {
+        return level switch
+        {
+            <= 1 => 24,
+            2 => 21,
+            3 => 18,
+            4 => 16,
+            _ => 14
+        };
+    }
+
+    private HtmlSurfacePayload BuildHtmlSurfacePayload(string title, string content, bool contentIsHtml)
+    {
+        return new HtmlSurfacePayload(
+            _htmlPresentationService.BuildDocument(title, content, contentIsHtml),
+            _htmlPresentationService.BuildDocumentUri(title, content, contentIsHtml),
+            _htmlPresentationService.BuildRenderDocument(title, content, contentIsHtml));
+    }
+
+    private sealed record HtmlSurfacePayload(string DocumentContent, Uri DocumentUri, HtmlRenderDocument RenderDocument);
+
+    private void UpdateInspectorFromSelection(RunspaceTabViewModel runspace)
+    {
+        if (runspace.IsDebuggerStopped)
+        {
+            return;
+        }
+
+        runspace.InspectorEntries.Clear();
+
+        if (runspace.SelectedOutput?.RawValue is null)
+        {
+            runspace.DetailsText = "Select output or break in the debugger to inspect state.";
+            return;
+        }
+
+        UpdateInspectorFromValue(runspace, runspace.SelectedOutput.RawValue);
+    }
+
+    private void UpdateInspectorFromTarget(RunspaceTabViewModel runspace)
+    {
+        if (runspace.IsDebuggerStopped)
+        {
+            return;
+        }
+
+        if (runspace.SelectedInspectorTarget is null)
+        {
+            return;
+        }
+
+        UpdateInspectorFromValue(runspace, runspace.SelectedInspectorTarget.RawValue);
+    }
+
+    private void UpdateInspectorFromResultRow(RunspaceTabViewModel runspace)
+    {
+        if (runspace.IsDebuggerStopped || runspace.SelectedResultRow?.Source is null)
+        {
+            return;
+        }
+
+        UpdateInspectorFromValue(runspace, runspace.SelectedResultRow.Source);
+    }
+
+    private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue)
+    {
+        if (rawValue is null)
+        {
+            return;
+        }
+
+        var displayName = $"({runspace.InspectorTargets.Count + 1}/{runspace.ResultRows.Count}) {rawValue.GetType().Name} {rawValue}";
+        var target = new InspectorTargetViewModel(displayName, rawValue);
+        runspace.InspectorTargets.Add(target);
+
+        if (runspace.SelectedInspectorTarget is null)
+        {
+            runspace.SelectedInspectorTarget = target;
+            UpdateInspectorFromValue(runspace, rawValue);
+        }
+    }
+
+    private void UpdateInspectorFromValue(RunspaceTabViewModel runspace, object rawValue)
+    {
+        runspace.InspectorEntries.Clear();
+        runspace.PropertyTree.Clear();
+
+        var snapshot = _objectInspectionService.Inspect(rawValue);
+
+        foreach (var entry in snapshot.SummaryEntries)
+        {
+            runspace.InspectorEntries.Add(new PropertyEntryViewModel(entry.Name, entry.Value));
+        }
+
+        foreach (var node in snapshot.Tree)
+        {
+            runspace.PropertyTree.Add(ToPropertyNodeViewModel(node));
+        }
+
+        runspace.DetailsText = snapshot.DetailsText;
+    }
+
+    private static PropertyNodeViewModel ToPropertyNodeViewModel(ObjectInspectionNode node) =>
+        new(
+            node.Name,
+            node.TypeName,
+            node.DisplayValue,
+            node.Children.Select(ToPropertyNodeViewModel).ToArray());
+
+    private void RefreshBreakpointDisplay(RunspaceTabViewModel runspace)
+    {
+        _ = Task.Run(async () =>
+        {
+            var breakpoints = await runspace.Session.GetBreakpointsAsync().ConfigureAwait(false);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                runspace.ActiveBreakpoints.Clear();
+                foreach (var breakpoint in breakpoints.Where(static item => item.Line > 0))
+                {
+                    runspace.ActiveBreakpoints.Add($"{Path.GetFileName(breakpoint.Path)}:{breakpoint.Line}");
+                }
+
+                ApplyBreakpointLinesToDocuments(breakpoints);
+            });
+        });
+    }
+
+    private void ApplyBreakpointLinesToDocuments(IReadOnlyList<BreakpointInfo> breakpoints)
+    {
+        foreach (var document in Documents)
+        {
+            document.BreakpointLines.Clear();
+
+            var matchingLines = breakpoints
+                .Where(breakpoint => breakpoint.Line > 0 && IsBreakpointForDocument(document, breakpoint.Path))
+                .Select(static breakpoint => breakpoint.Line)
+                .Distinct()
+                .OrderBy(static line => line)
+                .ToArray();
+
+            foreach (var line in matchingLines)
+            {
+                document.BreakpointLines.Add(line);
+            }
+        }
+    }
+
+    private static bool IsBreakpointForDocument(DocumentTabViewModel document, string breakpointPath)
+    {
+        if (string.IsNullOrWhiteSpace(breakpointPath))
+        {
+            return false;
+        }
+
+        return PathsEqual(document.SourcePath, breakpointPath) || PathsEqual(document.WorkingCopyPath, breakpointPath);
+    }
+
+    private static bool PathsEqual(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+        {
+            return false;
+        }
+
+        try
+        {
+            return string.Equals(
+                Path.GetFullPath(left),
+                Path.GetFullPath(right),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception)
+        {
+            return string.Equals(left, right, StringComparison.Ordinal);
+        }
+    }
+
+    private void UpdateCommandStates()
+    {
+        if (!Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(UpdateCommandStates);
+            return;
+        }
+
+        RunCommandCommand.NotifyCanExecuteChanged();
+        RunDocumentCommand.NotifyCanExecuteChanged();
+        RunParagraphCommand.NotifyCanExecuteChanged();
+        RunSingleLineCommand.NotifyCanExecuteChanged();
+        DebugDocumentCommand.NotifyCanExecuteChanged();
+        StartOrContinueDebugCommand.NotifyCanExecuteChanged();
+        ParseDocumentCommand.NotifyCanExecuteChanged();
+        ToggleBreakpointCommand.NotifyCanExecuteChanged();
+        ToggleBookmarkCommand.NotifyCanExecuteChanged();
+        NextBookmarkCommand.NotifyCanExecuteChanged();
+        PreviousBookmarkCommand.NotifyCanExecuteChanged();
+        TogglePropertyPaneCommand.NotifyCanExecuteChanged();
+        StopCommand.NotifyCanExecuteChanged();
+        RefreshProvidersCommand.NotifyCanExecuteChanged();
+        LoadHelpCommand.NotifyCanExecuteChanged();
+        OpenHtmlPreviewCommand.NotifyCanExecuteChanged();
+        RunRegion1Command.NotifyCanExecuteChanged();
+        RunRegion2Command.NotifyCanExecuteChanged();
+        RunRegion3Command.NotifyCanExecuteChanged();
+        RunRegion4Command.NotifyCanExecuteChanged();
+        RunRegion5Command.NotifyCanExecuteChanged();
+        RunRegion6Command.NotifyCanExecuteChanged();
+        RunRegion7Command.NotifyCanExecuteChanged();
+        RunRegion8Command.NotifyCanExecuteChanged();
+        RunRegion9Command.NotifyCanExecuteChanged();
+        ContinueDebugCommand.NotifyCanExecuteChanged();
+        StepIntoCommand.NotifyCanExecuteChanged();
+        StepOverCommand.NotifyCanExecuteChanged();
+        StepOutCommand.NotifyCanExecuteChanged();
+        EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanExecuteAgainstRunspace() => SelectedRunspace is not null;
+
+    private bool CanExecuteAgainstDocument() => SelectedRunspace is not null && SelectedDocument is not null;
+
+    private bool CanStartOrContinueDebug() =>
+        SelectedRunspace is not null &&
+        (SelectedRunspace.IsDebuggerStopped || SelectedDocument is not null);
+
+    private bool CanResumeDebugger() => SelectedRunspace?.IsDebuggerStopped == true;
+
+    private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
+
+    private bool CanOpenHtmlPreview() => SelectedRunspace?.HtmlDocumentUri is not null;
+
+    public bool TryMoveCommandHistory(int direction)
+    {
+        if (SelectedRunspace is null)
+        {
+            return false;
+        }
+
+        return SelectedRunspace.TryMoveHistory(direction);
+    }
+
+    public bool TryApplySelectedCommandSuggestion()
+    {
+        var runspace = SelectedRunspace;
+        var suggestion = runspace?.SelectedCommandSuggestion ?? runspace?.CommandSuggestions.FirstOrDefault();
+        if (runspace is null || suggestion is null)
+        {
+            return false;
+        }
+
+        runspace.CommandText = _commandTextEditService.ApplyCompletion(runspace.CommandText, suggestion.CompletionText);
+        runspace.SelectedCommandSuggestion = suggestion;
+        QueueCompletionRefresh(runspace);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<CompletionItem>> GetEditorCompletionsAsync(DocumentTabViewModel document, CancellationToken cancellationToken = default)
+    {
+        var runspace = SelectedRunspace;
+        if (runspace is null)
+        {
+            return Array.Empty<CompletionItem>();
+        }
+
+        if (document.CaretOffset < 0 || document.CaretOffset > document.Text.Length)
+        {
+            return Array.Empty<CompletionItem>();
+        }
+
+        return await runspace.Session
+            .CompleteAsync(document.Text, document.CaretOffset, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static string GetCurrentLine(DocumentTabViewModel document)
+    {
+        var lines = NormalizeLines(document.Text);
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var lineIndex = Math.Clamp(document.CaretLine - 1, 0, lines.Count - 1);
+        return lines[lineIndex];
+    }
+
+    private static string GetCurrentParagraph(DocumentTabViewModel document)
+    {
+        var lines = NormalizeLines(document.Text);
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var lineIndex = Math.Clamp(document.CaretLine - 1, 0, lines.Count - 1);
+        var start = lineIndex;
+        var end = lineIndex;
+
+        while (start > 0 && !string.IsNullOrWhiteSpace(lines[start - 1]))
+        {
+            start--;
+        }
+
+        while (end < lines.Count - 1 && !string.IsNullOrWhiteSpace(lines[end + 1]))
+        {
+            end++;
+        }
+
+        return string.Join(Environment.NewLine, lines.Skip(start).Take(end - start + 1));
+    }
+
+    private static IReadOnlyList<string> NormalizeLines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n');
+
+    private static void SortLineCollection(IList<int> lines)
+    {
+        var sorted = lines.OrderBy(static line => line).Distinct().ToArray();
+        for (var index = lines.Count - 1; index >= 0; index--)
+        {
+            lines.RemoveAt(index);
+        }
+
+        foreach (var line in sorted)
+        {
+            lines.Add(line);
+        }
+    }
+
+    private static void MoveCaretToLine(DocumentTabViewModel document, int targetLine)
+    {
+        var lines = NormalizeLines(document.Text);
+        if (lines.Count == 0)
+        {
+            document.CaretLine = 1;
+            document.CaretColumn = 1;
+            document.CaretOffset = 0;
+            return;
+        }
+
+        targetLine = Math.Clamp(targetLine, 1, lines.Count);
+        var offset = 0;
+        var currentLine = 1;
+        while (currentLine < targetLine && offset < document.Text.Length)
+        {
+            var nextLineBreak = document.Text.IndexOfAny(['\r', '\n'], offset);
+            if (nextLineBreak < 0)
+            {
+                offset = document.Text.Length;
+                break;
+            }
+
+            offset = nextLineBreak + 1;
+            if (document.Text[nextLineBreak] == '\r' &&
+                offset < document.Text.Length &&
+                document.Text[offset] == '\n')
+            {
+                offset++;
+            }
+
+            currentLine++;
+        }
+
+        document.CaretLine = targetLine;
+        document.CaretColumn = 1;
+        document.CaretOffset = Math.Min(offset, document.Text.Length);
+    }
+
+    private async Task<string> PrepareBreakpointSourceAsync(DocumentTabViewModel document)
+    {
+        return await PrepareExecutableSourceAsync(document).ConfigureAwait(false);
+    }
+
+    private async Task<string> PrepareExecutableSourceAsync(DocumentTabViewModel document)
+    {
+        if (!document.IsDirty && !string.IsNullOrWhiteSpace(document.SourcePath) && File.Exists(document.SourcePath))
+        {
+            document.WorkingCopyPath = document.SourcePath;
+            return document.SourcePath;
+        }
+
+        var debugDirectory = Path.Combine(_contentRoot, "Agentworking", "DebugSessions");
+        Directory.CreateDirectory(debugDirectory);
+
+        if (string.IsNullOrWhiteSpace(document.WorkingCopyPath))
+        {
+            var safeName = string.Concat(document.Title.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_'));
+            document.WorkingCopyPath = Path.Combine(debugDirectory, $"{safeName}.ps1");
+        }
+
+        await File.WriteAllTextAsync(document.WorkingCopyPath, document.Text).ConfigureAwait(false);
+        return document.WorkingCopyPath;
+    }
+
+    private void QueueCompletionRefresh(RunspaceTabViewModel runspace)
+    {
+        if (!ReferenceEquals(runspace, SelectedRunspace))
+        {
+            return;
+        }
+
+        if (_completionRefreshes.Remove(runspace, out var existing))
+        {
+            existing.Cancel();
+            existing.Dispose();
+        }
+
+        var cancellationTokenSource = new CancellationTokenSource();
+        _completionRefreshes[runspace] = cancellationTokenSource;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(150, cancellationTokenSource.Token).ConfigureAwait(false);
+                await RefreshCompletionsAsync(runspace, cancellationTokenSource.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private async Task RefreshCompletionsAsync(RunspaceTabViewModel runspace, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(runspace.CommandText))
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => runspace.CommandSuggestions.Clear());
+            return;
+        }
+
+        var completions = await runspace.Session
+            .CompleteAsync(runspace.CommandText, runspace.CommandText.Length, cancellationToken)
+            .ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.CommandSuggestions.Clear();
+
+            foreach (var completion in completions.Take(8))
+            {
+                runspace.CommandSuggestions.Add(new CompletionSuggestionViewModel(
+                    completion.CompletionText,
+                    completion.ListItemText,
+                    completion.ToolTip));
+            }
+        });
+    }
+
+    private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace)
+    {
+        var provider = runspace.SelectedProvider;
+        if (provider is null || string.IsNullOrWhiteSpace(provider.DisplayPath))
+        {
+            return;
+        }
+
+        IReadOnlyList<ProviderEntry> children;
+
+        if (provider.HasLoadedChildren)
+        {
+            children = provider.Children
+                .Select(static child => new ProviderEntry(
+                    child.Name,
+                    child.DisplayPath,
+                    child.IsContainer,
+                    child.ProviderName,
+                    null,
+                    child.Description,
+                    child.RawValue))
+                .ToArray();
+        }
+        else
+        {
+            children = await runspace.Session.GetChildrenAsync(provider.DisplayPath).ConfigureAwait(false);
+        }
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.ProviderChildren.Clear();
+            if (!provider.HasLoadedChildren)
+            {
+                provider.Children.Clear();
+            }
+
+            foreach (var child in children)
+            {
+                var childViewModel = provider.HasLoadedChildren
+                    ? provider.Children.First(existing => existing.DisplayPath == child.DisplayPath)
+                    : new ProviderItemViewModel(
+                    child.Name,
+                    child.DisplayPath,
+                    child.ProviderName,
+                    child.IsContainer,
+                    child.Description,
+                    child.RawValue);
+
+                if (!provider.HasLoadedChildren)
+                {
+                    provider.Children.Add(childViewModel);
+                }
+
+                runspace.ProviderChildren.Add(childViewModel);
+            }
+
+            provider.HasLoadedChildren = true;
+            runspace.DetailsText = $"{provider.DisplayPath} contains {runspace.ProviderChildren.Count} items.";
+        });
+    }
+
+    private void UpdateProviderInspector(RunspaceTabViewModel runspace)
+    {
+        if (runspace.IsDebuggerStopped || runspace.SelectedProvider is null)
+        {
+            return;
+        }
+
+        UpdateInspectorFromValue(runspace, runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider);
+        runspace.DetailsText = runspace.SelectedProvider.DisplayPath;
+    }
+
+    private static string DescribeObjectForDisplay(object? value) => value?.ToString() ?? "<null>";
+
+    private static string BuildWatchCommand(string expression) => $"Write-Output ({expression})";
+
+    private async Task OpenHtmlPreviewAsync()
+    {
+        var runspace = SelectedRunspace;
+        if (runspace?.HtmlDocumentUri is null)
+        {
+            return;
+        }
+
+        var htmlDirectory = Path.Combine(_contentRoot, "Agentworking", "HtmlPreview");
+        Directory.CreateDirectory(htmlDirectory);
+
+        var title = runspace.SelectedHelpMode == "Rich"
+            ? $"{runspace.HelpQuery} Help"
+            : "HTML Output";
+        var html = _htmlPresentationService.BuildDocument(
+            title,
+            runspace.HtmlFallbackText,
+            contentIsHtml: _htmlPresentationService.LooksLikeHtml(runspace.HtmlFallbackText));
+        var filePath = Path.Combine(htmlDirectory, $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.html");
+        await File.WriteAllTextAsync(filePath, html).ConfigureAwait(false);
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = filePath,
+            UseShellExecute = true
+        });
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.StatusText = $"Opened HTML preview: {Path.GetFileName(filePath)}";
+            StatusText = runspace.StatusText;
+        });
+    }
+
+    private void RebuildResultGroups(RunspaceTabViewModel runspace)
+    {
+        var projection = _resultTableProjectionService.Project(runspace.ResultRows);
+        EnsureResultPresentationOptions(runspace, projection);
+
+        var previousSelection = runspace.SelectedResultGroup?.Name;
+        runspace.ResultGroups.Clear();
+
+        if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
+        {
+            runspace.SelectedResultGroup = null;
+            return;
+        }
+
+        var groups = projection.Rows
+            .GroupBy(row => GetGroupKey(runspace.SelectedResultGrouping, row), StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in groups)
+        {
+            var viewModel = new ResultGroupViewModel(group.Key);
+            foreach (var item in group)
+            {
+                viewModel.Items.Add(item.Source);
+            }
+
+            runspace.ResultGroups.Add(viewModel);
+        }
+
+        runspace.SelectedResultGroup = runspace.ResultGroups.FirstOrDefault(group =>
+            string.Equals(group.Name, previousSelection, StringComparison.Ordinal))
+            ?? runspace.ResultGroups.FirstOrDefault();
+    }
+
+    private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)
+    {
+        var source = runspace.SelectedResultGroup?.Items ?? runspace.ResultRows;
+        var projection = _resultTableProjectionService.Project(source);
+
+        runspace.VisibleResultColumns.Clear();
+        foreach (var column in projection.Columns)
+        {
+            runspace.VisibleResultColumns.Add(column);
+        }
+
+        IEnumerable<ResultTableRow> rows = projection.Rows;
+        if (!string.IsNullOrWhiteSpace(runspace.SelectedResultSortColumn))
+        {
+            rows = runspace.IsResultSortDescending
+                ? rows.OrderByDescending(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase)
+                : rows.OrderBy(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase);
+        }
+
+        runspace.VisibleResultRows.Clear();
+        foreach (var item in rows)
+        {
+            runspace.VisibleResultRows.Add(item);
+        }
+
+        runspace.SelectedResultRow = runspace.VisibleResultRows.FirstOrDefault();
+    }
+
+    private void RefreshChartProjection(RunspaceTabViewModel runspace)
+    {
+        var source = runspace.SelectedResultGroup?.Items ?? runspace.ResultRows;
+        var projection = _chartProjectionService.Project(source);
+
+        runspace.ChartBars.Clear();
+        foreach (var bar in projection.Bars)
+        {
+            runspace.ChartBars.Add(bar);
+        }
+
+        runspace.ChartTitle = projection.Title;
+        runspace.ChartMaximum = projection.Bars.Count == 0
+            ? 1
+            : Math.Max(1, projection.Bars.Max(static bar => bar.Value));
+        runspace.ChartSummaryText = projection.Bars.Count == 0
+            ? "Chart projection will appear when numeric output is available."
+            : $"Projected {projection.Bars.Count} numeric result items.";
+    }
+
+    private void EnsureResultPresentationOptions(RunspaceTabViewModel runspace, ResultTableProjection projection)
+    {
+        _resultPresentationSync.Add(runspace);
+        try
+        {
+            var groupingOptions = new List<string> { RunspaceTabViewModel.NoResultGrouping, RunspaceTabViewModel.TypeResultGrouping };
+            groupingOptions.AddRange(projection.Columns.Where(static column => !string.Equals(column, "Type", StringComparison.Ordinal)));
+
+            ReplaceCollection(runspace.ResultGroupingOptions, groupingOptions);
+            if (!runspace.ResultGroupingOptions.Contains(runspace.SelectedResultGrouping, StringComparer.Ordinal))
+            {
+                runspace.SelectedResultGrouping = RunspaceTabViewModel.TypeResultGrouping;
+            }
+
+            ReplaceCollection(runspace.ResultSortColumns, projection.Columns);
+            if (!runspace.ResultSortColumns.Contains(runspace.SelectedResultSortColumn, StringComparer.Ordinal))
+            {
+                runspace.SelectedResultSortColumn = runspace.ResultSortColumns.FirstOrDefault() ?? "Type";
+            }
+        }
+        finally
+        {
+            _resultPresentationSync.Remove(runspace);
+        }
+    }
+
+    private static void ReplaceCollection(ObservableCollection<string> target, IEnumerable<string> values)
+    {
+        var desired = values.Distinct(StringComparer.Ordinal).ToArray();
+        if (target.SequenceEqual(desired, StringComparer.Ordinal))
+        {
+            return;
+        }
+
+        target.Clear();
+        foreach (var value in desired)
+        {
+            target.Add(value);
+        }
+    }
+
+    private static string GetGroupKey(string groupingOption, ResultTableRow row)
+    {
+        if (string.Equals(groupingOption, RunspaceTabViewModel.TypeResultGrouping, StringComparison.Ordinal))
+        {
+            return row["Type"];
+        }
+
+        if (string.Equals(groupingOption, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
+        {
+            return "All Results";
+        }
+
+        var value = row[groupingOption];
+        return string.IsNullOrWhiteSpace(value) ? "(blank)" : value;
+    }
+}

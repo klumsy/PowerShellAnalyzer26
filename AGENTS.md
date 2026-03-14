@@ -1,0 +1,24 @@
+# AGENTS.md
+
+## Canonical Spec
+- [`PowerShell26Spec.md`](/Users/karlprosserpp/dev/PowerShellAnalyzer26/PowerShell26Spec.md) is the canonical project specification for this repository.
+- Treat that file as the source of truth for scope, constraints, architecture goals, and parity requirements.
+- Re-read and refer back to it before making major implementation decisions, plans, or tradeoff calls.
+- If work in the repo appears to conflict with the spec, raise the conflict explicitly and resolve in favor of the spec unless the user says otherwise.
+- [`referencescreenshots`](/Users/karlprosserpp/dev/PowerShellAnalyzer26/referencescreenshots) is a supplementary visual reference for layout and screen relationships from the original product. Preserve the overall structure it shows, but modernize the look and feel for Avalonia.
+
+## Working Rules
+- Keep implementation aligned with the spec's rewrite goals: .NET 9, PowerShell 7.5.x, Avalonia, clean separation of UX and functionality, strong DI, and extensive testing.
+- Do not copy code from the legacy reference app in [`MSHAnalzyer`](/Users/karlprosserpp/dev/PowerShellAnalyzer26/MSHAnalzyer); use it only for feature behavior and general UI reference, as required by the spec.
+- Maintain an `/Agentworking` folder for working notes, plans, utilities, and tracking artifacts when doing substantial work, per the spec.
+- Keep a lessons-learned markdown file updated during the project, per the spec.
+- Keep runspace/runtime work separated from the UI thread: the Avalonia layer should consume services, projections, and events rather than directly owning or blocking on PowerShell operations.
+- Preserve the `#region @1..@9` hotkey execution feature.
+- Implement a classic IDE-style debugger using current PowerShell debugging APIs.
+- Treat IntelliSense parity as full-shell completion parity: cmdlets, parameters, variables, aliases, PowerShell object members, and .NET static/instance members must all work from the editor and command surfaces.
+- Avalonia Accelerate Community Edition is allowed in this OSS rewrite where it materially improves the result.
+- Treat UI inspection and verification as a first-class engineering requirement: build the app so the agent can render it, capture screenshots/artifacts, and drive it through repeatable UI automation tests.
+
+## Execution Expectation
+- This project is intended to continue until feature parity can be demonstrated, so prefer incremental progress with verification over partial speculative work.
+- Do not treat the work as complete until all major parity slices are implemented and verified by extensive unit tests, integration tests, and UI-driven automated tests.

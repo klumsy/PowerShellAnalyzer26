@@ -1,0 +1,12 @@
+.DS_Store
+
+# Build outputs
+bin/
+obj/
+
+# Local working artifacts
+Agentworking/
+
+# Visual and legacy reference inputs
+referencescreenshots/
+MSHAnalzyer/

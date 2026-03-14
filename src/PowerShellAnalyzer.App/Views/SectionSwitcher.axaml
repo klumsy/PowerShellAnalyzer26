@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             x:Class="PowerShellAnalyzer.App.Views.SectionSwitcher"
+             Width="120">
+  <Border Padding="4" BorderBrush="{DynamicResource ThemeBorderMidBrush}" BorderThickness="0,0,1,0" x:DataType="vm:MainWindowViewModel">
+    <TabControl TabStripPlacement="Left" MinWidth="112">
+      <TabItem Header="Main">
+        <StackPanel Margin="8" Spacing="6">
+          <TextBlock Text="Runspaces" FontWeight="Bold"/>
+          <TextBlock Text="Create and switch runspaces." FontSize="12"/>
+          <ListBox ItemsSource="{Binding Runspaces}" SelectedItem="{Binding SelectedRunspace}" MaxHeight="180">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:RunspaceTabViewModel">
+                <TextBlock Text="{Binding Name}"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button Content="New Runspace" Command="{Binding NewRunspaceCommand}"/>
+          <Button Content="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
+        </StackPanel>
+      </TabItem>
+      <TabItem Header="Help">
+        <StackPanel Margin="8" Spacing="6">
+          <TextBlock Text="Snippets" FontWeight="Bold"/>
+          <TextBlock Text="Loaded local snippets and region hotkeys." FontSize="12"/>
+          <ListBox ItemsSource="{Binding Snippets}" MaxHeight="240" x:CompileBindings="False">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Spacing="2">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                  <TextBlock Text="{Binding Description}" FontSize="11" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock Text="Ctrl+1..Ctrl+9 runs matching #region @n blocks." TextWrapping="Wrap" FontSize="11"/>
+        </StackPanel>
+      </TabItem>
+    </TabControl>
+  </Border>
+</UserControl>

@@ -1,0 +1,140 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
+        x:Class="PowerShellAnalyzer.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Icon="/Assets/avalonia-logo.ico"
+        Title="PowerShell Analyzer 2026">
+
+    <Window.KeyBindings>
+        <KeyBinding Gesture="F5" Command="{Binding StartOrContinueDebugCommand}" />
+        <KeyBinding Gesture="F6" Command="{Binding RunParagraphCommand}" />
+        <KeyBinding Gesture="F7" Command="{Binding RunSingleLineCommand}" />
+        <KeyBinding Gesture="Shift+F5" Command="{Binding StopCommand}" />
+        <KeyBinding Gesture="F8" Command="{Binding ParseDocumentCommand}" />
+        <KeyBinding Gesture="F9" Command="{Binding ToggleBreakpointCommand}" />
+        <KeyBinding Gesture="Ctrl+F2" Command="{Binding ToggleBookmarkCommand}" />
+        <KeyBinding Gesture="F2" Command="{Binding NextBookmarkCommand}" />
+        <KeyBinding Gesture="Shift+F2" Command="{Binding PreviousBookmarkCommand}" />
+        <KeyBinding Gesture="F4" Command="{Binding TogglePropertyPaneCommand}" />
+        <KeyBinding Gesture="F10" Command="{Binding StepOverCommand}" />
+        <KeyBinding Gesture="F11" Command="{Binding StepIntoCommand}" />
+        <KeyBinding Gesture="Shift+F11" Command="{Binding StepOutCommand}" />
+        <KeyBinding Gesture="Ctrl+1" Command="{Binding RunRegion1Command}" />
+        <KeyBinding Gesture="Ctrl+2" Command="{Binding RunRegion2Command}" />
+        <KeyBinding Gesture="Ctrl+3" Command="{Binding RunRegion3Command}" />
+        <KeyBinding Gesture="Ctrl+4" Command="{Binding RunRegion4Command}" />
+        <KeyBinding Gesture="Ctrl+5" Command="{Binding RunRegion5Command}" />
+        <KeyBinding Gesture="Ctrl+6" Command="{Binding RunRegion6Command}" />
+        <KeyBinding Gesture="Ctrl+7" Command="{Binding RunRegion7Command}" />
+        <KeyBinding Gesture="Ctrl+8" Command="{Binding RunRegion8Command}" />
+        <KeyBinding Gesture="Ctrl+9" Command="{Binding RunRegion9Command}" />
+    </Window.KeyBindings>
+
+    <Design.DataContext>
+        <vm:MainWindowViewModel />
+    </Design.DataContext>
+
+    <DockPanel>
+        <!-- Top Menu -->
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="_File">
+                <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
+                <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
+                <MenuItem Header="Exit"/>
+            </MenuItem>
+            <MenuItem Header="_Run">
+                <MenuItem Header="Run Command" Command="{Binding RunCommandCommand}"/>
+                <MenuItem Header="Run Document" Command="{Binding RunDocumentCommand}"/>
+                <MenuItem Header="Run Paragraph" Command="{Binding RunParagraphCommand}" InputGesture="F6"/>
+                <MenuItem Header="Run Single Line" Command="{Binding RunSingleLineCommand}" InputGesture="F7"/>
+                <MenuItem Header="Parse" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
+                <MenuItem Header="Stop" Command="{Binding StopCommand}" InputGesture="Shift+F5"/>
+            </MenuItem>
+            <MenuItem Header="_Edit">
+                <MenuItem Header="Toggle Bookmark" Command="{Binding ToggleBookmarkCommand}" InputGesture="Ctrl+F2"/>
+                <MenuItem Header="Next Bookmark" Command="{Binding NextBookmarkCommand}" InputGesture="F2"/>
+                <MenuItem Header="Previous Bookmark" Command="{Binding PreviousBookmarkCommand}" InputGesture="Shift+F2"/>
+            </MenuItem>
+            <MenuItem Header="_Debug">
+                <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
+                <MenuItem Header="Toggle Breakpoint" Command="{Binding ToggleBreakpointCommand}" InputGesture="F9"/>
+                <MenuItem Header="Toggle Property Pane" Command="{Binding TogglePropertyPaneCommand}" InputGesture="F4"/>
+                <MenuItem Header="Step Over" Command="{Binding StepOverCommand}" InputGesture="F10"/>
+                <MenuItem Header="Step Into" Command="{Binding StepIntoCommand}" InputGesture="F11"/>
+                <MenuItem Header="Step Out" Command="{Binding StepOutCommand}" InputGesture="Shift+F11"/>
+            </MenuItem>
+            <MenuItem Header="_Regions">
+                <MenuItem Header="Run @1" Command="{Binding RunRegion1Command}" InputGesture="Ctrl+1"/>
+                <MenuItem Header="Run @2" Command="{Binding RunRegion2Command}" InputGesture="Ctrl+2"/>
+                <MenuItem Header="Run @3" Command="{Binding RunRegion3Command}" InputGesture="Ctrl+3"/>
+                <MenuItem Header="Run @4" Command="{Binding RunRegion4Command}" InputGesture="Ctrl+4"/>
+                <MenuItem Header="Run @5" Command="{Binding RunRegion5Command}" InputGesture="Ctrl+5"/>
+                <MenuItem Header="Run @6" Command="{Binding RunRegion6Command}" InputGesture="Ctrl+6"/>
+                <MenuItem Header="Run @7" Command="{Binding RunRegion7Command}" InputGesture="Ctrl+7"/>
+                <MenuItem Header="Run @8" Command="{Binding RunRegion8Command}" InputGesture="Ctrl+8"/>
+                <MenuItem Header="Run @9" Command="{Binding RunRegion9Command}" InputGesture="Ctrl+9"/>
+            </MenuItem>
+            <MenuItem Header="_Help">
+                <MenuItem Header="Snippets Loaded" IsEnabled="False"/>
+            </MenuItem>
+        </Menu>
+
+        <!-- Main Toolbar -->
+        <Border DockPanel.Dock="Top" Background="{DynamicResource ThemeControlMidBrush}" Padding="8,6">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Run Cmd" Command="{Binding RunCommandCommand}"/>
+                <Button Content="Run Para" Command="{Binding RunParagraphCommand}"/>
+                <Button Content="Run Line" Command="{Binding RunSingleLineCommand}"/>
+                <Button Content="Run Doc" Command="{Binding RunDocumentCommand}"/>
+                <Button Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
+                <Button Content="Breakpoint" Command="{Binding ToggleBreakpointCommand}"/>
+                <Button Content="Bookmark" Command="{Binding ToggleBookmarkCommand}"/>
+                <Button Content="Properties" Command="{Binding TogglePropertyPaneCommand}"/>
+                <Button Content="Stop" Command="{Binding StopCommand}"/>
+                <Separator Width="1" Margin="4,0"/>
+                <Button Content="Parse" Command="{Binding ParseDocumentCommand}"/>
+                <Button Content="Providers" Command="{Binding RefreshProvidersCommand}"/>
+                <Button Content="New Runspace" Command="{Binding NewRunspaceCommand}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Status bar -->
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="8,4">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.DebugLocation}" VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+
+        <!-- Central Content -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <!-- Left Section Switcher (Main/Help) -->
+            <views:SectionSwitcher Grid.Column="0"/>
+
+            <!-- Workspace to the right of section switcher -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="5"/>
+                    <RowDefinition Height="0.6*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Upper: Runspace workspace (results + property + command bar) -->
+                <views:RunspaceWorkspaceView x:Name="RunspaceWorkspace" Grid.Row="0"/>
+                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="{DynamicResource ThemeBorderMidBrush}"/>
+
+                <!-- Lower: Document editor tabs -->
+                <views:DocumentAreaView x:Name="DocumentArea" Grid.Row="2"/>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

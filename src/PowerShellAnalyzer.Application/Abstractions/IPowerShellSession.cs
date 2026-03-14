@@ -1,0 +1,40 @@
+using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.Application.Abstractions;
+
+public interface IPowerShellSession : IAsyncDisposable
+{
+    string Name { get; }
+
+    Task<ChannelReader<SessionEvent>> ExecuteAsync(
+        ExecutionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task StopAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<CompletionItem>> CompleteAsync(
+        string scriptText,
+        int cursorIndex,
+        CancellationToken cancellationToken = default);
+
+    Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default);
+
+    Task<BreakpointInfo?> ToggleLineBreakpointAsync(
+        string sourcePath,
+        int line,
+        int column = 0,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<BreakpointInfo>> GetBreakpointsAsync(CancellationToken cancellationToken = default);
+
+    Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default);
+
+    Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, CancellationToken cancellationToken = default);
+}

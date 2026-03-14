@@ -1,0 +1,102 @@
+using System.Collections;
+using System.Management.Automation;
+using System.Xml;
+using PowerShellAnalyzer.Application.Services;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class ObjectInspectionServiceTests
+{
+    private readonly ObjectInspectionService _service = new();
+
+    [Fact]
+    public void InspectsPsCustomObjectUsingPowerShellProperties()
+    {
+        var value = new PSObject();
+        value.Properties.Add(new PSNoteProperty("Name", "Codex"));
+        value.Properties.Add(new PSNoteProperty("Count", 3));
+
+        var snapshot = _service.Inspect(value);
+
+        Assert.Contains(snapshot.SummaryEntries, static entry => entry.Name == "Name" && entry.Value == "Codex");
+        Assert.Contains(snapshot.SummaryEntries, static entry => entry.Name == "Count" && entry.Value == "3");
+        Assert.Contains(snapshot.Tree[0].Children, static child => child.Name == "Name" && child.DisplayValue == "Codex");
+    }
+
+    [Fact]
+    public void InspectsDictionaryEntriesAsChildNodes()
+    {
+        var value = new Hashtable
+        {
+            ["alpha"] = 1,
+            ["beta"] = "two"
+        };
+
+        var snapshot = _service.Inspect(value);
+        var root = Assert.Single(snapshot.Tree);
+
+        Assert.Contains(root.Children, static child => child.Name == "alpha" && child.DisplayValue == "1");
+        Assert.Contains(root.Children, static child => child.Name == "beta" && child.DisplayValue == "two");
+    }
+
+    [Fact]
+    public void InspectsArraysWithIndexedChildren()
+    {
+        var value = new object?[] { "first", 2, null };
+
+        var snapshot = _service.Inspect(value);
+        var root = Assert.Single(snapshot.Tree);
+
+        Assert.Contains(root.Children, static child => child.Name == "[0]" && child.DisplayValue == "first");
+        Assert.Contains(root.Children, static child => child.Name == "[1]" && child.DisplayValue == "2");
+        Assert.Contains(root.Children, static child => child.Name == "[2]" && child.DisplayValue == "<null>");
+    }
+
+    [Fact]
+    public void DetectsCyclesWithoutRecursingForever()
+    {
+        var node = new LoopNode();
+        node.Next = node;
+
+        var snapshot = _service.Inspect(node, maxDepth: 4);
+        var root = Assert.Single(snapshot.Tree);
+        var next = Assert.Single(root.Children, static child => child.Name == nameof(LoopNode.Next));
+
+        Assert.Equal("<cycle>", next.DisplayValue);
+    }
+
+    [Fact]
+    public void CapturesPropertyGetterErrors()
+    {
+        var snapshot = _service.Inspect(new ThrowingNode());
+        var root = Assert.Single(snapshot.Tree);
+        var broken = Assert.Single(root.Children, static child => child.Name == nameof(ThrowingNode.Broken));
+
+        Assert.Contains("<error:", broken.DisplayValue, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InspectsXmlDocumentsAsObjectGraphs()
+    {
+        var xml = new XmlDocument();
+        xml.LoadXml("<root><item>42</item></root>");
+
+        var snapshot = _service.Inspect(xml);
+        var root = Assert.Single(snapshot.Tree);
+
+        Assert.Equal("XmlDocument", root.TypeName);
+        Assert.Contains(root.Children, static child => child.Name == "DocumentElement");
+    }
+
+    private sealed class LoopNode
+    {
+        public LoopNode? Next { get; set; }
+    }
+
+    private sealed class ThrowingNode
+    {
+        public string Stable => "ok";
+
+        public string Broken => throw new InvalidOperationException("boom");
+    }
+}

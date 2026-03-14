@@ -1,0 +1,1248 @@
+using System.Collections.ObjectModel;
+using System.Collections;
+using System.Globalization;
+using System.Management.Automation;
+using System.Management.Automation.Host;
+using System.Management.Automation.Language;
+using System.Management.Automation.Runspaces;
+using System.Text.RegularExpressions;
+using System.Security;
+using System.Text;
+using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public sealed class PowerShellSession : IPowerShellSession
+{
+    private static readonly Regex AnsiSequenceRegex = new(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
+    private readonly SemaphoreSlim _executionGate = new(1, 1);
+    private readonly object _debugSync = new();
+    private readonly object _consoleSync = new();
+    private readonly Queue<DebuggerCommandRequest> _debugCommandQueue = new();
+    private readonly StringBuilder _pendingConsoleLine = new();
+    private List<string>? _capturedConsoleLines;
+    private readonly SessionPsHost _host;
+    private readonly Runspace _runspace;
+    private Dictionary<string, object?> _debugVariableValues = new(StringComparer.OrdinalIgnoreCase);
+    private System.Management.Automation.PowerShell? _activePowerShell;
+    private ChannelWriter<SessionEvent>? _activeEventWriter;
+    private TaskCompletionSource<DebugResumeActionKind>? _debugResumeSource;
+    private bool _isDebuggerStopped;
+    private bool _disposed;
+
+    public PowerShellSession(string name)
+    {
+        Name = name;
+        _host = new SessionPsHost(this);
+        _runspace = RunspaceFactory.CreateRunspace(_host, InitialSessionState.CreateDefault2());
+        _runspace.Open();
+        _runspace.Debugger.SetDebugMode(DebugModes.LocalScript);
+        _runspace.Debugger.DebuggerStop += HandleDebuggerStop;
+        _runspace.Debugger.BreakpointUpdated += HandleBreakpointUpdated;
+    }
+
+    public string Name { get; }
+
+    public async Task<ChannelReader<SessionEvent>> ExecuteAsync(
+        ExecutionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        var channel = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions
+        {
+            SingleReader = false,
+            SingleWriter = false
+        });
+
+        var outputObjects = new List<object?>();
+        var errors = new List<string>();
+        var resultVariableName = "__psaResults_" + Guid.NewGuid().ToString("N");
+        var powerShell = System.Management.Automation.PowerShell.Create();
+        _activeEventWriter = channel.Writer;
+        _activePowerShell = powerShell;
+        powerShell.Runspace = _runspace;
+        powerShell.AddScript(BuildExecutionScript(request.ScriptText, resultVariableName), useLocalScope: false);
+
+        var stopped = false;
+        ResetPendingConsoleBuffer();
+
+        powerShell.Streams.Error.DataAdded += (_, eventArgs) =>
+        {
+            var record = powerShell.Streams.Error[eventArgs.Index];
+            var text = record.ToString();
+            errors.Add(text);
+            WriteEvent(channel.Writer, new ErrorReceivedEvent(text, DateTimeOffset.UtcNow));
+        };
+
+        powerShell.Streams.Warning.DataAdded += (_, eventArgs) =>
+        {
+            var record = powerShell.Streams.Warning[eventArgs.Index];
+            WriteEvent(channel.Writer, new WarningReceivedEvent(record.Message, DateTimeOffset.UtcNow));
+        };
+
+        powerShell.Streams.Verbose.DataAdded += (_, eventArgs) =>
+        {
+            var record = powerShell.Streams.Verbose[eventArgs.Index];
+            WriteEvent(channel.Writer, new VerboseReceivedEvent(record.Message, DateTimeOffset.UtcNow));
+        };
+
+        powerShell.Streams.Debug.DataAdded += (_, eventArgs) =>
+        {
+            var record = powerShell.Streams.Debug[eventArgs.Index];
+            WriteEvent(channel.Writer, new DebugReceivedEvent(record.Message, DateTimeOffset.UtcNow));
+        };
+
+        powerShell.Streams.Information.DataAdded += (_, eventArgs) =>
+        {
+            var record = powerShell.Streams.Information[eventArgs.Index];
+            WriteEvent(channel.Writer, new InformationReceivedEvent(record.MessageData?.ToString() ?? string.Empty, DateTimeOffset.UtcNow));
+        };
+
+        powerShell.Streams.Progress.DataAdded += (_, eventArgs) =>
+        {
+            var record = powerShell.Streams.Progress[eventArgs.Index];
+            WriteEvent(channel.Writer, new ProgressUpdatedEvent(
+                new ProgressUpdate(
+                    eventArgs.Index,
+                    record.Activity,
+                    record.StatusDescription,
+                    record.PercentComplete,
+                    record.SecondsRemaining),
+                DateTimeOffset.UtcNow));
+        };
+
+        WriteEvent(channel.Writer, new ExecutionStartedEvent(request.DisplayName ?? request.Kind.ToString(), DateTimeOffset.UtcNow));
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var asyncResult = powerShell.BeginInvoke();
+                powerShell.EndInvoke(asyncResult);
+            }
+            catch (PipelineStoppedException)
+            {
+                stopped = true;
+            }
+            catch (RuntimeException runtimeException)
+            {
+                errors.Add(runtimeException.Message);
+                WriteEvent(channel.Writer, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow));
+            }
+            catch (Exception exception)
+            {
+                errors.Add(exception.Message);
+                WriteEvent(channel.Writer, new ErrorReceivedEvent(exception.Message, DateTimeOffset.UtcNow));
+            }
+            finally
+            {
+                _runspace.Debugger.SetDebuggerStepMode(false);
+
+                try
+                {
+                    FlushPendingConsoleBuffer();
+
+                    foreach (var rawOutput in ReadCapturedOutput(resultVariableName))
+                    {
+                        var value = UnwrapPsObject(rawOutput);
+                        outputObjects.Add(value);
+                        WriteEvent(channel.Writer, new OutputReceivedEvent(GetOutputDisplayText(rawOutput), value, DateTimeOffset.UtcNow));
+                    }
+                }
+                catch (Exception exception)
+                {
+                    errors.Add(exception.Message);
+                    WriteEvent(channel.Writer, new ErrorReceivedEvent(exception.Message, DateTimeOffset.UtcNow));
+                }
+
+                var summary = new ExecutionSummary(
+                    request.ScriptText,
+                    stopped,
+                    outputObjects.AsReadOnly(),
+                    errors.AsReadOnly());
+
+                WriteEvent(channel.Writer, new ExecutionCompletedEvent(summary, DateTimeOffset.UtcNow));
+                channel.Writer.TryComplete();
+                powerShell.Dispose();
+                _activePowerShell = null;
+                if (ReferenceEquals(_activeEventWriter, channel.Writer))
+                {
+                    _activeEventWriter = null;
+                }
+                _executionGate.Release();
+            }
+        }, cancellationToken);
+
+        return channel.Reader;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (TryResumeDebugger(DebugResumeActionKind.Stop))
+        {
+            return Task.CompletedTask;
+        }
+
+        _activePowerShell?.Stop();
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        Parser.ParseInput(scriptText, out _, out var parseErrors);
+
+        IReadOnlyList<ParseIssue> issues = parseErrors
+            .Select(error => new ParseIssue(
+                error.Message,
+                error.Extent.StartLineNumber,
+                error.Extent.StartColumnNumber,
+                error.Extent.Text))
+            .ToArray();
+
+        return Task.FromResult(issues);
+    }
+
+    public Task<IReadOnlyList<CompletionItem>> CompleteAsync(
+        string scriptText,
+        int cursorIndex,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return CompleteInternalAsync(scriptText, cursorIndex, cancellationToken);
+    }
+
+    public async Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var synopsis = await InvokeScalarAsync(
+            $"(Get-Help {EscapeSingleQuoted(commandName)}).Synopsis | Out-String",
+            cancellationToken).ConfigureAwait(false);
+
+        var full = await InvokeScalarAsync(
+            $"Get-Help {EscapeSingleQuoted(commandName)} -Full | Out-String -Width 200",
+            cancellationToken).ConfigureAwait(false);
+
+        var detailed = await InvokeScalarAsync(
+            $"Get-Help {EscapeSingleQuoted(commandName)} -Detailed | Out-String -Width 200",
+            cancellationToken).ConfigureAwait(false);
+
+        var concise = await InvokeScalarAsync(
+            $"Get-Help {EscapeSingleQuoted(commandName)} | Out-String -Width 200",
+            cancellationToken).ConfigureAwait(false);
+
+        var examples = await InvokeScalarAsync(
+            $"Get-Help {EscapeSingleQuoted(commandName)} -Examples | Out-String -Width 200",
+            cancellationToken).ConfigureAwait(false);
+
+        return new HelpContent(commandName, synopsis, full, detailed, concise, examples);
+    }
+
+    public async Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default)
+    {
+        var records = await InvokeObjectsAsync(
+            "Get-PSDrive | Select-Object Name, Root, Description, CurrentLocation, @{Name='ProviderName';Expression={$_.Provider.Name}}",
+            cancellationToken).ConfigureAwait(false);
+
+        return records
+            .Select(record => new ProviderEntry(
+                GetStringProperty(record, "Name"),
+                GetStringProperty(record, "CurrentLocation", GetStringProperty(record, "Root")),
+                true,
+                GetStringProperty(record, "ProviderName"),
+                GetStringProperty(record, "Root"),
+                GetStringProperty(record, "Description"),
+                record))
+            .ToArray();
+    }
+
+    public async Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var scriptText =
+            "Get-ChildItem -Path " + EscapeSingleQuoted(path) +
+            " | Select-Object Name, FullName, PSPath, PSIsContainer, @{Name='ProviderName';Expression={$_.PSProvider.Name}}";
+
+        var records = await InvokeObjectsAsync(
+            scriptText,
+            cancellationToken).ConfigureAwait(false);
+
+        return records
+            .Select(record => new ProviderEntry(
+                GetStringProperty(record, "Name"),
+                GetStringProperty(record, "FullName", GetStringProperty(record, "PSPath")),
+                GetBoolProperty(record, "PSIsContainer"),
+                GetStringProperty(record, "ProviderName"),
+                null,
+                null,
+                record))
+            .ToArray();
+    }
+
+    public async Task<BreakpointInfo?> ToggleLineBreakpointAsync(
+        string sourcePath,
+        int line,
+        int column = 0,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            var existing = _runspace.Debugger.GetBreakpoints()
+                .OfType<LineBreakpoint>()
+                .FirstOrDefault(breakpoint =>
+                    string.Equals(breakpoint.Script, sourcePath, StringComparison.OrdinalIgnoreCase) &&
+                    breakpoint.Line == line &&
+                    breakpoint.Column == column);
+
+            if (existing is not null)
+            {
+                _runspace.Debugger.RemoveBreakpoint(existing);
+                return null;
+            }
+
+            var breakpoint = _runspace.Debugger.SetLineBreakpoint(sourcePath, line, column, action: null);
+            return ToBreakpointInfo(breakpoint);
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
+    public Task<IReadOnlyList<BreakpointInfo>> GetBreakpointsAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyList<BreakpointInfo> breakpoints = _runspace.Debugger.GetBreakpoints()
+            .Select(ToBreakpointInfo)
+            .ToArray();
+
+        return Task.FromResult(breakpoints);
+    }
+
+    public Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!TryResumeDebugger(action))
+        {
+            throw new InvalidOperationException("The debugger is not currently stopped.");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        DebuggerCommandRequest request;
+
+        lock (_debugSync)
+        {
+            if (!_isDebuggerStopped)
+            {
+                throw new InvalidOperationException("The debugger is not currently stopped.");
+            }
+
+            request = new DebuggerCommandRequest(commandText);
+            _debugCommandQueue.Enqueue(request);
+        }
+
+        return await request.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        TryResumeDebugger(DebugResumeActionKind.Stop);
+        _activePowerShell?.Stop();
+        await _executionGate.WaitAsync().ConfigureAwait(false);
+
+        try
+        {
+            _runspace.Debugger.DebuggerStop -= HandleDebuggerStop;
+            _runspace.Debugger.BreakpointUpdated -= HandleBreakpointUpdated;
+            _activePowerShell?.Dispose();
+            await Task.Run(() => _runspace.Dispose()).ConfigureAwait(false);
+        }
+        finally
+        {
+            _executionGate.Dispose();
+        }
+    }
+
+    private async Task<string> InvokeScalarAsync(string scriptText, CancellationToken cancellationToken)
+    {
+        var objects = await InvokeObjectsAsync(scriptText, cancellationToken).ConfigureAwait(false);
+        return string.Join(Environment.NewLine, objects.Select(static item => item?.ToString()).Where(static item => !string.IsNullOrWhiteSpace(item)));
+    }
+
+    private async Task<IReadOnlyList<PSObject>> InvokeObjectsAsync(string scriptText, CancellationToken cancellationToken)
+    {
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            using var powerShell = System.Management.Automation.PowerShell.Create();
+            powerShell.Runspace = _runspace;
+            powerShell.AddScript(scriptText, useLocalScope: true);
+
+            var result = await Task.Run(() => powerShell.Invoke(), cancellationToken).ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<CompletionItem>> CompleteInternalAsync(
+        string scriptText,
+        int cursorIndex,
+        CancellationToken cancellationToken)
+    {
+        if (_isDebuggerStopped)
+        {
+            return Array.Empty<CompletionItem>();
+        }
+
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            using var completionPowerShell = System.Management.Automation.PowerShell.Create();
+            completionPowerShell.Runspace = _runspace;
+
+            var completion = CommandCompletion.CompleteInput(
+                scriptText,
+                cursorIndex,
+                options: null,
+                completionPowerShell);
+
+            return completion.CompletionMatches
+                .Select(static item => new CompletionItem(item.CompletionText, item.ListItemText, item.ToolTip))
+                .ToArray();
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
+    private void HandleDebuggerStop(object? sender, DebuggerStopEventArgs eventArgs)
+    {
+        var stopInfo = BuildDebugStopInfo(eventArgs);
+        var resumeSource = new TaskCompletionSource<DebugResumeActionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_debugSync)
+        {
+            _debugResumeSource = resumeSource;
+            _isDebuggerStopped = true;
+        }
+
+        WriteEvent(_activeEventWriter, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
+
+        DebugResumeActionKind action;
+
+        try
+        {
+            while (true)
+            {
+                if (resumeSource.Task.IsCompleted)
+                {
+                    action = resumeSource.Task.GetAwaiter().GetResult();
+                    break;
+                }
+
+                DebuggerCommandRequest? request = null;
+                lock (_debugSync)
+                {
+                    if (_debugCommandQueue.Count > 0)
+                    {
+                        request = _debugCommandQueue.Dequeue();
+                    }
+                }
+
+                if (request is null)
+                {
+                    Thread.Sleep(15);
+                    continue;
+                }
+
+                request.Completion.TrySetResult(ExecuteDebuggerCommandWhileStopped(request.CommandText));
+            }
+        }
+        finally
+        {
+            FailPendingDebuggerCommands();
+            lock (_debugSync)
+            {
+                _debugResumeSource = null;
+                _isDebuggerStopped = false;
+                _debugVariableValues.Clear();
+            }
+        }
+
+        eventArgs.ResumeAction = action switch
+        {
+            DebugResumeActionKind.StepInto => DebuggerResumeAction.StepInto,
+            DebugResumeActionKind.StepOut => DebuggerResumeAction.StepOut,
+            DebugResumeActionKind.StepOver => DebuggerResumeAction.StepOver,
+            DebugResumeActionKind.Stop => DebuggerResumeAction.Stop,
+            _ => DebuggerResumeAction.Continue
+        };
+
+        WriteEvent(_activeEventWriter, new DebuggerResumedEvent(action, DateTimeOffset.UtcNow));
+    }
+
+    private void HandleBreakpointUpdated(object? sender, BreakpointUpdatedEventArgs eventArgs)
+    {
+        var breakpoint = eventArgs.UpdateType == BreakpointUpdateType.Removed
+            ? null
+            : ToBreakpointInfo(eventArgs.Breakpoint);
+
+        WriteEvent(_activeEventWriter, new BreakpointChangedEvent(
+            breakpoint,
+            eventArgs.UpdateType == BreakpointUpdateType.Removed,
+            DateTimeOffset.UtcNow));
+    }
+
+    private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs)
+    {
+        var callStack = _runspace.Debugger.GetCallStack().ToArray();
+        var firstFrame = callStack.FirstOrDefault();
+        var locals = new List<DebugVariableInfo>();
+        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+        if (firstFrame is not null)
+        {
+            foreach (var entry in firstFrame.GetFrameVariables())
+            {
+                var name = GetVariableName(entry);
+                var value = GetVariableValue(entry);
+                values[name] = value;
+                locals.Add(new DebugVariableInfo(
+                    name,
+                    value?.GetType().FullName ?? "null",
+                    value?.ToString() ?? "<null>"));
+            }
+        }
+
+        lock (_debugSync)
+        {
+            _debugVariableValues = values;
+        }
+
+        return new DebugStopInfo(
+            eventArgs.InvocationInfo.ScriptName ?? string.Empty,
+            eventArgs.InvocationInfo.ScriptLineNumber,
+            eventArgs.InvocationInfo.OffsetInLine,
+            firstFrame?.FunctionName ?? string.Empty,
+            eventArgs.InvocationInfo.InvocationName ?? string.Empty,
+            eventArgs.Breakpoints.Select(ToBreakpointInfo).ToArray(),
+            callStack.Select(static frame => frame.ToString()).ToArray(),
+            locals);
+    }
+
+    private bool TryResumeDebugger(DebugResumeActionKind action)
+    {
+        TaskCompletionSource<DebugResumeActionKind>? resumeSource;
+
+        lock (_debugSync)
+        {
+            resumeSource = _debugResumeSource;
+        }
+
+        return resumeSource?.TrySetResult(action) == true;
+    }
+
+    private void FailPendingDebuggerCommands()
+    {
+        lock (_debugSync)
+        {
+            while (_debugCommandQueue.Count > 0)
+            {
+                var request = _debugCommandQueue.Dequeue();
+                request.Completion.TrySetException(new InvalidOperationException("The debugger resumed before the command could be executed."));
+            }
+        }
+    }
+
+    private static string GetVariableName(KeyValuePair<string, PSVariable> entry) => entry.Key;
+
+    private static object? GetVariableValue(KeyValuePair<string, PSVariable> entry) => entry.Value.Value;
+
+    private static string GetVariableName(DictionaryEntry entry) => entry.Key?.ToString() ?? string.Empty;
+
+    private static object? GetVariableValue(DictionaryEntry entry) =>
+        entry.Value is PSVariable variable ? variable.Value : entry.Value;
+
+    internal void WriteHostText(string text, bool appendNewLine)
+    {
+        lock (_consoleSync)
+        {
+            var normalized = StripAnsiSequences(text).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            _pendingConsoleLine.Append(normalized);
+
+            if (appendNewLine)
+            {
+                _pendingConsoleLine.Append('\n');
+            }
+
+            EmitPendingConsoleLinesLocked();
+        }
+    }
+
+    private static string BuildExecutionScript(string scriptText, string resultVariableName) =>
+        $$"""
+        $global:{{resultVariableName}} = [System.Collections.ArrayList]::new()
+        $PSStyle.OutputRendering = 'PlainText'
+        . {
+        {{scriptText}}
+        } | ForEach-Object {
+            [void]$global:{{resultVariableName}}.Add($_)
+            $_
+        } | Out-Default
+        """;
+
+    private IReadOnlyList<object?> ReadCapturedOutput(string resultVariableName)
+    {
+        var captured = _runspace.SessionStateProxy.GetVariable(resultVariableName);
+        _runspace.SessionStateProxy.SetVariable(resultVariableName, null);
+
+        if (captured is null)
+        {
+            return Array.Empty<object?>();
+        }
+
+        if (captured is not string && captured is IEnumerable enumerable)
+        {
+            var results = new List<object?>();
+            foreach (var item in enumerable)
+            {
+                results.Add(item);
+            }
+
+            return results;
+        }
+
+        return [captured];
+    }
+
+    private static object? UnwrapPsObject(object? value)
+    {
+        while (value is PSObject psObject)
+        {
+            if (ShouldPreservePsObject(psObject))
+            {
+                return psObject;
+            }
+
+            value = psObject.BaseObject;
+        }
+
+        return value;
+    }
+
+    private static bool ShouldPreservePsObject(PSObject psObject)
+    {
+        if (psObject.BaseObject is PSCustomObject)
+        {
+            return true;
+        }
+
+        foreach (var property in psObject.Properties)
+        {
+            if (property is null)
+            {
+                continue;
+            }
+
+            if (property.MemberType is PSMemberTypes.NoteProperty or PSMemberTypes.ScriptProperty or PSMemberTypes.AliasProperty)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void ResetPendingConsoleBuffer()
+    {
+        lock (_consoleSync)
+        {
+            _pendingConsoleLine.Clear();
+        }
+    }
+
+    private void FlushPendingConsoleBuffer()
+    {
+        lock (_consoleSync)
+        {
+            if (_pendingConsoleLine.Length == 0)
+            {
+                return;
+            }
+
+            var line = _pendingConsoleLine.ToString();
+            CaptureConsoleLineLocked(line);
+            WriteEvent(_activeEventWriter, new ConsoleTextReceivedEvent(line, DateTimeOffset.UtcNow));
+            _pendingConsoleLine.Clear();
+        }
+    }
+
+    private void EmitPendingConsoleLinesLocked()
+    {
+        while (true)
+        {
+            var newlineIndex = FindNewLineIndex(_pendingConsoleLine);
+            if (newlineIndex < 0)
+            {
+                return;
+            }
+
+            var line = _pendingConsoleLine.ToString(0, newlineIndex);
+            _pendingConsoleLine.Remove(0, newlineIndex + 1);
+            CaptureConsoleLineLocked(line);
+            WriteEvent(_activeEventWriter, new ConsoleTextReceivedEvent(line, DateTimeOffset.UtcNow));
+        }
+    }
+
+    private void BeginConsoleCapture()
+    {
+        lock (_consoleSync)
+        {
+            _capturedConsoleLines = [];
+        }
+    }
+
+    private IReadOnlyList<string> EndConsoleCapture()
+    {
+        lock (_consoleSync)
+        {
+            var lines = _capturedConsoleLines?.ToArray() ?? [];
+            _capturedConsoleLines = null;
+            return lines;
+        }
+    }
+
+    private void CaptureConsoleLineLocked(string line)
+    {
+        _capturedConsoleLines?.Add(line);
+    }
+
+    private static int FindNewLineIndex(StringBuilder builder)
+    {
+        for (var index = 0; index < builder.Length; index++)
+        {
+            if (builder[index] == '\n')
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static string StripAnsiSequences(string text) => AnsiSequenceRegex.Replace(text, string.Empty);
+
+    private static string GetOutputDisplayText(object? value)
+    {
+        if (value is null)
+        {
+            return string.Empty;
+        }
+
+        if (value is string text)
+        {
+            return text;
+        }
+
+        var directText = SafeObjectToString(value);
+        var type = value.GetType();
+        if (!string.IsNullOrWhiteSpace(directText) &&
+            !string.Equals(directText, type.FullName, StringComparison.Ordinal) &&
+            !string.Equals(directText, type.Name, StringComparison.Ordinal))
+        {
+            return directText;
+        }
+
+        var psProperties = PSObject.AsPSObject(value).Properties
+            .Where(static property => property is not null && property.IsGettable)
+            .Take(6)
+            .Select(property =>
+            {
+                try
+                {
+                    return $"{property.Name}={SafeObjectToString(property.Value)}";
+                }
+                catch (Exception exception)
+                {
+                    return $"{property.Name}=<error: {exception.Message}>";
+                }
+            })
+            .Where(static textValue => !string.IsNullOrWhiteSpace(textValue))
+            .ToArray();
+
+        if (psProperties.Length > 0)
+        {
+            return string.Join("; ", psProperties);
+        }
+
+        var properties = type.GetProperties()
+            .Where(static property => property.GetIndexParameters().Length == 0)
+            .Take(6)
+            .Select(property =>
+            {
+                try
+                {
+                    return $"{property.Name}={SafeObjectToString(property.GetValue(value))}";
+                }
+                catch (Exception exception)
+                {
+                    return $"{property.Name}=<error: {exception.Message}>";
+                }
+            })
+            .Where(static textValue => !string.IsNullOrWhiteSpace(textValue))
+            .ToArray();
+
+        return properties.Length > 0
+            ? string.Join("; ", properties)
+            : type.Name;
+    }
+
+    private static string SafeObjectToString(object? value)
+    {
+        try
+        {
+            return value?.ToString() ?? string.Empty;
+        }
+        catch (Exception exception)
+        {
+            return $"<error: {exception.Message}>";
+        }
+    }
+
+    private bool TryEvaluateStoppedExpression(string commandText, out object? value)
+    {
+        value = null;
+        var expression = NormalizeDebuggerExpression(commandText);
+        if (string.IsNullOrWhiteSpace(expression) || expression[0] != '$')
+        {
+            return false;
+        }
+
+        var firstDot = expression.IndexOf('.');
+        var variableToken = firstDot >= 0 ? expression[..firstDot] : expression;
+        var members = firstDot >= 0
+            ? expression[(firstDot + 1)..].Split('.', StringSplitOptions.RemoveEmptyEntries)
+            : Array.Empty<string>();
+
+        lock (_debugSync)
+        {
+            if (!_debugVariableValues.TryGetValue(variableToken.TrimStart('$'), out value) &&
+                !_debugVariableValues.TryGetValue(variableToken, out value))
+            {
+                value = TryGetDebuggerVariableValue(variableToken);
+                if (value is null)
+                {
+                    return false;
+                }
+            }
+        }
+
+        foreach (var member in members)
+        {
+            if (!TryReadMemberValue(value, member, out value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private ExecutionSummary ExecuteDebuggerCommandWhileStopped(string commandText)
+    {
+        var output = new PSDataCollection<PSObject>();
+        var command = new PSCommand().AddScript(commandText, useLocalScope: true);
+        var outputObjects = new List<object?>();
+        var errors = new List<string>();
+        BeginConsoleCapture();
+
+        try
+        {
+            _runspace.Debugger.ProcessCommand(command, output);
+            FlushPendingConsoleBuffer();
+
+            foreach (var item in output)
+            {
+                var value = item.BaseObject;
+                outputObjects.Add(value);
+                WriteEvent(_activeEventWriter, new OutputReceivedEvent(GetOutputDisplayText(item), value, DateTimeOffset.UtcNow));
+            }
+
+            if (outputObjects.Count == 0 && TryEvaluateStoppedExpression(commandText, out var evaluatedValue))
+            {
+                outputObjects.Add(evaluatedValue);
+                WriteEvent(_activeEventWriter, new OutputReceivedEvent(GetOutputDisplayText(evaluatedValue), evaluatedValue, DateTimeOffset.UtcNow));
+            }
+        }
+        catch (RuntimeException runtimeException)
+        {
+            errors.Add(runtimeException.Message);
+            WriteEvent(_activeEventWriter, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow));
+        }
+        catch (Exception exception)
+        {
+            errors.Add(exception.Message);
+            WriteEvent(_activeEventWriter, new ErrorReceivedEvent(exception.Message, DateTimeOffset.UtcNow));
+        }
+        finally
+        {
+            foreach (var consoleLine in EndConsoleCapture())
+            {
+                if (!string.IsNullOrWhiteSpace(consoleLine))
+                {
+                    outputObjects.Add(consoleLine);
+                }
+            }
+        }
+
+        return new ExecutionSummary(commandText, false, outputObjects.AsReadOnly(), errors.AsReadOnly());
+    }
+
+    private object? TryGetDebuggerVariableValue(string variableToken)
+    {
+        var normalizedName = variableToken.TrimStart('$');
+        var candidates = new[]
+        {
+            normalizedName,
+            variableToken,
+            $"local:{normalizedName}",
+            $"script:{normalizedName}",
+            $"global:{normalizedName}"
+        };
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                var result = _runspace.SessionStateProxy.GetVariable(candidate);
+                if (result is not null)
+                {
+                    return result;
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        return null;
+    }
+
+    private static string NormalizeDebuggerExpression(string commandText)
+    {
+        var trimmed = commandText.Trim();
+        const string prefix = "Write-Output (";
+        if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith(')'))
+        {
+            return trimmed.Substring(prefix.Length, trimmed.Length - prefix.Length - 1).Trim();
+        }
+
+        return trimmed;
+    }
+
+    private static bool TryReadMemberValue(object? source, string memberName, out object? value)
+    {
+        value = null;
+        if (source is null)
+        {
+            return false;
+        }
+
+        var psProperty = PSObject.AsPSObject(source).Properties[memberName];
+        if (psProperty is not null)
+        {
+            value = psProperty.Value;
+            return true;
+        }
+
+        var property = source.GetType().GetProperty(memberName);
+        if (property is not null && property.GetIndexParameters().Length == 0)
+        {
+            value = property.GetValue(source);
+            return true;
+        }
+
+        var field = source.GetType().GetField(memberName);
+        if (field is not null)
+        {
+            value = field.GetValue(source);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static BreakpointInfo ToBreakpointInfo(Breakpoint breakpoint) =>
+        breakpoint switch
+        {
+            LineBreakpoint lineBreakpoint => new BreakpointInfo(
+                lineBreakpoint.Id,
+                lineBreakpoint.Script ?? string.Empty,
+                lineBreakpoint.Line,
+                lineBreakpoint.Column,
+                lineBreakpoint.Enabled),
+            _ => new BreakpointInfo(
+                breakpoint.Id,
+                breakpoint.Script ?? string.Empty,
+                0,
+                0,
+                breakpoint.Enabled)
+        };
+
+    private static void WriteEvent(ChannelWriter<SessionEvent>? writer, SessionEvent sessionEvent)
+    {
+        writer?.TryWrite(sessionEvent);
+    }
+
+    private static string EscapeSingleQuoted(string text) => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'";
+
+    private static string GetStringProperty(PSObject record, string propertyName, string? fallback = null)
+    {
+        var property = record.Properties[propertyName];
+        return property?.Value?.ToString() ?? fallback ?? string.Empty;
+    }
+
+    private static bool GetBoolProperty(PSObject record, string propertyName)
+    {
+        var property = record.Properties[propertyName];
+        return property?.Value is bool value && value;
+    }
+
+    private sealed class DebuggerCommandRequest
+    {
+        public DebuggerCommandRequest(string commandText)
+        {
+            CommandText = commandText;
+        }
+
+        public string CommandText { get; }
+
+        public TaskCompletionSource<ExecutionSummary> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class SessionPsHost : PSHost
+    {
+        private readonly Guid _instanceId = Guid.NewGuid();
+        private readonly SessionPsHostUserInterface _ui;
+
+        public SessionPsHost(PowerShellSession session)
+        {
+            _ui = new SessionPsHostUserInterface(session);
+        }
+
+        public override CultureInfo CurrentCulture => CultureInfo.CurrentCulture;
+
+        public override CultureInfo CurrentUICulture => CultureInfo.CurrentUICulture;
+
+        public override Guid InstanceId => _instanceId;
+
+        public override string Name => "PowerShell Analyzer Session Host";
+
+        public override PSHostUserInterface UI => _ui;
+
+        public override Version Version => new(1, 0);
+
+        public override void EnterNestedPrompt()
+        {
+        }
+
+        public override void ExitNestedPrompt()
+        {
+        }
+
+        public override void NotifyBeginApplication()
+        {
+        }
+
+        public override void NotifyEndApplication()
+        {
+        }
+
+        public override void SetShouldExit(int exitCode)
+        {
+        }
+    }
+
+    private sealed class SessionPsHostUserInterface(PowerShellSession session) : PSHostUserInterface
+    {
+        private readonly SessionRawUserInterface _rawUi = new();
+
+        public override PSHostRawUserInterface RawUI => _rawUi;
+
+        public override Dictionary<string, PSObject> Prompt(string caption, string message, Collection<FieldDescription> descriptions) =>
+            [];
+
+        public override int PromptForChoice(string caption, string message, Collection<ChoiceDescription> choices, int defaultChoice) =>
+            defaultChoice >= 0 ? defaultChoice : 0;
+
+        public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName) =>
+            new(userName ?? string.Empty, new SecureString());
+
+        public override PSCredential PromptForCredential(
+            string caption,
+            string message,
+            string userName,
+            string targetName,
+            PSCredentialTypes allowedCredentialTypes,
+            PSCredentialUIOptions options) =>
+            new(userName ?? string.Empty, new SecureString());
+
+        public override string ReadLine() => string.Empty;
+
+        public override SecureString ReadLineAsSecureString() => new();
+
+        public override void Write(string value) => session.WriteHostText(value, appendNewLine: false);
+
+        public override void Write(ConsoleColor foregroundColor, ConsoleColor backgroundColor, string value) =>
+            session.WriteHostText(value, appendNewLine: false);
+
+        public override void WriteLine(string value) => session.WriteHostText(value, appendNewLine: true);
+
+        public override void WriteLine() => session.WriteHostText(string.Empty, appendNewLine: true);
+
+        public override void WriteDebugLine(string message)
+        {
+        }
+
+        public override void WriteErrorLine(string value)
+        {
+        }
+
+        public override void WriteProgress(long sourceId, ProgressRecord record)
+        {
+        }
+
+        public override void WriteVerboseLine(string message)
+        {
+        }
+
+        public override void WriteWarningLine(string message)
+        {
+        }
+    }
+
+    private sealed class SessionRawUserInterface : PSHostRawUserInterface
+    {
+        private ConsoleColor _backgroundColor = ConsoleColor.Black;
+        private Size _bufferSize = new(200, 9000);
+        private Coordinates _cursorPosition = new(0, 0);
+        private int _cursorSize = 1;
+        private ConsoleColor _foregroundColor = ConsoleColor.Gray;
+        private Size _windowSize = new(200, 60);
+        private Coordinates _windowPosition = new(0, 0);
+        private string _windowTitle = "PowerShell Analyzer";
+
+        public override ConsoleColor BackgroundColor
+        {
+            get => _backgroundColor;
+            set => _backgroundColor = value;
+        }
+
+        public override Size BufferSize
+        {
+            get => _bufferSize;
+            set => _bufferSize = value;
+        }
+
+        public override Coordinates CursorPosition
+        {
+            get => _cursorPosition;
+            set => _cursorPosition = value;
+        }
+
+        public override int CursorSize
+        {
+            get => _cursorSize;
+            set => _cursorSize = value;
+        }
+
+        public override ConsoleColor ForegroundColor
+        {
+            get => _foregroundColor;
+            set => _foregroundColor = value;
+        }
+
+        public override bool KeyAvailable => false;
+
+        public override Size MaxPhysicalWindowSize => _windowSize;
+
+        public override Size MaxWindowSize => _windowSize;
+
+        public override Coordinates WindowPosition
+        {
+            get => _windowPosition;
+            set => _windowPosition = value;
+        }
+
+        public override Size WindowSize
+        {
+            get => _windowSize;
+            set => _windowSize = value;
+        }
+
+        public override string WindowTitle
+        {
+            get => _windowTitle;
+            set => _windowTitle = value;
+        }
+
+        public override void FlushInputBuffer()
+        {
+        }
+
+        public override BufferCell[,] GetBufferContents(Rectangle rectangle) =>
+            throw new NotSupportedException();
+
+        public override KeyInfo ReadKey(ReadKeyOptions options) =>
+            throw new NotSupportedException();
+
+        public override void ScrollBufferContents(Rectangle source, Coordinates destination, Rectangle clip, BufferCell fill)
+        {
+        }
+
+        public override void SetBufferContents(Coordinates origin, BufferCell[,] contents)
+        {
+        }
+
+        public override void SetBufferContents(Rectangle rectangle, BufferCell fill)
+        {
+        }
+    }
+}

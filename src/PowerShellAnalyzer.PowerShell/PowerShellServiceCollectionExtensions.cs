@@ -1,0 +1,13 @@
+using Microsoft.Extensions.DependencyInjection;
+using PowerShellAnalyzer.Application.Abstractions;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public static class PowerShellServiceCollectionExtensions
+{
+    public static IServiceCollection AddPowerShellAnalyzerPowerShell(this IServiceCollection services)
+    {
+        services.AddSingleton<IPowerShellSessionManager, PowerShellSessionManager>();
+        return services;
+    }
+}

@@ -1,0 +1,622 @@
+using System.Diagnostics;
+using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class PowerShellSessionIntegrationTests
+{
+    [Fact]
+    public async Task StreamsOutputAndProgressFromRealScript()
+    {
+        await using var session = new PowerShellSession("integration-streaming");
+
+        var script = """
+            $ProgressPreference = 'Continue'
+            1..3 | ForEach-Object {
+                Write-Output "tick:$($_)"
+                Write-Progress -Activity 'Streaming' -Status "step:$($_)" -PercentComplete ($_ * 33)
+                Start-Sleep -Milliseconds 150
+            }
+            Write-Warning 'warning-finished'
+            """;
+
+        var stopwatch = Stopwatch.StartNew();
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script));
+        var firstMeaningfulEvent = await ReadUntilAsync(
+            reader,
+            static item => item is ConsoleTextReceivedEvent or ProgressUpdatedEvent,
+            TimeSpan.FromSeconds(2));
+
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1));
+        Assert.NotNull(firstMeaningfulEvent);
+
+        var events = await ReadRemainingAsync(reader);
+        if (firstMeaningfulEvent is not null)
+        {
+            events = [firstMeaningfulEvent, .. events];
+        }
+
+        var outputs = events.OfType<OutputReceivedEvent>().Select(static output => output.Text).ToArray();
+
+        Assert.Contains("tick:1", outputs);
+        Assert.Contains("tick:2", outputs);
+        Assert.Contains("tick:3", outputs);
+        Assert.NotEmpty(events.OfType<ProgressUpdatedEvent>());
+        Assert.Single(events.OfType<WarningReceivedEvent>(), static warning => warning.Text.Contains("warning-finished", StringComparison.Ordinal));
+        Assert.Single(events.OfType<ExecutionCompletedEvent>());
+    }
+
+    [Fact]
+    public async Task ParsesInvalidScriptAndReturnsLineInformation()
+    {
+        await using var session = new PowerShellSession("integration-parse");
+
+        var issues = await session.ParseAsync("Get-Process | ForEach-Object {");
+
+        Assert.NotEmpty(issues);
+        Assert.Equal(1, issues[0].Line);
+    }
+
+    [Fact]
+    public async Task ReturnsHelpForBuiltInCmdlet()
+    {
+        await using var session = new PowerShellSession("integration-help");
+
+        var help = await session.GetHelpAsync("Get-Process");
+
+        Assert.Equal("Get-Process", help.CommandName);
+        Assert.Contains("Get-Process", help.FullText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(string.IsNullOrWhiteSpace(help.Synopsis));
+    }
+
+    [Fact]
+    public async Task ReturnsProviderDrives()
+    {
+        await using var session = new PowerShellSession("integration-drives");
+
+        var drives = await session.GetDrivesAsync();
+
+        Assert.NotEmpty(drives);
+        Assert.Contains(drives, drive => drive.ProviderName.Length > 0);
+        Assert.Contains(drives, static drive => drive.RawValue is not null);
+    }
+
+    [Fact]
+    public async Task ReturnsChildrenForRealFileSystemPath()
+    {
+        await using var session = new PowerShellSession("integration-provider-children");
+        var repoRoot = TestPaths.FindRepoRoot();
+
+        var children = await session.GetChildrenAsync(repoRoot);
+
+        Assert.NotEmpty(children);
+        Assert.Contains(children, static child => child.Name.Equals("src", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(children, static child => child.IsContainer);
+        Assert.Contains(children, static child => child.RawValue is not null);
+    }
+
+    [Fact]
+    public async Task ExecutesFullPs1Fixture()
+    {
+        await using var session = new PowerShellSession("integration-script-file");
+        var scriptPath = TestPaths.GetFixturePath("full-script.ps1");
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath));
+        var events = await ReadRemainingAsync(reader);
+        var outputs = events.OfType<OutputReceivedEvent>().ToArray();
+
+        Assert.Contains(outputs, output => output.Text == "script-start");
+        Assert.Contains(outputs, output => output.Text == "script-end");
+        Assert.Contains(outputs, output => output.Value is System.Xml.XmlDocument);
+        Assert.NotEmpty(events.OfType<ProgressUpdatedEvent>());
+    }
+
+    [Fact]
+    public async Task ImportsModuleAndExecutesExportedFunction()
+    {
+        await using var session = new PowerShellSession("integration-module");
+        var modulePath = TestPaths.GetFixturePath("SampleModule", "SampleModule.psm1");
+        var escapedPath = modulePath.Replace("'", "''", StringComparison.Ordinal);
+
+        var script = $"""
+            Import-Module '{escapedPath}' -Force
+            Get-SampleModuleResult -Name 'Codex'
+            """;
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script, ExecutionKind.Module));
+        var events = await ReadRemainingAsync(reader);
+
+        Assert.NotEmpty(events.OfType<VerboseReceivedEvent>());
+        Assert.Contains(events.OfType<OutputReceivedEvent>(), static output => output.Text.Contains("Codex", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ReturnsCompletionMatchesForBuiltInCmdlet()
+    {
+        await using var session = new PowerShellSession("integration-completion");
+
+        var completions = await session.CompleteAsync("Get-Pro", "Get-Pro".Length);
+
+        Assert.Contains(completions, static item => item.CompletionText.Contains("Get-Process", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ReturnsCompletionMatchesForDotNetStaticMembers()
+    {
+        await using var session = new PowerShellSession("integration-completion-dotnet-static");
+
+        var script = "[string]::Is";
+        var completions = await session.CompleteAsync(script, script.Length);
+
+        Assert.Contains(
+            completions,
+            static item => CompletionContains(item, "IsNullOrEmpty") || CompletionContains(item, "IsNullOrWhiteSpace"));
+    }
+
+    [Fact]
+    public async Task ReturnsCompletionMatchesForDotNetInstanceMembers()
+    {
+        await using var session = new PowerShellSession("integration-completion-dotnet-instance");
+
+        var script = """
+            $process = [System.Diagnostics.Process]::GetCurrentProcess()
+            $process.
+            """;
+
+        var completions = await session.CompleteAsync(script, script.Length);
+
+        Assert.Contains(
+            completions,
+            static item => CompletionContains(item, "Kill") || CompletionContains(item, "Id") || CompletionContains(item, "ProcessName"));
+    }
+
+    [Fact]
+    public async Task ReturnsCompletionMatchesForPowerShellObjectMembers()
+    {
+        await using var session = new PowerShellSession("integration-completion-psobject");
+
+        var script = """
+            $item = [pscustomobject]@{
+                Name = 'alpha'
+                Count = 3
+            }
+            $item.
+            """;
+
+        var completions = await session.CompleteAsync(script, script.Length);
+
+        Assert.Contains(completions, static item => CompletionContains(item, "Name"));
+        Assert.Contains(completions, static item => CompletionContains(item, "Count"));
+    }
+
+    [Fact]
+    public async Task ReturnsCompletionMatchesForCmdletParameters()
+    {
+        await using var session = new PowerShellSession("integration-completion-parameters");
+
+        var script = "Get-Process -Na";
+        var completions = await session.CompleteAsync(script, script.Length);
+
+        Assert.Contains(completions, static item => CompletionContains(item, "-Name"));
+    }
+
+    [Fact]
+    public async Task ReturnsCompletionMatchesForVariables()
+    {
+        await using var session = new PowerShellSession("integration-completion-variables");
+        await ReadRemainingAsync(await session.ExecuteAsync(new ExecutionRequest("$sampleVariable = 'alpha'")));
+
+        var script = "$sam";
+        var completions = await session.CompleteAsync(script, script.Length);
+
+        Assert.Contains(completions, static item => CompletionContains(item, "$sampleVariable"));
+    }
+
+    [Fact]
+    public async Task ReturnsCompletionMatchesForAliases()
+    {
+        await using var session = new PowerShellSession("integration-completion-aliases");
+
+        var script = "gps";
+        var completions = await session.CompleteAsync(script, script.Length);
+
+        Assert.Contains(
+            completions,
+            static item => CompletionContains(item, "gps") || CompletionContains(item, "Get-Process"));
+    }
+
+    [Fact]
+    public async Task StopsLongRunningStreamingCommand()
+    {
+        await using var session = new PowerShellSession("integration-stop");
+
+        var script = """
+            1..20 | ForEach-Object {
+                Write-Output "tick:$($_)"
+                Start-Sleep -Milliseconds 125
+            }
+            """;
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script, ExecutionKind.SingleLine));
+        var firstOutput = await ReadUntilAsync(
+            reader,
+            static item => item is ConsoleTextReceivedEvent,
+            TimeSpan.FromSeconds(2));
+
+        Assert.NotNull(firstOutput);
+
+        await session.StopAsync();
+
+        var remainingEvents = await ReadRemainingAsync(reader);
+        if (firstOutput is not null)
+        {
+            remainingEvents = [firstOutput, .. remainingEvents];
+        }
+
+        var completed = Assert.Single(remainingEvents.OfType<ExecutionCompletedEvent>());
+        Assert.True(completed.Summary.WasStopped);
+    }
+
+    [Fact]
+    public async Task ExecutesSnippetCatalogScriptAgainstRealRunspace()
+    {
+        var snippetCatalog = new FileSnippetCatalog(Path.Combine(TestPaths.FindRepoRoot(), "Agentworking", "Snippets"));
+        var snippet = Assert.Single(
+            await snippetCatalog.GetSnippetsAsync(),
+            static item => item.Name == "GetProcessGrid");
+
+        await using var session = new PowerShellSession("integration-snippet");
+        var reader = await session.ExecuteAsync(new ExecutionRequest(snippet.ScriptText, ExecutionKind.Selection, snippet.Name));
+        var events = await ReadRemainingAsync(reader);
+
+        var outputs = events.OfType<OutputReceivedEvent>().ToArray();
+
+        Assert.NotEmpty(outputs);
+        Assert.Contains(outputs, static output => output.Value is not null);
+    }
+
+    [Fact]
+    public async Task PersistsVariablesAcrossCommandsInOwnedRunspace()
+    {
+        await using var session = new PowerShellSession("integration-persistent-state");
+
+        await ReadRemainingAsync(await session.ExecuteAsync(new ExecutionRequest("$persistedGreeting = 'hello-state'")));
+        var reader = await session.ExecuteAsync(new ExecutionRequest("$persistedGreeting"));
+        var events = await ReadRemainingAsync(reader);
+
+        Assert.Contains(events.OfType<OutputReceivedEvent>(), static output => string.Equals(output.Text, "hello-state", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task StreamsMixedRealWorldResultShapes()
+    {
+        await using var session = new PowerShellSession("integration-mixed-results");
+
+        var script = """
+            [pscustomobject]@{ Name = 'alpha'; Count = 3; Created = [datetime]::UtcNow }
+            [xml]'<root><item>42</item></root>'
+            Get-Command Get-Process | Select-Object -First 1 Name, CommandType, Source
+            """;
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script));
+        var events = await ReadRemainingAsync(reader);
+        var outputs = events.OfType<OutputReceivedEvent>().ToArray();
+
+        Assert.Contains(outputs, static output => output.Value is System.Xml.XmlDocument);
+        Assert.Contains(outputs, static output => output.Text.Contains("alpha", StringComparison.Ordinal));
+        Assert.Contains(outputs, static output => output.Text.Contains("Get-Process", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task EmitsFormatterRenderedConsoleTextAlongsideBoundObjects()
+    {
+        await using var session = new PowerShellSession("integration-formatting");
+
+        var script = "Get-Process | Select-Object -First 2 Name, Id";
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script));
+        var events = await ReadRemainingAsync(reader);
+
+        var rawObjects = events.OfType<OutputReceivedEvent>().Where(static item => item.Value is not null).ToArray();
+        var consoleLines = events.OfType<ConsoleTextReceivedEvent>().Select(static item => item.Text).ToArray();
+
+        Assert.NotEmpty(rawObjects);
+        Assert.Contains(consoleLines, static line => line.Contains("Name", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ConsoleFormattingMatchesPwshForProcessTable()
+    {
+        await using var session = new PowerShellSession("parity-process-table");
+        var script = "Get-Process | Select-Object -First 3 Name, Id";
+
+        var actual = await CaptureDisplayTextAsync(session, new ExecutionRequest(script));
+        var expected = await RunPwshAndCaptureFormattedOutputAsync(script);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ConsoleFormattingMatchesPwshForMixedObjectScript()
+    {
+        await using var session = new PowerShellSession("parity-mixed-script");
+
+        var script = """
+            'alpha'
+            [pscustomobject]@{ Name = 'beta'; Count = 3; When = [datetime]'2026-03-14' }
+            Get-Command Get-Process | Select-Object -First 1 Name, CommandType
+            """;
+
+        var actual = await CaptureDisplayTextAsync(session, new ExecutionRequest(script));
+        var expected = await RunPwshAndCaptureFormattedOutputAsync(script);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ConsoleFormattingMatchesPwshForModuleOutput()
+    {
+        await using var session = new PowerShellSession("parity-module-output");
+        var modulePath = TestPaths.GetFixturePath("SampleModule", "SampleModule.psm1");
+        var escapedModulePath = modulePath.Replace("'", "''", StringComparison.Ordinal);
+
+        var script = $"""
+            Import-Module '{escapedModulePath}' -Force
+            Get-SampleModuleResult -Name 'Codex'
+            """;
+
+        var actual = await CaptureDisplayTextAsync(session, new ExecutionRequest(script, ExecutionKind.Module));
+        var expected = await RunPwshAndCaptureFormattedOutputAsync(script);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ConsoleFormattingMatchesPwshForInterleavedWarningsAndOutput()
+    {
+        await using var session = new PowerShellSession("parity-interleaved-streams");
+
+        var script = """
+            Write-Warning 'before-table'
+            Get-Process | Select-Object -First 1 Name, Id
+            Write-Warning 'after-table'
+            'done'
+            """;
+
+        var actual = await CaptureDisplayTextAsync(session, new ExecutionRequest(script));
+        var expected = await RunPwshAndCaptureFormattedOutputAsync(script);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ConsoleFormattingMatchesPwshForFixturePs1File()
+    {
+        await using var session = new PowerShellSession("parity-fixture-file");
+        var scriptPath = TestPaths.GetFixturePath("full-script.ps1");
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var request = new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath);
+
+        var actual = await CaptureDisplayTextAsync(session, request);
+        var expected = await RunPwshAndCaptureFormattedOutputAsync($"& '{escapedPath}'");
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ConsoleFormattingMatchesPwshForExplicitFormatList()
+    {
+        await using var session = new PowerShellSession("parity-format-list");
+
+        var script = """
+            [pscustomobject]@{
+                Name = 'alpha'
+                Count = 3
+                Enabled = $true
+            } | Format-List
+            """;
+
+        var actual = await CaptureDisplayTextAsync(session, new ExecutionRequest(script));
+        var expected = await RunPwshAndCaptureFormattedOutputAsync(script);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ConsoleFormattingMatchesPwshForOrderedHashtableProjection()
+    {
+        await using var session = new PowerShellSession("parity-ordered-hashtable");
+
+        var script = """
+            [pscustomobject][ordered]@{
+                Name = 'alpha'
+                Count = 3
+                State = 'Ready'
+            }
+            """;
+
+        var actual = await CaptureDisplayTextAsync(session, new ExecutionRequest(script));
+        var expected = await RunPwshAndCaptureFormattedOutputAsync(script);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task StopsAtBreakpointAndContinuesExecution()
+    {
+        await using var session = new PowerShellSession("integration-debugger");
+        var scriptPath = TestPaths.GetFixturePath("debug-script.ps1");
+
+        var breakpoint = await session.ToggleLineBreakpointAsync(scriptPath, line: 6);
+        Assert.NotNull(breakpoint);
+
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath));
+
+        var stoppedEvent = await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5));
+
+        var debuggerStop = Assert.IsType<DebuggerStoppedEvent>(stoppedEvent);
+        Assert.Equal(6, debuggerStop.StopInfo.Line);
+        Assert.Contains(debuggerStop.StopInfo.Breakpoints, static info => info.Line == 6);
+        Assert.NotEmpty(debuggerStop.StopInfo.CallStack);
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue);
+
+        var remainingEvents = await ReadRemainingAsync(reader);
+        if (stoppedEvent is not null)
+        {
+            remainingEvents = [stoppedEvent, .. remainingEvents];
+        }
+
+        var outputs = remainingEvents.OfType<OutputReceivedEvent>().Select(static item => item.Text).ToArray();
+
+        Assert.Contains("pre-break", outputs);
+        Assert.Contains("hello-Debugger", outputs);
+        Assert.Contains("post-break", outputs);
+        Assert.Single(remainingEvents.OfType<ExecutionCompletedEvent>());
+    }
+
+    [Fact]
+    public async Task ExecutesDebuggerCommandInStoppedFrame()
+    {
+        await using var session = new PowerShellSession("integration-debugger-command");
+        var scriptPath = TestPaths.GetFixturePath("debug-script.ps1");
+
+        var breakpoint = await session.ToggleLineBreakpointAsync(scriptPath, line: 6);
+        Assert.NotNull(breakpoint);
+
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath));
+
+        var stoppedEvent = await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5));
+
+        Assert.IsType<DebuggerStoppedEvent>(stoppedEvent);
+
+        var summary = await session.ExecuteDebuggerCommandAsync("Write-Output ($greeting)");
+
+        Assert.Contains(summary.OutputObjects, static item => string.Equals(item?.ToString(), "hello-Debugger", StringComparison.Ordinal));
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue);
+        await ReadRemainingAsync(reader);
+    }
+
+    private static async Task<SessionEvent?> ReadUntilAsync(
+        ChannelReader<SessionEvent> reader,
+        Func<SessionEvent, bool> predicate,
+        TimeSpan timeout)
+    {
+        using var cancellationTokenSource = new CancellationTokenSource(timeout);
+
+        await foreach (var item in reader.ReadAllAsync(cancellationTokenSource.Token))
+        {
+            if (predicate(item))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<IReadOnlyList<SessionEvent>> ReadRemainingAsync(ChannelReader<SessionEvent> reader)
+    {
+        var events = new List<SessionEvent>();
+
+        await foreach (var item in reader.ReadAllAsync())
+        {
+            events.Add(item);
+        }
+
+        return events;
+    }
+
+    private static async Task<string> CaptureDisplayTextAsync(PowerShellSession session, ExecutionRequest request)
+    {
+        var reader = await session.ExecuteAsync(request);
+        var events = await ReadRemainingAsync(reader);
+
+        return NormalizeConsoleText(events.SelectMany(MapVisibleConsoleLines));
+    }
+
+    private static async Task<string> RunPwshAndCaptureFormattedOutputAsync(string script)
+    {
+        var tempScriptPath = Path.GetTempFileName() + ".ps1";
+        var wrappedScript = $$"""
+            $PSStyle.OutputRendering = 'PlainText'
+            $ProgressPreference = 'SilentlyContinue'
+            & {
+            {{script}}
+            } | Out-String -Stream -Width 200
+            """;
+
+        await File.WriteAllTextAsync(tempScriptPath, wrappedScript);
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "/opt/homebrew/bin/pwsh",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            startInfo.ArgumentList.Add("-NoLogo");
+            startInfo.ArgumentList.Add("-NoProfile");
+            startInfo.ArgumentList.Add("-File");
+            startInfo.ArgumentList.Add(tempScriptPath);
+
+            using var process = Process.Start(startInfo)!;
+            var stdout = await process.StandardOutput.ReadToEndAsync();
+            var stderr = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
+            Assert.True(process.ExitCode == 0, stderr);
+
+            return NormalizeConsoleText(stdout.Split(['\r', '\n']));
+        }
+        finally
+        {
+            File.Delete(tempScriptPath);
+        }
+    }
+
+    private static string NormalizeConsoleText(IEnumerable<string> lines)
+    {
+        var normalized = lines
+            .Select(static line => line.TrimEnd())
+            .Where(static line => !string.IsNullOrWhiteSpace(line))
+            .ToArray();
+
+        return string.Join("\n", normalized);
+    }
+
+    private static bool CompletionContains(CompletionItem item, string value)
+    {
+        return item.CompletionText.Contains(value, StringComparison.OrdinalIgnoreCase)
+            || item.ListItemText.Contains(value, StringComparison.OrdinalIgnoreCase)
+            || item.ToolTip.Contains(value, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IEnumerable<string> MapVisibleConsoleLines(SessionEvent sessionEvent)
+    {
+        return sessionEvent switch
+        {
+            ConsoleTextReceivedEvent consoleText => [consoleText.Text],
+            VerboseReceivedEvent verbose => [$"VERBOSE: {verbose.Text}"],
+            WarningReceivedEvent warning => [$"WARNING: {warning.Text}"],
+            DebugReceivedEvent debug => [$"DEBUG: {debug.Text}"],
+            InformationReceivedEvent information => [information.Text],
+            ErrorReceivedEvent error => [error.Text],
+            _ => []
+        };
+    }
+}

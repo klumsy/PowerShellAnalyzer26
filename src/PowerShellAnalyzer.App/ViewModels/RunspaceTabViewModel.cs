@@ -1,0 +1,349 @@
+using System.Collections.ObjectModel;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class RunspaceTabViewModel : ViewModelBase
+{
+    public const string NoResultGrouping = "(None)";
+    public const string TypeResultGrouping = "(Type)";
+
+    public RunspaceTabViewModel(string name, IPowerShellSession session)
+    {
+        Name = name;
+        Session = session;
+        ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
+        HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
+        ResultGroupingOptions.Add(NoResultGrouping);
+        ResultGroupingOptions.Add(TypeResultGrouping);
+        ResultSortColumns.Add("Type");
+    }
+
+    internal IPowerShellSession Session { get; }
+
+    public string Name { get; }
+
+    public ObservableCollection<OutputEntryViewModel> ConsoleEntries { get; } = [];
+
+    public ObservableCollection<ProviderItemViewModel> ProviderItems { get; } = [];
+
+    public ObservableCollection<ProviderItemViewModel> ProviderChildren { get; } = [];
+
+    public ObservableCollection<PropertyEntryViewModel> InspectorEntries { get; } = [];
+
+    public ObservableCollection<InspectorTargetViewModel> InspectorTargets { get; } = [];
+
+    public ObservableCollection<PropertyNodeViewModel> PropertyTree { get; } = [];
+
+    public ObservableCollection<PropertyEntryViewModel> WatchEntries { get; } = [];
+
+    public ObservableCollection<string> CallStack { get; } = [];
+
+    public ObservableCollection<string> ActiveBreakpoints { get; } = [];
+
+    public ObservableCollection<object?> ResultRows { get; } = [];
+
+    public ObservableCollection<string> VisibleResultColumns { get; } = [];
+
+    public ObservableCollection<ResultTableRow> VisibleResultRows { get; } = [];
+
+    public ObservableCollection<ResultGroupViewModel> ResultGroups { get; } = [];
+
+    public ObservableCollection<string> ResultGroupingOptions { get; } = [];
+
+    public ObservableCollection<string> ResultSortColumns { get; } = [];
+
+    public ObservableCollection<ChartBarPoint> ChartBars { get; } = [];
+
+    public ObservableCollection<HtmlBlockViewModel> HtmlBlocks { get; } = [];
+
+    public ObservableCollection<CompletionSuggestionViewModel> CommandSuggestions { get; } = [];
+
+    private readonly List<string> _commandHistory = [];
+    private int _historyIndex = -1;
+
+    private string _commandText = string.Empty;
+
+    public string CommandText
+    {
+        get => _commandText;
+        set => SetProperty(ref _commandText, value);
+    }
+
+    private string _statusText = "Creating runspace...";
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetProperty(ref _statusText, value);
+    }
+
+    private string _xmlText = string.Empty;
+
+    public string XmlText
+    {
+        get => _xmlText;
+        set => SetProperty(ref _xmlText, value);
+    }
+
+    private string _consoleTranscript = string.Empty;
+
+    public string ConsoleTranscript
+    {
+        get => _consoleTranscript;
+        set => SetProperty(ref _consoleTranscript, value);
+    }
+
+    private string _detailsText = "Select output or break in the debugger to inspect state.";
+
+    public string DetailsText
+    {
+        get => _detailsText;
+        set => SetProperty(ref _detailsText, value);
+    }
+
+    private string _currentProgress = string.Empty;
+
+    public string CurrentProgress
+    {
+        get => _currentProgress;
+        set => SetProperty(ref _currentProgress, value);
+    }
+
+    private string _debugLocation = "Debugger idle.";
+
+    public string DebugLocation
+    {
+        get => _debugLocation;
+        set => SetProperty(ref _debugLocation, value);
+    }
+
+    private string _watchExpressionInput = "$greeting";
+
+    public string WatchExpressionInput
+    {
+        get => _watchExpressionInput;
+        set => SetProperty(ref _watchExpressionInput, value);
+    }
+
+    private string _helpQuery = "Get-Process";
+
+    public string HelpQuery
+    {
+        get => _helpQuery;
+        set => SetProperty(ref _helpQuery, value);
+    }
+
+    private string _selectedHelpMode = "Concise";
+
+    public string SelectedHelpMode
+    {
+        get => _selectedHelpMode;
+        set => SetProperty(ref _selectedHelpMode, value);
+    }
+
+    private string _helpText = "Load help for a command to populate this surface.";
+
+    public string HelpText
+    {
+        get => _helpText;
+        set => SetProperty(ref _helpText, value);
+    }
+
+    private Uri? _htmlDocumentUri;
+
+    public Uri? HtmlDocumentUri
+    {
+        get => _htmlDocumentUri;
+        set => SetProperty(ref _htmlDocumentUri, value);
+    }
+
+    private string _htmlFallbackText = "HTML output will appear here.";
+
+    public string HtmlFallbackText
+    {
+        get => _htmlFallbackText;
+        set => SetProperty(ref _htmlFallbackText, value);
+    }
+
+    private string _htmlDocumentContent = "<html><body><p>HTML output will appear here.</p></body></html>";
+
+    public string HtmlDocumentContent
+    {
+        get => _htmlDocumentContent;
+        set => SetProperty(ref _htmlDocumentContent, value);
+    }
+
+    public bool HasHtmlBlocks => HtmlBlocks.Count > 0;
+
+    private string _chartTitle = "Result Chart";
+
+    public string ChartTitle
+    {
+        get => _chartTitle;
+        set => SetProperty(ref _chartTitle, value);
+    }
+
+    private string _chartSummaryText = "Chart projection will appear when numeric output is available.";
+
+    public string ChartSummaryText
+    {
+        get => _chartSummaryText;
+        set => SetProperty(ref _chartSummaryText, value);
+    }
+
+    private double _chartMaximum = 1;
+
+    public double ChartMaximum
+    {
+        get => _chartMaximum;
+        set => SetProperty(ref _chartMaximum, value);
+    }
+
+    public bool HasChartData => ChartBars.Count > 0;
+
+    private bool _isBusy;
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        set => SetProperty(ref _isBusy, value);
+    }
+
+    private bool _isDebuggerStopped;
+
+    public bool IsDebuggerStopped
+    {
+        get => _isDebuggerStopped;
+        set => SetProperty(ref _isDebuggerStopped, value);
+    }
+
+    private OutputEntryViewModel? _selectedOutput;
+
+    public OutputEntryViewModel? SelectedOutput
+    {
+        get => _selectedOutput;
+        set => SetProperty(ref _selectedOutput, value);
+    }
+
+    private ProviderItemViewModel? _selectedProvider;
+
+    public ProviderItemViewModel? SelectedProvider
+    {
+        get => _selectedProvider;
+        set => SetProperty(ref _selectedProvider, value);
+    }
+
+    private ProviderItemViewModel? _selectedProviderChild;
+
+    public ProviderItemViewModel? SelectedProviderChild
+    {
+        get => _selectedProviderChild;
+        set => SetProperty(ref _selectedProviderChild, value);
+    }
+
+    private CompletionSuggestionViewModel? _selectedCommandSuggestion;
+
+    public CompletionSuggestionViewModel? SelectedCommandSuggestion
+    {
+        get => _selectedCommandSuggestion;
+        set => SetProperty(ref _selectedCommandSuggestion, value);
+    }
+
+    private InspectorTargetViewModel? _selectedInspectorTarget;
+
+    public InspectorTargetViewModel? SelectedInspectorTarget
+    {
+        get => _selectedInspectorTarget;
+        set => SetProperty(ref _selectedInspectorTarget, value);
+    }
+
+    private ResultGroupViewModel? _selectedResultGroup;
+
+    public ResultGroupViewModel? SelectedResultGroup
+    {
+        get => _selectedResultGroup;
+        set => SetProperty(ref _selectedResultGroup, value);
+    }
+
+    private ResultTableRow? _selectedResultRow;
+
+    public ResultTableRow? SelectedResultRow
+    {
+        get => _selectedResultRow;
+        set => SetProperty(ref _selectedResultRow, value);
+    }
+
+    private string _selectedResultGrouping = TypeResultGrouping;
+
+    public string SelectedResultGrouping
+    {
+        get => _selectedResultGrouping;
+        set => SetProperty(ref _selectedResultGrouping, value);
+    }
+
+    private string _selectedResultSortColumn = "Type";
+
+    public string SelectedResultSortColumn
+    {
+        get => _selectedResultSortColumn;
+        set => SetProperty(ref _selectedResultSortColumn, value);
+    }
+
+    private bool _isResultSortDescending;
+
+    public bool IsResultSortDescending
+    {
+        get => _isResultSortDescending;
+        set => SetProperty(ref _isResultSortDescending, value);
+    }
+
+    public void ClearChart()
+    {
+        ChartBars.Clear();
+        ChartTitle = "Result Chart";
+        ChartMaximum = 1;
+        ChartSummaryText = "Chart projection will appear when numeric output is available.";
+    }
+
+    public void AddCommandToHistory(string commandText)
+    {
+        if (string.IsNullOrWhiteSpace(commandText))
+        {
+            return;
+        }
+
+        if (_commandHistory.Count == 0 || !string.Equals(_commandHistory[^1], commandText, StringComparison.Ordinal))
+        {
+            _commandHistory.Add(commandText);
+        }
+
+        _historyIndex = -1;
+    }
+
+    public bool TryMoveHistory(int direction)
+    {
+        if (_commandHistory.Count == 0)
+        {
+            return false;
+        }
+
+        if (_historyIndex < 0)
+        {
+            _historyIndex = _commandHistory.Count;
+        }
+
+        _historyIndex = Math.Clamp(_historyIndex + direction, 0, _commandHistory.Count);
+
+        if (_historyIndex == _commandHistory.Count)
+        {
+            CommandText = string.Empty;
+            _historyIndex = -1;
+            return true;
+        }
+
+        CommandText = _commandHistory[_historyIndex];
+        return true;
+    }
+}
