@@ -355,6 +355,65 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task FocusedEditorTypingAdvancesCaretToTheRight()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+
+        document.Text = "alpha";
+        document.CaretLine = 1;
+        document.CaretColumn = 3;
+        document.CaretOffset = 2;
+
+        await UiTestHost.WaitForAsync(() =>
+        {
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+            return string.Equals(editor.Text, "alpha", StringComparison.Ordinal) && editor.CaretOffset == 2;
+        });
+
+        await Dispatcher.UIThread.InvokeAsync(() => editorView.FocusEditor());
+        shell.Window.KeyTextInput("X");
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(document.Text, "alXpha", StringComparison.Ordinal) &&
+            document.CaretOffset == 3 &&
+            document.CaretColumn == 4);
+
+        shell.Window.KeyTextInput("Y");
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(document.Text, "alXYpha", StringComparison.Ordinal) &&
+            document.CaretOffset == 4 &&
+            document.CaretColumn == 5);
+    }
+
+    [AvaloniaFact]
+    public async Task FocusedEditorEnterCreatesNewLineAndMovesCaretDown()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+
+        document.Text = "alpha";
+        document.CaretLine = 1;
+        document.CaretColumn = 6;
+        document.CaretOffset = 5;
+
+        await UiTestHost.WaitForAsync(() =>
+        {
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+            return string.Equals(editor.Text, "alpha", StringComparison.Ordinal) && editor.CaretOffset == 5;
+        });
+
+        await Dispatcher.UIThread.InvokeAsync(() => editorView.FocusEditor());
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(document.Text, $"alpha{Environment.NewLine}", StringComparison.Ordinal) &&
+            document.CaretLine == 2 &&
+            document.CaretColumn == 1);
+    }
+
+    [AvaloniaFact]
     public async Task CommandBarEnterAndHistoryNavigationWork()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -453,6 +512,37 @@ public sealed class MainWindowUiTests
 
         await shell.ViewModel.RunRegion1Command.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("region-hit", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task FocusedEditorCtrl1RunsMatchingRegionHotkey()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+
+        document.Text = """
+            #region @1 deterministic
+            'region-hit'
+            #endregion
+
+            #region @2 ignore
+            'region-two'
+            #endregion
+            """;
+        document.CaretLine = 1;
+        document.CaretColumn = 1;
+        document.CaretOffset = 0;
+
+        await Dispatcher.UIThread.InvokeAsync(() => editorView.FocusEditor());
+        shell.Window.KeyPress(Key.D1, RawInputModifiers.Control, PhysicalKey.Digit1, null);
+
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.ConsoleTranscript.Contains("region-hit", StringComparison.Ordinal));
+
+        Assert.DoesNotContain("region-two", runspace.ConsoleTranscript, StringComparison.Ordinal);
     }
 
     private static string LastNonEmptyTranscriptLine(string transcript)

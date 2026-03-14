@@ -33,6 +33,7 @@ public partial class DocumentEditorView : UserControl
     private readonly DocumentMarkerMargin _markerMargin = new();
     private readonly PowerShellRegionFoldingStrategy _foldingStrategy = new();
     private FoldingManager? _foldingManager;
+    private bool _syncingFromEditor;
     private bool _syncingFromViewModel;
     private DocumentTabViewModel? _attachedDocument;
 
@@ -147,7 +148,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnAttachedDocumentPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_syncingFromViewModel || sender is not DocumentTabViewModel document)
+        if (_syncingFromViewModel || _syncingFromEditor || sender is not DocumentTabViewModel document)
         {
             return;
         }
@@ -201,7 +202,8 @@ public partial class DocumentEditorView : UserControl
     public bool FocusEditor()
     {
         Editor.Focus();
-        return Editor.IsFocused;
+        Editor.TextArea.Focus();
+        return Editor.TextArea.IsFocused || Editor.IsFocused;
     }
 
     public bool IsCompletionWindowOpen => _completionWindow is not null;
@@ -235,7 +237,17 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        document.Text = Editor.Text;
+        _syncingFromEditor = true;
+        try
+        {
+            UpdateDocumentCaretFromEditor(document);
+            document.Text = Editor.Text;
+        }
+        finally
+        {
+            _syncingFromEditor = false;
+        }
+
         RefreshFoldings();
     }
 
@@ -246,9 +258,15 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        document.CaretOffset = Editor.CaretOffset;
-        document.CaretLine = Editor.TextArea.Caret.Line;
-        document.CaretColumn = Editor.TextArea.Caret.Column;
+        _syncingFromEditor = true;
+        try
+        {
+            UpdateDocumentCaretFromEditor(document);
+        }
+        finally
+        {
+            _syncingFromEditor = false;
+        }
     }
 
     private async void OnTextEntered(object? sender, TextInputEventArgs e)
@@ -280,6 +298,13 @@ public partial class DocumentEditorView : UserControl
 
     private async void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && TryGetRegionHotkeyNumber(e.Key, out var hotkeyNumber))
+        {
+            e.Handled = true;
+            await ExecuteRegionHotkeyAsync(hotkeyNumber).ConfigureAwait(false);
+            return;
+        }
+
         if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             e.Handled = true;
@@ -364,6 +389,65 @@ public partial class DocumentEditorView : UserControl
         if (mainWindowViewModel.ToggleBreakpointCommand.CanExecute(null))
         {
             await mainWindowViewModel.ToggleBreakpointCommand.ExecuteAsync(null).ConfigureAwait(true);
+        }
+    }
+
+    private static void UpdateDocumentCaretFromEditor(DocumentTabViewModel document, TextEditor? editor = null)
+    {
+        ArgumentNullException.ThrowIfNull(editor);
+        document.CaretOffset = editor.CaretOffset;
+        document.CaretLine = editor.TextArea.Caret.Line;
+        document.CaretColumn = editor.TextArea.Caret.Column;
+    }
+
+    private void UpdateDocumentCaretFromEditor(DocumentTabViewModel document)
+    {
+        UpdateDocumentCaretFromEditor(document, Editor);
+    }
+
+    private static bool TryGetRegionHotkeyNumber(Key key, out int hotkeyNumber)
+    {
+        hotkeyNumber = key switch
+        {
+            Key.D1 or Key.NumPad1 => 1,
+            Key.D2 or Key.NumPad2 => 2,
+            Key.D3 or Key.NumPad3 => 3,
+            Key.D4 or Key.NumPad4 => 4,
+            Key.D5 or Key.NumPad5 => 5,
+            Key.D6 or Key.NumPad6 => 6,
+            Key.D7 or Key.NumPad7 => 7,
+            Key.D8 or Key.NumPad8 => 8,
+            Key.D9 or Key.NumPad9 => 9,
+            _ => 0
+        };
+
+        return hotkeyNumber > 0;
+    }
+
+    private async Task ExecuteRegionHotkeyAsync(int hotkeyNumber)
+    {
+        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel mainWindowViewModel)
+        {
+            return;
+        }
+
+        var command = hotkeyNumber switch
+        {
+            1 => mainWindowViewModel.RunRegion1Command,
+            2 => mainWindowViewModel.RunRegion2Command,
+            3 => mainWindowViewModel.RunRegion3Command,
+            4 => mainWindowViewModel.RunRegion4Command,
+            5 => mainWindowViewModel.RunRegion5Command,
+            6 => mainWindowViewModel.RunRegion6Command,
+            7 => mainWindowViewModel.RunRegion7Command,
+            8 => mainWindowViewModel.RunRegion8Command,
+            9 => mainWindowViewModel.RunRegion9Command,
+            _ => null
+        };
+
+        if (command is not null && command.CanExecute(null))
+        {
+            await command.ExecuteAsync(null).ConfigureAwait(true);
         }
     }
 
