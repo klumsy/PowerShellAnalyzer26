@@ -294,6 +294,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     runspace.SelectedProvider = runspace.SelectedProviderChild;
                 }
             }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.InspectorSearchText))
+            {
+                RefreshInspectorPresentation(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedPropertyNode))
+            {
+                UpdateSelectedPropertyDetails(runspace);
+            }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultGroup))
             {
                 RefreshVisibleResultRows(runspace);
@@ -926,6 +934,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.PropertyTree.Clear();
                 runspace.InspectorEntries.Clear();
                 runspace.SelectedInspectorTarget = null;
+                runspace.CurrentInspectorSnapshot = null;
+                runspace.CurrentInspectorRawValue = null;
+                runspace.InspectorSearchText = string.Empty;
+                runspace.InspectorSourceLabel = "No object selected.";
+                runspace.InspectorTypeName = string.Empty;
+                runspace.InspectorPreviewText = string.Empty;
+                runspace.SelectedPropertyNode = null;
+                runspace.SelectedPropertyName = "Select a property node to inspect it.";
+                runspace.SelectedPropertyTypeName = string.Empty;
+                runspace.SelectedPropertyValue = string.Empty;
                 runspace.SelectedResultGroup = null;
                 runspace.SelectedResultRow = null;
                 runspace.SelectedOutput = null;
@@ -1245,22 +1263,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void UpdateInspectorFromValue(RunspaceTabViewModel runspace, object rawValue)
     {
-        runspace.InspectorEntries.Clear();
-        runspace.PropertyTree.Clear();
-
-        var snapshot = _objectInspectionService.Inspect(rawValue);
-
-        foreach (var entry in snapshot.SummaryEntries)
-        {
-            runspace.InspectorEntries.Add(new PropertyEntryViewModel(entry.Name, entry.Value));
-        }
-
-        foreach (var node in snapshot.Tree)
-        {
-            runspace.PropertyTree.Add(ToPropertyNodeViewModel(node));
-        }
-
-        runspace.DetailsText = snapshot.DetailsText;
+        runspace.CurrentInspectorRawValue = rawValue;
+        runspace.CurrentInspectorSnapshot = _objectInspectionService.Inspect(rawValue);
+        runspace.InspectorTypeName = DescribeInspectorType(rawValue);
+        runspace.InspectorPreviewText = runspace.CurrentInspectorSnapshot.DetailsText;
+        RefreshInspectorPresentation(runspace);
     }
 
     private static PropertyNodeViewModel ToPropertyNodeViewModel(ObjectInspectionNode node) =>
@@ -1269,6 +1276,136 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             node.TypeName,
             node.DisplayValue,
             node.Children.Select(ToPropertyNodeViewModel).ToArray());
+
+    private void RefreshInspectorPresentation(RunspaceTabViewModel runspace)
+    {
+        runspace.InspectorEntries.Clear();
+        runspace.PropertyTree.Clear();
+
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        if (snapshot is null)
+        {
+            runspace.InspectorSourceLabel = "No object selected.";
+            runspace.InspectorTypeName = string.Empty;
+            runspace.InspectorPreviewText = string.Empty;
+            runspace.SelectedPropertyNode = null;
+            UpdateSelectedPropertyDetails(runspace);
+            return;
+        }
+
+        var filter = runspace.InspectorSearchText.Trim();
+
+        foreach (var entry in snapshot.SummaryEntries.Where(entry => MatchesInspectorFilter(filter, entry.Name, entry.Value)))
+        {
+            runspace.InspectorEntries.Add(new PropertyEntryViewModel(entry.Name, entry.Value));
+        }
+
+        foreach (var node in snapshot.Tree.Select(node => ToFilteredPropertyNodeViewModel(node, filter)).Where(static node => node is not null))
+        {
+            runspace.PropertyTree.Add(node!);
+        }
+
+        runspace.InspectorSourceLabel = DescribeInspectorSource(runspace.CurrentInspectorRawValue);
+        runspace.DetailsText = snapshot.DetailsText;
+
+        var selectedNode = runspace.SelectedPropertyNode;
+        if (selectedNode is null || !ContainsNode(runspace.PropertyTree, selectedNode))
+        {
+            runspace.SelectedPropertyNode = runspace.PropertyTree.FirstOrDefault();
+        }
+
+        UpdateSelectedPropertyDetails(runspace);
+    }
+
+    private static bool MatchesInspectorFilter(string filter, params string?[] values)
+    {
+        if (string.IsNullOrWhiteSpace(filter))
+        {
+            return true;
+        }
+
+        return values.Any(value => value?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    private static PropertyNodeViewModel? ToFilteredPropertyNodeViewModel(ObjectInspectionNode node, string filter)
+    {
+        var children = node.Children
+            .Select(child => ToFilteredPropertyNodeViewModel(child, filter))
+            .Where(static child => child is not null)
+            .Select(static child => child!)
+            .ToArray();
+
+        if (!MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue) && children.Length == 0)
+        {
+            return null;
+        }
+
+        return new PropertyNodeViewModel(node.Name, node.TypeName, node.DisplayValue, children);
+    }
+
+    private static bool ContainsNode(IEnumerable<PropertyNodeViewModel> nodes, PropertyNodeViewModel selectedNode)
+    {
+        foreach (var node in nodes)
+        {
+            if (ReferenceEquals(node, selectedNode))
+            {
+                return true;
+            }
+
+            if (ContainsNode(node.Children, selectedNode))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string DescribeInspectorSource(object? rawValue)
+    {
+        if (rawValue is null)
+        {
+            return "No object selected.";
+        }
+
+        var type = rawValue.GetType();
+        return $"{type.Name} from live output";
+    }
+
+    private static string DescribeInspectorType(object rawValue)
+    {
+        if (rawValue is System.Management.Automation.PSObject psObject)
+        {
+            var typeNames = psObject.TypeNames;
+            var powerShellType = typeNames.FirstOrDefault(static name => !string.IsNullOrWhiteSpace(name));
+            if (!string.IsNullOrWhiteSpace(powerShellType))
+            {
+                return powerShellType;
+            }
+
+            if (psObject.BaseObject is not null)
+            {
+                return psObject.BaseObject.GetType().FullName ?? psObject.BaseObject.GetType().Name;
+            }
+        }
+
+        return rawValue.GetType().FullName ?? rawValue.GetType().Name;
+    }
+
+    private static void UpdateSelectedPropertyDetails(RunspaceTabViewModel runspace)
+    {
+        if (runspace.SelectedPropertyNode is null)
+        {
+            runspace.SelectedPropertyName = "Select a property node to inspect it.";
+            runspace.SelectedPropertyTypeName = string.Empty;
+            runspace.SelectedPropertyValue = string.Empty;
+            return;
+        }
+
+        runspace.SelectedPropertyName = runspace.SelectedPropertyNode.Name;
+        runspace.SelectedPropertyTypeName = runspace.SelectedPropertyNode.TypeName;
+        runspace.SelectedPropertyValue = runspace.SelectedPropertyNode.DisplayValue;
+    }
 
     private void RefreshBreakpointDisplay(RunspaceTabViewModel runspace)
     {
@@ -1400,6 +1537,48 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         return SelectedRunspace.TryMoveHistory(direction);
+    }
+
+    public bool TryMoveTranscriptHistory(int direction)
+    {
+        return SelectedRunspace?.TryMoveTranscriptSelection(direction) == true;
+    }
+
+    public bool TryExpandSelectedTranscriptHistory()
+    {
+        return SelectedRunspace?.ExpandSelectedTranscriptBlock() == true;
+    }
+
+    public bool TryCollapseSelectedTranscriptHistory()
+    {
+        return SelectedRunspace?.CollapseSelectedTranscriptBlock() == true;
+    }
+
+    public bool TryToggleSelectedTranscriptHistory()
+    {
+        return SelectedRunspace?.ToggleSelectedTranscriptBlock() == true;
+    }
+
+    public bool TryFocusLatestTranscriptHistory()
+    {
+        if (SelectedRunspace is null)
+        {
+            return false;
+        }
+
+        SelectedRunspace.SelectLatestTranscriptBlock();
+        return SelectedRunspace.SelectedTranscriptBlock is not null;
+    }
+
+    public bool TryFocusOldestTranscriptHistory()
+    {
+        if (SelectedRunspace is null)
+        {
+            return false;
+        }
+
+        SelectedRunspace.SelectOldestTranscriptBlock();
+        return SelectedRunspace.SelectedTranscriptBlock is not null;
     }
 
     public bool TryApplySelectedCommandSuggestion()
@@ -1812,6 +1991,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var block = new ConsoleTranscriptBlockViewModel(promptText, normalizedCommandText);
         runspace.TranscriptBlocks.Add(block);
+        runspace.SelectTranscriptBlock(block);
         _activeTranscriptBlocks[runspace] = block;
     }
 
@@ -1837,6 +2017,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             IsExpanded = false
         };
         runspace.TranscriptBlocks.Add(promptBlock);
+        runspace.SelectTranscriptBlock(promptBlock);
     }
 
     private ConsoleTranscriptBlockViewModel GetActiveTranscriptBlock(RunspaceTabViewModel runspace)
@@ -1848,6 +2029,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         block = new ConsoleTranscriptBlockViewModel(runspace.CurrentPromptText, string.Empty);
         runspace.TranscriptBlocks.Add(block);
+        runspace.SelectTranscriptBlock(block);
         _activeTranscriptBlocks[runspace] = block;
         return block;
     }

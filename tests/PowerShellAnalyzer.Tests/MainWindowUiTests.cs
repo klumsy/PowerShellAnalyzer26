@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using AvaloniaEdit;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -177,6 +178,45 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task InspectorSupportsFilteringAndSelectedPropertyDetails()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.CommandText = """
+            [pscustomobject]@{
+                Name = 'alpha'
+                Meta = [pscustomobject]@{
+                    City = 'Oslo'
+                    Count = 5
+                }
+            }
+            """;
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.InspectorEntries.Count > 0 &&
+            runspace.PropertyTree.Count > 0);
+
+        await Dispatcher.UIThread.InvokeAsync(() => runspace.InspectorSearchText = "City");
+        await UiTestHost.WaitForAsync(() =>
+            runspace.PropertyTree.Any(node => ContainsPropertyNode(node, "City")));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var cityNode = FindPropertyNode(runspace.PropertyTree, "City");
+            Assert.NotNull(cityNode);
+            runspace.SelectedPropertyNode = cityNode;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(runspace.SelectedPropertyName, "City", StringComparison.Ordinal) &&
+            runspace.SelectedPropertyValue.Contains("Oslo", StringComparison.Ordinal));
+
+        Assert.Contains("PSCustomObject", runspace.InspectorTypeName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact]
     public async Task EditorSurfaceLoadsHighlightingAndParseFeedback()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -248,7 +288,7 @@ public sealed class MainWindowUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
-        var consoleScrollViewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(shell.Window, "ConsoleTranscriptScrollViewer");
+        var transcriptList = UiTestHost.FindRequiredDescendant<ListBox>(shell.Window, "TranscriptHistoryList");
 
         runspace.CommandText = "1..40 | ForEach-Object { \"line-$($_)\" }";
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
@@ -259,9 +299,81 @@ public sealed class MainWindowUiTests
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
+            var consoleScrollViewer = transcriptList.GetVisualDescendants().OfType<ScrollViewer>().First();
             var bottomDelta = consoleScrollViewer.Extent.Height - (consoleScrollViewer.Offset.Y + consoleScrollViewer.Viewport.Height);
             Assert.True(bottomDelta <= 4, $"Expected transcript scroll viewer to be pinned to the bottom, but delta was {bottomDelta}.");
         });
+    }
+
+    [AvaloniaFact]
+    public async Task TranscriptOutputDoesNotShowConsoleCategoryLabels()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var transcriptList = UiTestHost.FindRequiredDescendant<ListBox>(shell.Window, "TranscriptHistoryList");
+
+        runspace.CommandText = "Get-Module | Select-Object -First 5 Name, Version";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.TranscriptBlocks.Any(block => block.HasCommandText && block.Entries.Count > 0));
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!.FocusTranscriptHistory(latest: true));
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var visibleConsoleLabels = transcriptList
+                .GetVisualDescendants()
+                .OfType<TextBlock>()
+                .Select(text => text.Text)
+                .Where(text => string.Equals(text, "console", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            Assert.Empty(visibleConsoleLabels);
+        });
+    }
+
+    [AvaloniaFact]
+    public async Task TranscriptHistoryHotkeysNavigateAndToggleExpansion()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+
+        foreach (var command in new[] { "'alpha'", "'beta'", "'gamma'" })
+        {
+            runspace.CommandText = command;
+            await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains(command.Trim('\''), StringComparison.Ordinal));
+        }
+
+        await UiTestHost.WaitForAsync(() => runspace.TranscriptBlocks.Count(block => block.HasCommandText) >= 3);
+        await Dispatcher.UIThread.InvokeAsync(() => workspace.FocusTranscriptHistory(latest: true));
+
+        shell.Window.KeyPress(Key.OemOpenBrackets, RawInputModifiers.Control, PhysicalKey.BracketLeft, null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.SelectedTranscriptBlock is not null &&
+            runspace.SelectedTranscriptBlock.HeaderPreview.Contains("'beta'", StringComparison.Ordinal));
+
+        shell.Window.KeyPress(Key.OemOpenBrackets, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.BracketLeft, null);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedTranscriptBlock is not null && !runspace.SelectedTranscriptBlock.IsExpanded);
+
+        shell.Window.KeyPress(Key.OemCloseBrackets, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.BracketRight, null);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedTranscriptBlock is not null && runspace.SelectedTranscriptBlock.IsExpanded);
+
+        await Dispatcher.UIThread.InvokeAsync(() => workspace.FocusTranscriptHistory(latest: true));
+        shell.Window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.SelectedTranscriptBlock is not null &&
+            runspace.SelectedTranscriptBlock.HeaderPreview.Contains("'beta'", StringComparison.Ordinal));
+
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedTranscriptBlock is not null && !runspace.SelectedTranscriptBlock.IsExpanded);
+
+        shell.Window.KeyPress(Key.OemBackslash, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.Backslash, null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.SelectedTranscriptBlock is not null &&
+            runspace.SelectedTranscriptBlock.HeaderPreview.Contains("'gamma'", StringComparison.Ordinal));
     }
 
     [AvaloniaFact]
@@ -597,5 +709,30 @@ public sealed class MainWindowUiTests
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .LastOrDefault(static line => !string.IsNullOrWhiteSpace(line))
             ?? string.Empty;
+    }
+
+    private static bool ContainsPropertyNode(PropertyNodeViewModel node, string name)
+    {
+        return string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase) ||
+               node.Children.Any(child => ContainsPropertyNode(child, name));
+    }
+
+    private static PropertyNodeViewModel? FindPropertyNode(IEnumerable<PropertyNodeViewModel> nodes, string name)
+    {
+        foreach (var node in nodes)
+        {
+            if (string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return node;
+            }
+
+            var nested = FindPropertyNode(node.Children, name);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 }

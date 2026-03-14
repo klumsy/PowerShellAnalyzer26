@@ -42,74 +42,87 @@
     <TabControl x:Name="ResultTabControl" Grid.Column="0" Grid.Row="0">
       <TabItem Header="Console Output">
         <Border Padding="8">
-          <ScrollViewer x:Name="ConsoleTranscriptScrollViewer"
-                        HorizontalScrollBarVisibility="Auto"
-                        VerticalScrollBarVisibility="Auto">
-            <ItemsControl x:Name="ConsoleTranscriptItems"
-                          ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:ConsoleTranscriptBlockViewModel">
-                  <Expander IsExpanded="{Binding IsExpanded}" Margin="0,0,0,8">
-                    <Expander.Header>
-                      <TextBlock Text="{Binding HeaderPreview}"
-                                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                                 TextTrimming="CharacterEllipsis"/>
-                    </Expander.Header>
-                    <StackPanel Spacing="6" Margin="0,8,0,0">
-                      <Border Background="{DynamicResource ThemeControlLowBrush}"
-                              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-                              BorderThickness="1"
-                              CornerRadius="6"
-                              Padding="8">
-                        <TextBox AcceptsReturn="True"
-                                 IsReadOnly="True"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 TextWrapping="Wrap"
-                                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                                 Text="{Binding InputDisplay}"/>
+          <ListBox x:Name="TranscriptHistoryList"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   Focusable="True"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto"
+                   ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}"
+                   SelectedItem="{Binding SelectedRunspace.SelectedTranscriptBlock}">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Spacing="8"/>
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ConsoleTranscriptBlockViewModel">
+                <Border BorderBrush="{Binding HeaderBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Background="#141414">
+                  <StackPanel Spacing="0">
+                    <Border Background="{Binding HeaderBackground}">
+                      <Border Padding="10,8">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                          <Button Grid.Column="0"
+                                  Width="28"
+                                  Height="28"
+                                  Padding="0"
+                                  Background="Transparent"
+                                  BorderThickness="0"
+                                  Click="OnTranscriptToggleClicked">
+                            <TextBlock Text="{Binding ExpandGlyph}"
+                                       Foreground="{Binding HeaderForeground}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       FontSize="18"/>
+                          </Button>
+                          <TextBlock Grid.Column="1"
+                                     Text="{Binding HeaderPreview}"
+                                     Foreground="{Binding HeaderForeground}"
+                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                     FontWeight="SemiBold"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center"/>
+                        </Grid>
                       </Border>
+                    </Border>
+                    <StackPanel IsVisible="{Binding IsExpanded}" Spacing="8" Margin="10,10,10,12">
+                      <TextBox AcceptsReturn="True"
+                               IsReadOnly="True"
+                               Background="Transparent"
+                               BorderThickness="0"
+                               TextWrapping="Wrap"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Stretch"
+                               FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                               Text="{Binding InputDisplay}"/>
                       <ItemsControl ItemsSource="{Binding Entries}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:OutputEntryViewModel">
-                            <Border Background="{DynamicResource ThemeControlMidBrush}"
-                                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="6"
-                                    Padding="8"
-                                    Margin="0,0,0,4">
-                              <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
-                                <TextBlock Text="{Binding Category}"
-                                           FontWeight="SemiBold"
-                                           VerticalAlignment="Top"/>
-                                <TextBox Grid.Column="1"
-                                         AcceptsReturn="True"
-                                         IsReadOnly="True"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         TextWrapping="Wrap"
-                                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                                         Text="{Binding Text}"/>
-                              </Grid>
-                            </Border>
+                            <TextBox AcceptsReturn="True"
+                                     IsReadOnly="True"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     TextWrapping="Wrap"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Stretch"
+                                     Margin="0,0,0,2"
+                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                     Text="{Binding TranscriptText}"/>
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
-                      <Border IsVisible="{Binding HasCompletionPrompt}"
-                              Background="{DynamicResource ThemeControlLowBrush}"
-                              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-                              BorderThickness="1"
-                              CornerRadius="6"
-                              Padding="8">
-                        <TextBlock Text="{Binding CompletionPromptText}"
-                                   FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
-                      </Border>
+                      <TextBlock IsVisible="{Binding HasCompletionPrompt}"
+                                 Text="{Binding CompletionPromptText}"
+                                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
                     </StackPanel>
-                  </Expander>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </Border>
       </TabItem>
       <TabItem Header="XML">
@@ -355,8 +368,25 @@
       <DockPanel>
         <TextBlock DockPanel.Dock="Top" Text="Properties" Margin="8" FontWeight="Bold"/>
         <ScrollViewer>
-          <StackPanel Margin="8" Spacing="6">
+          <StackPanel Margin="8" Spacing="8">
             <TextBlock Text="{Binding SelectedRunspace.DetailsText}" TextWrapping="Wrap"/>
+            <Border Background="{DynamicResource ThemeControlLowBrush}"
+                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8">
+              <StackPanel Spacing="4">
+                <TextBlock Text="{Binding SelectedRunspace.InspectorSourceLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding SelectedRunspace.InspectorTypeName}" FontSize="11" TextWrapping="Wrap"/>
+                <TextBox AcceptsReturn="True"
+                         IsReadOnly="True"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         TextWrapping="Wrap"
+                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                         Text="{Binding SelectedRunspace.InspectorPreviewText}"/>
+              </StackPanel>
+            </Border>
             <TextBlock Text="Objects" FontWeight="SemiBold"/>
             <ComboBox ItemsSource="{Binding SelectedRunspace.InspectorTargets}"
                       SelectedItem="{Binding SelectedRunspace.SelectedInspectorTarget}">
@@ -366,8 +396,9 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
+            <TextBox Text="{Binding SelectedRunspace.InspectorSearchText}" Watermark="Filter properties"/>
             <TextBlock Text="Inspector" FontWeight="SemiBold"/>
-            <ListBox ItemsSource="{Binding SelectedRunspace.InspectorEntries}">
+            <ListBox ItemsSource="{Binding SelectedRunspace.InspectorEntries}" MaxHeight="160">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:PropertyEntryViewModel">
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -378,7 +409,9 @@
               </ListBox.ItemTemplate>
             </ListBox>
             <TextBlock Text="Property Tree" FontWeight="SemiBold"/>
-            <TreeView ItemsSource="{Binding SelectedRunspace.PropertyTree}" MaxHeight="260">
+            <TreeView ItemsSource="{Binding SelectedRunspace.PropertyTree}"
+                      SelectedItem="{Binding SelectedRunspace.SelectedPropertyNode}"
+                      MaxHeight="260">
               <TreeView.ItemTemplate>
                 <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:PropertyNodeViewModel">
                   <StackPanel Spacing="2">
@@ -389,6 +422,24 @@
                 </TreeDataTemplate>
               </TreeView.ItemTemplate>
             </TreeView>
+            <TextBlock Text="Selected Property" FontWeight="SemiBold"/>
+            <Border Background="{DynamicResource ThemeControlLowBrush}"
+                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8">
+              <StackPanel Spacing="4">
+                <TextBlock Text="{Binding SelectedRunspace.SelectedPropertyName}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding SelectedRunspace.SelectedPropertyTypeName}" FontSize="11" TextWrapping="Wrap"/>
+                <TextBox AcceptsReturn="True"
+                         IsReadOnly="True"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         TextWrapping="Wrap"
+                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                         Text="{Binding SelectedRunspace.SelectedPropertyValue}"/>
+              </StackPanel>
+            </Border>
             <TextBlock Text="Call Stack" FontWeight="SemiBold"/>
             <ListBox ItemsSource="{Binding SelectedRunspace.CallStack}" MaxHeight="160"/>
             <TextBlock Text="Watch" FontWeight="SemiBold"/>

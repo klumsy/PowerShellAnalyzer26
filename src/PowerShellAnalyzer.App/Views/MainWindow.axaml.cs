@@ -33,18 +33,85 @@ public partial class MainWindow : Window
 
     private void OnMainWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
-        if (e.Key == Key.E)
+        if (IsPrimaryModifierPressed(e.KeyModifiers))
         {
-            e.Handled = DocumentArea.FocusActiveEditor();
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                if (IsTranscriptNavigationKey(e.Key, isShift: true))
+                {
+                    e.Handled = HandleTranscriptShortcut(viewModel, e.Key, shiftPressed: true);
+                    return;
+                }
+            }
+            else if (IsTranscriptNavigationKey(e.Key, isShift: false))
+            {
+                e.Handled = HandleTranscriptShortcut(viewModel, e.Key, shiftPressed: false);
+                return;
+            }
+
+            if (e.Key == Key.E)
+            {
+                e.Handled = DocumentArea.FocusActiveEditor();
+                return;
+            }
+
+            if (e.Key == Key.P)
+            {
+                e.Handled = RunspaceWorkspace.FocusCommandEntry();
+            }
         }
-        else if (e.Key == Key.P)
+    }
+
+    private bool HandleTranscriptShortcut(MainWindowViewModel viewModel, Key key, bool shiftPressed)
+    {
+        if (shiftPressed)
         {
-            e.Handled = RunspaceWorkspace.FocusCommandEntry();
+            if (key is Key.OemOpenBrackets or Key.Oem4)
+            {
+                return viewModel.TryCollapseSelectedTranscriptHistory();
+            }
+
+            if (key is Key.OemCloseBrackets or Key.Oem6)
+            {
+                return viewModel.TryExpandSelectedTranscriptHistory();
+            }
+
+            if (key is Key.OemBackslash or Key.Oem5)
+            {
+                return viewModel.TryFocusLatestTranscriptHistory() && RunspaceWorkspace.FocusTranscriptHistory(latest: true);
+            }
         }
+
+        if (key is Key.OemOpenBrackets or Key.Oem4)
+        {
+            return viewModel.TryMoveTranscriptHistory(-1) && RunspaceWorkspace.FocusTranscriptHistory();
+        }
+
+        if (key is Key.OemCloseBrackets or Key.Oem6)
+        {
+            return viewModel.TryMoveTranscriptHistory(1) && RunspaceWorkspace.FocusTranscriptHistory();
+        }
+
+        return false;
+    }
+
+    private static bool IsPrimaryModifierPressed(KeyModifiers modifiers)
+    {
+        return modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Meta);
+    }
+
+    private static bool IsTranscriptNavigationKey(Key key, bool isShift)
+    {
+        if (isShift)
+        {
+            return key is Key.OemOpenBrackets or Key.Oem4 or Key.OemCloseBrackets or Key.Oem6 or Key.OemBackslash or Key.Oem5;
+        }
+
+        return key is Key.OemOpenBrackets or Key.Oem4 or Key.OemCloseBrackets or Key.Oem6;
     }
 }

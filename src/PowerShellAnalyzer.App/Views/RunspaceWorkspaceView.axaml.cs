@@ -4,6 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -17,6 +19,8 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         InitializeComponent();
         CommandBox.KeyDown += OnCommandBoxKeyDown;
+        TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
+        TranscriptHistoryList.AddHandler(KeyDownEvent, OnTranscriptHistoryKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         SuggestionList.DoubleTapped += OnSuggestionListDoubleTapped;
         SuggestionList.KeyDown += OnSuggestionListKeyDown;
         DataContextChanged += OnDataContextChanged;
@@ -88,7 +92,9 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(RunspaceTabViewModel.ConsoleTranscript) or nameof(RunspaceTabViewModel.IsBusy))
+        if (e.PropertyName is nameof(RunspaceTabViewModel.ConsoleTranscript)
+            or nameof(RunspaceTabViewModel.IsBusy)
+            or nameof(RunspaceTabViewModel.SelectedTranscriptBlock))
         {
             ScheduleConsoleFollow();
         }
@@ -140,10 +146,38 @@ public partial class RunspaceWorkspaceView : UserControl
         return CommandBox.IsFocused;
     }
 
+    public bool FocusTranscriptHistory(bool latest = false)
+    {
+        if (_trackedRunspace is null)
+        {
+            return false;
+        }
+
+        if (latest)
+        {
+            _trackedRunspace.SelectLatestTranscriptBlock();
+        }
+
+        TranscriptHistoryList.Focus();
+        BringSelectedTranscriptBlockIntoView();
+        return TranscriptHistoryList.IsFocused;
+    }
+
     private void FollowConsoleOutputToBottom()
     {
-        var scrollY = Math.Max(ConsoleTranscriptScrollViewer.Extent.Height - ConsoleTranscriptScrollViewer.Viewport.Height, 0);
-        ConsoleTranscriptScrollViewer.Offset = new Vector(ConsoleTranscriptScrollViewer.Offset.X, scrollY);
+        var scrollViewer = FindTranscriptScrollViewer();
+        if (scrollViewer is null)
+        {
+            return;
+        }
+
+        var scrollY = Math.Max(scrollViewer.Extent.Height - scrollViewer.Viewport.Height, 0);
+        scrollViewer.Offset = new Vector(scrollViewer.Offset.X, scrollY);
+    }
+
+    private ScrollViewer? FindTranscriptScrollViewer()
+    {
+        return TranscriptHistoryList.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
     }
 
     private void AttachTranscriptBlock(ConsoleTranscriptBlockViewModel block)
@@ -176,7 +210,18 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void ScheduleConsoleFollow()
     {
-        _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(FollowConsoleOutputToBottom, Avalonia.Threading.DispatcherPriority.Background);
+        _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (_trackedRunspace?.SelectedTranscriptBlock is null ||
+                ReferenceEquals(_trackedRunspace.SelectedTranscriptBlock, _trackedRunspace.TranscriptBlocks.LastOrDefault()))
+            {
+                FollowConsoleOutputToBottom();
+            }
+            else
+            {
+                BringSelectedTranscriptBlockIntoView();
+            }
+        }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private async void OnCommandBoxKeyDown(object? sender, KeyEventArgs e)
@@ -231,6 +276,75 @@ public partial class RunspaceWorkspaceView : UserControl
         if (e.Key is Key.Enter or Key.Tab)
         {
             e.Handled = viewModel.TryApplySelectedCommandSuggestion();
+        }
+    }
+
+    private void OnTranscriptHistorySelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_trackedRunspace is not null)
+        {
+            _trackedRunspace.SelectTranscriptBlock(TranscriptHistoryList.SelectedItem as ConsoleTranscriptBlockViewModel);
+        }
+
+        BringSelectedTranscriptBlockIntoView();
+    }
+
+    private void BringSelectedTranscriptBlockIntoView()
+    {
+        if (_trackedRunspace?.SelectedTranscriptBlock is null)
+        {
+            return;
+        }
+
+        TranscriptHistoryList.ScrollIntoView(_trackedRunspace.SelectedTranscriptBlock);
+    }
+
+    private void OnTranscriptToggleClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: ConsoleTranscriptBlockViewModel block } && _trackedRunspace is not null)
+        {
+            _trackedRunspace.SelectTranscriptBlock(block);
+            block.IsExpanded = !block.IsExpanded;
+            BringSelectedTranscriptBlockIntoView();
+            e.Handled = true;
+        }
+    }
+
+    private void OnTranscriptHistoryKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Up:
+                e.Handled = viewModel.TryMoveTranscriptHistory(-1);
+                break;
+            case Key.Down:
+                e.Handled = viewModel.TryMoveTranscriptHistory(1);
+                break;
+            case Key.Left:
+                e.Handled = viewModel.TryCollapseSelectedTranscriptHistory();
+                break;
+            case Key.Right:
+                e.Handled = viewModel.TryExpandSelectedTranscriptHistory();
+                break;
+            case Key.Home:
+                e.Handled = viewModel.TryFocusOldestTranscriptHistory();
+                break;
+            case Key.End:
+                e.Handled = viewModel.TryFocusLatestTranscriptHistory();
+                break;
+            case Key.Enter:
+                e.Handled = viewModel.TryToggleSelectedTranscriptHistory();
+                break;
+        }
+
+        if (e.Handled)
+        {
+            BringSelectedTranscriptBlockIntoView();
         }
     }
 }

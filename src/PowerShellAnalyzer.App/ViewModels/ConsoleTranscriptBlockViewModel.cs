@@ -64,14 +64,44 @@ public sealed partial class ConsoleTranscriptBlockViewModel : ViewModelBase
     public bool IsExpanded
     {
         get => _isExpanded;
-        set => SetProperty(ref _isExpanded, value);
+        set
+        {
+            if (SetProperty(ref _isExpanded, value))
+            {
+                OnPropertyChanged(nameof(ExpandGlyph));
+            }
+        }
     }
 
     public bool HasCommandText => !string.IsNullOrWhiteSpace(CommandText);
 
     public bool HasCompletionPrompt => !string.IsNullOrWhiteSpace(CompletionPromptText);
 
+    private bool _isSelected;
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (SetProperty(ref _isSelected, value))
+            {
+                OnPropertyChanged(nameof(HeaderBorderBrush));
+                OnPropertyChanged(nameof(HeaderBackground));
+                OnPropertyChanged(nameof(HeaderForeground));
+            }
+        }
+    }
+
     public string InputDisplay => HasCommandText ? $"{PromptText}{CommandText}" : PromptText;
+
+    public string ExpandGlyph => IsExpanded ? "▾" : "▸";
+
+    public string HeaderBackground => IsSelected ? "#11253E" : "#05070B";
+
+    public string HeaderBorderBrush => IsSelected ? "#3B82F6" : "#334155";
+
+    public string HeaderForeground => IsSelected ? "#F8FAFC" : "#E5E7EB";
 
     public string HeaderPreview
     {

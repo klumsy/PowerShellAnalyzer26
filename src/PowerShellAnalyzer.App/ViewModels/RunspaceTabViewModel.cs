@@ -309,6 +309,98 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _isResultSortDescending, value);
     }
 
+    private string _inspectorSearchText = string.Empty;
+
+    public string InspectorSearchText
+    {
+        get => _inspectorSearchText;
+        set => SetProperty(ref _inspectorSearchText, value);
+    }
+
+    private string _inspectorSourceLabel = "No object selected.";
+
+    public string InspectorSourceLabel
+    {
+        get => _inspectorSourceLabel;
+        set => SetProperty(ref _inspectorSourceLabel, value);
+    }
+
+    private string _inspectorTypeName = string.Empty;
+
+    public string InspectorTypeName
+    {
+        get => _inspectorTypeName;
+        set => SetProperty(ref _inspectorTypeName, value);
+    }
+
+    private string _inspectorPreviewText = string.Empty;
+
+    public string InspectorPreviewText
+    {
+        get => _inspectorPreviewText;
+        set => SetProperty(ref _inspectorPreviewText, value);
+    }
+
+    private PropertyNodeViewModel? _selectedPropertyNode;
+
+    public PropertyNodeViewModel? SelectedPropertyNode
+    {
+        get => _selectedPropertyNode;
+        set => SetProperty(ref _selectedPropertyNode, value);
+    }
+
+    private string _selectedPropertyName = "Select a property node to inspect it.";
+
+    public string SelectedPropertyName
+    {
+        get => _selectedPropertyName;
+        set => SetProperty(ref _selectedPropertyName, value);
+    }
+
+    private string _selectedPropertyTypeName = string.Empty;
+
+    public string SelectedPropertyTypeName
+    {
+        get => _selectedPropertyTypeName;
+        set => SetProperty(ref _selectedPropertyTypeName, value);
+    }
+
+    private string _selectedPropertyValue = string.Empty;
+
+    public string SelectedPropertyValue
+    {
+        get => _selectedPropertyValue;
+        set => SetProperty(ref _selectedPropertyValue, value);
+    }
+
+    public ObjectInspectionSnapshot? CurrentInspectorSnapshot { get; set; }
+
+    public object? CurrentInspectorRawValue { get; set; }
+
+    private ConsoleTranscriptBlockViewModel? _selectedTranscriptBlock;
+
+    public ConsoleTranscriptBlockViewModel? SelectedTranscriptBlock
+    {
+        get => _selectedTranscriptBlock;
+        set
+        {
+            if (ReferenceEquals(_selectedTranscriptBlock, value))
+            {
+                return;
+            }
+
+            if (_selectedTranscriptBlock is not null)
+            {
+                _selectedTranscriptBlock.IsSelected = false;
+            }
+
+            if (SetProperty(ref _selectedTranscriptBlock, value) && _selectedTranscriptBlock is not null)
+            {
+                _selectedTranscriptBlock.IsSelected = true;
+            }
+        }
+    }
+
     public void ClearChart()
     {
         ChartBars.Clear();
@@ -354,6 +446,75 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         }
 
         CommandText = _commandHistory[_historyIndex];
+        return true;
+    }
+
+    public void SelectTranscriptBlock(ConsoleTranscriptBlockViewModel? block)
+    {
+        SelectedTranscriptBlock = block;
+    }
+
+    public void SelectLatestTranscriptBlock()
+    {
+        SelectedTranscriptBlock = TranscriptBlocks.LastOrDefault();
+    }
+
+    public void SelectOldestTranscriptBlock()
+    {
+        SelectedTranscriptBlock = TranscriptBlocks.FirstOrDefault();
+    }
+
+    public bool TryMoveTranscriptSelection(int direction)
+    {
+        if (TranscriptBlocks.Count == 0)
+        {
+            return false;
+        }
+
+        var currentIndex = SelectedTranscriptBlock is null
+            ? TranscriptBlocks.Count - 1
+            : TranscriptBlocks.IndexOf(SelectedTranscriptBlock);
+
+        if (currentIndex < 0)
+        {
+            currentIndex = TranscriptBlocks.Count - 1;
+        }
+
+        var nextIndex = Math.Clamp(currentIndex + direction, 0, TranscriptBlocks.Count - 1);
+        SelectedTranscriptBlock = TranscriptBlocks[nextIndex];
+        return true;
+    }
+
+    public bool ExpandSelectedTranscriptBlock()
+    {
+        if (SelectedTranscriptBlock is null)
+        {
+            return false;
+        }
+
+        SelectedTranscriptBlock.IsExpanded = true;
+        return true;
+    }
+
+    public bool CollapseSelectedTranscriptBlock()
+    {
+        if (SelectedTranscriptBlock is null)
+        {
+            return false;
+        }
+
+        SelectedTranscriptBlock.IsExpanded = false;
+        return true;
+    }
+
+    public bool ToggleSelectedTranscriptBlock()
+    {
+        if (SelectedTranscriptBlock is null)
+        {
+            return false;
+        }
+
+        SelectedTranscriptBlock.IsExpanded = !SelectedTranscriptBlock.IsExpanded;
         return true;
     }
 }
