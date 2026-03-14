@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections;
 using System.Diagnostics;
+using System.Text;
 using System.Threading.Channels;
 using System.Xml;
 using CommunityToolkit.Mvvm.Input;
@@ -11,6 +12,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 {
+    private static readonly TimeSpan EventBatchInterval = TimeSpan.FromMilliseconds(33);
+    private const int EventBatchSize = 32;
     private readonly IChartProjectionService _chartProjectionService;
     private readonly string _contentRoot;
     private readonly Dictionary<RunspaceTabViewModel, CancellationTokenSource> _completionRefreshes = [];
@@ -18,6 +21,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IHtmlPresentationService _htmlPresentationService;
     private readonly IHelpContentCache _helpContentCache;
     private readonly IObjectInspectionService _objectInspectionService;
+    private readonly Dictionary<RunspaceTabViewModel, ConsoleTranscriptBlockViewModel> _activeTranscriptBlocks = [];
     private readonly HashSet<RunspaceTabViewModel> _resultPresentationSync = [];
     private readonly IResultTableProjectionService _resultTableProjectionService;
     private readonly IRegionExecutionService _regionExecutionService;
@@ -341,6 +345,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var summary = await runspace.Session.ExecuteDebuggerCommandAsync(commandText).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
+                BeginTranscriptCommandBlock(runspace, commandText);
                 ApplyDebuggerExecutionSummary(runspace, summary, commandText);
                 runspace.CommandText = string.Empty;
             });
@@ -741,6 +746,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            BeginTranscriptCommandBlock(runspace, request.ScriptText);
             runspace.IsBusy = true;
             runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
             StatusText = runspace.StatusText;
@@ -752,13 +758,150 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task ConsumeEventsAsync(RunspaceTabViewModel runspace, ChannelReader<SessionEvent> reader)
     {
+        var batch = new List<SessionEvent>(EventBatchSize);
+        var stopwatch = Stopwatch.StartNew();
+
         await foreach (var sessionEvent in reader.ReadAllAsync().ConfigureAwait(false))
         {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ApplyEvent(runspace, sessionEvent));
+            batch.Add(sessionEvent);
+
+            if (batch.Count >= EventBatchSize ||
+                stopwatch.Elapsed >= EventBatchInterval ||
+                sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent)
+            {
+                await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
+                stopwatch.Restart();
+            }
+        }
+
+        if (batch.Count > 0)
+        {
+            await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
         }
     }
 
-    private void ApplyEvent(RunspaceTabViewModel runspace, SessionEvent sessionEvent)
+    private async Task FlushEventBatchAsync(RunspaceTabViewModel runspace, List<SessionEvent> batch)
+    {
+        if (batch.Count == 0)
+        {
+            return;
+        }
+
+        var pending = batch.ToArray();
+        batch.Clear();
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ApplyEventBatch(runspace, pending));
+    }
+
+    private void ApplyEventBatch(RunspaceTabViewModel runspace, IReadOnlyList<SessionEvent> sessionEvents)
+    {
+        var transcriptBuilder = new StringBuilder();
+        var pendingOutputs = new List<OutputReceivedEvent>();
+
+        void FlushPendingOutputs()
+        {
+            if (pendingOutputs.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var output in pendingOutputs)
+            {
+                var outputEntry = new OutputEntryViewModel("output", output.Text, output.Value, output.Timestamp);
+                if (runspace.SelectedOutput is null)
+                {
+                    runspace.SelectedOutput = outputEntry;
+                }
+
+                if (output.Value is XmlDocument xmlDocument)
+                {
+                    runspace.XmlText = _xmlPresentationService.Format(xmlDocument);
+                }
+                else if (_xmlPresentationService.LooksLikeXml(output.Text))
+                {
+                    runspace.XmlText = _xmlPresentationService.Format(output.Text);
+                }
+
+                _ = TryCaptureHtmlSurfaceAsync(runspace, output.Value, output.Text);
+
+                runspace.ResultRows.Add(output.Value ?? output.Text);
+                TrackInspectorTarget(runspace, output.Value);
+            }
+
+            RebuildResultGroups(runspace);
+            RefreshVisibleResultRows(runspace);
+            RefreshChartProjection(runspace);
+            pendingOutputs.Clear();
+        }
+
+        foreach (var sessionEvent in sessionEvents)
+        {
+            switch (sessionEvent)
+            {
+                case ConsoleTextReceivedEvent consoleText:
+                    var consoleEntry = new OutputEntryViewModel("console", consoleText.Text, null, consoleText.Timestamp);
+                    runspace.ConsoleEntries.Add(consoleEntry);
+                    AppendTranscriptEntry(runspace, consoleEntry);
+                    AppendConsoleLine(transcriptBuilder, consoleText.Text);
+                    break;
+
+                case OutputReceivedEvent output:
+                    pendingOutputs.Add(output);
+                    break;
+
+                case ErrorReceivedEvent error:
+                    var errorEntry = new OutputEntryViewModel("error", error.Text, null, error.Timestamp);
+                    runspace.ConsoleEntries.Add(errorEntry);
+                    AppendTranscriptEntry(runspace, errorEntry);
+                    AppendConsoleLine(transcriptBuilder, error.Text);
+                    break;
+
+                case WarningReceivedEvent warning:
+                    var warningEntry = new OutputEntryViewModel("warning", warning.Text, null, warning.Timestamp);
+                    runspace.ConsoleEntries.Add(warningEntry);
+                    AppendTranscriptEntry(runspace, warningEntry);
+                    AppendConsoleLine(transcriptBuilder, $"WARNING: {warning.Text}");
+                    break;
+
+                case VerboseReceivedEvent verbose:
+                    var verboseEntry = new OutputEntryViewModel("verbose", verbose.Text, null, verbose.Timestamp);
+                    runspace.ConsoleEntries.Add(verboseEntry);
+                    AppendTranscriptEntry(runspace, verboseEntry);
+                    AppendConsoleLine(transcriptBuilder, $"VERBOSE: {verbose.Text}");
+                    break;
+
+                case DebugReceivedEvent debug:
+                    var debugEntry = new OutputEntryViewModel("debug", debug.Text, null, debug.Timestamp);
+                    runspace.ConsoleEntries.Add(debugEntry);
+                    AppendTranscriptEntry(runspace, debugEntry);
+                    AppendConsoleLine(transcriptBuilder, $"DEBUG: {debug.Text}");
+                    break;
+
+                case InformationReceivedEvent information:
+                    var informationEntry = new OutputEntryViewModel("info", information.Text, null, information.Timestamp);
+                    runspace.ConsoleEntries.Add(informationEntry);
+                    AppendTranscriptEntry(runspace, informationEntry);
+                    AppendConsoleLine(transcriptBuilder, information.Text);
+                    break;
+
+                default:
+                    FlushPendingOutputs();
+                    ApplyEvent(runspace, sessionEvent, transcriptBuilder);
+                    break;
+            }
+        }
+
+        FlushPendingOutputs();
+
+        if (transcriptBuilder.Length > 0)
+        {
+            runspace.ConsoleTranscript += transcriptBuilder.ToString();
+        }
+
+        StatusText = runspace.StatusText;
+        UpdateCommandStates();
+    }
+
+    private void ApplyEvent(RunspaceTabViewModel runspace, SessionEvent sessionEvent, StringBuilder transcriptBuilder)
     {
         switch (sessionEvent)
         {
@@ -790,62 +933,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.HtmlFallbackText = "HTML output will appear here.";
                 runspace.HtmlBlocks.Clear();
                 runspace.HtmlDocumentContent = _htmlPresentationService.BuildDocument("HTML Output", runspace.HtmlFallbackText, contentIsHtml: false);
-                break;
-
-            case ConsoleTextReceivedEvent consoleText:
-                runspace.ConsoleEntries.Add(new OutputEntryViewModel("console", consoleText.Text, null, consoleText.Timestamp));
-                AppendConsoleLine(runspace, consoleText.Text);
-                break;
-
-            case OutputReceivedEvent output:
-                var outputEntry = new OutputEntryViewModel("output", output.Text, output.Value, output.Timestamp);
-                if (runspace.SelectedOutput is null)
-                {
-                    runspace.SelectedOutput = outputEntry;
-                }
-
-                if (output.Value is XmlDocument xmlDocument)
-                {
-                    runspace.XmlText = _xmlPresentationService.Format(xmlDocument);
-                }
-                else if (_xmlPresentationService.LooksLikeXml(output.Text))
-                {
-                    runspace.XmlText = _xmlPresentationService.Format(output.Text);
-                }
-
-                _ = TryCaptureHtmlSurfaceAsync(runspace, output.Value, output.Text);
-
-                runspace.ResultRows.Add(output.Value ?? output.Text);
-                RebuildResultGroups(runspace);
-                RefreshVisibleResultRows(runspace);
-                RefreshChartProjection(runspace);
-                TrackInspectorTarget(runspace, output.Value);
-
-                break;
-
-            case ErrorReceivedEvent error:
-                runspace.ConsoleEntries.Add(new OutputEntryViewModel("error", error.Text, null, error.Timestamp));
-                AppendConsoleLine(runspace, error.Text);
-                break;
-
-            case WarningReceivedEvent warning:
-                runspace.ConsoleEntries.Add(new OutputEntryViewModel("warning", warning.Text, null, warning.Timestamp));
-                AppendConsoleLine(runspace, $"WARNING: {warning.Text}");
-                break;
-
-            case VerboseReceivedEvent verbose:
-                runspace.ConsoleEntries.Add(new OutputEntryViewModel("verbose", verbose.Text, null, verbose.Timestamp));
-                AppendConsoleLine(runspace, $"VERBOSE: {verbose.Text}");
-                break;
-
-            case DebugReceivedEvent debug:
-                runspace.ConsoleEntries.Add(new OutputEntryViewModel("debug", debug.Text, null, debug.Timestamp));
-                AppendConsoleLine(runspace, $"DEBUG: {debug.Text}");
-                break;
-
-            case InformationReceivedEvent information:
-                runspace.ConsoleEntries.Add(new OutputEntryViewModel("info", information.Text, null, information.Timestamp));
-                AppendConsoleLine(runspace, information.Text);
                 break;
 
             case ProgressUpdatedEvent progress:
@@ -903,9 +990,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _ = RefreshPromptAsync(runspace);
                 break;
         }
-
-        StatusText = runspace.StatusText;
-        UpdateCommandStates();
     }
 
     private static void AppendConsoleLine(RunspaceTabViewModel runspace, string text)
@@ -917,6 +1001,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         runspace.ConsoleTranscript += text + Environment.NewLine;
+    }
+
+    private static void AppendConsoleLine(StringBuilder builder, string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            builder.AppendLine();
+            return;
+        }
+
+        builder.Append(text);
+        builder.AppendLine();
     }
 
     private async Task RefreshPromptAsync(RunspaceTabViewModel runspace)
@@ -936,7 +1032,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     return;
                 }
 
+                runspace.CurrentPromptText = promptText;
                 AppendConsoleLine(runspace, promptText);
+                AppendPromptBlock(runspace, promptText);
             });
         }
         catch (ObjectDisposedException)
@@ -992,13 +1090,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         foreach (var outputObject in summary.OutputObjects)
         {
             var text = DescribeObjectForDisplay(outputObject);
-            runspace.ConsoleEntries.Add(new OutputEntryViewModel("debugger", text, outputObject, DateTimeOffset.UtcNow));
+            var outputEntry = new OutputEntryViewModel("debugger", text, outputObject, DateTimeOffset.UtcNow);
+            runspace.ConsoleEntries.Add(outputEntry);
+            AppendTranscriptEntry(runspace, outputEntry);
             AppendConsoleLine(runspace, text);
         }
 
         foreach (var error in summary.Errors)
         {
-            runspace.ConsoleEntries.Add(new OutputEntryViewModel("error", error, null, DateTimeOffset.UtcNow));
+            var errorEntry = new OutputEntryViewModel("error", error, null, DateTimeOffset.UtcNow);
+            runspace.ConsoleEntries.Add(errorEntry);
+            AppendTranscriptEntry(runspace, errorEntry);
             AppendConsoleLine(runspace, error);
         }
 
@@ -1699,6 +1801,55 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.ChartSummaryText = projection.Bars.Count == 0
             ? "Chart projection will appear when numeric output is available."
             : $"Projected {projection.Bars.Count} numeric result items.";
+    }
+
+    private void BeginTranscriptCommandBlock(RunspaceTabViewModel runspace, string commandText)
+    {
+        var normalizedCommandText = commandText.TrimEnd();
+        var promptText = string.IsNullOrWhiteSpace(runspace.CurrentPromptText)
+            ? "PS> "
+            : runspace.CurrentPromptText;
+
+        var block = new ConsoleTranscriptBlockViewModel(promptText, normalizedCommandText);
+        runspace.TranscriptBlocks.Add(block);
+        _activeTranscriptBlocks[runspace] = block;
+    }
+
+    private void AppendTranscriptEntry(RunspaceTabViewModel runspace, OutputEntryViewModel entry)
+    {
+        var block = GetActiveTranscriptBlock(runspace);
+        block.Entries.Add(entry);
+    }
+
+    private void AppendPromptBlock(RunspaceTabViewModel runspace, string promptText)
+    {
+        if (_activeTranscriptBlocks.TryGetValue(runspace, out var block) &&
+            block.HasCommandText &&
+            string.IsNullOrWhiteSpace(block.CompletionPromptText))
+        {
+            block.CompletionPromptText = promptText;
+            _activeTranscriptBlocks.Remove(runspace);
+            return;
+        }
+
+        var promptBlock = new ConsoleTranscriptBlockViewModel(promptText, string.Empty)
+        {
+            IsExpanded = false
+        };
+        runspace.TranscriptBlocks.Add(promptBlock);
+    }
+
+    private ConsoleTranscriptBlockViewModel GetActiveTranscriptBlock(RunspaceTabViewModel runspace)
+    {
+        if (_activeTranscriptBlocks.TryGetValue(runspace, out var block))
+        {
+            return block;
+        }
+
+        block = new ConsoleTranscriptBlockViewModel(runspace.CurrentPromptText, string.Empty);
+        runspace.TranscriptBlocks.Add(block);
+        _activeTranscriptBlocks[runspace] = block;
+        return block;
     }
 
     private void EnsureResultPresentationOptions(RunspaceTabViewModel runspace, ResultTableProjection projection)

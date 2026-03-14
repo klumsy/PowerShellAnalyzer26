@@ -26,6 +26,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<OutputEntryViewModel> ConsoleEntries { get; } = [];
 
+    public ObservableCollection<ConsoleTranscriptBlockViewModel> TranscriptBlocks { get; } = [];
+
     public ObservableCollection<ProviderItemViewModel> ProviderItems { get; } = [];
 
     public ObservableCollection<ProviderItemViewModel> ProviderChildren { get; } = [];
@@ -93,6 +95,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         get => _consoleTranscript;
         set => SetProperty(ref _consoleTranscript, value);
+    }
+
+    private string _currentPromptText = "PS> ";
+
+    public string CurrentPromptText
+    {
+        get => _currentPromptText;
+        set => SetProperty(ref _currentPromptText, value);
     }
 
     private string _detailsText = "Select output or break in the debugger to inspect state.";

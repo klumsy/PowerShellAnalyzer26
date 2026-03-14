@@ -42,11 +42,74 @@
     <TabControl x:Name="ResultTabControl" Grid.Column="0" Grid.Row="0">
       <TabItem Header="Console Output">
         <Border Padding="8">
-          <TextBox AcceptsReturn="True"
-                   IsReadOnly="True"
-                   TextWrapping="NoWrap"
-                   FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                   Text="{Binding SelectedRunspace.ConsoleTranscript}"/>
+          <ScrollViewer x:Name="ConsoleTranscriptScrollViewer"
+                        HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="ConsoleTranscriptItems"
+                          ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ConsoleTranscriptBlockViewModel">
+                  <Expander IsExpanded="{Binding IsExpanded}" Margin="0,0,0,8">
+                    <Expander.Header>
+                      <TextBlock Text="{Binding HeaderPreview}"
+                                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                 TextTrimming="CharacterEllipsis"/>
+                    </Expander.Header>
+                    <StackPanel Spacing="6" Margin="0,8,0,0">
+                      <Border Background="{DynamicResource ThemeControlLowBrush}"
+                              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                              BorderThickness="1"
+                              CornerRadius="6"
+                              Padding="8">
+                        <TextBox AcceptsReturn="True"
+                                 IsReadOnly="True"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 TextWrapping="Wrap"
+                                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                 Text="{Binding InputDisplay}"/>
+                      </Border>
+                      <ItemsControl ItemsSource="{Binding Entries}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:OutputEntryViewModel">
+                            <Border Background="{DynamicResource ThemeControlMidBrush}"
+                                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="8"
+                                    Margin="0,0,0,4">
+                              <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
+                                <TextBlock Text="{Binding Category}"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Top"/>
+                                <TextBox Grid.Column="1"
+                                         AcceptsReturn="True"
+                                         IsReadOnly="True"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         TextWrapping="Wrap"
+                                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                         Text="{Binding Text}"/>
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <Border IsVisible="{Binding HasCompletionPrompt}"
+                              Background="{DynamicResource ThemeControlLowBrush}"
+                              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                              BorderThickness="1"
+                              CornerRadius="6"
+                              Padding="8">
+                        <TextBlock Text="{Binding CompletionPromptText}"
+                                   FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                      </Border>
+                    </StackPanel>
+                  </Expander>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
         </Border>
       </TabItem>
       <TabItem Header="XML">

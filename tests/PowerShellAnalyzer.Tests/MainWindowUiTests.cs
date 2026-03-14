@@ -244,6 +244,52 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task ConsoleTranscriptAutoFollowsToNewestOutput()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var consoleScrollViewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(shell.Window, "ConsoleTranscriptScrollViewer");
+
+        runspace.CommandText = "1..40 | ForEach-Object { \"line-$($_)\" }";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.ConsoleTranscript.Contains("line-40", StringComparison.Ordinal));
+
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var bottomDelta = consoleScrollViewer.Extent.Height - (consoleScrollViewer.Offset.Y + consoleScrollViewer.Viewport.Height);
+            Assert.True(bottomDelta <= 4, $"Expected transcript scroll viewer to be pinned to the bottom, but delta was {bottomDelta}.");
+        });
+    }
+
+    [AvaloniaFact]
+    public async Task BurstOutputKeepsUiResponsiveWhileSwitchingTabs()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+
+        runspace.CommandText = """
+            1..150 | ForEach-Object {
+                [pscustomobject]@{ Name = "proc$($_)"; Id = $_ }
+                Start-Sleep -Milliseconds 5
+            }
+            """;
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsBusy && runspace.ConsoleEntries.Count > 0, timeoutMs: 12000);
+
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
+        await UiTestHost.WaitForAsync(() => tabs.SelectedIndex == 2, timeoutMs: 4000);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count >= 150, timeoutMs: 12000);
+    }
+
+    [AvaloniaFact]
     public async Task EditorCompletionPopupShowsDotNetMemberCompletions()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -55,6 +56,12 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null)
         {
             _trackedRunspace.VisibleResultColumns.CollectionChanged -= OnVisibleResultColumnsChanged;
+            _trackedRunspace.PropertyChanged -= OnTrackedRunspacePropertyChanged;
+            _trackedRunspace.TranscriptBlocks.CollectionChanged -= OnTranscriptBlocksChanged;
+            foreach (var block in _trackedRunspace.TranscriptBlocks)
+            {
+                DetachTranscriptBlock(block);
+            }
         }
 
         _trackedRunspace = runspace;
@@ -62,14 +69,50 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null)
         {
             _trackedRunspace.VisibleResultColumns.CollectionChanged += OnVisibleResultColumnsChanged;
+            _trackedRunspace.PropertyChanged += OnTrackedRunspacePropertyChanged;
+            _trackedRunspace.TranscriptBlocks.CollectionChanged += OnTranscriptBlocksChanged;
+            foreach (var block in _trackedRunspace.TranscriptBlocks)
+            {
+                AttachTranscriptBlock(block);
+            }
         }
 
         RebuildResultGridColumns();
+        FollowConsoleOutputToBottom();
     }
 
     private void OnVisibleResultColumnsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         RebuildResultGridColumns();
+    }
+
+    private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RunspaceTabViewModel.ConsoleTranscript) or nameof(RunspaceTabViewModel.IsBusy))
+        {
+            ScheduleConsoleFollow();
+        }
+    }
+
+    private void OnTranscriptBlocksChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.OldItems is not null)
+        {
+            foreach (var item in e.OldItems.OfType<ConsoleTranscriptBlockViewModel>())
+            {
+                DetachTranscriptBlock(item);
+            }
+        }
+
+        if (e.NewItems is not null)
+        {
+            foreach (var item in e.NewItems.OfType<ConsoleTranscriptBlockViewModel>())
+            {
+                AttachTranscriptBlock(item);
+            }
+        }
+
+        ScheduleConsoleFollow();
     }
 
     private void RebuildResultGridColumns()
@@ -95,6 +138,45 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         CommandBox.Focus();
         return CommandBox.IsFocused;
+    }
+
+    private void FollowConsoleOutputToBottom()
+    {
+        var scrollY = Math.Max(ConsoleTranscriptScrollViewer.Extent.Height - ConsoleTranscriptScrollViewer.Viewport.Height, 0);
+        ConsoleTranscriptScrollViewer.Offset = new Vector(ConsoleTranscriptScrollViewer.Offset.X, scrollY);
+    }
+
+    private void AttachTranscriptBlock(ConsoleTranscriptBlockViewModel block)
+    {
+        block.PropertyChanged += OnTranscriptBlockPropertyChanged;
+        block.Entries.CollectionChanged += OnTranscriptEntriesChanged;
+    }
+
+    private void DetachTranscriptBlock(ConsoleTranscriptBlockViewModel block)
+    {
+        block.PropertyChanged -= OnTranscriptBlockPropertyChanged;
+        block.Entries.CollectionChanged -= OnTranscriptEntriesChanged;
+    }
+
+    private void OnTranscriptBlockPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ConsoleTranscriptBlockViewModel.IsExpanded)
+            or nameof(ConsoleTranscriptBlockViewModel.CompletionPromptText)
+            or nameof(ConsoleTranscriptBlockViewModel.CommandText)
+            or nameof(ConsoleTranscriptBlockViewModel.PromptText))
+        {
+            ScheduleConsoleFollow();
+        }
+    }
+
+    private void OnTranscriptEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        ScheduleConsoleFollow();
+    }
+
+    private void ScheduleConsoleFollow()
+    {
+        _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(FollowConsoleOutputToBottom, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private async void OnCommandBoxKeyDown(object? sender, KeyEventArgs e)
