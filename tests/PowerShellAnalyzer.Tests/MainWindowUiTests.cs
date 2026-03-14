@@ -188,11 +188,95 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() => document.ParseIssues.Count > 0);
 
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+        await UiTestHost.WaitForAsync(() =>
+            editor.Bounds.Height > 220 &&
+            editor.Text.Contains("Get-Process", StringComparison.Ordinal));
 
         Assert.NotNull(editor.SyntaxHighlighting);
         Assert.True(editor.TextArea.LeftMargins.Count >= 2);
+        Assert.True(editor.Bounds.Height > 220);
         Assert.True(document.HasParseIssues);
         Assert.Contains("issue", document.ParseSummary, StringComparison.OrdinalIgnoreCase);
+
+        var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "editor-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task StartupEditorShowsInitialDocumentAndLineNumbers()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+
+        await UiTestHost.WaitForAsync(() =>
+            editor.Bounds.Height > 220 &&
+            editor.Text.Contains("#region @1 Processes", StringComparison.Ordinal) &&
+            editor.TextArea.LeftMargins.Count >= 2);
+
+        Assert.Contains("Get-Process", editor.Text, StringComparison.Ordinal);
+        Assert.True(editor.Options.HighlightCurrentLine);
+        Assert.True(editor.TextArea.LeftMargins.Count >= 2);
+    }
+
+    [AvaloniaFact]
+    public async Task ConsoleTranscriptShowsPowerShellPromptAfterCommandCompletion()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var repoRoot = TestPaths.FindRepoRoot().Replace("'", "''", StringComparison.Ordinal);
+
+        await UiTestHost.WaitForAsync(() => !string.IsNullOrWhiteSpace(runspace.ConsoleTranscript));
+
+        runspace.CommandText = $"Set-Location '{repoRoot}'; 'prompt-check'";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.ConsoleTranscript.Contains("prompt-check", StringComparison.Ordinal) &&
+            LastNonEmptyTranscriptLine(runspace.ConsoleTranscript).Contains(TestPaths.FindRepoRoot(), StringComparison.Ordinal));
+
+        var lastLine = LastNonEmptyTranscriptLine(runspace.ConsoleTranscript);
+        Assert.Contains(TestPaths.FindRepoRoot(), lastLine, StringComparison.Ordinal);
+        Assert.EndsWith("> ", lastLine, StringComparison.Ordinal);
+
+        var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "console-prompt-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task EditorCompletionPopupShowsDotNetMemberCompletions()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+
+        document.Text = "[string]::Is";
+        document.CaretOffset = document.Text.Length;
+        document.CaretLine = 1;
+        document.CaretColumn = document.Text.Length + 1;
+
+        await UiTestHost.WaitForAsync(() =>
+        {
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+            return string.Equals(editor.Text, document.Text, StringComparison.Ordinal);
+        });
+
+        await Dispatcher.UIThread.InvokeAsync(() => editorView.FocusEditor());
+        await editorView.ShowCompletionForTestingAsync();
+
+        await UiTestHost.WaitForAsync(() =>
+            editorView.IsCompletionWindowOpen &&
+            editorView.VisibleCompletionItems.Any(item =>
+                item.Contains("IsNullOrEmpty", StringComparison.OrdinalIgnoreCase) ||
+                item.Contains("IsNullOrWhiteSpace", StringComparison.OrdinalIgnoreCase)));
+
+        Assert.Contains(
+            editorView.VisibleCompletionItems,
+            static item => item.Contains("IsNullOrEmpty", StringComparison.OrdinalIgnoreCase) ||
+                           item.Contains("IsNullOrWhiteSpace", StringComparison.OrdinalIgnoreCase));
+
+        var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "editor-intellisense-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshotPath));
     }
 
     [AvaloniaFact]
@@ -369,5 +453,13 @@ public sealed class MainWindowUiTests
 
         await shell.ViewModel.RunRegion1Command.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("region-hit", StringComparison.Ordinal));
+    }
+
+    private static string LastNonEmptyTranscriptLine(string transcript)
+    {
+        return transcript
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .LastOrDefault(static line => !string.IsNullOrWhiteSpace(line))
+            ?? string.Empty;
     }
 }

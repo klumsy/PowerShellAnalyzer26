@@ -317,6 +317,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         });
 
         await RefreshProvidersAsync().ConfigureAwait(false);
+        await RefreshPromptAsync(runspace).ConfigureAwait(false);
         UpdateCommandStates();
     }
 
@@ -343,6 +344,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ApplyDebuggerExecutionSummary(runspace, summary, commandText);
                 runspace.CommandText = string.Empty;
             });
+            await RefreshPromptAsync(runspace).ConfigureAwait(false);
             return;
         }
 
@@ -898,6 +900,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     ? "Execution stopped."
                     : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.";
                 runspace.CurrentProgress = string.Empty;
+                _ = RefreshPromptAsync(runspace);
                 break;
         }
 
@@ -914,6 +917,34 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         runspace.ConsoleTranscript += text + Environment.NewLine;
+    }
+
+    private async Task RefreshPromptAsync(RunspaceTabViewModel runspace)
+    {
+        try
+        {
+            var promptText = await runspace.Session.GetPromptTextAsync().ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(promptText))
+            {
+                return;
+            }
+
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (runspace.IsBusy)
+                {
+                    return;
+                }
+
+                AppendConsoleLine(runspace, promptText);
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     private void ActivateDebugLocation(string scriptPath, int line)

@@ -26,6 +26,8 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default);
 
+    Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default);
+
     Task<BreakpointInfo?> ToggleLineBreakpointAsync(
         string sourcePath,
         int line,

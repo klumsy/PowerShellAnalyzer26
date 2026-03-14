@@ -123,9 +123,9 @@
             <!-- Workspace to the right of section switcher -->
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="*" MinHeight="320"/>
                     <RowDefinition Height="5"/>
-                    <RowDefinition Height="0.6*"/>
+                    <RowDefinition Height="0.8*" MinHeight="320"/>
                 </Grid.RowDefinitions>
 
                 <!-- Upper: Runspace workspace (results + property + command bar) -->
@@ -133,7 +133,7 @@
                 <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="{DynamicResource ThemeBorderMidBrush}"/>
 
                 <!-- Lower: Document editor tabs -->
-                <views:DocumentAreaView x:Name="DocumentArea" Grid.Row="2"/>
+                <views:DocumentAreaView x:Name="DocumentArea" Grid.Row="2" MinHeight="320"/>
             </Grid>
         </Grid>
     </DockPanel>

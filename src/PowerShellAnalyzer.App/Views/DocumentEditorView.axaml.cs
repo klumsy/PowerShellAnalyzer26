@@ -20,6 +20,13 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DocumentEditorView : UserControl
 {
+    private static readonly IBrush EditorBackgroundBrush = new SolidColorBrush(Color.Parse("#0B1020"));
+    private static readonly IBrush EditorForegroundBrush = new SolidColorBrush(Color.Parse("#E2E8F0"));
+    private static readonly IBrush EditorLineNumberBrush = new SolidColorBrush(Color.Parse("#94A3B8"));
+    private static readonly IBrush EditorSelectionBrush = new SolidColorBrush(Color.Parse("#264F78"));
+    private static readonly IBrush EditorSelectionForegroundBrush = new SolidColorBrush(Color.Parse("#F8FAFC"));
+    private static readonly IBrush EditorCurrentLineBrush = new SolidColorBrush(Color.Parse("#141B2D"));
+    private static readonly IPen EditorCurrentLineBorder = new Pen(new SolidColorBrush(Color.Parse("#2A3446")), 1);
     private CompletionWindow? _completionWindow;
     private CancellationTokenSource? _completionRefresh;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
@@ -52,6 +59,17 @@ public partial class DocumentEditorView : UserControl
         Editor.TextArea.KeyDown -= OnEditorKeyDown;
 
         Editor.SyntaxHighlighting = PowerShellSyntaxHighlighting.GetDefinition();
+        Editor.Background = EditorBackgroundBrush;
+        Editor.Foreground = EditorForegroundBrush;
+        Editor.LineNumbersForeground = EditorLineNumberBrush;
+        Editor.TextArea.Background = EditorBackgroundBrush;
+        Editor.TextArea.Foreground = EditorForegroundBrush;
+        Editor.TextArea.SelectionBrush = EditorSelectionBrush;
+        Editor.TextArea.SelectionForeground = EditorSelectionForegroundBrush;
+        Editor.TextArea.Caret.CaretBrush = EditorForegroundBrush;
+        Editor.Options.HighlightCurrentLine = true;
+        Editor.TextArea.TextView.CurrentLineBackground = EditorCurrentLineBrush;
+        Editor.TextArea.TextView.CurrentLineBorder = EditorCurrentLineBorder;
         Editor.TextArea.TextView.LineTransformers.Add(_markerColorizer);
         if (!Editor.TextArea.LeftMargins.Contains(_markerMargin))
         {
@@ -184,6 +202,20 @@ public partial class DocumentEditorView : UserControl
     {
         Editor.Focus();
         return Editor.IsFocused;
+    }
+
+    public bool IsCompletionWindowOpen => _completionWindow is not null;
+
+    public IReadOnlyList<string> VisibleCompletionItems =>
+        _completionWindow?.CompletionList.CompletionData
+            .Select(static item => item.Text)
+            .Where(static item => !string.IsNullOrWhiteSpace(item))
+            .ToArray()
+        ?? [];
+
+    public Task ShowCompletionForTestingAsync()
+    {
+        return ShowCompletionAsync(force: true);
     }
 
     private void RefreshFoldings()

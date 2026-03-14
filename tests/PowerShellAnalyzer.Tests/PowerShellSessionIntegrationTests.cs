@@ -292,6 +292,35 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
+    public async Task PromptMatchesPwshAfterLocationChange()
+    {
+        await using var session = new PowerShellSession("integration-prompt-location");
+        var repoRoot = TestPaths.FindRepoRoot();
+        var escapedRepoRoot = repoRoot.Replace("'", "''", StringComparison.Ordinal);
+
+        await ReadRemainingAsync(await session.ExecuteAsync(new ExecutionRequest($"Set-Location '{escapedRepoRoot}'")));
+
+        var actual = await session.GetPromptTextAsync();
+        var expected = await RunPwshAndCapturePromptAsync($"Set-Location '{escapedRepoRoot}'");
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task PromptMatchesPwshAfterCustomPromptOverride()
+    {
+        await using var session = new PowerShellSession("integration-prompt-custom");
+        const string promptScript = "function prompt { 'CUSTOM-PS> ' }";
+
+        await ReadRemainingAsync(await session.ExecuteAsync(new ExecutionRequest(promptScript)));
+
+        var actual = await session.GetPromptTextAsync();
+        var expected = await RunPwshAndCapturePromptAsync(promptScript);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
     public async Task StreamsMixedRealWorldResultShapes()
     {
         await using var session = new PowerShellSession("integration-mixed-results");
@@ -589,6 +618,51 @@ public sealed class PowerShellSessionIntegrationTests
         }
     }
 
+    private static async Task<string> RunPwshAndCapturePromptAsync(string script)
+    {
+        var tempScriptPath = Path.GetTempFileName() + ".ps1";
+        var wrappedScript = $$"""
+            $PSStyle.OutputRendering = 'PlainText'
+            & {
+            {{script}}
+            $promptText = & prompt
+            if ($null -ne $promptText) {
+                [Console]::Out.Write($promptText.ToString())
+            }
+            }
+            """;
+
+        await File.WriteAllTextAsync(tempScriptPath, wrappedScript);
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "/opt/homebrew/bin/pwsh",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            startInfo.ArgumentList.Add("-NoLogo");
+            startInfo.ArgumentList.Add("-NoProfile");
+            startInfo.ArgumentList.Add("-File");
+            startInfo.ArgumentList.Add(tempScriptPath);
+
+            using var process = Process.Start(startInfo)!;
+            var stdout = await process.StandardOutput.ReadToEndAsync();
+            var stderr = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
+            Assert.True(process.ExitCode == 0, stderr);
+
+            return NormalizePromptText(stdout);
+        }
+        finally
+        {
+            File.Delete(tempScriptPath);
+        }
+    }
+
     private static string NormalizeConsoleText(IEnumerable<string> lines)
     {
         var normalized = lines
@@ -597,6 +671,14 @@ public sealed class PowerShellSessionIntegrationTests
             .ToArray();
 
         return string.Join("\n", normalized);
+    }
+
+    private static string NormalizePromptText(string text)
+    {
+        return text
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Trim('\n');
     }
 
     private static bool CompletionContains(CompletionItem item, string value)

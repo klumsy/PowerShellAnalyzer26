@@ -289,6 +289,39 @@ public sealed class PowerShellSession : IPowerShellSession
             .ToArray();
     }
 
+    public async Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            using var powerShell = System.Management.Automation.PowerShell.Create();
+            powerShell.Runspace = _runspace;
+            powerShell.AddScript("$PSStyle.OutputRendering = 'PlainText'; & prompt", useLocalScope: false);
+
+            var result = await Task.Run(() => powerShell.Invoke(), cancellationToken).ConfigureAwait(false);
+            var promptText = string.Concat(result.Select(static item => item?.BaseObject?.ToString() ?? string.Empty));
+            promptText = NormalizePromptText(promptText);
+
+            if (!string.IsNullOrWhiteSpace(promptText))
+            {
+                return promptText;
+            }
+
+            return BuildFallbackPrompt();
+        }
+        catch (RuntimeException)
+        {
+            return BuildFallbackPrompt();
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
     public async Task<BreakpointInfo?> ToggleLineBreakpointAsync(
         string sourcePath,
         int line,
@@ -767,6 +800,29 @@ public sealed class PowerShellSession : IPowerShellSession
     }
 
     private static string StripAnsiSequences(string text) => AnsiSequenceRegex.Replace(text, string.Empty);
+
+    private static string NormalizePromptText(string text) =>
+        StripAnsiSequences(text)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Trim('\n');
+
+    private string BuildFallbackPrompt()
+    {
+        try
+        {
+            if (_runspace.SessionStateProxy.GetVariable("PWD") is PathInfo currentPath &&
+                !string.IsNullOrWhiteSpace(currentPath.Path))
+            {
+                return $"PS {currentPath.Path}> ";
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        return "PS> ";
+    }
 
     private static string GetOutputDisplayText(object? value)
     {
