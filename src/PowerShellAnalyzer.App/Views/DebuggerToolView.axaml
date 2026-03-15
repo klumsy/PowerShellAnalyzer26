@@ -1,0 +1,88 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             x:Class="PowerShellAnalyzer.App.Views.DebuggerToolView">
+  <Border Background="#0D1117"
+          BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+          BorderThickness="1"
+          CornerRadius="6"
+          x:DataType="vm:MainWindowViewModel">
+    <ScrollViewer>
+      <Grid Margin="6"
+            RowDefinitions="Auto,84,Auto,96,Auto,136,Auto"
+            RowSpacing="6">
+        <TextBlock Text="Call Stack" FontWeight="SemiBold" FontSize="11.5"/>
+        <ListBox Grid.Row="1"
+                 x:Name="CallStackList"
+                 Classes="compact-list"
+                 ItemsSource="{Binding SelectedRunspace.CallStackFrames}"
+                 SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:DebuggerCallStackFrameViewModel">
+              <StackPanel Spacing="1">
+                <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="11" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding DisplayText}" FontSize="9.5" Opacity="0.72" TextWrapping="Wrap"/>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <TextBlock Grid.Row="2" Text="Locals" FontWeight="SemiBold" FontSize="11.5"/>
+        <DataGrid Grid.Row="3"
+                  Classes="compact-grid"
+                  x:Name="DebuggerLocalsList"
+                  ItemsSource="{Binding SelectedRunspace.DebuggerLocals}"
+                  SelectedItem="{Binding SelectedRunspace.SelectedDebuggerLocal}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="92"/>
+            <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="92"/>
+            <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*"/>
+          </DataGrid.Columns>
+        </DataGrid>
+
+        <TextBlock Grid.Row="4" Text="Watch" FontWeight="SemiBold" FontSize="11.5"/>
+        <Grid Grid.Row="5" RowDefinitions="Auto,*" RowSpacing="6">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+            <TextBox Classes="workbench-input"
+                     Text="{Binding SelectedRunspace.WatchExpressionInput}"
+                     Watermark="Debugger expression"/>
+            <Button Grid.Column="1"
+                    Classes="workbench toolbar"
+                    Content="Eval"
+                    Command="{Binding EvaluateWatchExpressionCommand}"/>
+            <Button Grid.Column="2"
+                    Classes="workbench toolbar"
+                    Content="Refresh"
+                    Command="{Binding RefreshDebuggerStateCommand}"/>
+            <Button Grid.Column="3"
+                    Classes="workbench toolbar"
+                    Content="Remove"
+                    Command="{Binding RemoveWatchExpressionCommand}"/>
+          </Grid>
+          <DataGrid Grid.Row="1"
+                    Classes="compact-grid"
+                    x:Name="WatchList"
+                    ItemsSource="{Binding SelectedRunspace.WatchEntries}"
+                    SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
+                    AutoGenerateColumns="False"
+                    IsReadOnly="True">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Expression" Binding="{Binding Expression}" Width="112"/>
+              <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="72"/>
+              <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="90"/>
+              <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
+
+        <TextBlock Grid.Row="6"
+                   Text="{Binding SelectedRunspace.DebugLocation}"
+                   FontSize="9.5"
+                   Opacity="0.72"
+                   TextWrapping="Wrap"/>
+      </Grid>
+    </ScrollViewer>
+  </Border>
+</UserControl>

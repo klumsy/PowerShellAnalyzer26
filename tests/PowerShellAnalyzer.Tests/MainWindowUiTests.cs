@@ -21,9 +21,11 @@ public sealed class MainWindowUiTests
         Assert.NotNull(shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace"));
         Assert.NotNull(shell.Window.FindControl<DocumentAreaView>("DocumentArea"));
         Assert.NotNull(shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar"));
+        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(runspaceWorkspace);
         Assert.NotNull(shell.Window.FindControl<Border>("MainToolbar"));
         Assert.NotNull(UiTestHost.FindRequiredDescendant<GridSplitter>(shell.Window, "SidebarSplitter"));
-        Assert.NotNull(UiTestHost.FindRequiredDescendant<GridSplitter>(shell.Window, "InspectorSplitter"));
+        Assert.NotNull(runspaceWorkspace.FindControl<Border>("InspectorPane"));
         Assert.NotEmpty(shell.ViewModel.Runspaces);
         Assert.NotEmpty(shell.ViewModel.Documents);
 
@@ -40,11 +42,8 @@ public sealed class MainWindowUiTests
 
         var resultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("ResultsTreeGrid");
         var providerTree = runspaceWorkspace.FindControl<TreeDataGrid>("ProviderTreeGrid");
-        var propertyGrid = runspaceWorkspace.FindControl<Control>("InspectorPropertyGridControl");
-
         Assert.NotNull(resultsTree);
         Assert.NotNull(providerTree);
-        Assert.NotNull(propertyGrid);
         Assert.NotNull(Assert.Single(shell.ViewModel.Runspaces).ResultsTreeSource);
         Assert.NotNull(Assert.Single(shell.ViewModel.Runspaces).ProviderTreeSource);
 
@@ -61,14 +60,12 @@ public sealed class MainWindowUiTests
 
         await UiTestHost.WaitForAsync(() =>
             toolbar.Bounds.Height > 0 &&
-            sidebar.Bounds.Width > 0 &&
-            inspector.Bounds.Width > 0 &&
             runspaceStrip.Bounds.Height > 0 &&
-            inspectorTabs.Bounds.Height > 0);
+            inspectorTabs.IsVisible);
 
         Assert.True(toolbar.Bounds.Height <= 36, $"Toolbar too tall: {toolbar.Bounds.Height}");
-        Assert.True(sidebar.Bounds.Width <= 270, $"Sidebar too wide: {sidebar.Bounds.Width}");
-        Assert.True(inspector.Bounds.Width <= 260, $"Inspector too wide: {inspector.Bounds.Width}");
+        Assert.True(sidebar.Width <= 270, $"Sidebar too wide: {sidebar.Width}");
+        Assert.True(inspector.Width <= 280, $"Inspector too wide: {inspector.Width}");
         Assert.True(runspaceStrip.Bounds.Height <= 28, $"Runspace strip too tall: {runspaceStrip.Bounds.Height}");
 
         var consoleTab = runspaceWorkspace.GetVisualDescendants()

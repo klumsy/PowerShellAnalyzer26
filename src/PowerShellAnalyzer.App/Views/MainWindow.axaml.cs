@@ -166,6 +166,22 @@ public partial class MainWindow : Window
         await SaveSelectedDocumentAsAsync();
     }
 
+    private void OnResetLayoutMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        viewModel.IsFileExplorerVisible = true;
+        viewModel.IsPropertyPaneVisible = true;
+    }
+
+    private void OnResetLayoutToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        OnResetLayoutMenuItemClick(sender, e);
+    }
+
     private async Task OpenFolderAsync()
     {
         if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null)

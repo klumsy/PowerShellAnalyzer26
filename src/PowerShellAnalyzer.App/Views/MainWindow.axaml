@@ -57,6 +57,8 @@
                 <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
                 <MenuItem Header="Toggle Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
+                <MenuItem Header="Toggle Inspector" Command="{Binding TogglePropertyPaneCommand}"/>
+                <MenuItem Header="Reset Layout" Click="OnResetLayoutMenuItemClick"/>
                 <MenuItem Header="Exit"/>
             </MenuItem>
             <MenuItem Header="_Run">
@@ -113,6 +115,7 @@
                         <Separator Width="1" Margin="2,0"/>
                         <Button Classes="workbench toolbar" Content="Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
                         <Button Classes="workbench toolbar" Content="Inspector" Command="{Binding TogglePropertyPaneCommand}"/>
+                        <Button Classes="workbench toolbar" Content="Reset Layout" Click="OnResetLayoutToolbarButtonClick"/>
                     </StackPanel>
                 </ScrollViewer>
                 <TextBlock Grid.Column="1"
@@ -140,35 +143,48 @@
         <!-- Central Content -->
         <Grid>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="30"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
+            <Border Grid.Column="0"
+                    Background="#0A0E14"
+                    BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                    BorderThickness="0,0,1,0">
+                <StackPanel Margin="2,6" Spacing="6">
+                    <Button Classes="workbench icon"
+                            Content="EX"
+                            Command="{Binding ToggleFileExplorerCommand}"
+                            ToolTip.Tip="Toggle explorer"/>
+                    <Button Classes="workbench icon"
+                            Content="?"
+                            Command="{Binding TogglePropertyPaneCommand}"
+                            ToolTip.Tip="Toggle inspector"/>
+                </StackPanel>
+            </Border>
+
             <views:WorkbenchSidebarView x:Name="WorkbenchSidebar"
-                                        Grid.Column="0"
-                                        Width="252"
+                                        Grid.Column="1"
+                                        Width="236"
                                         IsVisible="{Binding IsFileExplorerVisible}"/>
             <GridSplitter x:Name="SidebarSplitter"
-                          Grid.Column="1"
+                          Grid.Column="2"
                           Width="4"
                           HorizontalAlignment="Stretch"
                           Background="{DynamicResource ThemeBorderMidBrush}"
                           IsVisible="{Binding IsFileExplorerVisible}"/>
 
-            <!-- Workspace -->
-            <Grid Grid.Column="2">
+            <Grid Grid.Column="3">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="1.02*" MinHeight="240"/>
                     <RowDefinition Height="4"/>
                     <RowDefinition Height="0.98*" MinHeight="220"/>
                 </Grid.RowDefinitions>
 
-                <!-- Upper: Runspace workspace (results + property + command bar) -->
                 <views:RunspaceWorkspaceView x:Name="RunspaceWorkspace" Grid.Row="0"/>
                 <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch" Background="{DynamicResource ThemeBorderMidBrush}"/>
-
-                <!-- Lower: Document editor tabs -->
                 <views:DocumentAreaView x:Name="DocumentArea" Grid.Row="2" MinHeight="320"/>
             </Grid>
         </Grid>
