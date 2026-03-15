@@ -448,6 +448,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _inspectorSourceLabel, value);
     }
 
+    private string _inspectorSourceDetailText = string.Empty;
+
+    public string InspectorSourceDetailText
+    {
+        get => _inspectorSourceDetailText;
+        set => SetProperty(ref _inspectorSourceDetailText, value);
+    }
+
     private string _inspectorTypeName = string.Empty;
 
     public string InspectorTypeName
@@ -464,12 +472,28 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _inspectorPreviewText, value);
     }
 
+    private string _inspectorStatsText = string.Empty;
+
+    public string InspectorStatsText
+    {
+        get => _inspectorStatsText;
+        set => SetProperty(ref _inspectorStatsText, value);
+    }
+
     private string _inspectorRawText = string.Empty;
 
     public string InspectorRawText
     {
         get => _inspectorRawText;
         set => SetProperty(ref _inspectorRawText, value);
+    }
+
+    private PropertyEntryViewModel? _selectedInspectorEntry;
+
+    public PropertyEntryViewModel? SelectedInspectorEntry
+    {
+        get => _selectedInspectorEntry;
+        set => SetProperty(ref _selectedInspectorEntry, value);
     }
 
     private PropertyNodeViewModel? _selectedPropertyNode;

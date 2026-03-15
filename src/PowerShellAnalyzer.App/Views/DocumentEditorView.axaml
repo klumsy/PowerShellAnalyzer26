@@ -8,9 +8,36 @@
           Padding="8"
           Background="#05070A">
     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
         <TextBlock Text="{Binding ParseSummary}" VerticalAlignment="Center" Foreground="#D5DCE6"/>
-        <TextBlock Grid.Column="1"
+        <Border Grid.Column="1"
+                Background="#3B1F1F"
+                BorderBrush="#7F1D1D"
+                BorderThickness="1"
+                CornerRadius="999"
+                Padding="8,3"
+                VerticalAlignment="Center"
+                IsVisible="{Binding HasActiveParseIssue}"
+                ToolTip.Tip="{Binding ActiveParseIssueSummary}">
+          <TextBlock x:Name="ActiveParseIssueText"
+                     Text="{Binding ActiveParseIssueSummary}"
+                     MaxWidth="420"
+                     TextTrimming="CharacterEllipsis"
+                     Foreground="#FDE68A"/>
+        </Border>
+        <Button Grid.Column="2"
+                x:Name="PreviousParseIssueButton"
+                Content="Prev Issue"
+                Padding="10,4"
+                IsVisible="{Binding HasParseIssues}"
+                Click="OnPreviousParseIssueClicked"/>
+        <Button Grid.Column="3"
+                x:Name="NextParseIssueButton"
+                Content="Next Issue"
+                Padding="10,4"
+                IsVisible="{Binding HasParseIssues}"
+                Click="OnNextParseIssueClicked"/>
+        <TextBlock Grid.Column="4"
                    Text="{Binding CaretLine, StringFormat='Line {0}'}"
                    VerticalAlignment="Center"
                    Foreground="#94A3B8"/>

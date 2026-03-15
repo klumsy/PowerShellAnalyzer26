@@ -466,6 +466,7 @@
                     Padding="8">
               <StackPanel Spacing="4">
                 <TextBlock Text="{Binding SelectedRunspace.InspectorSourceLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding SelectedRunspace.InspectorSourceDetailText}" FontSize="11" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding SelectedRunspace.InspectorTypeName}" FontSize="11" TextWrapping="Wrap"/>
                 <TextBox AcceptsReturn="True"
                          IsReadOnly="True"
@@ -490,10 +491,13 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
             <TextBox Text="{Binding SelectedRunspace.InspectorSearchText}" Watermark="Filter properties"/>
+            <TextBlock Text="{Binding SelectedRunspace.InspectorStatsText}" FontSize="11" Foreground="{DynamicResource ThemeAccentBrush}" TextWrapping="Wrap"/>
             <TabControl>
               <TabItem Header="Summary">
                 <StackPanel Spacing="8" Margin="0,8,0,0">
-                  <ListBox ItemsSource="{Binding SelectedRunspace.InspectorEntries}" MaxHeight="180">
+                  <ListBox ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
+                           SelectedItem="{Binding SelectedRunspace.SelectedInspectorEntry}"
+                           MaxHeight="180">
                     <ListBox.ItemTemplate>
                       <DataTemplate x:DataType="vm:PropertyEntryViewModel">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">

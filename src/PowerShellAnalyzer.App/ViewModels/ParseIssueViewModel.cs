@@ -18,5 +18,11 @@ public sealed class ParseIssueViewModel
 
     public string ExtentText { get; }
 
+    public int SpanLength => Math.Max(1, string.IsNullOrWhiteSpace(ExtentText) ? 1 : ExtentText.Length);
+
+    public int EndColumn => Column + SpanLength;
+
     public string DisplayText => $"Ln {Line}, Col {Column}: {Message}";
+
+    public string InlineSummary => $"Ln {Line}, Col {Column}: {Message}";
 }

@@ -27,6 +27,7 @@ public partial class DocumentEditorView : UserControl
     private static readonly IBrush EditorSelectionForegroundBrush = new SolidColorBrush(Color.Parse("#F8FAFC"));
     private static readonly IBrush EditorCurrentLineBrush = new SolidColorBrush(Color.Parse("#141B2D"));
     private static readonly IPen EditorCurrentLineBorder = new Pen(new SolidColorBrush(Color.Parse("#2A3446")), 1);
+    private static readonly TextDecorationCollection ParseIssueTextDecorations = TextDecorations.Underline;
     private CompletionWindow? _completionWindow;
     private CancellationTokenSource? _completionRefresh;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
@@ -42,6 +43,7 @@ public partial class DocumentEditorView : UserControl
         InitializeComponent();
         WireEditor();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
+        ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -144,6 +146,7 @@ public partial class DocumentEditorView : UserControl
         }
 
         InvalidateEditorMarkers();
+        UpdateActiveParseIssueFromCaret();
     }
 
     private void OnAttachedDocumentPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -156,6 +159,11 @@ public partial class DocumentEditorView : UserControl
         if (e.PropertyName == nameof(DocumentTabViewModel.CurrentExecutionLine))
         {
             InvalidateEditorMarkers();
+            if (document.CurrentExecutionLine is int currentExecutionLine)
+            {
+                Editor.ScrollTo(currentExecutionLine, 1);
+            }
+
             return;
         }
 
@@ -166,12 +174,15 @@ public partial class DocumentEditorView : UserControl
             {
                 Editor.ScrollTo(document.CaretLine, document.CaretColumn);
             }
+
+            UpdateActiveParseIssueFromCaret();
         }
     }
 
     private void OnMarkerCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         InvalidateEditorMarkers();
+        UpdateActiveParseIssueFromCaret();
     }
 
     private void InvalidateEditorMarkers()
@@ -187,16 +198,15 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        var line = Editor.Document?.GetLineByNumber(Math.Max(issue.Line, 1));
-        if (line is null)
-        {
-            return;
-        }
+        NavigateToParseIssue(issue, focusEditor: true);
+    }
 
-        var offset = line.Offset + Math.Clamp(issue.Column - 1, 0, Math.Max(line.Length, 0));
-        Editor.Focus();
-        Editor.CaretOffset = offset;
-        Editor.ScrollTo(issue.Line, issue.Column);
+    private void OnParseIssueSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (ParseIssueList.SelectedItem is ParseIssueViewModel issue)
+        {
+            NavigateToParseIssue(issue, focusEditor: false);
+        }
     }
 
     public bool FocusEditor()
@@ -249,6 +259,7 @@ public partial class DocumentEditorView : UserControl
         }
 
         RefreshFoldings();
+        UpdateActiveParseIssueFromCaret();
     }
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
@@ -267,6 +278,8 @@ public partial class DocumentEditorView : UserControl
         {
             _syncingFromEditor = false;
         }
+
+        UpdateActiveParseIssueFromCaret();
     }
 
     private async void OnTextEntered(object? sender, TextInputEventArgs e)
@@ -451,12 +464,116 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
+    private void OnPreviousParseIssueClicked(object? sender, RoutedEventArgs e)
+    {
+        NavigateParseIssue(-1);
+    }
+
+    private void OnNextParseIssueClicked(object? sender, RoutedEventArgs e)
+    {
+        NavigateParseIssue(1);
+    }
+
+    private void NavigateParseIssue(int direction)
+    {
+        if (DataContext is not DocumentTabViewModel document || document.ParseIssues.Count == 0)
+        {
+            return;
+        }
+
+        var orderedIssues = document.ParseIssues
+            .OrderBy(static issue => issue.Line)
+            .ThenBy(static issue => issue.Column)
+            .ToArray();
+
+        var currentOffset = Math.Max(Editor.CaretOffset, 0);
+        var currentIndex = Array.FindIndex(orderedIssues, issue => GetIssueStartOffset(issue) >= currentOffset);
+        if (direction < 0)
+        {
+            currentIndex = Array.FindLastIndex(orderedIssues, issue => GetIssueStartOffset(issue) < currentOffset);
+        }
+
+        if (currentIndex < 0)
+        {
+            currentIndex = direction >= 0 ? 0 : orderedIssues.Length - 1;
+        }
+
+        var target = orderedIssues[currentIndex];
+        ParseIssueList.SelectedItem = target;
+        NavigateToParseIssue(target, focusEditor: true);
+    }
+
+    private void NavigateToParseIssue(ParseIssueViewModel issue, bool focusEditor)
+    {
+        var line = Editor.Document?.GetLineByNumber(Math.Max(issue.Line, 1));
+        if (line is null)
+        {
+            return;
+        }
+
+        var offset = line.Offset + Math.Clamp(issue.Column - 1, 0, Math.Max(line.Length, 0));
+        Editor.CaretOffset = offset;
+        Editor.ScrollTo(Math.Max(issue.Line - 2, 1), issue.Column);
+        Editor.ScrollTo(issue.Line, issue.Column);
+        UpdateActiveParseIssueFromCaret();
+
+        if (focusEditor)
+        {
+            Editor.Focus();
+            Editor.TextArea.Focus();
+        }
+    }
+
+    private void UpdateActiveParseIssueFromCaret()
+    {
+        if (DataContext is not DocumentTabViewModel document || Editor.Document is null)
+        {
+            return;
+        }
+
+        var issue = FindIssueAtOffset(document, Editor.CaretOffset);
+        document.ActiveParseIssue = issue;
+        ToolTip.SetTip(Editor, issue?.InlineSummary);
+    }
+
+    private ParseIssueViewModel? FindIssueAtOffset(DocumentTabViewModel document, int offset)
+    {
+        if (Editor.Document is null)
+        {
+            return null;
+        }
+
+        foreach (var issue in document.ParseIssues)
+        {
+            var startOffset = GetIssueStartOffset(issue);
+            var endOffset = startOffset + Math.Max(issue.SpanLength, 1);
+            if (offset >= startOffset && offset <= endOffset)
+            {
+                return issue;
+            }
+        }
+
+        var currentLine = Math.Max(Editor.TextArea.Caret.Line, 1);
+        return document.ParseIssues.FirstOrDefault(issue => issue.Line == currentLine);
+    }
+
+    private int GetIssueStartOffset(ParseIssueViewModel issue)
+    {
+        var line = Editor.Document?.GetLineByNumber(Math.Max(issue.Line, 1));
+        if (line is null)
+        {
+            return 0;
+        }
+
+        return line.Offset + Math.Clamp(issue.Column - 1, 0, Math.Max(line.Length, 0));
+    }
+
     private sealed class DocumentMarkerColorizer : DocumentColorizingTransformer
     {
         private static readonly IBrush BreakpointBrush = new SolidColorBrush(Color.Parse("#33C94F4F"));
-        private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#66C58A00"));
-        private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#3347B36B"));
-        private static readonly IBrush ParseIssueForeground = Brushes.White;
+        private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#332B1B05"));
+        private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#2247B36B"));
+        private static readonly IBrush ParseIssueForeground = new SolidColorBrush(Color.Parse("#FDE68A"));
 
         public DocumentTabViewModel? Document { get; set; }
 
@@ -500,6 +617,7 @@ public partial class DocumentEditorView : UserControl
                 {
                     properties.SetBackgroundBrush(ParseIssueBrush);
                     properties.SetForegroundBrush(ParseIssueForeground);
+                    properties.SetTextDecorations(ParseIssueTextDecorations);
                 });
             }
         }
@@ -521,6 +639,7 @@ public partial class DocumentEditorView : UserControl
         private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#D6A100"));
         private static readonly IBrush BookmarkBrush = new SolidColorBrush(Color.Parse("#2563EB"));
         private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#2F855A"));
+        private static readonly IBrush CurrentExecutionFillBrush = new SolidColorBrush(Color.Parse("#1B3B2A"));
         private static readonly IPen BreakpointPen = new Pen(new SolidColorBrush(Color.Parse("#7D2020")), 1);
         private static readonly IPen ParseIssuePen = new Pen(new SolidColorBrush(Color.Parse("#7D5E00")), 1);
         private static readonly IPen BookmarkPen = new Pen(new SolidColorBrush(Color.Parse("#173E99")), 1);
@@ -579,6 +698,7 @@ public partial class DocumentEditorView : UserControl
 
                 if (MarkerDocument.CurrentExecutionLine == lineNumber)
                 {
+                    drawingContext.DrawRectangle(CurrentExecutionFillBrush, null, new Rect(0, top + 1, Bounds.Width, Math.Max(2, TextView.DefaultLineHeight - 2)));
                     var geometry = new StreamGeometry();
                     using (var context = geometry.Open())
                     {

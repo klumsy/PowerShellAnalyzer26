@@ -46,7 +46,27 @@
                   SelectedItem="{Binding SelectedDocument}">
         <TabControl.ItemTemplate>
           <DataTemplate x:DataType="vm:DocumentTabViewModel">
-            <TextBlock Text="{Binding DisplayTitle}"/>
+            <StackPanel Orientation="Horizontal"
+                        Spacing="4"
+                        ToolTip.Tip="{Binding StateSummary}">
+              <TextBlock Text="!"
+                         Foreground="#F59E0B"
+                         FontWeight="Bold"
+                         IsVisible="{Binding HasParseIssues}"/>
+              <TextBlock Text="●"
+                         Foreground="#EF4444"
+                         FontWeight="Bold"
+                         IsVisible="{Binding HasBreakpoints}"/>
+              <TextBlock Text="◆"
+                         Foreground="#3B82F6"
+                         FontWeight="Bold"
+                         IsVisible="{Binding HasBookmarks}"/>
+              <TextBlock Text="▶"
+                         Foreground="#22C55E"
+                         FontWeight="Bold"
+                         IsVisible="{Binding HasCurrentExecutionLine}"/>
+              <TextBlock Text="{Binding DisplayTitle}"/>
+            </StackPanel>
           </DataTemplate>
         </TabControl.ItemTemplate>
         <TabControl.ContentTemplate>

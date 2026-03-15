@@ -280,6 +280,39 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task InspectorSummarySelectionUpdatesPropertyDetailsAndSourceMetadata()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.CommandText = """
+            [pscustomobject]@{
+                Name = 'alpha'
+                Count = 5
+            }
+            """;
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.InspectorEntries.Count > 0 &&
+            !string.IsNullOrWhiteSpace(runspace.InspectorSourceLabel) &&
+            !string.IsNullOrWhiteSpace(runspace.InspectorStatsText));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedInspectorEntry = runspace.InspectorEntries.First(entry =>
+                string.Equals(entry.Name, "Name", StringComparison.Ordinal));
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(runspace.SelectedPropertyName, "Name", StringComparison.Ordinal) &&
+            runspace.SelectedPropertyValue.Contains("alpha", StringComparison.Ordinal) &&
+            runspace.InspectorSourceLabel.Contains("Output", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Contains("summary entries", runspace.InspectorStatsText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact]
     public async Task EditorSurfaceLoadsHighlightingAndParseFeedback()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -300,9 +333,90 @@ public sealed class MainWindowUiTests
         Assert.True(editor.Bounds.Height > 220);
         Assert.True(document.HasParseIssues);
         Assert.Contains("issue", document.ParseSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(document.ActiveParseIssue);
 
         var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "editor-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(screenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task ParseIssueSelectionMovesCaretAndShowsInlineIssueContext()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        document.Text = """
+            Get-Process |
+            ForEach-Object {
+            """;
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F8, RawInputModifiers.None, PhysicalKey.F8, null);
+        await UiTestHost.WaitForAsync(() => document.ParseIssues.Count > 0);
+
+        var parseIssueList = UiTestHost.FindRequiredDescendant<ListBox>(shell.Window, "ParseIssueList");
+        var nextIssueButton = UiTestHost.FindRequiredDescendant<Button>(shell.Window, "NextParseIssueButton");
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            parseIssueList.SelectedItem = document.ParseIssues[0];
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            document.ActiveParseIssue is not null &&
+            document.CaretLine == document.ParseIssues[0].Line &&
+            document.CaretColumn == document.ParseIssues[0].Column);
+
+        Assert.Contains(document.ParseIssues[0].Message, document.ActiveParseIssueSummary, StringComparison.OrdinalIgnoreCase);
+
+        await Dispatcher.UIThread.InvokeAsync(() => nextIssueButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)));
+        await UiTestHost.WaitForAsync(() => document.ActiveParseIssue is not null);
+
+        var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "editor-parse-markers.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task DocumentTabHeaderReflectsParseBreakpointsBookmarksAndStopState()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            Write-Output "alpha"
+            Write-Output "beta"
+            Write-Output "gamma"
+            {
+            """;
+
+        document.CaretLine = 2;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("Write-Output \"beta\"", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(2));
+
+        shell.Window.KeyPress(Key.F2, RawInputModifiers.Control, PhysicalKey.F2, null);
+        await UiTestHost.WaitForAsync(() => document.BookmarkLines.Contains(2));
+
+        shell.Window.KeyPress(Key.F8, RawInputModifiers.None, PhysicalKey.F8, null);
+        await UiTestHost.WaitForAsync(() => document.HasParseIssues);
+
+        document.CurrentExecutionLine = 2;
+
+        Assert.Contains("parse issue", document.StateSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("breakpoint", document.StateSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("bookmark", document.StateSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Stopped on line 2", document.StateSummary, StringComparison.Ordinal);
+
+        var textValues = shell.Window.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
+        Assert.Contains("!", textValues);
+        Assert.Contains("●", textValues);
+        Assert.Contains("◆", textValues);
+        Assert.Contains("▶", textValues);
+
+        runspace.IsDebuggerStopped = false;
     }
 
     [AvaloniaFact]

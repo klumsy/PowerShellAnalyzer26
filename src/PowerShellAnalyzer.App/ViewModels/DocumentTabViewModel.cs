@@ -12,9 +12,21 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         _title = title;
         _text = text;
         _sourcePath = sourcePath;
-        ParseIssues.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasParseIssues));
-        BreakpointLines.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasBreakpoints));
-        BookmarkLines.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasBookmarks));
+        ParseIssues.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasParseIssues));
+            OnPropertyChanged(nameof(StateSummary));
+        };
+        BreakpointLines.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasBreakpoints));
+            OnPropertyChanged(nameof(StateSummary));
+        };
+        BookmarkLines.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasBookmarks));
+            OnPropertyChanged(nameof(StateSummary));
+        };
     }
 
     public string Title
@@ -74,6 +86,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             if (SetProperty(ref _isDirty, value))
             {
                 OnPropertyChanged(nameof(DisplayTitle));
+                OnPropertyChanged(nameof(StateSummary));
             }
         }
     }
@@ -103,8 +116,17 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public int? CurrentExecutionLine
     {
         get => _currentExecutionLine;
-        set => SetProperty(ref _currentExecutionLine, value);
+        set
+        {
+            if (SetProperty(ref _currentExecutionLine, value))
+            {
+                OnPropertyChanged(nameof(HasCurrentExecutionLine));
+                OnPropertyChanged(nameof(StateSummary));
+            }
+        }
     }
+
+    public bool HasCurrentExecutionLine => CurrentExecutionLine.HasValue;
 
     private int _caretLine = 1;
 
@@ -128,5 +150,58 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     {
         get => _caretOffset;
         set => SetProperty(ref _caretOffset, value);
+    }
+
+    private ParseIssueViewModel? _activeParseIssue;
+
+    public ParseIssueViewModel? ActiveParseIssue
+    {
+        get => _activeParseIssue;
+        set
+        {
+            if (SetProperty(ref _activeParseIssue, value))
+            {
+                OnPropertyChanged(nameof(HasActiveParseIssue));
+                OnPropertyChanged(nameof(ActiveParseIssueSummary));
+            }
+        }
+    }
+
+    public bool HasActiveParseIssue => ActiveParseIssue is not null;
+
+    public string ActiveParseIssueSummary => ActiveParseIssue?.InlineSummary ?? "No issue at caret.";
+
+    public string StateSummary
+    {
+        get
+        {
+            var states = new List<string>();
+            if (IsDirty)
+            {
+                states.Add("Unsaved");
+            }
+
+            if (HasParseIssues)
+            {
+                states.Add($"{ParseIssues.Count} parse issue{(ParseIssues.Count == 1 ? string.Empty : "s")}");
+            }
+
+            if (HasBreakpoints)
+            {
+                states.Add($"{BreakpointLines.Count} breakpoint{(BreakpointLines.Count == 1 ? string.Empty : "s")}");
+            }
+
+            if (HasBookmarks)
+            {
+                states.Add($"{BookmarkLines.Count} bookmark{(BookmarkLines.Count == 1 ? string.Empty : "s")}");
+            }
+
+            if (HasCurrentExecutionLine)
+            {
+                states.Add($"Stopped on line {CurrentExecutionLine}");
+            }
+
+            return states.Count == 0 ? "No diagnostics or markers." : string.Join(" • ", states);
+        }
     }
 }

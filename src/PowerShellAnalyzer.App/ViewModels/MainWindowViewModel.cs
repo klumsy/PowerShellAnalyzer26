@@ -478,6 +478,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 RefreshInspectorPresentation(runspace);
             }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedInspectorEntry))
+            {
+                UpdateSelectedPropertyFromInspectorEntry(runspace);
+            }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedPropertyNode))
             {
                 UpdateSelectedPropertyDetails(runspace);
@@ -1173,9 +1177,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.CurrentInspectorRawValue = null;
                 runspace.InspectorSearchText = string.Empty;
                 runspace.InspectorSourceLabel = "No object selected.";
+                runspace.InspectorSourceDetailText = string.Empty;
                 runspace.InspectorTypeName = string.Empty;
                 runspace.InspectorPreviewText = string.Empty;
+                runspace.InspectorStatsText = string.Empty;
                 runspace.InspectorRawText = string.Empty;
+                runspace.SelectedInspectorEntry = null;
                 runspace.SelectedPropertyNode = null;
                 runspace.SelectedPropertyName = "Select a property node to inspect it.";
                 runspace.SelectedPropertyTypeName = string.Empty;
@@ -1618,9 +1625,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (snapshot is null)
         {
             runspace.InspectorSourceLabel = "No object selected.";
+            runspace.InspectorSourceDetailText = string.Empty;
             runspace.InspectorTypeName = string.Empty;
             runspace.InspectorPreviewText = string.Empty;
+            runspace.InspectorStatsText = string.Empty;
             runspace.InspectorRawText = string.Empty;
+            runspace.SelectedInspectorEntry = null;
             runspace.SelectedPropertyNode = null;
             UpdateSelectedPropertyDetails(runspace);
             return;
@@ -1638,8 +1648,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.PropertyTree.Add(node!);
         }
 
-        runspace.InspectorSourceLabel = DescribeInspectorSource(runspace.CurrentInspectorRawValue);
+        ApplyInspectorSourceMetadata(runspace);
         runspace.DetailsText = snapshot.DetailsText;
+        runspace.InspectorStatsText = $"{runspace.InspectorEntries.Count} summary entries • {CountPropertyNodes(runspace.PropertyTree)} tree nodes";
+
+        if (runspace.SelectedInspectorEntry is null || !runspace.InspectorEntries.Contains(runspace.SelectedInspectorEntry))
+        {
+            runspace.SelectedInspectorEntry = runspace.InspectorEntries.FirstOrDefault();
+        }
 
         var selectedNode = runspace.SelectedPropertyNode;
         if (selectedNode is null || !ContainsNode(runspace.PropertyTree, selectedNode))
@@ -1705,6 +1721,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return $"{type.Name} from live output";
     }
 
+    private static int CountPropertyNodes(IEnumerable<PropertyNodeViewModel> nodes) =>
+        nodes.Sum(node => 1 + CountPropertyNodes(node.Children));
+
+    private void ApplyInspectorSourceMetadata(RunspaceTabViewModel runspace)
+    {
+        var selectedTarget = runspace.SelectedInspectorTarget;
+        if (selectedTarget is not null && ReferenceEquals(selectedTarget.RawValue, runspace.CurrentInspectorRawValue))
+        {
+            runspace.InspectorSourceLabel = selectedTarget.SourceKind;
+            runspace.InspectorSourceDetailText = selectedTarget.DetailText;
+            runspace.InspectorTypeName = selectedTarget.TypeName;
+            return;
+        }
+
+        runspace.InspectorSourceLabel = DescribeInspectorSource(runspace.CurrentInspectorRawValue);
+        runspace.InspectorSourceDetailText = string.Empty;
+    }
+
     private static string DescribeInspectorType(object rawValue)
     {
         if (rawValue is System.Management.Automation.PSObject psObject)
@@ -1766,6 +1800,49 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.SelectedPropertyName = runspace.SelectedPropertyNode.Name;
         runspace.SelectedPropertyTypeName = runspace.SelectedPropertyNode.TypeName;
         runspace.SelectedPropertyValue = runspace.SelectedPropertyNode.DisplayValue;
+    }
+
+    private void UpdateSelectedPropertyFromInspectorEntry(RunspaceTabViewModel runspace)
+    {
+        if (runspace.SelectedInspectorEntry is null)
+        {
+            return;
+        }
+
+        var matchingNode = FindPropertyNode(
+            runspace.PropertyTree,
+            runspace.SelectedInspectorEntry.Name,
+            runspace.SelectedInspectorEntry.Value);
+
+        if (matchingNode is not null)
+        {
+            runspace.SelectedPropertyNode = matchingNode;
+            return;
+        }
+
+        runspace.SelectedPropertyName = runspace.SelectedInspectorEntry.Name;
+        runspace.SelectedPropertyTypeName = string.Empty;
+        runspace.SelectedPropertyValue = runspace.SelectedInspectorEntry.Value;
+    }
+
+    private static PropertyNodeViewModel? FindPropertyNode(IEnumerable<PropertyNodeViewModel> nodes, string name, string? value = null)
+    {
+        foreach (var node in nodes)
+        {
+            if (string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(value) || node.DisplayValue.Contains(value, StringComparison.OrdinalIgnoreCase)))
+            {
+                return node;
+            }
+
+            var childMatch = FindPropertyNode(node.Children, name, value);
+            if (childMatch is not null)
+            {
+                return childMatch;
+            }
+        }
+
+        return null;
     }
 
     private void RefreshBreakpointDisplay(RunspaceTabViewModel runspace)
