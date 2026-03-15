@@ -204,8 +204,8 @@
         </TabItem>
 
         <TabItem Header="Results Explorer">
-          <Grid RowDefinitions="Auto,*" RowSpacing="6" Margin="6">
-            <Grid ColumnDefinitions="Auto,124,Auto,124,Auto,*" ColumnSpacing="6">
+          <Grid RowDefinitions="Auto,*" RowSpacing="4" Margin="4,3,4,4">
+            <Grid ColumnDefinitions="Auto,108,Auto,108,Auto,*" ColumnSpacing="6">
               <TextBlock Text="Group" VerticalAlignment="Center" FontSize="11"/>
               <ComboBox x:Name="ResultGroupingComboBox"
                         Classes="workbench-input"
@@ -233,15 +233,20 @@
                          Foreground="{DynamicResource ThemeForegroundLowBrush}"
                          TextTrimming="CharacterEllipsis"/>
             </Grid>
-            <Border Grid.Row="1"
+            <Border x:Name="ResultsTreeHost"
+                    Grid.Row="1"
                     Background="{DynamicResource ThemeControlLowBrush}"
                     CornerRadius="6"
-                    Padding="2">
+                    Padding="1"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch">
               <TreeDataGrid x:Name="ResultsTreeGrid"
                             Classes="compact-grid"
                             Source="{Binding SelectedRunspace.ResultsTreeSource}"
                             CanUserSortColumns="False"
-                            ShowColumnHeaders="True"/>
+                            ShowColumnHeaders="True"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"/>
             </Border>
           </Grid>
         </TabItem>
@@ -255,7 +260,9 @@
                             Classes="compact-grid"
                             Source="{Binding SelectedRunspace.ProviderTreeSource}"
                             CanUserSortColumns="False"
-                            ShowColumnHeaders="True"/>
+                            ShowColumnHeaders="True"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"/>
             </Border>
 
             <GridSplitter Grid.Column="1"

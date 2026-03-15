@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
 using System.Xml;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
 using CommunityToolkit.Mvvm.Input;
@@ -2968,9 +2969,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 new TextColumn<ResultTreeNodeViewModel, string>(
                     firstColumn,
                     node => node.GetCell(firstColumn, firstColumn),
+                    width: new GridLength(1.45, GridUnitType.Star),
                     options: new TextColumnOptions<ResultTreeNodeViewModel>
                     {
-                        IsTextSearchEnabled = true
+                        IsTextSearchEnabled = true,
+                        MinWidth = new GridLength(156)
                     }),
                 node => node.Children));
 
@@ -2980,9 +2983,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 new TextColumn<ResultTreeNodeViewModel, string>(
                     column,
                     node => node.GetCell(column, firstColumn),
+                    width: new GridLength(1, GridUnitType.Star),
                     options: new TextColumnOptions<ResultTreeNodeViewModel>
                     {
-                        IsTextSearchEnabled = true
+                        IsTextSearchEnabled = true,
+                        MinWidth = new GridLength(96)
                     }));
         }
 
@@ -2998,14 +3003,40 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 new TextColumn<ProviderItemViewModel, string>(
                     "Name",
                     item => item.Name,
+                    width: new GridLength(1.4, GridUnitType.Star),
                     options: new TextColumnOptions<ProviderItemViewModel>
                     {
-                        IsTextSearchEnabled = true
+                        IsTextSearchEnabled = true,
+                        MinWidth = new GridLength(140)
                     }),
                 item => item.Children));
-        source.Columns.Add(new TextColumn<ProviderItemViewModel, string>("Provider", item => item.ProviderName));
-        source.Columns.Add(new TextColumn<ProviderItemViewModel, string>("Kind", item => item.ItemKind));
-        source.Columns.Add(new TextColumn<ProviderItemViewModel, string>("Path", item => item.DisplayPath));
+        source.Columns.Add(
+            new TextColumn<ProviderItemViewModel, string>(
+                "Provider",
+                item => item.ProviderName,
+                width: new GridLength(0.95, GridUnitType.Star),
+                options: new TextColumnOptions<ProviderItemViewModel>
+                {
+                    MinWidth = new GridLength(92)
+                }));
+        source.Columns.Add(
+            new TextColumn<ProviderItemViewModel, string>(
+                "Kind",
+                item => item.ItemKind,
+                width: new GridLength(0.8, GridUnitType.Star),
+                options: new TextColumnOptions<ProviderItemViewModel>
+                {
+                    MinWidth = new GridLength(82)
+                }));
+        source.Columns.Add(
+            new TextColumn<ProviderItemViewModel, string>(
+                "Path",
+                item => item.DisplayPath,
+                width: new GridLength(1.7, GridUnitType.Star),
+                options: new TextColumnOptions<ProviderItemViewModel>
+                {
+                    MinWidth = new GridLength(180)
+                }));
         return source;
     }
 

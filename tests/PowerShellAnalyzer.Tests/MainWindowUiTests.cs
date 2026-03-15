@@ -217,7 +217,11 @@ public sealed class MainWindowUiTests
         var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        var resultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("ResultsTreeGrid");
+        var resultsTreeHost = runspaceWorkspace.FindControl<Border>("ResultsTreeHost");
         Assert.NotNull(tabs);
+        Assert.NotNull(resultsTree);
+        Assert.NotNull(resultsTreeHost);
         await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -239,6 +243,13 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() =>
             runspace.VisibleResultRows.Count == 2 &&
             string.Equals(runspace.VisibleResultRows[0]["Name"], "zeta", StringComparison.Ordinal));
+
+        await UiTestHost.WaitForAsync(() =>
+            resultsTreeHost.Bounds.Width > 0 &&
+            resultsTree.Bounds.Width > 0);
+
+        Assert.True(resultsTree.Bounds.Width >= resultsTreeHost.Bounds.Width - 6,
+            $"Results grid is not using the host width well: grid={resultsTree.Bounds.Width}, host={resultsTreeHost.Bounds.Width}");
 
         var groupedScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "grouped-results-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(groupedScreenshotPath));
