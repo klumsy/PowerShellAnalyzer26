@@ -140,6 +140,8 @@ public sealed class ProviderItemViewModel : ViewModelBase
         set => SetProperty(ref _isExpanded, value);
     }
 
+    internal int LoadRequestVersion { get; set; }
+
     private void OnChildrenChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         OnPropertyChanged(nameof(HasChildren));

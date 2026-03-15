@@ -427,6 +427,74 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task SwitchingRunspacesDuringProviderLoadDoesNotLeaveProviderExplorerStuck()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspaceOne = Assert.Single(shell.ViewModel.Runspaces);
+
+        await UiTestHost.WaitForAsync(() => runspaceOne.ProviderItems.Count > 0);
+        var providerOne = runspaceOne.ProviderItems.FirstOrDefault(item => string.Equals(item.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase))
+            ?? runspaceOne.ProviderItems.First();
+
+        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(runspaceWorkspace);
+        var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ProviderExplorer;
+            shell.ViewModel.SelectedRunspace = runspaceOne;
+            runspaceOne.SelectedProvider = providerOne;
+            providerOne.IsExpanded = true;
+        });
+
+        await shell.ViewModel.NewRunspaceCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.Runspaces.Count == 2);
+        var runspaceTwo = shell.ViewModel.Runspaces[1];
+        await UiTestHost.WaitForAsync(() => runspaceTwo.ProviderItems.Count > 0);
+        var providerTwo = runspaceTwo.ProviderItems.FirstOrDefault(item => string.Equals(item.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase))
+            ?? runspaceTwo.ProviderItems.First();
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.ViewModel.SelectedRunspace = runspaceTwo;
+            tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ProviderExplorer;
+            runspaceTwo.SelectedProvider = providerTwo;
+            providerTwo.IsExpanded = true;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            providerOne.LoadState is not ProviderLoadState.Loading &&
+            providerTwo.LoadState is not ProviderLoadState.Loading,
+            timeoutMs: 12000);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.ViewModel.SelectedRunspace = runspaceOne;
+            tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ProviderExplorer;
+            runspaceOne.SelectedProvider = providerOne;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            ReferenceEquals(shell.ViewModel.SelectedRunspace, runspaceOne) &&
+            !runspaceOne.ProviderChildrenStatusText.Contains("Loading", StringComparison.OrdinalIgnoreCase) &&
+            runspaceOne.ProviderSummaryText.Contains(providerOne.DisplayPath, StringComparison.Ordinal));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.ViewModel.SelectedRunspace = runspaceTwo;
+            tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ProviderExplorer;
+            runspaceTwo.SelectedProvider = providerTwo;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            ReferenceEquals(shell.ViewModel.SelectedRunspace, runspaceTwo) &&
+            !runspaceTwo.ProviderChildrenStatusText.Contains("Loading", StringComparison.OrdinalIgnoreCase) &&
+            runspaceTwo.ProviderSummaryText.Contains(providerTwo.DisplayPath, StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
     public async Task FileSystemProviderItemCanOpenIntoEditor()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

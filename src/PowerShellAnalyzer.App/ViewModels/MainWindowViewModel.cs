@@ -2601,83 +2601,96 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        if (provider.HasLoadedChildren && provider.LoadState is not ProviderLoadState.Error)
         {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                SyncProviderChildrenForSelection(runspace, provider);
+                provider.LoadErrorText = string.Empty;
+                runspace.ProviderChildrenStatusText = provider.LoadStateText;
+                runspace.ProviderSummaryText = BuildProviderSummary(provider);
+                runspace.DetailsText = $"{provider.DisplayPath} contains {provider.Children.Count(static child => !child.IsPlaceholder)} items.";
+            });
+            return;
+        }
+
+        var requestVersion = await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            provider.LoadRequestVersion++;
+            provider.LoadErrorText = string.Empty;
+            provider.LoadState = ProviderLoadState.Loading;
+            runspace.ProviderChildrenStatusText = provider.LoadStateText;
+            runspace.ProviderSummaryText = BuildProviderSummary(provider);
             if (ReferenceEquals(runspace.SelectedProvider, provider))
             {
                 runspace.ProviderChildren.Clear();
             }
 
-            provider.LoadErrorText = string.Empty;
-            provider.LoadState = ProviderLoadState.Loading;
-            runspace.ProviderChildrenStatusText = provider.LoadStateText;
-            runspace.ProviderSummaryText = BuildProviderSummary(provider);
+            return provider.LoadRequestVersion;
         });
 
         try
         {
-            IReadOnlyList<ProviderEntry> children;
-
-            if (provider.HasLoadedChildren)
-            {
-                children = provider.Children
-                    .Where(static child => !child.IsPlaceholder)
-                    .Select(static child => new ProviderEntry(
-                        child.Name,
-                        child.DisplayPath,
-                        child.IsContainer,
-                        child.ProviderName,
-                        child.Root,
-                        child.Description,
-                        child.RawValue))
-                    .ToArray();
-            }
-            else
-            {
-                children = await runspace.Session.GetChildrenAsync(provider.DisplayPath).ConfigureAwait(false);
-            }
+            var children = await runspace.Session.GetChildrenAsync(provider.DisplayPath).ConfigureAwait(false);
 
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                runspace.ProviderChildren.Clear();
+                if (provider.LoadRequestVersion != requestVersion)
+                {
+                    return;
+                }
+
                 provider.Children.Clear();
 
                 foreach (var child in children)
                 {
                     var childViewModel = CreateProviderItemViewModel(runspace, child);
                     provider.Children.Add(childViewModel);
-                    runspace.ProviderChildren.Add(childViewModel);
                 }
 
                 provider.HasLoadedChildren = true;
-                provider.LoadState = runspace.ProviderChildren.Count == 0
+                provider.LoadState = provider.Children.Count(static child => !child.IsPlaceholder) == 0
                     ? ProviderLoadState.Empty
                     : ProviderLoadState.Loaded;
+                SyncProviderChildrenForSelection(runspace, provider);
                 runspace.ProviderChildrenStatusText = provider.LoadStateText;
-                runspace.DetailsText = $"{provider.DisplayPath} contains {runspace.ProviderChildren.Count} items.";
-                if (ReferenceEquals(runspace.SelectedProvider, provider))
-                {
-                    runspace.ProviderSummaryText = BuildProviderSummary(provider);
-                }
+                runspace.DetailsText = $"{provider.DisplayPath} contains {provider.Children.Count(static child => !child.IsPlaceholder)} items.";
+                runspace.ProviderSummaryText = BuildProviderSummary(provider);
             });
         }
         catch (Exception exception)
         {
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                runspace.ProviderChildren.Clear();
+                if (provider.LoadRequestVersion != requestVersion)
+                {
+                    return;
+                }
+
                 provider.Children.Clear();
-                provider.HasLoadedChildren = true;
+                provider.HasLoadedChildren = false;
                 provider.LoadErrorText = exception.Message;
                 provider.LoadState = ProviderLoadState.Error;
+                SyncProviderChildrenForSelection(runspace, provider);
                 runspace.ProviderChildrenStatusText = provider.LoadStateText;
                 runspace.DetailsText = provider.DisplayPath;
-                if (ReferenceEquals(runspace.SelectedProvider, provider))
-                {
-                    runspace.ProviderSummaryText = BuildProviderSummary(provider);
-                    runspace.ProviderDescriptionText = provider.LoadStateText;
-                }
+                runspace.ProviderSummaryText = BuildProviderSummary(provider);
+                runspace.ProviderDescriptionText = provider.LoadStateText;
             });
+        }
+    }
+
+    private static void SyncProviderChildrenForSelection(RunspaceTabViewModel runspace, ProviderItemViewModel provider)
+    {
+        if (!ReferenceEquals(runspace.SelectedProvider, provider))
+        {
+            return;
+        }
+
+        runspace.ProviderChildren.Clear();
+        foreach (var child in provider.Children.Where(static child => !child.IsPlaceholder))
+        {
+            runspace.ProviderChildren.Add(child);
         }
     }
 
