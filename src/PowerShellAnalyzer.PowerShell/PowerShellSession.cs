@@ -380,7 +380,10 @@ public sealed class PowerShellSession : IPowerShellSession
         return records
             .Select(record => new ProviderEntry(
                 GetStringProperty(record, "Name"),
-                GetStringProperty(record, "CurrentLocation", GetStringProperty(record, "Root")),
+                NormalizeProviderDisplayPath(
+                    GetStringProperty(record, "ProviderName"),
+                    GetStringProperty(record, "Root"),
+                    GetStringProperty(record, "CurrentLocation")),
                 true,
                 GetStringProperty(record, "ProviderName"),
                 GetStringProperty(record, "Root"),
@@ -392,7 +395,7 @@ public sealed class PowerShellSession : IPowerShellSession
     public async Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default)
     {
         var scriptText =
-            "Get-ChildItem -Path " + EscapeSingleQuoted(path) +
+            "Get-ChildItem -Force -ErrorAction Stop -Path " + EscapeSingleQuoted(path) +
             " | Select-Object Name, FullName, PSPath, PSIsContainer, @{Name='ProviderName';Expression={$_.PSProvider.Name}}";
 
         var records = await InvokeObjectsAsync(
@@ -409,6 +412,39 @@ public sealed class PowerShellSession : IPowerShellSession
                 null,
                 record))
             .ToArray();
+    }
+
+    private static string NormalizeProviderDisplayPath(string providerName, string root, string currentLocation)
+    {
+        if (!string.Equals(providerName, "FileSystem", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.IsNullOrWhiteSpace(currentLocation) ? currentLocation : root;
+        }
+
+        if (string.IsNullOrWhiteSpace(currentLocation))
+        {
+            return root;
+        }
+
+        if (Path.IsPathRooted(currentLocation))
+        {
+            return currentLocation;
+        }
+
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            return currentLocation;
+        }
+
+        var normalizedRoot = root.Replace('\\', Path.DirectorySeparatorChar).TrimEnd(Path.DirectorySeparatorChar);
+        var normalizedCurrent = currentLocation.Replace('\\', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+
+        if (string.IsNullOrEmpty(normalizedRoot))
+        {
+            return Path.DirectorySeparatorChar + normalizedCurrent;
+        }
+
+        return normalizedRoot + Path.DirectorySeparatorChar + normalizedCurrent;
     }
 
     public async Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default)

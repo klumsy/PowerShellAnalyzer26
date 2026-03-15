@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Selection;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -225,11 +226,23 @@ public partial class RunspaceWorkspaceView : UserControl
             _trackedProviderSource.RowSelection.SelectionChanged -= OnProviderSelectionChanged;
         }
 
+        if (_trackedProviderSource is not null)
+        {
+            _trackedProviderSource.RowExpanded -= OnProviderRowExpanded;
+            _trackedProviderSource.RowCollapsed -= OnProviderRowCollapsed;
+        }
+
         _trackedProviderSource = source;
 
         if (_trackedProviderSource?.RowSelection is not null)
         {
             _trackedProviderSource.RowSelection.SelectionChanged += OnProviderSelectionChanged;
+        }
+
+        if (_trackedProviderSource is not null)
+        {
+            _trackedProviderSource.RowExpanded += OnProviderRowExpanded;
+            _trackedProviderSource.RowCollapsed += OnProviderRowCollapsed;
         }
     }
 
@@ -259,6 +272,31 @@ public partial class RunspaceWorkspaceView : UserControl
         }
 
         _trackedRunspace.SelectedProvider = item;
+    }
+
+    private void OnProviderRowExpanded(object? sender, RowEventArgs<HierarchicalRow<ProviderItemViewModel>> e)
+    {
+        if (_trackedRunspace is null)
+        {
+            return;
+        }
+
+        var item = e.Row.Model;
+        if (item.IsPlaceholder)
+        {
+            return;
+        }
+
+        item.IsExpanded = true;
+        _trackedRunspace.SelectedProvider = item;
+    }
+
+    private static void OnProviderRowCollapsed(object? sender, RowEventArgs<HierarchicalRow<ProviderItemViewModel>> e)
+    {
+        if (!e.Row.Model.IsPlaceholder)
+        {
+            e.Row.Model.IsExpanded = false;
+        }
     }
 
     private void OnTranscriptBlocksChanged(object? sender, NotifyCollectionChangedEventArgs e)

@@ -155,6 +155,24 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task InspectorTargetsUsePowerShellFriendlyIdentityLabels()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        runspace.CommandText = "Get-Item .";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.InspectorTargets.Count > 0);
+
+        var target = runspace.InspectorTargets[0];
+        Assert.DoesNotContain(": DirectoryInfo", target.DisplayName, StringComparison.Ordinal);
+        Assert.Contains("PowerShellAnalyzer26", target.DisplayName, StringComparison.Ordinal);
+        Assert.Contains("System.IO.DirectoryInfo", target.TypeName, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
     public async Task RunningCommandUpdatesConsoleGridAndChartSurfaces()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -375,6 +393,37 @@ public sealed class MainWindowUiTests
 
         var providerScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "provider-explorer-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(providerScreenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task ExpandingProviderTreeLoadsChildrenAndClearsPlaceholder()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var provider = runspace.ProviderItems.FirstOrDefault(item => string.Equals(item.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase))
+            ?? runspace.ProviderItems.First();
+
+        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(runspaceWorkspace);
+        var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            tabs.SelectedIndex = 3;
+            runspace.SelectedProvider = provider;
+            provider.IsExpanded = true;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            provider.IsExpanded &&
+            provider.HasLoadedChildren &&
+            provider.Children.Any(child => !child.IsPlaceholder) &&
+            runspace.ProviderChildren.Any());
+
+        Assert.DoesNotContain(provider.Children, static child => child.IsPlaceholder);
+        Assert.DoesNotContain("Loading", runspace.ProviderChildrenStatusText, StringComparison.OrdinalIgnoreCase);
     }
 
     [AvaloniaFact]

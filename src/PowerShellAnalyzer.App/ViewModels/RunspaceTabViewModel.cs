@@ -157,6 +157,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _providerDescriptionText, value);
     }
 
+    private string _providerChildrenStatusText = "Expand a provider item to load its children.";
+
+    public string ProviderChildrenStatusText
+    {
+        get => _providerChildrenStatusText;
+        set => SetProperty(ref _providerChildrenStatusText, value);
+    }
+
     private string _providerRootText = string.Empty;
 
     public string ProviderRootText

@@ -147,6 +147,9 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.NotEmpty(drives);
         Assert.Contains(drives, drive => drive.ProviderName.Length > 0);
         Assert.Contains(drives, static drive => drive.RawValue is not null);
+        Assert.All(
+            drives.Where(static drive => string.Equals(drive.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase)),
+            static drive => Assert.True(Path.IsPathRooted(drive.DisplayPath), $"Expected rooted display path, got '{drive.DisplayPath}'."));
     }
 
     [Fact]

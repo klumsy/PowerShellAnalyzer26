@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Linq;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -22,6 +24,12 @@ public sealed class ProviderItemViewModel : ViewModelBase
         Description = description ?? string.Empty;
         RawValue = rawValue;
         IsPlaceholder = isPlaceholder;
+        _loadState = isPlaceholder
+            ? ProviderLoadState.Loaded
+            : isContainer
+                ? ProviderLoadState.NotLoaded
+                : ProviderLoadState.Loaded;
+        Children.CollectionChanged += OnChildrenChanged;
 
         if (IsContainer && !IsPlaceholder)
         {
@@ -57,7 +65,72 @@ public sealed class ProviderItemViewModel : ViewModelBase
 
     public ObservableCollection<ProviderItemViewModel> Children { get; } = [];
 
-    public bool HasLoadedChildren { get; set; }
+    private bool _hasLoadedChildren;
+
+    public bool HasLoadedChildren
+    {
+        get => _hasLoadedChildren;
+        set
+        {
+            if (SetProperty(ref _hasLoadedChildren, value))
+            {
+                OnPropertyChanged(nameof(HasChildren));
+                OnPropertyChanged(nameof(LoadStateText));
+            }
+        }
+    }
+
+    public bool HasChildren =>
+        !IsPlaceholder &&
+        (!HasLoadedChildren
+            ? IsContainer
+            : Children.Any(static child => !child.IsPlaceholder));
+
+    private ProviderLoadState _loadState;
+
+    public ProviderLoadState LoadState
+    {
+        get => _loadState;
+        set
+        {
+            if (SetProperty(ref _loadState, value))
+            {
+                OnPropertyChanged(nameof(IsLoading));
+                OnPropertyChanged(nameof(HasError));
+                OnPropertyChanged(nameof(LoadStateText));
+                OnPropertyChanged(nameof(HasChildren));
+            }
+        }
+    }
+
+    public bool IsLoading => LoadState == ProviderLoadState.Loading;
+
+    public bool HasError => LoadState == ProviderLoadState.Error;
+
+    private string _loadErrorText = string.Empty;
+
+    public string LoadErrorText
+    {
+        get => _loadErrorText;
+        set
+        {
+            if (SetProperty(ref _loadErrorText, value))
+            {
+                OnPropertyChanged(nameof(HasError));
+                OnPropertyChanged(nameof(LoadStateText));
+            }
+        }
+    }
+
+    public string LoadStateText =>
+        LoadState switch
+        {
+            ProviderLoadState.Loading => "Loading children...",
+            ProviderLoadState.Empty => "No children loaded.",
+            ProviderLoadState.Error => string.IsNullOrWhiteSpace(LoadErrorText) ? "Failed to load children." : LoadErrorText,
+            ProviderLoadState.Loaded when HasLoadedChildren => $"{Children.Count(static child => !child.IsPlaceholder)} children loaded.",
+            _ => "Expand to load children."
+        };
 
     private bool _isExpanded;
 
@@ -65,6 +138,12 @@ public sealed class ProviderItemViewModel : ViewModelBase
     {
         get => _isExpanded;
         set => SetProperty(ref _isExpanded, value);
+    }
+
+    private void OnChildrenChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasChildren));
+        OnPropertyChanged(nameof(LoadStateText));
     }
 
     private static ProviderItemViewModel CreatePlaceholder() =>

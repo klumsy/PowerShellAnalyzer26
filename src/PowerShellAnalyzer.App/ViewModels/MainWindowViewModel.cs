@@ -30,6 +30,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly ICommandTextEditService _commandTextEditService;
     private readonly IHtmlPresentationService _htmlPresentationService;
     private readonly IHelpContentCache _helpContentCache;
+    private readonly IObjectDisplayTextService _objectDisplayTextService;
     private readonly IObjectInspectionService _objectInspectionService;
     private readonly Dictionary<RunspaceTabViewModel, ConsoleTranscriptBlockViewModel> _activeTranscriptBlocks = [];
     private readonly HashSet<RunspaceTabViewModel> _resultPresentationSync = [];
@@ -48,6 +49,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ICommandTextEditService commandTextEditService,
         IHelpContentCache helpContentCache,
         IHtmlPresentationService htmlPresentationService,
+        IObjectDisplayTextService objectDisplayTextService,
         IObjectInspectionService objectInspectionService,
         IResultTableProjectionService resultTableProjectionService,
         IRegionExecutionService regionExecutionService,
@@ -61,6 +63,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _commandTextEditService = commandTextEditService;
         _helpContentCache = helpContentCache;
         _htmlPresentationService = htmlPresentationService;
+        _objectDisplayTextService = objectDisplayTextService;
         _objectInspectionService = objectInspectionService;
         _resultTableProjectionService = resultTableProjectionService;
         _regionExecutionService = regionExecutionService;
@@ -821,10 +824,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ProviderChildren.Clear();
             foreach (var drive in drives)
             {
-                runspace.ProviderItems.Add(CreateProviderItemViewModel(drive));
+                runspace.ProviderItems.Add(CreateProviderItemViewModel(runspace, drive));
             }
 
             runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
+            runspace.ProviderChildrenStatusText = "Expand a provider item to load its children.";
+            runspace.ProviderSummaryText = "Select a provider item to inspect it.";
+            runspace.ProviderDescriptionText = string.Empty;
+            runspace.ProviderRootText = string.Empty;
 
             runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
             StatusText = runspace.StatusText;
@@ -994,7 +1001,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private bool CanRemoveSelectedWatchExpression() =>
         SelectedRunspace?.SelectedWatchEntry is not null;
 
-    private static void UpsertWatchEntry(RunspaceTabViewModel runspace, string expression, ExecutionSummary summary)
+    private void UpsertWatchEntry(RunspaceTabViewModel runspace, string expression, ExecutionSummary summary)
     {
         var existing = runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Expression, expression, StringComparison.Ordinal));
         if (existing is null)
@@ -1014,7 +1021,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ? string.Join(Environment.NewLine, summary.Errors)
             : summary.OutputObjects.Count == 0
                 ? "<no result>"
-                : string.Join(", ", summary.OutputObjects.Select(DescribeObjectForDisplay));
+                : string.Join(", ", summary.OutputObjects.Select(_objectDisplayTextService.DescribeIdentity));
         existing.FrameDisplay = runspace.SelectedCallStackFrame?.Summary ?? "Frame 0";
 
         runspace.SelectedWatchEntry ??= existing;
@@ -1654,7 +1661,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        EnsureInspectorTarget(runspace, rawValue, "Output", DescribeObjectForDisplay(rawValue));
+        EnsureInspectorTarget(runspace, rawValue, "Output", _objectDisplayTextService.DescribeIdentity(rawValue));
     }
 
     private void EnsureInspectorTarget(RunspaceTabViewModel runspace, object rawValue, string sourceKind, string detailText)
@@ -1662,7 +1669,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var existing = runspace.InspectorTargets.FirstOrDefault(target => ReferenceEquals(target.RawValue, rawValue));
         if (existing is null)
         {
-            var displayName = $"({runspace.InspectorTargets.Count + 1}) {sourceKind}: {rawValue.GetType().Name}";
+            var displayName = $"({runspace.InspectorTargets.Count + 1}) {sourceKind}: {_objectDisplayTextService.DescribeIdentity(rawValue)}";
             existing = new InspectorTargetViewModel(
                 displayName,
                 rawValue,
@@ -2356,7 +2363,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         document.CaretOffset = Math.Min(offset, document.Text.Length);
     }
 
-    private ProviderItemViewModel CreateProviderItemViewModel(ProviderEntry entry)
+    private ProviderItemViewModel CreateProviderItemViewModel(RunspaceTabViewModel owningRunspace, ProviderEntry entry)
     {
         var item = new ProviderItemViewModel(
             entry.Name,
@@ -2368,10 +2375,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             entry.RawValue);
         item.PropertyChanged += (_, args) =>
         {
-            var selectedRunspace = SelectedRunspace;
-            if (args.PropertyName == nameof(ProviderItemViewModel.IsExpanded) && item.IsExpanded && selectedRunspace is not null)
+            if (args.PropertyName == nameof(ProviderItemViewModel.IsExpanded) && item.IsExpanded)
             {
-                _ = LoadProviderChildrenAsync(selectedRunspace, item);
+                _ = LoadProviderChildrenAsync(owningRunspace, item);
             }
         };
 
@@ -2576,60 +2582,89 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace, ProviderItemViewModel? provider)
     {
-        if (provider is null || string.IsNullOrWhiteSpace(provider.DisplayPath))
+        if (provider is null || string.IsNullOrWhiteSpace(provider.DisplayPath) || provider.IsLoading)
         {
             return;
         }
 
-        IReadOnlyList<ProviderEntry> children;
-
-        if (provider.HasLoadedChildren)
-        {
-            children = provider.Children
-                .Select(static child => new ProviderEntry(
-                    child.Name,
-                    child.DisplayPath,
-                    child.IsContainer,
-                    child.ProviderName,
-                    child.Root,
-                    child.Description,
-                    child.RawValue))
-                .ToArray();
-        }
-        else
-        {
-            children = await runspace.Session.GetChildrenAsync(provider.DisplayPath).ConfigureAwait(false);
-        }
-
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            runspace.ProviderChildren.Clear();
-            if (!provider.HasLoadedChildren)
-            {
-                provider.Children.Clear();
-            }
-
-            foreach (var child in children)
-            {
-                var childViewModel = provider.HasLoadedChildren
-                    ? provider.Children.First(existing => existing.DisplayPath == child.DisplayPath)
-                    : CreateProviderItemViewModel(child);
-
-                if (!provider.HasLoadedChildren)
-                {
-                    provider.Children.Add(childViewModel);
-                }
-
-                runspace.ProviderChildren.Add(childViewModel);
-            }
-
-            provider.HasLoadedChildren = true;
-            runspace.DetailsText = $"{provider.DisplayPath} contains {runspace.ProviderChildren.Count} items.";
             if (ReferenceEquals(runspace.SelectedProvider, provider))
             {
-                runspace.ProviderSummaryText = BuildProviderSummary(provider, runspace.ProviderChildren.Count);
+                runspace.ProviderChildren.Clear();
             }
+
+            provider.LoadErrorText = string.Empty;
+            provider.LoadState = ProviderLoadState.Loading;
+            runspace.ProviderChildrenStatusText = provider.LoadStateText;
+            runspace.ProviderSummaryText = BuildProviderSummary(provider);
         });
+
+        try
+        {
+            IReadOnlyList<ProviderEntry> children;
+
+            if (provider.HasLoadedChildren)
+            {
+                children = provider.Children
+                    .Where(static child => !child.IsPlaceholder)
+                    .Select(static child => new ProviderEntry(
+                        child.Name,
+                        child.DisplayPath,
+                        child.IsContainer,
+                        child.ProviderName,
+                        child.Root,
+                        child.Description,
+                        child.RawValue))
+                    .ToArray();
+            }
+            else
+            {
+                children = await runspace.Session.GetChildrenAsync(provider.DisplayPath).ConfigureAwait(false);
+            }
+
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                runspace.ProviderChildren.Clear();
+                provider.Children.Clear();
+
+                foreach (var child in children)
+                {
+                    var childViewModel = CreateProviderItemViewModel(runspace, child);
+                    provider.Children.Add(childViewModel);
+                    runspace.ProviderChildren.Add(childViewModel);
+                }
+
+                provider.HasLoadedChildren = true;
+                provider.LoadState = runspace.ProviderChildren.Count == 0
+                    ? ProviderLoadState.Empty
+                    : ProviderLoadState.Loaded;
+                runspace.ProviderChildrenStatusText = provider.LoadStateText;
+                runspace.DetailsText = $"{provider.DisplayPath} contains {runspace.ProviderChildren.Count} items.";
+                if (ReferenceEquals(runspace.SelectedProvider, provider))
+                {
+                    runspace.ProviderSummaryText = BuildProviderSummary(provider);
+                }
+            });
+        }
+        catch (Exception exception)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                runspace.ProviderChildren.Clear();
+                provider.Children.Clear();
+                provider.HasLoadedChildren = true;
+                provider.LoadErrorText = exception.Message;
+                provider.LoadState = ProviderLoadState.Error;
+                runspace.ProviderChildrenStatusText = provider.LoadStateText;
+                runspace.DetailsText = provider.DisplayPath;
+                if (ReferenceEquals(runspace.SelectedProvider, provider))
+                {
+                    runspace.ProviderSummaryText = BuildProviderSummary(provider);
+                    runspace.ProviderDescriptionText = provider.LoadStateText;
+                }
+            });
+        }
     }
 
     private void UpdateProviderInspector(RunspaceTabViewModel runspace)
@@ -2645,14 +2680,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.ProviderDescriptionText = string.IsNullOrWhiteSpace(runspace.SelectedProvider.Description)
             ? "No provider description available."
             : runspace.SelectedProvider.Description;
-        runspace.ProviderSummaryText = BuildProviderSummary(runspace.SelectedProvider, runspace.ProviderChildren.Count);
-        EnsureInspectorTarget(runspace, runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider, "Provider", runspace.SelectedProvider.DisplayPath);
+        runspace.ProviderChildrenStatusText = runspace.SelectedProvider.LoadStateText;
+        runspace.ProviderSummaryText = BuildProviderSummary(runspace.SelectedProvider);
+        EnsureInspectorTarget(
+            runspace,
+            runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider,
+            "Provider",
+            _objectDisplayTextService.DescribeIdentity(runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider));
     }
 
-    private static string BuildProviderSummary(ProviderItemViewModel provider, int childCount) =>
-        $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath} ({childCount} loaded children)";
-
-    private static string DescribeObjectForDisplay(object? value) => value?.ToString() ?? "<null>";
+    private static string BuildProviderSummary(ProviderItemViewModel provider)
+    {
+        return provider.LoadState switch
+        {
+            ProviderLoadState.Loading => $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath} (loading children)",
+            ProviderLoadState.Empty => $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath} (no children)",
+            ProviderLoadState.Error => $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath} (load failed)",
+            _ => $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath} ({provider.Children.Count(static child => !child.IsPlaceholder)} loaded children)"
+        };
+    }
 
     private static string BuildWatchCommand(string expression) => $"Write-Output ({expression})";
 
@@ -3009,7 +3055,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         IsTextSearchEnabled = true,
                         MinWidth = new GridLength(140)
                     }),
-                item => item.Children));
+                item => item.Children,
+                item => item.HasChildren,
+                item => item.IsExpanded));
         source.Columns.Add(
             new TextColumn<ProviderItemViewModel, string>(
                 "Provider",

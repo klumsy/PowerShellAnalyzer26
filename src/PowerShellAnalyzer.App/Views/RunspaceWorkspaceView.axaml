@@ -278,6 +278,7 @@
                   <StackPanel Spacing="2">
                     <TextBlock Text="Provider Details" FontWeight="SemiBold" FontSize="11.5"/>
                     <TextBlock Text="{Binding SelectedRunspace.ProviderSummaryText}" FontSize="9.5" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SelectedRunspace.ProviderChildrenStatusText}" FontSize="9" TextWrapping="Wrap" Opacity="0.72"/>
                     <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.DisplayPath}" FontSize="9.5" TextWrapping="Wrap" Opacity="0.78"/>
                   </StackPanel>
                   <Button Classes="compact"
@@ -312,25 +313,32 @@
                           CornerRadius="6"
                           Padding="3"
                           Margin="0,2,0,0">
-                    <ListBox x:Name="ProviderChildList"
-                             Classes="compact-list"
-                             ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
-                             SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}">
-                      <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:ProviderItemViewModel">
-                          <StackPanel Spacing="2" Margin="0,2">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                              <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11"/>
-                            </Grid>
-                            <TextBlock Text="{Binding DisplayPath}"
-                                       FontSize="11"
-                                       TextTrimming="CharacterEllipsis"
-                                       ToolTip.Tip="{Binding DisplayPath}"/>
-                          </StackPanel>
-                        </DataTemplate>
-                      </ListBox.ItemTemplate>
-                    </ListBox>
+                    <Grid RowDefinitions="Auto,*" RowSpacing="4">
+                      <TextBlock Text="{Binding SelectedRunspace.ProviderChildrenStatusText}"
+                                 FontSize="9.5"
+                                 Opacity="0.72"
+                                 TextWrapping="Wrap"/>
+                      <ListBox x:Name="ProviderChildList"
+                               Grid.Row="1"
+                               Classes="compact-list"
+                               ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
+                               SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}">
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ProviderItemViewModel">
+                            <StackPanel Spacing="2" Margin="0,2">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11"/>
+                              </Grid>
+                              <TextBlock Text="{Binding DisplayPath}"
+                                         FontSize="11"
+                                         TextTrimming="CharacterEllipsis"
+                                         ToolTip.Tip="{Binding DisplayPath}"/>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
                   </Border>
                 </TabItem>
       </TabControl>
