@@ -299,6 +299,25 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task RepeatedHtmlOutputStillRefreshesHtmlSurface()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        const string command = "Get-Process | Select-Object -First 2 ProcessName, Id | Out-PSAhtml";
+
+        runspace.CommandText = command;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HtmlSurfaceVersion > 0);
+        var firstVersion = runspace.HtmlSurfaceVersion;
+
+        runspace.CommandText = command;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HtmlSurfaceVersion > firstVersion);
+
+        Assert.Contains("<table", runspace.HtmlDocumentContent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact]
     public async Task HelpTabShowsAppShortcutReference()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

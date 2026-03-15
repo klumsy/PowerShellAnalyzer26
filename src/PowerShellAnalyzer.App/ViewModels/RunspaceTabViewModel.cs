@@ -238,6 +238,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _htmlDocumentContent, value);
     }
 
+    private int _htmlSurfaceVersion;
+
+    public int HtmlSurfaceVersion
+    {
+        get => _htmlSurfaceVersion;
+        set => SetProperty(ref _htmlSurfaceVersion, value);
+    }
+
     public bool HasHtmlBlocks => HtmlBlocks.Count > 0;
 
     private bool _preferEmbeddedHtml = true;

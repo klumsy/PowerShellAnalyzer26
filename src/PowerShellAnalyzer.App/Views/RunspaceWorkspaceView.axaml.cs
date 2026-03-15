@@ -173,7 +173,9 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (e.PropertyName is nameof(RunspaceTabViewModel.HtmlDocumentContent) or nameof(RunspaceTabViewModel.HtmlDocumentUri))
+        if (e.PropertyName is nameof(RunspaceTabViewModel.HtmlDocumentContent)
+            or nameof(RunspaceTabViewModel.HtmlDocumentUri)
+            or nameof(RunspaceTabViewModel.HtmlSurfaceVersion))
         {
             SyncHtmlSurface();
             return;

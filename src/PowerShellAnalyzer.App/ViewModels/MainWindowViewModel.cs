@@ -1227,6 +1227,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.HtmlFallbackText = "HTML output will appear here.";
                 runspace.HtmlBlocks.Clear();
                 runspace.HtmlDocumentContent = _htmlPresentationService.BuildDocument("HTML Output", runspace.HtmlFallbackText, HtmlContentKind.PlainText);
+                runspace.HtmlSurfaceVersion++;
                 break;
 
             case ProgressUpdatedEvent progress:
@@ -1515,6 +1516,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             runspace.HtmlBlocks.Add(block);
         }
+        runspace.HtmlSurfaceVersion++;
     }
 
     private static HtmlBlockViewModel ToHtmlBlockViewModel(HtmlRenderBlock block)
