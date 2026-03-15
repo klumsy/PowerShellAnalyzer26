@@ -1,9 +1,12 @@
 using System.Collections.ObjectModel;
 using System.Collections;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
 using System.Xml;
+using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using CommunityToolkit.Mvvm.Input;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -429,6 +432,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var name = $"runspace{Runspaces.Count + 1}";
         var session = await _sessionManager.CreateSessionAsync(name).ConfigureAwait(false);
         var runspace = new RunspaceTabViewModel(name, session);
+        runspace.ResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, Array.Empty<ResultTreeNodeViewModel>());
+        runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
         runspace.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedOutput))
@@ -801,6 +806,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 runspace.ProviderItems.Add(CreateProviderItemViewModel(drive));
             }
+
+            runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
 
             runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
             StatusText = runspace.StatusText;
@@ -2536,22 +2543,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)
     {
+        var overallProjection = _resultTableProjectionService.Project(runspace.ResultRows);
         var source = runspace.SelectedResultGroup?.Items ?? runspace.ResultRows;
         var projection = _resultTableProjectionService.Project(source);
 
         runspace.VisibleResultColumns.Clear();
-        foreach (var column in projection.Columns)
+        foreach (var column in overallProjection.Columns)
         {
             runspace.VisibleResultColumns.Add(column);
         }
 
-        IEnumerable<ResultTableRow> rows = projection.Rows;
-        if (!string.IsNullOrWhiteSpace(runspace.SelectedResultSortColumn))
-        {
-            rows = runspace.IsResultSortDescending
-                ? rows.OrderByDescending(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase)
-                : rows.OrderBy(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase);
-        }
+        var rows = ApplyResultSort(runspace, projection.Rows);
 
         runspace.VisibleResultRows.Clear();
         foreach (var item in rows)
@@ -2560,6 +2562,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         runspace.SelectedResultRow = runspace.VisibleResultRows.FirstOrDefault();
+        runspace.ResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, BuildResultTreeNodes(runspace, overallProjection.Rows));
     }
 
     private void RefreshChartProjection(RunspaceTabViewModel runspace)
@@ -2621,6 +2624,105 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.StatusText = runspace.ChartExportStatus;
             StatusText = runspace.StatusText;
         });
+    }
+
+    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> CreateResultsTreeSource(
+        IEnumerable<string> columns,
+        IEnumerable<ResultTreeNodeViewModel> nodes)
+    {
+        var nodeList = nodes.ToArray();
+        var columnNames = columns.ToArray();
+        var firstColumn = columnNames.FirstOrDefault() ?? "Result";
+        var source = new HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>(nodeList);
+        source.Columns.Add(
+            new HierarchicalExpanderColumn<ResultTreeNodeViewModel>(
+                new TextColumn<ResultTreeNodeViewModel, string>(
+                    firstColumn,
+                    node => node.GetCell(firstColumn, firstColumn),
+                    options: new TextColumnOptions<ResultTreeNodeViewModel>
+                    {
+                        IsTextSearchEnabled = true
+                    }),
+                node => node.Children));
+
+        foreach (var column in columnNames.Skip(1))
+        {
+            source.Columns.Add(
+                new TextColumn<ResultTreeNodeViewModel, string>(
+                    column,
+                    node => node.GetCell(column, firstColumn),
+                    options: new TextColumnOptions<ResultTreeNodeViewModel>
+                    {
+                        IsTextSearchEnabled = true
+                    }));
+        }
+
+        return source;
+    }
+
+    private HierarchicalTreeDataGridSource<ProviderItemViewModel> CreateProviderTreeSource(
+        IEnumerable<ProviderItemViewModel> items)
+    {
+        var source = new HierarchicalTreeDataGridSource<ProviderItemViewModel>(items);
+        source.Columns.Add(
+            new HierarchicalExpanderColumn<ProviderItemViewModel>(
+                new TextColumn<ProviderItemViewModel, string>(
+                    "Name",
+                    item => item.Name,
+                    options: new TextColumnOptions<ProviderItemViewModel>
+                    {
+                        IsTextSearchEnabled = true
+                    }),
+                item => item.Children));
+        source.Columns.Add(new TextColumn<ProviderItemViewModel, string>("Provider", item => item.ProviderName));
+        source.Columns.Add(new TextColumn<ProviderItemViewModel, string>("Kind", item => item.ItemKind));
+        source.Columns.Add(new TextColumn<ProviderItemViewModel, string>("Path", item => item.DisplayPath));
+        return source;
+    }
+
+    private IEnumerable<ResultTreeNodeViewModel> BuildResultTreeNodes(
+        RunspaceTabViewModel runspace,
+        IEnumerable<ResultTableRow> rows)
+    {
+        var columnNames = runspace.VisibleResultColumns.ToArray();
+        var firstColumn = columnNames.FirstOrDefault() ?? "Result";
+        var sortedRows = ApplyResultSort(runspace, rows).ToArray();
+
+        if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
+        {
+            return sortedRows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));
+        }
+
+        return sortedRows
+            .GroupBy(row => GetGroupKey(runspace.SelectedResultGrouping, row), StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new ResultTreeNodeViewModel(
+                $"{group.Key} ({group.Count()})",
+                groupKey: group.Key,
+                children: group.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row))));
+    }
+
+    private static IEnumerable<ResultTableRow> ApplyResultSort(RunspaceTabViewModel runspace, IEnumerable<ResultTableRow> rows)
+    {
+        if (string.IsNullOrWhiteSpace(runspace.SelectedResultSortColumn))
+        {
+            return rows;
+        }
+
+        return runspace.IsResultSortDescending
+            ? rows.OrderByDescending(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase)
+            : rows.OrderBy(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string GetPrimaryResultLabel(ResultTableRow row, string firstColumn)
+    {
+        var label = row[firstColumn];
+        if (!string.IsNullOrWhiteSpace(label))
+        {
+            return label;
+        }
+
+        return row.Source?.GetType().Name ?? "<result>";
     }
 
     private static string EscapeCsv(string text)

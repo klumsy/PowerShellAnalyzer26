@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Selection;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -13,6 +14,8 @@ public partial class RunspaceWorkspaceView : UserControl
 {
     private MainWindowViewModel? _viewModel;
     private RunspaceTabViewModel? _trackedRunspace;
+    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _trackedResultsSource;
+    private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _trackedProviderSource;
 
     public RunspaceWorkspaceView()
     {
@@ -66,6 +69,8 @@ public partial class RunspaceWorkspaceView : UserControl
             }
         }
 
+        AttachResultsSource(null);
+        AttachProviderSource(null);
         _trackedRunspace = runspace;
 
         if (_trackedRunspace is not null)
@@ -76,6 +81,9 @@ public partial class RunspaceWorkspaceView : UserControl
             {
                 AttachTranscriptBlock(block);
             }
+
+            AttachResultsSource(_trackedRunspace.ResultsTreeSource);
+            AttachProviderSource(_trackedRunspace.ProviderTreeSource);
         }
 
         FollowConsoleOutputToBottom();
@@ -88,7 +96,87 @@ public partial class RunspaceWorkspaceView : UserControl
             or nameof(RunspaceTabViewModel.SelectedTranscriptBlock))
         {
             ScheduleConsoleFollow();
+            return;
         }
+
+        if (e.PropertyName == nameof(RunspaceTabViewModel.ResultsTreeSource))
+        {
+            AttachResultsSource(_trackedRunspace?.ResultsTreeSource);
+            return;
+        }
+
+        if (e.PropertyName == nameof(RunspaceTabViewModel.ProviderTreeSource))
+        {
+            AttachProviderSource(_trackedRunspace?.ProviderTreeSource);
+        }
+    }
+
+    private void AttachResultsSource(HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source)
+    {
+        if (ReferenceEquals(_trackedResultsSource, source))
+        {
+            return;
+        }
+
+        if (_trackedResultsSource?.RowSelection is not null)
+        {
+            _trackedResultsSource.RowSelection.SelectionChanged -= OnResultsSelectionChanged;
+        }
+
+        _trackedResultsSource = source;
+
+        if (_trackedResultsSource?.RowSelection is not null)
+        {
+            _trackedResultsSource.RowSelection.SelectionChanged += OnResultsSelectionChanged;
+        }
+    }
+
+    private void AttachProviderSource(HierarchicalTreeDataGridSource<ProviderItemViewModel>? source)
+    {
+        if (ReferenceEquals(_trackedProviderSource, source))
+        {
+            return;
+        }
+
+        if (_trackedProviderSource?.RowSelection is not null)
+        {
+            _trackedProviderSource.RowSelection.SelectionChanged -= OnProviderSelectionChanged;
+        }
+
+        _trackedProviderSource = source;
+
+        if (_trackedProviderSource?.RowSelection is not null)
+        {
+            _trackedProviderSource.RowSelection.SelectionChanged += OnProviderSelectionChanged;
+        }
+    }
+
+    private void OnResultsSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ResultTreeNodeViewModel> e)
+    {
+        if (_trackedRunspace is null || _trackedResultsSource?.RowSelection?.SelectedItem is not ResultTreeNodeViewModel node)
+        {
+            return;
+        }
+
+        if (node.IsGroup)
+        {
+            _trackedRunspace.SelectedResultGroup = _trackedRunspace.ResultGroups.FirstOrDefault(
+                group => string.Equals(group.Name, node.GroupKey, StringComparison.Ordinal));
+            _trackedRunspace.SelectedResultRow = node.Children.FirstOrDefault()?.Row;
+            return;
+        }
+
+        _trackedRunspace.SelectedResultRow = node.Row;
+    }
+
+    private void OnProviderSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ProviderItemViewModel> e)
+    {
+        if (_trackedRunspace is null || _trackedProviderSource?.RowSelection?.SelectedItem is not ProviderItemViewModel item || item.IsPlaceholder)
+        {
+            return;
+        }
+
+        _trackedRunspace.SelectedProvider = item;
     }
 
     private void OnTranscriptBlocksChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -169,7 +257,8 @@ public partial class RunspaceWorkspaceView : UserControl
         if (e.PropertyName is nameof(ConsoleTranscriptBlockViewModel.IsExpanded)
             or nameof(ConsoleTranscriptBlockViewModel.CompletionPromptText)
             or nameof(ConsoleTranscriptBlockViewModel.CommandText)
-            or nameof(ConsoleTranscriptBlockViewModel.PromptText))
+            or nameof(ConsoleTranscriptBlockViewModel.PromptText)
+            or nameof(ConsoleTranscriptBlockViewModel.OutputTranscriptText))
         {
             ScheduleConsoleFollow();
         }

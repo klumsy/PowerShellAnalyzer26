@@ -121,6 +121,9 @@ public sealed partial class ConsoleTranscriptBlockViewModel : ViewModelBase
         }
     }
 
+    public string OutputTranscriptText =>
+        string.Join(Environment.NewLine, Entries.Select(static entry => entry.TranscriptText).Where(static text => !string.IsNullOrEmpty(text)));
+
     private static string GetFirstLine(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -139,5 +142,6 @@ public sealed partial class ConsoleTranscriptBlockViewModel : ViewModelBase
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         OnPropertyChanged(nameof(HeaderPreview));
+        OnPropertyChanged(nameof(OutputTranscriptText));
     }
 }

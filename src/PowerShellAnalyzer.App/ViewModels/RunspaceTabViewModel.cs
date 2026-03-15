@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Controls;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
@@ -528,9 +529,37 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _selectedPropertyValue, value);
     }
 
-    public ObjectInspectionSnapshot? CurrentInspectorSnapshot { get; set; }
+    private ObjectInspectionSnapshot? _currentInspectorSnapshot;
 
-    public object? CurrentInspectorRawValue { get; set; }
+    public ObjectInspectionSnapshot? CurrentInspectorSnapshot
+    {
+        get => _currentInspectorSnapshot;
+        set => SetProperty(ref _currentInspectorSnapshot, value);
+    }
+
+    private object? _currentInspectorRawValue;
+
+    public object? CurrentInspectorRawValue
+    {
+        get => _currentInspectorRawValue;
+        set => SetProperty(ref _currentInspectorRawValue, value);
+    }
+
+    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _resultsTreeSource;
+
+    public HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? ResultsTreeSource
+    {
+        get => _resultsTreeSource;
+        set => SetProperty(ref _resultsTreeSource, value);
+    }
+
+    private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _providerTreeSource;
+
+    public HierarchicalTreeDataGridSource<ProviderItemViewModel>? ProviderTreeSource
+    {
+        get => _providerTreeSource;
+        set => SetProperty(ref _providerTreeSource, value);
+    }
 
     private ConsoleTranscriptBlockViewModel? _selectedTranscriptBlock;
 

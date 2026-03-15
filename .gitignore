@@ -6,6 +6,7 @@ obj/
 
 # Local working artifacts
 Agentworking/
+.repoql/
 
 # Visual and legacy reference inputs
 referencescreenshots/

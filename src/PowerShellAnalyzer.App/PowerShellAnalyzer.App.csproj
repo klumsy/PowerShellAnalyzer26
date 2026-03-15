@@ -19,11 +19,8 @@
     <PackageReference Include="Avalonia.Desktop" Version="11.3.12" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.12" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.12" />
-    <!--Condition below is needed to remove Avalonia.Diagnostics package from build output in Release configuration.-->
-    <PackageReference Include="Avalonia.Diagnostics" Version="11.3.12">
-      <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
-      <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
-    </PackageReference>
+    <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.1.1" />
+    <PackageReference Include="bodong.Avalonia.PropertyGrid" Version="11.3.3.2" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.1" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
   </ItemGroup>
@@ -32,5 +29,6 @@
     <ProjectReference Include="..\PowerShellAnalyzer.Application\PowerShellAnalyzer.Application.csproj" />
     <ProjectReference Include="..\PowerShellAnalyzer.Infrastructure\PowerShellAnalyzer.Infrastructure.csproj" />
     <ProjectReference Include="..\PowerShellAnalyzer.PowerShell\PowerShellAnalyzer.PowerShell.csproj" />
+    <ProjectReference Include="..\..\vendor\Avalonia.Controls.TreeDataGrid\Avalonia.Controls.TreeDataGrid.csproj" />
   </ItemGroup>
 </Project>

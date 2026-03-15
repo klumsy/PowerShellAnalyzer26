@@ -4,6 +4,7 @@
  - The old is dotnet 2/3 with Poweshell 2, using propriatary winforms controls  and windows only
  - Use Dotnet 9 with the latest stable crossplatform PowerShell 7.5.x, with the UI in Avalonia.
  - Avalonia Accelerate Community Edition is allowed for this OSS rewrite.
+ - The app should include the official Avalonia Developer Tools diagnostics support integration so `F12` can attach Developer Tools during development and UI verification.
  - You should make sure to decouple functionality from the UX
  - You should use good dependency Injection , and extensive test coverage, both unit tests, tests with mocking of the various layer, and integration tests.
  - You should implement all the main features, a PowerShell Host, Editor with intellisense and snippets, the textual output , the propertygrid (you can't use the dotnet winfroms one, so you'll have to look at suitable grid controls), the XML, HTML, Table, and Grouped Table output
@@ -22,6 +23,7 @@
  - The workbench should use screen space like a modern IDE, closer to VS Code than classic stacked WinForms: compact toolbars, compact tab strips, collapsible side panes, and grid-first detail surfaces.
  - Treat splitter-resizable panes as a hard requirement, not a polish item. The sidebar, runspace/results area, editor area, and inspector/details area must all reclaim and yield space cleanly through visible splitters.
  - Results, providers, and object inspection should default to useful grid/details presentations rather than sparse text dumps. The property host should read like an actual property grid.
+ - Where an official Avalonia commercial component still requires an `AvaloniaUILicenseKey` that is not configured in the repo, use an OSS-safe fallback that preserves behavior and document the reason rather than blocking the project on an unavailable key.
  - Preserve the `#region @1..@9` hotkey execution feature from the original.
  - Add a classic IDE debugging experience using the newer PowerShell debugger APIs. This must include step by step debugging rather than just running scripts.
  - Hard acceptance criterion: the UI must be built and verified in a way that the agent can inspect it directly, generate screenshots/artifacts, and exercise it through UI automation tests rather than relying only on manual inspection.
