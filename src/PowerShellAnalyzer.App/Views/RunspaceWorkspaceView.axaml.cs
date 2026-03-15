@@ -21,6 +21,10 @@ public partial class RunspaceWorkspaceView : UserControl
         CommandBox.KeyDown += OnCommandBoxKeyDown;
         TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
         TranscriptHistoryList.AddHandler(KeyDownEvent, OnTranscriptHistoryKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ProviderTree.DoubleTapped += OnProviderTreeDoubleTapped;
+        ProviderTree.AddHandler(KeyDownEvent, OnProviderTreeKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ProviderChildList.DoubleTapped += OnProviderChildListDoubleTapped;
+        ProviderChildList.AddHandler(KeyDownEvent, OnProviderChildListKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         SuggestionList.DoubleTapped += OnSuggestionListDoubleTapped;
         SuggestionList.KeyDown += OnSuggestionListKeyDown;
         DataContextChanged += OnDataContextChanged;
@@ -163,6 +167,16 @@ public partial class RunspaceWorkspaceView : UserControl
         return TranscriptHistoryList.IsFocused;
     }
 
+    public Task OpenSelectedProviderAsync()
+    {
+        return HandleProviderOpenGestureAsync(fromChildList: false);
+    }
+
+    public Task OpenSelectedProviderChildAsync()
+    {
+        return HandleProviderOpenGestureAsync(fromChildList: true);
+    }
+
     private void FollowConsoleOutputToBottom()
     {
         var scrollViewer = FindTranscriptScrollViewer();
@@ -206,6 +220,67 @@ public partial class RunspaceWorkspaceView : UserControl
     private void OnTranscriptEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         ScheduleConsoleFollow();
+    }
+
+    private async void OnProviderTreeDoubleTapped(object? sender, RoutedEventArgs e)
+    {
+        await HandleProviderOpenGestureAsync(fromChildList: false).ConfigureAwait(false);
+    }
+
+    private async void OnProviderChildListDoubleTapped(object? sender, RoutedEventArgs e)
+    {
+        await HandleProviderOpenGestureAsync(fromChildList: true).ConfigureAwait(false);
+    }
+
+    private async void OnProviderTreeKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            await HandleProviderOpenGestureAsync(fromChildList: false).ConfigureAwait(false);
+        }
+    }
+
+    private async void OnProviderChildListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            await HandleProviderOpenGestureAsync(fromChildList: true).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandleProviderOpenGestureAsync(bool fromChildList)
+    {
+        if (_viewModel?.SelectedRunspace is null)
+        {
+            return;
+        }
+
+        var provider = fromChildList
+            ? _viewModel.SelectedRunspace.SelectedProviderChild
+            : _viewModel.SelectedRunspace.SelectedProvider;
+
+        if (provider is null || provider.IsPlaceholder)
+        {
+            return;
+        }
+
+        if (provider.IsContainer)
+        {
+            provider.IsExpanded = !provider.IsExpanded;
+            return;
+        }
+
+        if (provider.CanOpenInEditor && _viewModel.OpenSelectedProviderItemCommand.CanExecute(null))
+        {
+            if (fromChildList)
+            {
+                _viewModel.SelectedRunspace.SelectedProvider = provider;
+            }
+
+            await _viewModel.OpenSelectedProviderItemCommand.ExecuteAsync(null);
+        }
     }
 
     private void ScheduleConsoleFollow()

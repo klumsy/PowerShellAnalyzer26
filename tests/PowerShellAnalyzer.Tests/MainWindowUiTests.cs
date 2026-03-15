@@ -241,6 +241,52 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task ProviderChildEnterOpensFileIntoEditor()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var root = Directory.CreateTempSubdirectory("psa-provider-enter");
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+
+        try
+        {
+            var filePath = Path.Combine(root.FullName, "provider-enter.ps1");
+            await File.WriteAllTextAsync(filePath, "'provider-enter'");
+
+            await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 3);
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var provider = new ProviderItemViewModel(
+                    "provider-enter.ps1",
+                    filePath,
+                    "FileSystem",
+                    false,
+                    root.FullName,
+                    "Temporary provider-backed file");
+
+                runspace.ProviderChildren.Clear();
+                runspace.ProviderChildren.Add(provider);
+                runspace.SelectedProviderChild = provider;
+                runspace.SelectedProvider = provider;
+            });
+
+            await workspace.OpenSelectedProviderChildAsync();
+
+            await UiTestHost.WaitForAsync(() =>
+                shell.ViewModel.Documents.Any(document =>
+                    string.Equals(document.SourcePath, filePath, StringComparison.Ordinal)));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task InspectorSupportsFilteringAndSelectedPropertyDetails()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

@@ -174,7 +174,9 @@
       </TabItem>
       <TabItem Header="Provider Explorer">
         <Grid ColumnDefinitions="0.45*,0.55*" ColumnSpacing="8" Margin="8">
-          <TreeView ItemsSource="{Binding SelectedRunspace.ProviderItems}" SelectedItem="{Binding SelectedRunspace.SelectedProvider}">
+          <TreeView x:Name="ProviderTree"
+                    ItemsSource="{Binding SelectedRunspace.ProviderItems}"
+                    SelectedItem="{Binding SelectedRunspace.SelectedProvider}">
             <TreeView.ItemTemplate>
               <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:ProviderItemViewModel">
                 <StackPanel Spacing="2">
@@ -200,6 +202,7 @@
               </Border>
               <Button Content="Open In Editor"
                       Command="{Binding OpenSelectedProviderItemCommand}"
+                      IsEnabled="{Binding SelectedRunspace.SelectedProvider.CanOpenInEditor}"
                       HorizontalAlignment="Left"/>
               <TextBlock Text="Children" FontWeight="SemiBold"/>
               <ListBox x:Name="ProviderChildList"
