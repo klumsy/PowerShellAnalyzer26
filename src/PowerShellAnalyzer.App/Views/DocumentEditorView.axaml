@@ -5,41 +5,43 @@
              x:Class="PowerShellAnalyzer.App.Views.DocumentEditorView"
              x:DataType="vm:DocumentTabViewModel">
   <Border MinHeight="300"
-          Padding="8"
+          Padding="6"
           Background="#05070A">
-    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-        <TextBlock Text="{Binding ParseSummary}" VerticalAlignment="Center" Foreground="#D5DCE6"/>
+        <TextBlock Text="{Binding ParseSummary}" VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
         <Border Grid.Column="1"
                 Background="#3B1F1F"
                 BorderBrush="#7F1D1D"
                 BorderThickness="1"
                 CornerRadius="999"
-                Padding="8,3"
+                Padding="6,2"
                 VerticalAlignment="Center"
                 IsVisible="{Binding HasActiveParseIssue}"
                 ToolTip.Tip="{Binding ActiveParseIssueSummary}">
           <TextBlock x:Name="ActiveParseIssueText"
                      Text="{Binding ActiveParseIssueSummary}"
                      MaxWidth="420"
+                     FontSize="10.5"
                      TextTrimming="CharacterEllipsis"
                      Foreground="#FDE68A"/>
         </Border>
         <Button Grid.Column="2"
                 x:Name="PreviousParseIssueButton"
+                Classes="workbench toolbar"
                 Content="Prev Issue"
-                Padding="10,4"
                 IsVisible="{Binding HasParseIssues}"
                 Click="OnPreviousParseIssueClicked"/>
         <Button Grid.Column="3"
                 x:Name="NextParseIssueButton"
+                Classes="workbench toolbar"
                 Content="Next Issue"
-                Padding="10,4"
                 IsVisible="{Binding HasParseIssues}"
                 Click="OnNextParseIssueClicked"/>
         <TextBlock Grid.Column="4"
                    Text="{Binding CaretLine, StringFormat='Line {0}'}"
                    VerticalAlignment="Center"
+                   FontSize="10.5"
                    Foreground="#94A3B8"/>
       </Grid>
       <Border Grid.Row="1"
@@ -47,7 +49,7 @@
               Background="#0B1020"
               BorderBrush="#2A3446"
               BorderThickness="1"
-              CornerRadius="8"
+              CornerRadius="6"
               Padding="2">
         <avaloniaEdit:TextEditor x:Name="Editor"
                                  MinHeight="236"
@@ -55,22 +57,22 @@
                                  VerticalAlignment="Stretch"
                                  ShowLineNumbers="True"
                                  FontFamily="Consolas, Menlo, Monaco, monospace"
-                                 FontSize="14"
+                                 FontSize="13"
                                  Background="#0B1020"
                                  Foreground="#E2E8F0" />
       </Border>
       <Border Grid.Row="2"
               IsVisible="{Binding HasParseIssues}"
-              Padding="8"
+              Padding="6"
               Background="#2B1F1F"
               CornerRadius="6">
         <StackPanel Spacing="6">
-          <TextBlock Text="Parse Issues" FontWeight="Bold" Foreground="#F8FAFC"/>
-          <ListBox x:Name="ParseIssueList" ItemsSource="{Binding ParseIssues}" MaxHeight="120">
+          <TextBlock Text="Parse Issues" FontWeight="Bold" Foreground="#F8FAFC" FontSize="11.5"/>
+          <ListBox x:Name="ParseIssueList" Classes="compact-list" ItemsSource="{Binding ParseIssues}" MaxHeight="108">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:ParseIssueViewModel">
                 <StackPanel Spacing="2">
-                  <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                  <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold" Foreground="#F8FAFC" FontSize="11"/>
                   <TextBlock Text="{Binding ExtentText}" FontSize="11" TextWrapping="Wrap" Foreground="#FDE68A"/>
                 </StackPanel>
               </DataTemplate>

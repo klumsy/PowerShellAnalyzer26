@@ -5,19 +5,19 @@
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView">
   <UserControl.Styles>
     <Style Selector="Button.compact">
-      <Setter Property="Padding" Value="10,4"/>
-      <Setter Property="MinHeight" Value="28"/>
-      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="6,2"/>
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="FontSize" Value="11"/>
     </Style>
     <Style Selector="TreeDataGrid.compact-grid">
-      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontSize" Value="11"/>
       <Setter Property="Margin" Value="0"/>
     </Style>
   </UserControl.Styles>
   <Grid x:DataType="vm:MainWindowViewModel"
         RowDefinitions="Auto,*,Auto">
     <Border Grid.Row="0"
-            Padding="6,4"
+            Padding="4,2"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
@@ -26,7 +26,7 @@
                  SelectedItem="{Binding SelectedRunspace}"
                  Background="Transparent"
                  BorderThickness="0"
-                 Height="28">
+                 Height="22">
           <ListBox.Styles>
             <Style Selector="ListBox#RunspaceStrip ListBoxItem">
               <Setter Property="Padding" Value="0"/>
@@ -37,6 +37,13 @@
             </Style>
             <Style Selector="ListBox#RunspaceStrip ListBoxItem:selected">
               <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="BorderBrush" Value="Transparent"/>
+              <Setter Property="BorderThickness" Value="0"/>
+            </Style>
+            <Style Selector="ListBox#RunspaceStrip ListBoxItem:selected /template/ ContentPresenter">
+              <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="BorderBrush" Value="Transparent"/>
+              <Setter Property="BorderThickness" Value="0"/>
             </Style>
           </ListBox.Styles>
           <ListBox.ItemsPanel>
@@ -46,27 +53,28 @@
           </ListBox.ItemsPanel>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:RunspaceTabViewModel">
-              <Border Padding="10,5"
-                      MinWidth="116"
-                      MaxWidth="220"
-                      CornerRadius="7"
+              <Border Padding="7,2"
+                      MinWidth="88"
+                      MaxWidth="168"
+                      CornerRadius="5"
                       Background="#111827"
                       BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                       BorderThickness="1">
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
                   <TextBlock Text="PS"
                              FontWeight="Bold"
                              Foreground="{DynamicResource ThemeAccentBrush}"
-                             FontSize="11"
+                             FontSize="10"
                              VerticalAlignment="Center"/>
                   <StackPanel Grid.Column="1" Spacing="0">
                     <TextBlock Text="{Binding Name}"
+                               FontSize="11"
                                FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding StatusText}"
-                               FontSize="10"
+                               FontSize="9.5"
                                Opacity="0.72"
-                               MaxWidth="190"
+                               MaxWidth="150"
                                TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
                 </Grid>
@@ -80,11 +88,11 @@
                     Spacing="6"
                     VerticalAlignment="Center">
           <TextBlock Text="{Binding SelectedRunspace.CurrentProgress}"
-                     FontSize="10"
-                     MaxWidth="180"
+                     FontSize="9"
+                     MaxWidth="120"
                      Opacity="0.72"
                      TextTrimming="CharacterEllipsis"/>
-          <Button Classes="compact" Content="New Runspace" Command="{Binding NewRunspaceCommand}"/>
+          <Button Classes="compact" Content="New" Command="{Binding NewRunspaceCommand}"/>
         </StackPanel>
       </Grid>
     </Border>
@@ -92,12 +100,13 @@
     <Grid Grid.Row="1"
           ColumnDefinitions="*,Auto,Auto">
       <TabControl x:Name="ResultTabControl"
+                  Classes="workbench-tabs"
                   Grid.Column="0"
-                  Margin="6,6,4,6"
-                  FontSize="13">
+                  Margin="4,3,3,3"
+                  FontSize="12">
         <TabControl.Styles>
           <Style Selector="TabItem">
-            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="Padding" Value="6,2"/>
           </Style>
         </TabControl.Styles>
 
@@ -105,9 +114,10 @@
           <Border Background="#0F141C"
                   BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                   BorderThickness="1"
-                  CornerRadius="8"
-                  Padding="8">
+                  CornerRadius="6"
+                  Padding="4">
             <ListBox x:Name="TranscriptHistoryList"
+                     Classes="compact-list"
                      Background="Transparent"
                      BorderThickness="0"
                      Focusable="True"
@@ -124,15 +134,16 @@
                 <DataTemplate x:DataType="vm:ConsoleTranscriptBlockViewModel">
                   <Border BorderBrush="{Binding HeaderBorderBrush}"
                           BorderThickness="1"
-                          CornerRadius="8"
+                          CornerRadius="6"
                           Background="#141414">
                     <StackPanel Spacing="0">
                       <Border Background="{Binding HeaderBackground}">
-                        <Border Padding="8,6">
-                          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                        <Border Padding="5,3">
+                          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                             <Button Grid.Column="0"
-                                    Width="22"
-                                    Height="22"
+                                    Classes="workbench icon"
+                                    Width="18"
+                                    Height="18"
                                     Padding="0"
                                     Background="Transparent"
                                     BorderThickness="0"
@@ -141,28 +152,32 @@
                                          Foreground="{Binding HeaderForeground}"
                                          HorizontalAlignment="Center"
                                          VerticalAlignment="Center"
-                                         FontSize="14"/>
+                                         FontSize="12"/>
                             </Button>
                             <TextBlock Grid.Column="1"
                                        Text="{Binding HeaderPreview}"
                                        Foreground="{Binding HeaderForeground}"
                                        FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
                                        FontWeight="SemiBold"
+                                       FontSize="11"
                                        TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center"/>
                           </Grid>
                         </Border>
                       </Border>
-                      <StackPanel IsVisible="{Binding IsExpanded}" Spacing="2" Margin="10,8,10,10">
+                      <StackPanel IsVisible="{Binding IsExpanded}" Spacing="0" Margin="7,5,7,7">
                         <TextBlock Text="{Binding InputDisplay}"
                                    TextWrapping="Wrap"
+                                   FontSize="11"
                                    FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
                         <TextBlock Text="{Binding OutputTranscriptText}"
                                    Margin="0"
                                    TextWrapping="Wrap"
+                                   FontSize="11"
                                    FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
                         <TextBlock IsVisible="{Binding HasCompletionPrompt}"
                                    Text="{Binding CompletionPromptText}"
+                                   FontSize="11"
                                    FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
                       </StackPanel>
                     </StackPanel>
@@ -175,34 +190,35 @@
 
         <TabItem Header="XML">
           <Border Background="{DynamicResource ThemeControlLowBrush}"
-                  CornerRadius="8"
-                  Padding="8">
+                  CornerRadius="6"
+                  Padding="6">
             <TextBox AcceptsReturn="True"
                      IsReadOnly="True"
                      TextWrapping="NoWrap"
+                     Classes="workbench-input"
                      FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
                      Text="{Binding SelectedRunspace.XmlText}"/>
           </Border>
         </TabItem>
 
         <TabItem Header="Results Explorer">
-          <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="8">
-            <Grid ColumnDefinitions="Auto,140,Auto,140,Auto,*" ColumnSpacing="8">
-              <TextBlock Text="Group" VerticalAlignment="Center" FontSize="12"/>
+          <Grid RowDefinitions="Auto,*" RowSpacing="6" Margin="6">
+            <Grid ColumnDefinitions="Auto,124,Auto,124,Auto,*" ColumnSpacing="6">
+              <TextBlock Text="Group" VerticalAlignment="Center" FontSize="11"/>
               <ComboBox x:Name="ResultGroupingComboBox"
+                        Classes="workbench-input"
                         Grid.Column="1"
-                        MinHeight="28"
                         ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
                         SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}"/>
-              <TextBlock Grid.Column="2" Text="Sort" VerticalAlignment="Center" FontSize="12"/>
+              <TextBlock Grid.Column="2" Text="Sort" VerticalAlignment="Center" FontSize="11"/>
               <ComboBox x:Name="ResultSortComboBox"
+                        Classes="workbench-input"
                         Grid.Column="3"
-                        MinHeight="28"
                         ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
                         SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}"/>
               <ToggleSwitch x:Name="ResultSortDirectionToggle"
+                            Classes="workbench-input"
                             Grid.Column="4"
-                            MinHeight="28"
                             OnContent="Desc"
                             OffContent="Asc"
                             IsChecked="{Binding SelectedRunspace.IsResultSortDescending}"/>
@@ -210,15 +226,15 @@
                          Text="{Binding SelectedRunspace.StatusText}"
                          VerticalAlignment="Center"
                          HorizontalAlignment="Right"
-                         FontSize="10"
+                         FontSize="9.5"
                          Opacity="0.72"
                          Foreground="{DynamicResource ThemeForegroundLowBrush}"
                          TextTrimming="CharacterEllipsis"/>
             </Grid>
             <Border Grid.Row="1"
                     Background="{DynamicResource ThemeControlLowBrush}"
-                    CornerRadius="8"
-                    Padding="4">
+                    CornerRadius="6"
+                    Padding="2">
               <TreeDataGrid x:Name="ResultsTreeGrid"
                             Classes="compact-grid"
                             Source="{Binding SelectedRunspace.ResultsTreeSource}"
@@ -229,10 +245,10 @@
         </TabItem>
 
         <TabItem Header="Provider Explorer">
-          <Grid ColumnDefinitions="0.42*,5,0.58*" Margin="8">
+          <Grid ColumnDefinitions="0.44*,4,0.56*" Margin="6">
             <Border Background="{DynamicResource ThemeControlLowBrush}"
-                    CornerRadius="8"
-                    Padding="4">
+                    CornerRadius="6"
+                    Padding="2">
               <TreeDataGrid x:Name="ProviderTreeGrid"
                             Classes="compact-grid"
                             Source="{Binding SelectedRunspace.ProviderTreeSource}"
@@ -241,19 +257,19 @@
             </Border>
 
             <GridSplitter Grid.Column="1"
-                          Width="5"
+                          Width="4"
                           HorizontalAlignment="Stretch"
                           Background="{DynamicResource ThemeBorderMidBrush}"/>
 
-            <Grid Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="8">
+            <Grid Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="6">
               <Border Background="{DynamicResource ThemeControlLowBrush}"
-                      CornerRadius="8"
-                      Padding="8">
+                      CornerRadius="6"
+                      Padding="6">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <StackPanel Spacing="4">
-                    <TextBlock Text="Provider Details" FontWeight="SemiBold" FontSize="13"/>
-                    <TextBlock Text="{Binding SelectedRunspace.ProviderSummaryText}" FontSize="10" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.DisplayPath}" FontSize="10" TextWrapping="Wrap" Opacity="0.78"/>
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Provider Details" FontWeight="SemiBold" FontSize="11.5"/>
+                    <TextBlock Text="{Binding SelectedRunspace.ProviderSummaryText}" FontSize="9.5" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.DisplayPath}" FontSize="9.5" TextWrapping="Wrap" Opacity="0.78"/>
                   </StackPanel>
                   <Button Classes="compact"
                           Grid.Column="1"
@@ -264,13 +280,14 @@
                 </Grid>
               </Border>
 
-              <TabControl Grid.Row="1" FontSize="12">
+              <TabControl Grid.Row="1" Classes="tool-tabs" FontSize="11">
                 <TabItem Header="Properties">
                   <Border Background="{DynamicResource ThemeControlLowBrush}"
-                          CornerRadius="8"
-                          Padding="6"
-                          Margin="0,6,0,0">
+                          CornerRadius="6"
+                          Padding="3"
+                          Margin="0,2,0,0">
                     <DataGrid x:Name="ProviderDetailsGrid"
+                              Classes="compact-grid"
                               ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
                               AutoGenerateColumns="False"
                               IsReadOnly="True">
@@ -283,10 +300,11 @@
                 </TabItem>
                 <TabItem Header="Children">
                   <Border Background="{DynamicResource ThemeControlLowBrush}"
-                          CornerRadius="8"
-                          Padding="6"
-                          Margin="0,6,0,0">
+                          CornerRadius="6"
+                          Padding="3"
+                          Margin="0,2,0,0">
                     <ListBox x:Name="ProviderChildList"
+                             Classes="compact-list"
                              ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
                              SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}">
                       <ListBox.ItemTemplate>
@@ -312,33 +330,35 @@
         </TabItem>
 
         <TabItem Header="Help">
-          <DockPanel Margin="8">
+          <DockPanel Margin="6">
             <Border DockPanel.Dock="Top"
-                    Margin="0,0,0,8"
-                    Padding="10"
+                    Margin="0,0,0,6"
+                    Padding="8"
                     Background="{DynamicResource ThemeControlLowBrush}"
                     BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                     BorderThickness="1"
-                    CornerRadius="8">
-              <StackPanel Spacing="8">
-                <TextBlock Text="App Help" FontWeight="Bold" FontSize="16"/>
-                <TextBlock Text="Global: F5 debug/continue, Shift+F5 stop, F6 run paragraph, F7 run line, F8 parse, F9 breakpoint, F10 step over, F11 step into, Shift+F11 step out, F4 property pane." TextWrapping="Wrap"/>
-                <TextBlock Text="Bookmarks and Regions: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap"/>
-                <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion." TextWrapping="Wrap"/>
-                <TextBlock Text="Diagnostics: F12 opens Avalonia Developer Tools when the app is launched with diagnostics support enabled." TextWrapping="Wrap"/>
-                <TextBlock Text="Transcript History: Cmd/Ctrl+[ older item, Cmd/Ctrl+] newer item, Cmd/Ctrl+Shift+[ collapse, Cmd/Ctrl+Shift+] expand, Cmd/Ctrl+Shift+\ focus latest history item. Inside transcript focus: Up/Down navigate, Left/Right collapse-expand, Home/End jump, Enter toggle." TextWrapping="Wrap"/>
-                <TextBlock Text="Maintenance Note: keep this in-app help section up to date whenever hotkeys, pane layout, focus rules, or workflow behavior change." TextWrapping="Wrap" FontStyle="Italic"/>
+                    CornerRadius="6">
+              <StackPanel Spacing="6">
+                <TextBlock Text="App Help" FontWeight="Bold" FontSize="13"/>
+                <TextBlock Text="Global: F5 debug/continue, Shift+F5 stop, F6 run paragraph, F7 run line, F8 parse, F9 breakpoint, F10 step over, F11 step into, Shift+F11 step out, F4 property pane." TextWrapping="Wrap" FontSize="11"/>
+                <TextBlock Text="Bookmarks and Regions: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap" FontSize="11"/>
+                <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion." TextWrapping="Wrap" FontSize="11"/>
+                <TextBlock Text="Diagnostics: F12 opens Avalonia Developer Tools when the app is launched with diagnostics support enabled." TextWrapping="Wrap" FontSize="11"/>
+                <TextBlock Text="Transcript History: Cmd/Ctrl+[ older item, Cmd/Ctrl+] newer item, Cmd/Ctrl+Shift+[ collapse, Cmd/Ctrl+Shift+] expand, Cmd/Ctrl+Shift+\ focus latest history item. Inside transcript focus: Up/Down navigate, Left/Right collapse-expand, Home/End jump, Enter toggle." TextWrapping="Wrap" FontSize="11"/>
+                <TextBlock Text="Maintenance Note: keep this in-app help section up to date whenever hotkeys, pane layout, focus rules, or workflow behavior change." TextWrapping="Wrap" FontSize="10" FontStyle="Italic"/>
               </StackPanel>
             </Border>
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
-              <TextBox Text="{Binding SelectedRunspace.HelpQuery}" Watermark="Command name, e.g. Get-Process"/>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,6">
+              <TextBox Classes="workbench-input" Text="{Binding SelectedRunspace.HelpQuery}" Watermark="Command name, e.g. Get-Process"/>
               <ComboBox Grid.Column="1"
+                        Classes="workbench-input"
                         Width="120"
                         ItemsSource="{Binding HelpModes}"
                         SelectedItem="{Binding SelectedRunspace.SelectedHelpMode}"/>
-              <Button Grid.Column="2" Content="Load Help" Command="{Binding LoadHelpCommand}"/>
+              <Button Grid.Column="2" Classes="workbench" Content="Load Help" Command="{Binding LoadHelpCommand}"/>
             </Grid>
-            <TextBox AcceptsReturn="True"
+            <TextBox Classes="workbench-input"
+                     AcceptsReturn="True"
                      IsReadOnly="True"
                      TextWrapping="Wrap"
                      Text="{Binding SelectedRunspace.HelpText}"/>
@@ -346,14 +366,15 @@
         </TabItem>
 
         <TabItem Header="HTML">
-          <DockPanel Margin="8">
+          <DockPanel Margin="6">
             <Button DockPanel.Dock="Top"
+                    Classes="workbench"
                     HorizontalAlignment="Left"
-                    Margin="0,0,0,8"
+                    Margin="0,0,0,6"
                     Content="Open External Preview"
                     Command="{Binding OpenHtmlPreviewCommand}"/>
             <Grid RowDefinitions="2*,*" RowSpacing="8">
-              <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="12">
+              <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
                 <ScrollViewer>
                   <StackPanel Spacing="12">
                     <TextBlock Text="Structured HTML Preview" FontWeight="Bold"/>
@@ -444,6 +465,7 @@
                 </ScrollViewer>
               </Border>
               <TextBox Grid.Row="1"
+                       Classes="workbench-input"
                        AcceptsReturn="True"
                        IsReadOnly="True"
                        TextWrapping="Wrap"
@@ -454,49 +476,51 @@
         </TabItem>
 
         <TabItem Header="Chart">
-          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="8">
+          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6" Margin="6">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
               <StackPanel Spacing="4">
-                <TextBlock Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold"/>
-                <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold" FontSize="12"/>
+                <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" FontSize="10.5" TextWrapping="Wrap"/>
               </StackPanel>
               <Button Grid.Column="1"
+                      Classes="workbench"
                       Content="Export CSV"
                       Command="{Binding ExportChartCommand}"
                       HorizontalAlignment="Right"
                       VerticalAlignment="Top"/>
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
-              <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
                 <StackPanel Spacing="2">
-                  <TextBlock Text="Points" FontSize="11"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartPointCount}" FontWeight="Bold" FontSize="18"/>
+                  <TextBlock Text="Points" FontSize="10"/>
+                  <TextBlock Text="{Binding SelectedRunspace.ChartPointCount}" FontWeight="Bold" FontSize="15"/>
                 </StackPanel>
               </Border>
-              <Border Grid.Column="1" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <Border Grid.Column="1" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
                 <StackPanel Spacing="2">
-                  <TextBlock Text="Total" FontSize="11"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartTotal, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="18"/>
+                  <TextBlock Text="Total" FontSize="10"/>
+                  <TextBlock Text="{Binding SelectedRunspace.ChartTotal, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
                 </StackPanel>
               </Border>
-              <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
                 <StackPanel Spacing="2">
-                  <TextBlock Text="Average" FontSize="11"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartAverage, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="18"/>
+                  <TextBlock Text="Average" FontSize="10"/>
+                  <TextBlock Text="{Binding SelectedRunspace.ChartAverage, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
                 </StackPanel>
               </Border>
-              <Border Grid.Column="3" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <Border Grid.Column="3" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
                 <StackPanel Spacing="2">
-                  <TextBlock Text="Minimum" FontSize="11"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartMinimum, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="18"/>
+                  <TextBlock Text="Minimum" FontSize="10"/>
+                  <TextBlock Text="{Binding SelectedRunspace.ChartMinimum, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
                 </StackPanel>
               </Border>
             </Grid>
             <Grid Grid.Row="2" RowDefinitions="*,Auto" RowSpacing="8">
-              <Border Padding="12" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
-                <TabControl>
+              <Border Padding="8" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
+                <TabControl Classes="tool-tabs">
                   <TabItem Header="Bars">
                     <ListBox x:Name="ChartList"
+                             Classes="compact-list"
                              Tag="{Binding SelectedRunspace.ChartMaximum}"
                              ItemsSource="{Binding SelectedRunspace.ChartBars}">
                       <ListBox.ItemTemplate>
@@ -520,7 +544,8 @@
                     </ListBox>
                   </TabItem>
                   <TabItem Header="Data">
-                    <DataGrid ItemsSource="{Binding SelectedRunspace.ChartBars}"
+                    <DataGrid Classes="compact-grid"
+                              ItemsSource="{Binding SelectedRunspace.ChartBars}"
                               AutoGenerateColumns="False"
                               IsReadOnly="True">
                       <DataGrid.Columns>
@@ -541,64 +566,68 @@
 
       <GridSplitter x:Name="InspectorSplitter"
                     Grid.Column="1"
-                    Width="5"
+                    Width="4"
                     HorizontalAlignment="Stretch"
                     Background="{DynamicResource ThemeBorderMidBrush}"
                     IsVisible="{Binding IsPropertyPaneVisible}"/>
 
-      <Border Grid.Column="2"
-              Margin="4,6,6,6"
-              Width="300"
+      <Border x:Name="InspectorPane"
+              Grid.Column="2"
+              Margin="4,4,6,4"
+              Width="248"
               IsVisible="{Binding IsPropertyPaneVisible}"
               Background="#0D1117"
               BorderBrush="{DynamicResource ThemeBorderMidBrush}"
               BorderThickness="1"
-              CornerRadius="8">
+              CornerRadius="6">
         <Grid RowDefinitions="Auto,*">
           <Border Background="{DynamicResource ThemeControlLowBrush}"
-                  Padding="8,7"
+                  Padding="6,5"
                   BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                   BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
               <StackPanel Spacing="1">
-                <TextBlock Text="{Binding SelectedRunspace.InspectorSourceLabel}" FontWeight="SemiBold" FontSize="13"/>
-                <TextBlock Text="{Binding SelectedRunspace.InspectorTypeName}" FontSize="10" Opacity="0.72" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding SelectedRunspace.InspectorSourceLabel}" FontWeight="SemiBold" FontSize="11.5"/>
+                <TextBlock Text="{Binding SelectedRunspace.InspectorTypeName}" FontSize="9.5" Opacity="0.72" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
               <TextBlock Grid.Column="1"
                          Text="{Binding SelectedRunspace.InspectorStatsText}"
-                         FontSize="10"
+                         FontSize="9"
                          Opacity="0.7"
                          VerticalAlignment="Center"
                          TextAlignment="Right"/>
             </Grid>
           </Border>
 
-          <Grid Grid.Row="1" Margin="6" RowDefinitions="*,Auto" RowSpacing="6">
-          <TabControl FontSize="12">
+          <Grid Grid.Row="1" Margin="4" RowDefinitions="Auto,*,Auto" RowSpacing="4">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+              <ComboBox Grid.Column="0"
+                        Classes="workbench-input"
+                        ItemsSource="{Binding SelectedRunspace.InspectorTargets}"
+                        SelectedItem="{Binding SelectedRunspace.SelectedInspectorTarget}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:InspectorTargetViewModel">
+                    <StackPanel Spacing="1">
+                      <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="{Binding TypeName}" FontSize="9.5" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBox Grid.Column="1"
+                       Classes="workbench-input"
+                       Text="{Binding SelectedRunspace.InspectorSearchText}"
+                       Watermark="Filter"/>
+            </Grid>
+          <TabControl x:Name="InspectorModeTabs" Grid.Row="1" Classes="tool-tabs" FontSize="11">
             <TabControl.Styles>
               <Style Selector="TabItem">
-                <Setter Property="Padding" Value="7,3"/>
+                <Setter Property="Padding" Value="4,1"/>
               </Style>
             </TabControl.Styles>
 
-            <TabItem Header="Properties">
-              <Grid Margin="0,6,0,0" RowDefinitions="Auto,*" RowSpacing="6">
-                <Grid ColumnDefinitions="*" ColumnSpacing="8">
-                  <ComboBox ItemsSource="{Binding SelectedRunspace.InspectorTargets}"
-                            MinHeight="28"
-                            SelectedItem="{Binding SelectedRunspace.SelectedInspectorTarget}">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="vm:InspectorTargetViewModel">
-                        <StackPanel Spacing="2">
-                          <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                          <TextBlock Text="{Binding TypeName}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                        </StackPanel>
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
-                </Grid>
-
-                <Border Grid.Row="1"
+            <TabItem Header="Grid">
+                <Border Margin="0,2,0,0"
                         Background="{DynamicResource ThemeControlLowBrush}"
                         BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                         BorderThickness="1"
@@ -606,25 +635,26 @@
                         Padding="0">
                   <pg:PropertyGrid x:Name="InspectorPropertyGridControl"
                                    DataContext="{Binding SelectedRunspace.CurrentInspectorRawValue}"
+                                   FontSize="11"
                                    IsHeaderVisible="False"
                                    IsTitleVisible="False"
                                    IsCategoryVisible="False"
-                                   IsQuickFilterVisible="True"
+                                   IsQuickFilterVisible="False"
                                    IsAutoNameWidth="False"
-                                   NameWidth="124"/>
+                                   NameWidth="108"/>
                 </Border>
-              </Grid>
             </TabItem>
 
             <TabItem Header="Tree">
-              <Grid Margin="0,6,0,0" RowDefinitions="*,Auto" RowSpacing="6">
-                <TreeView ItemsSource="{Binding SelectedRunspace.PropertyTree}"
+              <Grid Margin="0,2,0,0" RowDefinitions="*,Auto" RowSpacing="4">
+                <TreeView Classes="compact-tree"
+                          ItemsSource="{Binding SelectedRunspace.PropertyTree}"
                           SelectedItem="{Binding SelectedRunspace.SelectedPropertyNode}">
                   <TreeView.ItemTemplate>
                     <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:PropertyNodeViewModel">
-                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2">
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Grid.Column="1" Text="{Binding TypeName}" FontSize="11"/>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,1">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="1" Text="{Binding TypeName}" FontSize="9.5"/>
                       </Grid>
                     </TreeDataTemplate>
                   </TreeView.ItemTemplate>
@@ -634,15 +664,16 @@
                         BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                         BorderThickness="1"
                         CornerRadius="6"
-                        Padding="8">
+                        Padding="6">
                   <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="4">
-                    <TextBlock Text="Name" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyName}" TextWrapping="Wrap"/>
-                    <TextBlock Grid.Row="1" Text="Type" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyTypeName}" TextWrapping="Wrap"/>
-                    <TextBlock Grid.Row="2" Text="Value" FontWeight="SemiBold"/>
+                    <TextBlock Text="Name" FontWeight="SemiBold" FontSize="10.5"/>
+                    <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyName}" FontSize="10.5" TextWrapping="Wrap"/>
+                    <TextBlock Grid.Row="1" Text="Type" FontWeight="SemiBold" FontSize="10.5"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyTypeName}" FontSize="10.5" TextWrapping="Wrap"/>
+                    <TextBlock Grid.Row="2" Text="Value" FontWeight="SemiBold" FontSize="10.5"/>
                     <TextBox Grid.Row="2"
                              Grid.Column="1"
+                             Classes="workbench-input"
                              AcceptsReturn="True"
                              IsReadOnly="True"
                              Background="Transparent"
@@ -656,7 +687,8 @@
             </TabItem>
 
             <TabItem Header="Raw">
-              <TextBox Margin="0,6,0,0"
+              <TextBox Margin="0,2,0,0"
+                       Classes="workbench-input"
                        AcceptsReturn="True"
                        IsReadOnly="True"
                        TextWrapping="Wrap"
@@ -665,7 +697,7 @@
             </TabItem>
 
           </TabControl>
-            <Expander Grid.Row="1"
+            <Expander Grid.Row="2"
                       Header="Debugger"
                       IsExpanded="{Binding SelectedRunspace.IsDebuggerStopped}"
                       Margin="0,2,0,0">
@@ -675,6 +707,7 @@
                 <TextBlock Text="Call Stack" FontWeight="SemiBold" FontSize="12"/>
                 <ListBox Grid.Row="1"
                          x:Name="CallStackList"
+                         Classes="compact-list"
                          ItemsSource="{Binding SelectedRunspace.CallStackFrames}"
                          SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame}">
                   <ListBox.ItemTemplate>
@@ -689,6 +722,7 @@
 
                 <TextBlock Grid.Row="2" Text="Locals" FontWeight="SemiBold" FontSize="12"/>
                 <DataGrid Grid.Row="3"
+                          Classes="compact-grid"
                           x:Name="DebuggerLocalsList"
                           ItemsSource="{Binding SelectedRunspace.DebuggerLocals}"
                           SelectedItem="{Binding SelectedRunspace.SelectedDebuggerLocal}"
@@ -704,12 +738,13 @@
                 <TextBlock Grid.Row="4" Text="Watch" FontWeight="SemiBold" FontSize="12"/>
                 <Grid Grid.Row="5" RowDefinitions="Auto,*" RowSpacing="6">
                   <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
-                    <TextBox Text="{Binding SelectedRunspace.WatchExpressionInput}" Watermark="Debugger expression"/>
+                    <TextBox Classes="workbench-input" Text="{Binding SelectedRunspace.WatchExpressionInput}" Watermark="Debugger expression"/>
                     <Button Classes="compact" Grid.Column="1" Content="Eval" Command="{Binding EvaluateWatchExpressionCommand}"/>
                     <Button Classes="compact" Grid.Column="2" Content="Refresh" Command="{Binding RefreshDebuggerStateCommand}"/>
                     <Button Classes="compact" Grid.Column="3" Content="Remove" Command="{Binding RemoveWatchExpressionCommand}"/>
                   </Grid>
                   <DataGrid Grid.Row="1"
+                            Classes="compact-grid"
                             x:Name="WatchList"
                             ItemsSource="{Binding SelectedRunspace.WatchEntries}"
                             SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
@@ -733,16 +768,16 @@
     </Grid>
 
     <Border Grid.Row="2"
-            Padding="4,3"
+            Padding="4,2"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,1,0,0">
       <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto"
             RowDefinitions="Auto,Auto"
             ColumnSpacing="8">
-        <TextBlock Text="{Binding SelectedRunspace.CommandInputModeLabel}" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12"/>
+        <TextBlock Text="{Binding SelectedRunspace.CommandInputModeLabel}" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11"/>
         <TextBox x:Name="CommandBox"
+                 Classes="workbench-input"
                  Grid.Column="1"
-                 MinHeight="30"
                  Watermark="{Binding SelectedRunspace.CommandInputWatermark}"
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Column="2" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
@@ -750,15 +785,16 @@
         <Button Classes="compact" Grid.Column="4" Content="Stop" Command="{Binding StopCommand}"/>
         <ListBox Grid.Row="1"
                  x:Name="SuggestionList"
+                 Classes="compact-list"
                  Grid.ColumnSpan="5"
                  ItemsSource="{Binding SelectedRunspace.CommandSuggestions}"
                  SelectedItem="{Binding SelectedRunspace.SelectedCommandSuggestion}"
-                 MaxHeight="96">
+                 MaxHeight="90">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:CompletionSuggestionViewModel">
               <StackPanel Spacing="1">
-                <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold"/>
-                <TextBlock Text="{Binding ToolTip}" FontSize="10" Opacity="0.72" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold" FontSize="11"/>
+                <TextBlock Text="{Binding ToolTip}" FontSize="9.5" Opacity="0.72" TextWrapping="Wrap"/>
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>

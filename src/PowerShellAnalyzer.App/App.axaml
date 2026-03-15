@@ -5,13 +5,108 @@
              RequestedThemeVariant="Default">
              <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
 
-    <Application.DataTemplates>
-        <local:ViewLocator/>
-    </Application.DataTemplates>
-  
-    <Application.Styles>
-        <FluentTheme />
-        <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
-        <StyleInclude Source="avares://Avalonia.Controls.TreeDataGrid/Themes/Fluent.axaml" />
+	    <Application.DataTemplates>
+	        <local:ViewLocator/>
+	    </Application.DataTemplates>
+
+        <Application.Resources>
+            <Thickness x:Key="WorkbenchChromePadding">8,4</Thickness>
+            <Thickness x:Key="WorkbenchTightPadding">6,3</Thickness>
+            <Thickness x:Key="WorkbenchTabPadding">5,2</Thickness>
+            <x:Double x:Key="WorkbenchControlHeight">24</x:Double>
+            <x:Double x:Key="WorkbenchFontSize">11.5</x:Double>
+            <x:Double x:Key="WorkbenchContentFontSize">12</x:Double>
+            <CornerRadius x:Key="WorkbenchCornerRadius">6</CornerRadius>
+        </Application.Resources>
+	  
+	    <Application.Styles>
+	        <FluentTheme />
+	        <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+	        <StyleInclude Source="avares://Avalonia.Controls.TreeDataGrid/Themes/Fluent.axaml" />
+
+	        <Style Selector="Window">
+	            <Setter Property="Background" Value="#07090D" />
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchContentFontSize}" />
+	        </Style>
+
+	        <Style Selector="Menu">
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchContentFontSize}" />
+	        </Style>
+
+	        <Style Selector="MenuItem">
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+	            <Setter Property="Padding" Value="{DynamicResource WorkbenchChromePadding}" />
+	            <Setter Property="MinHeight" Value="22" />
+	        </Style>
+
+	        <Style Selector="Button.workbench">
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+	            <Setter Property="Padding" Value="{DynamicResource WorkbenchTightPadding}" />
+	            <Setter Property="MinHeight" Value="{DynamicResource WorkbenchControlHeight}" />
+	            <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchCornerRadius}" />
+	        </Style>
+
+	        <Style Selector="Button.workbench.toolbar">
+	            <Setter Property="Padding" Value="6,2" />
+	            <Setter Property="MinHeight" Value="22" />
+	        </Style>
+
+	        <Style Selector="Button.workbench.icon">
+	            <Setter Property="Padding" Value="4,2" />
+	            <Setter Property="MinHeight" Value="22" />
+	            <Setter Property="MinWidth" Value="22" />
+	        </Style>
+
+	        <Style Selector="TextBox.workbench-input">
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+	            <Setter Property="MinHeight" Value="{DynamicResource WorkbenchControlHeight}" />
+	            <Setter Property="Padding" Value="{DynamicResource WorkbenchChromePadding}" />
+	        </Style>
+
+	        <Style Selector="ComboBox.workbench-input">
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+	            <Setter Property="MinHeight" Value="{DynamicResource WorkbenchControlHeight}" />
+	        </Style>
+
+        <Style Selector="ToggleSwitch.workbench-input">
+            <Setter Property="MinHeight" Value="{DynamicResource WorkbenchControlHeight}" />
+        </Style>
+
+        <Style Selector="TextBlock.chrome">
+            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+        </Style>
+
+	        <Style Selector="TabControl.workbench-tabs TabItem">
+	            <Setter Property="Padding" Value="{DynamicResource WorkbenchTabPadding}" />
+	            <Setter Property="MinHeight" Value="22" />
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+	            <Setter Property="Margin" Value="0,0,6,0" />
+	        </Style>
+
+	        <Style Selector="TabControl.workbench-tabs ContentPresenter#PART_ContentPresenter">
+	            <Setter Property="Margin" Value="0" />
+	        </Style>
+
+	        <Style Selector="TabControl.tool-tabs TabItem">
+	            <Setter Property="Padding" Value="4,1" />
+	            <Setter Property="MinHeight" Value="20" />
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+	            <Setter Property="Margin" Value="0,0,4,0" />
+	        </Style>
+
+	        <Style Selector="DataGrid.compact-grid">
+	            <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}" />
+	            <Setter Property="RowHeight" Value="22" />
+	            <Setter Property="ColumnHeaderHeight" Value="22" />
+	        </Style>
+
+        <Style Selector="TreeView.compact-tree TreeViewItem">
+            <Setter Property="MinHeight" Value="22" />
+        </Style>
+
+        <Style Selector="ListBox.compact-list ListBoxItem">
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="MinHeight" Value="22" />
+        </Style>
     </Application.Styles>
 </Application>

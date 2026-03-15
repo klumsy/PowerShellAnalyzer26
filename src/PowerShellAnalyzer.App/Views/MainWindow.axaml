@@ -97,34 +97,43 @@
         </Menu>
 
         <!-- Main Toolbar -->
-        <Border DockPanel.Dock="Top" Background="{DynamicResource ThemeControlMidBrush}" Padding="6,4">
-            <StackPanel Orientation="Horizontal" Spacing="4">
-                <Button Content="Run Cmd" Command="{Binding RunCommandCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Run Para" Command="{Binding RunParagraphCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Run Line" Command="{Binding RunSingleLineCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Run Doc" Command="{Binding RunDocumentCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="New Doc" Command="{Binding NewDocumentCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Close Doc" Command="{Binding CloseSelectedDocumentCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Debug" Command="{Binding StartOrContinueDebugCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Breakpoint" Command="{Binding ToggleBreakpointCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Bookmark" Command="{Binding ToggleBookmarkCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Properties" Command="{Binding TogglePropertyPaneCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Stop" Command="{Binding StopCommand}" MinHeight="28" Padding="10,4"/>
-                <Separator Width="1" Margin="2,0"/>
-                <Button Content="Parse" Command="{Binding ParseDocumentCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Open Folder" Click="OnOpenFolderToolbarButtonClick" MinHeight="28" Padding="10,4"/>
-                <Button Content="Save" Click="OnSaveToolbarButtonClick" MinHeight="28" Padding="10,4"/>
-                <Button Content="Sidebar" Command="{Binding ToggleFileExplorerCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="Providers" Command="{Binding RefreshProvidersCommand}" MinHeight="28" Padding="10,4"/>
-                <Button Content="New Runspace" Command="{Binding NewRunspaceCommand}" MinHeight="28" Padding="10,4"/>
-            </StackPanel>
+        <Border x:Name="MainToolbar" DockPanel.Dock="Top" Background="{DynamicResource ThemeControlMidBrush}" Padding="4,3">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Button Classes="workbench toolbar" Content="Run" Command="{Binding RunCommandCommand}"/>
+                        <Button Classes="workbench toolbar" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
+                        <Button Classes="workbench toolbar" Content="Stop" Command="{Binding StopCommand}"/>
+                        <Button Classes="workbench toolbar" Content="Parse" Command="{Binding ParseDocumentCommand}"/>
+                        <Separator Width="1" Margin="2,0"/>
+                        <Button Classes="workbench toolbar" Content="New" Command="{Binding NewDocumentCommand}"/>
+                        <Button Classes="workbench toolbar" Content="Folder" Click="OnOpenFolderToolbarButtonClick"/>
+                        <Button Classes="workbench toolbar" Content="Save" Click="OnSaveToolbarButtonClick"/>
+                        <Separator Width="1" Margin="2,0"/>
+                        <Button Classes="workbench toolbar" Content="Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
+                        <Button Classes="workbench toolbar" Content="Inspector" Command="{Binding TogglePropertyPaneCommand}"/>
+                    </StackPanel>
+                </ScrollViewer>
+                <TextBlock Grid.Column="1"
+                           Classes="chrome"
+                           Text="{Binding SelectedRunspace.StatusText}"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           Opacity="0.72"
+                           TextTrimming="CharacterEllipsis"/>
+                <Button Grid.Column="2"
+                        Classes="workbench toolbar"
+                        Content="New Runspace"
+                        Command="{Binding NewRunspaceCommand}"/>
+            </Grid>
         </Border>
 
         <!-- Status bar -->
-        <Border DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="8,4">
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="6,3">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.DebugLocation}" VerticalAlignment="Center"/>
+                <TextBlock Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Classes="chrome" Text="{Binding SelectedRunspace.DebugLocation}" VerticalAlignment="Center" Opacity="0.72"/>
             </Grid>
         </Border>
 
@@ -138,11 +147,11 @@
 
             <views:WorkbenchSidebarView x:Name="WorkbenchSidebar"
                                         Grid.Column="0"
-                                        Width="320"
+                                        Width="252"
                                         IsVisible="{Binding IsFileExplorerVisible}"/>
             <GridSplitter x:Name="SidebarSplitter"
                           Grid.Column="1"
-                          Width="5"
+                          Width="4"
                           HorizontalAlignment="Stretch"
                           Background="{DynamicResource ThemeBorderMidBrush}"
                           IsVisible="{Binding IsFileExplorerVisible}"/>
@@ -150,14 +159,14 @@
             <!-- Workspace -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="1.05*" MinHeight="250"/>
-                    <RowDefinition Height="5"/>
-                    <RowDefinition Height="1.0*" MinHeight="220"/>
+                    <RowDefinition Height="1.02*" MinHeight="240"/>
+                    <RowDefinition Height="4"/>
+                    <RowDefinition Height="0.98*" MinHeight="220"/>
                 </Grid.RowDefinitions>
 
                 <!-- Upper: Runspace workspace (results + property + command bar) -->
                 <views:RunspaceWorkspaceView x:Name="RunspaceWorkspace" Grid.Row="0"/>
-                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="{DynamicResource ThemeBorderMidBrush}"/>
+                <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch" Background="{DynamicResource ThemeBorderMidBrush}"/>
 
                 <!-- Lower: Document editor tabs -->
                 <views:DocumentAreaView x:Name="DocumentArea" Grid.Row="2" MinHeight="320"/>
