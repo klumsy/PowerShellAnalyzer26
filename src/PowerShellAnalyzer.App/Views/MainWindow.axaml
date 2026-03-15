@@ -141,15 +141,15 @@
         </Border>
 
         <!-- Central Content -->
-        <Grid>
+        <Grid x:Name="RootWorkbenchGrid">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="30"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="240"/>
+                <ColumnDefinition Width="28"/>
             </Grid.ColumnDefinitions>
 
             <Border Grid.Column="0"
@@ -200,30 +200,47 @@
 
             <Border x:Name="InspectorPane"
                     Grid.Column="5"
-                    Margin="4,4,0,4"
-                    Width="240"
+                    Margin="0,4,0,4"
+                    MinWidth="220"
                     IsVisible="{Binding IsPropertyPaneVisible}"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
                     Background="#0D1117"
                     BorderBrush="{DynamicResource ThemeBorderMidBrush}"
                     BorderThickness="1"
                     CornerRadius="6">
-                <TabControl x:Name="InspectorModeTabs"
-                            Classes="tool-tabs inspector-mode-tabs"
-                            Margin="0"
-                            FontSize="10">
-                    <TabItem Header="Properties">
-                        <views:InspectorToolView/>
-                    </TabItem>
-                    <TabItem Header="Debugger">
-                        <views:DebuggerToolView/>
-                    </TabItem>
-                </TabControl>
+                <Grid RowDefinitions="Auto,*">
+                    <Border Background="{DynamicResource ThemeControlLowBrush}"
+                            BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="4,2">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <ToggleButton x:Name="InspectorPropertiesModeButton"
+                                          Classes="workbench toolbar"
+                                          Content="Properties"
+                                          Click="OnInspectorPropertiesModeButtonClick"/>
+                            <ToggleButton x:Name="InspectorDebuggerModeButton"
+                                          Classes="workbench toolbar"
+                                          Content="Debugger"
+                                          Click="OnInspectorDebuggerModeButtonClick"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Grid Grid.Row="1">
+                        <views:InspectorToolView x:Name="InspectorPropertiesView"
+                                                 HorizontalAlignment="Stretch"
+                                                 VerticalAlignment="Stretch"/>
+                        <views:DebuggerToolView x:Name="InspectorDebuggerView"
+                                                HorizontalAlignment="Stretch"
+                                                VerticalAlignment="Stretch"
+                                                IsVisible="False"/>
+                    </Grid>
+                </Grid>
             </Border>
 
             <Border x:Name="InspectorRestoreRail"
                     Grid.Column="6"
-                    Margin="0,4,4,4"
-                    Width="28"
+                    Margin="2,4,4,4"
                     Background="#0A0E14"
                     BorderBrush="{DynamicResource ThemeBorderMidBrush}"
                     BorderThickness="1"

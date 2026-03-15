@@ -3,17 +3,24 @@ using Avalonia.Input;
 using Avalonia.Platform.Storage;
 using PowerShellAnalyzer.App.ViewModels;
 using System;
+using System.ComponentModel;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class MainWindow : Window
 {
+    private MainWindowViewModel? _trackedViewModel;
+    private double _lastInspectorPaneWidth = 240d;
+
     public MainWindow()
     {
         InitializeComponent();
         Opened += OnOpened;
         Closed += OnClosed;
         KeyDown += OnMainWindowKeyDown;
+        DataContextChanged += OnDataContextChanged;
+        InspectorPane.SizeChanged += OnInspectorPaneSizeChanged;
+        SelectInspectorMode(0);
     }
 
     private async void OnOpened(object? sender, EventArgs e)
@@ -26,10 +33,84 @@ public partial class MainWindow : Window
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        UnsubscribeFromViewModel(_trackedViewModel);
+
         if (DataContext is IAsyncDisposable asyncDisposable)
         {
             await asyncDisposable.DisposeAsync();
         }
+    }
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        UnsubscribeFromViewModel(_trackedViewModel);
+        _trackedViewModel = DataContext as MainWindowViewModel;
+        SubscribeToViewModel(_trackedViewModel);
+        SyncInspectorPaneLayout();
+    }
+
+    private void SubscribeToViewModel(MainWindowViewModel? viewModel)
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void UnsubscribeFromViewModel(MainWindowViewModel? viewModel)
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible))
+        {
+            SyncInspectorPaneLayout();
+        }
+    }
+
+    private void OnInspectorPaneSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (InspectorPane.IsVisible && InspectorPane.Bounds.Width > 0)
+        {
+            _lastInspectorPaneWidth = Math.Max(220d, InspectorPane.Bounds.Width);
+        }
+    }
+
+    public void SetInspectorPaneWidth(double width)
+    {
+        _lastInspectorPaneWidth = Math.Max(220d, width);
+        SyncInspectorPaneLayout();
+    }
+
+    private void SyncInspectorPaneLayout()
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        var columns = RootWorkbenchGrid.ColumnDefinitions;
+        if (columns.Count < 7)
+        {
+            return;
+        }
+
+        columns[4].Width = viewModel.IsPropertyPaneVisible
+            ? new GridLength(4)
+            : new GridLength(0);
+        columns[5].Width = viewModel.IsPropertyPaneVisible
+            ? new GridLength(_lastInspectorPaneWidth)
+            : new GridLength(0);
+        columns[6].Width = new GridLength(28);
     }
 
     private void OnMainWindowKeyDown(object? sender, KeyEventArgs e)
@@ -175,6 +256,8 @@ public partial class MainWindow : Window
 
         viewModel.IsFileExplorerVisible = true;
         viewModel.IsPropertyPaneVisible = true;
+        _lastInspectorPaneWidth = 240d;
+        SyncInspectorPaneLayout();
     }
 
     private void OnResetLayoutToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -190,7 +273,8 @@ public partial class MainWindow : Window
         }
 
         viewModel.IsPropertyPaneVisible = true;
-        InspectorModeTabs.SelectedIndex = 0;
+        SelectInspectorMode(0);
+        SyncInspectorPaneLayout();
     }
 
     private void OnShowDebuggerPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -201,7 +285,27 @@ public partial class MainWindow : Window
         }
 
         viewModel.IsPropertyPaneVisible = true;
-        InspectorModeTabs.SelectedIndex = 1;
+        SelectInspectorMode(1);
+        SyncInspectorPaneLayout();
+    }
+
+    private void OnInspectorPropertiesModeButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        SelectInspectorMode(0);
+    }
+
+    private void OnInspectorDebuggerModeButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        SelectInspectorMode(1);
+    }
+
+    private void SelectInspectorMode(int index)
+    {
+        var showDebugger = index == 1;
+        InspectorPropertiesModeButton.IsChecked = !showDebugger;
+        InspectorDebuggerModeButton.IsChecked = showDebugger;
+        InspectorPropertiesView.IsVisible = !showDebugger;
+        InspectorDebuggerView.IsVisible = showDebugger;
     }
 
     private async Task OpenFolderAsync()

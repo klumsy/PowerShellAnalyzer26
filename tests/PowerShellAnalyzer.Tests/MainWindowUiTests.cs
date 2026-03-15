@@ -52,21 +52,24 @@ public sealed class MainWindowUiTests
         var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
         var inspector = shell.Window.FindControl<Border>("InspectorPane");
         var runspaceStrip = runspaceWorkspace.FindControl<ListBox>("RunspaceStrip");
-        var inspectorTabs = shell.Window.FindControl<TabControl>("InspectorModeTabs");
+        var inspectorPropertiesButton = shell.Window.FindControl<ToggleButton>("InspectorPropertiesModeButton");
+        var inspectorDebuggerButton = shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton");
         Assert.NotNull(toolbar);
         Assert.NotNull(sidebar);
         Assert.NotNull(inspector);
         Assert.NotNull(runspaceStrip);
-        Assert.NotNull(inspectorTabs);
+        Assert.NotNull(inspectorPropertiesButton);
+        Assert.NotNull(inspectorDebuggerButton);
 
         await UiTestHost.WaitForAsync(() =>
             toolbar.Bounds.Height > 0 &&
             runspaceStrip.Bounds.Height > 0 &&
-            inspectorTabs.IsVisible);
+            inspectorPropertiesButton.IsVisible &&
+            inspectorDebuggerButton.IsVisible);
 
         Assert.True(toolbar.Bounds.Height <= 36, $"Toolbar too tall: {toolbar.Bounds.Height}");
         Assert.True(sidebar.Width <= 270, $"Sidebar too wide: {sidebar.Width}");
-        Assert.True(inspector.Width <= 280, $"Inspector too wide: {inspector.Width}");
+        Assert.True(inspector.Bounds.Width <= 280, $"Inspector too wide: {inspector.Bounds.Width}");
         Assert.True(runspaceStrip.Bounds.Height <= 28, $"Runspace strip too tall: {runspaceStrip.Bounds.Height}");
 
         var consoleTab = runspaceWorkspace.GetVisualDescendants()
@@ -116,18 +119,18 @@ public sealed class MainWindowUiTests
             detailsToggle.Bounds.Height > 0 &&
             propertySheetHost.Bounds.Width > 0);
 
-        await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 240);
+        await Dispatcher.UIThread.InvokeAsync(() => shell.Window.SetInspectorPaneWidth(240));
         await UiTestHost.WaitForAsync(() => Math.Abs(inspector.Bounds.Width - 240) < 1);
         var narrowScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-narrow.png", shell.ContentRoot);
         Assert.True(File.Exists(narrowScreenshotPath));
 
         Assert.True(detailsToggle.Bounds.Height <= 26, $"Details toggle too tall: {detailsToggle.Bounds.Height}");
-        Assert.True(propertySheetHost.Bounds.Width >= inspector.Bounds.Width - 32,
+        Assert.True(propertySheetHost.Bounds.Width >= inspector.Bounds.Width - 20,
             $"Inspector sheet is not using the inspector width well: host={propertySheetHost.Bounds.Width}, inspector={inspector.Bounds.Width}");
         Assert.False(detailsPanel.IsVisible);
 
         var originalSheetWidth = propertySheetHost.Bounds.Width;
-        await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 320);
+        await Dispatcher.UIThread.InvokeAsync(() => shell.Window.SetInspectorPaneWidth(320));
         await UiTestHost.WaitForAsync(() => propertySheetHost.Bounds.Width > originalSheetWidth);
         var mediumScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-medium.png", shell.ContentRoot);
         Assert.True(File.Exists(mediumScreenshotPath));
@@ -135,7 +138,7 @@ public sealed class MainWindowUiTests
             $"Inspector sheet width did not grow with inspector width: original={originalSheetWidth}, current={propertySheetHost.Bounds.Width}");
 
         var mediumSheetWidth = propertySheetHost.Bounds.Width;
-        await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 420);
+        await Dispatcher.UIThread.InvokeAsync(() => shell.Window.SetInspectorPaneWidth(420));
         await UiTestHost.WaitForAsync(() => propertySheetHost.Bounds.Width > mediumSheetWidth);
         var wideScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-wide.png", shell.ContentRoot);
         Assert.True(File.Exists(wideScreenshotPath));
@@ -145,7 +148,7 @@ public sealed class MainWindowUiTests
         var detailsScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-details-expanded.png", shell.ContentRoot);
         Assert.True(File.Exists(detailsScreenshotPath));
 
-        Assert.True(detailsPanel.Bounds.Width >= inspector.Bounds.Width - 36,
+        Assert.True(detailsPanel.Bounds.Width >= inspector.Bounds.Width - 24,
             $"Expanded details are not using the inspector width well: details={detailsPanel.Bounds.Width}, inspector={inspector.Bounds.Width}");
     }
 

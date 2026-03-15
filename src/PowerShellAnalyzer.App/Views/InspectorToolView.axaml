@@ -2,8 +2,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
              x:Class="PowerShellAnalyzer.App.Views.InspectorToolView"
-             x:Name="InspectorPropertyGridControl">
-  <Grid Margin="1"
+             x:Name="InspectorPropertyGridControl"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch">
+  <Grid Margin="0"
         RowDefinitions="Auto,*,Auto,*"
         RowSpacing="2"
         x:DataType="vm:MainWindowViewModel">
