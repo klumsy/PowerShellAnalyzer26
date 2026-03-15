@@ -123,6 +123,30 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _currentProgress, value);
     }
 
+    private string _providerSummaryText = "Select a provider item to inspect it.";
+
+    public string ProviderSummaryText
+    {
+        get => _providerSummaryText;
+        set => SetProperty(ref _providerSummaryText, value);
+    }
+
+    private string _providerDescriptionText = string.Empty;
+
+    public string ProviderDescriptionText
+    {
+        get => _providerDescriptionText;
+        set => SetProperty(ref _providerDescriptionText, value);
+    }
+
+    private string _providerRootText = string.Empty;
+
+    public string ProviderRootText
+    {
+        get => _providerRootText;
+        set => SetProperty(ref _providerRootText, value);
+    }
+
     private string _debugLocation = "Debugger idle.";
 
     public string DebugLocation

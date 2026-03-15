@@ -198,10 +198,46 @@ public sealed class MainWindowUiTests
 
         await UiTestHost.WaitForAsync(() =>
             runspace.InspectorEntries.Count > 0 &&
-            !string.IsNullOrWhiteSpace(runspace.DetailsText));
+            !string.IsNullOrWhiteSpace(runspace.DetailsText) &&
+            !string.IsNullOrWhiteSpace(runspace.ProviderSummaryText));
 
         var providerScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "provider-explorer-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(providerScreenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task FileSystemProviderItemCanOpenIntoEditor()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var root = Directory.CreateTempSubdirectory("psa-provider-open");
+
+        try
+        {
+            var filePath = Path.Combine(root.FullName, "provider-open.ps1");
+            await File.WriteAllTextAsync(filePath, "'provider-open'");
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                runspace.SelectedProvider = new ProviderItemViewModel(
+                    "provider-open.ps1",
+                    filePath,
+                    "FileSystem",
+                    false,
+                    root.FullName,
+                    "Temporary provider-backed file");
+            });
+
+            await shell.ViewModel.OpenSelectedProviderItemCommand.ExecuteAsync(null);
+
+            await UiTestHost.WaitForAsync(() =>
+                shell.ViewModel.Documents.Any(document =>
+                    string.Equals(document.SourcePath, filePath, StringComparison.Ordinal)));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     [AvaloniaFact]
@@ -835,6 +871,39 @@ public sealed class MainWindowUiTests
         {
             root.Delete(recursive: true);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task NewAndCloseDocumentCommandsManageTabsSafely()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+
+        var startingCount = shell.ViewModel.Documents.Count;
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.NewDocumentCommand.Execute(null));
+
+        await UiTestHost.WaitForAsync(() =>
+            shell.ViewModel.Documents.Count == startingCount + 1 &&
+            shell.ViewModel.SelectedDocument is not null &&
+            shell.ViewModel.SelectedDocument.Title.StartsWith("Untitled", StringComparison.Ordinal));
+
+        var newDocument = shell.ViewModel.SelectedDocument!;
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.CloseSelectedDocumentCommand.Execute(null));
+
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.Documents.Count == startingCount);
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.NewDocumentCommand.Execute(null));
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.Documents.Count == startingCount + 1);
+        var dirtyDocument = shell.ViewModel.SelectedDocument!;
+        await Dispatcher.UIThread.InvokeAsync(() => dirtyDocument.Text = "'dirty'");
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.ViewModel.SelectedDocument = dirtyDocument;
+            shell.ViewModel.CloseSelectedDocumentCommand.Execute(null);
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            shell.ViewModel.Documents.Contains(dirtyDocument) &&
+            shell.ViewModel.StatusText.Contains("Save", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string LastNonEmptyTranscriptLine(string transcript)

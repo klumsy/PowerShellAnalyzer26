@@ -11,6 +11,8 @@
         Title="PowerShell Analyzer 2026">
 
     <Window.KeyBindings>
+        <KeyBinding Gesture="Ctrl+N" Command="{Binding NewDocumentCommand}" />
+        <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseSelectedDocumentCommand}" />
         <KeyBinding Gesture="F5" Command="{Binding StartOrContinueDebugCommand}" />
         <KeyBinding Gesture="F6" Command="{Binding RunParagraphCommand}" />
         <KeyBinding Gesture="F7" Command="{Binding RunSingleLineCommand}" />
@@ -43,6 +45,9 @@
         <!-- Top Menu -->
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="_File">
+                <MenuItem Header="New File" Command="{Binding NewDocumentCommand}" InputGesture="Ctrl+N"/>
+                <MenuItem Header="Close File" Command="{Binding CloseSelectedDocumentCommand}" InputGesture="Ctrl+W"/>
+                <Separator/>
                 <MenuItem Header="Open Folder..." Click="OnOpenFolderMenuItemClick"/>
                 <MenuItem Header="Open File..." Click="OnOpenFileMenuItemClick"/>
                 <Separator/>
@@ -98,6 +103,8 @@
                 <Button Content="Run Para" Command="{Binding RunParagraphCommand}"/>
                 <Button Content="Run Line" Command="{Binding RunSingleLineCommand}"/>
                 <Button Content="Run Doc" Command="{Binding RunDocumentCommand}"/>
+                <Button Content="New Doc" Command="{Binding NewDocumentCommand}"/>
+                <Button Content="Close Doc" Command="{Binding CloseSelectedDocumentCommand}"/>
                 <Button Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
                 <Button Content="Breakpoint" Command="{Binding ToggleBreakpointCommand}"/>
                 <Button Content="Bookmark" Command="{Binding ToggleBookmarkCommand}"/>

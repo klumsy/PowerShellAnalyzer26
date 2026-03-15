@@ -178,7 +178,10 @@
             <TreeView.ItemTemplate>
               <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:ProviderItemViewModel">
                 <StackPanel Spacing="2">
-                  <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold"/>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11"/>
+                  </Grid>
                   <TextBlock Text="{Binding DisplayPath}" FontSize="11" TextWrapping="Wrap"/>
                 </StackPanel>
               </TreeDataTemplate>
@@ -187,8 +190,17 @@
           <Border Grid.Column="1" Padding="8" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
             <StackPanel Spacing="8">
               <TextBlock Text="Provider Details" FontWeight="Bold"/>
-              <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.DisplayPath}" TextWrapping="Wrap"/>
-              <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.Description}" TextWrapping="Wrap"/>
+              <Border Background="{DynamicResource ThemeControlMidBrush}" CornerRadius="6" Padding="8">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="{Binding SelectedRunspace.ProviderSummaryText}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.DisplayPath}" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding SelectedRunspace.ProviderDescriptionText}" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding SelectedRunspace.ProviderRootText}" FontSize="11" TextWrapping="Wrap"/>
+                </StackPanel>
+              </Border>
+              <Button Content="Open In Editor"
+                      Command="{Binding OpenSelectedProviderItemCommand}"
+                      HorizontalAlignment="Left"/>
               <TextBlock Text="Children" FontWeight="SemiBold"/>
               <ListBox x:Name="ProviderChildList"
                        ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
@@ -196,7 +208,10 @@
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:ProviderItemViewModel">
                     <StackPanel Spacing="2">
-                      <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold"/>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold"/>
+                        <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11"/>
+                      </Grid>
                       <TextBlock Text="{Binding DisplayPath}" FontSize="11" TextWrapping="Wrap"/>
                     </StackPanel>
                   </DataTemplate>
@@ -466,7 +481,11 @@
                       SelectedItem="{Binding SelectedRunspace.SelectedInspectorTarget}">
               <ComboBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:InspectorTargetViewModel">
-                  <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap"/>
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding TypeName}" FontSize="11" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding DetailText}" FontSize="11" TextWrapping="Wrap"/>
+                  </StackPanel>
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>

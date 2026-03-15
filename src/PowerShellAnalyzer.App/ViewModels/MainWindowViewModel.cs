@@ -30,6 +30,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IWorkspaceFileService _workspaceFileService;
     private readonly IXmlPresentationService _xmlPresentationService;
     private bool _initialized;
+    private int _untitledDocumentCounter = 1;
 
     public MainWindowViewModel(
         IPowerShellSessionManager sessionManager,
@@ -62,6 +63,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunDocumentCommand = new AsyncRelayCommand(RunDocumentAsync, CanExecuteAgainstDocument);
         RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanExecuteAgainstDocument);
         RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanExecuteAgainstDocument);
+        NewDocumentCommand = new RelayCommand(CreateNewDocument);
+        CloseSelectedDocumentCommand = new RelayCommand(CloseSelectedDocument, CanCloseSelectedDocument);
         DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         ParseDocumentCommand = new AsyncRelayCommand(ParseDocumentAsync, CanExecuteAgainstDocument);
@@ -93,6 +96,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RefreshDebuggerStateCommand = new AsyncRelayCommand(RefreshSelectedDebuggerFrameAsync, CanResumeDebugger);
         ExportChartCommand = new AsyncRelayCommand(ExportChartAsync, CanExportChart);
         ToggleFileExplorerCommand = new RelayCommand(ToggleFileExplorer);
+        OpenSelectedProviderItemCommand = new AsyncRelayCommand(OpenSelectedProviderItemAsync, CanOpenSelectedProviderItem);
     }
 
     public ObservableCollection<RunspaceTabViewModel> Runspaces { get; } = [];
@@ -112,6 +116,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand RunParagraphCommand { get; }
 
     public IAsyncRelayCommand RunSingleLineCommand { get; }
+
+    public IRelayCommand NewDocumentCommand { get; }
+
+    public IRelayCommand CloseSelectedDocumentCommand { get; }
 
     public IAsyncRelayCommand DebugDocumentCommand { get; }
 
@@ -174,6 +182,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand ExportChartCommand { get; }
 
     public IRelayCommand ToggleFileExplorerCommand { get; }
+
+    public IAsyncRelayCommand OpenSelectedProviderItemCommand { get; }
 
     private RunspaceTabViewModel? _selectedRunspace;
 
@@ -378,6 +388,42 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IsFileExplorerVisible = !IsFileExplorerVisible;
     }
 
+    private void CreateNewDocument()
+    {
+        var title = $"Untitled{_untitledDocumentCounter++}.ps1";
+        var document = CreateDocumentTab(title, string.Empty);
+        Documents.Add(document);
+        SelectedDocument = document;
+        StatusText = $"Created {title}";
+    }
+
+    private void CloseSelectedDocument()
+    {
+        var document = SelectedDocument;
+        if (document is null)
+        {
+            return;
+        }
+
+        if (document.IsDirty)
+        {
+            StatusText = $"Save {document.Title} before closing it.";
+            return;
+        }
+
+        var index = Documents.IndexOf(document);
+        Documents.Remove(document);
+
+        if (Documents.Count == 0)
+        {
+            CreateNewDocument();
+            return;
+        }
+
+        SelectedDocument = Documents[Math.Clamp(index - 1, 0, Documents.Count - 1)];
+        StatusText = $"Closed {document.Title}";
+    }
+
     private async Task NewRunspaceAsync()
     {
         var name = $"runspace{Runspaces.Count + 1}";
@@ -419,6 +465,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 _ = LoadProviderChildrenAsync(runspace);
                 UpdateProviderInspector(runspace);
+                UpdateCommandStates();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedProviderChild))
             {
@@ -742,13 +789,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ProviderChildren.Clear();
             foreach (var drive in drives)
             {
-                runspace.ProviderItems.Add(new ProviderItemViewModel(
-                    drive.Name,
-                    drive.DisplayPath,
-                    drive.ProviderName,
-                    drive.IsContainer,
-                    drive.Description,
-                    drive.RawValue));
+                runspace.ProviderItems.Add(CreateProviderItemViewModel(drive));
             }
 
             runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
@@ -1472,6 +1513,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         UpdateInspectorFromValue(runspace, runspace.SelectedDebuggerLocal.RawValue ?? runspace.SelectedDebuggerLocal.DisplayValue);
         runspace.InspectorSourceLabel = $"Debugger local {runspace.SelectedDebuggerLocal.Name}";
+        if (runspace.SelectedDebuggerLocal.RawValue is not null)
+        {
+            EnsureInspectorTarget(runspace, runspace.SelectedDebuggerLocal.RawValue, "Debugger local", runspace.SelectedDebuggerLocal.Name);
+        }
     }
 
     private void UpdateInspectorFromWatchEntry(RunspaceTabViewModel runspace)
@@ -1483,6 +1528,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         UpdateInspectorFromValue(runspace, runspace.SelectedWatchEntry.RawValue ?? runspace.SelectedWatchEntry.DisplayValue);
         runspace.InspectorSourceLabel = $"Watch {runspace.SelectedWatchEntry.Expression}";
+        if (runspace.SelectedWatchEntry.RawValue is not null)
+        {
+            EnsureInspectorTarget(runspace, runspace.SelectedWatchEntry.RawValue, "Watch", runspace.SelectedWatchEntry.Expression);
+        }
     }
 
     private void UpdateInspectorFromTarget(RunspaceTabViewModel runspace)
@@ -1508,6 +1557,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         UpdateInspectorFromValue(runspace, runspace.SelectedResultRow.Source);
+        EnsureInspectorTarget(runspace, runspace.SelectedResultRow.Source, "Results grid", "Selected result row");
     }
 
     private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue)
@@ -1517,13 +1567,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var displayName = $"({runspace.InspectorTargets.Count + 1}/{runspace.ResultRows.Count}) {rawValue.GetType().Name} {rawValue}";
-        var target = new InspectorTargetViewModel(displayName, rawValue);
-        runspace.InspectorTargets.Add(target);
+        EnsureInspectorTarget(runspace, rawValue, "Output", DescribeObjectForDisplay(rawValue));
+    }
+
+    private void EnsureInspectorTarget(RunspaceTabViewModel runspace, object rawValue, string sourceKind, string detailText)
+    {
+        var existing = runspace.InspectorTargets.FirstOrDefault(target => ReferenceEquals(target.RawValue, rawValue));
+        if (existing is null)
+        {
+            var displayName = $"({runspace.InspectorTargets.Count + 1}) {sourceKind}: {rawValue.GetType().Name}";
+            existing = new InspectorTargetViewModel(
+                displayName,
+                rawValue,
+                sourceKind,
+                DescribeObjectType(rawValue),
+                detailText);
+            runspace.InspectorTargets.Add(existing);
+        }
 
         if (runspace.SelectedInspectorTarget is null)
         {
-            runspace.SelectedInspectorTarget = target;
+            runspace.SelectedInspectorTarget = existing;
             UpdateInspectorFromValue(runspace, rawValue);
         }
     }
@@ -1784,6 +1848,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunDocumentCommand.NotifyCanExecuteChanged();
         RunParagraphCommand.NotifyCanExecuteChanged();
         RunSingleLineCommand.NotifyCanExecuteChanged();
+        NewDocumentCommand.NotifyCanExecuteChanged();
+        CloseSelectedDocumentCommand.NotifyCanExecuteChanged();
         DebugDocumentCommand.NotifyCanExecuteChanged();
         StartOrContinueDebugCommand.NotifyCanExecuteChanged();
         ParseDocumentCommand.NotifyCanExecuteChanged();
@@ -1813,11 +1879,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RemoveWatchExpressionCommand.NotifyCanExecuteChanged();
         RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
         ExportChartCommand.NotifyCanExecuteChanged();
+        OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanExecuteAgainstRunspace() => SelectedRunspace is not null;
 
     private bool CanExecuteAgainstDocument() => SelectedRunspace is not null && SelectedDocument is not null;
+
+    private bool CanCloseSelectedDocument() => SelectedDocument is not null;
 
     private bool CanStartOrContinueDebug() =>
         SelectedRunspace is not null &&
@@ -1830,6 +1899,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private bool CanOpenHtmlPreview() => SelectedRunspace?.HtmlDocumentUri is not null;
 
     private bool CanExportChart() => SelectedRunspace?.ChartBars.Count > 0;
+
+    private bool CanOpenSelectedProviderItem() => SelectedRunspace?.SelectedProvider?.CanOpenInEditor == true;
 
     public bool TryMoveCommandHistory(int direction)
     {
@@ -2009,6 +2080,28 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         document.CaretLine = targetLine;
         document.CaretColumn = 1;
         document.CaretOffset = Math.Min(offset, document.Text.Length);
+    }
+
+    private ProviderItemViewModel CreateProviderItemViewModel(ProviderEntry entry)
+    {
+        var item = new ProviderItemViewModel(
+            entry.Name,
+            entry.DisplayPath,
+            entry.ProviderName,
+            entry.IsContainer,
+            entry.Root,
+            entry.Description,
+            entry.RawValue);
+        item.PropertyChanged += (_, args) =>
+        {
+            var selectedRunspace = SelectedRunspace;
+            if (args.PropertyName == nameof(ProviderItemViewModel.IsExpanded) && item.IsExpanded && selectedRunspace is not null)
+            {
+                _ = LoadProviderChildrenAsync(selectedRunspace, item);
+            }
+        };
+
+        return item;
     }
 
     private DocumentTabViewModel CreateDocumentTab(string title, string text, string? sourcePath = null)
@@ -2204,7 +2297,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace)
     {
-        var provider = runspace.SelectedProvider;
+        await LoadProviderChildrenAsync(runspace, runspace.SelectedProvider).ConfigureAwait(false);
+    }
+
+    private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace, ProviderItemViewModel? provider)
+    {
         if (provider is null || string.IsNullOrWhiteSpace(provider.DisplayPath))
         {
             return;
@@ -2220,7 +2317,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     child.DisplayPath,
                     child.IsContainer,
                     child.ProviderName,
-                    null,
+                    child.Root,
                     child.Description,
                     child.RawValue))
                 .ToArray();
@@ -2242,13 +2339,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 var childViewModel = provider.HasLoadedChildren
                     ? provider.Children.First(existing => existing.DisplayPath == child.DisplayPath)
-                    : new ProviderItemViewModel(
-                    child.Name,
-                    child.DisplayPath,
-                    child.ProviderName,
-                    child.IsContainer,
-                    child.Description,
-                    child.RawValue);
+                    : CreateProviderItemViewModel(child);
 
                 if (!provider.HasLoadedChildren)
                 {
@@ -2260,6 +2351,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             provider.HasLoadedChildren = true;
             runspace.DetailsText = $"{provider.DisplayPath} contains {runspace.ProviderChildren.Count} items.";
+            if (ReferenceEquals(runspace.SelectedProvider, provider))
+            {
+                runspace.ProviderSummaryText = BuildProviderSummary(provider, runspace.ProviderChildren.Count);
+            }
         });
     }
 
@@ -2272,7 +2367,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         UpdateInspectorFromValue(runspace, runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider);
         runspace.DetailsText = runspace.SelectedProvider.DisplayPath;
+        runspace.ProviderRootText = runspace.SelectedProvider.Root;
+        runspace.ProviderDescriptionText = string.IsNullOrWhiteSpace(runspace.SelectedProvider.Description)
+            ? "No provider description available."
+            : runspace.SelectedProvider.Description;
+        runspace.ProviderSummaryText = BuildProviderSummary(runspace.SelectedProvider, runspace.ProviderChildren.Count);
+        EnsureInspectorTarget(runspace, runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider, "Provider", runspace.SelectedProvider.DisplayPath);
     }
+
+    private static string BuildProviderSummary(ProviderItemViewModel provider, int childCount) =>
+        $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath} ({childCount} loaded children)";
 
     private static string DescribeObjectForDisplay(object? value) => value?.ToString() ?? "<null>";
 
@@ -2445,6 +2549,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         return "\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
+    private async Task OpenSelectedProviderItemAsync()
+    {
+        var runspace = SelectedRunspace;
+        var provider = runspace?.SelectedProvider;
+        if (provider?.CanOpenInEditor != true)
+        {
+            return;
+        }
+
+        await OpenDocumentFromPathAsync(provider.DisplayPath).ConfigureAwait(false);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace!.StatusText = $"Opened provider item {provider.Name} in the editor.";
+            StatusText = runspace.StatusText;
+        });
     }
 
     private void BeginTranscriptCommandBlock(RunspaceTabViewModel runspace, string commandText)
