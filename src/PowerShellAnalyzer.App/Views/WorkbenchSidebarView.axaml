@@ -5,13 +5,13 @@
   <Border Background="#0B1017"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,0,1,0"
-          MinWidth="220"
-          MaxWidth="460"
+          MinWidth="200"
+          MaxWidth="380"
           x:DataType="vm:MainWindowViewModel">
-    <Grid RowDefinitions="Auto,*" Margin="10">
+    <Grid RowDefinitions="Auto,*" Margin="8">
       <Border Background="{DynamicResource ThemeControlLowBrush}"
               CornerRadius="8"
-              Padding="10">
+              Padding="8">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
           <TextBlock Text="EX"
                      FontWeight="Bold"
@@ -26,8 +26,8 @@
           </StackPanel>
           <Button Grid.Column="2"
                   Content="⟨"
-                  Width="28"
-                  Height="28"
+                  Width="24"
+                  Height="24"
                   Command="{Binding ToggleFileExplorerCommand}"
                   ToolTip.Tip="Collapse explorer"/>
         </Grid>
