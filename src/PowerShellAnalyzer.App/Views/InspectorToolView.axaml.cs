@@ -37,7 +37,7 @@ public partial class InspectorToolView : UserControl
             return;
         }
 
-        var proposedWidth = Math.Clamp((availableWidth - 10d) * 0.44d, 92d, 188d);
+        var proposedWidth = Math.Clamp((availableWidth - 8d) * 0.36d, 80d, 176d);
         InspectorPropertyGridSurface.NameWidth = Math.Round(proposedWidth, MidpointRounding.AwayFromZero);
     }
 }

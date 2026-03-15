@@ -81,6 +81,14 @@ public sealed class MainWindowUiTests
     public async Task InspectorUsesCompactPropertyGridAndCompactDetailsToggle()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        runspace.CommandText = "Get-ChildItem | Select-Object -First 1";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.InspectorTargets.Count > 0 &&
+            runspace.CurrentInspectorRawValue is not null);
 
         var inspector = shell.Window.FindControl<Border>("InspectorPane");
         var detailsToggle = shell.Window.GetVisualDescendants()
@@ -101,6 +109,11 @@ public sealed class MainWindowUiTests
             detailsToggle.Bounds.Height > 0 &&
             propertyGrid.Bounds.Width > 0);
 
+        await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 240);
+        await UiTestHost.WaitForAsync(() => Math.Abs(inspector.Bounds.Width - 240) < 1);
+        var narrowScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-narrow.png", shell.ContentRoot);
+        Assert.True(File.Exists(narrowScreenshotPath));
+
         Assert.True(detailsToggle.Bounds.Height <= 26, $"Details toggle too tall: {detailsToggle.Bounds.Height}");
         Assert.True(propertyGrid.Bounds.Width >= inspector.Bounds.Width - 36,
             $"Property grid is not using the inspector width well: grid={propertyGrid.Bounds.Width}, inspector={inspector.Bounds.Width}");
@@ -109,11 +122,21 @@ public sealed class MainWindowUiTests
         var originalNameWidth = propertyGrid.NameWidth;
         await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 320);
         await UiTestHost.WaitForAsync(() => propertyGrid.NameWidth > originalNameWidth);
+        var mediumScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-medium.png", shell.ContentRoot);
+        Assert.True(File.Exists(mediumScreenshotPath));
         Assert.True(propertyGrid.NameWidth > originalNameWidth,
             $"Property grid NameWidth did not grow with inspector width: original={originalNameWidth}, current={propertyGrid.NameWidth}");
 
+        var mediumNameWidth = propertyGrid.NameWidth;
+        await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 420);
+        await UiTestHost.WaitForAsync(() => propertyGrid.NameWidth > mediumNameWidth);
+        var wideScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-wide.png", shell.ContentRoot);
+        Assert.True(File.Exists(wideScreenshotPath));
+
         await Dispatcher.UIThread.InvokeAsync(() => detailsToggle.IsChecked = true);
         await UiTestHost.WaitForAsync(() => detailsPanel.IsVisible && detailsPanel.Bounds.Width > 0);
+        var detailsScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-details-expanded.png", shell.ContentRoot);
+        Assert.True(File.Exists(detailsScreenshotPath));
 
         Assert.True(detailsPanel.Bounds.Width >= inspector.Bounds.Width - 36,
             $"Expanded details are not using the inspector width well: details={detailsPanel.Bounds.Width}, inspector={inspector.Bounds.Width}");

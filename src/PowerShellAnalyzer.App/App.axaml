@@ -145,23 +145,38 @@
         </Style>
 
         <Style Selector="pg|PropertyGrid TextBox">
-            <Setter Property="MinHeight" Value="18" />
-            <Setter Property="Padding" Value="2,0" />
+            <Setter Property="MinHeight" Value="16" />
+            <Setter Property="Padding" Value="0" />
             <Setter Property="FontSize" Value="10.5" />
             <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderMidBrush}" />
+        </Style>
+
+        <Style Selector="pg|PropertyGrid TextBox:focus">
+            <Setter Property="Background" Value="{DynamicResource ThemeControlMidBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
 
         <Style Selector="pg|PropertyGrid ComboBox">
-            <Setter Property="MinHeight" Value="18" />
+            <Setter Property="MinHeight" Value="16" />
             <Setter Property="FontSize" Value="10.5" />
             <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderMidBrush}" />
         </Style>
 
         <Style Selector="pg|PropertyGrid NumericUpDown">
-            <Setter Property="MinHeight" Value="18" />
+            <Setter Property="MinHeight" Value="16" />
             <Setter Property="FontSize" Value="10.5" />
             <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorderMidBrush}" />
         </Style>
 
         <Style Selector="pg|PropertyGrid CheckBox">
