@@ -2429,22 +2429,59 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task EnsureFileExplorerChildrenLoadedAsync(FileExplorerItemViewModel item, CancellationToken cancellationToken = default)
     {
-        if (!item.IsDirectory || item.ChildrenLoaded)
+        if (!item.IsDirectory || item.LoadState is FileExplorerLoadState.Loading or FileExplorerLoadState.Loaded or FileExplorerLoadState.Empty)
         {
             return;
         }
 
-        var entries = await _workspaceFileService.GetEntriesAsync(item.FullPath, cancellationToken).ConfigureAwait(false);
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            item.LoadErrorText = null;
+            item.LoadState = FileExplorerLoadState.Loading;
             item.Children.Clear();
-            foreach (var entry in entries)
-            {
-                item.Children.Add(CreateFileExplorerItem(entry));
-            }
-
-            item.ChildrenLoaded = true;
+            item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder("<loading>"));
         });
+
+        try
+        {
+            var entries = await _workspaceFileService.GetEntriesAsync(item.FullPath, cancellationToken).ConfigureAwait(false);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                item.Children.Clear();
+                foreach (var entry in entries)
+                {
+                    item.Children.Add(CreateFileExplorerItem(entry));
+                }
+
+                item.ChildrenLoaded = true;
+                item.LoadState = item.Children.Count > 0
+                    ? FileExplorerLoadState.Loaded
+                    : FileExplorerLoadState.Empty;
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                item.LoadState = item.ChildrenLoaded ? item.LoadState : FileExplorerLoadState.NotLoaded;
+                item.Children.Clear();
+                if (item.IsDirectory && item.HasChildren && !item.ChildrenLoaded)
+                {
+                    item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder("<loading>"));
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                item.Children.Clear();
+                item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder("<failed to load>"));
+                item.ChildrenLoaded = false;
+                item.LoadState = FileExplorerLoadState.Error;
+                item.LoadErrorText = ex.Message;
+            });
+        }
     }
 
     private async Task HandleSelectedFileExplorerItemAsync(FileExplorerItemViewModel item)

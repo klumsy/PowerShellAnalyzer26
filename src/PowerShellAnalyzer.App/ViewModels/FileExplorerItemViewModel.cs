@@ -13,8 +13,12 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
 
         if (isDirectory && hasChildren)
         {
-            Children.Add(new FileExplorerItemViewModel("<loading>", string.Empty, false, false) { IsPlaceholder = true });
+            Children.Add(CreatePlaceholder("<loading>"));
         }
+
+        _loadState = isDirectory
+            ? hasChildren ? FileExplorerLoadState.NotLoaded : FileExplorerLoadState.Empty
+            : FileExplorerLoadState.Loaded;
     }
 
     public string Name { get; }
@@ -29,12 +33,33 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
 
     public bool IsPlaceholder { get; init; }
 
+    public static FileExplorerItemViewModel CreatePlaceholder(string name)
+    {
+        return new FileExplorerItemViewModel(name, string.Empty, false, false) { IsPlaceholder = true };
+    }
+
     private bool _childrenLoaded;
 
     public bool ChildrenLoaded
     {
         get => _childrenLoaded;
         set => SetProperty(ref _childrenLoaded, value);
+    }
+
+    private FileExplorerLoadState _loadState;
+
+    public FileExplorerLoadState LoadState
+    {
+        get => _loadState;
+        set => SetProperty(ref _loadState, value);
+    }
+
+    private string? _loadErrorText;
+
+    public string? LoadErrorText
+    {
+        get => _loadErrorText;
+        set => SetProperty(ref _loadErrorText, value);
     }
 
     private bool _isExpanded;

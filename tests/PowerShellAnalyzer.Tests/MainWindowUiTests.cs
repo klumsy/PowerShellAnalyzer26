@@ -1511,6 +1511,56 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task ExpandingNestedFileExplorerFoldersLoadsChildren()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var root = Directory.CreateTempSubdirectory("psa-explorer-nested");
+
+        try
+        {
+            var parentPath = Path.Combine(root.FullName, "Parent");
+            var nestedPath = Path.Combine(parentPath, "Nested");
+            Directory.CreateDirectory(nestedPath);
+            await File.WriteAllTextAsync(Path.Combine(nestedPath, "demo.ps1"), "'nested'");
+
+            await shell.ViewModel.OpenFolderAsync(root.FullName);
+            await UiTestHost.WaitForAsync(() =>
+                shell.ViewModel.FileExplorerItems.Any(item => string.Equals(item.Name, "Parent", StringComparison.Ordinal)));
+
+            var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
+            Assert.NotNull(sidebar);
+
+            var parentItem = shell.ViewModel.FileExplorerItems.Single(item => string.Equals(item.Name, "Parent", StringComparison.Ordinal));
+            var parentTreeItem = await WaitForTreeViewItemAsync(sidebar, parentItem);
+
+            await Dispatcher.UIThread.InvokeAsync(() => parentTreeItem.IsExpanded = true);
+
+            await UiTestHost.WaitForAsync(() =>
+                parentItem.IsExpanded &&
+                parentItem.LoadState == FileExplorerLoadState.Loaded &&
+                parentItem.Children.Any(child => string.Equals(child.Name, "Nested", StringComparison.Ordinal)) &&
+                parentItem.Children.All(child => !child.IsPlaceholder),
+                timeoutMs: 12000);
+
+            var nestedItem = parentItem.Children.Single(child => string.Equals(child.Name, "Nested", StringComparison.Ordinal));
+            var nestedTreeItem = await WaitForTreeViewItemAsync(sidebar, nestedItem);
+
+            await Dispatcher.UIThread.InvokeAsync(() => nestedTreeItem.IsExpanded = true);
+
+            await UiTestHost.WaitForAsync(() =>
+                nestedItem.IsExpanded &&
+                nestedItem.LoadState == FileExplorerLoadState.Loaded &&
+                nestedItem.Children.Any(child => string.Equals(child.Name, "demo.ps1", StringComparison.Ordinal)) &&
+                nestedItem.Children.All(child => !child.IsPlaceholder),
+                timeoutMs: 12000);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task NewAndCloseDocumentCommandsManageTabsSafely()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -1549,6 +1599,21 @@ public sealed class MainWindowUiTests
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .LastOrDefault(static line => !string.IsNullOrWhiteSpace(line))
             ?? string.Empty;
+    }
+
+    private static async Task<TreeViewItem> WaitForTreeViewItemAsync(Visual root, object dataContext, int timeoutMs = 8000)
+    {
+        TreeViewItem? result = null;
+        await UiTestHost.WaitForAsync(() =>
+        {
+            result = root.GetVisualDescendants()
+                .OfType<TreeViewItem>()
+                .FirstOrDefault(item => ReferenceEquals(item.DataContext, dataContext));
+
+            return result is not null;
+        }, timeoutMs);
+
+        return result!;
     }
 
     private static bool ContainsPropertyNode(PropertyNodeViewModel node, string name)
