@@ -175,6 +175,8 @@ public sealed class MainWindowUiTests
         Assert.Equal(10d, runspace.ChartTotal);
         Assert.Equal(5d, runspace.ChartAverage);
         Assert.NotEmpty(runspace.ChartSeries);
+        Assert.NotEmpty(runspace.ChartCartesianSeries);
+        Assert.Empty(runspace.ChartPieSeries);
         Assert.Contains(nameof(ChartKind.Pie), runspace.ChartTypeOptions);
         Assert.Contains(nameof(ChartKind.Line), runspace.ChartTypeOptions);
 
@@ -184,6 +186,13 @@ public sealed class MainWindowUiTests
         runspace.SelectedChartType = nameof(ChartKind.Pie);
         Assert.True(runspace.IsPieChartSelected);
         Assert.NotEmpty(runspace.ChartSeries);
+        Assert.Empty(runspace.ChartCartesianSeries);
+        Assert.NotEmpty(runspace.ChartPieSeries);
+
+        runspace.SelectedChartType = nameof(ChartKind.Line);
+        Assert.True(runspace.IsCartesianChartSelected);
+        Assert.NotEmpty(runspace.ChartCartesianSeries);
+        Assert.Empty(runspace.ChartPieSeries);
 
         await shell.ViewModel.ExportChartCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => runspace.ChartExportStatus.Contains("Exported chart data", StringComparison.Ordinal));

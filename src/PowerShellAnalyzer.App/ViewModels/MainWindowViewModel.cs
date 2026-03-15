@@ -2834,6 +2834,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (projection is null || !projection.HasData)
         {
             runspace.ChartSeries = Array.Empty<ISeries>();
+            runspace.ChartCartesianSeries = Array.Empty<ISeries>();
+            runspace.ChartPieSeries = Array.Empty<ISeries>();
             runspace.ChartXAxes = Array.Empty<Axis>();
             runspace.ChartYAxes = Array.Empty<Axis>();
             return;
@@ -2843,7 +2845,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ? parsedKind
             : projection.SupportedKinds.FirstOrDefault();
 
-        runspace.ChartSeries = selectedKind switch
+        var activeSeries = selectedKind switch
         {
             ChartKind.Line => BuildLineSeries(projection, filled: false),
             ChartKind.Area => BuildLineSeries(projection, filled: true),
@@ -2852,13 +2854,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ChartKind.Scatter => BuildScatterSeries(projection),
             _ => BuildColumnSeries(projection)
         };
+        runspace.ChartSeries = activeSeries;
 
         if (selectedKind == ChartKind.Pie || selectedKind == ChartKind.Donut)
         {
+            runspace.ChartCartesianSeries = Array.Empty<ISeries>();
+            runspace.ChartPieSeries = activeSeries;
             runspace.ChartXAxes = Array.Empty<Axis>();
             runspace.ChartYAxes = Array.Empty<Axis>();
             return;
         }
+
+        runspace.ChartCartesianSeries = activeSeries;
+        runspace.ChartPieSeries = Array.Empty<ISeries>();
 
         if (selectedKind == ChartKind.Scatter && projection.UsesScatterCoordinates)
         {

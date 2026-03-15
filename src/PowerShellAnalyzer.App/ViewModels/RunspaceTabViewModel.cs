@@ -338,6 +338,22 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _chartSeries, value);
     }
 
+    private IEnumerable<ISeries> _chartCartesianSeries = Array.Empty<ISeries>();
+
+    public IEnumerable<ISeries> ChartCartesianSeries
+    {
+        get => _chartCartesianSeries;
+        set => SetProperty(ref _chartCartesianSeries, value);
+    }
+
+    private IEnumerable<ISeries> _chartPieSeries = Array.Empty<ISeries>();
+
+    public IEnumerable<ISeries> ChartPieSeries
+    {
+        get => _chartPieSeries;
+        set => SetProperty(ref _chartPieSeries, value);
+    }
+
     private IEnumerable<ICartesianAxis> _chartXAxes = Array.Empty<ICartesianAxis>();
 
     public IEnumerable<ICartesianAxis> ChartXAxes
@@ -669,6 +685,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartBars.Clear();
         CurrentChartProjection = null;
         ChartSeries = Array.Empty<ISeries>();
+        ChartCartesianSeries = Array.Empty<ISeries>();
+        ChartPieSeries = Array.Empty<ISeries>();
         ChartXAxes = Array.Empty<ICartesianAxis>();
         ChartYAxes = Array.Empty<ICartesianAxis>();
         ChartTitle = "Result Chart";

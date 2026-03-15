@@ -491,12 +491,12 @@
                   <TabItem Header="Visual">
                     <Grid>
                       <lc:CartesianChart IsVisible="{Binding SelectedRunspace.IsCartesianChartSelected}"
-                                         Series="{Binding SelectedRunspace.ChartSeries}"
+                                         Series="{Binding SelectedRunspace.ChartCartesianSeries}"
                                          XAxes="{Binding SelectedRunspace.ChartXAxes}"
                                          YAxes="{Binding SelectedRunspace.ChartYAxes}"
                                          LegendPosition="Right"/>
                       <lc:PieChart IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
-                                   Series="{Binding SelectedRunspace.ChartSeries}"
+                                   Series="{Binding SelectedRunspace.ChartPieSeries}"
                                    LegendPosition="Right"/>
                     </Grid>
                   </TabItem>
