@@ -8,6 +8,8 @@ public sealed record OutputReceivedEvent(string Text, object? Value, DateTimeOff
 
 public sealed record ConsoleTextReceivedEvent(string Text, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
+public sealed record ConsoleClearedEvent(DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+
 public sealed record ErrorReceivedEvent(string Text, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
 public sealed record WarningReceivedEvent(string Text, DateTimeOffset Timestamp) : SessionEvent(Timestamp);

@@ -360,18 +360,12 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
-    public async Task PromptMatchesPwshAfterLocationChange()
+    public async Task DefaultPromptUsesBootstrappedAnalyzerPrompt()
     {
-        await using var session = new PowerShellSession("integration-prompt-location");
-        var repoRoot = TestPaths.FindRepoRoot();
-        var escapedRepoRoot = repoRoot.Replace("'", "''", StringComparison.Ordinal);
-
-        await ReadRemainingAsync(await session.ExecuteAsync(new ExecutionRequest($"Set-Location '{escapedRepoRoot}'")));
+        await using var session = new PowerShellSession("integration-prompt-default");
 
         var actual = await session.GetPromptTextAsync();
-        var expected = await RunPwshAndCapturePromptAsync($"Set-Location '{escapedRepoRoot}'");
-
-        Assert.Equal(expected, actual);
+        Assert.Equal("PSA26>", actual);
     }
 
     [Fact]
@@ -386,6 +380,22 @@ public sealed class PowerShellSessionIntegrationTests
         var expected = await RunPwshAndCapturePromptAsync(promptScript);
 
         Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task ClearHostEmitsConsoleClearedEvent()
+    {
+        await using var session = new PowerShellSession("integration-clear-host");
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest("""
+            'before-clear'
+            cls
+            'after-clear'
+            """));
+        var events = await ReadRemainingAsync(reader);
+
+        Assert.Contains(events, static item => item is ConsoleClearedEvent);
+        Assert.Contains(events.OfType<OutputReceivedEvent>(), static output => string.Equals(output.Text, "after-clear", StringComparison.Ordinal));
     }
 
     [Fact]

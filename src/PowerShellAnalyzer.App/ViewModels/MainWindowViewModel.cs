@@ -1132,6 +1132,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     AppendConsoleLine(transcriptBuilder, consoleText.Text);
                     break;
 
+                case ConsoleClearedEvent:
+                    ClearConsoleSurface(runspace);
+                    transcriptBuilder.Clear();
+                    break;
+
                 case OutputReceivedEvent output:
                     pendingOutputs.Add(output);
                     break;
@@ -1312,6 +1317,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         builder.Append(text);
         builder.AppendLine();
+    }
+
+    private void ClearConsoleSurface(RunspaceTabViewModel runspace)
+    {
+        runspace.ConsoleEntries.Clear();
+        runspace.ConsoleTranscript = string.Empty;
+        runspace.TranscriptBlocks.Clear();
+        runspace.SelectedTranscriptBlock = null;
+        _activeTranscriptBlocks.Remove(runspace);
     }
 
     private async Task RefreshPromptAsync(RunspaceTabViewModel runspace)

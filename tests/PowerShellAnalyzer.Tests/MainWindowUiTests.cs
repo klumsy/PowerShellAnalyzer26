@@ -701,23 +701,89 @@ public sealed class MainWindowUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
-        var repoRoot = TestPaths.FindRepoRoot().Replace("'", "''", StringComparison.Ordinal);
 
         await UiTestHost.WaitForAsync(() => !string.IsNullOrWhiteSpace(runspace.ConsoleTranscript));
 
-        runspace.CommandText = $"Set-Location '{repoRoot}'; 'prompt-check'";
+        runspace.CommandText = "'prompt-check'";
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() =>
             !runspace.IsBusy &&
             runspace.ConsoleTranscript.Contains("prompt-check", StringComparison.Ordinal) &&
-            LastNonEmptyTranscriptLine(runspace.ConsoleTranscript).Contains(TestPaths.FindRepoRoot(), StringComparison.Ordinal));
+            string.Equals(LastNonEmptyTranscriptLine(runspace.ConsoleTranscript), "PSA26>", StringComparison.Ordinal));
 
         var lastLine = LastNonEmptyTranscriptLine(runspace.ConsoleTranscript);
-        Assert.Contains(TestPaths.FindRepoRoot(), lastLine, StringComparison.Ordinal);
-        Assert.EndsWith("> ", lastLine, StringComparison.Ordinal);
+        Assert.Equal("PSA26>", lastLine);
 
         var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "console-prompt-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(screenshotPath));
+    }
+
+    [AvaloniaFact]
+    public async Task ClearHostClearsVisibleConsoleHistoryForActiveRunspace()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        runspace.CommandText = "'history-one'";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.TranscriptBlocks.Any(block => block.OutputTranscriptText.Contains("history-one", StringComparison.Ordinal)));
+
+        runspace.CommandText = "cls";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            string.Equals(LastNonEmptyTranscriptLine(runspace.ConsoleTranscript), "PSA26>", StringComparison.Ordinal));
+
+        Assert.DoesNotContain("history-one", runspace.ConsoleTranscript, StringComparison.Ordinal);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block =>
+            block.HeaderPreview.Contains("cls", StringComparison.OrdinalIgnoreCase) ||
+            block.OutputTranscriptText.Contains("history-one", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task SwitchingRunspacesRestoresPerRunspaceSelectedWorkspaceTabAndSurfaceContent()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspaceOne = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+
+        runspaceOne.CommandText = "[xml]'<root><item>one</item></root>'";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspaceOne.IsBusy && runspaceOne.XmlText.Contains("<root>", StringComparison.Ordinal));
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = (int)RunspaceWorkspaceTab.Xml);
+        await UiTestHost.WaitForAsync(() => runspaceOne.SelectedWorkspaceTab == RunspaceWorkspaceTab.Xml);
+
+        await shell.ViewModel.NewRunspaceCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.Runspaces.Count == 2);
+
+        var runspaceTwo = shell.ViewModel.Runspaces[1];
+        shell.ViewModel.SelectedRunspace = runspaceTwo;
+        runspaceTwo.CommandText = """
+            1..3 | ForEach-Object {
+                [pscustomobject]@{ Label = "item$($_)"; Value = $_ * 2 }
+            } | Out-PSAchart
+            """;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspaceTwo.IsBusy && runspaceTwo.ChartBars.Count == 3);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = (int)RunspaceWorkspaceTab.Chart);
+        await UiTestHost.WaitForAsync(() => runspaceTwo.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart);
+
+        shell.ViewModel.SelectedRunspace = runspaceOne;
+        await UiTestHost.WaitForAsync(() =>
+            ReferenceEquals(shell.ViewModel.SelectedRunspace, runspaceOne) &&
+            tabs.SelectedIndex == (int)RunspaceWorkspaceTab.Xml &&
+            runspaceOne.XmlText.Contains("<root>", StringComparison.Ordinal));
+
+        shell.ViewModel.SelectedRunspace = runspaceTwo;
+        await UiTestHost.WaitForAsync(() =>
+            ReferenceEquals(shell.ViewModel.SelectedRunspace, runspaceTwo) &&
+            tabs.SelectedIndex == (int)RunspaceWorkspaceTab.Chart &&
+            runspaceTwo.ChartBars.Count == 3);
     }
 
     [AvaloniaFact]

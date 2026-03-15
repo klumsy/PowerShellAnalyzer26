@@ -266,7 +266,20 @@ public sealed class PowerShellSession : IPowerShellSession
     private static string BuildInternalCommandBootstrap()
     {
         return """
-        Set-Alias clear-host Clear-Host -Scope Global -ErrorAction SilentlyContinue
+        function global:Prompt {
+            'PSA26>'
+        }
+
+        function global:Invoke-PSAClearHost {
+            $rawUi = $Host.UI.RawUI
+            $fill = [System.Management.Automation.Host.BufferCell]::new(' ', $rawUi.ForegroundColor, $rawUi.BackgroundColor, [System.Management.Automation.Host.BufferCellType]::Complete)
+            $rectangle = [System.Management.Automation.Host.Rectangle]::new(0, 0, $rawUi.BufferSize.Width - 1, $rawUi.BufferSize.Height - 1)
+            $rawUi.SetBufferContents($rectangle, $fill)
+            $rawUi.CursorPosition = [System.Management.Automation.Host.Coordinates]::new(0, 0)
+        }
+
+        Set-Alias clear-host Invoke-PSAClearHost -Scope Global -ErrorAction SilentlyContinue
+        Set-Alias cls Invoke-PSAClearHost -Scope Global -ErrorAction SilentlyContinue
 
         function global:Format-PSAHtmlDocument {
             [CmdletBinding()]
@@ -873,6 +886,17 @@ public sealed class PowerShellSession : IPowerShellSession
 
             EmitPendingConsoleLinesLocked();
         }
+    }
+
+    internal void ClearHostText()
+    {
+        lock (_consoleSync)
+        {
+            _pendingConsoleLine.Clear();
+            _capturedConsoleLines?.Clear();
+        }
+
+        WriteEvent(_activeEventWriter, new ConsoleClearedEvent(DateTimeOffset.UtcNow));
     }
 
     private static string BuildExecutionScript(string scriptText, string resultVariableName) =>
@@ -1508,7 +1532,7 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private sealed class SessionPsHostUserInterface(PowerShellSession session) : PSHostUserInterface
     {
-        private readonly SessionRawUserInterface _rawUi = new();
+        private readonly SessionRawUserInterface _rawUi = new(session);
 
         public override PSHostRawUserInterface RawUI => _rawUi;
 
@@ -1564,7 +1588,7 @@ public sealed class PowerShellSession : IPowerShellSession
         }
     }
 
-    private sealed class SessionRawUserInterface : PSHostRawUserInterface
+    private sealed class SessionRawUserInterface(PowerShellSession session) : PSHostRawUserInterface
     {
         private ConsoleColor _backgroundColor = ConsoleColor.Black;
         private Size _bufferSize = new(200, 9000);
@@ -1641,14 +1665,17 @@ public sealed class PowerShellSession : IPowerShellSession
 
         public override void ScrollBufferContents(Rectangle source, Coordinates destination, Rectangle clip, BufferCell fill)
         {
+            session.ClearHostText();
         }
 
         public override void SetBufferContents(Coordinates origin, BufferCell[,] contents)
         {
+            session.ClearHostText();
         }
 
         public override void SetBufferContents(Rectangle rectangle, BufferCell fill)
         {
+            session.ClearHostText();
         }
     }
 }

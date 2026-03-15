@@ -85,6 +85,32 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _commandText, value);
     }
 
+    private RunspaceWorkspaceTab _selectedWorkspaceTab = RunspaceWorkspaceTab.Console;
+
+    public RunspaceWorkspaceTab SelectedWorkspaceTab
+    {
+        get => _selectedWorkspaceTab;
+        set
+        {
+            if (SetProperty(ref _selectedWorkspaceTab, value))
+            {
+                OnPropertyChanged(nameof(SelectedWorkspaceTabIndex));
+            }
+        }
+    }
+
+    public int SelectedWorkspaceTabIndex
+    {
+        get => (int)SelectedWorkspaceTab;
+        set
+        {
+            var tab = Enum.IsDefined(typeof(RunspaceWorkspaceTab), value)
+                ? (RunspaceWorkspaceTab)value
+                : RunspaceWorkspaceTab.Console;
+            SelectedWorkspaceTab = tab;
+        }
+    }
+
     private string _statusText = "Creating runspace...";
 
     public string StatusText
