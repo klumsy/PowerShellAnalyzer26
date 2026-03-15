@@ -533,6 +533,39 @@ public sealed class PowerShellSessionIntegrationTests
         var summary = await session.ExecuteDebuggerCommandAsync("Write-Output ($greeting)");
 
         Assert.Contains(summary.OutputObjects, static item => string.Equals(item?.ToString(), "hello-Debugger", StringComparison.Ordinal));
+        Assert.NotNull(summary.DebugStopInfo);
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue);
+        await ReadRemainingAsync(reader);
+    }
+
+    [Fact]
+    public async Task EvaluatesDebuggerCommandAgainstSelectedOuterFrame()
+    {
+        await using var session = new PowerShellSession("integration-debugger-frame");
+        var scriptPath = TestPaths.GetFixturePath("nested-debug-script.ps1");
+
+        var breakpoint = await session.ToggleLineBreakpointAsync(scriptPath, line: 8);
+        Assert.NotNull(breakpoint);
+
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath));
+
+        var stoppedEvent = await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5));
+
+        var debuggerStop = Assert.IsType<DebuggerStoppedEvent>(stoppedEvent);
+        Assert.True(debuggerStop.StopInfo.CallStack.Count >= 2);
+        Assert.Contains(debuggerStop.StopInfo.Locals, static local => local.Name == "innerValue");
+        var outerFrame = debuggerStop.StopInfo.CallStack.First(frame => frame.Locals.Any(local => local.Name == "outerValue"));
+
+        var outerFrameSummary = await session.ExecuteDebuggerCommandAsync("Write-Output ($outerValue)", frameIndex: outerFrame.Index);
+
+        Assert.Contains(outerFrameSummary.OutputObjects, static item => string.Equals(item?.ToString(), "outer-value", StringComparison.Ordinal));
+        Assert.NotNull(outerFrameSummary.DebugStopInfo);
+        Assert.True(outerFrameSummary.DebugStopInfo.CallStack.Count >= 2);
 
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue);
         await ReadRemainingAsync(reader);

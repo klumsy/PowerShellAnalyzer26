@@ -26,6 +26,7 @@ public sealed class PowerShellSession : IPowerShellSession
     private readonly SessionPsHost _host;
     private readonly Runspace _runspace;
     private Dictionary<string, object?> _debugVariableValues = new(StringComparer.OrdinalIgnoreCase);
+    private DebugStopInfo? _currentDebugStopInfo;
     private System.Management.Automation.PowerShell? _activePowerShell;
     private ChannelWriter<SessionEvent>? _activeEventWriter;
     private TaskCompletionSource<DebugResumeActionKind>? _debugResumeSource;
@@ -380,7 +381,10 @@ public sealed class PowerShellSession : IPowerShellSession
         return Task.CompletedTask;
     }
 
-    public async Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, CancellationToken cancellationToken = default)
+    public async Task<ExecutionSummary> ExecuteDebuggerCommandAsync(
+        string commandText,
+        int frameIndex = 0,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
         cancellationToken.ThrowIfCancellationRequested();
@@ -394,7 +398,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 throw new InvalidOperationException("The debugger is not currently stopped.");
             }
 
-            request = new DebuggerCommandRequest(commandText);
+            request = new DebuggerCommandRequest(commandText, frameIndex);
             _debugCommandQueue.Enqueue(request);
         }
 
@@ -493,6 +497,7 @@ public sealed class PowerShellSession : IPowerShellSession
         {
             _debugResumeSource = resumeSource;
             _isDebuggerStopped = true;
+            _currentDebugStopInfo = stopInfo;
         }
 
         WriteEvent(_activeEventWriter, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
@@ -524,7 +529,7 @@ public sealed class PowerShellSession : IPowerShellSession
                     continue;
                 }
 
-                request.Completion.TrySetResult(ExecuteDebuggerCommandWhileStopped(request.CommandText));
+                request.Completion.TrySetResult(ExecuteDebuggerCommandWhileStopped(request.CommandText, request.FrameIndex));
             }
         }
         finally
@@ -534,6 +539,7 @@ public sealed class PowerShellSession : IPowerShellSession
             {
                 _debugResumeSource = null;
                 _isDebuggerStopped = false;
+                _currentDebugStopInfo = null;
                 _debugVariableValues.Clear();
             }
         }
@@ -565,23 +571,34 @@ public sealed class PowerShellSession : IPowerShellSession
     private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs)
     {
         var callStack = _runspace.Debugger.GetCallStack().ToArray();
-        var firstFrame = callStack.FirstOrDefault();
-        var locals = new List<DebugVariableInfo>();
-        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        var callStackFrames = new List<DebugCallStackFrameInfo>(callStack.Length);
+        var frameLocals = new List<IReadOnlyList<DebugVariableInfo>>(callStack.Length);
 
-        if (firstFrame is not null)
+        for (var index = 0; index < callStack.Length; index++)
         {
-            foreach (var entry in firstFrame.GetFrameVariables())
-            {
-                var name = GetVariableName(entry);
-                var value = GetVariableValue(entry);
-                values[name] = value;
-                locals.Add(new DebugVariableInfo(
-                    name,
-                    value?.GetType().FullName ?? "null",
-                    value?.ToString() ?? "<null>"));
-            }
+            var frame = callStack[index];
+            var locals = CaptureDebuggerLocalsForScope(index + 1);
+            frameLocals.Add(locals);
+            callStackFrames.Add(new DebugCallStackFrameInfo(
+                index,
+                frame.FunctionName,
+                frame.ScriptName,
+                frame.ScriptLineNumber,
+                frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
+                frame.GetScriptLocation(),
+                locals));
         }
+
+        var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
+        var activeLocals = activeFrameIndex >= 0 && activeFrameIndex < frameLocals.Count
+            ? frameLocals[activeFrameIndex]
+            : Array.Empty<DebugVariableInfo>();
+        var values = activeLocals
+            .GroupBy(static local => local.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(static group => group.Key, static group => group.Last().RawValue, StringComparer.OrdinalIgnoreCase);
+        var activeFrame = activeFrameIndex >= 0 && activeFrameIndex < callStack.Length
+            ? callStack[activeFrameIndex]
+            : callStack.FirstOrDefault();
 
         lock (_debugSync)
         {
@@ -592,11 +609,64 @@ public sealed class PowerShellSession : IPowerShellSession
             eventArgs.InvocationInfo.ScriptName ?? string.Empty,
             eventArgs.InvocationInfo.ScriptLineNumber,
             eventArgs.InvocationInfo.OffsetInLine,
-            firstFrame?.FunctionName ?? string.Empty,
+            activeFrame?.FunctionName ?? string.Empty,
             eventArgs.InvocationInfo.InvocationName ?? string.Empty,
+            activeFrameIndex,
             eventArgs.Breakpoints.Select(ToBreakpointInfo).ToArray(),
-            callStack.Select(static frame => frame.ToString()).ToArray(),
-            locals);
+            callStackFrames,
+            activeLocals);
+    }
+
+    private IReadOnlyList<DebugVariableInfo> CaptureDebuggerLocalsForScope(int scopeIndex)
+    {
+        var output = new PSDataCollection<PSObject>();
+        var command = new PSCommand().AddScript(BuildDebuggerLocalsScript(scopeIndex), useLocalScope: true);
+        _runspace.Debugger.ProcessCommand(command, output);
+
+        var locals = new List<DebugVariableInfo>(output.Count);
+        foreach (var item in output)
+        {
+            var name = GetStringProperty(item, "Name");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var value = item.Properties["RawValue"]?.Value;
+            locals.Add(new DebugVariableInfo(
+                name,
+                GetStringProperty(item, "TypeName", value?.GetType().FullName ?? "null"),
+                GetStringProperty(item, "DisplayValue", value?.ToString() ?? "<null>"),
+                value));
+        }
+
+        return locals;
+    }
+
+    private static int FindActiveFrameIndex(
+        IReadOnlyList<DebugCallStackFrameInfo> frames,
+        DebuggerStopEventArgs eventArgs)
+    {
+        for (var index = 0; index < frames.Count; index++)
+        {
+            var frame = frames[index];
+            if (string.Equals(frame.ScriptPath, eventArgs.InvocationInfo.ScriptName, StringComparison.OrdinalIgnoreCase) &&
+                frame.Line == eventArgs.InvocationInfo.ScriptLineNumber)
+            {
+                return index;
+            }
+        }
+
+        for (var index = 0; index < frames.Count; index++)
+        {
+            var frame = frames[index];
+            if (string.Equals(frame.FunctionName, eventArgs.InvocationInfo.InvocationName, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+
+        return frames.Count > 0 ? frames.Count - 1 : 0;
     }
 
     private bool TryResumeDebugger(DebugResumeActionKind action)
@@ -901,7 +971,7 @@ public sealed class PowerShellSession : IPowerShellSession
         }
     }
 
-    private bool TryEvaluateStoppedExpression(string commandText, out object? value)
+    private bool TryEvaluateStoppedExpression(string commandText, int frameIndex, out object? value)
     {
         value = null;
         var expression = NormalizeDebuggerExpression(commandText);
@@ -916,16 +986,21 @@ public sealed class PowerShellSession : IPowerShellSession
             ? expression[(firstDot + 1)..].Split('.', StringSplitOptions.RemoveEmptyEntries)
             : Array.Empty<string>();
 
+        Dictionary<string, object?> variables;
         lock (_debugSync)
         {
-            if (!_debugVariableValues.TryGetValue(variableToken.TrimStart('$'), out value) &&
-                !_debugVariableValues.TryGetValue(variableToken, out value))
+            variables = frameIndex <= 0
+                ? new Dictionary<string, object?>(_debugVariableValues, StringComparer.OrdinalIgnoreCase)
+                : GetDebugVariableValuesForFrame(frameIndex);
+        }
+
+        if (!variables.TryGetValue(variableToken.TrimStart('$'), out value) &&
+            !variables.TryGetValue(variableToken, out value))
+        {
+            value = TryGetDebuggerVariableValue(variableToken);
+            if (value is null)
             {
-                value = TryGetDebuggerVariableValue(variableToken);
-                if (value is null)
-                {
-                    return false;
-                }
+                return false;
             }
         }
 
@@ -940,18 +1015,23 @@ public sealed class PowerShellSession : IPowerShellSession
         return true;
     }
 
-    private ExecutionSummary ExecuteDebuggerCommandWhileStopped(string commandText)
+    private ExecutionSummary ExecuteDebuggerCommandWhileStopped(string commandText, int frameIndex)
     {
         var output = new PSDataCollection<PSObject>();
-        var command = new PSCommand().AddScript(commandText, useLocalScope: true);
+        var commandTextToRun = frameIndex <= 0
+            ? commandText
+            : BuildFrameScopedDebuggerScript(commandText, frameIndex + 1);
+        var command = new PSCommand().AddScript(commandTextToRun, useLocalScope: true);
         var outputObjects = new List<object?>();
         var errors = new List<string>();
+        DebugStopInfo? updatedStopInfo = null;
         BeginConsoleCapture();
 
         try
         {
             _runspace.Debugger.ProcessCommand(command, output);
             FlushPendingConsoleBuffer();
+            updatedStopInfo = BuildCurrentDebugStopInfo();
 
             foreach (var item in output)
             {
@@ -960,7 +1040,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 WriteEvent(_activeEventWriter, new OutputReceivedEvent(GetOutputDisplayText(item), value, DateTimeOffset.UtcNow));
             }
 
-            if (outputObjects.Count == 0 && TryEvaluateStoppedExpression(commandText, out var evaluatedValue))
+            if (outputObjects.Count == 0 && TryEvaluateStoppedExpression(commandText, frameIndex, out var evaluatedValue))
             {
                 outputObjects.Add(evaluatedValue);
                 WriteEvent(_activeEventWriter, new OutputReceivedEvent(GetOutputDisplayText(evaluatedValue), evaluatedValue, DateTimeOffset.UtcNow));
@@ -987,8 +1067,118 @@ public sealed class PowerShellSession : IPowerShellSession
             }
         }
 
-        return new ExecutionSummary(commandText, false, outputObjects.AsReadOnly(), errors.AsReadOnly());
+        return new ExecutionSummary(commandText, false, outputObjects.AsReadOnly(), errors.AsReadOnly(), updatedStopInfo);
     }
+
+    private DebugStopInfo? BuildCurrentDebugStopInfo()
+    {
+        var stopArgs = _runspace.Debugger.GetDebuggerStopArgs();
+        if (stopArgs is null)
+        {
+            return null;
+        }
+
+        var stopInfo = BuildDebugStopInfo(stopArgs);
+        lock (_debugSync)
+        {
+            _currentDebugStopInfo = stopInfo;
+        }
+
+        return stopInfo;
+    }
+
+    private Dictionary<string, object?> GetDebugVariableValuesForFrame(int frameIndex)
+    {
+        if (_currentDebugStopInfo is null || frameIndex < 0 || frameIndex >= _currentDebugStopInfo.CallStack.Count)
+        {
+            return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        return _currentDebugStopInfo.CallStack[frameIndex].Locals
+            .GroupBy(static local => local.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(static group => group.Key, static group => group.Last().RawValue, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string BuildFrameScopedDebuggerScript(string commandText, int scopeIndex) =>
+        $$"""
+        $__psaFrameVariables = Get-Variable -Scope {{scopeIndex}}
+        & {
+            foreach ($__psaVar in $__psaFrameVariables) {
+                Set-Variable -Name $__psaVar.Name -Value $__psaVar.Value -Scope Local
+            }
+
+        {{commandText}}
+        }
+        """;
+
+    private static string BuildDebuggerLocalsScript(int scopeIndex) =>
+        $$"""
+        Get-Variable -Scope {{scopeIndex}} |
+            Where-Object {
+                $_.Name -notin @(
+                    '?',
+                    '^',
+                    '$',
+                    'true',
+                    'false',
+                    'null',
+                    'args',
+                    'ConfirmPreference',
+                    'DebugPreference',
+                    'EnabledExperimentalFeatures',
+                    'Error',
+                    'ErrorActionPreference',
+                    'ErrorView',
+                    'ExecutionContext',
+                    'FormatEnumerationLimit',
+                    'HOME',
+                    'Host',
+                    'InformationPreference',
+                    'IsCoreCLR',
+                    'IsLinux',
+                    'IsMacOS',
+                    'IsWindows',
+                    'input',
+                    'MaximumHistoryCount',
+                    'NestedPromptLevel',
+                    'OutputEncoding',
+                    'PID',
+                    'ProgressPreference',
+                    'PSCulture',
+                    'PSBoundParameters',
+                    'PSDebugContext',
+                    'PSDefaultParameterValues',
+                    'PSEdition',
+                    'PSEmailServer',
+                    'PSHOME',
+                    'PSNativeCommandArgumentPassing',
+                    'PSNativeCommandUseErrorActionPreference',
+                    'PSSessionApplicationName',
+                    'PSSessionConfigurationName',
+                    'PSSessionOption',
+                    'PSStyle',
+                    'PSUICulture',
+                    'PSVersionTable',
+                    'PWD',
+                    'ShellId',
+                    'StackTrace',
+                    'VerbosePreference',
+                    'WarningPreference',
+                    'WhatIfPreference',
+                    'MyInvocation',
+                    'PSScriptRoot',
+                    'PSCommandPath')
+            } |
+            Sort-Object Name |
+            ForEach-Object {
+                [pscustomobject]@{
+                    Name = $_.Name
+                    TypeName = if ($null -eq $_.Value) { 'null' } else { $_.Value.GetType().FullName }
+                    DisplayValue = if ($null -eq $_.Value) { '<null>' } else { [string]$_.Value }
+                    RawValue = $_.Value
+                }
+            }
+        """;
 
     private object? TryGetDebuggerVariableValue(string variableToken)
     {
@@ -1102,12 +1292,15 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private sealed class DebuggerCommandRequest
     {
-        public DebuggerCommandRequest(string commandText)
+        public DebuggerCommandRequest(string commandText, int frameIndex)
         {
             CommandText = commandText;
+            FrameIndex = frameIndex;
         }
 
         public string CommandText { get; }
+
+        public int FrameIndex { get; }
 
         public TaskCompletionSource<ExecutionSummary> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);

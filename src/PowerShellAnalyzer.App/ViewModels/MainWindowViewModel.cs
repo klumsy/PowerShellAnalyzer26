@@ -86,6 +86,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
         StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
         EvaluateWatchExpressionCommand = new AsyncRelayCommand(EvaluateWatchExpressionAsync, CanResumeDebugger);
+        RemoveWatchExpressionCommand = new RelayCommand(RemoveSelectedWatchExpression, CanRemoveSelectedWatchExpression);
+        RefreshDebuggerStateCommand = new AsyncRelayCommand(RefreshSelectedDebuggerFrameAsync, CanResumeDebugger);
+        ExportChartCommand = new AsyncRelayCommand(ExportChartAsync, CanExportChart);
     }
 
     public ObservableCollection<RunspaceTabViewModel> Runspaces { get; } = [];
@@ -157,6 +160,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand StepOutCommand { get; }
 
     public IAsyncRelayCommand EvaluateWatchExpressionCommand { get; }
+
+    public IRelayCommand RemoveWatchExpressionCommand { get; }
+
+    public IAsyncRelayCommand RefreshDebuggerStateCommand { get; }
+
+    public IAsyncRelayCommand ExportChartCommand { get; }
 
     private RunspaceTabViewModel? _selectedRunspace;
 
@@ -270,6 +279,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 UpdateInspectorFromSelection(runspace);
             }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedDebuggerLocal))
+            {
+                UpdateInspectorFromDebuggerLocal(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWatchEntry))
+            {
+                UpdateInspectorFromWatchEntry(runspace);
+                UpdateCommandStates();
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedCallStackFrame))
+            {
+                UpdateCommandStates();
+                _ = RefreshSelectedDebuggerFrameAsync(runspace);
+            }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultRow))
             {
                 UpdateInspectorFromResultRow(runspace);
@@ -301,6 +324,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedPropertyNode))
             {
                 UpdateSelectedPropertyDetails(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerStopped))
+            {
+                UpdateCommandStates();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultGroup))
             {
@@ -350,7 +377,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (runspace.IsDebuggerStopped)
         {
             runspace.AddCommandToHistory(commandText);
-            var summary = await runspace.Session.ExecuteDebuggerCommandAsync(commandText).ConfigureAwait(false);
+            var summary = await runspace.Session.ExecuteDebuggerCommandAsync(
+                commandText,
+                GetSelectedDebuggerFrameIndex(runspace)).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 BeginTranscriptCommandBlock(runspace, commandText);
@@ -701,14 +730,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         var expression = runspace.WatchExpressionInput.Trim();
-        var summary = await runspace.Session.ExecuteDebuggerCommandAsync(BuildWatchCommand(expression)).ConfigureAwait(false);
-        var display = summary.OutputObjects.Count == 0
-            ? "<no result>"
-            : string.Join(", ", summary.OutputObjects.Select(DescribeObjectForDisplay));
+        var summary = await runspace.Session.ExecuteDebuggerCommandAsync(
+            BuildWatchCommand(expression),
+            GetSelectedDebuggerFrameIndex(runspace)).ConfigureAwait(false);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            UpsertWatchEntry(runspace, expression, display);
+            UpsertWatchEntry(runspace, expression, summary);
             runspace.StatusText = $"Watch evaluated: {expression}";
             StatusText = runspace.StatusText;
         });
@@ -716,36 +744,92 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RefreshWatchEntriesAsync(RunspaceTabViewModel runspace)
     {
-        var expressions = runspace.WatchEntries
-            .Select(static item => item.Name)
-            .Distinct(StringComparer.Ordinal)
+        var watchEntries = runspace.WatchEntries
+            .Where(static item => item.IsEnabled)
             .ToArray();
 
-        foreach (var expression in expressions)
+        foreach (var watchEntry in watchEntries)
         {
             if (!runspace.IsDebuggerStopped)
             {
                 return;
             }
 
-            var summary = await runspace.Session.ExecuteDebuggerCommandAsync(BuildWatchCommand(expression)).ConfigureAwait(false);
-            var display = summary.OutputObjects.Count == 0
-                ? "<no result>"
-                : string.Join(", ", summary.OutputObjects.Select(DescribeObjectForDisplay));
+            var summary = await runspace.Session.ExecuteDebuggerCommandAsync(
+                BuildWatchCommand(watchEntry.Expression),
+                GetSelectedDebuggerFrameIndex(runspace)).ConfigureAwait(false);
 
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => UpsertWatchEntry(runspace, expression, display));
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => UpsertWatchEntry(runspace, watchEntry.Expression, summary));
         }
     }
 
-    private static void UpsertWatchEntry(RunspaceTabViewModel runspace, string expression, string display)
+    private async Task RefreshSelectedDebuggerFrameAsync()
     {
-        var existing = runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Name, expression, StringComparison.Ordinal));
-        if (existing is not null)
+        if (SelectedRunspace is null)
         {
-            runspace.WatchEntries.Remove(existing);
+            return;
         }
 
-        runspace.WatchEntries.Add(new PropertyEntryViewModel(expression, display));
+        await RefreshSelectedDebuggerFrameAsync(SelectedRunspace).ConfigureAwait(false);
+    }
+
+    private async Task RefreshSelectedDebuggerFrameAsync(RunspaceTabViewModel runspace)
+    {
+        if (!runspace.IsDebuggerStopped)
+        {
+            return;
+        }
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var locals = runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? [];
+            PopulateDebuggerLocals(runspace, locals);
+        });
+
+        await RefreshWatchEntriesAsync(runspace).ConfigureAwait(false);
+    }
+
+    private void RemoveSelectedWatchExpression()
+    {
+        var runspace = SelectedRunspace;
+        if (runspace?.SelectedWatchEntry is null)
+        {
+            return;
+        }
+
+        var removed = runspace.SelectedWatchEntry;
+        runspace.WatchEntries.Remove(removed);
+        runspace.SelectedWatchEntry = runspace.WatchEntries.FirstOrDefault();
+        runspace.StatusText = $"Removed watch: {removed.Expression}";
+        StatusText = runspace.StatusText;
+    }
+
+    private bool CanRemoveSelectedWatchExpression() =>
+        SelectedRunspace?.SelectedWatchEntry is not null;
+
+    private static void UpsertWatchEntry(RunspaceTabViewModel runspace, string expression, ExecutionSummary summary)
+    {
+        var existing = runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Expression, expression, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            existing = new DebuggerWatchEntryViewModel(expression);
+            runspace.WatchEntries.Add(existing);
+        }
+
+        existing.Status = summary.Errors.Count > 0
+            ? "Error"
+            : summary.OutputObjects.Count == 0
+                ? "Empty"
+                : "Ready";
+        existing.RawValue = summary.OutputObjects.FirstOrDefault(static item => item is not string);
+        existing.TypeName = DescribeObjectType(existing.RawValue);
+        existing.DisplayValue = summary.Errors.Count > 0
+            ? string.Join(Environment.NewLine, summary.Errors)
+            : summary.OutputObjects.Count == 0
+                ? "<no result>"
+                : string.Join(", ", summary.OutputObjects.Select(DescribeObjectForDisplay));
+
+        runspace.SelectedWatchEntry ??= existing;
     }
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request)
@@ -971,22 +1055,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             case DebuggerStoppedEvent debugStop:
                 runspace.IsDebuggerStopped = true;
-                runspace.DebugLocation = $"{Path.GetFileName(debugStop.StopInfo.ScriptPath)}:{debugStop.StopInfo.Line}:{debugStop.StopInfo.Column}";
-                ActivateDebugLocation(debugStop.StopInfo.ScriptPath, debugStop.StopInfo.Line);
-                runspace.CallStack.Clear();
-                foreach (var frame in debugStop.StopInfo.CallStack)
-                {
-                    runspace.CallStack.Add(frame);
-                }
-
-                runspace.InspectorEntries.Clear();
-                foreach (var local in debugStop.StopInfo.Locals)
-                {
-                    runspace.InspectorEntries.Add(new PropertyEntryViewModel(local.Name, $"{local.TypeName} = {local.DisplayValue}"));
-                }
-
-                runspace.DetailsText = $"Stopped in {runspace.DebugLocation} via {debugStop.StopInfo.InvocationName}.";
-                runspace.StatusText = runspace.DetailsText;
+                ApplyDebugStopInfo(runspace, debugStop.StopInfo);
                 _ = RefreshWatchEntriesAsync(runspace);
                 break;
 
@@ -995,6 +1064,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ClearActiveDebugLineIndicators();
                 runspace.DebugLocation = $"Debugger resumed: {debugResume.Action}.";
                 runspace.StatusText = runspace.DebugLocation;
+                runspace.DebuggerLocals.Clear();
+                runspace.CallStackFrames.Clear();
+                runspace.SelectedCallStackFrame = null;
+                runspace.SelectedDebuggerLocal = null;
                 break;
 
             case ExecutionCompletedEvent completed:
@@ -1005,6 +1078,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     ? "Execution stopped."
                     : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.";
                 runspace.CurrentProgress = string.Empty;
+                runspace.DebuggerLocals.Clear();
+                runspace.CallStackFrames.Clear();
+                runspace.SelectedCallStackFrame = null;
+                runspace.SelectedDebuggerLocal = null;
                 _ = RefreshPromptAsync(runspace);
                 break;
         }
@@ -1105,6 +1182,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void ApplyDebuggerExecutionSummary(RunspaceTabViewModel runspace, ExecutionSummary summary, string commandText)
     {
+        if (summary.DebugStopInfo is not null)
+        {
+            ApplyDebugStopInfo(runspace, summary.DebugStopInfo, preserveFrameSelection: true);
+        }
+
         foreach (var outputObject in summary.OutputObjects)
         {
             var text = DescribeObjectForDisplay(outputObject);
@@ -1126,6 +1208,58 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ? $"Debugger command failed: {commandText}"
             : $"Debugger command completed: {commandText}";
     }
+
+    private void ApplyDebugStopInfo(RunspaceTabViewModel runspace, DebugStopInfo stopInfo, bool preserveFrameSelection = false)
+    {
+        runspace.DebugLocation = $"{Path.GetFileName(stopInfo.ScriptPath)}:{stopInfo.Line}:{stopInfo.Column}";
+        ActivateDebugLocation(stopInfo.ScriptPath, stopInfo.Line);
+
+        var previousFrameIndex = preserveFrameSelection ? runspace.SelectedCallStackFrame?.Index : null;
+
+        runspace.CallStackFrames.Clear();
+        foreach (var frame in stopInfo.CallStack.Select(static frame => new DebuggerCallStackFrameViewModel(frame)))
+        {
+            runspace.CallStackFrames.Add(frame);
+        }
+
+        runspace.SelectedCallStackFrame = previousFrameIndex is int selectedIndex
+            ? runspace.CallStackFrames.FirstOrDefault(frame => frame.Index == selectedIndex)
+            : runspace.CallStackFrames.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex);
+
+        runspace.SelectedCallStackFrame ??= runspace.CallStackFrames.FirstOrDefault();
+
+        PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? stopInfo.Locals);
+        runspace.DetailsText = $"Stopped in {runspace.DebugLocation} via {stopInfo.InvocationName}.";
+        runspace.StatusText = runspace.DetailsText;
+        StatusText = runspace.StatusText;
+    }
+
+    private void PopulateDebuggerLocals(RunspaceTabViewModel runspace, IReadOnlyList<DebugVariableInfo> locals)
+    {
+        runspace.DebuggerLocals.Clear();
+        runspace.InspectorEntries.Clear();
+
+        foreach (var local in locals)
+        {
+            runspace.DebuggerLocals.Add(new DebuggerVariableViewModel(local));
+            runspace.InspectorEntries.Add(new PropertyEntryViewModel(local.Name, $"{local.TypeName} = {local.DisplayValue}"));
+        }
+
+        runspace.SelectedDebuggerLocal = runspace.DebuggerLocals.FirstOrDefault();
+        if (runspace.SelectedDebuggerLocal is not null)
+        {
+            UpdateInspectorFromValue(runspace, runspace.SelectedDebuggerLocal.RawValue ?? runspace.SelectedDebuggerLocal.DisplayValue);
+            runspace.InspectorSourceLabel = $"Debugger local {runspace.SelectedDebuggerLocal.Name}";
+        }
+        else
+        {
+            runspace.SelectedPropertyNode = null;
+            UpdateSelectedPropertyDetails(runspace);
+        }
+    }
+
+    private static int GetSelectedDebuggerFrameIndex(RunspaceTabViewModel runspace) =>
+        runspace.SelectedCallStackFrame?.Index ?? 0;
 
     private async Task TryCaptureHtmlSurfaceAsync(RunspaceTabViewModel runspace, object? rawValue, string outputText)
     {
@@ -1216,6 +1350,28 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         UpdateInspectorFromValue(runspace, runspace.SelectedOutput.RawValue);
+    }
+
+    private void UpdateInspectorFromDebuggerLocal(RunspaceTabViewModel runspace)
+    {
+        if (!runspace.IsDebuggerStopped || runspace.SelectedDebuggerLocal is null)
+        {
+            return;
+        }
+
+        UpdateInspectorFromValue(runspace, runspace.SelectedDebuggerLocal.RawValue ?? runspace.SelectedDebuggerLocal.DisplayValue);
+        runspace.InspectorSourceLabel = $"Debugger local {runspace.SelectedDebuggerLocal.Name}";
+    }
+
+    private void UpdateInspectorFromWatchEntry(RunspaceTabViewModel runspace)
+    {
+        if (!runspace.IsDebuggerStopped || runspace.SelectedWatchEntry is null)
+        {
+            return;
+        }
+
+        UpdateInspectorFromValue(runspace, runspace.SelectedWatchEntry.RawValue ?? runspace.SelectedWatchEntry.DisplayValue);
+        runspace.InspectorSourceLabel = $"Watch {runspace.SelectedWatchEntry.Expression}";
     }
 
     private void UpdateInspectorFromTarget(RunspaceTabViewModel runspace)
@@ -1392,6 +1548,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return rawValue.GetType().FullName ?? rawValue.GetType().Name;
     }
 
+    private static string DescribeObjectType(object? rawValue)
+    {
+        if (rawValue is null)
+        {
+            return "null";
+        }
+
+        return rawValue is System.Management.Automation.PSObject psObject
+            ? DescribeInspectorType(psObject)
+            : rawValue.GetType().FullName ?? rawValue.GetType().Name;
+    }
+
     private static void UpdateSelectedPropertyDetails(RunspaceTabViewModel runspace)
     {
         if (runspace.SelectedPropertyNode is null)
@@ -1513,6 +1681,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepOverCommand.NotifyCanExecuteChanged();
         StepOutCommand.NotifyCanExecuteChanged();
         EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
+        RemoveWatchExpressionCommand.NotifyCanExecuteChanged();
+        RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
+        ExportChartCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanExecuteAgainstRunspace() => SelectedRunspace is not null;
@@ -1528,6 +1699,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
 
     private bool CanOpenHtmlPreview() => SelectedRunspace?.HtmlDocumentUri is not null;
+
+    private bool CanExportChart() => SelectedRunspace?.ChartBars.Count > 0;
 
     public bool TryMoveCommandHistory(int direction)
     {
@@ -1976,10 +2149,63 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.ChartTitle = projection.Title;
         runspace.ChartMaximum = projection.Bars.Count == 0
             ? 1
-            : Math.Max(1, projection.Bars.Max(static bar => bar.Value));
+            : Math.Max(1, projection.Maximum);
+        runspace.ChartPointCount = projection.Bars.Count;
+        runspace.ChartTotal = projection.Total;
+        runspace.ChartAverage = projection.Average;
+        runspace.ChartMinimum = projection.Minimum;
         runspace.ChartSummaryText = projection.Bars.Count == 0
             ? "Chart projection will appear when numeric output is available."
-            : $"Projected {projection.Bars.Count} numeric result items.";
+            : $"Projected {projection.Bars.Count} numeric result items. Max {projection.Maximum:0.###}, Avg {projection.Average:0.###}.";
+        runspace.ChartExportStatus = projection.Bars.Count == 0
+            ? "Export chart data to CSV."
+            : "Chart data ready to export.";
+    }
+
+    private async Task ExportChartAsync()
+    {
+        var runspace = SelectedRunspace;
+        if (runspace is null || runspace.ChartBars.Count == 0)
+        {
+            return;
+        }
+
+        var exportDirectory = Path.Combine(_contentRoot, "Agentworking", "Exports");
+        Directory.CreateDirectory(exportDirectory);
+        var filePath = Path.Combine(exportDirectory, $"chart-{runspace.Name}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.csv");
+        var builder = new StringBuilder();
+        builder.AppendLine("Label,Value,DisplayValue,SharePercent");
+
+        foreach (var bar in runspace.ChartBars)
+        {
+            builder
+                .Append(EscapeCsv(bar.Label)).Append(',')
+                .Append(bar.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                .Append(EscapeCsv(bar.DisplayValue)).Append(',')
+                .Append(bar.SharePercent.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))
+                .AppendLine();
+        }
+
+        await File.WriteAllTextAsync(filePath, builder.ToString()).ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.ChartExportStatus = $"Exported chart data to {Path.GetFileName(filePath)}";
+            runspace.StatusText = runspace.ChartExportStatus;
+            StatusText = runspace.StatusText;
+        });
+    }
+
+    private static string EscapeCsv(string text)
+    {
+        if (!text.Contains(',', StringComparison.Ordinal) &&
+            !text.Contains('"', StringComparison.Ordinal) &&
+            !text.Contains('\n'))
+        {
+            return text;
+        }
+
+        return "\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
     }
 
     private void BeginTranscriptCommandBlock(RunspaceTabViewModel runspace, string commandText)

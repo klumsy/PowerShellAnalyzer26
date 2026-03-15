@@ -38,9 +38,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<PropertyNodeViewModel> PropertyTree { get; } = [];
 
-    public ObservableCollection<PropertyEntryViewModel> WatchEntries { get; } = [];
+    public ObservableCollection<DebuggerWatchEntryViewModel> WatchEntries { get; } = [];
 
-    public ObservableCollection<string> CallStack { get; } = [];
+    public ObservableCollection<DebuggerCallStackFrameViewModel> CallStackFrames { get; } = [];
+
+    public ObservableCollection<DebuggerVariableViewModel> DebuggerLocals { get; } = [];
 
     public ObservableCollection<string> ActiveBreakpoints { get; } = [];
 
@@ -137,6 +139,15 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _watchExpressionInput, value);
     }
 
+    public string CommandInputWatermark =>
+        IsDebuggerStopped
+            ? "Type a debugger command or watch expression and press the button"
+            : "Type a command or debugger expression and press the button";
+
+    public string CommandInputModeLabel => IsDebuggerStopped ? "Debug Console" : "Command";
+
+    public string CommandRunButtonText => IsDebuggerStopped ? "Eval" : "Run";
+
     private string _helpQuery = "Get-Process";
 
     public string HelpQuery
@@ -203,6 +214,46 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _chartSummaryText, value);
     }
 
+    private int _chartPointCount;
+
+    public int ChartPointCount
+    {
+        get => _chartPointCount;
+        set => SetProperty(ref _chartPointCount, value);
+    }
+
+    private double _chartTotal;
+
+    public double ChartTotal
+    {
+        get => _chartTotal;
+        set => SetProperty(ref _chartTotal, value);
+    }
+
+    private double _chartAverage;
+
+    public double ChartAverage
+    {
+        get => _chartAverage;
+        set => SetProperty(ref _chartAverage, value);
+    }
+
+    private double _chartMinimum;
+
+    public double ChartMinimum
+    {
+        get => _chartMinimum;
+        set => SetProperty(ref _chartMinimum, value);
+    }
+
+    private string _chartExportStatus = "Export chart data to CSV.";
+
+    public string ChartExportStatus
+    {
+        get => _chartExportStatus;
+        set => SetProperty(ref _chartExportStatus, value);
+    }
+
     private double _chartMaximum = 1;
 
     public double ChartMaximum
@@ -226,7 +277,15 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool IsDebuggerStopped
     {
         get => _isDebuggerStopped;
-        set => SetProperty(ref _isDebuggerStopped, value);
+        set
+        {
+            if (SetProperty(ref _isDebuggerStopped, value))
+            {
+                OnPropertyChanged(nameof(CommandInputWatermark));
+                OnPropertyChanged(nameof(CommandInputModeLabel));
+                OnPropertyChanged(nameof(CommandRunButtonText));
+            }
+        }
     }
 
     private OutputEntryViewModel? _selectedOutput;
@@ -235,6 +294,46 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         get => _selectedOutput;
         set => SetProperty(ref _selectedOutput, value);
+    }
+
+    private DebuggerVariableViewModel? _selectedDebuggerLocal;
+
+    public DebuggerVariableViewModel? SelectedDebuggerLocal
+    {
+        get => _selectedDebuggerLocal;
+        set => SetProperty(ref _selectedDebuggerLocal, value);
+    }
+
+    private DebuggerWatchEntryViewModel? _selectedWatchEntry;
+
+    public DebuggerWatchEntryViewModel? SelectedWatchEntry
+    {
+        get => _selectedWatchEntry;
+        set => SetProperty(ref _selectedWatchEntry, value);
+    }
+
+    private DebuggerCallStackFrameViewModel? _selectedCallStackFrame;
+
+    public DebuggerCallStackFrameViewModel? SelectedCallStackFrame
+    {
+        get => _selectedCallStackFrame;
+        set
+        {
+            if (ReferenceEquals(_selectedCallStackFrame, value))
+            {
+                return;
+            }
+
+            if (_selectedCallStackFrame is not null)
+            {
+                _selectedCallStackFrame.IsSelected = false;
+            }
+
+            if (SetProperty(ref _selectedCallStackFrame, value) && _selectedCallStackFrame is not null)
+            {
+                _selectedCallStackFrame.IsSelected = true;
+            }
+        }
     }
 
     private ProviderItemViewModel? _selectedProvider;
@@ -406,7 +505,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartBars.Clear();
         ChartTitle = "Result Chart";
         ChartMaximum = 1;
+        ChartPointCount = 0;
+        ChartTotal = 0;
+        ChartAverage = 0;
+        ChartMinimum = 0;
         ChartSummaryText = "Chart projection will appear when numeric output is available.";
+        ChartExportStatus = "Export chart data to CSV.";
     }
 
     public void AddCommandToHistory(string commandText)

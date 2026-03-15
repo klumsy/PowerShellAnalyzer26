@@ -17,6 +17,10 @@ public sealed class ChartProjectionServiceTests
             item => Assert.Equal(("1", 1d), (item.Label, item.Value)),
             item => Assert.Equal(("2", 2d), (item.Label, item.Value)),
             item => Assert.Equal(("3", 3d), (item.Label, item.Value)));
+        Assert.Equal(6d, projection.Total);
+        Assert.Equal(2d, projection.Average);
+        Assert.Equal(1d, projection.Minimum);
+        Assert.Equal(3d, projection.Maximum);
     }
 
     [Fact]
@@ -50,6 +54,7 @@ public sealed class ChartProjectionServiceTests
         var bar = Assert.Single(projection.Bars);
         Assert.Equal("Total", bar.Label);
         Assert.Equal(42d, bar.Value);
+        Assert.Equal(100d, bar.SharePercent);
     }
 
     [Fact]

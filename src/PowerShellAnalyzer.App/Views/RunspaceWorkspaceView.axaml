@@ -221,6 +221,7 @@
               <TextBlock Text="Global: F5 debug/continue, Shift+F5 stop, F6 run paragraph, F7 run line, F8 parse, F9 breakpoint, F10 step over, F11 step into, Shift+F11 step out, F4 property pane." TextWrapping="Wrap"/>
               <TextBlock Text="Bookmarks and Regions: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap"/>
               <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion." TextWrapping="Wrap"/>
+              <TextBlock Text="Debugger Workflow: use the right-side Call Stack, Locals, and Watch panes while stopped. The bottom command bar becomes the debug console, and Refresh updates locals and watches for the selected frame." TextWrapping="Wrap"/>
               <TextBlock Text="Transcript History: Cmd/Ctrl+[ older item, Cmd/Ctrl+] newer item, Cmd/Ctrl+Shift+[ collapse, Cmd/Ctrl+Shift+] expand, Cmd/Ctrl+Shift+\ focus latest history item. Inside transcript focus: Up/Down navigate, Left/Right collapse-expand, Home/End jump, Enter toggle." TextWrapping="Wrap"/>
               <TextBlock Text="Maintenance Note: keep this in-app help section up to date whenever hotkeys, focus rules, or workflow behavior change." TextWrapping="Wrap" FontStyle="Italic"/>
             </StackPanel>
@@ -347,31 +348,87 @@
         </DockPanel>
       </TabItem>
       <TabItem Header="Chart">
-        <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="8">
-          <StackPanel Spacing="4">
-            <TextBlock Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold"/>
-            <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" TextWrapping="Wrap"/>
-          </StackPanel>
-          <Border Grid.Row="1" Padding="12" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
-            <ListBox x:Name="ChartList"
-                     Tag="{Binding SelectedRunspace.ChartMaximum}"
-                     ItemsSource="{Binding SelectedRunspace.ChartBars}">
-              <ListBox.ItemTemplate>
-                <DataTemplate>
-                  <Grid ColumnDefinitions="160,*,Auto" ColumnSpacing="8">
-                    <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                    <ProgressBar Grid.Column="1"
-                                 Minimum="0"
-                                 Maximum="{Binding Tag, ElementName=ChartList}"
-                                 Value="{Binding Value}"
-                                 Height="18"
-                                 VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Text="{Binding DisplayValue}" VerticalAlignment="Center"/>
-                  </Grid>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-          </Border>
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel Spacing="4">
+              <TextBlock Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold"/>
+              <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Button Grid.Column="1"
+                    Content="Export CSV"
+                    Command="{Binding ExportChartCommand}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"/>
+          </Grid>
+          <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
+            <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <StackPanel Spacing="2">
+                <TextBlock Text="Points" FontSize="11"/>
+                <TextBlock Text="{Binding SelectedRunspace.ChartPointCount}" FontWeight="Bold" FontSize="18"/>
+              </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <StackPanel Spacing="2">
+                <TextBlock Text="Total" FontSize="11"/>
+                <TextBlock Text="{Binding SelectedRunspace.ChartTotal, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="18"/>
+              </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <StackPanel Spacing="2">
+                <TextBlock Text="Average" FontSize="11"/>
+                <TextBlock Text="{Binding SelectedRunspace.ChartAverage, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="18"/>
+              </StackPanel>
+            </Border>
+            <Border Grid.Column="3" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
+              <StackPanel Spacing="2">
+                <TextBlock Text="Minimum" FontSize="11"/>
+                <TextBlock Text="{Binding SelectedRunspace.ChartMinimum, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="18"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <Grid Grid.Row="2" RowDefinitions="*,Auto" RowSpacing="8">
+            <Border Padding="12" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
+              <TabControl>
+                <TabItem Header="Bars">
+                  <ListBox x:Name="ChartList"
+                           Tag="{Binding SelectedRunspace.ChartMaximum}"
+                           ItemsSource="{Binding SelectedRunspace.ChartBars}">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <Grid ColumnDefinitions="180,*,Auto,Auto" ColumnSpacing="8" Margin="0,2">
+                          <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                          <ProgressBar Grid.Column="1"
+                                       Minimum="0"
+                                       Maximum="{Binding Tag, ElementName=ChartList}"
+                                       Value="{Binding Value}"
+                                       Height="18"
+                                       VerticalAlignment="Center"/>
+                          <TextBlock Grid.Column="2" Text="{Binding DisplayValue}" VerticalAlignment="Center"/>
+                          <TextBlock Grid.Column="3"
+                                     Text="{Binding SharePercent, StringFormat={}{0:0.#}%}"
+                                     VerticalAlignment="Center"
+                                     FontSize="11"/>
+                        </Grid>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </TabItem>
+                <TabItem Header="Data">
+                  <DataGrid ItemsSource="{Binding SelectedRunspace.ChartBars}"
+                            AutoGenerateColumns="False"
+                            IsReadOnly="True">
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Label" Binding="{Binding Label}"/>
+                      <DataGridTextColumn Header="Value" Binding="{Binding Value}"/>
+                      <DataGridTextColumn Header="Display" Binding="{Binding DisplayValue}"/>
+                      <DataGridTextColumn Header="Share %" Binding="{Binding SharePercent}"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
+                </TabItem>
+              </TabControl>
+            </Border>
+            <TextBlock Grid.Row="1" Text="{Binding SelectedRunspace.ChartExportStatus}" TextWrapping="Wrap"/>
+          </Grid>
         </Grid>
       </TabItem>
     </TabControl>
@@ -458,19 +515,55 @@
               </StackPanel>
             </Border>
             <TextBlock Text="Call Stack" FontWeight="SemiBold"/>
-            <ListBox ItemsSource="{Binding SelectedRunspace.CallStack}" MaxHeight="160"/>
+            <ListBox x:Name="CallStackList"
+                     ItemsSource="{Binding SelectedRunspace.CallStackFrames}"
+                     SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame}"
+                     MaxHeight="180">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DebuggerCallStackFrameViewModel">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding DisplayText}" FontSize="11" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Text="Locals" FontWeight="SemiBold"/>
+            <ListBox x:Name="DebuggerLocalsList"
+                     ItemsSource="{Binding SelectedRunspace.DebuggerLocals}"
+                     SelectedItem="{Binding SelectedRunspace.SelectedDebuggerLocal}"
+                     MaxHeight="180">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DebuggerVariableViewModel">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding TypeName}" FontSize="11" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding DisplayValue}" FontSize="11" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
             <TextBlock Text="Watch" FontWeight="SemiBold"/>
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
               <TextBox Text="{Binding SelectedRunspace.WatchExpressionInput}" Watermark="Debugger expression"/>
               <Button Grid.Column="1" Content="Eval" Command="{Binding EvaluateWatchExpressionCommand}"/>
+              <Button Grid.Column="2" Content="Refresh" Command="{Binding RefreshDebuggerStateCommand}"/>
+              <Button Grid.Column="3" Content="Remove" Command="{Binding RemoveWatchExpressionCommand}"/>
             </Grid>
-            <ListBox ItemsSource="{Binding SelectedRunspace.WatchEntries}" MaxHeight="140">
+            <ListBox x:Name="WatchList"
+                     ItemsSource="{Binding SelectedRunspace.WatchEntries}"
+                     SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
+                     MaxHeight="180">
               <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:PropertyEntryViewModel">
-                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
-                  </Grid>
+                <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
+                  <StackPanel Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBlock Text="{Binding Expression}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                      <TextBlock Grid.Column="1" Text="{Binding Status}" FontSize="11" HorizontalAlignment="Right"/>
+                    </Grid>
+                    <TextBlock Text="{Binding TypeName}" FontSize="11" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding DisplayValue}" FontSize="11" TextWrapping="Wrap"/>
+                  </StackPanel>
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
@@ -485,16 +578,18 @@
 
     <!-- Command Bar -->
     <Border Grid.ColumnSpan="2" Grid.Row="1" Padding="4" BorderBrush="{DynamicResource ThemeBorderMidBrush}" BorderThickness="1,1,0,0">
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" RowDefinitions="Auto,Auto">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8" RowDefinitions="Auto,Auto">
+        <TextBlock Text="{Binding SelectedRunspace.CommandInputModeLabel}" VerticalAlignment="Center" FontWeight="SemiBold"/>
         <TextBox x:Name="CommandBox"
-                 Watermark="Type a command or debugger expression and press the button"
+                 Grid.Column="1"
+                 Watermark="{Binding SelectedRunspace.CommandInputWatermark}"
                  Text="{Binding SelectedRunspace.CommandText}"/>
-        <Button Grid.Column="1" Content="Run" Command="{Binding RunCommandCommand}"/>
-        <Button Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
-        <Button Grid.Column="3" Content="Stop" Command="{Binding StopCommand}"/>
+        <Button Grid.Column="2" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
+        <Button Grid.Column="3" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
+        <Button Grid.Column="4" Content="Stop" Command="{Binding StopCommand}"/>
         <ListBox Grid.Row="1"
                  x:Name="SuggestionList"
-                 Grid.ColumnSpan="4"
+                 Grid.ColumnSpan="5"
                  ItemsSource="{Binding SelectedRunspace.CommandSuggestions}"
                  SelectedItem="{Binding SelectedRunspace.SelectedCommandSuggestion}"
                  MaxHeight="120">

@@ -46,6 +46,8 @@ public sealed class MainWindowUiTests
         Assert.Contains("Count", runspace.VisibleResultColumns);
         Assert.True(runspace.VisibleResultRows.Count >= 2);
         Assert.Equal(2, runspace.ChartBars.Count);
+        Assert.Equal(10d, runspace.ChartTotal);
+        Assert.Equal(5d, runspace.ChartAverage);
 
         var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "results-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(screenshotPath));
@@ -57,6 +59,10 @@ public sealed class MainWindowUiTests
         await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 6);
         var chartScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "chart-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(chartScreenshotPath));
+
+        await shell.ViewModel.ExportChartCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.ChartExportStatus.Contains("Exported chart data", StringComparison.Ordinal));
+        Assert.True(Directory.GetFiles(Path.Combine(shell.ContentRoot, "Agentworking", "Exports"), "chart-*.csv").Length > 0);
     }
 
     [AvaloniaFact]
@@ -671,6 +677,66 @@ public sealed class MainWindowUiTests
             !runspace.IsDebuggerStopped &&
             document.CurrentExecutionLine is null,
             timeoutMs: 12000);
+    }
+
+    [AvaloniaFact]
+    public async Task DebuggerPaneShowsFramesLocalsAndFrameScopedWatches()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            function Invoke-Outer {
+                $outerValue = 'outer-value'
+                Invoke-Inner
+            }
+
+            function Invoke-Inner {
+                $innerValue = 'inner-value'
+                Write-Output $innerValue
+            }
+
+            Invoke-Outer
+            """;
+        document.CaretLine = 8;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("Write-Output $innerValue", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(8));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.IsDebuggerStopped &&
+            runspace.CallStackFrames.Count >= 2,
+            timeoutMs: 12000);
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.DebuggerLocals.Any(local => string.Equals(local.Name, "innerValue", StringComparison.Ordinal)));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedCallStackFrame = runspace.CallStackFrames.First(frame =>
+                frame.FrameInfo.Locals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal)));
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.DebuggerLocals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal)));
+
+        runspace.WatchExpressionInput = "$outerValue";
+        await shell.ViewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.WatchEntries.Any(entry =>
+                string.Equals(entry.Expression, "$outerValue", StringComparison.Ordinal) &&
+                entry.DisplayValue.Contains("outer-value", StringComparison.Ordinal)));
+
+        var debuggerScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "debugger-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(debuggerScreenshotPath));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
     }
 
     [AvaloniaFact]

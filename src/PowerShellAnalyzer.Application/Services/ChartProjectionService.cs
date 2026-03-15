@@ -12,33 +12,50 @@ public sealed class ChartProjectionService : IChartProjectionService
     {
         ArgumentNullException.ThrowIfNull(values);
 
-        var bars = new List<ChartBarPoint>();
+        var points = new List<(string Label, double Value, string DisplayValue)>();
         var index = 1;
 
         foreach (var value in values)
         {
             if (TryProjectValue(value, index, out var point))
             {
-                bars.Add(point);
+                points.Add(point);
             }
 
             index++;
-            if (bars.Count == 20)
+            if (points.Count == 20)
             {
                 break;
             }
         }
 
-        return new ChartProjection("Result Chart", bars);
+        if (points.Count == 0)
+        {
+            return new ChartProjection("Result Chart", Array.Empty<ChartBarPoint>(), 0, 0, 0, 0);
+        }
+
+        var total = points.Sum(static point => point.Value);
+        var maximum = points.Max(static point => point.Value);
+        var minimum = points.Min(static point => point.Value);
+        var average = total / points.Count;
+        var bars = points
+            .Select(point => new ChartBarPoint(
+                point.Label,
+                point.Value,
+                point.DisplayValue,
+                total == 0 ? 0 : (point.Value / total) * 100d))
+            .ToArray();
+
+        return new ChartProjection("Result Chart", bars, total, average, minimum, maximum);
     }
 
-    private static bool TryProjectValue(object? value, int index, out ChartBarPoint point)
+    private static bool TryProjectValue(object? value, int index, out (string Label, double Value, string DisplayValue) point)
     {
         point = default!;
 
         if (TryConvertNumber(value, out var numericValue))
         {
-            point = new ChartBarPoint(index.ToString(CultureInfo.InvariantCulture), numericValue, numericValue.ToString("0.###", CultureInfo.InvariantCulture));
+            point = (index.ToString(CultureInfo.InvariantCulture), numericValue, numericValue.ToString("0.###", CultureInfo.InvariantCulture));
             return true;
         }
 
@@ -53,7 +70,7 @@ public sealed class ChartProjectionService : IChartProjectionService
             {
                 if (TryConvertNumber(entry.Value, out numericValue))
                 {
-                    point = new ChartBarPoint(entry.Key?.ToString() ?? $"Item {index}", numericValue, numericValue.ToString("0.###", CultureInfo.InvariantCulture));
+                    point = (entry.Key?.ToString() ?? $"Item {index}", numericValue, numericValue.ToString("0.###", CultureInfo.InvariantCulture));
                     return true;
                 }
             }
@@ -82,7 +99,7 @@ public sealed class ChartProjectionService : IChartProjectionService
             return false;
         }
 
-        point = new ChartBarPoint(label, numericCandidate.Value, numericCandidate.Value.ToString("0.###", CultureInfo.InvariantCulture));
+        point = (label, numericCandidate.Value, numericCandidate.Value.ToString("0.###", CultureInfo.InvariantCulture));
         return true;
     }
 

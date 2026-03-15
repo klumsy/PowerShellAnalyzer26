@@ -38,5 +38,8 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default);
 
-    Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, CancellationToken cancellationToken = default);
+    Task<ExecutionSummary> ExecuteDebuggerCommandAsync(
+        string commandText,
+        int frameIndex = 0,
+        CancellationToken cancellationToken = default);
 }

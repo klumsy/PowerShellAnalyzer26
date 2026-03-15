@@ -6,6 +6,7 @@ public sealed record DebugStopInfo(
     int Column,
     string FunctionName,
     string InvocationName,
+    int ActiveFrameIndex,
     IReadOnlyList<BreakpointInfo> Breakpoints,
-    IReadOnlyList<string> CallStack,
+    IReadOnlyList<DebugCallStackFrameInfo> CallStack,
     IReadOnlyList<DebugVariableInfo> Locals);
