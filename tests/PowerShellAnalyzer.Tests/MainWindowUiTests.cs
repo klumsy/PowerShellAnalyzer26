@@ -106,6 +106,12 @@ public sealed class MainWindowUiTests
             $"Property grid is not using the inspector width well: grid={propertyGrid.Bounds.Width}, inspector={inspector.Bounds.Width}");
         Assert.False(detailsPanel.IsVisible);
 
+        var originalNameWidth = propertyGrid.NameWidth;
+        await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 320);
+        await UiTestHost.WaitForAsync(() => propertyGrid.NameWidth > originalNameWidth);
+        Assert.True(propertyGrid.NameWidth > originalNameWidth,
+            $"Property grid NameWidth did not grow with inspector width: original={originalNameWidth}, current={propertyGrid.NameWidth}");
+
         await Dispatcher.UIThread.InvokeAsync(() => detailsToggle.IsChecked = true);
         await UiTestHost.WaitForAsync(() => detailsPanel.IsVisible && detailsPanel.Bounds.Width > 0);
 

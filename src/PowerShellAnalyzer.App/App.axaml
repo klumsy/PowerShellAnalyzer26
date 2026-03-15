@@ -62,8 +62,8 @@
 	        </Style>
 
 	        <Style Selector="ToggleButton.workbench.toolbar">
-	            <Setter Property="Padding" Value="6,2" />
-	            <Setter Property="MinHeight" Value="22" />
+	            <Setter Property="Padding" Value="5,1" />
+	            <Setter Property="MinHeight" Value="20" />
 	        </Style>
 
 	        <Style Selector="Button.workbench.icon">
@@ -110,9 +110,9 @@
 	        </Style>
 
 	        <Style Selector="TabControl.inspector-mode-tabs TabItem">
-	            <Setter Property="Padding" Value="4,1" />
-	            <Setter Property="MinHeight" Value="18" />
-	            <Setter Property="FontSize" Value="10" />
+	            <Setter Property="Padding" Value="4,0" />
+	            <Setter Property="MinHeight" Value="16" />
+	            <Setter Property="FontSize" Value="9.5" />
 	            <Setter Property="Margin" Value="0,0,2,0" />
 	        </Style>
 
@@ -121,9 +121,9 @@
 	        </Style>
 
 	        <Style Selector="TabControl.inspector-secondary-tabs TabItem">
-	            <Setter Property="Padding" Value="4,1" />
-	            <Setter Property="MinHeight" Value="18" />
-	            <Setter Property="FontSize" Value="10" />
+	            <Setter Property="Padding" Value="4,0" />
+	            <Setter Property="MinHeight" Value="16" />
+	            <Setter Property="FontSize" Value="9.5" />
 	            <Setter Property="Margin" Value="0,0,2,0" />
 	        </Style>
 
@@ -145,19 +145,28 @@
         </Style>
 
         <Style Selector="pg|PropertyGrid TextBox">
-            <Setter Property="MinHeight" Value="20" />
-            <Setter Property="Padding" Value="3,1" />
+            <Setter Property="MinHeight" Value="18" />
+            <Setter Property="Padding" Value="2,0" />
             <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="BorderThickness" Value="1" />
         </Style>
 
         <Style Selector="pg|PropertyGrid ComboBox">
-            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="MinHeight" Value="18" />
             <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="CornerRadius" Value="0" />
         </Style>
 
         <Style Selector="pg|PropertyGrid NumericUpDown">
-            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="MinHeight" Value="18" />
             <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="CornerRadius" Value="0" />
+        </Style>
+
+        <Style Selector="pg|PropertyGrid CheckBox">
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
 
         <Style Selector="TreeView.compact-tree TreeViewItem">
