@@ -5,7 +5,6 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using AvaloniaEdit;
 using Avalonia.Input;
-using Avalonia.PropertyGrid.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
@@ -36,7 +35,7 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
-    public async Task WorkbenchUsesWideTreeGridsAndPropertyGridControls()
+    public async Task WorkbenchUsesWideTreeGridsAndInspectorSheetControls()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
@@ -88,26 +87,34 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() =>
             !runspace.IsBusy &&
             runspace.InspectorTargets.Count > 0 &&
+            runspace.InspectorEntries.Count > 0 &&
             runspace.CurrentInspectorRawValue is not null);
 
         var inspector = shell.Window.FindControl<Border>("InspectorPane");
-        var detailsToggle = shell.Window.GetVisualDescendants()
-            .OfType<ToggleButton>()
-            .FirstOrDefault(button => string.Equals(button.Name, "InspectorDetailsToggle", StringComparison.Ordinal));
-        var detailsPanel = shell.Window.GetVisualDescendants()
-            .OfType<Border>()
-            .FirstOrDefault(border => string.Equals(border.Name, "InspectorDetailsPanel", StringComparison.Ordinal));
-        var propertyGrid = shell.Window.GetVisualDescendants().OfType<PropertyGrid>().FirstOrDefault();
-
         Assert.NotNull(inspector);
+
+        await UiTestHost.WaitForAsync(() =>
+            shell.Window.GetVisualDescendants().OfType<InspectorToolView>().Any());
+
+        var inspectorView = shell.Window.GetVisualDescendants()
+            .OfType<InspectorToolView>()
+            .First();
+
+        await UiTestHost.WaitForAsync(() =>
+            inspectorView.GetVisualDescendants().OfType<ListBox>().Any());
+
+        var detailsToggle = inspectorView.FindControl<ToggleButton>("InspectorDetailsToggle");
+        var detailsPanel = inspectorView.GetVisualDescendants()
+            .OfType<Border>()
+            .First(border => string.Equals(border.Name, "InspectorDetailsPanel", StringComparison.Ordinal));
+        var propertySheetHost = inspectorView.FindControl<Border>("InspectorPropertyGridHost");
         Assert.NotNull(detailsToggle);
-        Assert.NotNull(detailsPanel);
-        Assert.NotNull(propertyGrid);
+        Assert.NotNull(propertySheetHost);
 
         await UiTestHost.WaitForAsync(() =>
             inspector.Bounds.Width > 0 &&
             detailsToggle.Bounds.Height > 0 &&
-            propertyGrid.Bounds.Width > 0);
+            propertySheetHost.Bounds.Width > 0);
 
         await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 240);
         await UiTestHost.WaitForAsync(() => Math.Abs(inspector.Bounds.Width - 240) < 1);
@@ -115,21 +122,21 @@ public sealed class MainWindowUiTests
         Assert.True(File.Exists(narrowScreenshotPath));
 
         Assert.True(detailsToggle.Bounds.Height <= 26, $"Details toggle too tall: {detailsToggle.Bounds.Height}");
-        Assert.True(propertyGrid.Bounds.Width >= inspector.Bounds.Width - 36,
-            $"Property grid is not using the inspector width well: grid={propertyGrid.Bounds.Width}, inspector={inspector.Bounds.Width}");
+        Assert.True(propertySheetHost.Bounds.Width >= inspector.Bounds.Width - 32,
+            $"Inspector sheet is not using the inspector width well: host={propertySheetHost.Bounds.Width}, inspector={inspector.Bounds.Width}");
         Assert.False(detailsPanel.IsVisible);
 
-        var originalNameWidth = propertyGrid.NameWidth;
+        var originalSheetWidth = propertySheetHost.Bounds.Width;
         await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 320);
-        await UiTestHost.WaitForAsync(() => propertyGrid.NameWidth > originalNameWidth);
+        await UiTestHost.WaitForAsync(() => propertySheetHost.Bounds.Width > originalSheetWidth);
         var mediumScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-medium.png", shell.ContentRoot);
         Assert.True(File.Exists(mediumScreenshotPath));
-        Assert.True(propertyGrid.NameWidth > originalNameWidth,
-            $"Property grid NameWidth did not grow with inspector width: original={originalNameWidth}, current={propertyGrid.NameWidth}");
+        Assert.True(propertySheetHost.Bounds.Width > originalSheetWidth,
+            $"Inspector sheet width did not grow with inspector width: original={originalSheetWidth}, current={propertySheetHost.Bounds.Width}");
 
-        var mediumNameWidth = propertyGrid.NameWidth;
+        var mediumSheetWidth = propertySheetHost.Bounds.Width;
         await Dispatcher.UIThread.InvokeAsync(() => inspector.Width = 420);
-        await UiTestHost.WaitForAsync(() => propertyGrid.NameWidth > mediumNameWidth);
+        await UiTestHost.WaitForAsync(() => propertySheetHost.Bounds.Width > mediumSheetWidth);
         var wideScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "inspector-wide.png", shell.ContentRoot);
         Assert.True(File.Exists(wideScreenshotPath));
 

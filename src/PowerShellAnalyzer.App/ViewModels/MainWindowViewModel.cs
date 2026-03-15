@@ -1652,9 +1652,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var filter = runspace.InspectorSearchText.Trim();
 
-        foreach (var entry in snapshot.SummaryEntries.Where(entry => MatchesInspectorFilter(filter, entry.Name, entry.Value)))
+        foreach (var entry in BuildInspectorEntries(runspace, filter))
         {
-            runspace.InspectorEntries.Add(new PropertyEntryViewModel(entry.Name, entry.Value));
+            runspace.InspectorEntries.Add(entry);
         }
 
         foreach (var node in snapshot.Tree.Select(node => ToFilteredPropertyNodeViewModel(node, filter)).Where(static node => node is not null))
@@ -1689,6 +1689,123 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         return values.Any(value => value?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true);
     }
+
+    private IEnumerable<PropertyEntryViewModel> BuildInspectorEntries(RunspaceTabViewModel runspace, string filter)
+    {
+        var rawValue = runspace.CurrentInspectorRawValue;
+        if (rawValue is null)
+        {
+            yield break;
+        }
+
+        foreach (var property in System.Management.Automation.PSObject.AsPSObject(rawValue).Properties
+                     .Where(static property => property is not null && property.IsGettable))
+        {
+            object? propertyValue;
+            string displayValue;
+
+            try
+            {
+                propertyValue = property.Value;
+                displayValue = FormatInspectorPropertyValue(propertyValue);
+            }
+            catch (Exception exception)
+            {
+                propertyValue = null;
+                displayValue = $"<error: {exception.Message}>";
+            }
+
+            var type = ResolveInspectorPropertyType(property, propertyValue);
+            var typeName = type?.Name ?? property.TypeNameOfValue ?? string.Empty;
+
+            if (!MatchesInspectorFilter(filter, property.Name, displayValue, typeName))
+            {
+                continue;
+            }
+
+            var isEditable = property.IsSettable && IsSupportedInspectorEditType(type);
+            var enumOptions = type is not null && ResolveUnderlyingInspectorType(type)?.IsEnum == true
+                ? Enum.GetNames(ResolveUnderlyingInspectorType(type)!)
+                : null;
+
+            Func<object?, string?>? commit = null;
+            if (isEditable)
+            {
+                commit = value =>
+                {
+                    try
+                    {
+                        property.Value = value;
+                        UpdateInspectorFromValue(runspace, rawValue);
+                        return null;
+                    }
+                    catch (Exception exception)
+                    {
+                        return exception.Message;
+                    }
+                };
+            }
+
+            var entry = new PropertyEntryViewModel(
+                property.Name,
+                displayValue,
+                typeName,
+                isEditable,
+                type,
+                enumOptions,
+                commit);
+
+            entry.UpdateCurrentValue(propertyValue);
+            yield return entry;
+        }
+    }
+
+    private static Type? ResolveInspectorPropertyType(System.Management.Automation.PSPropertyInfo property, object? value)
+    {
+        if (value is not null)
+        {
+            return value.GetType();
+        }
+
+        return null;
+    }
+
+    private static Type? ResolveUnderlyingInspectorType(Type? type) =>
+        type is null ? null : Nullable.GetUnderlyingType(type) ?? type;
+
+    private static bool IsSupportedInspectorEditType(Type? type)
+    {
+        var underlyingType = ResolveUnderlyingInspectorType(type);
+        if (underlyingType is null)
+        {
+            return false;
+        }
+
+        return underlyingType == typeof(string) ||
+               underlyingType == typeof(bool) ||
+               underlyingType.IsEnum ||
+               underlyingType == typeof(byte) ||
+               underlyingType == typeof(sbyte) ||
+               underlyingType == typeof(short) ||
+               underlyingType == typeof(ushort) ||
+               underlyingType == typeof(int) ||
+               underlyingType == typeof(uint) ||
+               underlyingType == typeof(long) ||
+               underlyingType == typeof(ulong) ||
+               underlyingType == typeof(float) ||
+               underlyingType == typeof(double) ||
+               underlyingType == typeof(decimal) ||
+               underlyingType == typeof(char);
+    }
+
+    private static string FormatInspectorPropertyValue(object? value) =>
+        value switch
+        {
+            null => string.Empty,
+            bool boolValue => boolValue ? "True" : "False",
+            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            _ => value.ToString() ?? string.Empty
+        };
 
     private static PropertyNodeViewModel? ToFilteredPropertyNodeViewModel(ObjectInspectionNode node, string filter)
     {

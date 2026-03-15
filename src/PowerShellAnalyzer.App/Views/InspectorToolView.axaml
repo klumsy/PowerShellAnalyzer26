@@ -1,21 +1,18 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
-             xmlns:pg="clr-namespace:Avalonia.PropertyGrid.Controls;assembly=Avalonia.PropertyGrid"
-             xmlns:pgvm="clr-namespace:Avalonia.PropertyGrid.ViewModels;assembly=Avalonia.PropertyGrid"
              x:Class="PowerShellAnalyzer.App.Views.InspectorToolView"
              x:Name="InspectorPropertyGridControl">
   <Grid Margin="1"
-        RowDefinitions="Auto,*,Auto"
-        RowSpacing="3"
+        RowDefinitions="Auto,*,Auto,*"
+        RowSpacing="2"
         x:DataType="vm:MainWindowViewModel">
       <Border Background="{DynamicResource ThemeControlLowBrush}"
               Padding="4,2"
               BorderBrush="{DynamicResource ThemeBorderLowBrush}"
               BorderThickness="0,0,0,1"
               CornerRadius="4">
-        <Grid RowDefinitions="Auto,Auto" RowSpacing="2">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
             <TextBlock Text="{Binding SelectedRunspace.InspectorSourceLabel}"
                        FontWeight="SemiBold"
                        FontSize="10.5"
@@ -29,9 +26,23 @@
                        VerticalAlignment="Center"
                        TextAlignment="Right"
                        TextTrimming="CharacterEllipsis"/>
-          </Grid>
+        </Grid>
+      </Border>
 
-          <Grid Grid.Row="1" ColumnDefinitions="1.18*,0.82*" ColumnSpacing="3">
+      <Border Grid.Row="1"
+              x:Name="InspectorPropertyGridHost"
+              Margin="0,1,0,0"
+              Background="{DynamicResource ThemeControlLowBrush}"
+              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+              BorderThickness="1"
+              CornerRadius="4"
+              Padding="0">
+        <Grid RowDefinitions="Auto,*"
+              Grid.IsSharedSizeScope="True"
+              RowSpacing="0">
+          <Grid Margin="4,3,4,0"
+                ColumnDefinitions="1.18*,0.82*"
+                ColumnSpacing="4">
             <ComboBox Grid.Column="0"
                       Classes="workbench-input"
                       MinHeight="18"
@@ -59,95 +70,103 @@
                      Text="{Binding SelectedRunspace.InspectorSearchText}"
                      Watermark="Filter"/>
           </Grid>
+
+          <ListBox Grid.Row="1"
+                   x:Name="InspectorPropertySheetList"
+                   Margin="0,3,0,0"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   HorizontalAlignment="Stretch"
+                   ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
+                   SelectedItem="{Binding SelectedRunspace.SelectedInspectorEntry}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:PropertyEntryViewModel">
+                <Border BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="0">
+                  <Grid ColumnDefinitions="Auto,1,*"
+                        ColumnSpacing="0"
+                        MinHeight="22">
+                    <TextBlock Grid.Column="0"
+                               Margin="8,3,8,3"
+                               Width="{Binding #InspectorPropertyGridControl.NameColumnWidth}"
+                               Text="{Binding Name}"
+                               FontSize="10.5"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+
+                    <Border Grid.Column="1"
+                            Background="{DynamicResource ThemeBorderMidBrush}"/>
+
+                    <Grid Grid.Column="2"
+                          Margin="8,0,4,0"
+                          HorizontalAlignment="Stretch"
+                          DoubleTapped="OnInspectorValueCellDoubleTapped">
+                      <TextBlock x:Name="InspectorValueDisplay"
+                                 IsVisible="{Binding IsDisplayCellVisible}"
+                                 Text="{Binding DisplayValue}"
+                                 FontSize="10.5"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis"/>
+
+                      <TextBox IsVisible="{Binding IsTextEditorVisible}"
+                               Background="{DynamicResource ThemeControlMidBrush}"
+                               BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                               BorderThickness="1"
+                               Padding="4,1"
+                               Text="{Binding EditableText, Mode=TwoWay}"
+                               HorizontalAlignment="Stretch"
+                               VerticalContentAlignment="Center"
+                               LostFocus="OnInspectorTextEditorLostFocus"
+                               KeyDown="OnInspectorTextEditorKeyDown"/>
+
+                      <CheckBox IsVisible="{Binding IsBooleanEditor}"
+                                IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Left"
+                                Margin="0"/>
+
+                      <ComboBox IsVisible="{Binding IsEnumEditorVisible}"
+                                Classes="workbench-input"
+                                MinHeight="18"
+                                ItemsSource="{Binding EnumOptions}"
+                                SelectedItem="{Binding SelectedEnumOption, Mode=TwoWay}"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center"/>
+                    </Grid>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </Grid>
       </Border>
 
-      <Border Grid.Row="1"
-              x:Name="InspectorPropertyGridHost"
-              Margin="1,1,1,0"
+      <Border Grid.Row="2"
               Background="{DynamicResource ThemeControlLowBrush}"
               BorderBrush="{DynamicResource ThemeBorderLowBrush}"
               BorderThickness="1"
               CornerRadius="4"
-              Padding="0">
-        <pg:PropertyGrid x:Name="InspectorPropertyGridSurface"
-                         DataContext="{Binding SelectedRunspace.CurrentInspectorRawValue}"
-                         IsHeaderVisible="False"
-                         IsTitleVisible="False"
-                         IsCategoryVisible="False"
-                         IsQuickFilterVisible="False"
-                         IsAutoNameWidth="False"
-                         LayoutStyle="{x:Static pgvm:PropertyGridLayoutStyle.Inline}"
-                         CellEditAlignment="{x:Static pgvm:CellEditAlignmentType.Stretch}"
-                         NameWidth="88"
-                         HorizontalAlignment="Stretch"
-                         VerticalAlignment="Stretch">
-          <pg:PropertyGrid.TopHeaderContent>
-            <Grid Margin="2,2,2,0"
-                  x:CompileBindings="False"
-                  DataContext="{Binding #InspectorPropertyGridControl.DataContext}"
-                  ColumnDefinitions="1.14*,0.86*"
-                  ColumnSpacing="3">
-              <ComboBox Grid.Column="0"
-                        Classes="workbench-input"
+              Padding="4,2">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+          <ToggleButton x:Name="InspectorDetailsToggle"
+                        Classes="workbench toolbar"
+                        Content="Details"
                         MinHeight="18"
-                        ItemsSource="{Binding SelectedRunspace.InspectorTargets}"
-                        SelectedItem="{Binding SelectedRunspace.SelectedInspectorTarget}">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="vm:InspectorTargetViewModel">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                      <TextBlock Text="{Binding DisplayName}"
-                                 FontWeight="SemiBold"
-                                 FontSize="10.5"
-                                 TextTrimming="CharacterEllipsis"/>
-                      <TextBlock Grid.Column="1"
-                                 Text="{Binding TypeName}"
-                                 FontSize="9"
-                                 Opacity="0.72"
-                                 TextTrimming="CharacterEllipsis"/>
-                    </Grid>
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-              <TextBox Grid.Column="1"
-                       Classes="workbench-input"
-                       MinHeight="18"
-                       Text="{Binding SelectedRunspace.InspectorSearchText}"
-                       Watermark="Filter"/>
-            </Grid>
-          </pg:PropertyGrid.TopHeaderContent>
-
-          <pg:PropertyGrid.BottomContent>
-            <Border Margin="2,0,2,2"
-                    x:CompileBindings="False"
-                    DataContext="{Binding #InspectorPropertyGridControl.DataContext}"
-                    Background="{DynamicResource ThemeControlMidBrush}"
-                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-                    BorderThickness="1,1,1,0"
-                    Padding="2,1">
-              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
-                <ToggleButton x:Name="InspectorDetailsToggle"
-                              Classes="workbench toolbar"
-                              Content="Details"
-                              MinWidth="44"
-                              HorizontalAlignment="Left"
-                              ToolTip.Tip="{Binding SelectedRunspace.InspectorStatsText}"/>
-                <TextBlock Grid.Column="1"
-                           Text="{Binding SelectedRunspace.InspectorStatsText}"
-                           FontSize="8.5"
-                           Opacity="0.55"
-                           TextAlignment="Right"
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis"/>
-              </Grid>
-            </Border>
-          </pg:PropertyGrid.BottomContent>
-        </pg:PropertyGrid>
+                        Padding="5,1"/>
+          <TextBlock Grid.Column="1"
+                     FontSize="9"
+                     Opacity="0.6"
+                     VerticalAlignment="Center"
+                     Text="Tree and raw detail views"
+                     TextTrimming="CharacterEllipsis"/>
+        </Grid>
       </Border>
 
-      <Border Grid.Row="2"
+      <Border Grid.Row="3"
               x:Name="InspectorDetailsPanel"
-              Margin="1,0,1,1"
+              x:CompileBindings="False"
+              Margin="0,0,0,1"
               Background="{DynamicResource ThemeControlLowBrush}"
               BorderBrush="{DynamicResource ThemeBorderLowBrush}"
               BorderThickness="1"

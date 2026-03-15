@@ -11,6 +11,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     private bool _boolValue;
     private string? _selectedEnumOption;
     private string _errorText = string.Empty;
+    private bool _isEditing;
 
     public PropertyEntryViewModel(
         string name,
@@ -49,6 +50,28 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     public bool IsTextEditor => IsEditable && !IsBooleanEditor && !IsEnumEditor;
 
     public bool IsReadOnly => !IsEditable;
+
+    public bool SupportsInlineEditor => IsTextEditor || IsEnumEditor;
+
+    public bool IsEditing
+    {
+        get => _isEditing;
+        private set
+        {
+            if (SetProperty(ref _isEditing, value))
+            {
+                OnPropertyChanged(nameof(IsDisplayCellVisible));
+                OnPropertyChanged(nameof(IsTextEditorVisible));
+                OnPropertyChanged(nameof(IsEnumEditorVisible));
+            }
+        }
+    }
+
+    public bool IsDisplayCellVisible => !IsBooleanEditor && !IsEditing;
+
+    public bool IsTextEditorVisible => IsTextEditor && IsEditing;
+
+    public bool IsEnumEditorVisible => IsEnumEditor && IsEditing;
 
     public IReadOnlyList<string> EnumOptions { get; }
 
@@ -108,6 +131,23 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
+    public void BeginEdit()
+    {
+        if (!SupportsInlineEditor)
+        {
+            return;
+        }
+
+        IsEditing = true;
+    }
+
+    public void CancelEdit()
+    {
+        EditableText = DisplayValue;
+        ErrorText = string.Empty;
+        IsEditing = false;
+    }
+
     public void UpdateCurrentValue(object? rawValue)
     {
         DisplayValue = FormatValue(rawValue);
@@ -124,6 +164,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
             _selectedEnumOption = rawValue.ToString();
             OnPropertyChanged(nameof(SelectedEnumOption));
         }
+
+        IsEditing = false;
     }
 
     public void CommitEditedText()
@@ -162,6 +204,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         {
             DisplayValue = FormatValue(value);
             EditableText = DisplayValue;
+            IsEditing = false;
         }
     }
 
