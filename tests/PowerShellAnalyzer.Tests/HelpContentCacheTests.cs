@@ -14,13 +14,13 @@ public sealed class HelpContentCacheTests
         var first = await cache.GetOrAddAsync("Get-Process", _ =>
         {
             invocationCount++;
-            return Task.FromResult(new HelpContent("Get-Process", "synopsis", "full", "detailed", "concise", "examples"));
+            return Task.FromResult(new HelpContent("Get-Process", "synopsis", "<html>rich</html>", "full", "detailed", "concise", "examples"));
         });
 
         var second = await cache.GetOrAddAsync(" get-process ", _ =>
         {
             invocationCount++;
-            return Task.FromResult(new HelpContent("Get-Process", "other", "other", "other", "other", "other"));
+            return Task.FromResult(new HelpContent("Get-Process", "other", "<html>other</html>", "other", "other", "other", "other"));
         });
 
         Assert.Equal(1, invocationCount);
@@ -43,7 +43,7 @@ public sealed class HelpContentCacheTests
         var recovered = await cache.GetOrAddAsync("Get-Item", _ =>
         {
             invocationCount++;
-            return Task.FromResult(new HelpContent("Get-Item", "synopsis", "full", "detailed", "concise", "examples"));
+            return Task.FromResult(new HelpContent("Get-Item", "synopsis", "<html>rich</html>", "full", "detailed", "concise", "examples"));
         });
 
         Assert.Equal(2, invocationCount);

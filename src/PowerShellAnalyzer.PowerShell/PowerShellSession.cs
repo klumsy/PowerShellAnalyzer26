@@ -39,6 +39,7 @@ public sealed class PowerShellSession : IPowerShellSession
         _host = new SessionPsHost(this);
         _runspace = RunspaceFactory.CreateRunspace(_host, InitialSessionState.CreateDefault2());
         _runspace.Open();
+        InitializeInternalCommands();
         _runspace.Debugger.SetDebugMode(DebugModes.LocalScript);
         _runspace.Debugger.DebuggerStop += HandleDebuggerStop;
         _runspace.Debugger.BreakpointUpdated += HandleBreakpointUpdated;
@@ -227,6 +228,10 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        var richHtml = await InvokeScalarAsync(
+            $"Get-HelpAsHtml {EscapeSingleQuoted(commandName)}",
+            cancellationToken).ConfigureAwait(false);
+
         var synopsis = await InvokeScalarAsync(
             $"(Get-Help {EscapeSingleQuoted(commandName)}).Synopsis | Out-String",
             cancellationToken).ConfigureAwait(false);
@@ -247,7 +252,123 @@ public sealed class PowerShellSession : IPowerShellSession
             $"Get-Help {EscapeSingleQuoted(commandName)} -Examples | Out-String -Width 200",
             cancellationToken).ConfigureAwait(false);
 
-        return new HelpContent(commandName, synopsis, full, detailed, concise, examples);
+        return new HelpContent(commandName, synopsis, richHtml, full, detailed, concise, examples);
+    }
+
+    private void InitializeInternalCommands()
+    {
+        using var powerShell = System.Management.Automation.PowerShell.Create();
+        powerShell.Runspace = _runspace;
+        powerShell.AddScript(BuildInternalCommandBootstrap(), useLocalScope: false);
+        powerShell.Invoke();
+    }
+
+    private static string BuildInternalCommandBootstrap()
+    {
+        return """
+        Set-Alias clear-host Clear-Host -Scope Global -ErrorAction SilentlyContinue
+
+        function global:Format-PSAHtmlDocument {
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory = $true)]
+                [string]$Title,
+
+                [Parameter(Mandatory = $true)]
+                [string]$BodyHtml
+            )
+
+            @(
+                '<!DOCTYPE html>'
+                '<html lang="en">'
+                '<head>'
+                '  <meta charset="utf-8" />'
+                "  <title>$Title</title>"
+                '  <style>'
+                "    body { font-family: 'Segoe UI', sans-serif; margin: 0; padding: 18px; background: #f3f4f6; color: #111827; }"
+                '    .surface { max-width: 1100px; margin: 0 auto; background: white; border: 1px solid #d1d5db; border-radius: 10px; overflow: hidden; }'
+                '    header { padding: 14px 18px; border-bottom: 1px solid #e5e7eb; background: #f9fafb; }'
+                '    h1 { margin: 0; font-size: 20px; }'
+                '    .content { padding: 18px; }'
+                "    pre, code { font-family: 'Cascadia Code', Consolas, monospace; }"
+                '    pre { margin: 0; white-space: pre-wrap; line-height: 1.45; }'
+                '    table { width: 100%; border-collapse: collapse; }'
+                '    th, td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: left; }'
+                '    th { background: #f9fafb; }'
+                '  </style>'
+                '</head>'
+                '<body>'
+                '  <div class="surface">'
+                "    <header><h1>$Title</h1></header>"
+                "    <div class='content'>$BodyHtml</div>"
+                '  </div>'
+                '</body>'
+                '</html>'
+            ) -join [Environment]::NewLine
+        }
+
+        function global:Out-PSAhtml {
+            [CmdletBinding()]
+            param(
+                [Parameter(ValueFromPipeline = $true)]
+                $InputObject,
+
+                [string]$Title = 'PowerShell Analyzer HTML'
+            )
+
+            begin {
+                $items = [System.Collections.Generic.List[object]]::new()
+            }
+
+            process {
+                [void]$items.Add($InputObject)
+            }
+
+            end {
+                if ($items.Count -eq 0) { return }
+
+                if ($items.Count -eq 1 -and $items[0] -is [string]) {
+                    $text = [string]$items[0]
+                    if ($text -match '<\s*(html|body|div|span|table|tr|td|th|p|pre|code|ul|ol|li|h[1-6]|a|section|article|header|footer)\b') {
+                        $text
+                        return
+                    }
+
+                    $encoded = [System.Net.WebUtility]::HtmlEncode($text)
+                    Format-PSAHtmlDocument -Title $Title -BodyHtml "<pre>$encoded</pre>"
+                    return
+                }
+
+                $fragment = $items | ConvertTo-Html -Fragment | Out-String -Width 240
+
+                Format-PSAHtmlDocument -Title $Title -BodyHtml $fragment
+            }
+        }
+
+        function global:Out-PSAchart {
+            [CmdletBinding()]
+            param(
+                [Parameter(ValueFromPipeline = $true)]
+                $InputObject
+            )
+
+            process {
+                $InputObject
+            }
+        }
+
+        function global:Get-HelpAsHtml {
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory = $true, Position = 0)]
+                [string]$Command
+            )
+
+            Get-Help $Command -Full | Out-PSAhtml -Title "$Command Help"
+        }
+
+        Set-Alias -Name gethelpAsHtml -Value Get-HelpAsHtml -Scope Global
+        """;
     }
 
     public async Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default)

@@ -593,7 +593,7 @@ public sealed class MainWindowUiTests
 
         await UiTestHost.WaitForAsync(() =>
             editor.Bounds.Height > 220 &&
-            editor.Text.Contains("#region @1 Processes", StringComparison.Ordinal) &&
+            editor.Text.Contains("#region @1 Chart", StringComparison.Ordinal) &&
             editor.TextArea.LeftMargins.Count >= 2);
 
         Assert.Contains("Get-Process", editor.Text, StringComparison.Ordinal);

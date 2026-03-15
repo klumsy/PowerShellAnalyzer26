@@ -298,16 +298,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         });
 
         var starterText = """
-            #region @1 Processes
-            Get-Process | Select-Object -First 5 Name, Id, CPU
+            #region @1 Chart
+            Get-Process |
+                Sort-Object CPU -Descending |
+                Select-Object -First 8 Name, CPU |
+                Out-PSAchart
             #endregion
 
             #region @2 XML
             [xml]'<root><item>Hello from PowerShell Analyzer 2026</item></root>'
             #endregion
 
-            #region @3 Module
-            Get-Module | Select-Object -First 5 Name, Version
+            #region @3 HTML
+            Get-Process |
+                Select-Object -First 8 Name, Id, CPU |
+                Out-PSAhtml
+            #endregion
+
+            #region @4 HelpHtml
+            gethelpAsHtml Get-Process | Out-PSAhtml
             #endregion
             """;
 
@@ -834,7 +843,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             .ConfigureAwait(false);
         var selectedText = runspace.SelectedHelpMode switch
         {
-            "Rich" => help.FullText,
+            "Rich" => help.RichHtmlText,
             "Full" => help.FullText,
             "Detailed" => help.DetailedText,
             "Examples" => help.ExamplesText,
@@ -1484,6 +1493,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         return scriptText.Contains("ConvertTo-Html", StringComparison.OrdinalIgnoreCase)
+            || scriptText.Contains("Out-PSAhtml", StringComparison.OrdinalIgnoreCase)
             || scriptText.Contains("gethelpAsHtml", StringComparison.OrdinalIgnoreCase)
             || scriptText.Contains("Get-HelpAsHtml", StringComparison.OrdinalIgnoreCase);
     }

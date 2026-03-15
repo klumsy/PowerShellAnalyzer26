@@ -70,6 +70,71 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Equal("Get-Process", help.CommandName);
         Assert.Contains("Get-Process", help.FullText, StringComparison.OrdinalIgnoreCase);
         Assert.False(string.IsNullOrWhiteSpace(help.Synopsis));
+        Assert.Contains("<html", help.RichHtmlText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Get-Process", help.RichHtmlText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task BootstrapsLegacyPsaHelpersIntoEachRunspace()
+    {
+        await using var session = new PowerShellSession("integration-psa-helpers");
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest(
+            "Get-Command Out-PSAhtml, Out-PSAchart, Get-HelpAsHtml, gethelpAsHtml | Select-Object -ExpandProperty Name"));
+        var events = await ReadRemainingAsync(reader);
+        var outputs = events.OfType<OutputReceivedEvent>().Select(static output => output.Text).ToArray();
+
+        Assert.Contains("Out-PSAhtml", outputs);
+        Assert.Contains("Out-PSAchart", outputs);
+        Assert.Contains("Get-HelpAsHtml", outputs);
+        Assert.Contains("gethelpAsHtml", outputs);
+    }
+
+    [Fact]
+    public async Task OutPsaHtmlConvertsObjectsIntoHtmlOutput()
+    {
+        await using var session = new PowerShellSession("integration-out-psahtml");
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest(
+            "Get-Process | Select-Object -First 3 Name, Id, CPU | Out-PSAhtml"));
+        var events = await ReadRemainingAsync(reader);
+        var htmlOutput = Assert.Single(events.OfType<OutputReceivedEvent>());
+
+        Assert.Contains("<html", htmlOutput.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<table", htmlOutput.Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetHelpAsHtmlReturnsHtmlDocument()
+    {
+        await using var session = new PowerShellSession("integration-get-help-as-html");
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest("gethelpAsHtml Get-Process | Out-PSAhtml"));
+        var events = await ReadRemainingAsync(reader);
+        var htmlOutput = Assert.Single(events.OfType<OutputReceivedEvent>());
+
+        Assert.Contains("<html", htmlOutput.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Get-Process", htmlOutput.Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task OutPsaChartPreservesPipelineObjectsForChartProjection()
+    {
+        await using var session = new PowerShellSession("integration-out-psachart");
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest("""
+            1..4 | ForEach-Object {
+                [pscustomobject]@{
+                    Label = "Item$($_)"
+                    Value = $_ * 10
+                }
+            } | Out-PSAchart
+            """));
+        var events = await ReadRemainingAsync(reader);
+        var outputs = events.OfType<OutputReceivedEvent>().ToArray();
+
+        Assert.Equal(4, outputs.Length);
+        Assert.All(outputs, static output => Assert.Contains("Item", output.Text, StringComparison.Ordinal));
     }
 
     [Fact]
