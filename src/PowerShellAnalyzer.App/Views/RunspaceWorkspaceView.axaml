@@ -335,7 +335,7 @@
       <Border x:Name="InspectorPane"
               Grid.Column="2"
               Margin="4,4,0,4"
-              Width="272"
+              Width="248"
               IsVisible="{Binding IsPropertyPaneVisible}"
               Background="#0D1117"
               BorderBrush="{DynamicResource ThemeBorderMidBrush}"
@@ -343,7 +343,8 @@
               CornerRadius="6">
         <TabControl x:Name="InspectorModeTabs"
                     Classes="tool-tabs"
-                    Margin="4">
+                    Margin="3"
+                    FontSize="10.5">
           <TabItem Header="Properties">
             <views:InspectorToolView/>
           </TabItem>
@@ -360,13 +361,19 @@
               BorderBrush="{DynamicResource ThemeBorderMidBrush}"
               BorderThickness="1"
               CornerRadius="6">
-        <StackPanel Margin="2,6" Spacing="6">
+        <StackPanel Margin="1,6" Spacing="4">
           <Button Classes="workbench icon"
-                  Content="P"
+                  FontSize="10"
+                  MinWidth="20"
+                  MinHeight="20"
+                  Content="PR"
                   Command="{Binding TogglePropertyPaneCommand}"
                   ToolTip.Tip="Toggle properties"/>
           <Button Classes="workbench icon"
-                  Content="D"
+                  FontSize="10"
+                  MinWidth="20"
+                  MinHeight="20"
+                  Content="DB"
                   Command="{Binding TogglePropertyPaneCommand}"
                   ToolTip.Tip="Toggle debugger pane"/>
         </StackPanel>

@@ -9,85 +9,105 @@
           BorderThickness="1"
           CornerRadius="6"
           x:DataType="vm:MainWindowViewModel">
-    <Grid RowDefinitions="Auto,*" RowSpacing="0">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="4">
       <Border Background="{DynamicResource ThemeControlLowBrush}"
-              Padding="6,5"
+              Padding="5,4"
               BorderBrush="{DynamicResource ThemeBorderLowBrush}"
               BorderThickness="0,0,0,1">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-          <StackPanel Spacing="1">
-            <TextBlock Text="{Binding SelectedRunspace.InspectorSourceLabel}" FontWeight="SemiBold" FontSize="11.5"/>
-            <TextBlock Text="{Binding SelectedRunspace.InspectorTypeName}" FontSize="9.5" Opacity="0.72" TextTrimming="CharacterEllipsis"/>
-          </StackPanel>
-          <TextBlock Grid.Column="1"
-                     Text="{Binding SelectedRunspace.InspectorStatsText}"
-                     FontSize="9"
-                     Opacity="0.7"
+          <TextBlock Text="{Binding SelectedRunspace.InspectorSourceLabel}"
+                     FontWeight="SemiBold"
+                     FontSize="11"
                      VerticalAlignment="Center"
-                     TextAlignment="Right"/>
+                     TextTrimming="CharacterEllipsis"/>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding SelectedRunspace.InspectorTypeName}"
+                     FontSize="9.5"
+                     Opacity="0.72"
+                     VerticalAlignment="Center"
+                     TextAlignment="Right"
+                     TextTrimming="CharacterEllipsis"/>
         </Grid>
       </Border>
 
-      <Grid Grid.Row="1" Margin="4" RowDefinitions="Auto,*,Auto" RowSpacing="4">
-        <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+      <Border Grid.Row="1"
+              Background="{DynamicResource ThemeControlMidBrush}"
+              Padding="5,2"
+              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+              BorderThickness="0,0,0,1">
+        <TextBlock Text="{Binding SelectedRunspace.InspectorStatsText}"
+                     FontSize="9"
+                     Opacity="0.7"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"/>
+      </Border>
+
+      <Grid Grid.Row="2" Margin="4,3,4,0" RowDefinitions="Auto,*" RowSpacing="4">
+        <Grid ColumnDefinitions="1.08*,0.92*" ColumnSpacing="4">
           <ComboBox Grid.Column="0"
                     Classes="workbench-input"
+                    MinHeight="22"
                     ItemsSource="{Binding SelectedRunspace.InspectorTargets}"
                     SelectedItem="{Binding SelectedRunspace.SelectedInspectorTarget}">
             <ComboBox.ItemTemplate>
               <DataTemplate x:DataType="vm:InspectorTargetViewModel">
-                <StackPanel Spacing="1">
-                  <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding TypeName}" FontSize="9.5" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <TextBlock Text="{Binding DisplayName}"
+                             FontWeight="SemiBold"
+                             FontSize="10.5"
+                             TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding TypeName}"
+                             FontSize="9"
+                             Opacity="0.72"
+                             TextTrimming="CharacterEllipsis"/>
+                </Grid>
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
           <TextBox Grid.Column="1"
                    Classes="workbench-input"
+                   MinHeight="22"
                    Text="{Binding SelectedRunspace.InspectorSearchText}"
                    Watermark="Filter"/>
         </Grid>
 
-        <TabControl x:Name="InspectorModeTabs"
-                    Grid.Row="1"
-                    Classes="tool-tabs"
-                    FontSize="11">
-          <TabControl.Styles>
-            <Style Selector="TabItem">
-              <Setter Property="Padding" Value="4,1"/>
-            </Style>
-          </TabControl.Styles>
+        <Border Grid.Row="1"
+                Background="{DynamicResource ThemeControlLowBrush}"
+                BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="0">
+          <pg:PropertyGrid x:Name="InspectorPropertyGridSurface"
+                           DataContext="{Binding SelectedRunspace.CurrentInspectorRawValue}"
+                           FontSize="10.5"
+                           IsHeaderVisible="False"
+                           IsTitleVisible="False"
+                           IsCategoryVisible="False"
+                           IsQuickFilterVisible="False"
+                           IsAutoNameWidth="False"
+                           NameWidth="96"/>
+        </Border>
+      </Grid>
 
-          <TabItem Header="Grid">
-            <Border Margin="0,2,0,0"
-                    Background="{DynamicResource ThemeControlLowBrush}"
-                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="0">
-              <pg:PropertyGrid x:Name="InspectorPropertyGridSurface"
-                               DataContext="{Binding SelectedRunspace.CurrentInspectorRawValue}"
-                               FontSize="11"
-                               IsHeaderVisible="False"
-                               IsTitleVisible="False"
-                               IsCategoryVisible="False"
-                               IsQuickFilterVisible="False"
-                               IsAutoNameWidth="False"
-                               NameWidth="104"/>
-            </Border>
-          </TabItem>
-
+      <Expander Grid.Row="3"
+                x:Name="InspectorDetailsExpander"
+                Margin="4,0,4,4"
+                Header="Details"
+                IsExpanded="False">
+        <TabControl Classes="tool-tabs"
+                    FontSize="10.5"
+                    Margin="0,4,0,0">
           <TabItem Header="Tree">
-            <Grid Margin="0,2,0,0" RowDefinitions="*,Auto" RowSpacing="4">
+            <Grid Margin="0,0,0,2" RowDefinitions="*,Auto" RowSpacing="4">
               <TreeView Classes="compact-tree"
                         ItemsSource="{Binding SelectedRunspace.PropertyTree}"
                         SelectedItem="{Binding SelectedRunspace.SelectedPropertyNode}">
                 <TreeView.ItemTemplate>
                   <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:PropertyNodeViewModel">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,1">
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                      <TextBlock Grid.Column="1" Text="{Binding TypeName}" FontSize="9.5"/>
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Grid.Column="1" Text="{Binding TypeName}" FontSize="9"/>
                     </Grid>
                   </TreeDataTemplate>
                 </TreeView.ItemTemplate>
@@ -97,13 +117,13 @@
                       BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                       BorderThickness="1"
                       CornerRadius="6"
-                      Padding="6">
-                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="4">
-                  <TextBlock Text="Name" FontWeight="SemiBold" FontSize="10.5"/>
-                  <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyName}" FontSize="10.5" TextWrapping="Wrap"/>
-                  <TextBlock Grid.Row="1" Text="Type" FontWeight="SemiBold" FontSize="10.5"/>
-                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyTypeName}" FontSize="10.5" TextWrapping="Wrap"/>
-                  <TextBlock Grid.Row="2" Text="Value" FontWeight="SemiBold" FontSize="10.5"/>
+                      Padding="5">
+                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="3">
+                  <TextBlock Text="Name" FontWeight="SemiBold" FontSize="10"/>
+                  <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyName}" FontSize="10" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="1" Text="Type" FontWeight="SemiBold" FontSize="10"/>
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedRunspace.SelectedPropertyTypeName}" FontSize="10" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="2" Text="Value" FontWeight="SemiBold" FontSize="10"/>
                   <TextBox Grid.Row="2"
                            Grid.Column="1"
                            Classes="workbench-input"
@@ -111,6 +131,7 @@
                            IsReadOnly="True"
                            Background="Transparent"
                            BorderThickness="0"
+                           Padding="0"
                            TextWrapping="Wrap"
                            FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
                            Text="{Binding SelectedRunspace.SelectedPropertyValue}"/>
@@ -120,7 +141,7 @@
           </TabItem>
 
           <TabItem Header="Raw">
-            <TextBox Margin="0,2,0,0"
+            <TextBox Margin="0,0,0,2"
                      Classes="workbench-input"
                      AcceptsReturn="True"
                      IsReadOnly="True"
@@ -129,7 +150,7 @@
                      Text="{Binding SelectedRunspace.InspectorRawText}"/>
           </TabItem>
         </TabControl>
-      </Grid>
+      </Expander>
     </Grid>
   </Border>
 </UserControl>
