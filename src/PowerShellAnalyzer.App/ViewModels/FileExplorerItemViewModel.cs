@@ -59,5 +59,7 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
         }
     }
 
+    public string ItemGlyph => IsDirectory ? ">" : "-";
+
     public string DisplayName => IsDirty ? $"{Name} *" : Name;
 }

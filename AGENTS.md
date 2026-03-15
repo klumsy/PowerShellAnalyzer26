@@ -17,6 +17,7 @@
 - Implement a classic IDE-style debugger using current PowerShell debugging APIs.
 - Treat IntelliSense parity as full-shell completion parity: cmdlets, parameters, variables, aliases, PowerShell object members, and .NET static/instance members must all work from the editor and command surfaces.
 - Keep the document workspace evolving toward full IDE parity: collapsible file explorer, multi-document tabs, open/save/save-as flows, and visible dirty-state tracking are now explicit requirements from the spec.
+- Keep the shell evolving toward a compact VS Code-like workbench: no wasteful permanent rails, grid-first data panes, compact tabs/toolbars, and splitter-resizable panes across sidebar, runspace/results, editor, and inspector surfaces.
 - Avalonia Accelerate Community Edition is allowed in this OSS rewrite where it materially improves the result.
 - Treat UI inspection and verification as a first-class engineering requirement: build the app so the agent can render it, capture screenshots/artifacts, and drive it through repeatable UI automation tests.
 - Keep the in-app help/shortcut reference up to date whenever hotkeys, focus behavior, transcript navigation, or core workflow UI changes.

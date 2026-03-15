@@ -56,7 +56,7 @@
                 <Separator/>
                 <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
-                <MenuItem Header="Toggle Explorer" Command="{Binding ToggleFileExplorerCommand}"/>
+                <MenuItem Header="Toggle Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
                 <MenuItem Header="Exit"/>
             </MenuItem>
             <MenuItem Header="_Run">
@@ -97,8 +97,8 @@
         </Menu>
 
         <!-- Main Toolbar -->
-        <Border DockPanel.Dock="Top" Background="{DynamicResource ThemeControlMidBrush}" Padding="8,6">
-            <StackPanel Orientation="Horizontal" Spacing="8">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource ThemeControlMidBrush}" Padding="8,5">
+            <StackPanel Orientation="Horizontal" Spacing="6">
                 <Button Content="Run Cmd" Command="{Binding RunCommandCommand}"/>
                 <Button Content="Run Para" Command="{Binding RunParagraphCommand}"/>
                 <Button Content="Run Line" Command="{Binding RunSingleLineCommand}"/>
@@ -110,11 +110,11 @@
                 <Button Content="Bookmark" Command="{Binding ToggleBookmarkCommand}"/>
                 <Button Content="Properties" Command="{Binding TogglePropertyPaneCommand}"/>
                 <Button Content="Stop" Command="{Binding StopCommand}"/>
-                <Separator Width="1" Margin="4,0"/>
+                <Separator Width="1" Margin="2,0"/>
                 <Button Content="Parse" Command="{Binding ParseDocumentCommand}"/>
                 <Button Content="Open Folder" Click="OnOpenFolderToolbarButtonClick"/>
                 <Button Content="Save" Click="OnSaveToolbarButtonClick"/>
-                <Button Content="Explorer" Command="{Binding ToggleFileExplorerCommand}"/>
+                <Button Content="Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
                 <Button Content="Providers" Command="{Binding RefreshProvidersCommand}"/>
                 <Button Content="New Runspace" Command="{Binding NewRunspaceCommand}"/>
             </StackPanel>
@@ -132,17 +132,27 @@
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <!-- Left Section Switcher (Main/Help) -->
-            <views:SectionSwitcher Grid.Column="0"/>
 
-            <!-- Workspace to the right of section switcher -->
-            <Grid Grid.Column="1">
+            <views:WorkbenchSidebarView x:Name="WorkbenchSidebar"
+                                        Grid.Column="0"
+                                        Width="320"
+                                        IsVisible="{Binding IsFileExplorerVisible}"/>
+            <GridSplitter x:Name="SidebarSplitter"
+                          Grid.Column="1"
+                          Width="5"
+                          HorizontalAlignment="Stretch"
+                          Background="{DynamicResource ThemeBorderMidBrush}"
+                          IsVisible="{Binding IsFileExplorerVisible}"/>
+
+            <!-- Workspace -->
+            <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="*" MinHeight="320"/>
+                    <RowDefinition Height="1.15*" MinHeight="280"/>
                     <RowDefinition Height="5"/>
-                    <RowDefinition Height="0.8*" MinHeight="320"/>
+                    <RowDefinition Height="0.95*" MinHeight="260"/>
                 </Grid.RowDefinitions>
 
                 <!-- Upper: Runspace workspace (results + property + command bar) -->

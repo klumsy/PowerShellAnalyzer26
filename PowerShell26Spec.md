@@ -19,6 +19,9 @@
  - You'll likely need to find some good avolonia controls for the grips and grouped grids, the charts, and the syntax editor
  - The general layout and pane structure should stay recognizable relative to the original, but the visual design should be idiomatic modern Avalonia rather than a WinForms clone.
  - The `referencescreenshots` folder is a visual reference for layout and screen relationships. Use it to preserve structure, not old styling.
+ - The workbench should use screen space like a modern IDE, closer to VS Code than classic stacked WinForms: compact toolbars, compact tab strips, collapsible side panes, and grid-first detail surfaces.
+ - Treat splitter-resizable panes as a hard requirement, not a polish item. The sidebar, runspace/results area, editor area, and inspector/details area must all reclaim and yield space cleanly through visible splitters.
+ - Results, providers, and object inspection should default to useful grid/details presentations rather than sparse text dumps. The property host should read like an actual property grid.
  - Preserve the `#region @1..@9` hotkey execution feature from the original.
  - Add a classic IDE debugging experience using the newer PowerShell debugger APIs. This must include step by step debugging rather than just running scripts.
  - Hard acceptance criterion: the UI must be built and verified in a way that the agent can inspect it directly, generate screenshots/artifacts, and exercise it through UI automation tests rather than relying only on manual inspection.

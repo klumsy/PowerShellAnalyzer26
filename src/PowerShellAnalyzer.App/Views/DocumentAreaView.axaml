@@ -8,65 +8,65 @@
           Background="#0A0A0B"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,1,0,0">
-    <Grid x:DataType="vm:MainWindowViewModel" ColumnDefinitions="Auto,5,*">
-      <Border
-              IsVisible="{Binding IsFileExplorerVisible}"
-              Background="{DynamicResource ThemeControlLowBrush}"
+    <Grid x:DataType="vm:MainWindowViewModel" RowDefinitions="Auto,*">
+      <Border Padding="10,0,10,8"
+              Background="#090D14"
               BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-              BorderThickness="0,0,1,0"
-              Width="260">
-        <DockPanel Margin="8">
-          <StackPanel DockPanel.Dock="Top" Spacing="6">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBlock Text="Explorer" FontWeight="Bold" VerticalAlignment="Center"/>
-              <Button Grid.Column="1" Content="Hide" Command="{Binding ToggleFileExplorerCommand}"/>
-            </Grid>
-            <TextBlock Text="{Binding WorkspaceFolderPath}" FontSize="11" TextWrapping="Wrap"/>
-          </StackPanel>
-          <TreeView Margin="0,8,0,0"
-                    ItemsSource="{Binding FileExplorerItems}"
-                    SelectedItem="{Binding SelectedFileExplorerItem}">
-            <TreeView.ItemTemplate>
-              <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
-                <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap"/>
-              </TreeDataTemplate>
-            </TreeView.ItemTemplate>
-          </TreeView>
-        </DockPanel>
+              BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
+          <TextBlock Text="Documents"
+                     FontWeight="SemiBold"
+                     VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding SelectedDocument.SourcePath}"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding SelectedDocument.SourcePath}"/>
+          <Button Grid.Column="2" Content="New" Command="{Binding NewDocumentCommand}" MinWidth="58"/>
+          <Button Grid.Column="3" Content="Close" Command="{Binding CloseSelectedDocumentCommand}" MinWidth="58"/>
+          <TextBlock Grid.Column="4"
+                     Text="{Binding SelectedDocument.StateSummary}"
+                     VerticalAlignment="Center"
+                     FontSize="11"
+                     Foreground="{DynamicResource ThemeAccentBrush}"
+                     TextTrimming="CharacterEllipsis"/>
+        </Grid>
       </Border>
-      <GridSplitter Grid.Column="1"
-                    Width="5"
-                    HorizontalAlignment="Stretch"
-                    Background="{DynamicResource ThemeBorderMidBrush}"
-                    IsVisible="{Binding IsFileExplorerVisible}"/>
-      <TabControl Grid.Column="2"
+      <TabControl Grid.Row="1"
                   HorizontalContentAlignment="Stretch"
                   VerticalContentAlignment="Stretch"
                   ItemsSource="{Binding Documents}"
                   SelectedItem="{Binding SelectedDocument}">
         <TabControl.ItemTemplate>
           <DataTemplate x:DataType="vm:DocumentTabViewModel">
-            <StackPanel Orientation="Horizontal"
-                        Spacing="4"
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*"
+                  ColumnSpacing="4"
+                  Width="220"
                         ToolTip.Tip="{Binding StateSummary}">
               <TextBlock Text="!"
                          Foreground="#F59E0B"
                          FontWeight="Bold"
                          IsVisible="{Binding HasParseIssues}"/>
               <TextBlock Text="●"
+                         Grid.Column="1"
                          Foreground="#EF4444"
                          FontWeight="Bold"
                          IsVisible="{Binding HasBreakpoints}"/>
               <TextBlock Text="◆"
+                         Grid.Column="2"
                          Foreground="#3B82F6"
                          FontWeight="Bold"
                          IsVisible="{Binding HasBookmarks}"/>
               <TextBlock Text="▶"
+                         Grid.Column="3"
                          Foreground="#22C55E"
                          FontWeight="Bold"
                          IsVisible="{Binding HasCurrentExecutionLine}"/>
-              <TextBlock Text="{Binding DisplayTitle}"/>
-            </StackPanel>
+              <TextBlock Grid.Column="4"
+                         Text="{Binding DisplayTitle}"
+                         TextTrimming="CharacterEllipsis"
+                         ToolTip.Tip="{Binding Title}"/>
+            </Grid>
           </DataTemplate>
         </TabControl.ItemTemplate>
         <TabControl.ContentTemplate>

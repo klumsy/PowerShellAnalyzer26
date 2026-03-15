@@ -20,6 +20,9 @@ public sealed class MainWindowUiTests
 
         Assert.NotNull(shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace"));
         Assert.NotNull(shell.Window.FindControl<DocumentAreaView>("DocumentArea"));
+        Assert.NotNull(shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar"));
+        Assert.NotNull(UiTestHost.FindRequiredDescendant<GridSplitter>(shell.Window, "SidebarSplitter"));
+        Assert.NotNull(UiTestHost.FindRequiredDescendant<GridSplitter>(shell.Window, "InspectorSplitter"));
         Assert.NotEmpty(shell.ViewModel.Runspaces);
         Assert.NotEmpty(shell.ViewModel.Documents);
 
@@ -56,7 +59,7 @@ public sealed class MainWindowUiTests
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
         Assert.NotNull(tabs);
-        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 6);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 3);
         var chartScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "chart-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(chartScreenshotPath));
 
@@ -79,11 +82,11 @@ public sealed class MainWindowUiTests
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 3);
 
-        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
-        Assert.NotNull(workspace);
-        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
+        Assert.NotNull(sidebar);
+        var tabs = sidebar.FindControl<TabControl>("SidebarTabControl");
         Assert.NotNull(tabs);
-        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 1);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -151,7 +154,7 @@ public sealed class MainWindowUiTests
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
         Assert.NotNull(tabs);
-        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 5);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
 
         var htmlScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "html-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(htmlScreenshotPath));
@@ -161,16 +164,16 @@ public sealed class MainWindowUiTests
     public async Task HelpTabShowsAppShortcutReference()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
-        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
-        Assert.NotNull(workspace);
-        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
+        Assert.NotNull(sidebar);
+        var tabs = sidebar.FindControl<TabControl>("SidebarTabControl");
         Assert.NotNull(tabs);
 
-        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 4);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 3);
 
         await UiTestHost.WaitForAsync(() =>
         {
-            var textBlocks = workspace.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
+            var textBlocks = sidebar.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
             return textBlocks.Any(text => string.Equals(text, "App Help", StringComparison.Ordinal)) &&
                    textBlocks.Any(text => text?.Contains("Ctrl+1..Ctrl+9", StringComparison.Ordinal) == true) &&
                    textBlocks.Any(text => text?.Contains("Cmd/Ctrl+[", StringComparison.Ordinal) == true) &&
@@ -185,11 +188,11 @@ public sealed class MainWindowUiTests
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
 
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
-        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
-        Assert.NotNull(workspace);
-        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
+        Assert.NotNull(sidebar);
+        var tabs = sidebar.FindControl<TabControl>("SidebarTabControl");
         Assert.NotNull(tabs);
-        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 3);
+        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -246,9 +249,9 @@ public sealed class MainWindowUiTests
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var root = Directory.CreateTempSubdirectory("psa-provider-enter");
-        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
-        Assert.NotNull(workspace);
-        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
+        Assert.NotNull(sidebar);
+        var tabs = sidebar.FindControl<TabControl>("SidebarTabControl");
         Assert.NotNull(tabs);
 
         try
@@ -256,7 +259,7 @@ public sealed class MainWindowUiTests
             var filePath = Path.Combine(root.FullName, "provider-enter.ps1");
             await File.WriteAllTextAsync(filePath, "'provider-enter'");
 
-            await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 3);
+            await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -274,7 +277,7 @@ public sealed class MainWindowUiTests
                 runspace.SelectedProvider = provider;
             });
 
-            await workspace.OpenSelectedProviderChildAsync();
+            await sidebar.OpenSelectedProviderChildAsync();
 
             await UiTestHost.WaitForAsync(() =>
                 shell.ViewModel.Documents.Any(document =>

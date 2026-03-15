@@ -1,0 +1,283 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             x:Class="PowerShellAnalyzer.App.Views.WorkbenchSidebarView">
+  <Border Background="#0B1017"
+          BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+          BorderThickness="0,0,1,0"
+          MinWidth="240"
+          MaxWidth="520">
+    <TabControl x:Name="SidebarTabControl"
+                x:DataType="vm:MainWindowViewModel"
+                TabStripPlacement="Left"
+                SelectedIndex="0">
+      <TabControl.Styles>
+        <Style Selector="TabControl#SidebarTabControl > TabItem">
+          <Setter Property="Padding" Value="10,12"/>
+          <Setter Property="MinWidth" Value="44"/>
+        </Style>
+      </TabControl.Styles>
+
+      <TabItem>
+        <TabItem.Header>
+          <TextBlock Text="EX" ToolTip.Tip="Explorer" FontWeight="Bold"/>
+        </TabItem.Header>
+        <Grid RowDefinitions="Auto,*" RowSpacing="10" Margin="12">
+          <Border Background="{DynamicResource ThemeControlLowBrush}"
+                  CornerRadius="8"
+                  Padding="10">
+            <StackPanel Spacing="4">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="Explorer" FontWeight="Bold" VerticalAlignment="Center"/>
+                <Button Grid.Column="1"
+                        Content="Hide"
+                        Command="{Binding ToggleFileExplorerCommand}"
+                        MinWidth="60"/>
+              </Grid>
+              <TextBlock Text="{Binding WorkspaceFolderPath}"
+                         FontSize="11"
+                         TextTrimming="CharacterEllipsis"
+                         ToolTip.Tip="{Binding WorkspaceFolderPath}"/>
+            </StackPanel>
+          </Border>
+
+          <TreeView x:Name="SidebarExplorerTree"
+                    ItemsSource="{Binding FileExplorerItems}"
+                    SelectedItem="{Binding SelectedFileExplorerItem}">
+            <TreeView.ItemTemplate>
+              <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,2">
+                  <TextBlock Text="{Binding ItemGlyph}"
+                             FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                             VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding DisplayName}"
+                             TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding FullPath}"/>
+                </Grid>
+              </TreeDataTemplate>
+            </TreeView.ItemTemplate>
+          </TreeView>
+        </Grid>
+      </TabItem>
+
+      <TabItem>
+        <TabItem.Header>
+          <TextBlock Text="RS" ToolTip.Tip="Results" FontWeight="Bold"/>
+        </TabItem.Header>
+        <Grid x:DataType="vm:MainWindowViewModel"
+              RowDefinitions="Auto,*"
+              RowSpacing="10"
+              Margin="12">
+          <Border Background="{DynamicResource ThemeControlLowBrush}"
+                  CornerRadius="8"
+                  Padding="10">
+            <StackPanel Spacing="8">
+              <Grid ColumnDefinitions="Auto,160,Auto,160,Auto" ColumnSpacing="8">
+                <TextBlock Text="Group" VerticalAlignment="Center"/>
+                <ComboBox Grid.Column="1"
+                          ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
+                          SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}"/>
+                <TextBlock Grid.Column="2" Text="Sort" VerticalAlignment="Center"/>
+                <ComboBox Grid.Column="3"
+                          ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
+                          SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}"/>
+                <ToggleSwitch Grid.Column="4"
+                              OnContent="Desc"
+                              OffContent="Asc"
+                              IsChecked="{Binding SelectedRunspace.IsResultSortDescending}"/>
+              </Grid>
+              <TextBlock Text="{Binding SelectedRunspace.StatusText}"
+                         FontSize="11"
+                         TextWrapping="Wrap"/>
+            </StackPanel>
+          </Border>
+
+          <Grid Grid.Row="1" ColumnDefinitions="170,5,*">
+            <Border Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="8"
+                    Padding="8">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Groups" FontWeight="SemiBold"/>
+                <ListBox ItemsSource="{Binding SelectedRunspace.ResultGroups}"
+                         SelectedItem="{Binding SelectedRunspace.SelectedResultGroup}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ResultGroupViewModel">
+                      <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </Border>
+
+            <GridSplitter x:Name="SidebarResultsSplitter"
+                          Grid.Column="1"
+                          Width="5"
+                          Background="{DynamicResource ThemeBorderMidBrush}"/>
+
+            <Border Grid.Column="2"
+                    Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="8"
+                    Padding="8">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Rows" FontWeight="SemiBold"/>
+                <DataGrid x:Name="SidebarResultsGrid"
+                          AutoGenerateColumns="False"
+                          CanUserSortColumns="True"
+                          IsReadOnly="True"
+                          SelectedItem="{Binding SelectedRunspace.SelectedResultRow}"
+                          ItemsSource="{Binding SelectedRunspace.VisibleResultRows}"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </Grid>
+      </TabItem>
+
+      <TabItem>
+        <TabItem.Header>
+          <TextBlock Text="PV" ToolTip.Tip="Providers" FontWeight="Bold"/>
+        </TabItem.Header>
+        <Grid x:DataType="vm:MainWindowViewModel"
+              RowDefinitions="Auto,*,5,0.7*"
+              RowSpacing="10"
+              Margin="12">
+          <Border Background="{DynamicResource ThemeControlLowBrush}"
+                  CornerRadius="8"
+                  Padding="10">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <StackPanel Spacing="4">
+                <TextBlock Text="Provider Explorer" FontWeight="Bold"/>
+                <TextBlock Text="{Binding SelectedRunspace.ProviderSummaryText}" FontSize="11" TextWrapping="Wrap"/>
+              </StackPanel>
+              <Button Grid.Column="1"
+                      Content="Open"
+                      Command="{Binding OpenSelectedProviderItemCommand}"
+                      IsEnabled="{Binding SelectedRunspace.SelectedProvider.CanOpenInEditor}"
+                      VerticalAlignment="Top"/>
+            </Grid>
+          </Border>
+
+          <TreeView x:Name="SidebarProviderTree"
+                    Grid.Row="1"
+                    ItemsSource="{Binding SelectedRunspace.ProviderItems}"
+                    SelectedItem="{Binding SelectedRunspace.SelectedProvider}">
+            <TreeView.ItemTemplate>
+              <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:ProviderItemViewModel">
+                <StackPanel Spacing="2" Margin="0,2">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Text="{Binding Name}"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ProviderName}" FontSize="11"/>
+                  </Grid>
+                  <TextBlock Text="{Binding DisplayPath}"
+                             FontSize="11"
+                             TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding DisplayPath}"/>
+                </StackPanel>
+              </TreeDataTemplate>
+            </TreeView.ItemTemplate>
+          </TreeView>
+
+          <GridSplitter x:Name="SidebarProviderSplitter"
+                        Grid.Row="2"
+                        Height="5"
+                        HorizontalAlignment="Stretch"
+                        Background="{DynamicResource ThemeBorderMidBrush}"/>
+
+          <TabControl Grid.Row="3">
+            <TabItem Header="Details">
+              <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="0,8,0,0">
+                <Border Background="{DynamicResource ThemeControlLowBrush}"
+                        CornerRadius="8"
+                        Padding="10">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.DisplayPath}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SelectedRunspace.ProviderDescriptionText}" FontSize="11" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SelectedRunspace.ProviderRootText}" FontSize="11" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Border>
+                <DataGrid Grid.Row="1"
+                          x:Name="SidebarProviderDetailsGrid"
+                          ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True">
+                  <DataGrid.Columns>
+                    <DataGridTextColumn Header="Property" Binding="{Binding Name}" Width="170"/>
+                    <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*"/>
+                  </DataGrid.Columns>
+                </DataGrid>
+              </Grid>
+            </TabItem>
+            <TabItem Header="Children">
+              <ListBox x:Name="SidebarProviderChildList"
+                       Margin="0,8,0,0"
+                       ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
+                       SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ProviderItemViewModel">
+                    <StackPanel Spacing="2" Margin="0,2">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{Binding Name}"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11"/>
+                      </Grid>
+                      <TextBlock Text="{Binding DisplayPath}"
+                                 FontSize="11"
+                                 TextTrimming="CharacterEllipsis"
+                                 ToolTip.Tip="{Binding DisplayPath}"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </TabItem>
+          </TabControl>
+        </Grid>
+      </TabItem>
+
+      <TabItem>
+        <TabItem.Header>
+          <TextBlock Text="?" ToolTip.Tip="Help" FontWeight="Bold"/>
+        </TabItem.Header>
+        <ScrollViewer x:DataType="vm:MainWindowViewModel"
+                      Margin="12">
+          <StackPanel Spacing="10">
+            <Border Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="8"
+                    Padding="10">
+              <StackPanel Spacing="8">
+                <TextBlock Text="App Help" FontWeight="Bold" FontSize="16"/>
+                <TextBlock Text="Global: F5 debug/continue, Shift+F5 stop, F6 run paragraph, F7 run line, F8 parse, F9 breakpoint, F10 step over, F11 step into, Shift+F11 step out, F4 property pane." TextWrapping="Wrap"/>
+                <TextBlock Text="Regions and Bookmarks: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap"/>
+                <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion." TextWrapping="Wrap"/>
+                <TextBlock Text="Transcript: Cmd/Ctrl+[ older item, Cmd/Ctrl+] newer item, Cmd/Ctrl+Shift+[ collapse, Cmd/Ctrl+Shift+] expand, Cmd/Ctrl+Shift+\ focus latest history item. Inside transcript focus: Up/Down navigate, Left/Right collapse-expand, Home/End jump, Enter toggle." TextWrapping="Wrap"/>
+                <TextBlock Text="Maintenance Note: keep this in-app help section up to date whenever hotkeys, pane layout, focus rules, or workflow behavior change."
+                           TextWrapping="Wrap"
+                           FontStyle="Italic"/>
+              </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="8"
+                    Padding="10">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Loaded Snippets" FontWeight="SemiBold"/>
+                <ListBox ItemsSource="{Binding Snippets}" x:CompileBindings="False">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel Spacing="2" Margin="0,2">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Description}" FontSize="11" TextWrapping="Wrap"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </Border>
+</UserControl>
