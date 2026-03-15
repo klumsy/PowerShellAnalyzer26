@@ -25,7 +25,7 @@ public sealed class MainWindowUiTests
         Assert.NotNull(runspaceWorkspace);
         Assert.NotNull(shell.Window.FindControl<Border>("MainToolbar"));
         Assert.NotNull(UiTestHost.FindRequiredDescendant<GridSplitter>(shell.Window, "SidebarSplitter"));
-        Assert.NotNull(runspaceWorkspace.FindControl<Border>("InspectorPane"));
+        Assert.NotNull(shell.Window.FindControl<Border>("InspectorPane"));
         Assert.NotEmpty(shell.ViewModel.Runspaces);
         Assert.NotEmpty(shell.ViewModel.Documents);
 
@@ -49,9 +49,9 @@ public sealed class MainWindowUiTests
 
         var toolbar = shell.Window.FindControl<Border>("MainToolbar");
         var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
-        var inspector = runspaceWorkspace.FindControl<Border>("InspectorPane");
+        var inspector = shell.Window.FindControl<Border>("InspectorPane");
         var runspaceStrip = runspaceWorkspace.FindControl<ListBox>("RunspaceStrip");
-        var inspectorTabs = runspaceWorkspace.FindControl<TabControl>("InspectorModeTabs");
+        var inspectorTabs = shell.Window.FindControl<TabControl>("InspectorModeTabs");
         Assert.NotNull(toolbar);
         Assert.NotNull(sidebar);
         Assert.NotNull(inspector);

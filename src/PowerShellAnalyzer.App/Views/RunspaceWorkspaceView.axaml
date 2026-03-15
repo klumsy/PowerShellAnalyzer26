@@ -1,7 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
-             xmlns:views="using:PowerShellAnalyzer.App.Views"
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView">
   <UserControl.Styles>
     <Style Selector="Button.compact">
@@ -98,7 +97,7 @@
     </Border>
 
     <Grid Grid.Row="1"
-          ColumnDefinitions="*,Auto,Auto,Auto">
+          ColumnDefinitions="*">
       <TabControl x:Name="ResultTabControl"
                   Classes="workbench-tabs"
                   Margin="4,3,3,3"
@@ -325,59 +324,6 @@
                 </TabItem>
       </TabControl>
 
-      <GridSplitter x:Name="InspectorSplitter"
-                    Grid.Column="1"
-                    Width="4"
-                    HorizontalAlignment="Stretch"
-                    Background="{DynamicResource ThemeBorderMidBrush}"
-                    IsVisible="{Binding IsPropertyPaneVisible}"/>
-
-      <Border x:Name="InspectorPane"
-              Grid.Column="2"
-              Margin="4,4,0,4"
-              Width="248"
-              IsVisible="{Binding IsPropertyPaneVisible}"
-              Background="#0D1117"
-              BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-              BorderThickness="1"
-              CornerRadius="6">
-        <TabControl x:Name="InspectorModeTabs"
-                    Classes="tool-tabs"
-                    Margin="3"
-                    FontSize="10.5">
-          <TabItem Header="Properties">
-            <views:InspectorToolView/>
-          </TabItem>
-          <TabItem Header="Debugger">
-            <views:DebuggerToolView/>
-          </TabItem>
-        </TabControl>
-      </Border>
-
-      <Border Grid.Column="3"
-              Margin="0,4,4,4"
-              Width="28"
-              Background="#0A0E14"
-              BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-              BorderThickness="1"
-              CornerRadius="6">
-        <StackPanel Margin="1,6" Spacing="4">
-          <Button Classes="workbench icon"
-                  FontSize="10"
-                  MinWidth="20"
-                  MinHeight="20"
-                  Content="PR"
-                  Command="{Binding TogglePropertyPaneCommand}"
-                  ToolTip.Tip="Toggle properties"/>
-          <Button Classes="workbench icon"
-                  FontSize="10"
-                  MinWidth="20"
-                  MinHeight="20"
-                  Content="DB"
-                  Command="{Binding TogglePropertyPaneCommand}"
-                  ToolTip.Tip="Toggle debugger pane"/>
-        </StackPanel>
-      </Border>
     </Grid>
           </Grid>
         </TabItem>

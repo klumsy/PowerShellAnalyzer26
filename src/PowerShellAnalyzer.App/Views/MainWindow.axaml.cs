@@ -182,6 +182,28 @@ public partial class MainWindow : Window
         OnResetLayoutMenuItemClick(sender, e);
     }
 
+    private void OnShowPropertiesPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        viewModel.IsPropertyPaneVisible = true;
+        InspectorModeTabs.SelectedIndex = 0;
+    }
+
+    private void OnShowDebuggerPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        viewModel.IsPropertyPaneVisible = true;
+        InspectorModeTabs.SelectedIndex = 1;
+    }
+
     private async Task OpenFolderAsync()
     {
         if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null)
