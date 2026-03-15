@@ -7,6 +7,7 @@ using AvaloniaEdit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using System.Text.RegularExpressions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -271,21 +272,27 @@ public sealed class MainWindowUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
-        runspace.CommandText = "Get-Process | Select-Object -First 2 ProcessName, Id | ConvertTo-Html -Fragment | Out-String";
+        runspace.CommandText = "Get-Process | Select-Object -First 2 ProcessName, Id | Out-PSAhtml";
 
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() =>
             !runspace.IsBusy &&
             runspace.HtmlBlocks.Count > 0 &&
-            runspace.HtmlFallbackText.Contains("<table", StringComparison.OrdinalIgnoreCase));
+            runspace.HtmlDocumentContent.Contains("<table", StringComparison.OrdinalIgnoreCase));
 
         Assert.Contains(runspace.HtmlBlocks, static block => block is HtmlTableBlockViewModel);
+        Assert.Contains("<!DOCTYPE html>", runspace.HtmlDocumentContent, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(Regex.Matches(runspace.HtmlDocumentContent, "<html", RegexOptions.IgnoreCase).Cast<Match>());
 
         var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
         Assert.NotNull(tabs);
         await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 5);
+
+        var htmlPaneHost = runspaceWorkspace.FindControl<ContentControl>("HtmlPaneHost");
+        Assert.NotNull(htmlPaneHost);
+        await UiTestHost.WaitForAsync(() => htmlPaneHost.Content is not null || runspace.ShowInlineHtmlFallback);
 
         var htmlScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "html-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(htmlScreenshotPath));

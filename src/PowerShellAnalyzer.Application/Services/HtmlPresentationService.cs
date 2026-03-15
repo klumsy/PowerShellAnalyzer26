@@ -12,11 +12,19 @@ public sealed class HtmlPresentationService : IHtmlPresentationService
     private static readonly Regex HtmlRegex = new(
         @"<\s*(html|body|div|span|table|tr|td|th|p|pre|code|ul|ol|li|h[1-6]|a|section|article|header|footer)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex HtmlDocumentRegex = new(
+        @"<!DOCTYPE\s+html|<\s*html\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    public string BuildDocument(string title, string content, bool contentIsHtml)
+    public string BuildDocument(string title, string content, HtmlContentKind contentKind)
     {
+        if (contentKind == HtmlContentKind.FullDocument)
+        {
+            return content;
+        }
+
         var safeTitle = WebUtility.HtmlEncode(title);
-        var body = contentIsHtml
+        var body = contentKind == HtmlContentKind.Fragment
             ? content
             : $"<pre>{WebUtility.HtmlEncode(content)}</pre>";
 
@@ -105,15 +113,15 @@ public sealed class HtmlPresentationService : IHtmlPresentationService
         """;
     }
 
-    public Uri BuildDocumentUri(string title, string content, bool contentIsHtml)
+    public Uri BuildDocumentUri(string title, string content, HtmlContentKind contentKind)
     {
-        var html = BuildDocument(title, content, contentIsHtml);
+        var html = BuildDocument(title, content, contentKind);
         return new Uri("data:text/html;charset=utf-8," + Uri.EscapeDataString(html));
     }
 
-    public HtmlRenderDocument BuildRenderDocument(string title, string content, bool contentIsHtml)
+    public HtmlRenderDocument BuildRenderDocument(string title, string content, HtmlContentKind contentKind)
     {
-        if (!contentIsHtml)
+        if (contentKind == HtmlContentKind.PlainText)
         {
             return new HtmlRenderDocument(title, [new HtmlPreformattedBlock(content)]);
         }
@@ -145,6 +153,16 @@ public sealed class HtmlPresentationService : IHtmlPresentationService
         }
 
         return HtmlRegex.IsMatch(text);
+    }
+
+    public bool LooksLikeHtmlDocument(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        return HtmlDocumentRegex.IsMatch(text);
     }
 
     private static void AppendBlocks(IEnumerable<HtmlNode> nodes, ICollection<HtmlRenderBlock> blocks)

@@ -245,8 +245,19 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool PreferEmbeddedHtml
     {
         get => _preferEmbeddedHtml;
-        set => SetProperty(ref _preferEmbeddedHtml, value);
+        set
+        {
+            if (SetProperty(ref _preferEmbeddedHtml, value))
+            {
+                OnPropertyChanged(nameof(ShowEmbeddedHtml));
+                OnPropertyChanged(nameof(ShowInlineHtmlFallback));
+            }
+        }
     }
+
+    public bool ShowEmbeddedHtml => PreferEmbeddedHtml;
+
+    public bool ShowInlineHtmlFallback => !PreferEmbeddedHtml;
 
     private string _chartTitle = "Result Chart";
 

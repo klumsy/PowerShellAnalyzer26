@@ -850,8 +850,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _ => help.ConciseText
         };
         var renderTitle = $"{help.CommandName} ({runspace.SelectedHelpMode})";
-        var contentIsHtml = runspace.SelectedHelpMode == "Rich" && _htmlPresentationService.LooksLikeHtml(selectedText);
-        var htmlSurface = await Task.Run(() => BuildHtmlSurfacePayload(renderTitle, selectedText, contentIsHtml)).ConfigureAwait(false);
+        var contentKind = runspace.SelectedHelpMode == "Rich"
+            ? DetectHtmlContentKind(selectedText, forceHtml: true)
+            : HtmlContentKind.PlainText;
+        var htmlSurface = await Task.Run(() => BuildHtmlSurfacePayload(renderTitle, selectedText, contentKind)).ConfigureAwait(false);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -1224,7 +1226,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.HtmlDocumentUri = null;
                 runspace.HtmlFallbackText = "HTML output will appear here.";
                 runspace.HtmlBlocks.Clear();
-                runspace.HtmlDocumentContent = _htmlPresentationService.BuildDocument("HTML Output", runspace.HtmlFallbackText, contentIsHtml: false);
+                runspace.HtmlDocumentContent = _htmlPresentationService.BuildDocument("HTML Output", runspace.HtmlFallbackText, HtmlContentKind.PlainText);
                 break;
 
             case ProgressUpdatedEvent progress:
@@ -1471,7 +1473,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (rawValue is string htmlText && (forceHtml || _htmlPresentationService.LooksLikeHtml(htmlText)))
         {
-            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", htmlText, contentIsHtml: true)).ConfigureAwait(false);
+            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", htmlText, DetectHtmlContentKind(htmlText, forceHtml))).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                 ApplyHtmlSurface(runspace, htmlText, rendered.DocumentContent, rendered.DocumentUri, rendered.RenderDocument));
             return;
@@ -1479,7 +1481,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (forceHtml || _htmlPresentationService.LooksLikeHtml(outputText))
         {
-            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", outputText, contentIsHtml: true)).ConfigureAwait(false);
+            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", outputText, DetectHtmlContentKind(outputText, forceHtml))).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                 ApplyHtmlSurface(runspace, outputText, rendered.DocumentContent, rendered.DocumentUri, rendered.RenderDocument));
         }
@@ -1543,12 +1545,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         };
     }
 
-    private HtmlSurfacePayload BuildHtmlSurfacePayload(string title, string content, bool contentIsHtml)
+    private HtmlContentKind DetectHtmlContentKind(string content, bool forceHtml)
+    {
+        if (_htmlPresentationService.LooksLikeHtmlDocument(content))
+        {
+            return HtmlContentKind.FullDocument;
+        }
+
+        if (forceHtml || _htmlPresentationService.LooksLikeHtml(content))
+        {
+            return HtmlContentKind.Fragment;
+        }
+
+        return HtmlContentKind.PlainText;
+    }
+
+    private HtmlSurfacePayload BuildHtmlSurfacePayload(string title, string content, HtmlContentKind contentKind)
     {
         return new HtmlSurfacePayload(
-            _htmlPresentationService.BuildDocument(title, content, contentIsHtml),
-            _htmlPresentationService.BuildDocumentUri(title, content, contentIsHtml),
-            _htmlPresentationService.BuildRenderDocument(title, content, contentIsHtml));
+            _htmlPresentationService.BuildDocument(title, content, contentKind),
+            _htmlPresentationService.BuildDocumentUri(title, content, contentKind),
+            _htmlPresentationService.BuildRenderDocument(title, content, contentKind));
     }
 
     private sealed record HtmlSurfacePayload(string DocumentContent, Uri DocumentUri, HtmlRenderDocument RenderDocument);
@@ -2650,10 +2667,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var title = runspace.SelectedHelpMode == "Rich"
             ? $"{runspace.HelpQuery} Help"
             : "HTML Output";
-        var html = _htmlPresentationService.BuildDocument(
-            title,
-            runspace.HtmlFallbackText,
-            contentIsHtml: _htmlPresentationService.LooksLikeHtml(runspace.HtmlFallbackText));
+        var html = string.IsNullOrWhiteSpace(runspace.HtmlDocumentContent)
+            ? _htmlPresentationService.BuildDocument(title, runspace.HtmlFallbackText, DetectHtmlContentKind(runspace.HtmlFallbackText, forceHtml: false))
+            : runspace.HtmlDocumentContent;
         var filePath = Path.Combine(htmlDirectory, $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.html");
         await File.WriteAllTextAsync(filePath, html).ConfigureAwait(false);
 

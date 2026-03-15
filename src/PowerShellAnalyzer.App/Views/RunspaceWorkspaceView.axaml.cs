@@ -53,17 +53,22 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             _htmlWebView = new WebView();
             HtmlPaneHost.Content = _htmlWebView;
+            if (_trackedRunspace is not null)
+            {
+                _trackedRunspace.PreferEmbeddedHtml = true;
+            }
+
             SyncHtmlSurface();
         }
         catch (ArgumentOutOfRangeException)
         {
             _htmlWebViewUnavailable = true;
-            HtmlPaneHost.Content = new TextBlock
+            if (_trackedRunspace is not null)
             {
-                Text = "Embedded web preview is unavailable in this host. Use the fallback tab or external preview.",
-                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                Margin = new Thickness(10)
-            };
+                _trackedRunspace.PreferEmbeddedHtml = false;
+            }
+
+            HtmlPaneHost.Content = null;
         }
     }
 
@@ -84,7 +89,8 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        _htmlWebView.HtmlContent = _trackedRunspace.HtmlDocumentContent;
+        _trackedRunspace.PreferEmbeddedHtml = !_htmlWebViewUnavailable;
+        _htmlWebView.HtmlContent = null;
         _htmlWebView.Url = _trackedRunspace.HtmlDocumentUri;
     }
 
