@@ -431,7 +431,19 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         if (!string.Equals(providerName, "FileSystem", StringComparison.OrdinalIgnoreCase))
         {
-            return !string.IsNullOrWhiteSpace(currentLocation) ? currentLocation : root;
+            if (!string.IsNullOrWhiteSpace(currentLocation))
+            {
+                return currentLocation;
+            }
+
+            if (!string.IsNullOrWhiteSpace(root))
+            {
+                return root;
+            }
+
+            return string.IsNullOrWhiteSpace(providerName)
+                ? string.Empty
+                : providerName + ":";
         }
 
         if (string.IsNullOrWhiteSpace(currentLocation))

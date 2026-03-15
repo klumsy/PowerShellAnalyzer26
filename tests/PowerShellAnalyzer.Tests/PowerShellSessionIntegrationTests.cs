@@ -150,6 +150,9 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.All(
             drives.Where(static drive => string.Equals(drive.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase)),
             static drive => Assert.True(Path.IsPathRooted(drive.DisplayPath), $"Expected rooted display path, got '{drive.DisplayPath}'."));
+        Assert.All(
+            drives.Where(static drive => !string.Equals(drive.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase)),
+            static drive => Assert.False(string.IsNullOrWhiteSpace(drive.DisplayPath), $"Expected provider-qualified display path for '{drive.Name}'."));
     }
 
     [Fact]
@@ -164,6 +167,18 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Contains(children, static child => child.Name.Equals("src", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(children, static child => child.IsContainer);
         Assert.Contains(children, static child => child.RawValue is not null);
+    }
+
+    [Fact]
+    public async Task ReturnsChildrenForProviderQualifiedAliasPath()
+    {
+        await using var session = new PowerShellSession("integration-provider-alias-children");
+
+        var children = await session.GetChildrenAsync("Alias:");
+
+        Assert.NotEmpty(children);
+        Assert.Contains(children, static child => !string.IsNullOrWhiteSpace(child.Name));
+        Assert.All(children, static child => Assert.Equal("Alias", child.ProviderName, ignoreCase: true));
     }
 
     [Fact]

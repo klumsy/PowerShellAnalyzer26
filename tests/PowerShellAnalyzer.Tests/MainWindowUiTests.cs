@@ -427,6 +427,40 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task ExpandingNonFileSystemProviderLoadsChildrenAndClearsPlaceholder()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var provider = runspace.ProviderItems.FirstOrDefault(item => string.Equals(item.ProviderName, "Alias", StringComparison.OrdinalIgnoreCase))
+            ?? runspace.ProviderItems.FirstOrDefault(item => string.Equals(item.ProviderName, "Environment", StringComparison.OrdinalIgnoreCase))
+            ?? runspace.ProviderItems.First(item => !string.Equals(item.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase));
+
+        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(runspaceWorkspace);
+        var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ProviderExplorer;
+            runspace.SelectedProvider = provider;
+            provider.IsExpanded = true;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            provider.IsExpanded &&
+            provider.HasLoadedChildren &&
+            provider.Children.Any(child => !child.IsPlaceholder) &&
+            runspace.ProviderChildren.Any(),
+            timeoutMs: 12000);
+
+        Assert.DoesNotContain(provider.Children, static child => child.IsPlaceholder);
+        Assert.DoesNotContain("Loading", runspace.ProviderChildrenStatusText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(string.IsNullOrWhiteSpace(provider.DisplayPath));
+    }
+
+    [AvaloniaFact]
     public async Task SwitchingRunspacesDuringProviderLoadDoesNotLeaveProviderExplorerStuck()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
