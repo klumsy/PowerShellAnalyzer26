@@ -14,7 +14,14 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     public string Status
     {
         get => _status;
-        set => SetProperty(ref _status, value);
+        set
+        {
+            if (SetProperty(ref _status, value))
+            {
+                OnPropertyChanged(nameof(IsError));
+                OnPropertyChanged(nameof(StatusBrush));
+            }
+        }
     }
 
     private string _typeName = string.Empty;
@@ -48,6 +55,18 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         get => _isEnabled;
         set => SetProperty(ref _isEnabled, value);
     }
+
+    private string _frameDisplay = "Frame 0";
+
+    public string FrameDisplay
+    {
+        get => _frameDisplay;
+        set => SetProperty(ref _frameDisplay, value);
+    }
+
+    public bool IsError => string.Equals(Status, "Error", StringComparison.OrdinalIgnoreCase);
+
+    public string StatusBrush => IsError ? "#FCA5A5" : "#94A3B8";
 
     public string Summary => $"{Expression} = {DisplayValue}";
 }

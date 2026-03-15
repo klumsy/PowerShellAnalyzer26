@@ -936,6 +936,101 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task DebuggerConsoleCommandKeepsStoppedStateAndRecordsTranscriptHistory()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            param(
+                [string]$Name = "Debugger"
+            )
+
+            $greeting = "hello-$Name"
+            Write-Output "pre-break"
+            Write-Output $greeting
+            Write-Output "post-break"
+            """;
+        document.CaretLine = 6;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("Write-Output \"pre-break\"", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(6));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 6, timeoutMs: 12000);
+
+        await Dispatcher.UIThread.InvokeAsync(() => runspace.CommandText = "$greeting");
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+
+        await UiTestHost.WaitForAsync(() =>
+        {
+            var blocks = runspace.TranscriptBlocks.ToArray();
+            var commandIndex = Array.FindLastIndex(
+                blocks,
+                item => item.HasCommandText && item.CommandText.Contains("$greeting", StringComparison.Ordinal));
+
+            return commandIndex >= 0 &&
+                   runspace.IsDebuggerStopped &&
+                   string.IsNullOrWhiteSpace(runspace.CommandText) &&
+                   runspace.StatusText.Contains("Debugger command", StringComparison.Ordinal);
+        }, timeoutMs: 12000);
+
+        Assert.True(runspace.IsDebuggerStopped);
+        Assert.Contains(runspace.TranscriptBlocks, block =>
+            block.HasCommandText &&
+            block.CommandText.Contains("$greeting", StringComparison.Ordinal));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
+    }
+
+    [AvaloniaFact]
+    public async Task StepHotkeysMoveStoppedLocationAcrossFrames()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            function Invoke-Inner {
+                Write-Output "inner-start"
+                Write-Output "inner-end"
+            }
+
+            Write-Output "before"
+            Invoke-Inner
+            Write-Output "after"
+            """;
+        document.CaretLine = 7;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.LastIndexOf("Invoke-Inner", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(7));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 7, timeoutMs: 12000);
+
+        shell.Window.KeyPress(Key.F11, RawInputModifiers.None, PhysicalKey.F11, null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.IsDebuggerStopped &&
+            document.CurrentExecutionLine is >= 1 and <= 3 &&
+            runspace.CallStackFrames.Any(frame => frame.FunctionName.Contains("Invoke-Inner", StringComparison.Ordinal)),
+            timeoutMs: 12000);
+
+        shell.Window.KeyPress(Key.F11, RawInputModifiers.Shift, PhysicalKey.F11, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 8, timeoutMs: 12000);
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
+    }
+
+    [AvaloniaFact]
     public async Task RegionCommandRunsFromDocumentInRealUiShell()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

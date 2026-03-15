@@ -538,12 +538,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (runspace.IsDebuggerStopped)
         {
             runspace.AddCommandToHistory(commandText);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                BeginTranscriptCommandBlock(runspace, commandText);
+                runspace.StatusText = $"Debugger command: {commandText}";
+                StatusText = runspace.StatusText;
+            });
+
             var summary = await runspace.Session.ExecuteDebuggerCommandAsync(
                 commandText,
                 GetSelectedDebuggerFrameIndex(runspace)).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                BeginTranscriptCommandBlock(runspace, commandText);
                 ApplyDebuggerExecutionSummary(runspace, summary, commandText);
                 runspace.CommandText = string.Empty;
             });
@@ -983,6 +989,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : summary.OutputObjects.Count == 0
                 ? "<no result>"
                 : string.Join(", ", summary.OutputObjects.Select(DescribeObjectForDisplay));
+        existing.FrameDisplay = runspace.SelectedCallStackFrame?.Summary ?? "Frame 0";
 
         runspace.SelectedWatchEntry ??= existing;
     }
@@ -1214,12 +1221,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             case DebuggerStoppedEvent debugStop:
                 runspace.IsDebuggerStopped = true;
+                RefreshBreakpointDisplay(runspace);
                 ApplyDebugStopInfo(runspace, debugStop.StopInfo);
                 _ = RefreshWatchEntriesAsync(runspace);
                 break;
 
             case DebuggerResumedEvent debugResume:
                 runspace.IsDebuggerStopped = false;
+                RefreshBreakpointDisplay(runspace);
                 ClearActiveDebugLineIndicators();
                 runspace.DebugLocation = $"Debugger resumed: {debugResume.Action}.";
                 runspace.StatusText = runspace.DebugLocation;
@@ -1232,6 +1241,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             case ExecutionCompletedEvent completed:
                 runspace.IsBusy = false;
                 runspace.IsDebuggerStopped = false;
+                RefreshBreakpointDisplay(runspace);
                 ClearActiveDebugLineIndicators();
                 runspace.StatusText = completed.Summary.WasStopped
                     ? "Execution stopped."
@@ -1271,6 +1281,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RefreshPromptAsync(RunspaceTabViewModel runspace)
     {
+        if (runspace.IsDebuggerStopped)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var promptText = string.IsNullOrWhiteSpace(runspace.CurrentPromptText)
+                    ? "PS> "
+                    : runspace.CurrentPromptText;
+                AppendConsoleLine(runspace, promptText);
+                AppendPromptBlock(runspace, promptText);
+            });
+            return;
+        }
+
         try
         {
             var promptText = await runspace.Session.GetPromptTextAsync().ConfigureAwait(false);
@@ -1346,26 +1369,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ApplyDebugStopInfo(runspace, summary.DebugStopInfo, preserveFrameSelection: true);
         }
 
-        foreach (var outputObject in summary.OutputObjects)
-        {
-            var text = DescribeObjectForDisplay(outputObject);
-            var outputEntry = new OutputEntryViewModel("debugger", text, outputObject, DateTimeOffset.UtcNow);
-            runspace.ConsoleEntries.Add(outputEntry);
-            AppendTranscriptEntry(runspace, outputEntry);
-            AppendConsoleLine(runspace, text);
-        }
-
-        foreach (var error in summary.Errors)
-        {
-            var errorEntry = new OutputEntryViewModel("error", error, null, DateTimeOffset.UtcNow);
-            runspace.ConsoleEntries.Add(errorEntry);
-            AppendTranscriptEntry(runspace, errorEntry);
-            AppendConsoleLine(runspace, error);
-        }
-
         runspace.StatusText = summary.Errors.Count > 0
             ? $"Debugger command failed: {commandText}"
             : $"Debugger command completed: {commandText}";
+        StatusText = runspace.StatusText;
     }
 
     private void ApplyDebugStopInfo(RunspaceTabViewModel runspace, DebugStopInfo stopInfo, bool preserveFrameSelection = false)

@@ -571,6 +571,75 @@ public sealed class PowerShellSessionIntegrationTests
         await ReadRemainingAsync(reader);
     }
 
+    [Fact]
+    public async Task StepIntoAndStepOutMoveDebuggerAcrossFrames()
+    {
+        await using var session = new PowerShellSession("integration-debugger-step-into-out");
+        var scriptPath = TestPaths.GetFixturePath("step-debug-script.ps1");
+
+        var breakpoint = await session.ToggleLineBreakpointAsync(scriptPath, line: 7);
+        Assert.NotNull(breakpoint);
+
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath));
+
+        var initialStop = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5)));
+        Assert.Equal(7, initialStop.StopInfo.Line);
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.StepInto);
+        var stepIntoStop = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5)));
+
+        Assert.InRange(stepIntoStop.StopInfo.Line, 1, 3);
+        Assert.Contains(stepIntoStop.StopInfo.CallStack, static frame => frame.FunctionName.Contains("Invoke-Inner", StringComparison.Ordinal));
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.StepOut);
+        var stepOutStop = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(8, stepOutStop.StopInfo.Line);
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue);
+        await ReadRemainingAsync(reader);
+    }
+
+    [Fact]
+    public async Task StepOverMovesDebuggerToNextCallerLine()
+    {
+        await using var session = new PowerShellSession("integration-debugger-step-over");
+        var scriptPath = TestPaths.GetFixturePath("step-debug-script.ps1");
+
+        var breakpoint = await session.ToggleLineBreakpointAsync(scriptPath, line: 7);
+        Assert.NotNull(breakpoint);
+
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath));
+
+        var initialStop = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5)));
+        Assert.Equal(7, initialStop.StopInfo.Line);
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.StepOver);
+        var stepOverStop = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader,
+            static item => item is DebuggerStoppedEvent,
+            TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(8, stepOverStop.StopInfo.Line);
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue);
+        await ReadRemainingAsync(reader);
+    }
+
     private static async Task<SessionEvent?> ReadUntilAsync(
         ChannelReader<SessionEvent> reader,
         Func<SessionEvent, bool> predicate,
