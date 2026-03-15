@@ -1,4 +1,5 @@
 using PowerShellAnalyzer.Application.Services;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -12,11 +13,14 @@ public sealed class ChartProjectionServiceTests
         var projection = _service.Project([1, 2, 3]);
 
         Assert.True(projection.HasData);
+        Assert.Contains(ChartKind.Column, projection.SupportedKinds);
+        Assert.Contains(ChartKind.Scatter, projection.SupportedKinds);
+        var series = Assert.Single(projection.Series);
         Assert.Collection(
-            projection.Bars,
-            item => Assert.Equal(("1", 1d), (item.Label, item.Value)),
-            item => Assert.Equal(("2", 2d), (item.Label, item.Value)),
-            item => Assert.Equal(("3", 3d), (item.Label, item.Value)));
+            series.Points,
+            item => Assert.Equal(("1", 1d), (item.Label, item.Y)),
+            item => Assert.Equal(("2", 2d), (item.Label, item.Y)),
+            item => Assert.Equal(("3", 3d), (item.Label, item.Y)));
         Assert.Equal(6d, projection.Total);
         Assert.Equal(2d, projection.Average);
         Assert.Equal(1d, projection.Minimum);
@@ -34,10 +38,14 @@ public sealed class ChartProjectionServiceTests
 
         var projection = _service.Project(values);
 
+        var countSeries = Assert.Single(projection.Series, series => series.Name == "Count");
+        var valueSeries = Assert.Single(projection.Series, series => series.Name == "Value");
         Assert.Collection(
-            projection.Bars,
-            item => Assert.Equal(("alpha", 3d), (item.Label, item.Value)),
-            item => Assert.Equal(("beta", 7.5d), (item.Label, item.Value)));
+            countSeries.Points,
+            item => Assert.Equal(("alpha", 3d), (item.Label, item.Y)));
+        Assert.Collection(
+            valueSeries.Points,
+            item => Assert.Equal(("beta", 7.5d), (item.Label, item.Y)));
     }
 
     [Fact]
@@ -51,10 +59,10 @@ public sealed class ChartProjectionServiceTests
 
         var projection = _service.Project([value]);
 
-        var bar = Assert.Single(projection.Bars);
-        Assert.Equal("Total", bar.Label);
-        Assert.Equal(42d, bar.Value);
-        Assert.Equal(100d, bar.SharePercent);
+        var series = Assert.Single(projection.Series);
+        var point = Assert.Single(series.Points);
+        Assert.Equal("ignored", point.Label);
+        Assert.Equal(42d, point.Y);
     }
 
     [Fact]
@@ -63,6 +71,6 @@ public sealed class ChartProjectionServiceTests
         var projection = _service.Project(["alpha", new { Name = "beta", State = "Ready" }]);
 
         Assert.False(projection.HasData);
-        Assert.Empty(projection.Bars);
+        Assert.Empty(projection.Series);
     }
 }

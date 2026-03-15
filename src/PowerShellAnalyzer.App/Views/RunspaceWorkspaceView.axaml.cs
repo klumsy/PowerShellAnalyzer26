@@ -6,6 +6,9 @@ using Avalonia.Controls.Selection;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using AvaloniaEdit;
+using AvaloniaWebView;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -16,16 +19,73 @@ public partial class RunspaceWorkspaceView : UserControl
     private RunspaceTabViewModel? _trackedRunspace;
     private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _trackedResultsSource;
     private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _trackedProviderSource;
+    private WebView? _htmlWebView;
+    private bool _htmlWebViewUnavailable;
 
     public RunspaceWorkspaceView()
     {
         InitializeComponent();
+        ConfigureXmlViewer();
         CommandBox.KeyDown += OnCommandBoxKeyDown;
         TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
         TranscriptHistoryList.AddHandler(KeyDownEvent, OnTranscriptHistoryKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         SuggestionList.DoubleTapped += OnSuggestionListDoubleTapped;
         SuggestionList.KeyDown += OnSuggestionListKeyDown;
         DataContextChanged += OnDataContextChanged;
+    }
+
+    private void ConfigureXmlViewer()
+    {
+        XmlEditor.IsReadOnly = true;
+        XmlEditor.ShowLineNumbers = true;
+        XmlEditor.SyntaxHighlighting = XmlSyntaxHighlighting.GetDefinition();
+        XmlEditor.Options.HighlightCurrentLine = true;
+    }
+
+    private void EnsureHtmlSurface()
+    {
+        if (_htmlWebViewUnavailable || HtmlPaneHost.Content is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            _htmlWebView = new WebView();
+            HtmlPaneHost.Content = _htmlWebView;
+            SyncHtmlSurface();
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            _htmlWebViewUnavailable = true;
+            HtmlPaneHost.Content = new TextBlock
+            {
+                Text = "Embedded web preview is unavailable in this host. Use the fallback tab or external preview.",
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                Margin = new Thickness(10)
+            };
+        }
+    }
+
+    private void SyncXmlSurface()
+    {
+        var text = _trackedRunspace?.XmlText ?? string.Empty;
+        if (!string.Equals(XmlEditor.Text, text, StringComparison.Ordinal))
+        {
+            XmlEditor.Text = text;
+        }
+    }
+
+    private void SyncHtmlSurface()
+    {
+        EnsureHtmlSurface();
+        if (_htmlWebView is null || _trackedRunspace is null)
+        {
+            return;
+        }
+
+        _htmlWebView.HtmlContent = _trackedRunspace.HtmlDocumentContent;
+        _htmlWebView.Url = _trackedRunspace.HtmlDocumentUri;
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -86,6 +146,8 @@ public partial class RunspaceWorkspaceView : UserControl
             AttachProviderSource(_trackedRunspace.ProviderTreeSource);
         }
 
+        SyncXmlSurface();
+        SyncHtmlSurface();
         FollowConsoleOutputToBottom();
     }
 
@@ -96,6 +158,18 @@ public partial class RunspaceWorkspaceView : UserControl
             or nameof(RunspaceTabViewModel.SelectedTranscriptBlock))
         {
             ScheduleConsoleFollow();
+            return;
+        }
+
+        if (e.PropertyName == nameof(RunspaceTabViewModel.XmlText))
+        {
+            SyncXmlSurface();
+            return;
+        }
+
+        if (e.PropertyName is nameof(RunspaceTabViewModel.HtmlDocumentContent) or nameof(RunspaceTabViewModel.HtmlDocumentUri))
+        {
+            SyncHtmlSurface();
             return;
         }
 

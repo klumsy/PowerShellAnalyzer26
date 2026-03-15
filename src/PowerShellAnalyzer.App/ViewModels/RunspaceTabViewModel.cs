@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
+using LiveChartsCore;
+using LiveChartsCore.Kernel.Sketches;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using ChartDisplayKind = PowerShellAnalyzer.Application.Models.ChartKind;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -19,6 +22,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ResultGroupingOptions.Add(NoResultGrouping);
         ResultGroupingOptions.Add(TypeResultGrouping);
         ResultSortColumns.Add("Type");
+        ChartTypeOptions.Add(nameof(ChartDisplayKind.Column));
+        ChartTypeOptions.Add(nameof(ChartDisplayKind.Line));
+        ChartTypeOptions.Add(nameof(ChartDisplayKind.Area));
+        ChartTypeOptions.Add(nameof(ChartDisplayKind.Pie));
+        ChartTypeOptions.Add(nameof(ChartDisplayKind.Donut));
+        ChartTypeOptions.Add(nameof(ChartDisplayKind.Scatter));
     }
 
     internal IPowerShellSession Session { get; }
@@ -90,6 +99,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         get => _xmlText;
         set => SetProperty(ref _xmlText, value);
+    }
+
+    private string _xmlStatusText = "XML output will appear here.";
+
+    public string XmlStatusText
+    {
+        get => _xmlStatusText;
+        set => SetProperty(ref _xmlStatusText, value);
     }
 
     private string _consoleTranscript = string.Empty;
@@ -223,6 +240,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public bool HasHtmlBlocks => HtmlBlocks.Count > 0;
 
+    private bool _preferEmbeddedHtml = true;
+
+    public bool PreferEmbeddedHtml
+    {
+        get => _preferEmbeddedHtml;
+        set => SetProperty(ref _preferEmbeddedHtml, value);
+    }
+
     private string _chartTitle = "Result Chart";
 
     public string ChartTitle
@@ -286,6 +311,60 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         get => _chartMaximum;
         set => SetProperty(ref _chartMaximum, value);
     }
+
+    public ObservableCollection<string> ChartTypeOptions { get; } = [];
+
+    private string _selectedChartType = nameof(ChartDisplayKind.Column);
+
+    public string SelectedChartType
+    {
+        get => _selectedChartType;
+        set
+        {
+            if (SetProperty(ref _selectedChartType, value))
+            {
+                OnPropertyChanged(nameof(IsPieChartSelected));
+                OnPropertyChanged(nameof(IsCartesianChartSelected));
+                ChartTypeChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    private IEnumerable<ISeries> _chartSeries = Array.Empty<ISeries>();
+
+    public IEnumerable<ISeries> ChartSeries
+    {
+        get => _chartSeries;
+        set => SetProperty(ref _chartSeries, value);
+    }
+
+    private IEnumerable<ICartesianAxis> _chartXAxes = Array.Empty<ICartesianAxis>();
+
+    public IEnumerable<ICartesianAxis> ChartXAxes
+    {
+        get => _chartXAxes;
+        set => SetProperty(ref _chartXAxes, value);
+    }
+
+    private IEnumerable<ICartesianAxis> _chartYAxes = Array.Empty<ICartesianAxis>();
+
+    public IEnumerable<ICartesianAxis> ChartYAxes
+    {
+        get => _chartYAxes;
+        set => SetProperty(ref _chartYAxes, value);
+    }
+
+    public bool IsPieChartSelected =>
+        string.Equals(SelectedChartType, nameof(ChartDisplayKind.Pie), StringComparison.Ordinal)
+        || string.Equals(SelectedChartType, nameof(ChartDisplayKind.Donut), StringComparison.Ordinal);
+
+    public bool IsCartesianChartSelected => !IsPieChartSelected;
+
+    internal ChartProjection? CurrentChartProjection { get; set; }
+
+    internal string LastExecutionScriptText { get; set; } = string.Empty;
+
+    public event EventHandler? ChartTypeChanged;
 
     public bool HasChartData => ChartBars.Count > 0;
 
@@ -588,6 +667,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public void ClearChart()
     {
         ChartBars.Clear();
+        CurrentChartProjection = null;
+        ChartSeries = Array.Empty<ISeries>();
+        ChartXAxes = Array.Empty<ICartesianAxis>();
+        ChartYAxes = Array.Empty<ICartesianAxis>();
         ChartTitle = "Result Chart";
         ChartMaximum = 1;
         ChartPointCount = 0;
@@ -596,6 +679,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartMinimum = 0;
         ChartSummaryText = "Chart projection will appear when numeric output is available.";
         ChartExportStatus = "Export chart data to CSV.";
+        SelectedChartType = nameof(ChartDisplayKind.Column);
     }
 
     public void AddCommandToHistory(string commandText)

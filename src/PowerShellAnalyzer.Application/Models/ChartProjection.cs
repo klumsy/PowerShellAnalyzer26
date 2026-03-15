@@ -2,11 +2,13 @@ namespace PowerShellAnalyzer.Application.Models;
 
 public sealed record ChartProjection(
     string Title,
-    IReadOnlyList<ChartBarPoint> Bars,
+    IReadOnlyList<ChartSeriesProjection> Series,
+    IReadOnlyList<ChartKind> SupportedKinds,
     double Total,
     double Average,
     double Minimum,
-    double Maximum)
+    double Maximum,
+    bool UsesScatterCoordinates)
 {
-    public bool HasData => Bars.Count > 0;
+    public bool HasData => Series.Count > 0;
 }

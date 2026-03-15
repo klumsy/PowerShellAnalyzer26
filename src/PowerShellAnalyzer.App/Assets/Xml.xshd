@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="XML" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="#6B7280" />
+  <Color name="Element" foreground="#60A5FA" fontWeight="bold" />
+  <Color name="Attribute" foreground="#F59E0B" />
+  <Color name="String" foreground="#34D399" />
+  <Color name="Text" foreground="#E5E7EB" />
+  <Color name="CData" foreground="#C084FC" />
+
+  <RuleSet ignoreCase="false">
+    <Span color="Comment" begin="&lt;!--" end="--&gt;" />
+    <Span color="CData" begin="&lt;!\[CDATA\[" end="\]\]&gt;" />
+    <Span color="Element" begin="&lt;\??/?[A-Za-z_:\-]+" end="&gt;">
+      <RuleSet>
+        <Span color="String" begin="&quot;" end="&quot;" />
+        <Span color="String" begin="&apos;" end="&apos;" />
+        <Keywords color="Attribute">
+          <Word>AvaloniaResource</Word>
+        </Keywords>
+        <Rule color="Attribute">[A-Za-z_:@][A-Za-z0-9_\-:\.@]*\s*(?==)</Rule>
+      </RuleSet>
+    </Span>
+    <Rule color="Text">[^&lt;]+</Rule>
+  </RuleSet>
+</SyntaxDefinition>

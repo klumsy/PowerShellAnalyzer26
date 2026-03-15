@@ -15,9 +15,10 @@ public sealed class XmlPresentationServiceTests
 
         var formatted = _service.Format(document);
 
-        Assert.Contains("<root>", formatted, StringComparison.Ordinal);
-        Assert.Contains("  <item", formatted, StringComparison.Ordinal);
-        Assert.Contains(Environment.NewLine, formatted, StringComparison.Ordinal);
+        Assert.True(formatted.IsWellFormed);
+        Assert.Contains("<root>", formatted.Text, StringComparison.Ordinal);
+        Assert.Contains("  <item", formatted.Text, StringComparison.Ordinal);
+        Assert.Contains(Environment.NewLine, formatted.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -25,7 +26,8 @@ public sealed class XmlPresentationServiceTests
     {
         var formatted = _service.Format("<root><item>value</item></root>");
 
-        Assert.Contains("  <item>", formatted, StringComparison.Ordinal);
+        Assert.True(formatted.IsWellFormed);
+        Assert.Contains("  <item>", formatted.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -33,7 +35,9 @@ public sealed class XmlPresentationServiceTests
     {
         const string value = "not-xml";
 
-        Assert.Equal(value, _service.Format(value));
+        var formatted = _service.Format(value);
+        Assert.False(formatted.IsWellFormed);
+        Assert.Equal(value, formatted.Text);
     }
 
     [Fact]
@@ -41,6 +45,9 @@ public sealed class XmlPresentationServiceTests
     {
         const string value = "<root><item></root>";
 
-        Assert.Equal(value, _service.Format(value));
+        var formatted = _service.Format(value);
+        Assert.False(formatted.IsWellFormed);
+        Assert.Equal(value, formatted.Text);
+        Assert.NotNull(formatted.ErrorMessage);
     }
 }

@@ -12,107 +12,280 @@ public sealed class ChartProjectionService : IChartProjectionService
     {
         ArgumentNullException.ThrowIfNull(values);
 
-        var points = new List<(string Label, double Value, string DisplayValue)>();
-        var index = 1;
-
-        foreach (var value in values)
+        var samples = values.Take(32).ToArray();
+        if (samples.Length == 0)
         {
-            if (TryProjectValue(value, index, out var point))
+            return Empty();
+        }
+
+        if (TryBuildScatterProjection(samples, out var scatterProjection))
+        {
+            return scatterProjection;
+        }
+
+        if (TryBuildSeriesProjection(samples, out var seriesProjection))
+        {
+            return seriesProjection;
+        }
+
+        if (TryBuildScalarProjection(samples, out var scalarProjection))
+        {
+            return scalarProjection;
+        }
+
+        return Empty();
+    }
+
+    private static ChartProjection Empty() =>
+        new(
+            "Result Chart",
+            Array.Empty<ChartSeriesProjection>(),
+            Array.Empty<ChartKind>(),
+            0,
+            0,
+            0,
+            0,
+            false);
+
+    private static bool TryBuildScalarProjection(
+        IReadOnlyList<object?> values,
+        out ChartProjection projection)
+    {
+        var points = new List<ChartPointProjection>();
+
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (!TryConvertNumber(values[i], out var numeric))
             {
-                points.Add(point);
+                continue;
             }
 
-            index++;
-            if (points.Count == 20)
-            {
-                break;
-            }
+            points.Add(new ChartPointProjection(
+                (i + 1).ToString(CultureInfo.InvariantCulture),
+                i + 1,
+                numeric,
+                numeric.ToString("0.###", CultureInfo.InvariantCulture)));
         }
 
         if (points.Count == 0)
         {
-            return new ChartProjection("Result Chart", Array.Empty<ChartBarPoint>(), 0, 0, 0, 0);
+            projection = Empty();
+            return false;
         }
 
-        var total = points.Sum(static point => point.Value);
-        var maximum = points.Max(static point => point.Value);
-        var minimum = points.Min(static point => point.Value);
-        var average = total / points.Count;
-        var bars = points
-            .Select(point => new ChartBarPoint(
-                point.Label,
-                point.Value,
-                point.DisplayValue,
-                total == 0 ? 0 : (point.Value / total) * 100d))
-            .ToArray();
-
-        return new ChartProjection("Result Chart", bars, total, average, minimum, maximum);
+        projection = CreateProjection(
+            "Result Chart",
+            [new ChartSeriesProjection("Value", points)],
+            [ChartKind.Column, ChartKind.Line, ChartKind.Area, ChartKind.Pie, ChartKind.Donut, ChartKind.Scatter],
+            usesScatterCoordinates: false);
+        return true;
     }
 
-    private static bool TryProjectValue(object? value, int index, out (string Label, double Value, string DisplayValue) point)
+    private static bool TryBuildScatterProjection(
+        IReadOnlyList<object?> values,
+        out ChartProjection projection)
     {
-        point = default!;
+        var points = new List<ChartPointProjection>();
 
-        if (TryConvertNumber(value, out var numericValue))
+        foreach (var value in values)
         {
-            point = (index.ToString(CultureInfo.InvariantCulture), numericValue, numericValue.ToString("0.###", CultureInfo.InvariantCulture));
+            var properties = GetProperties(value);
+            if (properties.Count == 0)
+            {
+                continue;
+            }
+
+            var numericProperties = properties
+                .Where(static property => TryConvertNumber(property.Value, out _))
+                .Take(2)
+                .ToArray();
+
+            if (numericProperties.Length != 2)
+            {
+                projection = Empty();
+                return false;
+            }
+
+            _ = TryConvertNumber(numericProperties[0].Value, out var x);
+            _ = TryConvertNumber(numericProperties[1].Value, out var y);
+            var label = TryGetString(properties, "Name")
+                ?? TryGetString(properties, "Label")
+                ?? $"Item {points.Count + 1}";
+
+            points.Add(new ChartPointProjection(
+                label,
+                x,
+                y,
+                y.ToString("0.###", CultureInfo.InvariantCulture)));
+        }
+
+        if (points.Count < 2)
+        {
+            projection = Empty();
+            return false;
+        }
+
+        projection = CreateProjection(
+            "Scatter Chart",
+            [new ChartSeriesProjection("Values", points)],
+            [ChartKind.Scatter, ChartKind.Line],
+            usesScatterCoordinates: true);
+        return true;
+    }
+
+    private static bool TryBuildSeriesProjection(
+        IReadOnlyList<object?> values,
+        out ChartProjection projection)
+    {
+        var rows = new List<(string Label, Dictionary<string, double> Values)>();
+        var numericKeys = new List<string>();
+
+        foreach (var value in values)
+        {
+            var properties = GetProperties(value);
+            if (properties.Count == 0)
+            {
+                continue;
+            }
+
+            var numericValues = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in properties)
+            {
+                if (TryConvertNumber(property.Value, out var numeric))
+                {
+                    if (ShouldSkipNumericProperty(property.Key, numericValues.Count == 0))
+                    {
+                        continue;
+                    }
+
+                    numericValues[property.Key] = numeric;
+                    if (!numericKeys.Contains(property.Key, StringComparer.OrdinalIgnoreCase))
+                    {
+                        numericKeys.Add(property.Key);
+                    }
+                }
+            }
+
+            if (numericValues.Count == 0)
+            {
+                continue;
+            }
+
+            var label = TryGetString(properties, "Name")
+                ?? TryGetString(properties, "Label")
+                ?? TryGetString(properties, "Category")
+                ?? TryGetString(properties, "ProcessName")
+                ?? $"Item {rows.Count + 1}";
+
+            rows.Add((label, numericValues));
+        }
+
+        if (rows.Count == 0 || numericKeys.Count == 0)
+        {
+            projection = Empty();
+            return false;
+        }
+
+        var series = new List<ChartSeriesProjection>();
+        foreach (var key in numericKeys.Take(4))
+        {
+            var points = new List<ChartPointProjection>();
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (!rows[i].Values.TryGetValue(key, out var numeric))
+                {
+                    continue;
+                }
+
+                points.Add(new ChartPointProjection(
+                    rows[i].Label,
+                    i + 1,
+                    numeric,
+                    numeric.ToString("0.###", CultureInfo.InvariantCulture)));
+            }
+
+            if (points.Count > 0)
+            {
+                series.Add(new ChartSeriesProjection(key, points));
+            }
+        }
+
+        if (series.Count == 0)
+        {
+            projection = Empty();
+            return false;
+        }
+
+        projection = CreateProjection(
+            "Result Chart",
+            series,
+            [ChartKind.Column, ChartKind.Line, ChartKind.Area, ChartKind.Pie, ChartKind.Donut],
+            usesScatterCoordinates: false);
+        return true;
+    }
+
+    private static bool ShouldSkipNumericProperty(string propertyName, bool isFirstNumericCandidate)
+    {
+        if (propertyName.Equals("Id", StringComparison.OrdinalIgnoreCase) && !isFirstNumericCandidate)
+        {
             return true;
         }
 
-        if (value is null || IsNonNumericScalar(value))
+        return false;
+    }
+
+    private static ChartProjection CreateProjection(
+        string title,
+        IReadOnlyList<ChartSeriesProjection> series,
+        IReadOnlyList<ChartKind> supportedKinds,
+        bool usesScatterCoordinates)
+    {
+        var allValues = series.SelectMany(static item => item.Points).Select(static point => point.Y).ToArray();
+        var total = allValues.Sum();
+        var maximum = allValues.Length == 0 ? 0 : allValues.Max();
+        var minimum = allValues.Length == 0 ? 0 : allValues.Min();
+        var average = allValues.Length == 0 ? 0 : total / allValues.Length;
+
+        return new ChartProjection(
+            title,
+            series,
+            supportedKinds,
+            total,
+            average,
+            minimum,
+            maximum,
+            usesScatterCoordinates);
+    }
+
+    private static Dictionary<string, object?> GetProperties(object? value)
+    {
+        if (value is null)
         {
-            return false;
+            return [];
         }
 
         if (value is IDictionary dictionary)
         {
+            var map = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (DictionaryEntry entry in dictionary)
             {
-                if (TryConvertNumber(entry.Value, out numericValue))
-                {
-                    point = (entry.Key?.ToString() ?? $"Item {index}", numericValue, numericValue.ToString("0.###", CultureInfo.InvariantCulture));
-                    return true;
-                }
+                map[entry.Key?.ToString() ?? string.Empty] = entry.Value;
             }
+
+            return map;
         }
 
-        var properties = PSObject.AsPSObject(value).Properties
+        if (TryConvertNumber(value, out _) || IsNonNumericScalar(value))
+        {
+            return [];
+        }
+
+        return PSObject.AsPSObject(value).Properties
             .Where(static property => property is not null && property.IsGettable)
             .ToDictionary(
                 property => property.Name,
                 property => (object?)property.Value,
                 StringComparer.OrdinalIgnoreCase);
-
-        var label = TryGetString(properties, "Name")
-            ?? TryGetString(properties, "Label")
-            ?? TryGetString(properties, "Category")
-            ?? $"Item {index}";
-
-        var numericCandidate = TryGetNumber(properties, "Value")
-            ?? TryGetNumber(properties, "Count")
-            ?? TryGetNumber(properties, "Total")
-            ?? TryGetNumber(properties, "Id")
-            ?? TryGetFirstNumeric(properties);
-
-        if (numericCandidate is null)
-        {
-            return false;
-        }
-
-        point = (label, numericCandidate.Value, numericCandidate.Value.ToString("0.###", CultureInfo.InvariantCulture));
-        return true;
-    }
-
-    private static bool IsNonNumericScalar(object value)
-    {
-        return value is string
-            || value is bool
-            || value is char
-            || value is DateTime
-            || value is DateTimeOffset
-            || value is TimeSpan
-            || value is Guid
-            || value is Enum;
     }
 
     private static string? TryGetString(IReadOnlyDictionary<string, object?> properties, string name)
@@ -120,26 +293,6 @@ public sealed class ChartProjectionService : IChartProjectionService
         return properties.TryGetValue(name, out var value)
             ? value?.ToString()
             : null;
-    }
-
-    private static double? TryGetNumber(IReadOnlyDictionary<string, object?> properties, string name)
-    {
-        return properties.TryGetValue(name, out var value) && TryConvertNumber(value, out var numericValue)
-            ? numericValue
-            : null;
-    }
-
-    private static double? TryGetFirstNumeric(IReadOnlyDictionary<string, object?> properties)
-    {
-        foreach (var property in properties)
-        {
-            if (TryConvertNumber(property.Value, out var numericValue))
-            {
-                return numericValue;
-            }
-        }
-
-        return null;
     }
 
     private static bool TryConvertNumber(object? value, out double numericValue)
@@ -182,8 +335,30 @@ public sealed class ChartProjectionService : IChartProjectionService
             case decimal decimalValue:
                 numericValue = (double)decimalValue;
                 return true;
+            case bool:
+            case char:
+            case string:
+            case DateTime:
+            case DateTimeOffset:
+            case TimeSpan:
+            case Guid:
+            case Enum:
+                numericValue = 0;
+                return false;
             default:
                 return double.TryParse(value.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out numericValue);
         }
+    }
+
+    private static bool IsNonNumericScalar(object value)
+    {
+        return value is string
+            || value is bool
+            || value is char
+            || value is DateTime
+            || value is DateTimeOffset
+            || value is TimeSpan
+            || value is Guid
+            || value is Enum;
     }
 }

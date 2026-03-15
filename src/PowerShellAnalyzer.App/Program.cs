@@ -1,4 +1,5 @@
 ﻿using Avalonia;
+using Avalonia.WebView.Desktop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using PowerShellAnalyzer.Application;
@@ -39,6 +40,7 @@ sealed class Program
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .UseDesktopWebView(false)
             .WithDeveloperTools()
             .WithInterFont()
             .LogToTrace();

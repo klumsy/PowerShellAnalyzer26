@@ -8,8 +8,14 @@ using System.Xml;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
 using CommunityToolkit.Mvvm.Input;
+using LiveChartsCore;
+using LiveChartsCore.Defaults;
+using LiveChartsCore.Measure;
+using LiveChartsCore.SkiaSharpView;
+using LiveChartsCore.SkiaSharpView.Painting;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using SkiaSharp;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -434,6 +440,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var runspace = new RunspaceTabViewModel(name, session);
         runspace.ResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, Array.Empty<ResultTreeNodeViewModel>());
         runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
+        runspace.ChartTypeChanged += (_, _) => RefreshChartVisuals(runspace);
         runspace.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedOutput))
@@ -1003,6 +1010,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request)
     {
+        runspace.LastExecutionScriptText = request.ScriptText;
         var reader = await runspace.Session.ExecuteAsync(request).ConfigureAwait(false);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
@@ -1075,14 +1083,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 if (output.Value is XmlDocument xmlDocument)
                 {
-                    runspace.XmlText = _xmlPresentationService.Format(xmlDocument);
+                    ApplyXmlSurface(runspace, _xmlPresentationService.Format(xmlDocument));
                 }
                 else if (_xmlPresentationService.LooksLikeXml(output.Text))
                 {
-                    runspace.XmlText = _xmlPresentationService.Format(output.Text);
+                    ApplyXmlSurface(runspace, _xmlPresentationService.Format(output.Text));
                 }
 
-                _ = TryCaptureHtmlSurfaceAsync(runspace, output.Value, output.Text);
+                _ = TryCaptureHtmlSurfaceAsync(runspace, output.Value, output.Text, runspace.LastExecutionScriptText);
 
                 runspace.ResultRows.Add(output.Value ?? output.Text);
                 TrackInspectorTarget(runspace, output.Value);
@@ -1434,9 +1442,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private static int GetSelectedDebuggerFrameIndex(RunspaceTabViewModel runspace) =>
         runspace.SelectedCallStackFrame?.Index ?? 0;
 
-    private async Task TryCaptureHtmlSurfaceAsync(RunspaceTabViewModel runspace, object? rawValue, string outputText)
+    private static void ApplyXmlSurface(RunspaceTabViewModel runspace, XmlPresentationResult presentation)
     {
-        if (rawValue is string htmlText && _htmlPresentationService.LooksLikeHtml(htmlText))
+        runspace.XmlText = presentation.Text;
+        runspace.XmlStatusText = presentation.IsWellFormed
+            ? "Formatted XML view."
+            : string.IsNullOrWhiteSpace(presentation.ErrorMessage)
+                ? "Raw XML-like text view."
+                : $"XML parse fallback: {presentation.ErrorMessage}";
+    }
+
+    private async Task TryCaptureHtmlSurfaceAsync(
+        RunspaceTabViewModel runspace,
+        object? rawValue,
+        string outputText,
+        string sourceScript)
+    {
+        var forceHtml = LooksLikeHtmlPassthrough(sourceScript);
+
+        if (rawValue is string htmlText && (forceHtml || _htmlPresentationService.LooksLikeHtml(htmlText)))
         {
             var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", htmlText, contentIsHtml: true)).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
@@ -1444,12 +1468,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        if (_htmlPresentationService.LooksLikeHtml(outputText))
+        if (forceHtml || _htmlPresentationService.LooksLikeHtml(outputText))
         {
             var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", outputText, contentIsHtml: true)).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                 ApplyHtmlSurface(runspace, outputText, rendered.DocumentContent, rendered.DocumentUri, rendered.RenderDocument));
         }
+    }
+
+    private static bool LooksLikeHtmlPassthrough(string scriptText)
+    {
+        if (string.IsNullOrWhiteSpace(scriptText))
+        {
+            return false;
+        }
+
+        return scriptText.Contains("ConvertTo-Html", StringComparison.OrdinalIgnoreCase)
+            || scriptText.Contains("gethelpAsHtml", StringComparison.OrdinalIgnoreCase)
+            || scriptText.Contains("Get-HelpAsHtml", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ApplyHtmlSurface(
@@ -2686,33 +2722,43 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         var source = runspace.SelectedResultGroup?.Items ?? runspace.ResultRows;
         var projection = _chartProjectionService.Project(source);
+        runspace.CurrentChartProjection = projection;
+
+        var activeSeries = projection.Series.FirstOrDefault();
 
         runspace.ChartBars.Clear();
-        foreach (var bar in projection.Bars)
+        foreach (var point in activeSeries?.Points ?? Array.Empty<ChartPointProjection>())
         {
-            runspace.ChartBars.Add(bar);
+            runspace.ChartBars.Add(new ChartBarPoint(
+                point.Label,
+                point.Y,
+                point.DisplayValue,
+                projection.Total == 0 ? 0 : (point.Y / projection.Total) * 100d));
         }
 
         runspace.ChartTitle = projection.Title;
-        runspace.ChartMaximum = projection.Bars.Count == 0
+        runspace.ChartMaximum = projection.Series.Count == 0
             ? 1
             : Math.Max(1, projection.Maximum);
-        runspace.ChartPointCount = projection.Bars.Count;
+        runspace.ChartPointCount = projection.Series.Sum(static item => item.Points.Count);
         runspace.ChartTotal = projection.Total;
         runspace.ChartAverage = projection.Average;
         runspace.ChartMinimum = projection.Minimum;
-        runspace.ChartSummaryText = projection.Bars.Count == 0
+        runspace.ChartSummaryText = projection.Series.Count == 0
             ? "Chart projection will appear when numeric output is available."
-            : $"Projected {projection.Bars.Count} numeric result items. Max {projection.Maximum:0.###}, Avg {projection.Average:0.###}.";
-        runspace.ChartExportStatus = projection.Bars.Count == 0
+            : $"Projected {projection.Series.Count} series across {runspace.ChartPointCount} points. Max {projection.Maximum:0.###}, Avg {projection.Average:0.###}.";
+        runspace.ChartExportStatus = projection.Series.Count == 0
             ? "Export chart data to CSV."
             : "Chart data ready to export.";
+
+        SyncChartTypeOptions(runspace, projection);
+        RefreshChartVisuals(runspace);
     }
 
     private async Task ExportChartAsync()
     {
         var runspace = SelectedRunspace;
-        if (runspace is null || runspace.ChartBars.Count == 0)
+        if (runspace is null || runspace.CurrentChartProjection is null || !runspace.CurrentChartProjection.HasData)
         {
             return;
         }
@@ -2721,16 +2767,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Directory.CreateDirectory(exportDirectory);
         var filePath = Path.Combine(exportDirectory, $"chart-{runspace.Name}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.csv");
         var builder = new StringBuilder();
-        builder.AppendLine("Label,Value,DisplayValue,SharePercent");
+        builder.AppendLine("Series,Label,X,Y,DisplayValue");
 
-        foreach (var bar in runspace.ChartBars)
+        foreach (var series in runspace.CurrentChartProjection.Series)
         {
-            builder
-                .Append(EscapeCsv(bar.Label)).Append(',')
-                .Append(bar.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
-                .Append(EscapeCsv(bar.DisplayValue)).Append(',')
-                .Append(bar.SharePercent.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))
-                .AppendLine();
+            foreach (var point in series.Points)
+            {
+                builder
+                    .Append(EscapeCsv(series.Name)).Append(',')
+                    .Append(EscapeCsv(point.Label)).Append(',')
+                    .Append(point.X.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(point.Y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(EscapeCsv(point.DisplayValue))
+                    .AppendLine();
+            }
         }
 
         await File.WriteAllTextAsync(filePath, builder.ToString()).ConfigureAwait(false);
@@ -2741,6 +2791,132 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.StatusText = runspace.ChartExportStatus;
             StatusText = runspace.StatusText;
         });
+    }
+
+    private static void SyncChartTypeOptions(RunspaceTabViewModel runspace, ChartProjection projection)
+    {
+        var optionNames = projection.SupportedKinds
+            .Select(static kind => kind.ToString())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        runspace.ChartTypeOptions.Clear();
+        foreach (var option in optionNames)
+        {
+            runspace.ChartTypeOptions.Add(option);
+        }
+
+        if (optionNames.Length == 0)
+        {
+            runspace.SelectedChartType = nameof(ChartKind.Column);
+            return;
+        }
+
+        if (!optionNames.Contains(runspace.SelectedChartType, StringComparer.Ordinal))
+        {
+            runspace.SelectedChartType = optionNames[0];
+        }
+    }
+
+    private static void RefreshChartVisuals(RunspaceTabViewModel runspace)
+    {
+        var projection = runspace.CurrentChartProjection;
+        if (projection is null || !projection.HasData)
+        {
+            runspace.ChartSeries = Array.Empty<ISeries>();
+            runspace.ChartXAxes = Array.Empty<Axis>();
+            runspace.ChartYAxes = Array.Empty<Axis>();
+            return;
+        }
+
+        var selectedKind = Enum.TryParse<ChartKind>(runspace.SelectedChartType, true, out var parsedKind)
+            ? parsedKind
+            : projection.SupportedKinds.FirstOrDefault();
+
+        runspace.ChartSeries = selectedKind switch
+        {
+            ChartKind.Line => BuildLineSeries(projection, filled: false),
+            ChartKind.Area => BuildLineSeries(projection, filled: true),
+            ChartKind.Pie => BuildPieSeries(projection, donut: false),
+            ChartKind.Donut => BuildPieSeries(projection, donut: true),
+            ChartKind.Scatter => BuildScatterSeries(projection),
+            _ => BuildColumnSeries(projection)
+        };
+
+        if (selectedKind == ChartKind.Pie || selectedKind == ChartKind.Donut)
+        {
+            runspace.ChartXAxes = Array.Empty<Axis>();
+            runspace.ChartYAxes = Array.Empty<Axis>();
+            return;
+        }
+
+        if (selectedKind == ChartKind.Scatter && projection.UsesScatterCoordinates)
+        {
+            runspace.ChartXAxes = [new Axis { Name = "X" }];
+        }
+        else
+        {
+            var labels = projection.Series.FirstOrDefault()?.Points.Select(static point => point.Label).ToArray() ?? [];
+            runspace.ChartXAxes = [new Axis { Labels = labels }];
+        }
+
+        runspace.ChartYAxes = [new Axis { Name = "Value" }];
+    }
+
+    private static ISeries[] BuildColumnSeries(ChartProjection projection) =>
+        projection.Series
+            .Select(series => new ColumnSeries<double>
+            {
+                Name = series.Name,
+                Values = series.Points.Select(static point => point.Y).ToArray(),
+                MaxBarWidth = 32
+            })
+            .Cast<ISeries>()
+            .ToArray();
+
+    private static ISeries[] BuildLineSeries(ChartProjection projection, bool filled) =>
+        projection.Series
+            .Select(series => new LineSeries<double>
+            {
+                Name = series.Name,
+                Values = series.Points.Select(static point => point.Y).ToArray(),
+                Fill = filled ? new SolidColorPaint(new SKColor(37, 99, 235, 80)) : null,
+                GeometrySize = 8,
+                LineSmoothness = 0.35
+            })
+            .Cast<ISeries>()
+            .ToArray();
+
+    private static ISeries[] BuildScatterSeries(ChartProjection projection) =>
+        projection.Series
+            .Select(series => new ScatterSeries<ObservablePoint>
+            {
+                Name = series.Name,
+                Values = series.Points.Select(static point => new ObservablePoint(point.X, point.Y)).ToArray(),
+                GeometrySize = 10
+            })
+            .Cast<ISeries>()
+            .ToArray();
+
+    private static ISeries[] BuildPieSeries(ChartProjection projection, bool donut)
+    {
+        var primarySeries = projection.Series.FirstOrDefault();
+        if (primarySeries is null)
+        {
+            return Array.Empty<ISeries>();
+        }
+
+        return primarySeries.Points
+            .Select(point => new PieSeries<double>
+            {
+                Name = point.Label,
+                Values = [point.Y],
+                InnerRadius = donut ? 48 : 0,
+                DataLabelsPosition = PolarLabelsPosition.Middle,
+                DataLabelsFormatter = chartPoint => point.Label
+            })
+            .Cast<ISeries>()
+            .ToArray();
     }
 
     private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> CreateResultsTreeSource(

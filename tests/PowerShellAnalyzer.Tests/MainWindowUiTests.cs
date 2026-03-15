@@ -7,6 +7,7 @@ using AvaloniaEdit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -173,17 +174,16 @@ public sealed class MainWindowUiTests
         Assert.Equal(2, runspace.ChartBars.Count);
         Assert.Equal(10d, runspace.ChartTotal);
         Assert.Equal(5d, runspace.ChartAverage);
+        Assert.NotEmpty(runspace.ChartSeries);
+        Assert.Contains(nameof(ChartKind.Pie), runspace.ChartTypeOptions);
+        Assert.Contains(nameof(ChartKind.Line), runspace.ChartTypeOptions);
 
         var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "results-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(screenshotPath));
 
-        var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
-        Assert.NotNull(runspaceWorkspace);
-        var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
-        Assert.NotNull(tabs);
-        await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 6);
-        var chartScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "chart-surface.png", shell.ContentRoot);
-        Assert.True(File.Exists(chartScreenshotPath));
+        runspace.SelectedChartType = nameof(ChartKind.Pie);
+        Assert.True(runspace.IsPieChartSelected);
+        Assert.NotEmpty(runspace.ChartSeries);
 
         await shell.ViewModel.ExportChartCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => runspace.ChartExportStatus.Contains("Exported chart data", StringComparison.Ordinal));

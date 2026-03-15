@@ -1,37 +1,38 @@
 using System.Xml;
 using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Application.Services;
 
 public sealed class XmlPresentationService : IXmlPresentationService
 {
-    public string Format(XmlDocument document)
+    public XmlPresentationResult Format(XmlDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return WriteFormatted(document);
+        return new XmlPresentationResult(WriteFormatted(document), true, null);
     }
 
-    public string Format(string xmlText)
+    public XmlPresentationResult Format(string xmlText)
     {
         if (string.IsNullOrWhiteSpace(xmlText))
         {
-            return string.Empty;
+            return new XmlPresentationResult(string.Empty, false, null);
         }
 
         if (!LooksLikeXml(xmlText))
         {
-            return xmlText;
+            return new XmlPresentationResult(xmlText, false, null);
         }
 
         try
         {
             var document = new XmlDocument();
             document.LoadXml(xmlText);
-            return WriteFormatted(document);
+            return new XmlPresentationResult(WriteFormatted(document), true, null);
         }
-        catch (XmlException)
+        catch (XmlException exception)
         {
-            return xmlText;
+            return new XmlPresentationResult(xmlText, false, exception.Message);
         }
     }
 

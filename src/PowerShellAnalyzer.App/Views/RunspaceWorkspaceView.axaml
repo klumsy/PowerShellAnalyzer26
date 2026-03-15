@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             xmlns:edit="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+             xmlns:lc="clr-namespace:LiveChartsCore.SkiaSharpView.Avalonia;assembly=LiveChartsCore.SkiaSharpView.Avalonia"
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView">
   <UserControl.Styles>
     <Style Selector="Button.compact">
@@ -190,12 +192,19 @@
           <Border Background="{DynamicResource ThemeControlLowBrush}"
                   CornerRadius="6"
                   Padding="6">
-            <TextBox AcceptsReturn="True"
-                     IsReadOnly="True"
-                     TextWrapping="NoWrap"
-                     Classes="workbench-input"
-                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                     Text="{Binding SelectedRunspace.XmlText}"/>
+            <Grid RowDefinitions="Auto,*" RowSpacing="6">
+              <TextBlock Text="{Binding SelectedRunspace.XmlStatusText}"
+                         FontSize="10.5"
+                         Opacity="0.78"
+                         TextWrapping="Wrap"/>
+              <edit:TextEditor x:Name="XmlEditor"
+                               Grid.Row="1"
+                               IsReadOnly="True"
+                               ShowLineNumbers="True"
+                               FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                               HorizontalScrollBarVisibility="Auto"
+                               VerticalScrollBarVisibility="Auto"/>
+            </Grid>
           </Border>
         </TabItem>
 
@@ -365,123 +374,85 @@
         </TabItem>
 
         <TabItem Header="HTML">
-          <DockPanel Margin="6">
-            <Button DockPanel.Dock="Top"
-                    Classes="workbench"
-                    HorizontalAlignment="Left"
-                    Margin="0,0,0,6"
-                    Content="Open External Preview"
-                    Command="{Binding OpenHtmlPreviewCommand}"/>
-            <Grid RowDefinitions="2*,*" RowSpacing="8">
-              <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="8">
-                <ScrollViewer>
-                  <StackPanel Spacing="12">
-                    <TextBlock Text="Structured HTML Preview" FontWeight="Bold"/>
-                    <TextBlock Text="This in-process surface renders headings, paragraphs, lists, code blocks, and tables without relying on a native browser host." TextWrapping="Wrap"/>
+          <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6" Margin="6">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+              <Button Classes="workbench"
+                      Content="Open External Preview"
+                      Command="{Binding OpenHtmlPreviewCommand}"/>
+              <TextBlock Grid.Column="1"
+                         Text="{Binding SelectedRunspace.HtmlFallbackText}"
+                         VerticalAlignment="Center"
+                         FontSize="10.5"
+                         Opacity="0.72"
+                         TextTrimming="CharacterEllipsis"/>
+            </Grid>
+
+            <Border Grid.Row="1"
+                    Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="6"
+                    Padding="2">
+              <ContentControl x:Name="HtmlPaneHost"/>
+            </Border>
+
+            <Expander Grid.Row="2"
+                      Header="Fallback"
+                      IsExpanded="False">
+              <TabControl Classes="tool-tabs" Margin="0,4,0,0">
+                <TabItem Header="Structured">
+                  <ScrollViewer MaxHeight="220">
                     <ItemsControl ItemsSource="{Binding SelectedRunspace.HtmlBlocks}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
                           <ContentControl Content="{Binding}">
                             <ContentControl.DataTemplates>
                               <DataTemplate x:DataType="vm:HtmlHeadingBlockViewModel">
-                                <TextBlock Text="{Binding Text}"
-                                           FontSize="{Binding FontSize}"
-                                           FontWeight="Bold"
-                                           TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding Text}" FontSize="{Binding FontSize}" FontWeight="Bold" TextWrapping="Wrap"/>
                               </DataTemplate>
                               <DataTemplate x:DataType="vm:HtmlParagraphBlockViewModel">
                                 <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
                               </DataTemplate>
                               <DataTemplate x:DataType="vm:HtmlPreformattedBlockViewModel">
-                                <Border Background="#0F172A" CornerRadius="6" Padding="10">
-                                  <TextBox AcceptsReturn="True"
-                                           IsReadOnly="True"
-                                           Background="Transparent"
-                                           BorderThickness="0"
-                                           Foreground="#E2E8F0"
-                                           FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                                           Text="{Binding Text}"/>
-                                </Border>
+                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
                               </DataTemplate>
                               <DataTemplate x:DataType="vm:HtmlListBlockViewModel">
-                                <ItemsControl ItemsSource="{Binding Items}">
-                                  <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:HtmlListItemViewModel">
-                                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                        <TextBlock Text="{Binding Marker}" FontWeight="SemiBold"/>
-                                        <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"/>
-                                      </Grid>
-                                    </DataTemplate>
-                                  </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <ItemsControl ItemsSource="{Binding Items}"/>
                               </DataTemplate>
                               <DataTemplate x:DataType="vm:HtmlTableBlockViewModel">
-                                <Border BorderBrush="{DynamicResource ThemeBorderMidBrush}" BorderThickness="1" CornerRadius="6">
-                                  <StackPanel>
-                                    <ItemsControl ItemsSource="{Binding Headers}">
-                                      <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                          <WrapPanel Orientation="Horizontal"/>
-                                        </ItemsPanelTemplate>
-                                      </ItemsControl.ItemsPanel>
-                                      <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                          <Border Background="{DynamicResource ThemeControlMidBrush}" Padding="8,6" Margin="0,0,1,1">
-                                            <TextBlock Text="{Binding}" FontWeight="SemiBold"/>
-                                          </Border>
-                                        </DataTemplate>
-                                      </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                    <ItemsControl ItemsSource="{Binding Rows}">
-                                      <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:HtmlTableRowViewModel">
-                                          <ItemsControl ItemsSource="{Binding Cells}">
-                                            <ItemsControl.ItemsPanel>
-                                              <ItemsPanelTemplate>
-                                                <WrapPanel Orientation="Horizontal"/>
-                                              </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                              <DataTemplate>
-                                                <Border BorderBrush="{DynamicResource ThemeBorderLowBrush}" BorderThickness="0,0,1,1" Padding="8,6">
-                                                  <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
-                                                </Border>
-                                              </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                          </ItemsControl>
-                                        </DataTemplate>
-                                      </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                  </StackPanel>
-                                </Border>
+                                <ItemsControl ItemsSource="{Binding Rows}"/>
                               </DataTemplate>
                             </ContentControl.DataTemplates>
                           </ContentControl>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                  </StackPanel>
-                </ScrollViewer>
-              </Border>
-              <TextBox Grid.Row="1"
-                       Classes="workbench-input"
-                       AcceptsReturn="True"
-                       IsReadOnly="True"
-                       TextWrapping="Wrap"
-                       FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                       Text="{Binding SelectedRunspace.HtmlFallbackText}"/>
-            </Grid>
-          </DockPanel>
+                  </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Source">
+                  <TextBox Classes="workbench-input"
+                           AcceptsReturn="True"
+                           IsReadOnly="True"
+                           TextWrapping="Wrap"
+                           FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                           Text="{Binding SelectedRunspace.HtmlDocumentContent}"/>
+                </TabItem>
+              </TabControl>
+            </Expander>
+          </Grid>
         </TabItem>
 
         <TabItem Header="Chart">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6" Margin="6">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
               <StackPanel Spacing="4">
                 <TextBlock Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold" FontSize="12"/>
                 <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" FontSize="10.5" TextWrapping="Wrap"/>
               </StackPanel>
-              <Button Grid.Column="1"
+              <ComboBox Grid.Column="1"
+                        Classes="workbench-input"
+                        Width="120"
+                        ItemsSource="{Binding SelectedRunspace.ChartTypeOptions}"
+                        SelectedItem="{Binding SelectedRunspace.SelectedChartType}"/>
+              <Button Grid.Column="2"
                       Classes="workbench"
                       Content="Export CSV"
                       Command="{Binding ExportChartCommand}"
@@ -517,30 +488,17 @@
             <Grid Grid.Row="2" RowDefinitions="*,Auto" RowSpacing="8">
               <Border Padding="8" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
                 <TabControl Classes="tool-tabs">
-                  <TabItem Header="Bars">
-                    <ListBox x:Name="ChartList"
-                             Classes="compact-list"
-                             Tag="{Binding SelectedRunspace.ChartMaximum}"
-                             ItemsSource="{Binding SelectedRunspace.ChartBars}">
-                      <ListBox.ItemTemplate>
-                        <DataTemplate>
-                          <Grid ColumnDefinitions="180,*,Auto,Auto" ColumnSpacing="8" Margin="0,2">
-                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            <ProgressBar Grid.Column="1"
-                                         Minimum="0"
-                                         Maximum="{Binding Tag, ElementName=ChartList}"
-                                         Value="{Binding Value}"
-                                         Height="18"
-                                         VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="2" Text="{Binding DisplayValue}" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="3"
-                                       Text="{Binding SharePercent, StringFormat={}{0:0.#}%}"
-                                       VerticalAlignment="Center"
-                                       FontSize="11"/>
-                          </Grid>
-                        </DataTemplate>
-                      </ListBox.ItemTemplate>
-                    </ListBox>
+                  <TabItem Header="Visual">
+                    <Grid>
+                      <lc:CartesianChart IsVisible="{Binding SelectedRunspace.IsCartesianChartSelected}"
+                                         Series="{Binding SelectedRunspace.ChartSeries}"
+                                         XAxes="{Binding SelectedRunspace.ChartXAxes}"
+                                         YAxes="{Binding SelectedRunspace.ChartYAxes}"
+                                         LegendPosition="Right"/>
+                      <lc:PieChart IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
+                                   Series="{Binding SelectedRunspace.ChartSeries}"
+                                   LegendPosition="Right"/>
+                    </Grid>
                   </TabItem>
                   <TabItem Header="Data">
                     <DataGrid Classes="compact-grid"

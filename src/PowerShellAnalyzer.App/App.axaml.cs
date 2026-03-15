@@ -7,6 +7,7 @@ using System;
 using System.IO;
 using System.Linq;
 using Avalonia.Markup.Xaml;
+using AvaloniaWebView;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -20,6 +21,7 @@ public partial class App : Avalonia.Application
 
     public override void Initialize()
     {
+        AvaloniaWebViewBuilder.Initialize(default);
         AvaloniaXamlLoader.Load(this);
     }
 
