@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using AvaloniaEdit;
 using Avalonia.Input;
+using Avalonia.PropertyGrid.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
@@ -73,6 +75,42 @@ public sealed class MainWindowUiTests
             .FirstOrDefault(tab => string.Equals(tab.Header?.ToString(), "Console", StringComparison.Ordinal));
         Assert.NotNull(consoleTab);
         Assert.True(consoleTab.Bounds.Height <= 32, $"Result tab header too tall: {consoleTab.Bounds.Height}");
+    }
+
+    [AvaloniaFact]
+    public async Task InspectorUsesCompactPropertyGridAndCompactDetailsToggle()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+
+        var inspector = shell.Window.FindControl<Border>("InspectorPane");
+        var detailsToggle = shell.Window.GetVisualDescendants()
+            .OfType<ToggleButton>()
+            .FirstOrDefault(button => string.Equals(button.Name, "InspectorDetailsToggle", StringComparison.Ordinal));
+        var detailsPanel = shell.Window.GetVisualDescendants()
+            .OfType<Border>()
+            .FirstOrDefault(border => string.Equals(border.Name, "InspectorDetailsPanel", StringComparison.Ordinal));
+        var propertyGrid = shell.Window.GetVisualDescendants().OfType<PropertyGrid>().FirstOrDefault();
+
+        Assert.NotNull(inspector);
+        Assert.NotNull(detailsToggle);
+        Assert.NotNull(detailsPanel);
+        Assert.NotNull(propertyGrid);
+
+        await UiTestHost.WaitForAsync(() =>
+            inspector.Bounds.Width > 0 &&
+            detailsToggle.Bounds.Height > 0 &&
+            propertyGrid.Bounds.Width > 0);
+
+        Assert.True(detailsToggle.Bounds.Height <= 26, $"Details toggle too tall: {detailsToggle.Bounds.Height}");
+        Assert.True(propertyGrid.Bounds.Width >= inspector.Bounds.Width - 36,
+            $"Property grid is not using the inspector width well: grid={propertyGrid.Bounds.Width}, inspector={inspector.Bounds.Width}");
+        Assert.False(detailsPanel.IsVisible);
+
+        await Dispatcher.UIThread.InvokeAsync(() => detailsToggle.IsChecked = true);
+        await UiTestHost.WaitForAsync(() => detailsPanel.IsVisible && detailsPanel.Bounds.Width > 0);
+
+        Assert.True(detailsPanel.Bounds.Width >= inspector.Bounds.Width - 36,
+            $"Expanded details are not using the inspector width well: details={detailsPanel.Bounds.Width}, inspector={inspector.Bounds.Width}");
     }
 
     [AvaloniaFact]

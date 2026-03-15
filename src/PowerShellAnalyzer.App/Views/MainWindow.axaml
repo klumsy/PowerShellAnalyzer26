@@ -201,16 +201,16 @@
             <Border x:Name="InspectorPane"
                     Grid.Column="5"
                     Margin="4,4,0,4"
-                    Width="252"
+                    Width="240"
                     IsVisible="{Binding IsPropertyPaneVisible}"
                     Background="#0D1117"
                     BorderBrush="{DynamicResource ThemeBorderMidBrush}"
                     BorderThickness="1"
                     CornerRadius="6">
                 <TabControl x:Name="InspectorModeTabs"
-                            Classes="tool-tabs"
-                            Margin="3"
-                            FontSize="10.5">
+                            Classes="tool-tabs inspector-mode-tabs"
+                            Margin="0"
+                            FontSize="10">
                     <TabItem Header="Properties">
                         <views:InspectorToolView/>
                     </TabItem>
