@@ -7,6 +7,8 @@
  - You should make sure to decouple functionality from the UX
  - You should use good dependency Injection , and extensive test coverage, both unit tests, tests with mocking of the various layer, and integration tests.
  - You should implement all the main features, a PowerShell Host, Editor with intellisense and snippets, the textual output , the propertygrid (you can't use the dotnet winfroms one, so you'll have to look at suitable grid controls), the XML, HTML, Table, and Grouped Table output
+ - Add a collapsible file explorer pane on the left of the document workspace, similar in spirit to VS Code's "Open Folder" flow. It must support opening a folder, browsing expandable/collapsible directories, clicking files to load them into editor tabs, and showing which open files have unsaved changes.
+ - Add document/file workflow commands for open file, open folder, save, and save as, with menu integration and modern cross-platform shortcuts.
  - IntelliSense acceptance criteria must cover not only cmdlet names and parameters, but also variables, aliases, PowerShell object members, and .NET static and instance methods/properties/fields/events surfaced through PowerShell completion.
  - DON'T TRY to implement python/ironpython, thats one thing to skip
  - The way you implement a Pushpay Host and deal with Runspaces is DIFFERENT with current APIs than the old ones used, follow the new pattern

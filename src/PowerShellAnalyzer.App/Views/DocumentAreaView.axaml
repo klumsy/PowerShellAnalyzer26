@@ -8,22 +8,54 @@
           Background="#0A0A0B"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,1,0,0">
-    <TabControl x:DataType="vm:MainWindowViewModel"
-                HorizontalContentAlignment="Stretch"
-                VerticalContentAlignment="Stretch"
-                ItemsSource="{Binding Documents}"
-                SelectedItem="{Binding SelectedDocument}">
-      <TabControl.ItemTemplate>
-        <DataTemplate x:DataType="vm:DocumentTabViewModel">
-          <TextBlock Text="{Binding DisplayTitle}"/>
-        </DataTemplate>
-      </TabControl.ItemTemplate>
-      <TabControl.ContentTemplate>
-        <DataTemplate x:DataType="vm:DocumentTabViewModel">
-          <views:DocumentEditorView HorizontalAlignment="Stretch"
-                                    VerticalAlignment="Stretch"/>
-        </DataTemplate>
-      </TabControl.ContentTemplate>
-    </TabControl>
+    <Grid x:DataType="vm:MainWindowViewModel" ColumnDefinitions="Auto,5,*">
+      <Border
+              IsVisible="{Binding IsFileExplorerVisible}"
+              Background="{DynamicResource ThemeControlLowBrush}"
+              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+              BorderThickness="0,0,1,0"
+              Width="260">
+        <DockPanel Margin="8">
+          <StackPanel DockPanel.Dock="Top" Spacing="6">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Text="Explorer" FontWeight="Bold" VerticalAlignment="Center"/>
+              <Button Grid.Column="1" Content="Hide" Command="{Binding ToggleFileExplorerCommand}"/>
+            </Grid>
+            <TextBlock Text="{Binding WorkspaceFolderPath}" FontSize="11" TextWrapping="Wrap"/>
+          </StackPanel>
+          <TreeView Margin="0,8,0,0"
+                    ItemsSource="{Binding FileExplorerItems}"
+                    SelectedItem="{Binding SelectedFileExplorerItem}">
+            <TreeView.ItemTemplate>
+              <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
+                <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap"/>
+              </TreeDataTemplate>
+            </TreeView.ItemTemplate>
+          </TreeView>
+        </DockPanel>
+      </Border>
+      <GridSplitter Grid.Column="1"
+                    Width="5"
+                    HorizontalAlignment="Stretch"
+                    Background="{DynamicResource ThemeBorderMidBrush}"
+                    IsVisible="{Binding IsFileExplorerVisible}"/>
+      <TabControl Grid.Column="2"
+                  HorizontalContentAlignment="Stretch"
+                  VerticalContentAlignment="Stretch"
+                  ItemsSource="{Binding Documents}"
+                  SelectedItem="{Binding SelectedDocument}">
+        <TabControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:DocumentTabViewModel">
+            <TextBlock Text="{Binding DisplayTitle}"/>
+          </DataTemplate>
+        </TabControl.ItemTemplate>
+        <TabControl.ContentTemplate>
+          <DataTemplate x:DataType="vm:DocumentTabViewModel">
+            <views:DocumentEditorView HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Stretch"/>
+          </DataTemplate>
+        </TabControl.ContentTemplate>
+      </TabControl>
+    </Grid>
   </Border>
 </UserControl>

@@ -5,20 +5,37 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class DocumentTabViewModel : ViewModelBase
 {
     private string _text;
+    private string _title;
 
     public DocumentTabViewModel(string title, string text, string? sourcePath = null)
     {
-        Title = title;
+        _title = title;
         _text = text;
-        SourcePath = sourcePath;
+        _sourcePath = sourcePath;
         ParseIssues.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasParseIssues));
         BreakpointLines.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasBreakpoints));
         BookmarkLines.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasBookmarks));
     }
 
-    public string Title { get; }
+    public string Title
+    {
+        get => _title;
+        set
+        {
+            if (SetProperty(ref _title, value))
+            {
+                OnPropertyChanged(nameof(DisplayTitle));
+            }
+        }
+    }
 
-    public string? SourcePath { get; }
+    private string? _sourcePath;
+
+    public string? SourcePath
+    {
+        get => _sourcePath;
+        set => SetProperty(ref _sourcePath, value);
+    }
 
     private string? _workingCopyPath;
 

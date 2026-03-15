@@ -27,6 +27,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IRegionExecutionService _regionExecutionService;
     private readonly IPowerShellSessionManager _sessionManager;
     private readonly ISnippetCatalog _snippetCatalog;
+    private readonly IWorkspaceFileService _workspaceFileService;
     private readonly IXmlPresentationService _xmlPresentationService;
     private bool _initialized;
 
@@ -40,6 +41,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IResultTableProjectionService resultTableProjectionService,
         IRegionExecutionService regionExecutionService,
         ISnippetCatalog snippetCatalog,
+        IWorkspaceFileService workspaceFileService,
         IXmlPresentationService xmlPresentationService,
         string contentRoot)
     {
@@ -52,6 +54,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _resultTableProjectionService = resultTableProjectionService;
         _regionExecutionService = regionExecutionService;
         _snippetCatalog = snippetCatalog;
+        _workspaceFileService = workspaceFileService;
         _xmlPresentationService = xmlPresentationService;
         _contentRoot = contentRoot;
 
@@ -89,11 +92,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RemoveWatchExpressionCommand = new RelayCommand(RemoveSelectedWatchExpression, CanRemoveSelectedWatchExpression);
         RefreshDebuggerStateCommand = new AsyncRelayCommand(RefreshSelectedDebuggerFrameAsync, CanResumeDebugger);
         ExportChartCommand = new AsyncRelayCommand(ExportChartAsync, CanExportChart);
+        ToggleFileExplorerCommand = new RelayCommand(ToggleFileExplorer);
     }
 
     public ObservableCollection<RunspaceTabViewModel> Runspaces { get; } = [];
 
     public ObservableCollection<DocumentTabViewModel> Documents { get; } = [];
+
+    public ObservableCollection<FileExplorerItemViewModel> FileExplorerItems { get; } = [];
 
     public ObservableCollection<SnippetDefinition> Snippets { get; } = [];
 
@@ -167,6 +173,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public IAsyncRelayCommand ExportChartCommand { get; }
 
+    public IRelayCommand ToggleFileExplorerCommand { get; }
+
     private RunspaceTabViewModel? _selectedRunspace;
 
     public RunspaceTabViewModel? SelectedRunspace
@@ -221,6 +229,36 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         set => SetProperty(ref _isPropertyPaneVisible, value);
     }
 
+    private bool _isFileExplorerVisible = true;
+
+    public bool IsFileExplorerVisible
+    {
+        get => _isFileExplorerVisible;
+        set => SetProperty(ref _isFileExplorerVisible, value);
+    }
+
+    private string _workspaceFolderPath = "No folder opened.";
+
+    public string WorkspaceFolderPath
+    {
+        get => _workspaceFolderPath;
+        set => SetProperty(ref _workspaceFolderPath, value);
+    }
+
+    private FileExplorerItemViewModel? _selectedFileExplorerItem;
+
+    public FileExplorerItemViewModel? SelectedFileExplorerItem
+    {
+        get => _selectedFileExplorerItem;
+        set
+        {
+            if (SetProperty(ref _selectedFileExplorerItem, value) && value is not null)
+            {
+                _ = HandleSelectedFileExplorerItemAsync(value);
+            }
+        }
+    }
+
     public async Task InitializeAsync()
     {
         if (_initialized)
@@ -256,8 +294,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            Documents.Add(new DocumentTabViewModel("Workspace.ps1", starterText));
-            SelectedDocument = Documents[0];
+            var starterDocument = CreateDocumentTab("Workspace.ps1", starterText);
+            Documents.Add(starterDocument);
+            SelectedDocument = starterDocument;
         });
 
         await NewRunspaceAsync().ConfigureAwait(false);
@@ -266,6 +305,77 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public async ValueTask DisposeAsync()
     {
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
+    }
+
+    public async Task OpenFolderAsync(string folderPath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return;
+        }
+
+        var entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            WorkspaceFolderPath = folderPath;
+            FileExplorerItems.Clear();
+            foreach (var entry in entries)
+            {
+                FileExplorerItems.Add(CreateFileExplorerItem(entry));
+            }
+        });
+    }
+
+    public async Task OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        var existing = Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath));
+        if (existing is not null)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => SelectedDocument = existing);
+            return;
+        }
+
+        var text = await _workspaceFileService.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var document = CreateDocumentTab(Path.GetFileName(filePath), text, filePath);
+            document.IsDirty = false;
+            Documents.Add(document);
+            SelectedDocument = document;
+            StatusText = $"Opened {document.Title}";
+        });
+    }
+
+    public async Task SaveSelectedDocumentAsync(CancellationToken cancellationToken = default)
+    {
+        var document = SelectedDocument;
+        if (document is null || string.IsNullOrWhiteSpace(document.SourcePath))
+        {
+            return;
+        }
+
+        await SaveDocumentToPathAsync(document, document.SourcePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task SaveSelectedDocumentAsAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        if (SelectedDocument is null || string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        await SaveDocumentToPathAsync(SelectedDocument, filePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void ToggleFileExplorer()
+    {
+        IsFileExplorerVisible = !IsFileExplorerVisible;
     }
 
     private async Task NewRunspaceAsync()
@@ -1024,6 +1134,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.InspectorSourceLabel = "No object selected.";
                 runspace.InspectorTypeName = string.Empty;
                 runspace.InspectorPreviewText = string.Empty;
+                runspace.InspectorRawText = string.Empty;
                 runspace.SelectedPropertyNode = null;
                 runspace.SelectedPropertyName = "Select a property node to inspect it.";
                 runspace.SelectedPropertyTypeName = string.Empty;
@@ -1423,6 +1534,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.CurrentInspectorSnapshot = _objectInspectionService.Inspect(rawValue);
         runspace.InspectorTypeName = DescribeInspectorType(rawValue);
         runspace.InspectorPreviewText = runspace.CurrentInspectorSnapshot.DetailsText;
+        runspace.InspectorRawText = BuildInspectorRawText(rawValue, runspace.CurrentInspectorSnapshot.DetailsText);
         RefreshInspectorPresentation(runspace);
     }
 
@@ -1444,6 +1556,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.InspectorSourceLabel = "No object selected.";
             runspace.InspectorTypeName = string.Empty;
             runspace.InspectorPreviewText = string.Empty;
+            runspace.InspectorRawText = string.Empty;
             runspace.SelectedPropertyNode = null;
             UpdateSelectedPropertyDetails(runspace);
             return;
@@ -1546,6 +1659,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         return rawValue.GetType().FullName ?? rawValue.GetType().Name;
+    }
+
+    private static string BuildInspectorRawText(object rawValue, string fallbackText)
+    {
+        if (rawValue is XmlNode xmlNode)
+        {
+            return xmlNode.OuterXml;
+        }
+
+        if (rawValue is System.Management.Automation.PSObject psObject &&
+            psObject.BaseObject is XmlNode psXmlNode)
+        {
+            return psXmlNode.OuterXml;
+        }
+
+        return fallbackText;
     }
 
     private static string DescribeObjectType(object? rawValue)
@@ -1880,6 +2009,116 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         document.CaretLine = targetLine;
         document.CaretColumn = 1;
         document.CaretOffset = Math.Min(offset, document.Text.Length);
+    }
+
+    private DocumentTabViewModel CreateDocumentTab(string title, string text, string? sourcePath = null)
+    {
+        var document = new DocumentTabViewModel(title, text, sourcePath);
+        document.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.SourcePath))
+            {
+                RefreshFileExplorerDirtyState();
+            }
+        };
+
+        return document;
+    }
+
+    private FileExplorerItemViewModel CreateFileExplorerItem(WorkspaceFileEntry entry)
+    {
+        var item = new FileExplorerItemViewModel(entry.Name, entry.FullPath, entry.IsDirectory, entry.HasChildren);
+        item.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(FileExplorerItemViewModel.IsExpanded) && item.IsExpanded)
+            {
+                _ = EnsureFileExplorerChildrenLoadedAsync(item);
+            }
+        };
+
+        item.IsDirty = IsDocumentDirty(item.FullPath);
+        return item;
+    }
+
+    private async Task EnsureFileExplorerChildrenLoadedAsync(FileExplorerItemViewModel item, CancellationToken cancellationToken = default)
+    {
+        if (!item.IsDirectory || item.ChildrenLoaded)
+        {
+            return;
+        }
+
+        var entries = await _workspaceFileService.GetEntriesAsync(item.FullPath, cancellationToken).ConfigureAwait(false);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            item.Children.Clear();
+            foreach (var entry in entries)
+            {
+                item.Children.Add(CreateFileExplorerItem(entry));
+            }
+
+            item.ChildrenLoaded = true;
+        });
+    }
+
+    private async Task HandleSelectedFileExplorerItemAsync(FileExplorerItemViewModel item)
+    {
+        if (item.IsPlaceholder)
+        {
+            return;
+        }
+
+        if (item.IsDirectory)
+        {
+            if (item.IsExpanded)
+            {
+                return;
+            }
+
+            item.IsExpanded = true;
+            await EnsureFileExplorerChildrenLoadedAsync(item).ConfigureAwait(false);
+            return;
+        }
+
+        await OpenDocumentFromPathAsync(item.FullPath).ConfigureAwait(false);
+    }
+
+    private async Task SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken)
+    {
+        await _workspaceFileService.WriteAllTextAsync(filePath, document.Text, cancellationToken).ConfigureAwait(false);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            document.SourcePath = filePath;
+            document.Title = Path.GetFileName(filePath);
+            document.IsDirty = false;
+            StatusText = $"Saved {document.Title}";
+            RefreshFileExplorerDirtyState();
+        });
+    }
+
+    private void RefreshFileExplorerDirtyState()
+    {
+        foreach (var item in EnumerateFileExplorerItems(FileExplorerItems))
+        {
+            item.IsDirty = IsDocumentDirty(item.FullPath);
+        }
+    }
+
+    private bool IsDocumentDirty(string path)
+    {
+        return Documents.Any(document => document.IsDirty && PathsEqual(document.SourcePath, path));
+    }
+
+    private static IEnumerable<FileExplorerItemViewModel> EnumerateFileExplorerItems(IEnumerable<FileExplorerItemViewModel> items)
+    {
+        foreach (var item in items)
+        {
+            yield return item;
+
+            foreach (var child in EnumerateFileExplorerItems(item.Children))
+            {
+                yield return child;
+            }
+        }
     }
 
     private async Task<string> PrepareBreakpointSourceAsync(DocumentTabViewModel document)

@@ -790,6 +790,53 @@ public sealed class MainWindowUiTests
         Assert.DoesNotContain("region-two", runspace.ConsoleTranscript, StringComparison.Ordinal);
     }
 
+    [AvaloniaFact]
+    public async Task FileExplorerOpensFilesAndTracksDirtySaveState()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var root = Directory.CreateTempSubdirectory("psa-explorer");
+
+        try
+        {
+            var scriptPath = Path.Combine(root.FullName, "sample.ps1");
+            await File.WriteAllTextAsync(scriptPath, "'from-file'");
+
+            await shell.ViewModel.OpenFolderAsync(root.FullName);
+            await UiTestHost.WaitForAsync(() => shell.ViewModel.FileExplorerItems.Count == 1);
+
+            var explorerItem = shell.ViewModel.FileExplorerItems[0];
+            await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.SelectedFileExplorerItem = explorerItem);
+            await UiTestHost.WaitForAsync(() =>
+                shell.ViewModel.SelectedDocument is not null &&
+                string.Equals(shell.ViewModel.SelectedDocument.SourcePath, scriptPath, StringComparison.Ordinal));
+
+            Assert.Equal("sample.ps1", shell.ViewModel.SelectedDocument!.DisplayTitle);
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                shell.ViewModel.SelectedDocument.Text = "'updated'";
+            });
+
+            await UiTestHost.WaitForAsync(() =>
+                shell.ViewModel.SelectedDocument.IsDirty &&
+                explorerItem.IsDirty &&
+                shell.ViewModel.SelectedDocument.DisplayTitle.EndsWith('*'));
+
+            await shell.ViewModel.SaveSelectedDocumentAsync();
+
+            await UiTestHost.WaitForAsync(() =>
+                !shell.ViewModel.SelectedDocument.IsDirty &&
+                !explorerItem.IsDirty &&
+                !shell.ViewModel.SelectedDocument.DisplayTitle.EndsWith('*'));
+
+            Assert.Equal("'updated'", await File.ReadAllTextAsync(scriptPath));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     private static string LastNonEmptyTranscriptLine(string transcript)
     {
         return transcript

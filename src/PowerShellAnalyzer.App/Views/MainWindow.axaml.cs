@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Platform.Storage;
 using PowerShellAnalyzer.App.ViewModels;
 using System;
 
@@ -60,6 +61,26 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (e.Key == Key.O)
+            {
+                e.Handled = true;
+                _ = OpenFolderAsync();
+                return;
+            }
+
+            if (e.Key == Key.S)
+            {
+                e.Handled = true;
+                if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                {
+                    _ = SaveSelectedDocumentAsAsync();
+                    return;
+                }
+
+                _ = SaveSelectedDocumentAsync();
+                return;
+            }
+
             if (e.Key == Key.P)
             {
                 e.Handled = RunspaceWorkspace.FocusCommandEntry();
@@ -113,5 +134,115 @@ public partial class MainWindow : Window
         }
 
         return key is Key.OemOpenBrackets or Key.Oem4 or Key.OemCloseBrackets or Key.Oem6;
+    }
+
+    private async void OnOpenFolderMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await OpenFolderAsync();
+    }
+
+    private async void OnOpenFolderToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await OpenFolderAsync();
+    }
+
+    private async void OnOpenFileMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await OpenFileAsync();
+    }
+
+    private async void OnSaveMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await SaveSelectedDocumentAsync();
+    }
+
+    private async void OnSaveToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await SaveSelectedDocumentAsync();
+    }
+
+    private async void OnSaveAsMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await SaveSelectedDocumentAsAsync();
+    }
+
+    private async Task OpenFolderAsync()
+    {
+        if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null)
+        {
+            return;
+        }
+
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Open Folder"
+        });
+
+        var folder = folders.FirstOrDefault();
+        if (folder is null)
+        {
+            return;
+        }
+
+        await viewModel.OpenFolderAsync(folder.Path.LocalPath);
+    }
+
+    private async Task OpenFileAsync()
+    {
+        if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null)
+        {
+            return;
+        }
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open File",
+            AllowMultiple = false
+        });
+
+        var file = files.FirstOrDefault();
+        if (file is null)
+        {
+            return;
+        }
+
+        await viewModel.OpenDocumentFromPathAsync(file.Path.LocalPath);
+    }
+
+    private async Task SaveSelectedDocumentAsync()
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        if (viewModel.SelectedDocument?.SourcePath is null)
+        {
+            await SaveSelectedDocumentAsAsync();
+            return;
+        }
+
+        await viewModel.SaveSelectedDocumentAsync();
+    }
+
+    private async Task SaveSelectedDocumentAsAsync()
+    {
+        if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null || viewModel.SelectedDocument is null)
+        {
+            return;
+        }
+
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Script As",
+            SuggestedFileName = viewModel.SelectedDocument.Title
+        });
+
+        if (file is null)
+        {
+            return;
+        }
+
+        await viewModel.SaveSelectedDocumentAsAsync(file.Path.LocalPath);
     }
 }

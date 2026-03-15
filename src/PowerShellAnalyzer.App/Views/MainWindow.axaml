@@ -43,8 +43,15 @@
         <!-- Top Menu -->
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="_File">
+                <MenuItem Header="Open Folder..." Click="OnOpenFolderMenuItemClick"/>
+                <MenuItem Header="Open File..." Click="OnOpenFileMenuItemClick"/>
+                <Separator/>
+                <MenuItem Header="Save" Click="OnSaveMenuItemClick" InputGesture="Ctrl+S"/>
+                <MenuItem Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
+                <Separator/>
                 <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
+                <MenuItem Header="Toggle Explorer" Command="{Binding ToggleFileExplorerCommand}"/>
                 <MenuItem Header="Exit"/>
             </MenuItem>
             <MenuItem Header="_Run">
@@ -98,6 +105,9 @@
                 <Button Content="Stop" Command="{Binding StopCommand}"/>
                 <Separator Width="1" Margin="4,0"/>
                 <Button Content="Parse" Command="{Binding ParseDocumentCommand}"/>
+                <Button Content="Open Folder" Click="OnOpenFolderToolbarButtonClick"/>
+                <Button Content="Save" Click="OnSaveToolbarButtonClick"/>
+                <Button Content="Explorer" Command="{Binding ToggleFileExplorerCommand}"/>
                 <Button Content="Providers" Command="{Binding RefreshProvidersCommand}"/>
                 <Button Content="New Runspace" Command="{Binding NewRunspaceCommand}"/>
             </StackPanel>

@@ -440,6 +440,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _inspectorPreviewText, value);
     }
 
+    private string _inspectorRawText = string.Empty;
+
+    public string InspectorRawText
+    {
+        get => _inspectorRawText;
+        set => SetProperty(ref _inspectorRawText, value);
+    }
+
     private PropertyNodeViewModel? _selectedPropertyNode;
 
     public PropertyNodeViewModel? SelectedPropertyNode

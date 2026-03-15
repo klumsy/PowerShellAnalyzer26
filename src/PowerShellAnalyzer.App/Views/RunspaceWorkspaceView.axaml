@@ -471,49 +471,64 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
             <TextBox Text="{Binding SelectedRunspace.InspectorSearchText}" Watermark="Filter properties"/>
-            <TextBlock Text="Inspector" FontWeight="SemiBold"/>
-            <ListBox ItemsSource="{Binding SelectedRunspace.InspectorEntries}" MaxHeight="160">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:PropertyEntryViewModel">
-                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
-                  </Grid>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBlock Text="Property Tree" FontWeight="SemiBold"/>
-            <TreeView ItemsSource="{Binding SelectedRunspace.PropertyTree}"
-                      SelectedItem="{Binding SelectedRunspace.SelectedPropertyNode}"
-                      MaxHeight="260">
-              <TreeView.ItemTemplate>
-                <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:PropertyNodeViewModel">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding TypeName}" FontSize="11"/>
-                    <TextBlock Text="{Binding DisplayValue}" FontSize="11" TextWrapping="Wrap"/>
-                  </StackPanel>
-                </TreeDataTemplate>
-              </TreeView.ItemTemplate>
-            </TreeView>
-            <TextBlock Text="Selected Property" FontWeight="SemiBold"/>
-            <Border Background="{DynamicResource ThemeControlLowBrush}"
-                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="8">
-              <StackPanel Spacing="4">
-                <TextBlock Text="{Binding SelectedRunspace.SelectedPropertyName}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock Text="{Binding SelectedRunspace.SelectedPropertyTypeName}" FontSize="11" TextWrapping="Wrap"/>
-                <TextBox AcceptsReturn="True"
+            <TabControl>
+              <TabItem Header="Summary">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                  <ListBox ItemsSource="{Binding SelectedRunspace.InspectorEntries}" MaxHeight="180">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PropertyEntryViewModel">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
+                        </Grid>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </StackPanel>
+              </TabItem>
+              <TabItem Header="Tree">
+                <StackPanel Spacing="8" Margin="0,8,0,0">
+                  <TreeView ItemsSource="{Binding SelectedRunspace.PropertyTree}"
+                            SelectedItem="{Binding SelectedRunspace.SelectedPropertyNode}"
+                            MaxHeight="260">
+                    <TreeView.ItemTemplate>
+                      <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:PropertyNodeViewModel">
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                          <TextBlock Text="{Binding TypeName}" FontSize="11"/>
+                          <TextBlock Text="{Binding DisplayValue}" FontSize="11" TextWrapping="Wrap"/>
+                        </StackPanel>
+                      </TreeDataTemplate>
+                    </TreeView.ItemTemplate>
+                  </TreeView>
+                  <Border Background="{DynamicResource ThemeControlLowBrush}"
+                          BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                          BorderThickness="1"
+                          CornerRadius="8"
+                          Padding="8">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="{Binding SelectedRunspace.SelectedPropertyName}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding SelectedRunspace.SelectedPropertyTypeName}" FontSize="11" TextWrapping="Wrap"/>
+                      <TextBox AcceptsReturn="True"
+                               IsReadOnly="True"
+                               Background="Transparent"
+                               BorderThickness="0"
+                               TextWrapping="Wrap"
+                               FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                               Text="{Binding SelectedRunspace.SelectedPropertyValue}"/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </TabItem>
+              <TabItem Header="Raw">
+                <TextBox Margin="0,8,0,0"
+                         AcceptsReturn="True"
                          IsReadOnly="True"
-                         Background="Transparent"
-                         BorderThickness="0"
                          TextWrapping="Wrap"
                          FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                         Text="{Binding SelectedRunspace.SelectedPropertyValue}"/>
-              </StackPanel>
-            </Border>
+                         Text="{Binding SelectedRunspace.InspectorRawText}"/>
+              </TabItem>
+            </TabControl>
             <TextBlock Text="Call Stack" FontWeight="SemiBold"/>
             <ListBox x:Name="CallStackList"
                      ItemsSource="{Binding SelectedRunspace.CallStackFrames}"
