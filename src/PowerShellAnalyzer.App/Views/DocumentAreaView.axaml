@@ -8,45 +8,13 @@
           Background="#0A0A0B"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,1,0,0">
-    <Grid x:DataType="vm:MainWindowViewModel" RowDefinitions="Auto,*">
-      <Border Padding="6,0,6,4"
-              Background="#090D14"
-              BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-              BorderThickness="0,0,0,1">
-        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
-          <TextBlock Text="Documents"
-                     FontWeight="SemiBold"
-                     FontSize="11.5"
-                     VerticalAlignment="Center"/>
-          <TextBlock Grid.Column="1"
-                     Text="{Binding SelectedDocument.SourcePath}"
-                     VerticalAlignment="Center"
-                     FontSize="10"
-                     Opacity="0.72"
-                     TextTrimming="CharacterEllipsis"
-                     ToolTip.Tip="{Binding SelectedDocument.SourcePath}"/>
-          <Button Grid.Column="2" Classes="workbench toolbar" Content="New" Command="{Binding NewDocumentCommand}" MinWidth="46"/>
-          <Button Grid.Column="3"
-                  Classes="workbench toolbar"
-                  Content="Save All"
-                  Click="OnSaveAllClicked"
-                  MinWidth="58"/>
-          <TextBlock Grid.Column="4"
-                     Text="{Binding SelectedDocument.StateSummary}"
-                     VerticalAlignment="Center"
-                     FontSize="9.5"
-                     Opacity="0.78"
-                     Foreground="{DynamicResource ThemeAccentBrush}"
-                     TextTrimming="CharacterEllipsis"/>
-        </Grid>
-      </Border>
-      <TabControl Grid.Row="1"
-                  Classes="workbench-tabs"
-                  FontSize="12"
-                  HorizontalContentAlignment="Stretch"
-                  VerticalContentAlignment="Stretch"
-                  ItemsSource="{Binding Documents}"
-                  SelectedItem="{Binding SelectedDocument}">
+    <TabControl x:DataType="vm:MainWindowViewModel"
+                Classes="workbench-tabs"
+                FontSize="12"
+                HorizontalContentAlignment="Stretch"
+                VerticalContentAlignment="Stretch"
+                ItemsSource="{Binding Documents}"
+                SelectedItem="{Binding SelectedDocument}">
         <TabControl.Styles>
           <Style Selector="TabItem">
             <Setter Property="Padding" Value="6,2"/>
@@ -103,6 +71,5 @@
           </DataTemplate>
         </TabControl.ContentTemplate>
       </TabControl>
-    </Grid>
   </Border>
 </UserControl>

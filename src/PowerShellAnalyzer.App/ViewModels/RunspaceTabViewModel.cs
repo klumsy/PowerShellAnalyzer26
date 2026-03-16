@@ -654,9 +654,19 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedResultExplorerMode, value))
             {
+                OnPropertyChanged(nameof(IsGroupedResultsMode));
+                OnPropertyChanged(nameof(IsHierarchicalResultsMode));
                 OnPropertyChanged(nameof(SelectedResultExplorerModeIndex));
             }
         }
+    }
+
+    public bool IsGroupedResultsMode => SelectedResultExplorerMode == ResultExplorerMode.Grouped;
+
+    public bool IsHierarchicalResultsMode
+    {
+        get => SelectedResultExplorerMode == ResultExplorerMode.Hierarchical;
+        set => SelectedResultExplorerMode = value ? ResultExplorerMode.Hierarchical : ResultExplorerMode.Grouped;
     }
 
     public int SelectedResultExplorerModeIndex

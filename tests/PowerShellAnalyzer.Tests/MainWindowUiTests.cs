@@ -289,13 +289,13 @@ public sealed class MainWindowUiTests
         var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
-        var modeTabs = runspaceWorkspace.FindControl<TabControl>("ResultsModeTabControl");
+        var hierarchicalToggle = runspaceWorkspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle");
         var resultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("ResultsTreeGrid");
         var hierarchicalResultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid");
         var resultsTreeHost = runspaceWorkspace.FindControl<Border>("ResultsTreeHost");
         var hierarchicalResultsTreeHost = runspaceWorkspace.FindControl<Border>("HierarchicalResultsTreeHost");
         Assert.NotNull(tabs);
-        Assert.NotNull(modeTabs);
+        Assert.NotNull(hierarchicalToggle);
         Assert.NotNull(resultsTree);
         Assert.NotNull(hierarchicalResultsTree);
         Assert.NotNull(resultsTreeHost);
@@ -307,7 +307,7 @@ public sealed class MainWindowUiTests
             runspace.SelectedResultGrouping = "Status";
             runspace.SelectedResultSortColumn = "Name";
             runspace.IsResultSortDescending = true;
-            modeTabs.SelectedIndex = (int)ResultExplorerMode.Grouped;
+            runspace.IsHierarchicalResultsMode = false;
         });
 
         await UiTestHost.WaitForAsync(() =>
@@ -336,7 +336,7 @@ public sealed class MainWindowUiTests
 
         await Dispatcher.UIThread.InvokeAsync(() => runspace.GroupedResultsTreeSource!.Expand(0));
 
-        await Dispatcher.UIThread.InvokeAsync(() => modeTabs.SelectedIndex = (int)ResultExplorerMode.Hierarchical);
+        await Dispatcher.UIThread.InvokeAsync(() => hierarchicalToggle.IsChecked = true);
         await UiTestHost.WaitForAsync(() =>
             runspace.SelectedResultExplorerMode == ResultExplorerMode.Hierarchical &&
             hierarchicalResultsTreeHost.Bounds.Width > 0 &&
@@ -752,9 +752,9 @@ public sealed class MainWindowUiTests
         var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(workspace);
         var tabs = workspace.FindControl<TabControl>("ResultTabControl");
-        var modeTabs = workspace.FindControl<TabControl>("ResultsModeTabControl");
+        var hierarchicalToggle = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle");
         Assert.NotNull(tabs);
-        Assert.NotNull(modeTabs);
+        Assert.NotNull(hierarchicalToggle);
 
         runspace.CommandText = """
             1..5 | ForEach-Object {
@@ -774,7 +774,7 @@ public sealed class MainWindowUiTests
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ResultsExplorer;
-            modeTabs.SelectedIndex = (int)ResultExplorerMode.Grouped;
+            hierarchicalToggle.IsChecked = false;
         });
 
         await UiTestHost.WaitForAsync(() =>
@@ -802,6 +802,21 @@ public sealed class MainWindowUiTests
             runspace.ResultSummaryText.Contains("group", StringComparison.OrdinalIgnoreCase));
         Assert.Contains("Selected", runspace.SelectedResultSummaryText, StringComparison.Ordinal);
         Assert.False(string.IsNullOrWhiteSpace(runspace.SelectedResultSummaryText));
+    }
+
+    [AvaloniaFact]
+    public async Task DocumentAreaShowsTabsWithoutSeparateHeaderBand()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var documentArea = shell.Window.FindControl<DocumentAreaView>("DocumentArea");
+        Assert.NotNull(documentArea);
+
+        Assert.Null(documentArea.FindControl<Button>("SaveAllDocumentsButton"));
+        Assert.Null(documentArea.FindControl<Button>("NewDocumentHeaderButton"));
+
+        var texts = documentArea.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
+        Assert.DoesNotContain("Documents", texts);
+        Assert.Contains("Workspace.ps1", texts);
     }
 
     [AvaloniaFact]

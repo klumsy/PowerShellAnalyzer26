@@ -206,7 +206,7 @@
 
         <TabItem Header="Results Explorer">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="4,3,4,4">
-            <Grid ColumnDefinitions="Auto,108,Auto,108,Auto,*" ColumnSpacing="6">
+            <Grid ColumnDefinitions="Auto,108,Auto,108,Auto,Auto,Auto,*" ColumnSpacing="6">
               <TextBlock Text="Group" VerticalAlignment="Center" FontSize="11"/>
               <ComboBox x:Name="ResultGroupingComboBox"
                         Classes="workbench-input"
@@ -226,6 +226,16 @@
                             OffContent="Asc"
                             IsChecked="{Binding SelectedRunspace.IsResultSortDescending}"/>
               <TextBlock Grid.Column="5"
+                         Text="Hierarchical"
+                         VerticalAlignment="Center"
+                         FontSize="11"/>
+              <ToggleSwitch x:Name="ResultHierarchicalToggle"
+                            Classes="workbench-input"
+                            Grid.Column="6"
+                            OnContent=""
+                            OffContent=""
+                            IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}"/>
+              <TextBlock Grid.Column="7"
                          Text="{Binding SelectedRunspace.StatusText}"
                          VerticalAlignment="Center"
                          HorizontalAlignment="Right"
@@ -248,47 +258,40 @@
                            TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
-            <TabControl x:Name="ResultsModeTabControl"
-                        Grid.Row="2"
-                        Classes="tool-tabs"
-                        TabStripPlacement="Left"
-                        SelectedIndex="{Binding SelectedRunspace.SelectedResultExplorerModeIndex, Mode=TwoWay}"
-                        FontSize="11">
-              <TabItem Header="Grouped">
-                <Border x:Name="ResultsTreeHost"
-                        Background="{DynamicResource ThemeControlLowBrush}"
-                        CornerRadius="6"
-                        Padding="1"
-                        Margin="0,0,0,0"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Stretch">
-                  <TreeDataGrid x:Name="ResultsTreeGrid"
-                                Classes="compact-grid"
-                                Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
-                                CanUserSortColumns="False"
-                                ShowColumnHeaders="True"
-                                HorizontalAlignment="Stretch"
-                                VerticalAlignment="Stretch"/>
-                </Border>
-              </TabItem>
-              <TabItem Header="Hierarchical">
-                <Border x:Name="HierarchicalResultsTreeHost"
-                        Background="{DynamicResource ThemeControlLowBrush}"
-                        CornerRadius="6"
-                        Padding="1"
-                        Margin="0,0,0,0"
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Stretch">
-                  <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
-                                Classes="compact-grid"
-                                Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
-                                CanUserSortColumns="False"
-                                ShowColumnHeaders="True"
-                                HorizontalAlignment="Stretch"
-                                VerticalAlignment="Stretch"/>
-                </Border>
-              </TabItem>
-            </TabControl>
+            <Border x:Name="ResultsTreeHost"
+                    Grid.Row="2"
+                    Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="6"
+                    Padding="1"
+                    Margin="0,0,0,0"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    IsVisible="{Binding SelectedRunspace.IsGroupedResultsMode}">
+              <TreeDataGrid x:Name="ResultsTreeGrid"
+                            Classes="compact-grid"
+                            Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
+                            CanUserSortColumns="False"
+                            ShowColumnHeaders="True"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"/>
+            </Border>
+            <Border x:Name="HierarchicalResultsTreeHost"
+                    Grid.Row="2"
+                    Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="6"
+                    Padding="1"
+                    Margin="0,0,0,0"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    IsVisible="{Binding SelectedRunspace.IsHierarchicalResultsMode}">
+              <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
+                            Classes="compact-grid"
+                            Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
+                            CanUserSortColumns="False"
+                            ShowColumnHeaders="True"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"/>
+            </Border>
           </Grid>
         </TabItem>
 

@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
@@ -64,13 +63,5 @@ public partial class DocumentAreaView : UserControl
             .OfType<DocumentEditorView>()
             .FirstOrDefault(view => ReferenceEquals(view.DataContext, selectedDocument))
             ?? this.GetVisualDescendants().OfType<DocumentEditorView>().FirstOrDefault();
-    }
-
-    private async void OnSaveAllClicked(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel viewModel)
-        {
-            await viewModel.SaveAllDocumentsAsync();
-        }
     }
 }
