@@ -70,9 +70,29 @@
                 <MenuItem Header="Stop" Command="{Binding StopCommand}" InputGesture="Shift+F5"/>
             </MenuItem>
             <MenuItem Header="_Edit">
+                <MenuItem Header="Undo" Click="OnUndoMenuItemClick" InputGesture="Ctrl+Z"/>
+                <MenuItem Header="Redo" Click="OnRedoMenuItemClick" InputGesture="Ctrl+Y"/>
+                <Separator/>
+                <MenuItem Header="Cut" Click="OnCutMenuItemClick" InputGesture="Ctrl+X"/>
+                <MenuItem Header="Copy" Click="OnCopyMenuItemClick" InputGesture="Ctrl+C"/>
+                <MenuItem Header="Paste" Click="OnPasteMenuItemClick" InputGesture="Ctrl+V"/>
+                <MenuItem Header="Select All" Click="OnSelectAllMenuItemClick" InputGesture="Ctrl+A"/>
+                <Separator/>
+                <MenuItem Header="Indent Selection" Click="OnIndentMenuItemClick" InputGesture="Tab"/>
+                <MenuItem Header="Outdent Selection" Click="OnOutdentMenuItemClick" InputGesture="Shift+Tab"/>
+                <MenuItem Header="Comment Selection" Click="OnCommentMenuItemClick"/>
+                <MenuItem Header="Uncomment Selection" Click="OnUncommentMenuItemClick"/>
+                <Separator/>
                 <MenuItem Header="Toggle Bookmark" Command="{Binding ToggleBookmarkCommand}" InputGesture="Ctrl+F2"/>
                 <MenuItem Header="Next Bookmark" Command="{Binding NextBookmarkCommand}" InputGesture="F2"/>
                 <MenuItem Header="Previous Bookmark" Command="{Binding PreviousBookmarkCommand}" InputGesture="Shift+F2"/>
+                <Separator/>
+                <MenuItem x:Name="InsertSnippetMenuItem" Header="Insert Snippet"/>
+            </MenuItem>
+            <MenuItem Header="_Search">
+                <MenuItem Header="Find" Click="OnFindMenuItemClick" InputGesture="Ctrl+F"/>
+                <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
+                <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
             </MenuItem>
             <MenuItem Header="_Debug">
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>

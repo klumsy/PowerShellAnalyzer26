@@ -1228,6 +1228,121 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task EditorFindReplaceAndGotoPanelsOperateOnActiveDocument()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+
+        document.Text = """
+            alpha beta
+            beta gamma
+            gamma delta
+            """;
+        document.CaretLine = 1;
+        document.CaretColumn = 1;
+        document.CaretOffset = 0;
+
+        await UiTestHost.WaitForAsync(() => string.Equals(editor.Text, document.Text, StringComparison.Ordinal));
+        await Dispatcher.UIThread.InvokeAsync(() => editorView.FocusEditor());
+
+        shell.Window.KeyPress(Key.H, RawInputModifiers.Control, PhysicalKey.H, null);
+        var findPanel = UiTestHost.FindRequiredDescendant<Border>(shell.Window, "FindReplacePanel");
+        var findBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "FindTextBox");
+        var replaceBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "ReplaceTextBox");
+        var replaceAllButton = UiTestHost.FindRequiredDescendant<Button>(shell.Window, "ReplaceAllButton");
+
+        await UiTestHost.WaitForAsync(() => findPanel.IsVisible);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            findBox.Text = "beta";
+            replaceBox.Text = "BETA";
+            replaceAllButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            document.Text.Contains("BETA", StringComparison.Ordinal) &&
+            !document.Text.Contains("beta", StringComparison.Ordinal));
+
+        shell.Window.KeyPress(Key.G, RawInputModifiers.Control, PhysicalKey.G, null);
+        var gotoPanel = UiTestHost.FindRequiredDescendant<Border>(shell.Window, "GotoLinePanel");
+        var gotoBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "GotoLineTextBox");
+        var gotoButton = UiTestHost.FindRequiredDescendant<Button>(shell.Window, "GotoLineButton");
+
+        await UiTestHost.WaitForAsync(() => gotoPanel.IsVisible);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            gotoBox.Text = "3";
+            gotoButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        });
+
+        await UiTestHost.WaitForAsync(() => document.CaretLine == 3);
+    }
+
+    [AvaloniaFact]
+    public async Task EditorIndentCommentAndUncommentTransformSelection()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+
+        document.Text = """
+            Get-Process
+            Get-Service
+            """;
+
+        await UiTestHost.WaitForAsync(() => string.Equals(editor.Text, document.Text, StringComparison.Ordinal));
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            editor.Select(0, editor.Text.Length);
+            editorView.IndentSelection();
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            document.Text.StartsWith("    Get-Process", StringComparison.Ordinal) &&
+            document.Text.Contains($"{Environment.NewLine}    Get-Service", StringComparison.Ordinal));
+
+        await Dispatcher.UIThread.InvokeAsync(editorView.CommentSelection);
+        await UiTestHost.WaitForAsync(() =>
+            document.Text.StartsWith("    #Get-Process", StringComparison.Ordinal) &&
+            document.Text.Contains($"{Environment.NewLine}    #Get-Service", StringComparison.Ordinal));
+
+        await Dispatcher.UIThread.InvokeAsync(editorView.UncommentSelection);
+        await UiTestHost.WaitForAsync(() =>
+            document.Text.StartsWith("    Get-Process", StringComparison.Ordinal) &&
+            document.Text.Contains($"{Environment.NewLine}    Get-Service", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task SnippetMenuPopulatesAndInsertsSnippetIntoActiveDocument()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.Snippets.Count > 0);
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.NewDocumentCommand.Execute(null));
+        var document = shell.ViewModel.SelectedDocument;
+        Assert.NotNull(document);
+
+        var snippetMenu = shell.Window.FindControl<MenuItem>("InsertSnippetMenuItem");
+        Assert.NotNull(snippetMenu);
+        await UiTestHost.WaitForAsync(() => snippetMenu.Items.OfType<MenuItem>().Any());
+
+        var snippet = shell.ViewModel.Snippets[0];
+        var snippetItem = snippetMenu.Items.OfType<MenuItem>()
+            .FirstOrDefault(item => Equals(item.Tag, snippet));
+        Assert.NotNull(snippetItem);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            snippetItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        });
+
+        await UiTestHost.WaitForAsync(() => document.Text.Contains(snippet.ScriptText, StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
     public async Task CommandBarEnterAndHistoryNavigationWork()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

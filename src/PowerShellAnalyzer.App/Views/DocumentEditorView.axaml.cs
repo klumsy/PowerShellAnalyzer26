@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Folding;
@@ -20,6 +21,7 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DocumentEditorView : UserControl
 {
+    private const string IndentText = "    ";
     private static readonly IBrush EditorBackgroundBrush = new SolidColorBrush(Color.Parse("#0B1020"));
     private static readonly IBrush EditorForegroundBrush = new SolidColorBrush(Color.Parse("#E2E8F0"));
     private static readonly IBrush EditorLineNumberBrush = new SolidColorBrush(Color.Parse("#94A3B8"));
@@ -216,6 +218,8 @@ public partial class DocumentEditorView : UserControl
         return Editor.TextArea.IsFocused || Editor.IsFocused;
     }
 
+    public bool IsEditorFocused => Editor.IsKeyboardFocusWithin || Editor.TextArea.IsFocused || Editor.IsFocused;
+
     public bool IsCompletionWindowOpen => _completionWindow is not null;
 
     public IReadOnlyList<string> VisibleCompletionItems =>
@@ -228,6 +232,160 @@ public partial class DocumentEditorView : UserControl
     public Task ShowCompletionForTestingAsync()
     {
         return ShowCompletionAsync(force: true);
+    }
+
+    public void Undo()
+    {
+        Editor.Undo();
+        FocusEditor();
+    }
+
+    public void Redo()
+    {
+        Editor.Redo();
+        FocusEditor();
+    }
+
+    public void Cut()
+    {
+        Editor.Cut();
+        FocusEditor();
+    }
+
+    public void Copy()
+    {
+        Editor.Copy();
+        FocusEditor();
+    }
+
+    public async Task PasteAsync()
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null)
+        {
+            return;
+        }
+
+        var text = await clipboard.GetTextAsync().ConfigureAwait(true);
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        ReplaceSelection(text);
+        FocusEditor();
+    }
+
+    public void SelectAll()
+    {
+        Editor.SelectAll();
+        FocusEditor();
+    }
+
+    public void IndentSelection()
+    {
+        ApplyLineTransform(
+            static lines => lines.Select(static line => IndentText + line).ToArray(),
+            preserveSelection: true);
+    }
+
+    public void OutdentSelection()
+    {
+        ApplyLineTransform(
+            static lines => lines.Select(static line =>
+            {
+                if (line.StartsWith('\t'))
+                {
+                    return line[1..];
+                }
+
+                if (line.StartsWith(IndentText, StringComparison.Ordinal))
+                {
+                    return line[IndentText.Length..];
+                }
+
+                var trimmed = line.TrimStart(' ');
+                var removed = Math.Min(4, line.Length - trimmed.Length);
+                return removed > 0 ? line[removed..] : line;
+            }).ToArray(),
+            preserveSelection: true);
+    }
+
+    public void CommentSelection()
+    {
+        ApplyLineTransform(
+            static lines => lines.Select(static line =>
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    return line;
+                }
+
+                var indentLength = line.Length - line.TrimStart().Length;
+                return line[..indentLength] + "#" + line[indentLength..];
+            }).ToArray(),
+            preserveSelection: true);
+    }
+
+    public void UncommentSelection()
+    {
+        ApplyLineTransform(
+            static lines => lines.Select(static line =>
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    return line;
+                }
+
+                var indentLength = line.Length - line.TrimStart().Length;
+                return indentLength < line.Length && line[indentLength] == '#'
+                    ? line.Remove(indentLength, 1)
+                    : line;
+            }).ToArray(),
+            preserveSelection: true);
+    }
+
+    public void ShowFindBar(bool withReplace)
+    {
+        GotoLinePanel.IsVisible = false;
+        FindReplacePanel.IsVisible = true;
+        ReplaceLabel.IsVisible = withReplace;
+        ReplaceTextBox.IsVisible = withReplace;
+        ReplaceButton.IsVisible = withReplace;
+        ReplaceAllButton.IsVisible = withReplace;
+        ReplaceStatusText.IsVisible = withReplace;
+        FindStatusText.Text = string.Empty;
+        ReplaceStatusText.Text = string.Empty;
+        FindTextBox.Text ??= Editor.SelectedText;
+        Dispatcher.UIThread.Post(() =>
+        {
+            FindTextBox.Focus();
+            FindTextBox.SelectAll();
+        }, DispatcherPriority.Input);
+    }
+
+    public void ShowGotoLineBar()
+    {
+        FindReplacePanel.IsVisible = false;
+        GotoLinePanel.IsVisible = true;
+        GotoLineStatusText.Text = string.Empty;
+        GotoLineTextBox.Text = Editor.TextArea.Caret.Line.ToString();
+        Dispatcher.UIThread.Post(() =>
+        {
+            GotoLineTextBox.Focus();
+            GotoLineTextBox.SelectAll();
+        }, DispatcherPriority.Input);
+    }
+
+    public void InsertSnippet(string snippetText)
+    {
+        if (string.IsNullOrEmpty(snippetText))
+        {
+            return;
+        }
+
+        ReplaceSelection(snippetText);
+        FocusEditor();
     }
 
     private void RefreshFoldings()
@@ -315,6 +473,28 @@ public partial class DocumentEditorView : UserControl
         {
             e.Handled = true;
             await ExecuteRegionHotkeyAsync(hotkeyNumber).ConfigureAwait(false);
+            return;
+        }
+
+        if (e.Key == Key.Tab)
+        {
+            e.Handled = true;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                OutdentSelection();
+            }
+            else
+            {
+                IndentSelection();
+            }
+
+            return;
+        }
+
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key is Key.Oem2 or Key.Divide)
+        {
+            e.Handled = true;
+            ToggleCommentSelection();
             return;
         }
 
@@ -534,6 +714,273 @@ public partial class DocumentEditorView : UserControl
         var issue = FindIssueAtOffset(document, Editor.CaretOffset);
         document.ActiveParseIssue = issue;
         ToolTip.SetTip(Editor, issue?.InlineSummary);
+    }
+
+    private void ToggleCommentSelection()
+    {
+        var lines = GetSelectedLines();
+        var shouldUncomment = lines
+            .Where(static line => !string.IsNullOrWhiteSpace(line))
+            .All(static line =>
+            {
+                var indentLength = line.Length - line.TrimStart().Length;
+                return indentLength < line.Length && line[indentLength] == '#';
+            });
+
+        if (shouldUncomment)
+        {
+            UncommentSelection();
+            return;
+        }
+
+        CommentSelection();
+    }
+
+    private void ApplyLineTransform(Func<IReadOnlyList<string>, IReadOnlyList<string>> transform, bool preserveSelection)
+    {
+        if (Editor.Document is null)
+        {
+            return;
+        }
+
+        var selection = GetSelectedLineRange();
+        var lines = new List<string>(selection.EndLine - selection.StartLine + 1);
+        for (var lineNumber = selection.StartLine; lineNumber <= selection.EndLine; lineNumber++)
+        {
+            lines.Add(Editor.Document.GetText(Editor.Document.GetLineByNumber(lineNumber)));
+        }
+
+        var updatedLines = transform(lines);
+        var replacement = string.Join(Environment.NewLine, updatedLines);
+        var startLine = Editor.Document.GetLineByNumber(selection.StartLine);
+        var endLine = Editor.Document.GetLineByNumber(selection.EndLine);
+        var offset = startLine.Offset;
+        var length = endLine.EndOffset - startLine.Offset;
+
+        Editor.Document.Replace(offset, length, replacement);
+
+        if (preserveSelection)
+        {
+            Editor.Select(offset, replacement.Length);
+        }
+        else
+        {
+            Editor.CaretOffset = offset + replacement.Length;
+        }
+
+        FocusEditor();
+    }
+
+    private (int StartLine, int EndLine) GetSelectedLineRange()
+    {
+        var document = Editor.Document!;
+        if (Editor.SelectionLength <= 0)
+        {
+            var currentLine = Math.Max(Editor.TextArea.Caret.Line, 1);
+            return (currentLine, currentLine);
+        }
+
+        var startOffset = Math.Min(Editor.SelectionStart, Editor.SelectionStart + Editor.SelectionLength);
+        var endOffset = Math.Max(Editor.SelectionStart, Editor.SelectionStart + Editor.SelectionLength);
+        var startLine = document.GetLineByOffset(startOffset).LineNumber;
+        var endLine = document.GetLineByOffset(Math.Max(startOffset, endOffset - 1)).LineNumber;
+        return (startLine, endLine);
+    }
+
+    private IReadOnlyList<string> GetSelectedLines()
+    {
+        if (Editor.Document is null)
+        {
+            return [];
+        }
+
+        var range = GetSelectedLineRange();
+        var lines = new List<string>(range.EndLine - range.StartLine + 1);
+        for (var lineNumber = range.StartLine; lineNumber <= range.EndLine; lineNumber++)
+        {
+            lines.Add(Editor.Document.GetText(Editor.Document.GetLineByNumber(lineNumber)));
+        }
+
+        return lines;
+    }
+
+    private void ReplaceSelection(string text)
+    {
+        if (Editor.Document is null)
+        {
+            return;
+        }
+
+        var start = Editor.SelectionStart;
+        var length = Editor.SelectionLength;
+        var replacementOffset = length > 0 ? start : Editor.CaretOffset;
+        Editor.Document.Replace(replacementOffset, Math.Max(length, 0), text);
+        Editor.CaretOffset = replacementOffset + text.Length;
+    }
+
+    private void OnFindPreviousClicked(object? sender, RoutedEventArgs e)
+    {
+        FindMatch(forward: false);
+    }
+
+    private void OnFindNextClicked(object? sender, RoutedEventArgs e)
+    {
+        FindMatch(forward: true);
+    }
+
+    private void OnCloseFindReplaceClicked(object? sender, RoutedEventArgs e)
+    {
+        FindReplacePanel.IsVisible = false;
+        FocusEditor();
+    }
+
+    private void OnReplaceClicked(object? sender, RoutedEventArgs e)
+    {
+        var findText = FindTextBox.Text ?? string.Empty;
+        if (string.IsNullOrEmpty(findText))
+        {
+            ReplaceStatusText.Text = "Enter text to replace.";
+            return;
+        }
+
+        if (string.Equals(Editor.SelectedText, findText, StringComparison.OrdinalIgnoreCase))
+        {
+            ReplaceSelection(ReplaceTextBox.Text ?? string.Empty);
+            ReplaceStatusText.Text = "Replaced current match.";
+            FindMatch(forward: true);
+            return;
+        }
+
+        if (!FindMatch(forward: true))
+        {
+            ReplaceStatusText.Text = "No match found.";
+            return;
+        }
+
+        if (string.Equals(Editor.SelectedText, findText, StringComparison.OrdinalIgnoreCase))
+        {
+            ReplaceSelection(ReplaceTextBox.Text ?? string.Empty);
+            ReplaceStatusText.Text = "Replaced current match.";
+        }
+    }
+
+    private void OnReplaceAllClicked(object? sender, RoutedEventArgs e)
+    {
+        var findText = FindTextBox.Text ?? string.Empty;
+        if (string.IsNullOrEmpty(findText))
+        {
+            ReplaceStatusText.Text = "Enter text to replace.";
+            return;
+        }
+
+        var replaceText = ReplaceTextBox.Text ?? string.Empty;
+        var comparison = StringComparison.OrdinalIgnoreCase;
+        var text = Editor.Text;
+        var count = 0;
+        var index = 0;
+        var builder = new System.Text.StringBuilder(text.Length);
+
+        while (index < text.Length)
+        {
+            var matchIndex = text.IndexOf(findText, index, comparison);
+            if (matchIndex < 0)
+            {
+                builder.Append(text, index, text.Length - index);
+                break;
+            }
+
+            builder.Append(text, index, matchIndex - index);
+            builder.Append(replaceText);
+            count++;
+            index = matchIndex + findText.Length;
+        }
+
+        if (count == 0)
+        {
+            ReplaceStatusText.Text = "No matches found.";
+            return;
+        }
+
+        Editor.Text = builder.ToString();
+        Editor.CaretOffset = 0;
+        ReplaceStatusText.Text = $"Replaced {count} match{(count == 1 ? string.Empty : "es")}.";
+        FocusEditor();
+    }
+
+    private void OnGotoLineClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!int.TryParse(GotoLineTextBox.Text, out var lineNumber) || Editor.Document is null)
+        {
+            GotoLineStatusText.Text = "Enter a valid line number.";
+            return;
+        }
+
+        lineNumber = Math.Clamp(lineNumber, 1, Editor.Document.LineCount);
+        var line = Editor.Document.GetLineByNumber(lineNumber);
+        Editor.CaretOffset = line.Offset;
+        Editor.ScrollTo(lineNumber, 1);
+        GotoLineStatusText.Text = $"Moved to line {lineNumber}.";
+        FocusEditor();
+    }
+
+    private void OnCloseGotoLineClicked(object? sender, RoutedEventArgs e)
+    {
+        GotoLinePanel.IsVisible = false;
+        FocusEditor();
+    }
+
+    private bool FindMatch(bool forward)
+    {
+        var query = FindTextBox.Text ?? string.Empty;
+        if (string.IsNullOrEmpty(query))
+        {
+            FindStatusText.Text = "Enter text to find.";
+            return false;
+        }
+
+        var text = Editor.Text;
+        if (string.IsNullOrEmpty(text))
+        {
+            FindStatusText.Text = "Document is empty.";
+            return false;
+        }
+
+        var comparison = StringComparison.OrdinalIgnoreCase;
+        var selectionStart = Editor.SelectionStart;
+        var selectionLength = Editor.SelectionLength;
+        var searchStart = forward
+            ? Math.Clamp(selectionStart + Math.Max(selectionLength, 0), 0, text.Length)
+            : Math.Clamp(selectionStart - 1, 0, text.Length);
+
+        var matchIndex = forward
+            ? text.IndexOf(query, searchStart, comparison)
+            : text.LastIndexOf(query, searchStart, comparison);
+
+        if (matchIndex < 0)
+        {
+            matchIndex = forward
+                ? text.IndexOf(query, 0, comparison)
+                : text.LastIndexOf(query, text.Length - 1, comparison);
+        }
+
+        if (matchIndex < 0)
+        {
+            FindStatusText.Text = "No matches found.";
+            return false;
+        }
+
+        Editor.Select(matchIndex, query.Length);
+        Editor.CaretOffset = matchIndex + query.Length;
+        var line = Editor.Document?.GetLineByOffset(matchIndex);
+        if (line is not null)
+        {
+            var column = matchIndex - line.Offset + 1;
+            Editor.ScrollTo(line.LineNumber, column);
+            FindStatusText.Text = $"Line {line.LineNumber}, column {column}.";
+        }
+
+        FocusEditor();
+        return true;
     }
 
     private ParseIssueViewModel? FindIssueAtOffset(DocumentTabViewModel document, int offset)

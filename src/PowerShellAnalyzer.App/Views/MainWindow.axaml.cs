@@ -1,8 +1,11 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 using System;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -10,6 +13,7 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class MainWindow : Window
 {
     private MainWindowViewModel? _trackedViewModel;
+    private ObservableCollection<SnippetDefinition>? _trackedSnippets;
     private double _lastSidebarPaneWidth = 236d;
     private double _lastInspectorPaneWidth = 240d;
 
@@ -48,8 +52,10 @@ public partial class MainWindow : Window
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         SubscribeToViewModel(_trackedViewModel);
+        TrackSnippetCollection(_trackedViewModel?.Snippets);
         SyncSidebarPaneLayout();
         SyncInspectorPaneLayout();
+        RebuildSnippetMenu();
     }
 
     private void SubscribeToViewModel(MainWindowViewModel? viewModel)
@@ -70,6 +76,26 @@ public partial class MainWindow : Window
         }
 
         viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+    }
+
+    private void TrackSnippetCollection(ObservableCollection<SnippetDefinition>? snippets)
+    {
+        if (_trackedSnippets is not null)
+        {
+            _trackedSnippets.CollectionChanged -= OnSnippetsCollectionChanged;
+        }
+
+        _trackedSnippets = snippets;
+
+        if (_trackedSnippets is not null)
+        {
+            _trackedSnippets.CollectionChanged += OnSnippetsCollectionChanged;
+        }
+    }
+
+    private void OnSnippetsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RebuildSnippetMenu();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -165,6 +191,8 @@ public partial class MainWindow : Window
 
         if (IsPrimaryModifierPressed(e.KeyModifiers))
         {
+            var editorHasFocus = DocumentArea.ActiveEditorHasFocus();
+
             if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
             {
                 if (IsTranscriptNavigationKey(e.Key, isShift: true))
@@ -192,6 +220,48 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (editorHasFocus && e.Key == Key.Z)
+            {
+                e.Handled = true;
+                DocumentArea.UndoActiveEditor();
+                return;
+            }
+
+            if (editorHasFocus && e.Key == Key.Y)
+            {
+                e.Handled = true;
+                DocumentArea.RedoActiveEditor();
+                return;
+            }
+
+            if (editorHasFocus && e.Key == Key.X)
+            {
+                e.Handled = true;
+                DocumentArea.CutActiveEditor();
+                return;
+            }
+
+            if (editorHasFocus && e.Key == Key.C)
+            {
+                e.Handled = true;
+                DocumentArea.CopyActiveEditor();
+                return;
+            }
+
+            if (editorHasFocus && e.Key == Key.V)
+            {
+                e.Handled = true;
+                _ = DocumentArea.PasteActiveEditorAsync();
+                return;
+            }
+
+            if (editorHasFocus && e.Key == Key.A)
+            {
+                e.Handled = true;
+                DocumentArea.SelectAllInActiveEditor();
+                return;
+            }
+
             if (e.Key == Key.S)
             {
                 e.Handled = true;
@@ -208,6 +278,28 @@ public partial class MainWindow : Window
             if (e.Key == Key.P)
             {
                 e.Handled = RunspaceWorkspace.FocusCommandEntry();
+                return;
+            }
+
+            if (e.Key == Key.F)
+            {
+                e.Handled = true;
+                DocumentArea.ShowFindInActiveEditor();
+                return;
+            }
+
+            if (e.Key == Key.H)
+            {
+                e.Handled = true;
+                DocumentArea.ShowReplaceInActiveEditor();
+                return;
+            }
+
+            if (e.Key == Key.G)
+            {
+                e.Handled = true;
+                DocumentArea.ShowGotoLineInActiveEditor();
+                return;
             }
         }
     }
@@ -310,6 +402,71 @@ public partial class MainWindow : Window
         OnResetLayoutMenuItemClick(sender, e);
     }
 
+    private void OnUndoMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.UndoActiveEditor();
+    }
+
+    private void OnRedoMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.RedoActiveEditor();
+    }
+
+    private void OnCutMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.CutActiveEditor();
+    }
+
+    private void OnCopyMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.CopyActiveEditor();
+    }
+
+    private async void OnPasteMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await DocumentArea.PasteActiveEditorAsync();
+    }
+
+    private void OnSelectAllMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.SelectAllInActiveEditor();
+    }
+
+    private void OnIndentMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.IndentActiveSelection();
+    }
+
+    private void OnOutdentMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.OutdentActiveSelection();
+    }
+
+    private void OnCommentMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.CommentActiveSelection();
+    }
+
+    private void OnUncommentMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.UncommentActiveSelection();
+    }
+
+    private void OnFindMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.ShowFindInActiveEditor();
+    }
+
+    private void OnReplaceMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.ShowReplaceInActiveEditor();
+    }
+
+    private void OnGotoLineMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        DocumentArea.ShowGotoLineInActiveEditor();
+    }
+
     private void OnShowPropertiesPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel viewModel)
@@ -342,6 +499,16 @@ public partial class MainWindow : Window
     private void OnInspectorDebuggerModeButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         SelectInspectorMode(1);
+    }
+
+    private void OnSnippetMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: SnippetDefinition snippet })
+        {
+            return;
+        }
+
+        DocumentArea.InsertSnippetIntoActiveEditor(snippet);
     }
 
     private void SelectInspectorMode(int index)
@@ -431,5 +598,33 @@ public partial class MainWindow : Window
         }
 
         await viewModel.SaveSelectedDocumentAsAsync(file.Path.LocalPath);
+    }
+
+    private void RebuildSnippetMenu()
+    {
+        InsertSnippetMenuItem.Items.Clear();
+
+        if (_trackedSnippets is null || _trackedSnippets.Count == 0)
+        {
+            InsertSnippetMenuItem.Items.Add(new MenuItem
+            {
+                Header = "No snippets loaded",
+                IsEnabled = false
+            });
+            return;
+        }
+
+        foreach (var snippet in _trackedSnippets.OrderBy(static snippet => snippet.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var item = new MenuItem
+            {
+                Header = string.IsNullOrWhiteSpace(snippet.Description)
+                    ? snippet.Name
+                    : $"{snippet.Name} - {snippet.Description}",
+                Tag = snippet
+            };
+            item.Click += OnSnippetMenuItemClick;
+            InsertSnippetMenuItem.Items.Add(item);
+        }
     }
 }
