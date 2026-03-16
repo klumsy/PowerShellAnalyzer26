@@ -6,7 +6,8 @@
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,0,1,0"
           MinWidth="180"
-          MaxWidth="340"
+          HorizontalAlignment="Stretch"
+          VerticalAlignment="Stretch"
           x:DataType="vm:MainWindowViewModel">
     <Grid RowDefinitions="Auto,*" Margin="6">
       <Border Background="{DynamicResource ThemeControlLowBrush}"
@@ -37,6 +38,8 @@
                 Grid.Row="1"
                 Classes="compact-tree"
                 Margin="0,6,0,0"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">
         <TreeView.ItemTemplate>

@@ -87,6 +87,7 @@ public sealed class MainWindowUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
+        var window = shell.Window;
         var rootGrid = shell.Window.FindControl<Grid>("RootWorkbenchGrid");
         Assert.NotNull(sidebar);
         Assert.NotNull(rootGrid);
@@ -105,6 +106,11 @@ public sealed class MainWindowUiTests
             shell.ViewModel.IsFileExplorerVisible &&
             rootGrid.ColumnDefinitions[1].Width.Value >= 180 &&
             rootGrid.ColumnDefinitions[1].Width.Value <= originalWidth + 2);
+
+        await Dispatcher.UIThread.InvokeAsync(() => window.SetSidebarPaneWidth(420));
+        await UiTestHost.WaitForAsync(() =>
+            rootGrid.ColumnDefinitions[1].Width.Value >= 420 &&
+            sidebar.Bounds.Width >= originalWidth + 120);
     }
 
     [AvaloniaFact]
