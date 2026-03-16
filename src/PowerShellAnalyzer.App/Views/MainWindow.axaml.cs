@@ -216,7 +216,7 @@ public partial class MainWindow : Window
             if (e.Key == Key.O)
             {
                 e.Handled = true;
-                _ = OpenFolderAsync();
+                _ = OpenFileAsync();
                 return;
             }
 
@@ -362,9 +362,22 @@ public partial class MainWindow : Window
         await OpenFolderAsync();
     }
 
+    private async void OnOpenFileToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await OpenFileAsync();
+    }
+
     private async void OnOpenFileMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         await OpenFileAsync();
+    }
+
+    private async void OnOpenContainingFolderMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel)
+        {
+            await viewModel.OpenContainingFolderForSelectedDocumentAsync();
+        }
     }
 
     private async void OnSaveMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -377,9 +390,38 @@ public partial class MainWindow : Window
         await SaveSelectedDocumentAsync();
     }
 
+    private async void OnSaveAsToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await SaveSelectedDocumentAsAsync();
+    }
+
+    private async void OnSaveAllMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel)
+        {
+            await viewModel.SaveAllDocumentsAsync();
+        }
+    }
+
     private async void OnSaveAsMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         await SaveSelectedDocumentAsAsync();
+    }
+
+    private async void OnRevertFileMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel)
+        {
+            await viewModel.RevertSelectedDocumentAsync();
+        }
+    }
+
+    private void OnCloseOtherFilesMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel)
+        {
+            viewModel.CloseOtherDocuments();
+        }
     }
 
     private void OnResetLayoutMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

@@ -411,6 +411,64 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await SaveDocumentToPathAsync(SelectedDocument, filePath, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task SaveAllDocumentsAsync(CancellationToken cancellationToken = default)
+    {
+        var documents = Documents
+            .Where(document => document.IsDirty && !string.IsNullOrWhiteSpace(document.SourcePath))
+            .ToArray();
+
+        foreach (var document in documents)
+        {
+            await SaveDocumentToPathAsync(document, document.SourcePath!, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (documents.Length > 0)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                StatusText = $"Saved {documents.Length} document{(documents.Length == 1 ? string.Empty : "s")}.";
+            });
+        }
+    }
+
+    public async Task RevertSelectedDocumentAsync(CancellationToken cancellationToken = default)
+    {
+        var document = SelectedDocument;
+        if (document is null || string.IsNullOrWhiteSpace(document.SourcePath))
+        {
+            return;
+        }
+
+        var text = await _workspaceFileService.ReadAllTextAsync(document.SourcePath, cancellationToken).ConfigureAwait(false);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            document.LoadPersistedText(text, document.SourcePath);
+            StatusText = $"Reverted {document.Title}.";
+            RefreshFileExplorerDirtyState();
+        });
+    }
+
+    public async Task OpenContainingFolderForSelectedDocumentAsync(CancellationToken cancellationToken = default)
+    {
+        var sourcePath = SelectedDocument?.SourcePath;
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            return;
+        }
+
+        var folder = Path.GetDirectoryName(sourcePath);
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return;
+        }
+
+        await OpenFolderAsync(folder, cancellationToken).ConfigureAwait(false);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            StatusText = $"Opened containing folder for {SelectedDocument?.Title}.";
+        });
+    }
+
     private void ToggleFileExplorer()
     {
         IsFileExplorerVisible = !IsFileExplorerVisible;
@@ -428,6 +486,33 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void CloseSelectedDocument()
     {
         CloseDocument(SelectedDocument);
+    }
+
+    public void CloseOtherDocuments()
+    {
+        var selected = SelectedDocument;
+        if (selected is null)
+        {
+            return;
+        }
+
+        var others = Documents.Where(document => !ReferenceEquals(document, selected)).ToArray();
+        var blocked = others.Where(document => document.IsDirty).ToArray();
+        if (blocked.Length > 0)
+        {
+            StatusText = $"Save {blocked[0].Title} before closing other documents.";
+            return;
+        }
+
+        foreach (var document in others)
+        {
+            Documents.Remove(document);
+        }
+
+        SelectedDocument = selected;
+        StatusText = others.Length == 0
+            ? $"Only {selected.Title} is open."
+            : $"Closed {others.Length} other document{(others.Length == 1 ? string.Empty : "s")}.";
     }
 
     private void CloseDocument(DocumentTabViewModel? document)

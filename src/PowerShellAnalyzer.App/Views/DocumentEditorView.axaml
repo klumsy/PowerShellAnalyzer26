@@ -7,7 +7,7 @@
   <Border MinHeight="300"
           Padding="6"
           Background="#05070A">
-    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="6">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
         <TextBlock Text="{Binding ParseSummary}" VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
         <Border Grid.Column="1"
@@ -39,7 +39,7 @@
                 IsVisible="{Binding HasParseIssues}"
                 Click="OnNextParseIssueClicked"/>
         <TextBlock Grid.Column="4"
-                   Text="{Binding CaretLine, StringFormat='Line {0}'}"
+                   Text="{Binding CaretSummary}"
                    VerticalAlignment="Center"
                    FontSize="10.5"
                    Foreground="#94A3B8"/>
@@ -163,6 +163,19 @@
       </Border>
 
       <Border Grid.Row="3"
+              IsVisible="{Binding HasCurrentExecutionLine}"
+              Padding="6,4"
+              Background="#132235"
+              BorderBrush="#1D4ED8"
+              BorderThickness="1"
+              CornerRadius="6">
+        <TextBlock Text="{Binding DebugLocationSummary}"
+                   FontSize="10.5"
+                   Foreground="#DBEAFE"
+                   TextWrapping="Wrap"/>
+      </Border>
+
+      <Border Grid.Row="4"
               MinHeight="240"
               Background="#0B1020"
               BorderBrush="#2A3446"
@@ -179,7 +192,7 @@
                                  Background="#0B1020"
                                  Foreground="#E2E8F0" />
       </Border>
-      <Border Grid.Row="4"
+      <Border Grid.Row="5"
               IsVisible="{Binding HasParseIssues}"
               Padding="6"
               Background="#2B1F1F"

@@ -642,8 +642,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string SelectedResultGrouping
     {
         get => _selectedResultGrouping;
-        set => SetProperty(ref _selectedResultGrouping, value);
+        set
+        {
+            if (SetProperty(ref _selectedResultGrouping, value))
+            {
+                OnPropertyChanged(nameof(IsResultGroupingActive));
+            }
+        }
     }
+
+    public bool IsResultGroupingActive =>
+        !string.Equals(SelectedResultGrouping, NoResultGrouping, StringComparison.Ordinal);
 
     private string _selectedResultSortColumn = "Type";
 

@@ -122,18 +122,30 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(HasCurrentExecutionLine));
                 OnPropertyChanged(nameof(StateSummary));
+                OnPropertyChanged(nameof(DebugLocationSummary));
             }
         }
     }
 
     public bool HasCurrentExecutionLine => CurrentExecutionLine.HasValue;
 
+    public string DebugLocationSummary =>
+        CurrentExecutionLine is int line
+            ? $"Debugger stopped at line {line}. Use F10/F11/Shift+F11 or the debugger pane controls to continue."
+            : "Debugger is not currently stopped in this document.";
+
     private int _caretLine = 1;
 
     public int CaretLine
     {
         get => _caretLine;
-        set => SetProperty(ref _caretLine, value);
+        set
+        {
+            if (SetProperty(ref _caretLine, value))
+            {
+                OnPropertyChanged(nameof(CaretSummary));
+            }
+        }
     }
 
     private int _caretColumn = 1;
@@ -141,7 +153,13 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public int CaretColumn
     {
         get => _caretColumn;
-        set => SetProperty(ref _caretColumn, value);
+        set
+        {
+            if (SetProperty(ref _caretColumn, value))
+            {
+                OnPropertyChanged(nameof(CaretSummary));
+            }
+        }
     }
 
     private int _caretOffset;
@@ -151,6 +169,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         get => _caretOffset;
         set => SetProperty(ref _caretOffset, value);
     }
+
+    public string CaretSummary => $"Ln {CaretLine}, Col {CaretColumn}";
 
     private ParseIssueViewModel? _activeParseIssue;
 
@@ -203,5 +223,19 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
             return states.Count == 0 ? "No diagnostics or markers." : string.Join(" • ", states);
         }
+    }
+
+    public void LoadPersistedText(string text, string? sourcePath = null)
+    {
+        _text = text;
+        _sourcePath = sourcePath ?? _sourcePath;
+        _workingCopyPath = null;
+        _isDirty = false;
+        OnPropertyChanged(nameof(Text));
+        OnPropertyChanged(nameof(SourcePath));
+        OnPropertyChanged(nameof(WorkingCopyPath));
+        OnPropertyChanged(nameof(IsDirty));
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(StateSummary));
     }
 }

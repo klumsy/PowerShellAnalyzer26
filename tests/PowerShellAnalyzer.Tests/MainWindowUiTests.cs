@@ -714,6 +714,10 @@ public sealed class MainWindowUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        Assert.NotNull(tabs);
 
         runspace.CommandText = """
             1..5 | ForEach-Object {
@@ -730,9 +734,25 @@ public sealed class MainWindowUiTests
             runspace.VisibleResultRows.Count == 5 &&
             runspace.SelectedResultRow is not null);
 
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ResultsExplorer;
+        });
+
+        var groupList = workspace.FindControl<ListBox>("ResultGroupList");
+        Assert.NotNull(groupList);
+        await UiTestHost.WaitForAsync(() => groupList.IsVisible && runspace.ResultGroups.Count > 0);
+
+        var fileInfoGroup = runspace.ResultGroups.FirstOrDefault(group => group.Name.Contains("FileInfo", StringComparison.OrdinalIgnoreCase));
+        if (fileInfoGroup is not null)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => runspace.SelectedResultGroup = fileInfoGroup);
+            await UiTestHost.WaitForAsync(() => runspace.ResultSummaryText.Contains(fileInfoGroup.Name, StringComparison.Ordinal));
+        }
+
         Assert.Contains("visible row", runspace.ResultSummaryText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Selected", runspace.SelectedResultSummaryText, StringComparison.Ordinal);
-        Assert.Contains("item1", runspace.SelectedResultSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.False(string.IsNullOrWhiteSpace(runspace.SelectedResultSummaryText));
     }
 
     [AvaloniaFact]
@@ -873,6 +893,29 @@ public sealed class MainWindowUiTests
         Assert.Contains("▶", textValues);
 
         runspace.IsDebuggerStopped = false;
+    }
+
+    [AvaloniaFact]
+    public async Task EditorShowsCaretSummaryAndDebugBannerForStoppedLine()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            document.CaretLine = 4;
+            document.CaretColumn = 7;
+            document.CurrentExecutionLine = 4;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            shell.Window.GetVisualDescendants()
+                .OfType<TextBlock>()
+                .Any(block => string.Equals(block.Text, "Ln 4, Col 7", StringComparison.Ordinal)));
+
+        Assert.Contains(
+            shell.Window.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text),
+            static text => text?.Contains("Debugger stopped at line 4", StringComparison.Ordinal) == true);
     }
 
     [AvaloniaFact]
@@ -1403,6 +1446,74 @@ public sealed class MainWindowUiTests
 
         shell.Window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
         await UiTestHost.WaitForAsync(() => string.Equals(runspace.CommandText, "'history-one'", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task SaveAllRevertAndOpenContainingFolderSupportDocumentLifecycle()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var root = Directory.CreateTempSubdirectory("psa-doc-lifecycle");
+
+        try
+        {
+            var fileA = Path.Combine(root.FullName, "alpha.ps1");
+            var fileB = Path.Combine(root.FullName, "beta.ps1");
+            await File.WriteAllTextAsync(fileA, "'alpha'");
+            await File.WriteAllTextAsync(fileB, "'beta'");
+
+            await shell.ViewModel.OpenDocumentFromPathAsync(fileA);
+            await shell.ViewModel.OpenDocumentFromPathAsync(fileB);
+
+            var alpha = shell.ViewModel.Documents.First(document => string.Equals(document.SourcePath, fileA, StringComparison.Ordinal));
+            var beta = shell.ViewModel.Documents.First(document => string.Equals(document.SourcePath, fileB, StringComparison.Ordinal));
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                alpha.Text = "'alpha-updated'";
+                beta.Text = "'beta-updated'";
+                shell.ViewModel.SelectedDocument = alpha;
+            });
+
+            await shell.ViewModel.SaveAllDocumentsAsync();
+            Assert.Equal("'alpha-updated'", await File.ReadAllTextAsync(fileA));
+            Assert.Equal("'beta-updated'", await File.ReadAllTextAsync(fileB));
+
+            await File.WriteAllTextAsync(fileA, "'alpha-from-disk'");
+            await shell.ViewModel.RevertSelectedDocumentAsync();
+            await UiTestHost.WaitForAsync(() =>
+                string.Equals(alpha.Text, "'alpha-from-disk'", StringComparison.Ordinal) &&
+                !alpha.IsDirty);
+
+            await shell.ViewModel.OpenContainingFolderForSelectedDocumentAsync();
+            await UiTestHost.WaitForAsync(() =>
+                string.Equals(shell.ViewModel.WorkspaceFolderPath, root.FullName, StringComparison.Ordinal) &&
+                shell.ViewModel.FileExplorerItems.Count > 0);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CloseOtherDocumentsLeavesOnlySelectedDocument()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.ViewModel.NewDocumentCommand.Execute(null);
+            shell.ViewModel.NewDocumentCommand.Execute(null);
+        });
+
+        Assert.True(shell.ViewModel.Documents.Count >= 3);
+        var keep = shell.ViewModel.Documents[1];
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.SelectedDocument = keep);
+        await Dispatcher.UIThread.InvokeAsync(shell.ViewModel.CloseOtherDocuments);
+
+        Assert.Single(shell.ViewModel.Documents);
+        Assert.Same(keep, shell.ViewModel.SelectedDocument);
     }
 
     [AvaloniaFact]

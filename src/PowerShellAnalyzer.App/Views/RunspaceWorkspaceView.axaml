@@ -248,21 +248,58 @@
                            TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
-            <Border x:Name="ResultsTreeHost"
-                    Grid.Row="2"
-                    Background="{DynamicResource ThemeControlLowBrush}"
-                    CornerRadius="6"
-                    Padding="1"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch">
-              <TreeDataGrid x:Name="ResultsTreeGrid"
-                            Classes="compact-grid"
-                            Source="{Binding SelectedRunspace.ResultsTreeSource}"
-                            CanUserSortColumns="False"
-                            ShowColumnHeaders="True"
+            <Grid Grid.Row="2"
+                  ColumnDefinitions="Auto,4,*"
+                  ColumnSpacing="6">
+              <Border IsVisible="{Binding SelectedRunspace.IsResultGroupingActive}"
+                      Background="{DynamicResource ThemeControlLowBrush}"
+                      CornerRadius="6"
+                      Padding="3"
+                      MinWidth="170"
+                      MaxWidth="240">
+                <Grid RowDefinitions="Auto,*" RowSpacing="4">
+                  <TextBlock Text="Groups"
+                             Margin="4,2,4,0"
+                             FontWeight="SemiBold"
+                             FontSize="10.5"/>
+                  <ListBox x:Name="ResultGroupList"
+                           Grid.Row="1"
+                           Classes="compact-list"
+                           ItemsSource="{Binding SelectedRunspace.ResultGroups}"
+                           SelectedItem="{Binding SelectedRunspace.SelectedResultGroup}">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ResultGroupViewModel">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontSize="10.5"
+                                   TextTrimming="CharacterEllipsis"/>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+              </Border>
+
+              <GridSplitter Grid.Column="1"
+                            Width="4"
+                            IsVisible="{Binding SelectedRunspace.IsResultGroupingActive}"
                             HorizontalAlignment="Stretch"
-                            VerticalAlignment="Stretch"/>
-            </Border>
+                            Background="{DynamicResource ThemeBorderMidBrush}"/>
+
+              <Border x:Name="ResultsTreeHost"
+                      Grid.Column="2"
+                      Background="{DynamicResource ThemeControlLowBrush}"
+                      CornerRadius="6"
+                      Padding="1"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch">
+                <TreeDataGrid x:Name="ResultsTreeGrid"
+                              Classes="compact-grid"
+                              Source="{Binding SelectedRunspace.ResultsTreeSource}"
+                              CanUserSortColumns="False"
+                              ShowColumnHeaders="True"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Stretch"/>
+              </Border>
+            </Grid>
           </Grid>
         </TabItem>
 
@@ -380,6 +417,7 @@
                     CornerRadius="6">
               <StackPanel Spacing="6">
                 <TextBlock Text="App Help" FontWeight="Bold" FontSize="13"/>
+                <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+W close file, Ctrl+S save, File menu Save All/Revert/Open Containing Folder manage the shared document workspace." TextWrapping="Wrap" FontSize="11"/>
                 <TextBlock Text="Global: F5 debug/continue, Shift+F5 stop, F6 run paragraph, F7 run line, F8 parse, F9 breakpoint, F10 step over, F11 step into, Shift+F11 step out, F4 property pane." TextWrapping="Wrap" FontSize="11"/>
                 <TextBlock Text="Bookmarks and Regions: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap" FontSize="11"/>
                 <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion, Ctrl+F find, Ctrl+H replace, Ctrl+G go to line." TextWrapping="Wrap" FontSize="11"/>
