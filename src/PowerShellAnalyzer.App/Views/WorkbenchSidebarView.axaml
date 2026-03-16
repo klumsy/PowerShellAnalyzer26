@@ -44,13 +44,8 @@
                 SelectedItem="{Binding SelectedFileExplorerItem}">
         <TreeView.ItemTemplate>
           <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,1">
-              <TextBlock Text="{Binding ItemGlyph}"
-                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                         FontSize="11"
-                         VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="1"
-                         Text="{Binding DisplayName}"
+            <Grid ColumnDefinitions="*" Margin="0,1">
+              <TextBlock Text="{Binding DisplayName}"
                          FontSize="11"
                          TextTrimming="CharacterEllipsis"
                          ToolTip.Tip="{Binding FullPath}"/>
