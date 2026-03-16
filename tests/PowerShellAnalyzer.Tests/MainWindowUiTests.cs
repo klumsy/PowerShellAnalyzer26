@@ -1484,6 +1484,79 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task DebuggerWatchInputEnterEvaluatesAndSelectedWatchRepopulatesEditor()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            function Invoke-Outer {
+                $outerValue = 'outer-value'
+                Invoke-Inner
+            }
+
+            function Invoke-Inner {
+                $innerValue = 'inner-value'
+                Write-Output $innerValue
+            }
+
+            Invoke-Outer
+            """;
+        document.CaretLine = 8;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("Write-Output $innerValue", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(8));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.CallStackFrames.Count >= 2, timeoutMs: 12000);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedCallStackFrame = runspace.CallStackFrames.First(frame =>
+                frame.FrameInfo.Locals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal)));
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.DebugLocation.Contains("Invoke-Outer", StringComparison.Ordinal) &&
+            runspace.DebuggerLocals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal)));
+
+        var debuggerModeButton = shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton");
+        Assert.NotNull(debuggerModeButton);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            debuggerModeButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)));
+        var debuggerView = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView");
+        Assert.NotNull(debuggerView);
+        await UiTestHost.WaitForAsync(() => debuggerView.IsVisible);
+        var watchInput = debuggerView.FindControl<TextBox>("WatchExpressionInputBox");
+        Assert.NotNull(watchInput);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            watchInput.Focus();
+            watchInput.Text = "$outerValue";
+        });
+
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+        await UiTestHost.WaitForAsync(() =>
+            runspace.WatchEntries.Any(entry =>
+                string.Equals(entry.Expression, "$outerValue", StringComparison.Ordinal) &&
+                entry.DisplayValue.Contains("outer-value", StringComparison.Ordinal)));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedWatchEntry = runspace.WatchEntries.First(entry => string.Equals(entry.Expression, "$outerValue", StringComparison.Ordinal));
+        });
+
+        await UiTestHost.WaitForAsync(() => string.Equals(runspace.WatchExpressionInput, "$outerValue", StringComparison.Ordinal));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
+    }
+
+    [AvaloniaFact]
     public async Task DebuggerConsoleCommandKeepsStoppedStateAndRecordsTranscriptHistory()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

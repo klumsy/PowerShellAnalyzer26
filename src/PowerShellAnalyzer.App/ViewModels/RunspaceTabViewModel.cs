@@ -19,6 +19,19 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         Session = session;
         ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
         HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
+        CallStackFrames.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(DebuggerFrameSummary));
+            OnPropertyChanged(nameof(DebuggerStateSummary));
+        };
+        DebuggerLocals.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(DebuggerLocalsSummary));
+        };
+        WatchEntries.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(DebuggerWatchSummary));
+        };
         ResultGroupingOptions.Add(NoResultGrouping);
         ResultGroupingOptions.Add(TypeResultGrouping);
         ResultSortColumns.Add("Type");
@@ -223,6 +236,22 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string CommandInputModeLabel => IsDebuggerStopped ? "Debug Console" : "Command";
 
     public string CommandRunButtonText => IsDebuggerStopped ? "Eval" : "Run";
+
+    public string DebuggerStateSummary =>
+        IsDebuggerStopped
+            ? $"Stopped with {CallStackFrames.Count} frame{(CallStackFrames.Count == 1 ? string.Empty : "s")}."
+            : "Debugger idle.";
+
+    public string DebuggerFrameSummary =>
+        SelectedCallStackFrame is null
+            ? "No frame selected."
+            : $"Frame {SelectedCallStackFrame.Index}: {SelectedCallStackFrame.Summary}";
+
+    public string DebuggerLocalsSummary =>
+        $"{DebuggerLocals.Count} local{(DebuggerLocals.Count == 1 ? string.Empty : "s")}";
+
+    public string DebuggerWatchSummary =>
+        $"{WatchEntries.Count} watch expression{(WatchEntries.Count == 1 ? string.Empty : "s")}";
 
     private string _helpQuery = "Get-Process";
 
@@ -457,6 +486,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));
                 OnPropertyChanged(nameof(CommandRunButtonText));
+                OnPropertyChanged(nameof(DebuggerStateSummary));
             }
         }
     }
@@ -474,7 +504,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public DebuggerVariableViewModel? SelectedDebuggerLocal
     {
         get => _selectedDebuggerLocal;
-        set => SetProperty(ref _selectedDebuggerLocal, value);
+        set
+        {
+            if (SetProperty(ref _selectedDebuggerLocal, value))
+            {
+                OnPropertyChanged(nameof(DebuggerLocalsSummary));
+            }
+        }
     }
 
     private DebuggerWatchEntryViewModel? _selectedWatchEntry;
@@ -482,7 +518,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public DebuggerWatchEntryViewModel? SelectedWatchEntry
     {
         get => _selectedWatchEntry;
-        set => SetProperty(ref _selectedWatchEntry, value);
+        set
+        {
+            if (SetProperty(ref _selectedWatchEntry, value))
+            {
+                OnPropertyChanged(nameof(DebuggerWatchSummary));
+            }
+        }
     }
 
     private DebuggerCallStackFrameViewModel? _selectedCallStackFrame;
@@ -502,9 +544,15 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 _selectedCallStackFrame.IsSelected = false;
             }
 
-            if (SetProperty(ref _selectedCallStackFrame, value) && _selectedCallStackFrame is not null)
+            if (SetProperty(ref _selectedCallStackFrame, value))
             {
-                _selectedCallStackFrame.IsSelected = true;
+                if (_selectedCallStackFrame is not null)
+                {
+                    _selectedCallStackFrame.IsSelected = true;
+                }
+
+                OnPropertyChanged(nameof(DebuggerFrameSummary));
+                OnPropertyChanged(nameof(DebuggerStateSummary));
             }
         }
     }

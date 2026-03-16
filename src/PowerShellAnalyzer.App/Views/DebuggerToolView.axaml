@@ -9,10 +9,58 @@
           x:DataType="vm:MainWindowViewModel">
     <ScrollViewer>
       <Grid Margin="6"
-            RowDefinitions="Auto,84,Auto,96,Auto,136,Auto"
+            RowDefinitions="Auto,Auto,Auto,84,Auto,96,Auto,Auto,136,Auto"
             RowSpacing="6">
-        <TextBlock Text="Call Stack" FontWeight="SemiBold" FontSize="11.5"/>
-        <ListBox Grid.Row="1"
+        <Border Padding="6"
+                Background="#101721"
+                BorderBrush="#2A3446"
+                BorderThickness="1"
+                CornerRadius="6">
+          <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+              <TextBlock Text="{Binding SelectedRunspace.DebuggerStateSummary}"
+                         FontWeight="SemiBold"
+                         FontSize="11.5"/>
+              <Button Grid.Column="1"
+                      Classes="workbench toolbar"
+                      Content="Continue"
+                      Command="{Binding ContinueDebugCommand}"/>
+              <Button Grid.Column="2"
+                      Classes="workbench toolbar"
+                      Content="Into"
+                      Command="{Binding StepIntoCommand}"/>
+              <Button Grid.Column="3"
+                      Classes="workbench toolbar"
+                      Content="Over"
+                      Command="{Binding StepOverCommand}"/>
+              <Button Grid.Column="4"
+                      Classes="workbench toolbar"
+                      Content="Out"
+                      Command="{Binding StepOutCommand}"/>
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Text="{Binding SelectedRunspace.DebuggerFrameSummary}"
+                       FontSize="10.5"
+                       Foreground="#CBD5E1"
+                       TextWrapping="Wrap"/>
+            <TextBlock Grid.Row="2"
+                       Text="{Binding SelectedRunspace.DebugLocation}"
+                       FontSize="9.5"
+                       Opacity="0.74"
+                       TextWrapping="Wrap"/>
+          </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock Text="Call Stack" FontWeight="SemiBold" FontSize="11.5"/>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding SelectedRunspace.DebuggerFrameSummary}"
+                     FontSize="9.5"
+                     Opacity="0.72"
+                     TextTrimming="CharacterEllipsis"
+                     HorizontalAlignment="Right"/>
+        </Grid>
+        <ListBox Grid.Row="2"
                  x:Name="CallStackList"
                  Classes="compact-list"
                  ItemsSource="{Binding SelectedRunspace.CallStackFrames}"
@@ -27,8 +75,15 @@
           </ListBox.ItemTemplate>
         </ListBox>
 
-        <TextBlock Grid.Row="2" Text="Locals" FontWeight="SemiBold" FontSize="11.5"/>
-        <DataGrid Grid.Row="3"
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock Text="Locals" FontWeight="SemiBold" FontSize="11.5"/>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding SelectedRunspace.DebuggerLocalsSummary}"
+                     FontSize="9.5"
+                     Opacity="0.72"
+                     HorizontalAlignment="Right"/>
+        </Grid>
+        <DataGrid Grid.Row="4"
                   Classes="compact-grid"
                   x:Name="DebuggerLocalsList"
                   ItemsSource="{Binding SelectedRunspace.DebuggerLocals}"
@@ -42,12 +97,21 @@
           </DataGrid.Columns>
         </DataGrid>
 
-        <TextBlock Grid.Row="4" Text="Watch" FontWeight="SemiBold" FontSize="11.5"/>
-        <Grid Grid.Row="5" RowDefinitions="Auto,*" RowSpacing="6">
+        <Grid Grid.Row="5" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock Text="Watch" FontWeight="SemiBold" FontSize="11.5"/>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding SelectedRunspace.DebuggerWatchSummary}"
+                     FontSize="9.5"
+                     Opacity="0.72"
+                     HorizontalAlignment="Right"/>
+        </Grid>
+        <Grid Grid.Row="6" RowDefinitions="Auto,*" RowSpacing="6">
           <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
             <TextBox Classes="workbench-input"
+                     x:Name="WatchExpressionInputBox"
                      Text="{Binding SelectedRunspace.WatchExpressionInput}"
-                     Watermark="Debugger expression"/>
+                     Watermark="Debugger expression"
+                     KeyDown="OnWatchExpressionInputKeyDown"/>
             <Button Grid.Column="1"
                     Classes="workbench toolbar"
                     Content="Eval"
@@ -77,8 +141,13 @@
           </DataGrid>
         </Grid>
 
-        <TextBlock Grid.Row="6"
-                   Text="{Binding SelectedRunspace.DebugLocation}"
+        <TextBlock Grid.Row="7"
+                   Text="Press Enter in the watch box to evaluate against the selected frame."
+                   FontSize="9.5"
+                   Opacity="0.72"
+                   TextWrapping="Wrap"/>
+        <TextBlock Grid.Row="8"
+                   Text="{Binding SelectedRunspace.StatusText}"
                    FontSize="9.5"
                    Opacity="0.72"
                    TextWrapping="Wrap"/>

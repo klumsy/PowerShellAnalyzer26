@@ -483,11 +483,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWatchEntry))
             {
+                if (runspace.SelectedWatchEntry is not null)
+                {
+                    runspace.WatchExpressionInput = runspace.SelectedWatchEntry.Expression;
+                }
+
                 UpdateInspectorFromWatchEntry(runspace);
                 UpdateCommandStates();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedCallStackFrame))
             {
+                if (runspace.SelectedCallStackFrame is not null)
+                {
+                    runspace.DebugLocation = $"Stopped at {runspace.SelectedCallStackFrame.Summary}";
+                    if (ReferenceEquals(SelectedRunspace, runspace))
+                    {
+                        StatusText = runspace.DebugLocation;
+                    }
+                }
+
                 UpdateCommandStates();
                 _ = RefreshSelectedDebuggerFrameAsync(runspace);
             }
