@@ -14,6 +14,7 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
         Label = label;
         Row = row;
         GroupKey = groupKey ?? label;
+        IsGroup = row is null;
         foreach (var child in children ?? Array.Empty<ResultTreeNodeViewModel>())
         {
             Children.Add(child);
@@ -26,7 +27,7 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
 
     public string GroupKey { get; }
 
-    public bool IsGroup => Row is null;
+    public bool IsGroup { get; }
 
     public ObservableCollection<ResultTreeNodeViewModel> Children { get; } = [];
 

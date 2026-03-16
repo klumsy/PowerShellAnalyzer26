@@ -18,7 +18,8 @@ public partial class RunspaceWorkspaceView : UserControl
 {
     private MainWindowViewModel? _viewModel;
     private RunspaceTabViewModel? _trackedRunspace;
-    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _trackedResultsSource;
+    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _trackedGroupedResultsSource;
+    private HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>? _trackedHierarchicalResultsSource;
     private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _trackedProviderSource;
     private WebView? _htmlWebView;
     private bool _htmlWebViewUnavailable;
@@ -136,7 +137,8 @@ public partial class RunspaceWorkspaceView : UserControl
             }
         }
 
-        AttachResultsSource(null);
+        AttachGroupedResultsSource(null);
+        AttachHierarchicalResultsSource(null);
         AttachProviderSource(null);
         _trackedRunspace = runspace;
 
@@ -149,7 +151,8 @@ public partial class RunspaceWorkspaceView : UserControl
                 AttachTranscriptBlock(block);
             }
 
-            AttachResultsSource(_trackedRunspace.ResultsTreeSource);
+            AttachGroupedResultsSource(_trackedRunspace.GroupedResultsTreeSource);
+            AttachHierarchicalResultsSource(_trackedRunspace.HierarchicalResultsTreeSource);
             AttachProviderSource(_trackedRunspace.ProviderTreeSource);
         }
 
@@ -182,9 +185,15 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (e.PropertyName == nameof(RunspaceTabViewModel.ResultsTreeSource))
+        if (e.PropertyName == nameof(RunspaceTabViewModel.GroupedResultsTreeSource))
         {
-            AttachResultsSource(_trackedRunspace?.ResultsTreeSource);
+            AttachGroupedResultsSource(_trackedRunspace?.GroupedResultsTreeSource);
+            return;
+        }
+
+        if (e.PropertyName == nameof(RunspaceTabViewModel.HierarchicalResultsTreeSource))
+        {
+            AttachHierarchicalResultsSource(_trackedRunspace?.HierarchicalResultsTreeSource);
             return;
         }
 
@@ -194,23 +203,43 @@ public partial class RunspaceWorkspaceView : UserControl
         }
     }
 
-    private void AttachResultsSource(HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source)
+    private void AttachGroupedResultsSource(HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source)
     {
-        if (ReferenceEquals(_trackedResultsSource, source))
+        if (ReferenceEquals(_trackedGroupedResultsSource, source))
         {
             return;
         }
 
-        if (_trackedResultsSource?.RowSelection is not null)
+        if (_trackedGroupedResultsSource?.RowSelection is not null)
         {
-            _trackedResultsSource.RowSelection.SelectionChanged -= OnResultsSelectionChanged;
+            _trackedGroupedResultsSource.RowSelection.SelectionChanged -= OnGroupedResultsSelectionChanged;
         }
 
-        _trackedResultsSource = source;
+        _trackedGroupedResultsSource = source;
 
-        if (_trackedResultsSource?.RowSelection is not null)
+        if (_trackedGroupedResultsSource?.RowSelection is not null)
         {
-            _trackedResultsSource.RowSelection.SelectionChanged += OnResultsSelectionChanged;
+            _trackedGroupedResultsSource.RowSelection.SelectionChanged += OnGroupedResultsSelectionChanged;
+        }
+    }
+
+    private void AttachHierarchicalResultsSource(HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>? source)
+    {
+        if (ReferenceEquals(_trackedHierarchicalResultsSource, source))
+        {
+            return;
+        }
+
+        if (_trackedHierarchicalResultsSource?.RowSelection is not null)
+        {
+            _trackedHierarchicalResultsSource.RowSelection.SelectionChanged -= OnHierarchicalResultsSelectionChanged;
+        }
+
+        _trackedHierarchicalResultsSource = source;
+
+        if (_trackedHierarchicalResultsSource?.RowSelection is not null)
+        {
+            _trackedHierarchicalResultsSource.RowSelection.SelectionChanged += OnHierarchicalResultsSelectionChanged;
         }
     }
 
@@ -246,22 +275,38 @@ public partial class RunspaceWorkspaceView : UserControl
         }
     }
 
-    private void OnResultsSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ResultTreeNodeViewModel> e)
+    private void OnGroupedResultsSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ResultTreeNodeViewModel> e)
     {
-        if (_trackedRunspace is null || _trackedResultsSource?.RowSelection?.SelectedItem is not ResultTreeNodeViewModel node)
+        if (_trackedRunspace is null || _trackedGroupedResultsSource?.RowSelection?.SelectedItem is not ResultTreeNodeViewModel node)
         {
             return;
         }
+
+        _trackedRunspace.SelectedHierarchicalResultNode = null;
 
         if (node.IsGroup)
         {
             _trackedRunspace.SelectedResultGroup = _trackedRunspace.ResultGroups.FirstOrDefault(
                 group => string.Equals(group.Name, node.GroupKey, StringComparison.Ordinal));
-            _trackedRunspace.SelectedResultRow = node.Children.FirstOrDefault()?.Row;
+            _trackedRunspace.SelectedResultRow = null;
             return;
         }
 
+        _trackedRunspace.SelectedResultGroup = _trackedRunspace.ResultGroups.FirstOrDefault(
+            group => group.Items.Any(item => ReferenceEquals(item, node.Row?.Source)));
         _trackedRunspace.SelectedResultRow = node.Row;
+    }
+
+    private void OnHierarchicalResultsSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<HierarchicalResultNodeViewModel> e)
+    {
+        if (_trackedRunspace is null || _trackedHierarchicalResultsSource?.RowSelection?.SelectedItem is not HierarchicalResultNodeViewModel node)
+        {
+            return;
+        }
+
+        _trackedRunspace.SelectedResultGroup = null;
+        _trackedRunspace.SelectedResultRow = null;
+        _trackedRunspace.SelectedHierarchicalResultNode = node;
     }
 
     private void OnProviderSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ProviderItemViewModel> e)

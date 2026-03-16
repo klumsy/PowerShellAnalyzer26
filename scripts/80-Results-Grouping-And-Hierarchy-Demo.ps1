@@ -1,0 +1,96 @@
+# Results Explorer demo script
+# Use region hotkeys to populate the Results Explorer with grouped and hierarchical data.
+
+#region @1 Grouped By Type
+$repoRoot = Get-Item .
+$topFolders = Get-ChildItem . -Directory | Select-Object -First 2
+$topFiles = Get-ChildItem . -File | Select-Object -First 3
+
+@(
+    $repoRoot
+    $topFolders
+    $topFiles
+    "build-complete"
+    42
+    [pscustomobject]@{
+        Name = 'alpha'
+        Status = 'Ready'
+        Count = 2
+        Tags = @('ops', 'core')
+    }
+    [pscustomobject]@{
+        Name = 'beta'
+        Status = 'Blocked'
+        Count = 5
+        Tags = @('api')
+        Meta = [ordered]@{
+            Owner = 'Karl'
+            Priority = 2
+        }
+    }
+)
+#endregion
+
+#region @2 Nested Custom Objects
+@(
+    [pscustomobject]@{
+        Name = 'server01'
+        Environment = 'Dev'
+        Ports = @(80, 443, 8080)
+        Meta = [ordered]@{
+            Owner = [pscustomobject]@{
+                Name = 'Karl'
+                Team = 'Platform'
+            }
+            Roles = @('Web', 'Api')
+        }
+        Services = @(
+            [pscustomobject]@{ Name = 'App'; State = 'Running'; Threads = 18 }
+            [pscustomobject]@{ Name = 'Cache'; State = 'Stopped'; Threads = 0 }
+        )
+    }
+    [pscustomobject]@{
+        Name = 'server02'
+        Environment = 'Prod'
+        Ports = @(22, 5985)
+        Meta = [ordered]@{
+            Owner = [pscustomobject]@{
+                Name = 'Ops'
+                Team = 'SRE'
+            }
+            Roles = @('Worker')
+        }
+        Services = @(
+            [pscustomobject]@{ Name = 'Jobs'; State = 'Running'; Threads = 6 }
+        )
+    }
+)
+#endregion
+
+#region @3 Hashtable And Collection Shapes
+@(
+    [ordered]@{
+        Cluster = 'blue'
+        Members = @('server01', 'server02')
+        Checks = [ordered]@{
+            Ping = $true
+            Disk = $false
+            Cpu = $true
+        }
+    }
+    [ordered]@{
+        Cluster = 'green'
+        Members = @('server03')
+        Checks = [ordered]@{
+            Ping = $true
+            Disk = $true
+            Cpu = $true
+        }
+    }
+    ,@(
+        [pscustomobject]@{ Key = 'one'; Value = 1 }
+        [pscustomobject]@{ Key = 'two'; Value = 2 }
+        [pscustomobject]@{ Key = 'three'; Value = 3 }
+    )
+)
+#endregion

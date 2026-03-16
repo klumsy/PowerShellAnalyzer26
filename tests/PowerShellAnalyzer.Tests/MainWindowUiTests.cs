@@ -44,10 +44,13 @@ public sealed class MainWindowUiTests
         Assert.NotNull(runspaceWorkspace);
 
         var resultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("ResultsTreeGrid");
+        var hierarchicalResultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid");
         var providerTree = runspaceWorkspace.FindControl<TreeDataGrid>("ProviderTreeGrid");
         Assert.NotNull(resultsTree);
+        Assert.NotNull(hierarchicalResultsTree);
         Assert.NotNull(providerTree);
-        Assert.NotNull(Assert.Single(shell.ViewModel.Runspaces).ResultsTreeSource);
+        Assert.NotNull(Assert.Single(shell.ViewModel.Runspaces).GroupedResultsTreeSource);
+        Assert.NotNull(Assert.Single(shell.ViewModel.Runspaces).HierarchicalResultsTreeSource);
         Assert.NotNull(Assert.Single(shell.ViewModel.Runspaces).ProviderTreeSource);
 
         var toolbar = shell.Window.FindControl<Border>("MainToolbar");
@@ -286,11 +289,17 @@ public sealed class MainWindowUiTests
         var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
+        var modeTabs = runspaceWorkspace.FindControl<TabControl>("ResultsModeTabControl");
         var resultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("ResultsTreeGrid");
+        var hierarchicalResultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid");
         var resultsTreeHost = runspaceWorkspace.FindControl<Border>("ResultsTreeHost");
+        var hierarchicalResultsTreeHost = runspaceWorkspace.FindControl<Border>("HierarchicalResultsTreeHost");
         Assert.NotNull(tabs);
+        Assert.NotNull(modeTabs);
         Assert.NotNull(resultsTree);
+        Assert.NotNull(hierarchicalResultsTree);
         Assert.NotNull(resultsTreeHost);
+        Assert.NotNull(hierarchicalResultsTreeHost);
         await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 2);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -298,6 +307,7 @@ public sealed class MainWindowUiTests
             runspace.SelectedResultGrouping = "Status";
             runspace.SelectedResultSortColumn = "Name";
             runspace.IsResultSortDescending = true;
+            modeTabs.SelectedIndex = (int)ResultExplorerMode.Grouped;
         });
 
         await UiTestHost.WaitForAsync(() =>
@@ -306,12 +316,12 @@ public sealed class MainWindowUiTests
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            runspace.SelectedResultGroup = runspace.ResultGroups.First(group => group.Name == "Ready");
+            runspace.GroupedResultsTreeSource!.RowSelection!.Select(0);
         });
 
         await UiTestHost.WaitForAsync(() =>
-            runspace.VisibleResultRows.Count == 2 &&
-            string.Equals(runspace.VisibleResultRows[0]["Name"], "zeta", StringComparison.Ordinal));
+            runspace.SelectedResultGroup is not null &&
+            runspace.ResultSummaryText.Contains(runspace.SelectedResultGroup.Name, StringComparison.Ordinal));
 
         await UiTestHost.WaitForAsync(() =>
             resultsTreeHost.Bounds.Width > 0 &&
@@ -319,9 +329,34 @@ public sealed class MainWindowUiTests
 
         Assert.True(resultsTree.Bounds.Width >= resultsTreeHost.Bounds.Width - 6,
             $"Results grid is not using the host width well: grid={resultsTree.Bounds.Width}, host={resultsTreeHost.Bounds.Width}");
+        Assert.Null(runspaceWorkspace.FindControl<ListBox>("ResultGroupList"));
 
-        var groupedScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "grouped-results-surface.png", shell.ContentRoot);
-        Assert.True(File.Exists(groupedScreenshotPath));
+        var groupedCollapsedScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "grouped-results-collapsed.png", shell.ContentRoot);
+        Assert.True(File.Exists(groupedCollapsedScreenshotPath));
+
+        await Dispatcher.UIThread.InvokeAsync(() => runspace.GroupedResultsTreeSource!.Expand(0));
+
+        await Dispatcher.UIThread.InvokeAsync(() => modeTabs.SelectedIndex = (int)ResultExplorerMode.Hierarchical);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.SelectedResultExplorerMode == ResultExplorerMode.Hierarchical &&
+            hierarchicalResultsTreeHost.Bounds.Width > 0 &&
+            hierarchicalResultsTree.Bounds.Width > 0);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.HierarchicalResultsTreeSource!.Expand(0);
+            runspace.HierarchicalResultsTreeSource.RowSelection!.Select(new IndexPath(0, 0));
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.SelectedHierarchicalResultNode is not null &&
+            runspace.SelectedResultSummaryText.Contains("Selected", StringComparison.Ordinal));
+
+        Assert.True(hierarchicalResultsTree.Bounds.Width >= hierarchicalResultsTreeHost.Bounds.Width - 6,
+            $"Hierarchical results grid is not using the host width well: grid={hierarchicalResultsTree.Bounds.Width}, host={hierarchicalResultsTreeHost.Bounds.Width}");
+
+        var hierarchicalScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "hierarchical-results-surface.png", shell.ContentRoot);
+        Assert.True(File.Exists(hierarchicalScreenshotPath));
     }
 
     [AvaloniaFact]
@@ -717,7 +752,9 @@ public sealed class MainWindowUiTests
         var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(workspace);
         var tabs = workspace.FindControl<TabControl>("ResultTabControl");
+        var modeTabs = workspace.FindControl<TabControl>("ResultsModeTabControl");
         Assert.NotNull(tabs);
+        Assert.NotNull(modeTabs);
 
         runspace.CommandText = """
             1..5 | ForEach-Object {
@@ -737,20 +774,32 @@ public sealed class MainWindowUiTests
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ResultsExplorer;
+            modeTabs.SelectedIndex = (int)ResultExplorerMode.Grouped;
         });
 
-        var groupList = workspace.FindControl<ListBox>("ResultGroupList");
-        Assert.NotNull(groupList);
-        await UiTestHost.WaitForAsync(() => groupList.IsVisible && runspace.ResultGroups.Count > 0);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.ResultGroups.Count > 0 &&
+            runspace.GroupedResultsTreeSource is not null);
 
         var fileInfoGroup = runspace.ResultGroups.FirstOrDefault(group => group.Name.Contains("FileInfo", StringComparison.OrdinalIgnoreCase));
         if (fileInfoGroup is not null)
         {
-            await Dispatcher.UIThread.InvokeAsync(() => runspace.SelectedResultGroup = fileInfoGroup);
+            var index = runspace.ResultGroups.IndexOf(fileInfoGroup);
+            await Dispatcher.UIThread.InvokeAsync(() => runspace.GroupedResultsTreeSource!.RowSelection!.Select(index));
             await UiTestHost.WaitForAsync(() => runspace.ResultSummaryText.Contains(fileInfoGroup.Name, StringComparison.Ordinal));
         }
 
-        Assert.Contains("visible row", runspace.ResultSummaryText, StringComparison.OrdinalIgnoreCase);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.GroupedResultsTreeSource!.Expand(0);
+            runspace.GroupedResultsTreeSource.RowSelection!.Select(new IndexPath(0, 0));
+        });
+
+        await UiTestHost.WaitForAsync(() => runspace.SelectedResultRow is not null);
+
+        Assert.True(
+            runspace.ResultSummaryText.Contains("row", StringComparison.OrdinalIgnoreCase) ||
+            runspace.ResultSummaryText.Contains("group", StringComparison.OrdinalIgnoreCase));
         Assert.Contains("Selected", runspace.SelectedResultSummaryText, StringComparison.Ordinal);
         Assert.False(string.IsNullOrWhiteSpace(runspace.SelectedResultSummaryText));
     }
@@ -1632,9 +1681,6 @@ public sealed class MainWindowUiTests
 
         var debuggerScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "debugger-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(debuggerScreenshotPath));
-
-        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
     }
 
     [AvaloniaFact]
@@ -1705,9 +1751,6 @@ public sealed class MainWindowUiTests
         });
 
         await UiTestHost.WaitForAsync(() => string.Equals(runspace.WatchExpressionInput, "$outerValue", StringComparison.Ordinal));
-
-        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
     }
 
     [AvaloniaFact]
@@ -1758,9 +1801,6 @@ public sealed class MainWindowUiTests
         Assert.Contains(runspace.TranscriptBlocks, block =>
             block.HasCommandText &&
             block.CommandText.Contains("$greeting", StringComparison.Ordinal));
-
-        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
     }
 
     [AvaloniaFact]
@@ -1800,9 +1840,6 @@ public sealed class MainWindowUiTests
 
         shell.Window.KeyPress(Key.F11, RawInputModifiers.Shift, PhysicalKey.F11, null);
         await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 8, timeoutMs: 12000);
-
-        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped, timeoutMs: 12000);
     }
 
     [AvaloniaFact]

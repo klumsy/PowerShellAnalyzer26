@@ -629,12 +629,46 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _selectedResultGroup, value);
     }
 
+    private HierarchicalResultNodeViewModel? _selectedHierarchicalResultNode;
+
+    public HierarchicalResultNodeViewModel? SelectedHierarchicalResultNode
+    {
+        get => _selectedHierarchicalResultNode;
+        set => SetProperty(ref _selectedHierarchicalResultNode, value);
+    }
+
     private ResultTableRow? _selectedResultRow;
 
     public ResultTableRow? SelectedResultRow
     {
         get => _selectedResultRow;
         set => SetProperty(ref _selectedResultRow, value);
+    }
+
+    private ResultExplorerMode _selectedResultExplorerMode = ResultExplorerMode.Grouped;
+
+    public ResultExplorerMode SelectedResultExplorerMode
+    {
+        get => _selectedResultExplorerMode;
+        set
+        {
+            if (SetProperty(ref _selectedResultExplorerMode, value))
+            {
+                OnPropertyChanged(nameof(SelectedResultExplorerModeIndex));
+            }
+        }
+    }
+
+    public int SelectedResultExplorerModeIndex
+    {
+        get => (int)SelectedResultExplorerMode;
+        set
+        {
+            var mode = Enum.IsDefined(typeof(ResultExplorerMode), value)
+                ? (ResultExplorerMode)value
+                : ResultExplorerMode.Grouped;
+            SelectedResultExplorerMode = mode;
+        }
     }
 
     private string _selectedResultGrouping = TypeResultGrouping;
@@ -782,12 +816,20 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _currentInspectorRawValue, value);
     }
 
-    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _resultsTreeSource;
+    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _groupedResultsTreeSource;
 
-    public HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? ResultsTreeSource
+    public HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? GroupedResultsTreeSource
     {
-        get => _resultsTreeSource;
-        set => SetProperty(ref _resultsTreeSource, value);
+        get => _groupedResultsTreeSource;
+        set => SetProperty(ref _groupedResultsTreeSource, value);
+    }
+
+    private HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>? _hierarchicalResultsTreeSource;
+
+    public HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>? HierarchicalResultsTreeSource
+    {
+        get => _hierarchicalResultsTreeSource;
+        set => SetProperty(ref _hierarchicalResultsTreeSource, value);
     }
 
     private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _providerTreeSource;
