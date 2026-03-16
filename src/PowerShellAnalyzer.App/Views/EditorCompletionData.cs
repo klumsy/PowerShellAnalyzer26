@@ -28,7 +28,17 @@ internal sealed class EditorCompletionData : ICompletionData
 
     public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
     {
-        textArea.Document.Replace(completionSegment, Item.CompletionText);
-        textArea.Caret.Offset = completionSegment.Offset + Item.CompletionText.Length;
+        var document = textArea.Document;
+        var offset = completionSegment.Offset;
+        var length = completionSegment.Length;
+
+        if (Item.ReplacementIndex >= 0)
+        {
+            offset = Math.Clamp(Item.ReplacementIndex, 0, document.TextLength);
+            length = Math.Clamp(Item.ReplacementLength, 0, document.TextLength - offset);
+        }
+
+        document.Replace(offset, length, Item.CompletionText);
+        textArea.Caret.Offset = offset + Item.CompletionText.Length;
     }
 }

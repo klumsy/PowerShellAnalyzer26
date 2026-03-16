@@ -285,6 +285,7 @@ public sealed class PowerShellSessionIntegrationTests
         var completions = await session.CompleteAsync(script, script.Length);
 
         Assert.Contains(completions, static item => CompletionContains(item, "-Name"));
+        Assert.Contains(completions, static item => item.ReplacementIndex >= 0 && item.ReplacementLength >= 0);
     }
 
     [Fact]
@@ -310,6 +311,20 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Contains(
             completions,
             static item => CompletionContains(item, "gps") || CompletionContains(item, "Get-Process"));
+    }
+
+    [Fact]
+    public async Task ReturnsReplacementSpanForMidLineParameterCompletion()
+    {
+        await using var session = new PowerShellSession("integration-completion-midline");
+
+        const string script = "Get-Process -Na | Select-Object";
+        var caretIndex = "Get-Process -Na".Length;
+        var completions = await session.CompleteAsync(script, caretIndex);
+
+        var parameter = Assert.Single(completions, static item => CompletionContains(item, "-Name"));
+        Assert.Equal("Get-Process ".Length, parameter.ReplacementIndex);
+        Assert.Equal(3, parameter.ReplacementLength);
     }
 
     [Fact]

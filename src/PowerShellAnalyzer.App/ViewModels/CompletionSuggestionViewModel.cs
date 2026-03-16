@@ -1,19 +1,25 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class CompletionSuggestionViewModel
 {
-    public CompletionSuggestionViewModel(string completionText, string listItemText, string toolTip)
+    public CompletionSuggestionViewModel(CompletionItem item)
     {
-        CompletionText = completionText;
-        ListItemText = listItemText;
-        ToolTip = toolTip;
+        Item = item;
     }
 
-    public string CompletionText { get; }
+    public CompletionItem Item { get; }
 
-    public string ListItemText { get; }
+    public string CompletionText => Item.CompletionText;
 
-    public string ToolTip { get; }
+    public string ListItemText => Item.ListItemText;
+
+    public string ToolTip => Item.ToolTip;
+
+    public int ReplacementIndex => Item.ReplacementIndex;
+
+    public int ReplacementLength => Item.ReplacementLength;
 
     public string DisplayText => string.IsNullOrWhiteSpace(ListItemText) ? CompletionText : ListItemText;
 }

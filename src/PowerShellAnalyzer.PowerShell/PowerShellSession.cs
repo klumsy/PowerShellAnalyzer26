@@ -661,7 +661,12 @@ public sealed class PowerShellSession : IPowerShellSession
                 completionPowerShell);
 
             return completion.CompletionMatches
-                .Select(static item => new CompletionItem(item.CompletionText, item.ListItemText, item.ToolTip))
+                .Select(item => new CompletionItem(
+                    item.CompletionText,
+                    item.ListItemText,
+                    item.ToolTip,
+                    completion.ReplacementIndex,
+                    completion.ReplacementLength))
                 .ToArray();
         }
         finally

@@ -98,6 +98,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _commandText, value);
     }
 
+    private int _commandCaretIndex;
+
+    public int CommandCaretIndex
+    {
+        get => _commandCaretIndex;
+        set => SetProperty(ref _commandCaretIndex, value);
+    }
+
     private RunspaceWorkspaceTab _selectedWorkspaceTab = RunspaceWorkspaceTab.Console;
 
     public RunspaceWorkspaceTab SelectedWorkspaceTab

@@ -29,6 +29,7 @@ public partial class RunspaceWorkspaceView : UserControl
         InitializeComponent();
         ConfigureXmlViewer();
         CommandBox.KeyDown += OnCommandBoxKeyDown;
+        CommandBox.GetObservable(TextBox.CaretIndexProperty).Subscribe(OnCommandBoxCaretIndexChanged);
         TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
         TranscriptHistoryList.AddHandler(KeyDownEvent, OnTranscriptHistoryKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         SuggestionList.DoubleTapped += OnSuggestionListDoubleTapped;
@@ -457,6 +458,11 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
+        if (sender is not TextBox commandBox)
+        {
+            return;
+        }
+
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
@@ -468,9 +474,22 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
+        if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            e.Handled = true;
+            await viewModel.ForceRefreshCommandSuggestionsAsync().ConfigureAwait(true);
+            return;
+        }
+
         if (e.Key == Key.Tab)
         {
-            e.Handled = viewModel.TryApplySelectedCommandSuggestion();
+            var result = viewModel.ApplySelectedCommandSuggestion(commandBox.CaretIndex);
+            if (result is not null)
+            {
+                commandBox.CaretIndex = result.CaretIndex;
+                e.Handled = true;
+            }
+
             return;
         }
 
@@ -488,7 +507,11 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         if (DataContext is MainWindowViewModel viewModel)
         {
-            viewModel.TryApplySelectedCommandSuggestion();
+            var result = viewModel.ApplySelectedCommandSuggestion(CommandBox.CaretIndex);
+            if (result is not null)
+            {
+                CommandBox.CaretIndex = result.CaretIndex;
+            }
         }
     }
 
@@ -501,7 +524,20 @@ public partial class RunspaceWorkspaceView : UserControl
 
         if (e.Key is Key.Enter or Key.Tab)
         {
-            e.Handled = viewModel.TryApplySelectedCommandSuggestion();
+            var result = viewModel.ApplySelectedCommandSuggestion(CommandBox.CaretIndex);
+            if (result is not null)
+            {
+                CommandBox.CaretIndex = result.CaretIndex;
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void OnCommandBoxCaretIndexChanged(int caretIndex)
+    {
+        if (_trackedRunspace is not null)
+        {
+            _trackedRunspace.CommandCaretIndex = caretIndex;
         }
     }
 

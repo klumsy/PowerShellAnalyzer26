@@ -1244,6 +1244,46 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task CommandBoxCompletionUsesCaretAwareReplacementSpan()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
+        Assert.NotNull(workspace);
+        var commandBox = workspace.FindControl<TextBox>("CommandBox");
+        Assert.NotNull(commandBox);
+
+        const string script = "Get-Process -Na | Select-Object";
+        var caretIndex = "Get-Process -Na".Length;
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.CommandText = script;
+            runspace.CommandCaretIndex = caretIndex;
+            commandBox.Text = script;
+            commandBox.CaretIndex = caretIndex;
+            commandBox.Focus();
+        });
+
+        await shell.ViewModel.ForceRefreshCommandSuggestionsAsync();
+        await UiTestHost.WaitForAsync(() =>
+            runspace.CommandSuggestions.Any(suggestion => string.Equals(suggestion.CompletionText, "-Name", StringComparison.Ordinal)));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            runspace.SelectedCommandSuggestion = runspace.CommandSuggestions.First(suggestion =>
+                string.Equals(suggestion.CompletionText, "-Name", StringComparison.Ordinal));
+            var result = shell.ViewModel.ApplySelectedCommandSuggestion(commandBox.CaretIndex);
+            Assert.NotNull(result);
+            commandBox.CaretIndex = result.CaretIndex;
+        });
+
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(runspace.CommandText, "Get-Process -Name | Select-Object", StringComparison.Ordinal) &&
+            commandBox.CaretIndex == "Get-Process -Name".Length);
+    }
+
+    [AvaloniaFact]
     public async Task BookmarkHotkeysToggleAndNavigateBookmarks()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
