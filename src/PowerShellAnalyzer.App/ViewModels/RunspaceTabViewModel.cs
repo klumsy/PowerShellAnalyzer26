@@ -306,6 +306,15 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string DebuggerPinnedWatchSummary =>
         $"{PinnedWatchEntries.Count} pinned watch{(PinnedWatchEntries.Count == 1 ? string.Empty : "es")}";
 
+    public string WatchActionText => EditingWatchEntry is null ? "Add Watch" : "Update Watch";
+
+    public string WatchNowActionText => "Evaluate Now";
+
+    public string WatchInteractionHint =>
+        IsDebuggerStopped
+            ? "Add or update watches to evaluate them against the selected frame."
+            : "Add watches now and evaluate them live or wait for the next debugger stop.";
+
     private string _helpQuery = "Get-Process";
 
     public string HelpQuery
@@ -540,6 +549,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(CommandInputModeLabel));
                 OnPropertyChanged(nameof(CommandRunButtonText));
                 OnPropertyChanged(nameof(DebuggerStateSummary));
+                OnPropertyChanged(nameof(WatchInteractionHint));
             }
         }
     }
@@ -585,6 +595,20 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         OnPropertyChanged(nameof(DebuggerWatchSummary));
         OnPropertyChanged(nameof(DebuggerPinnedWatchSummary));
         OnPropertyChanged(nameof(DebuggerStateSummary));
+    }
+
+    private DebuggerWatchEntryViewModel? _editingWatchEntry;
+
+    public DebuggerWatchEntryViewModel? EditingWatchEntry
+    {
+        get => _editingWatchEntry;
+        set
+        {
+            if (SetProperty(ref _editingWatchEntry, value))
+            {
+                OnPropertyChanged(nameof(WatchActionText));
+            }
+        }
     }
 
     private DebuggerCallStackFrameViewModel? _selectedCallStackFrame;

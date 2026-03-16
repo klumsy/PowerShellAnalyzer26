@@ -1830,6 +1830,36 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task IdleDebuggerAllowsDeferredWatchAddAndLiveEvaluation()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        runspace.CommandText = "$script:a = 'alpha'";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && string.Equals(runspace.StatusText, "Completed with 0 outputs and 0 errors.", StringComparison.Ordinal));
+
+        runspace.WatchExpressionInput = "$script:a";
+        Assert.True(shell.ViewModel.EvaluateWatchExpressionCommand.CanExecute(null));
+        Assert.True(shell.ViewModel.EvaluateWatchNowCommand.CanExecute(null));
+
+        await shell.ViewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.WatchEntries.Any(entry =>
+                string.Equals(entry.Expression, "$script:a", StringComparison.Ordinal) &&
+                string.Equals(entry.StateText, "Deferred", StringComparison.Ordinal) &&
+                entry.DisplayValue.Contains("deferred", StringComparison.OrdinalIgnoreCase)));
+
+        await shell.ViewModel.EvaluateWatchNowCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.WatchEntries.Any(entry =>
+                string.Equals(entry.Expression, "$script:a", StringComparison.Ordinal) &&
+                string.Equals(entry.StateText, "Ready", StringComparison.Ordinal) &&
+                string.Equals(entry.SourceText, "Live runspace", StringComparison.Ordinal) &&
+                entry.DisplayValue.Contains("alpha", StringComparison.Ordinal)));
+    }
+
+    [AvaloniaFact]
     public async Task DebuggerPinnedWatchReevaluatesWhenSelectedFrameChanges()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

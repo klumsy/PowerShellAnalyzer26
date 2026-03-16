@@ -4,10 +4,22 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
 {
     public DebuggerWatchEntryViewModel(string expression)
     {
-        Expression = expression;
+        _expression = expression;
     }
 
-    public string Expression { get; }
+    private string _expression;
+
+    public string Expression
+    {
+        get => _expression;
+        set
+        {
+            if (SetProperty(ref _expression, value))
+            {
+                OnPropertyChanged(nameof(Summary));
+            }
+        }
+    }
 
     private string _status = "Pending";
 
@@ -21,6 +33,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsError));
                 OnPropertyChanged(nameof(StatusBrush));
                 OnPropertyChanged(nameof(StatusGlyph));
+                OnPropertyChanged(nameof(Summary));
             }
         }
     }
@@ -38,7 +51,13 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     public string DisplayValue
     {
         get => _displayValue;
-        set => SetProperty(ref _displayValue, value);
+        set
+        {
+            if (SetProperty(ref _displayValue, value))
+            {
+                OnPropertyChanged(nameof(Summary));
+            }
+        }
     }
 
     private object? _rawValue;
@@ -65,17 +84,85 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         set => SetProperty(ref _frameDisplay, value);
     }
 
+    private DebuggerWatchEvaluationState _evaluationState = DebuggerWatchEvaluationState.Deferred;
+
+    public DebuggerWatchEvaluationState EvaluationState
+    {
+        get => _evaluationState;
+        set
+        {
+            if (SetProperty(ref _evaluationState, value))
+            {
+                OnPropertyChanged(nameof(StateText));
+                OnPropertyChanged(nameof(StatusGlyph));
+                OnPropertyChanged(nameof(Summary));
+            }
+        }
+    }
+
+    private DebuggerWatchEvaluationSource _evaluationSource;
+
+    public DebuggerWatchEvaluationSource EvaluationSource
+    {
+        get => _evaluationSource;
+        set
+        {
+            if (SetProperty(ref _evaluationSource, value))
+            {
+                OnPropertyChanged(nameof(SourceText));
+                OnPropertyChanged(nameof(Summary));
+            }
+        }
+    }
+
+    private bool _isStale;
+
+    public bool IsStale
+    {
+        get => _isStale;
+        set
+        {
+            if (SetProperty(ref _isStale, value))
+            {
+                OnPropertyChanged(nameof(SourceText));
+                OnPropertyChanged(nameof(Summary));
+            }
+        }
+    }
+
     public bool IsError => string.Equals(Status, "Error", StringComparison.OrdinalIgnoreCase);
 
     public string StatusBrush => IsError ? "#FCA5A5" : "#94A3B8";
 
     public string StatusGlyph =>
-        Status switch
+        EvaluationState switch
         {
-            "Ready" => "●",
-            "Empty" => "○",
-            "Error" => "!",
+            DebuggerWatchEvaluationState.Ready => "●",
+            DebuggerWatchEvaluationState.Empty => "○",
+            DebuggerWatchEvaluationState.Error => "!",
+            DebuggerWatchEvaluationState.Deferred => "…",
+            DebuggerWatchEvaluationState.Evaluating => "…",
             _ => "…"
+        };
+
+    public string StateText =>
+        EvaluationState switch
+        {
+            DebuggerWatchEvaluationState.Deferred => "Deferred",
+            DebuggerWatchEvaluationState.Evaluating => "Evaluating",
+            DebuggerWatchEvaluationState.Ready => "Ready",
+            DebuggerWatchEvaluationState.Empty => "Empty",
+            DebuggerWatchEvaluationState.Error => "Error",
+            _ => Status
+        };
+
+    public string SourceText =>
+        EvaluationSource switch
+        {
+            DebuggerWatchEvaluationSource.DebuggerFrame when IsStale => $"Last frame value • {FrameDisplay}",
+            DebuggerWatchEvaluationSource.DebuggerFrame => $"Debugger frame • {FrameDisplay}",
+            DebuggerWatchEvaluationSource.LiveRunspace => "Live runspace",
+            _ => "Awaiting evaluation"
         };
 
     private bool _isPinned;
@@ -105,12 +192,20 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         set => SetProperty(ref _pinnedOrder, value);
     }
 
-    private bool _canEvaluate = true;
+    private bool _canEvaluateInDebugger = true;
 
-    public bool CanEvaluate
+    public bool CanEvaluateInDebugger
     {
-        get => _canEvaluate;
-        set => SetProperty(ref _canEvaluate, value);
+        get => _canEvaluateInDebugger;
+        set => SetProperty(ref _canEvaluateInDebugger, value);
+    }
+
+    private bool _canEvaluateInRunspace = true;
+
+    public bool CanEvaluateInRunspace
+    {
+        get => _canEvaluateInRunspace;
+        set => SetProperty(ref _canEvaluateInRunspace, value);
     }
 
     private int _lastUpdatedFrameIndex;
@@ -129,5 +224,5 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         set => SetProperty(ref _lastUpdatedFrame, value);
     }
 
-    public string Summary => $"{Expression} = {DisplayValue}";
+    public string Summary => $"{Expression} = {DisplayValue} ({StateText}; {SourceText})";
 }

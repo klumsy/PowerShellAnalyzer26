@@ -648,6 +648,25 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
+    public async Task ExecutesWatchExpressionAgainstLiveRunspaceWithoutDebugger()
+    {
+        await using var session = new PowerShellSession("integration-live-watch");
+
+        var reader = await session.ExecuteAsync(new ExecutionRequest(
+            "$script:watchValue = 'watch-alpha'",
+            ExecutionKind.Script,
+            "set-watch-value"));
+        await ReadRemainingAsync(reader);
+
+        var summary = await session.ExecuteWatchExpressionAsync("$script:watchValue");
+
+        Assert.Contains(summary.OutputObjects, static item => string.Equals(item?.ToString(), "watch-alpha", StringComparison.Ordinal));
+        Assert.Empty(summary.Errors);
+        Assert.False(summary.WasStopped);
+        Assert.Null(summary.DebugStopInfo);
+    }
+
+    [Fact]
     public async Task EvaluatesDebuggerCommandAgainstSelectedOuterFrame()
     {
         await using var session = new PowerShellSession("integration-debugger-frame");

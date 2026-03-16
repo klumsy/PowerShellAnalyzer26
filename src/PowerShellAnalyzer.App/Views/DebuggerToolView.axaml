@@ -107,7 +107,7 @@
                      Opacity="0.72"
                      HorizontalAlignment="Right"/>
         </Grid>
-        <Grid Grid.Row="6" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+        <Grid Grid.Row="6" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
             <TextBox Classes="workbench-input"
                      x:Name="WatchExpressionInputBox"
                      Text="{Binding SelectedRunspace.WatchExpressionInput}"
@@ -115,13 +115,17 @@
                      KeyDown="OnWatchExpressionInputKeyDown"/>
             <Button Grid.Column="1"
                     Classes="workbench toolbar"
-                    Content="Eval"
+                    Content="{Binding SelectedRunspace.WatchActionText}"
                     Command="{Binding EvaluateWatchExpressionCommand}"/>
             <Button Grid.Column="2"
                     Classes="workbench toolbar"
+                    Content="{Binding SelectedRunspace.WatchNowActionText}"
+                    Command="{Binding EvaluateWatchNowCommand}"/>
+            <Button Grid.Column="3"
+                    Classes="workbench toolbar"
                     Content="Refresh All"
                     Command="{Binding RefreshDebuggerStateCommand}"/>
-            <Button Grid.Column="3"
+            <Button Grid.Column="4"
                     Classes="workbench toolbar"
                     Content="Remove Selected"
                     Command="{Binding RemoveWatchExpressionCommand}"/>
@@ -136,7 +140,7 @@
                      HorizontalAlignment="Right"/>
         </Grid>
         <Grid Grid.Row="8" RowDefinitions="Auto,Auto" RowSpacing="4">
-          <TextBlock Text="Pinned watches stay visible while the runspace is stopped and reevaluate with the selected frame."
+          <TextBlock Text="Pinned watches stay visible across stops and resumes for this runspace."
                      FontSize="9.5"
                      Opacity="0.72"
                      TextWrapping="Wrap"/>
@@ -168,7 +172,6 @@
                                 Spacing="4">
                       <Button Classes="workbench toolbar"
                               Content="Refresh"
-                              IsEnabled="{Binding CanEvaluate}"
                               Command="{ReflectionBinding DataContext.RefreshWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
                               CommandParameter="{Binding}"/>
                       <Button Classes="workbench toolbar"
@@ -197,12 +200,12 @@
                                FontSize="10"
                                TextTrimming="CharacterEllipsis"/>
                     <TextBlock Grid.Row="2"
-                               Text="{Binding FrameDisplay}"
+                               Text="{Binding SourceText}"
                                FontSize="9"
                                Opacity="0.72"/>
                     <TextBlock Grid.Row="2"
                                Grid.Column="1"
-                               Text="{Binding Status}"
+                               Text="{Binding StateText}"
                                FontSize="9"
                                Opacity="0.72"
                                HorizontalAlignment="Right"/>
@@ -223,8 +226,8 @@
           <DataGrid.Columns>
               <DataGridTextColumn Header="Pin" Binding="{Binding PinGlyph}" Width="46"/>
               <DataGridTextColumn Header="Expression" Binding="{Binding Expression}" Width="128"/>
-              <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="72"/>
-              <DataGridTextColumn Header="Frame" Binding="{Binding FrameDisplay}" Width="128"/>
+              <DataGridTextColumn Header="State" Binding="{Binding StateText}" Width="76"/>
+              <DataGridTextColumn Header="Source" Binding="{Binding SourceText}" Width="148"/>
               <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="90"/>
               <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*"/>
               <DataGridTemplateColumn Header="Actions" Width="220">
@@ -237,7 +240,6 @@
                               CommandParameter="{Binding}"/>
                       <Button Classes="workbench toolbar"
                               Content="Refresh"
-                              IsEnabled="{Binding CanEvaluate}"
                               Command="{ReflectionBinding DataContext.RefreshWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
                               CommandParameter="{Binding}"/>
                       <Button Classes="workbench toolbar"
@@ -256,7 +258,7 @@
         </DataGrid>
 
         <TextBlock Grid.Row="10"
-                   Text="Press Enter in the watch box to evaluate against the selected frame."
+                   Text="{Binding SelectedRunspace.WatchInteractionHint}"
                    FontSize="9.5"
                    Opacity="0.72"
                    TextWrapping="Wrap"/>

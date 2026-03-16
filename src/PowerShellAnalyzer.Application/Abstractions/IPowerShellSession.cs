@@ -42,4 +42,8 @@ public interface IPowerShellSession : IAsyncDisposable
         string commandText,
         int frameIndex = 0,
         CancellationToken cancellationToken = default);
+
+    Task<ExecutionSummary> ExecuteWatchExpressionAsync(
+        string expression,
+        CancellationToken cancellationToken = default);
 }

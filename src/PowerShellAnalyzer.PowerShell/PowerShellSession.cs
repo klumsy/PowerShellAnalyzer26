@@ -587,6 +587,42 @@ public sealed class PowerShellSession : IPowerShellSession
         return await request.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<ExecutionSummary> ExecuteWatchExpressionAsync(
+        string expression,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expression);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var outputObjects = new List<object?>();
+        var errors = new List<string>();
+
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            using var powerShell = System.Management.Automation.PowerShell.Create();
+            powerShell.Runspace = _runspace;
+            powerShell.AddScript(BuildWatchExpressionCommand(expression), useLocalScope: true);
+
+            var result = await Task.Run(() => powerShell.Invoke(), cancellationToken).ConfigureAwait(false);
+            outputObjects.AddRange(result.Select(UnwrapPsObject));
+            errors.AddRange(powerShell.Streams.Error.Select(static error => error.ToString()));
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+
+        return new ExecutionSummary(
+            expression,
+            WasStopped: false,
+            outputObjects.AsReadOnly(),
+            errors.AsReadOnly());
+    }
+
+    private static string BuildWatchExpressionCommand(string expression) => $"Write-Output ({expression})";
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
