@@ -180,7 +180,7 @@
                 </MenuItem>
             </MenuItem>
             <MenuItem Header="_Help">
-                <MenuItem Header="Snippets Loaded" IsEnabled="False"/>
+                <MenuItem x:Name="AppHelpMenuItem" Header="App Help" Click="OnAppHelpMenuItemClick"/>
             </MenuItem>
         </Menu>
 

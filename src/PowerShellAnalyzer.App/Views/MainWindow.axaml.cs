@@ -14,6 +14,7 @@ public partial class MainWindow : Window
 {
     private MainWindowViewModel? _trackedViewModel;
     private ObservableCollection<SnippetDefinition>? _trackedSnippets;
+    private AppHelpWindow? _appHelpWindow;
     private double _lastSidebarPaneWidth = 236d;
     private double _lastInspectorPaneWidth = 240d;
 
@@ -40,6 +41,7 @@ public partial class MainWindow : Window
     private async void OnClosed(object? sender, EventArgs e)
     {
         UnsubscribeFromViewModel(_trackedViewModel);
+        _appHelpWindow = null;
 
         if (DataContext is IAsyncDisposable asyncDisposable)
         {
@@ -442,6 +444,25 @@ public partial class MainWindow : Window
     private void OnResetLayoutToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         OnResetLayoutMenuItemClick(sender, e);
+    }
+
+    public void ShowOrActivateAppHelpWindow()
+    {
+        if (_appHelpWindow is { IsVisible: true })
+        {
+            _appHelpWindow.Activate();
+            return;
+        }
+
+        _appHelpWindow = new AppHelpWindow();
+        _appHelpWindow.Closed += (_, _) => _appHelpWindow = null;
+        _appHelpWindow.Show(this);
+        _appHelpWindow.Activate();
+    }
+
+    private void OnAppHelpMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        ShowOrActivateAppHelpWindow();
     }
 
     private void OnUndoMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

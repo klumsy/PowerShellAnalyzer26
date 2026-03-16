@@ -433,9 +433,10 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
-    public async Task HelpTabShowsAppShortcutReference()
+    public async Task HelpTabShowsPowerShellHelpSurfaceWithoutAppShortcutReference()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
@@ -443,15 +444,38 @@ public sealed class MainWindowUiTests
 
         await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 4);
 
+        await UiTestHost.WaitForAsync(() => string.Equals(runspace.HelpText, "Load help for a command to populate this surface.", StringComparison.Ordinal));
+
+        Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(box =>
+            string.Equals(box.Watermark?.ToString(), "Command name, e.g. Get-Process", StringComparison.Ordinal)));
+        Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
+            string.Equals(button.Content?.ToString(), "Load Help", StringComparison.Ordinal)));
+
+        var textBlocks = runspaceWorkspace.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
+        Assert.DoesNotContain("App Help", textBlocks);
+        Assert.DoesNotContain(textBlocks, static text => text?.Contains("Ctrl+1..Ctrl+9", StringComparison.Ordinal) == true);
+    }
+
+    [AvaloniaFact]
+    public async Task HelpMenuOpensSingleReusableAppHelpWindow()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.Window.ShowOrActivateAppHelpWindow());
         await UiTestHost.WaitForAsync(() =>
-        {
-            var textBlocks = runspaceWorkspace.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
-            return textBlocks.Any(text => string.Equals(text, "App Help", StringComparison.Ordinal)) &&
-                   textBlocks.Any(text => text?.Contains("Ctrl+1..Ctrl+9", StringComparison.Ordinal) == true) &&
-                   textBlocks.Any(text => text?.Contains("F12 opens Avalonia Developer Tools", StringComparison.Ordinal) == true) &&
-                   textBlocks.Any(text => text?.Contains("Cmd/Ctrl+[", StringComparison.Ordinal) == true) &&
-                   textBlocks.Any(text => text?.Contains("keep this in-app help section up to date", StringComparison.OrdinalIgnoreCase) == true);
-        });
+            shell.Window.OwnedWindows.OfType<AppHelpWindow>().Count() == 1);
+
+        var appHelpWindow = Assert.Single(shell.Window.OwnedWindows.OfType<AppHelpWindow>());
+        var texts = appHelpWindow.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
+        Assert.Contains("App Help", texts);
+        Assert.Contains(texts, static text => text?.Contains("Ctrl+1..Ctrl+9", StringComparison.Ordinal) == true);
+        Assert.Contains(texts, static text => text?.Contains("F12 opens Avalonia Developer Tools", StringComparison.Ordinal) == true);
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.Window.ShowOrActivateAppHelpWindow());
+        Assert.Single(shell.Window.OwnedWindows.OfType<AppHelpWindow>());
+
+        await Dispatcher.UIThread.InvokeAsync(appHelpWindow.Close);
+        await UiTestHost.WaitForAsync(() => !shell.Window.OwnedWindows.OfType<AppHelpWindow>().Any());
     }
 
     [AvaloniaFact]
@@ -1090,7 +1114,7 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
-    public async Task ConsoleTranscriptAutoFollowsToNewestOutput()
+    public async Task ConsoleTranscriptAutoSelectsNewestOutputBlock()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
@@ -1102,13 +1126,10 @@ public sealed class MainWindowUiTests
             !runspace.IsBusy &&
             runspace.ConsoleTranscript.Contains("line-40", StringComparison.Ordinal));
 
-        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-        await Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            var consoleScrollViewer = transcriptList.GetVisualDescendants().OfType<ScrollViewer>().First();
-            var bottomDelta = consoleScrollViewer.Extent.Height - (consoleScrollViewer.Offset.Y + consoleScrollViewer.Viewport.Height);
-            Assert.True(bottomDelta <= 4, $"Expected transcript scroll viewer to be pinned to the bottom, but delta was {bottomDelta}.");
-        });
+        await UiTestHost.WaitForAsync(() =>
+            runspace.SelectedTranscriptBlock is not null &&
+            ReferenceEquals(runspace.SelectedTranscriptBlock, runspace.TranscriptBlocks.LastOrDefault()) &&
+            ReferenceEquals(transcriptList.SelectedItem, runspace.SelectedTranscriptBlock));
     }
 
     [AvaloniaFact]

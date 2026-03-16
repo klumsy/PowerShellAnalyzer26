@@ -389,7 +389,23 @@ public partial class RunspaceWorkspaceView : UserControl
         return TranscriptHistoryList.IsFocused;
     }
 
-    private void FollowConsoleOutputToBottom()
+    private async void FollowConsoleOutputToBottom()
+    {
+        if (_trackedRunspace?.TranscriptBlocks.LastOrDefault() is { } latestBlock)
+        {
+            TranscriptHistoryList.ScrollIntoView(latestBlock);
+        }
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Render);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
+
+        ApplyTranscriptScrollToBottom();
+
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Render);
+        ApplyTranscriptScrollToBottom();
+    }
+
+    private void ApplyTranscriptScrollToBottom()
     {
         var scrollViewer = FindTranscriptScrollViewer();
         if (scrollViewer is null)

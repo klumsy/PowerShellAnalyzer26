@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PowerShellAnalyzer.App.Views.AppHelpContentView">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto">
+    <Border Padding="12"
+            Background="{DynamicResource ThemeControlLowBrush}"
+            BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+            BorderThickness="1"
+            CornerRadius="8">
+      <StackPanel Spacing="8">
+        <TextBlock Text="App Help" FontWeight="Bold" FontSize="13"/>
+        <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+W close file, Ctrl+S save, File menu Save All/Revert/Open Containing Folder manage the shared document workspace." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Global: F5 debug/continue, Shift+F5 stop, F6 run paragraph, F7 run line, F8 parse, F9 breakpoint, F10 step over, F11 step into, Shift+F11 step out, F4 property pane." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Bookmarks and Regions: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion, Ctrl+F find, Ctrl+H replace, Ctrl+G go to line." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Editing: Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V cut-copy-paste, Ctrl+A select all, Tab indent, Shift+Tab outdent, Ctrl+/ comment toggle." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Diagnostics: F12 opens Avalonia Developer Tools when the app is launched with diagnostics support enabled." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Transcript History: Cmd/Ctrl+[ older item, Cmd/Ctrl+] newer item, Cmd/Ctrl+Shift+[ collapse, Cmd/Ctrl+Shift+] expand, Cmd/Ctrl+Shift+\\ focus latest history item. Inside transcript focus: Up/Down navigate, Left/Right collapse-expand, Home/End jump, Enter toggle." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Maintenance Note: keep this in-app help section up to date whenever hotkeys, pane layout, focus rules, or workflow behavior change." TextWrapping="Wrap" FontSize="10" FontStyle="Italic"/>
+      </StackPanel>
+    </Border>
+  </ScrollViewer>
+</UserControl>
