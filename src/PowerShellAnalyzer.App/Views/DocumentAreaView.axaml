@@ -13,7 +13,7 @@
               Background="#090D14"
               BorderBrush="{DynamicResource ThemeBorderLowBrush}"
               BorderThickness="0,0,0,1">
-        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
           <TextBlock Text="Documents"
                      FontWeight="SemiBold"
                      FontSize="11.5"
@@ -26,8 +26,7 @@
                      TextTrimming="CharacterEllipsis"
                      ToolTip.Tip="{Binding SelectedDocument.SourcePath}"/>
           <Button Grid.Column="2" Classes="workbench toolbar" Content="New" Command="{Binding NewDocumentCommand}" MinWidth="46"/>
-          <Button Grid.Column="3" Classes="workbench toolbar" Content="Close" Command="{Binding CloseSelectedDocumentCommand}" MinWidth="48"/>
-          <TextBlock Grid.Column="4"
+          <TextBlock Grid.Column="3"
                      Text="{Binding SelectedDocument.StateSummary}"
                      VerticalAlignment="Center"
                      FontSize="9.5"
@@ -50,7 +49,7 @@
         </TabControl.Styles>
         <TabControl.ItemTemplate>
           <DataTemplate x:DataType="vm:DocumentTabViewModel">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*"
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto"
                   ColumnSpacing="4"
                   Width="152"
                         ToolTip.Tip="{Binding StateSummary}">
@@ -78,6 +77,17 @@
                          FontSize="11.5"
                          TextTrimming="CharacterEllipsis"
                          ToolTip.Tip="{Binding Title}"/>
+              <Button Grid.Column="5"
+                      Name="DocumentCloseButton"
+                      Classes="workbench icon"
+                      MinWidth="16"
+                      MinHeight="16"
+                      Padding="0"
+                      Margin="2,0,0,0"
+                      VerticalAlignment="Center"
+                      Content="×"
+                      Command="{ReflectionBinding DataContext.CloseDocumentCommand, RelativeSource={RelativeSource AncestorType=views:DocumentAreaView}}"
+                      CommandParameter="{Binding}"/>
             </Grid>
           </DataTemplate>
         </TabControl.ItemTemplate>

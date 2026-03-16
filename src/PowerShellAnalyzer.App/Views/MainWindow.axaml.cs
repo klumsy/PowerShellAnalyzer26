@@ -10,6 +10,7 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class MainWindow : Window
 {
     private MainWindowViewModel? _trackedViewModel;
+    private double _lastSidebarPaneWidth = 236d;
     private double _lastInspectorPaneWidth = 240d;
 
     public MainWindow()
@@ -19,6 +20,7 @@ public partial class MainWindow : Window
         Closed += OnClosed;
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
+        WorkbenchSidebar.SizeChanged += OnSidebarPaneSizeChanged;
         InspectorPane.SizeChanged += OnInspectorPaneSizeChanged;
         SelectInspectorMode(0);
     }
@@ -46,6 +48,7 @@ public partial class MainWindow : Window
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         SubscribeToViewModel(_trackedViewModel);
+        SyncSidebarPaneLayout();
         SyncInspectorPaneLayout();
     }
 
@@ -71,9 +74,22 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.IsFileExplorerVisible))
+        {
+            SyncSidebarPaneLayout();
+        }
+
         if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible))
         {
             SyncInspectorPaneLayout();
+        }
+    }
+
+    private void OnSidebarPaneSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (WorkbenchSidebar.IsVisible && WorkbenchSidebar.Bounds.Width > 0)
+        {
+            _lastSidebarPaneWidth = Math.Max(180d, WorkbenchSidebar.Bounds.Width);
         }
     }
 
@@ -89,6 +105,33 @@ public partial class MainWindow : Window
     {
         _lastInspectorPaneWidth = Math.Max(220d, width);
         SyncInspectorPaneLayout();
+    }
+
+    public void SetSidebarPaneWidth(double width)
+    {
+        _lastSidebarPaneWidth = Math.Max(180d, width);
+        SyncSidebarPaneLayout();
+    }
+
+    private void SyncSidebarPaneLayout()
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        var columns = RootWorkbenchGrid.ColumnDefinitions;
+        if (columns.Count < 3)
+        {
+            return;
+        }
+
+        columns[1].Width = viewModel.IsFileExplorerVisible
+            ? new GridLength(_lastSidebarPaneWidth)
+            : new GridLength(0);
+        columns[2].Width = viewModel.IsFileExplorerVisible
+            ? new GridLength(4)
+            : new GridLength(0);
     }
 
     private void SyncInspectorPaneLayout()
@@ -256,7 +299,9 @@ public partial class MainWindow : Window
 
         viewModel.IsFileExplorerVisible = true;
         viewModel.IsPropertyPaneVisible = true;
+        _lastSidebarPaneWidth = 236d;
         _lastInspectorPaneWidth = 240d;
+        SyncSidebarPaneLayout();
         SyncInspectorPaneLayout();
     }
 

@@ -83,15 +83,78 @@
                 <MenuItem Header="Step Out" Command="{Binding StepOutCommand}" InputGesture="Shift+F11"/>
             </MenuItem>
             <MenuItem Header="_Regions">
-                <MenuItem Header="Run @1" Command="{Binding RunRegion1Command}" InputGesture="Ctrl+1"/>
-                <MenuItem Header="Run @2" Command="{Binding RunRegion2Command}" InputGesture="Ctrl+2"/>
-                <MenuItem Header="Run @3" Command="{Binding RunRegion3Command}" InputGesture="Ctrl+3"/>
-                <MenuItem Header="Run @4" Command="{Binding RunRegion4Command}" InputGesture="Ctrl+4"/>
-                <MenuItem Header="Run @5" Command="{Binding RunRegion5Command}" InputGesture="Ctrl+5"/>
-                <MenuItem Header="Run @6" Command="{Binding RunRegion6Command}" InputGesture="Ctrl+6"/>
-                <MenuItem Header="Run @7" Command="{Binding RunRegion7Command}" InputGesture="Ctrl+7"/>
-                <MenuItem Header="Run @8" Command="{Binding RunRegion8Command}" InputGesture="Ctrl+8"/>
-                <MenuItem Header="Run @9" Command="{Binding RunRegion9Command}" InputGesture="Ctrl+9"/>
+                <MenuItem x:Name="RegionRun1MenuItem" Command="{Binding RunRegion1Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @1"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+1" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun2MenuItem" Command="{Binding RunRegion2Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @2"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+2" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun3MenuItem" Command="{Binding RunRegion3Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @3"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+3" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun4MenuItem" Command="{Binding RunRegion4Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @4"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+4" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun5MenuItem" Command="{Binding RunRegion5Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @5"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+5" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun6MenuItem" Command="{Binding RunRegion6Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @6"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+6" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun7MenuItem" Command="{Binding RunRegion7Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @7"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+7" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun8MenuItem" Command="{Binding RunRegion8Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @8"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+8" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem x:Name="RegionRun9MenuItem" Command="{Binding RunRegion9Command}">
+                    <MenuItem.Header>
+                        <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
+                            <TextBlock Text="Run @9"/>
+                            <TextBlock Grid.Column="2" Text="Ctrl+9" Opacity="0.72"/>
+                        </Grid>
+                    </MenuItem.Header>
+                </MenuItem>
             </MenuItem>
             <MenuItem Header="_Help">
                 <MenuItem Header="Snippets Loaded" IsEnabled="False"/>
@@ -144,8 +207,8 @@
         <Grid x:Name="RootWorkbenchGrid">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="30"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="236"/>
+                <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="240"/>
@@ -170,7 +233,6 @@
 
             <views:WorkbenchSidebarView x:Name="WorkbenchSidebar"
                                         Grid.Column="1"
-                                        Width="236"
                                         IsVisible="{Binding IsFileExplorerVisible}"/>
             <GridSplitter x:Name="SidebarSplitter"
                           Grid.Column="2"

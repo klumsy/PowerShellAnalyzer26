@@ -65,12 +65,13 @@ public sealed class MainWindowUiTests
 
         await UiTestHost.WaitForAsync(() =>
             toolbar.Bounds.Height > 0 &&
+            sidebar.Bounds.Width > 0 &&
             runspaceStrip.Bounds.Height > 0 &&
             inspectorPropertiesButton.IsVisible &&
             inspectorDebuggerButton.IsVisible);
 
         Assert.True(toolbar.Bounds.Height <= 36, $"Toolbar too tall: {toolbar.Bounds.Height}");
-        Assert.True(sidebar.Width <= 270, $"Sidebar too wide: {sidebar.Width}");
+        Assert.True(sidebar.Bounds.Width <= 270, $"Sidebar too wide: {sidebar.Bounds.Width}");
         Assert.True(inspector.Bounds.Width <= 280, $"Inspector too wide: {inspector.Bounds.Width}");
         Assert.True(runspaceStrip.Bounds.Height <= 28, $"Runspace strip too tall: {runspaceStrip.Bounds.Height}");
 
@@ -79,6 +80,50 @@ public sealed class MainWindowUiTests
             .FirstOrDefault(tab => string.Equals(tab.Header?.ToString(), "Console", StringComparison.Ordinal));
         Assert.NotNull(consoleTab);
         Assert.True(consoleTab.Bounds.Height <= 32, $"Result tab header too tall: {consoleTab.Bounds.Height}");
+    }
+
+    [AvaloniaFact]
+    public async Task SidebarCollapseAndRestoreReclaimsWorkbenchWidth()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var sidebar = shell.Window.FindControl<WorkbenchSidebarView>("WorkbenchSidebar");
+        var rootGrid = shell.Window.FindControl<Grid>("RootWorkbenchGrid");
+        Assert.NotNull(sidebar);
+        Assert.NotNull(rootGrid);
+
+        await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width > 0);
+        var originalWidth = sidebar.Bounds.Width;
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.ToggleFileExplorerCommand.Execute(null));
+        await UiTestHost.WaitForAsync(() =>
+            !shell.ViewModel.IsFileExplorerVisible &&
+            rootGrid.ColumnDefinitions[1].Width.Value == 0 &&
+            rootGrid.ColumnDefinitions[2].Width.Value == 0);
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.ToggleFileExplorerCommand.Execute(null));
+        await UiTestHost.WaitForAsync(() =>
+            shell.ViewModel.IsFileExplorerVisible &&
+            rootGrid.ColumnDefinitions[1].Width.Value >= 180 &&
+            rootGrid.ColumnDefinitions[1].Width.Value <= originalWidth + 2);
+    }
+
+    [AvaloniaFact]
+    public async Task RegionMenuUsesExplicitCtrlDigitLabels()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+
+        var menuItem = shell.Window.FindControl<MenuItem>("RegionRun1MenuItem");
+        Assert.NotNull(menuItem);
+        Assert.Null(menuItem.InputGesture);
+
+        var headerGrid = Assert.IsType<Grid>(menuItem.Header);
+        var text = headerGrid.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();
+
+        Assert.Contains("Run @1", text);
+        Assert.Contains("Ctrl+1", text);
+        Assert.DoesNotContain(text, value => (value ?? string.Empty).Contains("Cancel", StringComparison.Ordinal) ||
+                                             (value ?? string.Empty).Contains("LineFeed", StringComparison.Ordinal) ||
+                                             (value ?? string.Empty).Contains("Clear", StringComparison.Ordinal));
     }
 
     [AvaloniaFact]
@@ -1591,6 +1636,20 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() =>
             shell.ViewModel.Documents.Contains(dirtyDocument) &&
             shell.ViewModel.StatusText.Contains("Save", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [AvaloniaFact]
+    public async Task CloseDocumentCommandClosesTheBoundDocument()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.NewDocumentCommand.Execute(null));
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.Documents.Count >= 2 && shell.ViewModel.SelectedDocument is not null);
+
+        var targetDocument = shell.ViewModel.SelectedDocument!;
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.CloseDocumentCommand.Execute(targetDocument));
+
+        await UiTestHost.WaitForAsync(() => !shell.ViewModel.Documents.Contains(targetDocument));
     }
 
     private static string LastNonEmptyTranscriptLine(string transcript)

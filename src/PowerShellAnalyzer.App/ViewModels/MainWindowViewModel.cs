@@ -78,6 +78,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanExecuteAgainstDocument);
         NewDocumentCommand = new RelayCommand(CreateNewDocument);
         CloseSelectedDocumentCommand = new RelayCommand(CloseSelectedDocument, CanCloseSelectedDocument);
+        CloseDocumentCommand = new RelayCommand<DocumentTabViewModel?>(CloseDocument);
         DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         ParseDocumentCommand = new AsyncRelayCommand(ParseDocumentAsync, CanExecuteAgainstDocument);
@@ -133,6 +134,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IRelayCommand NewDocumentCommand { get; }
 
     public IRelayCommand CloseSelectedDocumentCommand { get; }
+
+    public IRelayCommand<DocumentTabViewModel?> CloseDocumentCommand { get; }
 
     public IAsyncRelayCommand DebugDocumentCommand { get; }
 
@@ -421,7 +424,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void CloseSelectedDocument()
     {
-        var document = SelectedDocument;
+        CloseDocument(SelectedDocument);
+    }
+
+    private void CloseDocument(DocumentTabViewModel? document)
+    {
         if (document is null)
         {
             return;
@@ -434,7 +441,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         var index = Documents.IndexOf(document);
-        Documents.Remove(document);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var wasSelected = ReferenceEquals(SelectedDocument, document);
+        Documents.RemoveAt(index);
 
         if (Documents.Count == 0)
         {
@@ -442,7 +455,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        SelectedDocument = Documents[Math.Clamp(index - 1, 0, Documents.Count - 1)];
+        if (wasSelected)
+        {
+            SelectedDocument = Documents[Math.Clamp(index - 1, 0, Documents.Count - 1)];
+        }
+
         StatusText = $"Closed {document.Title}";
     }
 
