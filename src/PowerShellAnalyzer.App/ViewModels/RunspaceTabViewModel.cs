@@ -148,6 +148,22 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _xmlStatusText, value);
     }
 
+    private string _resultSummaryText = "Results will appear here.";
+
+    public string ResultSummaryText
+    {
+        get => _resultSummaryText;
+        set => SetProperty(ref _resultSummaryText, value);
+    }
+
+    private string _selectedResultSummaryText = "Select a result row to inspect it.";
+
+    public string SelectedResultSummaryText
+    {
+        get => _selectedResultSummaryText;
+        set => SetProperty(ref _selectedResultSummaryText, value);
+    }
+
     private string _consoleTranscript = string.Empty;
 
     public string ConsoleTranscript
@@ -210,6 +226,22 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         get => _providerRootText;
         set => SetProperty(ref _providerRootText, value);
+    }
+
+    private string _providerSelectionDetailText = "Select a provider item to inspect it.";
+
+    public string ProviderSelectionDetailText
+    {
+        get => _providerSelectionDetailText;
+        set => SetProperty(ref _providerSelectionDetailText, value);
+    }
+
+    private string _providerActionSummaryText = string.Empty;
+
+    public string ProviderActionSummaryText
+    {
+        get => _providerActionSummaryText;
+        set => SetProperty(ref _providerActionSummaryText, value);
     }
 
     private string _debugLocation = "Debugger idle.";

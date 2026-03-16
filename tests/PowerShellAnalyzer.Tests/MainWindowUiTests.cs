@@ -654,6 +654,23 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task ProviderSelectionShowsDetailAndActionSummary()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var provider = runspace.ProviderItems.First(item => !string.IsNullOrWhiteSpace(item.DisplayPath));
+
+        await Dispatcher.UIThread.InvokeAsync(() => runspace.SelectedProvider = provider);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.ProviderSummaryText.Contains(provider.ProviderName, StringComparison.Ordinal) &&
+            runspace.ProviderSelectionDetailText.Contains(provider.DisplayPath, StringComparison.Ordinal));
+
+        Assert.False(string.IsNullOrWhiteSpace(runspace.ProviderActionSummaryText));
+    }
+
+    [AvaloniaFact]
     public async Task InspectorSupportsFilteringAndSelectedPropertyDetails()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -690,6 +707,32 @@ public sealed class MainWindowUiTests
             runspace.SelectedPropertyValue.Contains("Oslo", StringComparison.Ordinal));
 
         Assert.Contains("PSCustomObject", runspace.InspectorTypeName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact]
+    public async Task ResultsExplorerUpdatesSummaryForVisibleAndSelectedRows()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        runspace.CommandText = """
+            1..5 | ForEach-Object {
+                [pscustomobject]@{
+                    Name = "item$_"
+                    Id = $_
+                }
+            }
+            """;
+
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy &&
+            runspace.VisibleResultRows.Count == 5 &&
+            runspace.SelectedResultRow is not null);
+
+        Assert.Contains("visible row", runspace.ResultSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Selected", runspace.SelectedResultSummaryText, StringComparison.Ordinal);
+        Assert.Contains("item1", runspace.SelectedResultSummaryText, StringComparison.OrdinalIgnoreCase);
     }
 
     [AvaloniaFact]
