@@ -31,6 +31,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         WatchEntries.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(DebuggerWatchSummary));
+            OnPropertyChanged(nameof(DebuggerPinnedWatchSummary));
+            OnPropertyChanged(nameof(DebuggerStateSummary));
+        };
+        PinnedWatchEntries.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(DebuggerWatchSummary));
+            OnPropertyChanged(nameof(DebuggerPinnedWatchSummary));
+            OnPropertyChanged(nameof(DebuggerStateSummary));
         };
         ResultGroupingOptions.Add(NoResultGrouping);
         ResultGroupingOptions.Add(TypeResultGrouping);
@@ -62,6 +70,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ObservableCollection<PropertyNodeViewModel> PropertyTree { get; } = [];
 
     public ObservableCollection<DebuggerWatchEntryViewModel> WatchEntries { get; } = [];
+
+    public ObservableCollection<DebuggerWatchEntryViewModel> PinnedWatchEntries { get; } = [];
 
     public ObservableCollection<DebuggerCallStackFrameViewModel> CallStackFrames { get; } = [];
 
@@ -279,7 +289,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public string DebuggerStateSummary =>
         IsDebuggerStopped
-            ? $"Stopped with {CallStackFrames.Count} frame{(CallStackFrames.Count == 1 ? string.Empty : "s")}."
+            ? $"Stopped with {CallStackFrames.Count} frame{(CallStackFrames.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned."
             : "Debugger idle.";
 
     public string DebuggerFrameSummary =>
@@ -291,7 +301,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         $"{DebuggerLocals.Count} local{(DebuggerLocals.Count == 1 ? string.Empty : "s")}";
 
     public string DebuggerWatchSummary =>
-        $"{WatchEntries.Count} watch expression{(WatchEntries.Count == 1 ? string.Empty : "s")}";
+        $"{WatchEntries.Count} watch expression{(WatchEntries.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned";
+
+    public string DebuggerPinnedWatchSummary =>
+        $"{PinnedWatchEntries.Count} pinned watch{(PinnedWatchEntries.Count == 1 ? string.Empty : "es")}";
 
     private string _helpQuery = "Get-Process";
 
@@ -565,6 +578,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(DebuggerWatchSummary));
             }
         }
+    }
+
+    internal void NotifyDebuggerWatchStateChanged()
+    {
+        OnPropertyChanged(nameof(DebuggerWatchSummary));
+        OnPropertyChanged(nameof(DebuggerPinnedWatchSummary));
+        OnPropertyChanged(nameof(DebuggerStateSummary));
     }
 
     private DebuggerCallStackFrameViewModel? _selectedCallStackFrame;

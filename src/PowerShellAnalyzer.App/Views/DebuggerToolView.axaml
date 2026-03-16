@@ -1,7 +1,9 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
-             x:Class="PowerShellAnalyzer.App.Views.DebuggerToolView">
+             xmlns:views="using:PowerShellAnalyzer.App.Views"
+             x:Class="PowerShellAnalyzer.App.Views.DebuggerToolView"
+             x:Name="Root">
   <Border Background="#0D1117"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="1"
@@ -9,7 +11,7 @@
           x:DataType="vm:MainWindowViewModel">
     <ScrollViewer>
       <Grid Margin="6"
-            RowDefinitions="Auto,Auto,Auto,84,Auto,96,Auto,Auto,136,Auto"
+            RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
             RowSpacing="6">
         <Border Padding="6"
                 Background="#101721"
@@ -105,8 +107,7 @@
                      Opacity="0.72"
                      HorizontalAlignment="Right"/>
         </Grid>
-        <Grid Grid.Row="6" RowDefinitions="Auto,*" RowSpacing="6">
-          <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+        <Grid Grid.Row="6" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
             <TextBox Classes="workbench-input"
                      x:Name="WatchExpressionInputBox"
                      Text="{Binding SelectedRunspace.WatchExpressionInput}"
@@ -118,35 +119,148 @@
                     Command="{Binding EvaluateWatchExpressionCommand}"/>
             <Button Grid.Column="2"
                     Classes="workbench toolbar"
-                    Content="Refresh"
+                    Content="Refresh All"
                     Command="{Binding RefreshDebuggerStateCommand}"/>
             <Button Grid.Column="3"
                     Classes="workbench toolbar"
-                    Content="Remove"
+                    Content="Remove Selected"
                     Command="{Binding RemoveWatchExpressionCommand}"/>
-          </Grid>
-          <DataGrid Grid.Row="1"
-                    Classes="compact-grid"
-                    x:Name="WatchList"
-                    ItemsSource="{Binding SelectedRunspace.WatchEntries}"
-                    SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
-                    AutoGenerateColumns="False"
-                    IsReadOnly="True">
-            <DataGrid.Columns>
-              <DataGridTextColumn Header="Expression" Binding="{Binding Expression}" Width="112"/>
-              <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="72"/>
-              <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="90"/>
-              <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*"/>
-            </DataGrid.Columns>
-          </DataGrid>
         </Grid>
 
-        <TextBlock Grid.Row="7"
+        <Grid Grid.Row="7" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock Text="Pinned Watches" FontWeight="SemiBold" FontSize="11.5"/>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding SelectedRunspace.DebuggerPinnedWatchSummary}"
+                     FontSize="9.5"
+                     Opacity="0.72"
+                     HorizontalAlignment="Right"/>
+        </Grid>
+        <Grid Grid.Row="8" RowDefinitions="Auto,Auto" RowSpacing="4">
+          <TextBlock Text="Pinned watches stay visible while the runspace is stopped and reevaluate with the selected frame."
+                     FontSize="9.5"
+                     Opacity="0.72"
+                     TextWrapping="Wrap"/>
+          <ListBox Grid.Row="1"
+                   x:Name="PinnedWatchList"
+                   Classes="compact-list"
+                   ItemsSource="{Binding SelectedRunspace.PinnedWatchEntries}"
+                   SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
+                   MinHeight="36"
+                   MaxHeight="180">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
+                <Border Padding="6"
+                        Background="#101721"
+                        BorderBrush="#2A3446"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Margin="0,0,0,4">
+                  <Grid ColumnDefinitions="*,Auto"
+                        RowDefinitions="Auto,Auto,Auto"
+                        ColumnSpacing="8"
+                        RowSpacing="2">
+                    <TextBlock Text="{Binding Expression}"
+                               FontWeight="SemiBold"
+                               FontSize="10.5"
+                               TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                Spacing="4">
+                      <Button Classes="workbench toolbar"
+                              Content="Refresh"
+                              IsEnabled="{Binding CanEvaluate}"
+                              Command="{ReflectionBinding DataContext.RefreshWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="Edit"
+                              Command="{ReflectionBinding DataContext.EditWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="Up"
+                              Command="{ReflectionBinding DataContext.MovePinnedWatchUpCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="Dn"
+                              Command="{ReflectionBinding DataContext.MovePinnedWatchDownCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="Unpin"
+                              Command="{ReflectionBinding DataContext.TogglePinWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="X"
+                              Command="{ReflectionBinding DataContext.RemoveWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="1"
+                               Text="{Binding DisplayValue}"
+                               FontSize="10"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Grid.Row="2"
+                               Text="{Binding FrameDisplay}"
+                               FontSize="9"
+                               Opacity="0.72"/>
+                    <TextBlock Grid.Row="2"
+                               Grid.Column="1"
+                               Text="{Binding Status}"
+                               FontSize="9"
+                               Opacity="0.72"
+                               HorizontalAlignment="Right"/>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+
+        <DataGrid Grid.Row="9"
+                  Classes="compact-grid"
+                  x:Name="WatchList"
+                  ItemsSource="{Binding SelectedRunspace.WatchEntries}"
+                  SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True">
+          <DataGrid.Columns>
+              <DataGridTextColumn Header="Pin" Binding="{Binding PinGlyph}" Width="46"/>
+              <DataGridTextColumn Header="Expression" Binding="{Binding Expression}" Width="128"/>
+              <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="72"/>
+              <DataGridTextColumn Header="Frame" Binding="{Binding FrameDisplay}" Width="128"/>
+              <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="90"/>
+              <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*"/>
+              <DataGridTemplateColumn Header="Actions" Width="220">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <Button Classes="workbench toolbar"
+                              Content="{Binding PinButtonText}"
+                              Command="{ReflectionBinding DataContext.TogglePinWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="Refresh"
+                              IsEnabled="{Binding CanEvaluate}"
+                              Command="{ReflectionBinding DataContext.RefreshWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="Edit"
+                              Command="{ReflectionBinding DataContext.EditWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                      <Button Classes="workbench toolbar"
+                              Content="X"
+                              Command="{ReflectionBinding DataContext.RemoveWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
+                              CommandParameter="{Binding}"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+
+        <TextBlock Grid.Row="10"
                    Text="Press Enter in the watch box to evaluate against the selected frame."
                    FontSize="9.5"
                    Opacity="0.72"
                    TextWrapping="Wrap"/>
-        <TextBlock Grid.Row="8"
+        <TextBlock Grid.Row="11"
                    Text="{Binding SelectedRunspace.StatusText}"
                    FontSize="9.5"
                    Opacity="0.72"

@@ -20,6 +20,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsError));
                 OnPropertyChanged(nameof(StatusBrush));
+                OnPropertyChanged(nameof(StatusGlyph));
             }
         }
     }
@@ -67,6 +68,66 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     public bool IsError => string.Equals(Status, "Error", StringComparison.OrdinalIgnoreCase);
 
     public string StatusBrush => IsError ? "#FCA5A5" : "#94A3B8";
+
+    public string StatusGlyph =>
+        Status switch
+        {
+            "Ready" => "●",
+            "Empty" => "○",
+            "Error" => "!",
+            _ => "…"
+        };
+
+    private bool _isPinned;
+
+    public bool IsPinned
+    {
+        get => _isPinned;
+        set
+        {
+            if (SetProperty(ref _isPinned, value))
+            {
+                OnPropertyChanged(nameof(PinButtonText));
+                OnPropertyChanged(nameof(PinGlyph));
+            }
+        }
+    }
+
+    public string PinButtonText => IsPinned ? "Unpin" : "Pin";
+
+    public string PinGlyph => IsPinned ? "PIN" : string.Empty;
+
+    private int _pinnedOrder = -1;
+
+    public int PinnedOrder
+    {
+        get => _pinnedOrder;
+        set => SetProperty(ref _pinnedOrder, value);
+    }
+
+    private bool _canEvaluate = true;
+
+    public bool CanEvaluate
+    {
+        get => _canEvaluate;
+        set => SetProperty(ref _canEvaluate, value);
+    }
+
+    private int _lastUpdatedFrameIndex;
+
+    public int LastUpdatedFrameIndex
+    {
+        get => _lastUpdatedFrameIndex;
+        set => SetProperty(ref _lastUpdatedFrameIndex, value);
+    }
+
+    private string _lastUpdatedFrame = "Frame 0";
+
+    public string LastUpdatedFrame
+    {
+        get => _lastUpdatedFrame;
+        set => SetProperty(ref _lastUpdatedFrame, value);
+    }
 
     public string Summary => $"{Expression} = {DisplayValue}";
 }

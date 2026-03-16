@@ -1830,6 +1830,85 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
+    public async Task DebuggerPinnedWatchReevaluatesWhenSelectedFrameChanges()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+
+        document.Text = """
+            function Invoke-Outer {
+                $outerValue = 'outer-value'
+                Invoke-Inner
+            }
+
+            function Invoke-Inner {
+                $innerValue = 'inner-value'
+                Write-Output $innerValue
+            }
+
+            Invoke-Outer
+            """;
+        document.CaretLine = 8;
+        document.CaretColumn = 1;
+        document.CaretOffset = document.Text.IndexOf("Write-Output $innerValue", StringComparison.Ordinal);
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(8));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.CallStackFrames.Count >= 2, timeoutMs: 12000);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            runspace.SelectedCallStackFrame = runspace.CallStackFrames.First(frame =>
+                frame.FrameInfo.Locals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal))));
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.DebuggerLocals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal)));
+
+        runspace.WatchExpressionInput = "Get-Variable outerValue -Scope 0 -ValueOnly -ErrorAction SilentlyContinue";
+        await shell.ViewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() =>
+            runspace.WatchEntries.Any(entry =>
+                string.Equals(entry.Expression, "Get-Variable outerValue -Scope 0 -ValueOnly -ErrorAction SilentlyContinue", StringComparison.Ordinal) &&
+                entry.DisplayValue.Contains("outer-value", StringComparison.Ordinal)));
+
+        var watchEntry = runspace.WatchEntries.Single(entry =>
+            string.Equals(entry.Expression, "Get-Variable outerValue -Scope 0 -ValueOnly -ErrorAction SilentlyContinue", StringComparison.Ordinal));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            shell.ViewModel.TogglePinWatchEntryCommand.Execute(watchEntry));
+        await UiTestHost.WaitForAsync(() =>
+            runspace.PinnedWatchEntries.Count == 1 &&
+            runspace.PinnedWatchEntries[0].IsPinned &&
+            string.Equals(runspace.PinnedWatchEntries[0].Expression, watchEntry.Expression, StringComparison.Ordinal));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            runspace.SelectedCallStackFrame = runspace.CallStackFrames.First(frame =>
+                frame.FrameInfo.Locals.Any(local => string.Equals(local.Name, "innerValue", StringComparison.Ordinal))));
+
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(watchEntry.Status, "Empty", StringComparison.Ordinal) &&
+            string.Equals(watchEntry.DisplayValue, "<no result>", StringComparison.Ordinal));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            runspace.SelectedCallStackFrame = runspace.CallStackFrames.First(frame =>
+                frame.FrameInfo.Locals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal))));
+
+        await UiTestHost.WaitForAsync(() =>
+            string.Equals(watchEntry.Status, "Ready", StringComparison.Ordinal) &&
+            watchEntry.DisplayValue.Contains("outer-value", StringComparison.Ordinal) &&
+            runspace.PinnedWatchEntries.Count == 1);
+
+        var debuggerView = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView");
+        Assert.NotNull(debuggerView);
+        var pinnedWatchList = debuggerView.FindControl<ListBox>("PinnedWatchList");
+        Assert.NotNull(pinnedWatchList);
+        Assert.Single(runspace.PinnedWatchEntries);
+    }
+
+    [AvaloniaFact]
     public async Task DebuggerConsoleCommandKeepsStoppedStateAndRecordsTranscriptHistory()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
