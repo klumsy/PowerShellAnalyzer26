@@ -68,10 +68,12 @@ public sealed class PowerShellSessionIntegrationTests
         var help = await session.GetHelpAsync("Get-Process");
 
         Assert.Equal("Get-Process", help.CommandName);
-        Assert.Contains("Get-Process", help.FullText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Get-Process", help.Query);
         Assert.False(string.IsNullOrWhiteSpace(help.Synopsis));
-        Assert.Contains("<html", help.RichHtmlText, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Get-Process", help.RichHtmlText, StringComparison.OrdinalIgnoreCase);
+        Assert.NotEmpty(help.SyntaxItems);
+        Assert.NotEmpty(help.Parameters);
+        Assert.False(string.IsNullOrWhiteSpace(help.RawText));
+        Assert.Contains("Get-Process", help.RawText, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

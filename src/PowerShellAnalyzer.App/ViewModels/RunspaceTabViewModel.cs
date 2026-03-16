@@ -323,20 +323,125 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _helpQuery, value);
     }
 
-    private string _selectedHelpMode = "Concise";
+    private HelpContent? _helpContent;
 
-    public string SelectedHelpMode
+    public HelpContent? HelpContent
     {
-        get => _selectedHelpMode;
-        set => SetProperty(ref _selectedHelpMode, value);
+        get => _helpContent;
+        set
+        {
+            if (SetProperty(ref _helpContent, value))
+            {
+                OnPropertyChanged(nameof(HasHelpTopic));
+                OnPropertyChanged(nameof(ShowHelpPlaceholder));
+                OnPropertyChanged(nameof(HasHelpSynopsis));
+                OnPropertyChanged(nameof(HasHelpSyntax));
+                OnPropertyChanged(nameof(HasHelpDescription));
+                OnPropertyChanged(nameof(HasHelpParameters));
+                OnPropertyChanged(nameof(HasHelpExamples));
+                OnPropertyChanged(nameof(HasHelpInputs));
+                OnPropertyChanged(nameof(HasHelpOutputs));
+                OnPropertyChanged(nameof(HasHelpNotes));
+                OnPropertyChanged(nameof(HasHelpRelatedLinks));
+                OnPropertyChanged(nameof(HasHelpRawText));
+                OnPropertyChanged(nameof(HasHelpOnlineLink));
+                OnPropertyChanged(nameof(HasHelpHeaderDetail));
+                OnPropertyChanged(nameof(HasHelpAlias));
+                OnPropertyChanged(nameof(HelpHeaderText));
+                OnPropertyChanged(nameof(HelpHeaderDetailText));
+                OnPropertyChanged(nameof(HelpAliasText));
+            }
+        }
     }
 
-    private string _helpText = "Load help for a command to populate this surface.";
+    public bool HasHelpTopic => HelpContent is not null;
 
-    public string HelpText
+    public bool ShowHelpPlaceholder => HelpContent is null;
+
+    public bool HasHelpSynopsis => !string.IsNullOrWhiteSpace(HelpContent?.Synopsis);
+
+    public bool HasHelpSyntax => HelpContent?.SyntaxItems.Count > 0;
+
+    public bool HasHelpDescription => HelpContent?.DescriptionParagraphs.Count > 0;
+
+    public bool HasHelpParameters => HelpContent?.Parameters.Count > 0;
+
+    public bool HasHelpExamples => HelpContent?.Examples.Count > 0;
+
+    public bool HasHelpInputs => HelpContent?.InputTypes.Count > 0;
+
+    public bool HasHelpOutputs => HelpContent?.OutputTypes.Count > 0;
+
+    public bool HasHelpNotes => HelpContent?.Notes.Count > 0;
+
+    public bool HasHelpRelatedLinks => HelpContent?.RelatedLinks.Count > 0;
+
+    public bool HasHelpRawText => !string.IsNullOrWhiteSpace(HelpContent?.RawText);
+
+    public bool HasHelpOnlineLink => !string.IsNullOrWhiteSpace(HelpContent?.OnlineHelpUri);
+
+    public bool HasHelpHeaderDetail => !string.IsNullOrWhiteSpace(HelpHeaderDetailText);
+
+    public bool HasHelpAlias => !string.IsNullOrWhiteSpace(HelpAliasText);
+
+    public string HelpHeaderText
     {
-        get => _helpText;
-        set => SetProperty(ref _helpText, value);
+        get
+        {
+            if (HelpContent is null)
+            {
+                return "PowerShell Help";
+            }
+
+            return string.Equals(HelpContent.CommandName, HelpContent.ResolvedCommandName, StringComparison.OrdinalIgnoreCase)
+                ? HelpContent.CommandName
+                : $"{HelpContent.CommandName} ({HelpContent.ResolvedCommandName})";
+        }
+    }
+
+    public string HelpHeaderDetailText
+    {
+        get
+        {
+            if (HelpContent is null)
+            {
+                return string.Empty;
+            }
+
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(HelpContent.CommandType))
+            {
+                parts.Add(HelpContent.CommandType);
+            }
+
+            if (!string.IsNullOrWhiteSpace(HelpContent.ModuleName))
+            {
+                parts.Add(HelpContent.ModuleName!);
+            }
+
+            return string.Join(" • ", parts);
+        }
+    }
+
+    public string HelpAliasText
+    {
+        get
+        {
+            if (HelpContent is null || string.IsNullOrWhiteSpace(HelpContent.AliasTarget))
+            {
+                return string.Empty;
+            }
+
+            return $"Alias target: {HelpContent.AliasTarget}";
+        }
+    }
+
+    private string _helpStatusText = "Load help for a command or press F1 on a cmdlet to populate this surface.";
+
+    public string HelpStatusText
+    {
+        get => _helpStatusText;
+        set => SetProperty(ref _helpStatusText, value);
     }
 
     private Uri? _htmlDocumentUri;

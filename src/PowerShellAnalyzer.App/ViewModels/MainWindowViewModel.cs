@@ -92,6 +92,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync);
         RefreshProvidersCommand = new AsyncRelayCommand(RefreshProvidersAsync, CanExecuteAgainstRunspace);
         LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace);
+        OpenHelpOnlineCommand = new AsyncRelayCommand(OpenHelpOnlineAsync, CanOpenHelpOnline);
+        OpenHelpLinkCommand = new AsyncRelayCommand<string?>(OpenHelpLinkAsync);
         OpenHtmlPreviewCommand = new AsyncRelayCommand(OpenHtmlPreviewAsync, CanOpenHtmlPreview);
         RunRegion1Command = CreateRegionCommand(1);
         RunRegion2Command = CreateRegionCommand(2);
@@ -130,8 +132,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public ObservableCollection<SnippetDefinition> Snippets { get; } = [];
 
-    public IReadOnlyList<string> HelpModes { get; } = ["Rich", "Full", "Detailed", "Concise", "Examples"];
-
     public IAsyncRelayCommand RunCommandCommand { get; }
 
     public IAsyncRelayCommand RunDocumentCommand { get; }
@@ -169,6 +169,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand RefreshProvidersCommand { get; }
 
     public IAsyncRelayCommand LoadHelpCommand { get; }
+
+    public IAsyncRelayCommand OpenHelpOnlineCommand { get; }
+
+    public IAsyncRelayCommand<string?> OpenHelpLinkCommand { get; }
 
     public IAsyncRelayCommand OpenHtmlPreviewCommand { get; }
 
@@ -1016,34 +1020,95 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var help = await _helpContentCache
-            .GetOrAddAsync(runspace.HelpQuery.Trim(), cancellationToken => runspace.Session.GetHelpAsync(runspace.HelpQuery.Trim(), cancellationToken))
-            .ConfigureAwait(false);
-        var selectedText = runspace.SelectedHelpMode switch
+        await LoadHelpForQueryAsync(runspace.HelpQuery.Trim(), activateHelpTab: false).ConfigureAwait(false);
+    }
+
+    public async Task LoadHelpForQueryAsync(string query, bool activateHelpTab = true)
+    {
+        var runspace = SelectedRunspace;
+        if (runspace is null || string.IsNullOrWhiteSpace(query))
         {
-            "Rich" => help.RichHtmlText,
-            "Full" => help.FullText,
-            "Detailed" => help.DetailedText,
-            "Examples" => help.ExamplesText,
-            _ => help.ConciseText
-        };
-        var renderTitle = $"{help.CommandName} ({runspace.SelectedHelpMode})";
-        var contentKind = runspace.SelectedHelpMode == "Rich"
-            ? DetectHtmlContentKind(selectedText, forceHtml: true)
-            : HtmlContentKind.PlainText;
-        var htmlSurface = await Task.Run(() => BuildHtmlSurfacePayload(renderTitle, selectedText, contentKind)).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            var normalizedQuery = query.Trim();
+            var help = await _helpContentCache
+                .GetOrAddAsync(normalizedQuery, cancellationToken => runspace.Session.GetHelpAsync(normalizedQuery, cancellationToken))
+                .ConfigureAwait(false);
+
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                runspace.HelpQuery = normalizedQuery;
+                runspace.HelpContent = help;
+                runspace.HelpStatusText = $"Loaded help for {help.CommandName}.";
+                if (activateHelpTab)
+                {
+                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Help;
+                }
+
+                runspace.StatusText = runspace.HelpStatusText;
+                StatusText = runspace.StatusText;
+                OpenHelpOnlineCommand.NotifyCanExecuteChanged();
+            });
+        }
+        catch (Exception ex)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                runspace.HelpQuery = query.Trim();
+                runspace.HelpContent = null;
+                runspace.HelpStatusText = $"No help topic found for '{query.Trim()}'. {ex.Message}";
+                if (activateHelpTab)
+                {
+                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Help;
+                }
+
+                runspace.StatusText = runspace.HelpStatusText;
+                StatusText = runspace.StatusText;
+                OpenHelpOnlineCommand.NotifyCanExecuteChanged();
+            });
+        }
+    }
+
+    private async Task OpenHelpOnlineAsync()
+    {
+        var uriText = SelectedRunspace?.HelpContent?.OnlineHelpUri;
+        if (string.IsNullOrWhiteSpace(uriText))
+        {
+            return;
+        }
+
+        await OpenHelpLinkAsync(uriText).ConfigureAwait(false);
+    }
+
+    private async Task OpenHelpLinkAsync(string? uriText)
+    {
+        if (!Uri.TryCreate(uriText, UriKind.Absolute, out var uri))
+        {
+            return;
+        }
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            runspace.HelpText = selectedText;
-            ApplyHtmlSurface(runspace, selectedText, htmlSurface.DocumentContent, htmlSurface.DocumentUri, htmlSurface.RenderDocument);
-            runspace.StatusText = $"Loaded {runspace.SelectedHelpMode} help for {help.CommandName}.";
-            StatusText = runspace.StatusText;
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true
+            });
+
+            if (SelectedRunspace is not null)
+            {
+                SelectedRunspace.StatusText = $"Opened help link: {uri.Host}";
+                StatusText = SelectedRunspace.StatusText;
+            }
         });
     }
 
     private AsyncRelayCommand CreateRegionCommand(int hotkeyNumber) =>
         new(() => RunRegionAsync(hotkeyNumber), CanExecuteAgainstDocument);
+
 
     private async Task RunRegionAsync(int hotkeyNumber)
     {
@@ -2658,6 +2723,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StopCommand.NotifyCanExecuteChanged();
         RefreshProvidersCommand.NotifyCanExecuteChanged();
         LoadHelpCommand.NotifyCanExecuteChanged();
+        OpenHelpOnlineCommand.NotifyCanExecuteChanged();
         OpenHtmlPreviewCommand.NotifyCanExecuteChanged();
         RunRegion1Command.NotifyCanExecuteChanged();
         RunRegion2Command.NotifyCanExecuteChanged();
@@ -2703,6 +2769,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private bool CanResumeDebugger() => SelectedRunspace?.IsDebuggerStopped == true;
 
     private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
+
+    private bool CanOpenHelpOnline() => !string.IsNullOrWhiteSpace(SelectedRunspace?.HelpContent?.OnlineHelpUri);
 
     private bool CanOpenHtmlPreview() => SelectedRunspace?.HtmlDocumentUri is not null;
 
@@ -3370,9 +3438,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var htmlDirectory = Path.Combine(_contentRoot, "Agentworking", "HtmlPreview");
         Directory.CreateDirectory(htmlDirectory);
 
-        var title = runspace.SelectedHelpMode == "Rich"
-            ? $"{runspace.HelpQuery} Help"
-            : "HTML Output";
+        var title = "HTML Output";
         var html = string.IsNullOrWhiteSpace(runspace.HtmlDocumentContent)
             ? _htmlPresentationService.BuildDocument(title, runspace.HtmlFallbackText, DetectHtmlContentKind(runspace.HtmlFallbackText, forceHtml: false))
             : runspace.HtmlDocumentContent;

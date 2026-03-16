@@ -191,6 +191,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (e.Key == Key.F1)
+        {
+            e.Handled = true;
+            _ = OpenContextHelpAsync(viewModel);
+            return;
+        }
+
         if (IsPrimaryModifierPressed(e.KeyModifiers))
         {
             var editorHasFocus = DocumentArea.ActiveEditorHasFocus();
@@ -465,6 +472,14 @@ public partial class MainWindow : Window
         ShowOrActivateAppHelpWindow();
     }
 
+    private async void OnContextHelpMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel)
+        {
+            await OpenContextHelpAsync(viewModel);
+        }
+    }
+
     private void OnUndoMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         DocumentArea.UndoActiveEditor();
@@ -528,6 +543,28 @@ public partial class MainWindow : Window
     private void OnGotoLineMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         DocumentArea.ShowGotoLineInActiveEditor();
+    }
+
+    private async Task OpenContextHelpAsync(MainWindowViewModel viewModel)
+    {
+        var query = DocumentArea.ActiveEditorHasFocus()
+            ? DocumentArea.GetActiveEditorHelpQuery()
+            : RunspaceWorkspace.CommandEntryHasFocus
+                ? RunspaceWorkspace.GetCommandEntryHelpQuery()
+                : viewModel.SelectedRunspace?.HelpQuery;
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            viewModel.StatusText = "No PowerShell help topic found at the current caret.";
+            if (viewModel.SelectedRunspace is not null)
+            {
+                viewModel.SelectedRunspace.HelpStatusText = viewModel.StatusText;
+            }
+
+            return;
+        }
+
+        await viewModel.LoadHelpForQueryAsync(query, activateHelpTab: true);
     }
 
     private void OnShowPropertiesPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

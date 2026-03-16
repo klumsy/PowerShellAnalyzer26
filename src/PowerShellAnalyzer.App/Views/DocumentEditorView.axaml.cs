@@ -388,6 +388,17 @@ public partial class DocumentEditorView : UserControl
         FocusEditor();
     }
 
+    public string? GetSelectedOrTokenText()
+    {
+        var selectedText = Editor.SelectedText?.Trim();
+        if (!string.IsNullOrWhiteSpace(selectedText))
+        {
+            return selectedText;
+        }
+
+        return ExtractHelpToken(Editor.Text, Editor.CaretOffset);
+    }
+
     private void RefreshFoldings()
     {
         if (_foldingManager is null || Editor.Document is null)
@@ -615,6 +626,58 @@ public partial class DocumentEditorView : UserControl
         };
 
         return hotkeyNumber > 0;
+    }
+
+    private static string? ExtractHelpToken(string text, int caretOffset)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var offset = Math.Clamp(caretOffset, 0, text.Length);
+        if (offset == text.Length && offset > 0)
+        {
+            offset--;
+        }
+
+        if (offset < text.Length && !IsHelpTokenCharacter(text[offset]) && offset > 0 && IsHelpTokenCharacter(text[offset - 1]))
+        {
+            offset--;
+        }
+
+        if (offset < 0 || offset >= text.Length || !IsHelpTokenCharacter(text[offset]))
+        {
+            return null;
+        }
+
+        var start = offset;
+        while (start > 0 && IsHelpTokenCharacter(text[start - 1]))
+        {
+            start--;
+        }
+
+        var end = offset;
+        while (end + 1 < text.Length && IsHelpTokenCharacter(text[end + 1]))
+        {
+            end++;
+        }
+
+        var token = text[start..(end + 1)].Trim();
+        if (string.IsNullOrWhiteSpace(token) ||
+            token.StartsWith('$') ||
+            token.Contains('.') ||
+            token.Contains("::", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return token.Trim('(', ')', '[', ']', '{', '}', ',', ';', '|', '"', '\'');
+    }
+
+    private static bool IsHelpTokenCharacter(char value)
+    {
+        return char.IsLetterOrDigit(value) || value is '-' or '_' or '\\' or '.';
     }
 
     private async Task ExecuteRegionHotkeyAsync(int hotkeyNumber)

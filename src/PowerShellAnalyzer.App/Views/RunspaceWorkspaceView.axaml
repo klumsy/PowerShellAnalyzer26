@@ -1,9 +1,11 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             xmlns:models="using:PowerShellAnalyzer.Application.Models"
              xmlns:edit="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
              xmlns:lc="clr-namespace:LiveChartsCore.SkiaSharpView.Avalonia;assembly=LiveChartsCore.SkiaSharpView.Avalonia"
-             x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView">
+             x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView"
+             x:Name="RootWorkspaceView">
   <UserControl.Styles>
     <Style Selector="Button.compact">
       <Setter Property="Padding" Value="6,2"/>
@@ -401,19 +403,233 @@
         <TabItem Header="Help">
           <DockPanel Margin="6">
             <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,6">
-              <TextBox Classes="workbench-input" Text="{Binding SelectedRunspace.HelpQuery}" Watermark="Command name, e.g. Get-Process"/>
-              <ComboBox Grid.Column="1"
-                        Classes="workbench-input"
-                        Width="120"
-                        ItemsSource="{Binding HelpModes}"
-                        SelectedItem="{Binding SelectedRunspace.SelectedHelpMode}"/>
-              <Button Grid.Column="2" Classes="workbench" Content="Load Help" Command="{Binding LoadHelpCommand}"/>
+              <TextBox Classes="workbench-input"
+                       Text="{Binding SelectedRunspace.HelpQuery}"
+                       Watermark="Command or topic, e.g. Get-Process or about_Profiles"/>
+              <Button Grid.Column="1" Classes="workbench" Content="Load Help" Command="{Binding LoadHelpCommand}"/>
+              <Button Grid.Column="2" Classes="workbench compact" Content="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"/>
             </Grid>
-            <TextBox Classes="workbench-input"
-                     AcceptsReturn="True"
-                     IsReadOnly="True"
-                     TextWrapping="Wrap"
-                     Text="{Binding SelectedRunspace.HelpText}"/>
+
+            <ScrollViewer>
+              <StackPanel Spacing="10">
+                <TextBlock IsVisible="{Binding SelectedRunspace.ShowHelpPlaceholder}"
+                           Text="{Binding SelectedRunspace.HelpStatusText}"
+                           Opacity="0.72"
+                           TextWrapping="Wrap"/>
+
+                <Border IsVisible="{Binding SelectedRunspace.HasHelpTopic}"
+                        Background="#0F141C"
+                        BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="12">
+                  <StackPanel Spacing="10">
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="{Binding SelectedRunspace.HelpHeaderText}" FontSize="18" FontWeight="Bold" TextWrapping="Wrap"/>
+                      <TextBlock IsVisible="{Binding SelectedRunspace.HasHelpHeaderDetail}"
+                                 Text="{Binding SelectedRunspace.HelpHeaderDetailText}"
+                                 Opacity="0.76"
+                                 FontSize="11"
+                                 TextWrapping="Wrap"/>
+                      <TextBlock IsVisible="{Binding SelectedRunspace.HasHelpAlias}"
+                                 Text="{Binding SelectedRunspace.HelpAliasText}"
+                                 Opacity="0.76"
+                                 FontSize="11"
+                                 TextWrapping="Wrap"/>
+                      <TextBlock IsVisible="{Binding SelectedRunspace.HasHelpSynopsis}"
+                                 Text="{Binding SelectedRunspace.HelpContent.Synopsis}"
+                                 TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpSyntax}" Spacing="6">
+                      <TextBlock Text="Syntax" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.SyntaxItems}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border Background="#121A28" BorderBrush="{DynamicResource ThemeBorderMidBrush}" BorderThickness="1" CornerRadius="4" Padding="8">
+                              <TextBlock Text="{Binding .}"
+                                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                         TextWrapping="Wrap"/>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpDescription}" Spacing="6">
+                      <TextBlock Text="Description" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.DescriptionParagraphs}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpParameters}" Spacing="6">
+                      <TextBlock Text="Parameters" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.Parameters}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="models:HelpParameter">
+                            <Border Background="#111826"
+                                    BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="8"
+                                    Margin="0,0,0,4">
+                              <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                  <TextBlock Grid.Column="1" Text="{Binding TypeName}" FontSize="11" Opacity="0.72"/>
+                                </Grid>
+                                <TextBlock FontSize="11"
+                                           Opacity="0.72"
+                                           TextWrapping="Wrap">
+                                  <Run Text="Required: "/>
+                                  <Run Text="{Binding Required}"/>
+                                  <Run Text=" • Position: "/>
+                                  <Run Text="{Binding Position}"/>
+                                  <Run Text=" • Pipeline: "/>
+                                  <Run Text="{Binding PipelineInput}"/>
+                                  <Run Text=" • Wildcards: "/>
+                                  <Run Text="{Binding AcceptsWildcards}"/>
+                                </TextBlock>
+                                <TextBlock IsVisible="{Binding HasDefaultValue}"
+                                           Text="{Binding DefaultValue, StringFormat='Default value: {0}'}"
+                                           FontSize="11"
+                                           Opacity="0.72"
+                                           TextWrapping="Wrap"/>
+                                <TextBlock IsVisible="{Binding HasAliases}"
+                                           Text="{Binding AliasSummary, StringFormat='Aliases: {0}'}"
+                                           FontSize="11"
+                                           Opacity="0.72"
+                                           TextWrapping="Wrap"/>
+                                <ItemsControl ItemsSource="{Binding DescriptionParagraphs}">
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                      <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpExamples}" Spacing="6">
+                      <TextBlock Text="Examples" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.Examples}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="models:HelpExample">
+                            <Border Background="#111826"
+                                    BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="8"
+                                    Margin="0,0,0,4">
+                              <StackPanel Spacing="6">
+                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <ItemsControl ItemsSource="{Binding Introduction}">
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                      <TextBlock Text="{Binding .}" TextWrapping="Wrap" Opacity="0.88"/>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Border Background="#0B1020" BorderBrush="{DynamicResource ThemeBorderMidBrush}" BorderThickness="1" CornerRadius="4" Padding="8">
+                                  <TextBlock Text="{Binding Code}"
+                                             FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                             TextWrapping="Wrap"/>
+                                </Border>
+                                <ItemsControl ItemsSource="{Binding Remarks}">
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                      <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpInputs}" Spacing="6">
+                      <TextBlock Text="Inputs" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.InputTypes}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpOutputs}" Spacing="6">
+                      <TextBlock Text="Outputs" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.OutputTypes}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpNotes}" Spacing="6">
+                      <TextBlock Text="Notes" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.Notes}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpRelatedLinks}" Spacing="6">
+                      <TextBlock Text="Related Links" FontSize="14" FontWeight="Bold"/>
+                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.RelatedLinks}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="models:HelpLink">
+                            <StackPanel Spacing="2" Margin="0,0,0,4">
+                              <Button Classes="compact"
+                                      HorizontalAlignment="Left"
+                                      IsVisible="{Binding HasUri}"
+                                      Click="OnHelpRelatedLinkClick"
+                                      Tag="{Binding Uri}"
+                                      Content="{Binding Text}"/>
+                              <TextBlock IsVisible="{Binding HasUri}"
+                                         Text="{Binding Uri}"
+                                         FontSize="11"
+                                         Opacity="0.72"
+                                         TextWrapping="Wrap"/>
+                              <TextBlock IsVisible="{Binding HasTextOnly}"
+                                         Text="{Binding Text}"
+                                         TextWrapping="Wrap"/>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+
+                    <Expander IsVisible="{Binding SelectedRunspace.HasHelpRawText}" Header="Raw Help" IsExpanded="False">
+                      <TextBox Classes="workbench-input"
+                               Margin="0,6,0,0"
+                               AcceptsReturn="True"
+                               IsReadOnly="True"
+                               TextWrapping="Wrap"
+                               FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                               Text="{Binding SelectedRunspace.HelpContent.RawText}"/>
+                    </Expander>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
           </DockPanel>
         </TabItem>
 

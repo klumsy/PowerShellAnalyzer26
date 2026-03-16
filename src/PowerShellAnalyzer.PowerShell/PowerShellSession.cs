@@ -8,6 +8,7 @@ using System.Management.Automation.Runspaces;
 using System.Text.RegularExpressions;
 using System.Security;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -17,6 +18,10 @@ namespace PowerShellAnalyzer.PowerShell;
 public sealed class PowerShellSession : IPowerShellSession
 {
     private static readonly Regex AnsiSequenceRegex = new(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
+    private static readonly JsonSerializerOptions HelpJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
     private readonly SemaphoreSlim _executionGate = new(1, 1);
     private readonly object _debugSync = new();
     private readonly object _consoleSync = new();
@@ -228,31 +233,14 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var richHtml = await InvokeScalarAsync(
-            $"Get-HelpAsHtml {EscapeSingleQuoted(commandName)}",
+        var json = await InvokeScalarAsync(
+            BuildStructuredHelpScript(commandName),
             cancellationToken).ConfigureAwait(false);
 
-        var synopsis = await InvokeScalarAsync(
-            $"(Get-Help {EscapeSingleQuoted(commandName)}).Synopsis | Out-String",
-            cancellationToken).ConfigureAwait(false);
+        var help = JsonSerializer.Deserialize<HelpContent>(json, HelpJsonOptions)
+            ?? throw new InvalidOperationException($"Failed to deserialize structured help for '{commandName}'.");
 
-        var full = await InvokeScalarAsync(
-            $"Get-Help {EscapeSingleQuoted(commandName)} -Full | Out-String -Width 200",
-            cancellationToken).ConfigureAwait(false);
-
-        var detailed = await InvokeScalarAsync(
-            $"Get-Help {EscapeSingleQuoted(commandName)} -Detailed | Out-String -Width 200",
-            cancellationToken).ConfigureAwait(false);
-
-        var concise = await InvokeScalarAsync(
-            $"Get-Help {EscapeSingleQuoted(commandName)} | Out-String -Width 200",
-            cancellationToken).ConfigureAwait(false);
-
-        var examples = await InvokeScalarAsync(
-            $"Get-Help {EscapeSingleQuoted(commandName)} -Examples | Out-String -Width 200",
-            cancellationToken).ConfigureAwait(false);
-
-        return new HelpContent(commandName, synopsis, richHtml, full, detailed, concise, examples);
+        return NormalizeHelpContent(help, commandName);
     }
 
     private void InitializeInternalCommands()
@@ -1508,6 +1496,235 @@ public sealed class PowerShellSession : IPowerShellSession
     private static void WriteEvent(ChannelWriter<SessionEvent>? writer, SessionEvent sessionEvent)
     {
         writer?.TryWrite(sessionEvent);
+    }
+
+    private static HelpContent NormalizeHelpContent(HelpContent help, string query)
+    {
+        return new HelpContent(
+            string.IsNullOrWhiteSpace(help.Query) ? query : help.Query,
+            help.CommandName ?? query,
+            string.IsNullOrWhiteSpace(help.ResolvedCommandName) ? help.CommandName ?? query : help.ResolvedCommandName,
+            string.IsNullOrWhiteSpace(help.ModuleName) ? null : help.ModuleName,
+            string.IsNullOrWhiteSpace(help.CommandType) ? null : help.CommandType,
+            string.IsNullOrWhiteSpace(help.AliasTarget) ? null : help.AliasTarget,
+            help.Synopsis ?? string.Empty,
+            help.SyntaxItems?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+            help.DescriptionParagraphs?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+            help.Parameters?.Select(static parameter => new HelpParameter(
+                parameter.Name ?? string.Empty,
+                parameter.TypeName ?? string.Empty,
+                parameter.Required ?? string.Empty,
+                parameter.Position ?? string.Empty,
+                parameter.PipelineInput ?? string.Empty,
+                parameter.DefaultValue ?? string.Empty,
+                parameter.AcceptsWildcards ?? string.Empty,
+                parameter.Aliases?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+                parameter.DescriptionParagraphs?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? []))
+                .ToArray() ?? [],
+            help.Examples?.Select(static example => new HelpExample(
+                example.Title ?? string.Empty,
+                example.Introduction?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+                example.Code ?? string.Empty,
+                example.Remarks?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? []))
+                .ToArray() ?? [],
+            help.InputTypes?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+            help.OutputTypes?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+            help.Notes?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+            help.RelatedLinks?.Select(static link => new HelpLink(
+                link.Text ?? string.Empty,
+                string.IsNullOrWhiteSpace(link.Uri) ? null : link.Uri))
+                .Where(static link => !string.IsNullOrWhiteSpace(link.Text) || !string.IsNullOrWhiteSpace(link.Uri))
+                .ToArray() ?? [],
+            string.IsNullOrWhiteSpace(help.OnlineHelpUri) ? null : help.OnlineHelpUri,
+            help.RawText ?? string.Empty);
+    }
+
+    private static string BuildStructuredHelpScript(string commandName)
+    {
+        return $$"""
+        $topicName = {{EscapeSingleQuoted(commandName)}}
+
+        function ConvertTo-PSAStringArray {
+            param([object]$Value)
+
+            $items = [System.Collections.Generic.List[string]]::new()
+            foreach ($entry in @($Value)) {
+                if ($null -eq $entry) {
+                    continue
+                }
+
+                $textMembers = [System.Collections.Generic.List[object]]::new()
+                if ($entry -is [string]) {
+                    [void]$textMembers.Add($entry)
+                }
+                elseif ($entry.PSObject.Properties.Match('Text').Count -gt 0) {
+                    foreach ($textValue in @($entry.Text)) {
+                        [void]$textMembers.Add($textValue)
+                    }
+                }
+                elseif ($entry.PSObject.Properties.Match('text').Count -gt 0) {
+                    foreach ($textValue in @($entry.text)) {
+                        [void]$textMembers.Add($textValue)
+                    }
+                }
+                else {
+                    [void]$textMembers.Add([string]$entry)
+                }
+
+                foreach ($textValue in $textMembers) {
+                    $text = [string]$textValue
+                    if (-not [string]::IsNullOrWhiteSpace($text)) {
+                        [void]$items.Add($text.Trim())
+                    }
+                }
+            }
+
+            return @($items)
+        }
+
+        function Join-PSALines {
+            param([object]$Value)
+
+            $lines = ConvertTo-PSAStringArray $Value
+            return ($lines -join [Environment]::NewLine).Trim()
+        }
+
+        function ConvertTo-PSATypeNameArray {
+            param([object]$Value)
+
+            $items = [System.Collections.Generic.List[string]]::new()
+            foreach ($entry in @($Value)) {
+                if ($null -eq $entry) {
+                    continue
+                }
+
+                $names = @()
+                if ($entry.PSObject.Properties.Match('type').Count -gt 0 -and $entry.type) {
+                    $names = ConvertTo-PSAStringArray $entry.type.name
+                }
+                elseif ($entry.PSObject.Properties.Match('Type').Count -gt 0 -and $entry.Type) {
+                    $names = ConvertTo-PSAStringArray $entry.Type.name
+                }
+                else {
+                    $names = ConvertTo-PSAStringArray $entry
+                }
+
+                foreach ($name in $names) {
+                    if (-not [string]::IsNullOrWhiteSpace($name)) {
+                        [void]$items.Add($name.Trim())
+                    }
+                }
+            }
+
+            return @($items)
+        }
+
+        function ConvertTo-PSASyntaxItem {
+            param($SyntaxItem)
+
+            $parts = [System.Collections.Generic.List[string]]::new()
+            foreach ($parameter in @($SyntaxItem.parameter)) {
+                $parameterName = [string]$parameter.name
+                if ([string]::IsNullOrWhiteSpace($parameterName)) {
+                    continue
+                }
+
+                $parameterValue = [string]$parameter.parameterValue
+                $typeSuffix = if ([string]::IsNullOrWhiteSpace($parameterValue)) { '' } else { " <$parameterValue>" }
+                $required = [string]$parameter.required
+
+                if ($required -eq 'true') {
+                    [void]$parts.Add("-$parameterName$typeSuffix")
+                }
+                else {
+                    [void]$parts.Add("[-$parameterName$typeSuffix]")
+                }
+            }
+
+            if ([bool]$SyntaxItem.CommonParameters) {
+                [void]$parts.Add("[<CommonParameters>]")
+            }
+
+            $name = [string]$SyntaxItem.name
+            if ($parts.Count -eq 0) {
+                return $name
+            }
+
+            return ($name + ' ' + ($parts -join ' ')).Trim()
+        }
+
+        function ConvertTo-PSAParameter {
+            param($Parameter)
+
+            [pscustomobject]@{
+                Name = [string]$Parameter.name
+                TypeName = if ($Parameter.PSObject.Properties.Match('parameterValue').Count -gt 0) { [string]$Parameter.parameterValue } else { '' }
+                Required = [string]$Parameter.required
+                Position = [string]$Parameter.position
+                PipelineInput = [string]$Parameter.pipelineInput
+                DefaultValue = [string]$Parameter.defaultValue
+                AcceptsWildcards = [string]$Parameter.globbing
+                Aliases = @(ConvertTo-PSAStringArray $Parameter.aliases)
+                DescriptionParagraphs = @(ConvertTo-PSAStringArray $Parameter.description)
+            }
+        }
+
+        function ConvertTo-PSAExample {
+            param($Example)
+
+            [pscustomobject]@{
+                Title = [string]$Example.title
+                Introduction = @(ConvertTo-PSAStringArray $Example.introduction)
+                Code = Join-PSALines $Example.code
+                Remarks = @(ConvertTo-PSAStringArray $Example.remarks)
+            }
+        }
+
+        function ConvertTo-PSARelatedLink {
+            param($Link)
+
+            $text = [string]$Link.linkText
+            $uri = $null
+            if ($Link.PSObject.Properties.Match('uri').Count -gt 0 -and $Link.uri) {
+                $uri = [string]$Link.uri
+            }
+
+            [pscustomobject]@{
+                Text = $text
+                Uri = $uri
+            }
+        }
+
+        $help = Get-Help -Name $topicName -Full -ErrorAction Stop
+        $command = Get-Command -Name $topicName -ErrorAction SilentlyContinue | Select-Object -First 1
+        $commandType = if ($command) { [string]$command.CommandType } elseif ($help.PSObject.Properties.Match('Category').Count -gt 0) { [string]$help.Category } else { '' }
+        $moduleName = if ($command -and $command.ModuleName) { [string]$command.ModuleName } elseif ($help.PSObject.Properties.Match('ModuleName').Count -gt 0) { [string]$help.ModuleName } else { '' }
+        $aliasTarget = if ($command -is [System.Management.Automation.AliasInfo]) { [string]$command.Definition } else { $null }
+        $resolvedCommandName = if ($command -and $command -is [System.Management.Automation.AliasInfo]) { $aliasTarget } elseif ($command) { [string]$command.Name } else { [string]$help.Name }
+        $relatedLinks = @($help.RelatedLinks.NavigationLink | ForEach-Object { ConvertTo-PSARelatedLink $_ })
+        $onlineHelpUri = ($relatedLinks | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Uri) } | Select-Object -First 1 -ExpandProperty Uri)
+        $rawText = Get-Help -Name $topicName -Full | Out-String -Width 220
+
+        [pscustomobject]@{
+            Query = $topicName
+            CommandName = [string]$help.Name
+            ResolvedCommandName = $resolvedCommandName
+            ModuleName = $moduleName
+            CommandType = $commandType
+            AliasTarget = $aliasTarget
+            Synopsis = Join-PSALines $help.Synopsis
+            SyntaxItems = @($help.Syntax.SyntaxItem | ForEach-Object { ConvertTo-PSASyntaxItem $_ })
+            DescriptionParagraphs = @(ConvertTo-PSAStringArray $help.Description)
+            Parameters = @($help.Parameters.Parameter | ForEach-Object { ConvertTo-PSAParameter $_ })
+            Examples = @($help.Examples.Example | ForEach-Object { ConvertTo-PSAExample $_ })
+            InputTypes = @(ConvertTo-PSATypeNameArray $help.inputTypes.inputType)
+            OutputTypes = @(ConvertTo-PSATypeNameArray $help.returnValues.returnValue)
+            Notes = @(ConvertTo-PSAStringArray $help.alertSet.alert)
+            RelatedLinks = $relatedLinks
+            OnlineHelpUri = $onlineHelpUri
+            RawText = $rawText
+        } | ConvertTo-Json -Depth 8 -Compress
+        """;
     }
 
     private static string EscapeSingleQuoted(string text) => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'";

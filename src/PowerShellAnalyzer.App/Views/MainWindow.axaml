@@ -180,6 +180,9 @@
                 </MenuItem>
             </MenuItem>
             <MenuItem Header="_Help">
+                <MenuItem Header="Context Help" Click="OnContextHelpMenuItemClick" InputGesture="F1"/>
+                <MenuItem Header="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"/>
+                <Separator/>
                 <MenuItem x:Name="AppHelpMenuItem" Header="App Help" Click="OnAppHelpMenuItemClick"/>
             </MenuItem>
         </Menu>

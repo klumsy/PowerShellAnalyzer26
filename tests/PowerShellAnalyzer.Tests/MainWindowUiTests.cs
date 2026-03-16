@@ -444,16 +444,47 @@ public sealed class MainWindowUiTests
 
         await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = 4);
 
-        await UiTestHost.WaitForAsync(() => string.Equals(runspace.HelpText, "Load help for a command to populate this surface.", StringComparison.Ordinal));
+        await UiTestHost.WaitForAsync(() => string.Equals(runspace.HelpStatusText, "Load help for a command or press F1 on a cmdlet to populate this surface.", StringComparison.Ordinal));
 
         Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(box =>
-            string.Equals(box.Watermark?.ToString(), "Command name, e.g. Get-Process", StringComparison.Ordinal)));
+            string.Equals(box.Watermark?.ToString(), "Command or topic, e.g. Get-Process or about_Profiles", StringComparison.Ordinal)));
         Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
             string.Equals(button.Content?.ToString(), "Load Help", StringComparison.Ordinal)));
+        Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
+            string.Equals(button.Content?.ToString(), "Open Web Help", StringComparison.Ordinal)));
 
         var textBlocks = runspaceWorkspace.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
         Assert.DoesNotContain("App Help", textBlocks);
         Assert.DoesNotContain(textBlocks, static text => text?.Contains("Ctrl+1..Ctrl+9", StringComparison.Ordinal) == true);
+    }
+
+    [AvaloniaFact]
+    public async Task F1OnEditorTokenLoadsStructuredHelpAndActivatesHelpTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var document = shell.ViewModel.SelectedDocument;
+        Assert.NotNull(document);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            document.Text = "Get-Process";
+            document.CaretOffset = 2;
+            document.CaretLine = 1;
+            document.CaretColumn = 3;
+            editorView.FocusEditor();
+        });
+
+        shell.Window.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
+
+        await UiTestHost.WaitForAsync(() =>
+            runspace.HelpContent is not null &&
+            string.Equals(runspace.HelpContent.CommandName, "Get-Process", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(RunspaceWorkspaceTab.Help, runspace.SelectedWorkspaceTab);
+        Assert.Equal("Get-Process", runspace.HelpQuery);
+        Assert.NotEmpty(runspace.HelpContent!.SyntaxItems);
     }
 
     [AvaloniaFact]

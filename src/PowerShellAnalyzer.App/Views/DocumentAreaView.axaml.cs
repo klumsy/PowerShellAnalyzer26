@@ -56,6 +56,8 @@ public partial class DocumentAreaView : UserControl
         GetActiveEditorView()?.InsertSnippet(snippet.ScriptText);
     }
 
+    public string? GetActiveEditorHelpQuery() => GetActiveEditorView()?.GetSelectedOrTokenText();
+
     private DocumentEditorView? GetActiveEditorView()
     {
         var selectedDocument = (DataContext as MainWindowViewModel)?.SelectedDocument;

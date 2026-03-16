@@ -372,6 +372,19 @@ public partial class RunspaceWorkspaceView : UserControl
         return CommandBox.IsFocused;
     }
 
+    public bool CommandEntryHasFocus => CommandBox.IsFocused || CommandBox.IsKeyboardFocusWithin;
+
+    public string? GetCommandEntryHelpQuery()
+    {
+        var selectedText = CommandBox.SelectedText?.Trim();
+        if (!string.IsNullOrWhiteSpace(selectedText))
+        {
+            return selectedText;
+        }
+
+        return ExtractHelpToken(CommandBox.Text ?? string.Empty, CommandBox.CaretIndex);
+    }
+
     public bool FocusTranscriptHistory(bool latest = false)
     {
         if (_trackedRunspace is null)
@@ -557,6 +570,58 @@ public partial class RunspaceWorkspaceView : UserControl
         }
     }
 
+    private static string? ExtractHelpToken(string text, int caretIndex)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var offset = Math.Clamp(caretIndex, 0, text.Length);
+        if (offset == text.Length && offset > 0)
+        {
+            offset--;
+        }
+
+        if (offset < text.Length && !IsHelpTokenCharacter(text[offset]) && offset > 0 && IsHelpTokenCharacter(text[offset - 1]))
+        {
+            offset--;
+        }
+
+        if (offset < 0 || offset >= text.Length || !IsHelpTokenCharacter(text[offset]))
+        {
+            return null;
+        }
+
+        var start = offset;
+        while (start > 0 && IsHelpTokenCharacter(text[start - 1]))
+        {
+            start--;
+        }
+
+        var end = offset;
+        while (end + 1 < text.Length && IsHelpTokenCharacter(text[end + 1]))
+        {
+            end++;
+        }
+
+        var token = text[start..(end + 1)].Trim();
+        if (string.IsNullOrWhiteSpace(token) ||
+            token.StartsWith('$') ||
+            token.Contains('.') ||
+            token.Contains("::", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return token.Trim('(', ')', '[', ']', '{', '}', ',', ';', '|', '"', '\'');
+    }
+
+    private static bool IsHelpTokenCharacter(char value)
+    {
+        return char.IsLetterOrDigit(value) || value is '-' or '_' or '\\' or '.';
+    }
+
     private void OnTranscriptHistorySelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_trackedRunspace is not null)
@@ -585,6 +650,19 @@ public partial class RunspaceWorkspaceView : UserControl
             block.IsExpanded = !block.IsExpanded;
             BringSelectedTranscriptBlockIntoView();
             e.Handled = true;
+        }
+    }
+
+    private async void OnHelpRelatedLinkClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel || sender is not Control control)
+        {
+            return;
+        }
+
+        if (control.Tag is string uri && !string.IsNullOrWhiteSpace(uri))
+        {
+            await viewModel.OpenHelpLinkCommand.ExecuteAsync(uri).ConfigureAwait(true);
         }
     }
 

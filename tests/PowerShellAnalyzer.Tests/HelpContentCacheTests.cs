@@ -5,6 +5,26 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class HelpContentCacheTests
 {
+    private static HelpContent CreateHelp(string query, string commandName, string synopsis) =>
+        new(
+            query,
+            commandName,
+            commandName,
+            "Microsoft.PowerShell.Management",
+            "Cmdlet",
+            null,
+            synopsis,
+            ["Get-Process [-Name] <string[]>"],
+            ["Description"],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            "https://learn.microsoft.com/",
+            "Raw");
+
     [Fact]
     public async Task ReusesCachedHelpForEquivalentCommandNames()
     {
@@ -14,13 +34,13 @@ public sealed class HelpContentCacheTests
         var first = await cache.GetOrAddAsync("Get-Process", _ =>
         {
             invocationCount++;
-            return Task.FromResult(new HelpContent("Get-Process", "synopsis", "<html>rich</html>", "full", "detailed", "concise", "examples"));
+            return Task.FromResult(CreateHelp("Get-Process", "Get-Process", "synopsis"));
         });
 
         var second = await cache.GetOrAddAsync(" get-process ", _ =>
         {
             invocationCount++;
-            return Task.FromResult(new HelpContent("Get-Process", "other", "<html>other</html>", "other", "other", "other", "other"));
+            return Task.FromResult(CreateHelp("Get-Process", "Get-Process", "other"));
         });
 
         Assert.Equal(1, invocationCount);
@@ -43,7 +63,7 @@ public sealed class HelpContentCacheTests
         var recovered = await cache.GetOrAddAsync("Get-Item", _ =>
         {
             invocationCount++;
-            return Task.FromResult(new HelpContent("Get-Item", "synopsis", "<html>rich</html>", "full", "detailed", "concise", "examples"));
+            return Task.FromResult(CreateHelp("Get-Item", "Get-Item", "synopsis"));
         });
 
         Assert.Equal(2, invocationCount);
