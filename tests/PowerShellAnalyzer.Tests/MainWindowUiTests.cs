@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using AvaloniaWebView;
 using AvaloniaEdit;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -408,6 +409,16 @@ public sealed class MainWindowUiTests
         var htmlPaneHost = runspaceWorkspace.FindControl<ContentControl>("HtmlPaneHost");
         Assert.NotNull(htmlPaneHost);
         await UiTestHost.WaitForAsync(() => htmlPaneHost.Content is not null || runspace.ShowInlineHtmlFallback);
+
+        Assert.DoesNotContain(
+            runspaceWorkspace.GetVisualDescendants().OfType<Expander>(),
+            expander => string.Equals(expander.Header?.ToString(), "Fallback", StringComparison.Ordinal));
+
+        if (htmlPaneHost.Content is WebView webView)
+        {
+            Assert.Equal(runspace.HtmlDocumentContent, webView.HtmlContent);
+            Assert.Null(webView.Url);
+        }
 
         var htmlScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "html-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(htmlScreenshotPath));

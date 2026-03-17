@@ -634,101 +634,54 @@
         </TabItem>
 
         <TabItem Header="HTML">
-          <Grid RowDefinitions="*,Auto" RowSpacing="6" Margin="6">
-            <Grid>
-              <Border IsVisible="{Binding SelectedRunspace.ShowEmbeddedHtml}"
-                      Background="{DynamicResource ThemeControlLowBrush}"
-                      CornerRadius="6"
-                      Padding="2">
-                <ContentControl x:Name="HtmlPaneHost"/>
-              </Border>
+          <Grid Margin="6">
+            <Border IsVisible="{Binding SelectedRunspace.ShowEmbeddedHtml}"
+                    Background="{DynamicResource ThemeControlLowBrush}"
+                    CornerRadius="6"
+                    Padding="2">
+              <ContentControl x:Name="HtmlPaneHost"/>
+            </Border>
 
-              <TabControl IsVisible="{Binding SelectedRunspace.ShowInlineHtmlFallback}"
-                          Classes="tool-tabs">
-                <TabItem Header="Structured">
-                  <ScrollViewer>
-                    <ItemsControl ItemsSource="{Binding SelectedRunspace.HtmlBlocks}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                          <ContentControl Content="{Binding}">
-                            <ContentControl.DataTemplates>
-                              <DataTemplate x:DataType="vm:HtmlHeadingBlockViewModel">
-                                <TextBlock Text="{Binding Text}" FontSize="{Binding FontSize}" FontWeight="Bold" TextWrapping="Wrap"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlParagraphBlockViewModel">
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlPreformattedBlockViewModel">
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlListBlockViewModel">
-                                <ItemsControl ItemsSource="{Binding Items}"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlTableBlockViewModel">
-                                <ItemsControl ItemsSource="{Binding Rows}"/>
-                              </DataTemplate>
-                            </ContentControl.DataTemplates>
-                          </ContentControl>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </ScrollViewer>
-                </TabItem>
-                <TabItem Header="Source">
-                  <TextBox Classes="workbench-input"
-                           AcceptsReturn="True"
-                           IsReadOnly="True"
-                           TextWrapping="Wrap"
-                           FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                           Text="{Binding SelectedRunspace.HtmlDocumentContent}"/>
-                </TabItem>
-              </TabControl>
-            </Grid>
-
-            <Expander Grid.Row="1"
-                      Header="Fallback"
-                      IsVisible="{Binding SelectedRunspace.ShowEmbeddedHtml}"
-                      IsExpanded="False">
-              <TabControl Classes="tool-tabs" Margin="0,4,0,0">
-                <TabItem Header="Structured">
-                  <ScrollViewer MaxHeight="220">
-                    <ItemsControl ItemsSource="{Binding SelectedRunspace.HtmlBlocks}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                          <ContentControl Content="{Binding}">
-                            <ContentControl.DataTemplates>
-                              <DataTemplate x:DataType="vm:HtmlHeadingBlockViewModel">
-                                <TextBlock Text="{Binding Text}" FontSize="{Binding FontSize}" FontWeight="Bold" TextWrapping="Wrap"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlParagraphBlockViewModel">
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlPreformattedBlockViewModel">
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlListBlockViewModel">
-                                <ItemsControl ItemsSource="{Binding Items}"/>
-                              </DataTemplate>
-                              <DataTemplate x:DataType="vm:HtmlTableBlockViewModel">
-                                <ItemsControl ItemsSource="{Binding Rows}"/>
-                              </DataTemplate>
-                            </ContentControl.DataTemplates>
-                          </ContentControl>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </ScrollViewer>
-                </TabItem>
-                <TabItem Header="Source">
-                  <TextBox Classes="workbench-input"
-                           AcceptsReturn="True"
-                           IsReadOnly="True"
-                           TextWrapping="Wrap"
-                           FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                           Text="{Binding SelectedRunspace.HtmlDocumentContent}"/>
-                </TabItem>
-              </TabControl>
-            </Expander>
+            <TabControl IsVisible="{Binding SelectedRunspace.ShowInlineHtmlFallback}"
+                        Classes="tool-tabs">
+              <TabItem Header="Structured">
+                <ScrollViewer>
+                  <ItemsControl ItemsSource="{Binding SelectedRunspace.HtmlBlocks}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <ContentControl Content="{Binding}">
+                          <ContentControl.DataTemplates>
+                            <DataTemplate x:DataType="vm:HtmlHeadingBlockViewModel">
+                              <TextBlock Text="{Binding Text}" FontSize="{Binding FontSize}" FontWeight="Bold" TextWrapping="Wrap"/>
+                            </DataTemplate>
+                            <DataTemplate x:DataType="vm:HtmlParagraphBlockViewModel">
+                              <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                            </DataTemplate>
+                            <DataTemplate x:DataType="vm:HtmlPreformattedBlockViewModel">
+                              <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                            </DataTemplate>
+                            <DataTemplate x:DataType="vm:HtmlListBlockViewModel">
+                              <ItemsControl ItemsSource="{Binding Items}"/>
+                            </DataTemplate>
+                            <DataTemplate x:DataType="vm:HtmlTableBlockViewModel">
+                              <ItemsControl ItemsSource="{Binding Rows}"/>
+                            </DataTemplate>
+                          </ContentControl.DataTemplates>
+                        </ContentControl>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </TabItem>
+              <TabItem Header="Source">
+                <TextBox Classes="workbench-input"
+                         AcceptsReturn="True"
+                         IsReadOnly="True"
+                         TextWrapping="Wrap"
+                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                         Text="{Binding SelectedRunspace.HtmlDocumentContent}"/>
+              </TabItem>
+            </TabControl>
           </Grid>
         </TabItem>
 

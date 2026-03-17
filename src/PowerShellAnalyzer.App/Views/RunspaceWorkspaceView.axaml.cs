@@ -93,8 +93,8 @@ public partial class RunspaceWorkspaceView : UserControl
         }
 
         _trackedRunspace.PreferEmbeddedHtml = !_htmlWebViewUnavailable;
-        _htmlWebView.HtmlContent = null;
-        _htmlWebView.Url = _trackedRunspace.HtmlDocumentUri;
+        _htmlWebView.Url = null;
+        _htmlWebView.HtmlContent = _trackedRunspace.HtmlDocumentContent;
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
