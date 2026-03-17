@@ -1500,6 +1500,20 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private static HelpContent NormalizeHelpContent(HelpContent help, string query)
     {
+        var normalizedDescription = help.DescriptionParagraphs?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [];
+        var normalizedExamples = help.Examples?
+            .Select(static example => new HelpExample(
+                example.Title ?? string.Empty,
+                example.Introduction?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+                example.Code ?? string.Empty,
+                example.Remarks?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? []))
+            .Where(static example => example.HasRenderableContent)
+            .ToArray() ?? [];
+        var normalizedOnlineHelpUri = string.IsNullOrWhiteSpace(help.OnlineHelpUri) ? null : help.OnlineHelpUri;
+        var normalizedRawText = help.RawText ?? string.Empty;
+        var isPartialLocalHelp = help.IsPartialLocalHelp
+            || DetectPartialLocalHelp(normalizedRawText, normalizedDescription, normalizedExamples, normalizedOnlineHelpUri);
+
         return new HelpContent(
             string.IsNullOrWhiteSpace(help.Query) ? query : help.Query,
             help.CommandName ?? query,
@@ -1509,7 +1523,7 @@ public sealed class PowerShellSession : IPowerShellSession
             string.IsNullOrWhiteSpace(help.AliasTarget) ? null : help.AliasTarget,
             help.Synopsis ?? string.Empty,
             help.SyntaxItems?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
-            help.DescriptionParagraphs?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
+            normalizedDescription,
             help.Parameters?.Select(static parameter => new HelpParameter(
                 parameter.Name ?? string.Empty,
                 parameter.TypeName ?? string.Empty,
@@ -1521,12 +1535,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 parameter.Aliases?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
                 parameter.DescriptionParagraphs?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? []))
                 .ToArray() ?? [],
-            help.Examples?.Select(static example => new HelpExample(
-                example.Title ?? string.Empty,
-                example.Introduction?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
-                example.Code ?? string.Empty,
-                example.Remarks?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? []))
-                .ToArray() ?? [],
+            normalizedExamples,
             help.InputTypes?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
             help.OutputTypes?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
             help.Notes?.Where(static item => !string.IsNullOrWhiteSpace(item)).ToArray() ?? [],
@@ -1535,8 +1544,30 @@ public sealed class PowerShellSession : IPowerShellSession
                 string.IsNullOrWhiteSpace(link.Uri) ? null : link.Uri))
                 .Where(static link => !string.IsNullOrWhiteSpace(link.Text) || !string.IsNullOrWhiteSpace(link.Uri))
                 .ToArray() ?? [],
-            string.IsNullOrWhiteSpace(help.OnlineHelpUri) ? null : help.OnlineHelpUri,
-            help.RawText ?? string.Empty);
+            normalizedOnlineHelpUri,
+            normalizedRawText,
+            isPartialLocalHelp,
+            help.HasOnlineEnrichment);
+    }
+
+    private static bool DetectPartialLocalHelp(
+        string rawText,
+        IReadOnlyList<string> descriptionParagraphs,
+        IReadOnlyList<HelpExample> examples,
+        string? onlineHelpUri)
+    {
+        if (string.IsNullOrWhiteSpace(onlineHelpUri))
+        {
+            return false;
+        }
+
+        if (rawText.Contains("only partial help", StringComparison.OrdinalIgnoreCase)
+            || rawText.Contains("Update-Help", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return descriptionParagraphs.Count == 0 || examples.Count == 0;
     }
 
     private static string BuildStructuredHelpScript(string commandName)

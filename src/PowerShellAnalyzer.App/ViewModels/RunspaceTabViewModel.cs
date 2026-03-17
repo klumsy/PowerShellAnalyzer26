@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Linq;
 using Avalonia.Controls;
 using LiveChartsCore;
 using LiveChartsCore.Kernel.Sketches;
@@ -345,6 +346,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(HasHelpRelatedLinks));
                 OnPropertyChanged(nameof(HasHelpRawText));
                 OnPropertyChanged(nameof(HasHelpOnlineLink));
+                OnPropertyChanged(nameof(HasHelpEnrichmentNote));
+                OnPropertyChanged(nameof(HelpEnrichmentNoteText));
                 OnPropertyChanged(nameof(HasHelpHeaderDetail));
                 OnPropertyChanged(nameof(HasHelpAlias));
                 OnPropertyChanged(nameof(HelpHeaderText));
@@ -366,7 +369,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public bool HasHelpParameters => HelpContent?.Parameters.Count > 0;
 
-    public bool HasHelpExamples => HelpContent?.Examples.Count > 0;
+    public bool HasHelpExamples => HelpContent?.Examples.Any(static example => example.HasRenderableContent) == true;
 
     public bool HasHelpInputs => HelpContent?.InputTypes.Count > 0;
 
@@ -379,6 +382,28 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool HasHelpRawText => !string.IsNullOrWhiteSpace(HelpContent?.RawText);
 
     public bool HasHelpOnlineLink => !string.IsNullOrWhiteSpace(HelpContent?.OnlineHelpUri);
+
+    public bool HasHelpEnrichmentNote =>
+        HelpContent?.HasOnlineEnrichment == true
+        || HelpContent?.IsPartialLocalHelp == true;
+
+    public string HelpEnrichmentNoteText
+    {
+        get
+        {
+            if (HelpContent?.HasOnlineEnrichment == true)
+            {
+                return "Examples and prose were enriched from online docs.";
+            }
+
+            if (HelpContent?.IsPartialLocalHelp == true)
+            {
+                return "Local help is partial for this topic. Open Web Help for the full reference.";
+            }
+
+            return string.Empty;
+        }
+    }
 
     public bool HasHelpHeaderDetail => !string.IsNullOrWhiteSpace(HelpHeaderDetailText);
 

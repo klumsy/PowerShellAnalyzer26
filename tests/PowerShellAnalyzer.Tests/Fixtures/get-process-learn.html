@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<body>
+  <div class="content">
+    <h1>Get-Process</h1>
+
+    <h2 id="syntax">Syntax</h2>
+    <pre><code class="lang-Syntax">Get-Process [[-Name] &lt;string[]&gt;] [-Module] [-FileVersionInfo] [&lt;CommonParameters&gt;]</code></pre>
+    <pre><code class="lang-Syntax">Get-Process -Id &lt;int[]&gt; [-Module] [-FileVersionInfo] [&lt;CommonParameters&gt;]</code></pre>
+
+    <h2 id="description">Description</h2>
+    <div>
+      <p>Without parameters, this cmdlet gets all processes on the local computer.</p>
+      <p>You can also specify a process by process name or process ID (PID).</p>
+    </div>
+
+    <h2 id="examples">Examples</h2>
+    <h3 id="example-1-get-a-list-of-all-running-processes-on-the-local-computer">Example 1: Get a list of all running processes on the local computer</h3>
+    <div>
+      <pre><code class="lang-powershell">Get-Process
+</code></pre>
+      <p>This command gets a list of all running processes on the local computer.</p>
+    </div>
+
+    <h3 id="example-2-display-detailed-information-about-one-or-more-processes">Example 2: Display detailed information about one or more processes</h3>
+    <div>
+      <pre><code class="lang-powershell">Get-Process winword, explorer | Format-List *
+</code></pre>
+      <p>This pipeline displays detailed information about the <code>winword</code> and <code>explorer</code> processes.</p>
+    </div>
+
+    <h2 id="parameters">Parameters</h2>
+    <h3 id="-name" class="font-family-monospace margin-top-lg margin-bottom-md">-Name</h3>
+    <p>Specifies one or more processes by process name. You can specify multiple process names separated by commas and use wildcard characters.</p>
+    <h4 id="name-properties">Parameter properties</h4>
+    <table class="table">
+      <tbody>
+        <tr><td>Type:</td><td>String[]</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="-id" class="font-family-monospace margin-top-lg margin-bottom-md">-Id</h3>
+    <p>Specifies one or more processes by process ID (PID).</p>
+    <h4 id="id-properties">Parameter properties</h4>
+    <table class="table">
+      <tbody>
+        <tr><td>Type:</td><td>Int32[]</td></tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

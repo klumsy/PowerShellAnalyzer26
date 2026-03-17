@@ -12,6 +12,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<ICommandTextEditService, CommandTextEditService>();
         services.AddSingleton<IHelpContentCache, HelpContentCache>();
         services.AddSingleton<IHtmlPresentationService, HtmlPresentationService>();
+        services.AddSingleton<IOnlineHelpEnrichmentService, OnlineHelpEnrichmentService>();
         services.AddSingleton<IObjectDisplayTextService, ObjectDisplayTextService>();
         services.AddSingleton<IObjectInspectionService, ObjectInspectionService>();
         services.AddSingleton<IResultTableProjectionService, ResultTableProjectionService>();

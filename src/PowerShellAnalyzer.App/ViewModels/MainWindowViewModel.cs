@@ -33,6 +33,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IHelpContentCache _helpContentCache;
     private readonly IObjectDisplayTextService _objectDisplayTextService;
     private readonly IObjectInspectionService _objectInspectionService;
+    private readonly IOnlineHelpEnrichmentService _onlineHelpEnrichmentService;
     private readonly Dictionary<RunspaceTabViewModel, ConsoleTranscriptBlockViewModel> _activeTranscriptBlocks = [];
     private readonly HashSet<RunspaceTabViewModel> _resultPresentationSync = [];
     private readonly IResultTableProjectionService _resultTableProjectionService;
@@ -50,6 +51,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ICommandTextEditService commandTextEditService,
         IHelpContentCache helpContentCache,
         IHtmlPresentationService htmlPresentationService,
+        IOnlineHelpEnrichmentService onlineHelpEnrichmentService,
         IObjectDisplayTextService objectDisplayTextService,
         IObjectInspectionService objectInspectionService,
         IResultTableProjectionService resultTableProjectionService,
@@ -64,6 +66,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _commandTextEditService = commandTextEditService;
         _helpContentCache = helpContentCache;
         _htmlPresentationService = htmlPresentationService;
+        _onlineHelpEnrichmentService = onlineHelpEnrichmentService;
         _objectDisplayTextService = objectDisplayTextService;
         _objectInspectionService = objectInspectionService;
         _resultTableProjectionService = resultTableProjectionService;
@@ -1035,14 +1038,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             var normalizedQuery = query.Trim();
             var help = await _helpContentCache
-                .GetOrAddAsync(normalizedQuery, cancellationToken => runspace.Session.GetHelpAsync(normalizedQuery, cancellationToken))
+                .GetOrAddAsync(
+                    normalizedQuery,
+                    async cancellationToken =>
+                    {
+                        var localHelp = await runspace.Session.GetHelpAsync(normalizedQuery, cancellationToken).ConfigureAwait(false);
+                        return await _onlineHelpEnrichmentService.EnrichAsync(localHelp, cancellationToken).ConfigureAwait(false);
+                    })
                 .ConfigureAwait(false);
 
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 runspace.HelpQuery = normalizedQuery;
                 runspace.HelpContent = help;
-                runspace.HelpStatusText = $"Loaded help for {help.CommandName}.";
+                runspace.HelpStatusText = help.HasOnlineEnrichment
+                    ? $"Loaded help for {help.CommandName} with online examples and prose."
+                    : help.IsPartialLocalHelp
+                        ? $"Loaded partial local help for {help.CommandName}. Open Web Help for the full reference."
+                    : $"Loaded help for {help.CommandName}.";
                 if (activateHelpTab)
                 {
                     runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Help;

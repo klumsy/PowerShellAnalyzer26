@@ -17,7 +17,9 @@ public sealed record HelpContent(
     IReadOnlyList<string> Notes,
     IReadOnlyList<HelpLink> RelatedLinks,
     string? OnlineHelpUri,
-    string RawText)
+    string RawText,
+    bool IsPartialLocalHelp = false,
+    bool HasOnlineEnrichment = false)
 {
     public bool HasOnlineHelp => !string.IsNullOrWhiteSpace(OnlineHelpUri);
 }
@@ -44,7 +46,20 @@ public sealed record HelpExample(
     string Title,
     IReadOnlyList<string> Introduction,
     string Code,
-    IReadOnlyList<string> Remarks);
+    IReadOnlyList<string> Remarks)
+{
+    public bool HasIntroduction => Introduction.Count > 0;
+
+    public bool HasCode => !string.IsNullOrWhiteSpace(Code);
+
+    public bool HasRemarks => Remarks.Count > 0;
+
+    public bool HasRenderableContent =>
+        !string.IsNullOrWhiteSpace(Title)
+        || HasIntroduction
+        || HasCode
+        || HasRemarks;
+}
 
 public sealed record HelpLink(
     string Text,
