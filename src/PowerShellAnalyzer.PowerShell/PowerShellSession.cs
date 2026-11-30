@@ -1108,15 +1108,21 @@ public sealed partial class PowerShellSession : IPowerShellSession
             using var completionPowerShell = System.Management.Automation.PowerShell.Create();
             completionPowerShell.Runspace = _runspace;
 
-            var items = RunWithoutBreakpoints(() =>
-                (editor ? LineCommentHelpCompletion.Complete(scriptText, cursorIndex, Complete) : null)
-                    ?? Complete(scriptText, cursorIndex));
+            var items = RunWithoutBreakpoints(() => editor
+                ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
+                : Complete(scriptText, cursorIndex));
 
             cancellationToken.ThrowIfCancellationRequested();
             return items;
 
             CompletionItem[] Complete(string text, int caret) =>
                 ProjectCompletions(CommandCompletion.CompleteInput(text, caret, options: null, completionPowerShell));
+
+            // Exact loaded-only lookup. A live alias masks the draft even without a reachable target.
+            bool HasLiveCommand(string name) => _runspace.SessionStateProxy.InvokeCommand.GetCommands(name,
+                    CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter | CommandTypes.Cmdlet | CommandTypes.Configuration,
+                    nameIsPattern: false)
+                .Any(static command => command.Visibility == SessionStateEntryVisibility.Public);
         }
         finally
         {

@@ -1,4 +1,5 @@
 using System.Management.Automation.Language;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.App.Editor;
 
@@ -10,7 +11,7 @@ internal static class EditorCompletionTrigger
     public static bool IsEligible(string text, int caret)
     {
         var typedOffset = caret - 1;
-        if (typedOffset < 0 || typedOffset >= text.Length)
+        if (typedOffset < 0 || typedOffset >= text.Length || !PowerShellScriptParseService.CanParseForEditorCompletion(text))
         {
             return false;
         }

@@ -37,6 +37,7 @@ public partial class DocumentEditorView : UserControl
     private CompletionWindow? _completionWindow;
     private CancellationTokenSource? _completionRefresh;
     private MainWindowViewModel? _completionOwner;
+    private RunspaceTabViewModel? _completionRunspace;
     private bool _completionIsExplicit;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
     private readonly DocumentMarkerMargin _markerMargin = new();
@@ -541,6 +542,14 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
+    private void OnCompletionRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped))
+        {
+            DismissCompletion();
+        }
+    }
+
     private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
         if (!Editor.TextArea.IsFocused || TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
@@ -629,7 +638,7 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel owner ||
+        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } owner ||
             !ReferenceEquals(owner.SelectedDocument, document))
         {
             return;
@@ -638,8 +647,10 @@ public partial class DocumentEditorView : UserControl
         using var refresh = new CancellationTokenSource();
         _completionRefresh = refresh;
         _completionOwner = owner;
+        _completionRunspace = runspace;
         _completionIsExplicit = !automatic;
         owner.PropertyChanged += OnCompletionOwnerPropertyChanged;
+        runspace.PropertyChanged += OnCompletionRunspacePropertyChanged;
         var text = Editor.Text;
         var caret = Editor.CaretOffset;
         try
@@ -655,7 +666,8 @@ public partial class DocumentEditorView : UserControl
 
             refresh.Token.ThrowIfCancellationRequested();
             var completions = await owner.GetEditorCompletionsAsync(text, caret, refresh.Token);
-            if (refresh.IsCancellationRequested || completions.Count == 0)
+            if (!ReferenceEquals(_completionRefresh, refresh) || refresh.IsCancellationRequested ||
+                !Editor.TextArea.IsFocused || completions.Count == 0)
             {
                 return;
             }
@@ -744,6 +756,11 @@ public partial class DocumentEditorView : UserControl
         {
             _completionOwner.PropertyChanged -= OnCompletionOwnerPropertyChanged;
             _completionOwner = null;
+        }
+        if (_completionRunspace is not null)
+        {
+            _completionRunspace.PropertyChanged -= OnCompletionRunspacePropertyChanged;
+            _completionRunspace = null;
         }
 
         var refresh = _completionRefresh;

@@ -117,7 +117,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         }
     }
 
-    private static CommandSignatureContext? FindCommand(string source, int caret, bool includeDraft, ScriptBlockAst script,
+    internal static CommandSignatureContext? FindCommand(string source, int caret, bool includeDraft, ScriptBlockAst script,
         Token[] tokens, ParseError[] errors)
     {
         // The parser reports a zero-width MissingExpression after an unfinished comma.
@@ -160,20 +160,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     private static FunctionDefinitionAst? FindDraftFunction(
         ScriptBlockAst script, CommandAst command, string name, Token[] tokens, ParseError[] errors)
     {
-        if (script.EndBlock is not { Unnamed: true } end)
-        {
-            return null;
-        }
-
-        // A nested script block can have its own command shadowing rules. This slice
-        // only describes declarations and invocations in the root script's scope.
-        var scope = command.Parent;
-        while (scope is not null and not ScriptBlockAst)
-        {
-            scope = scope.Parent;
-        }
-
-        if (!ReferenceEquals(scope, script))
+        if (!IsRootInvocation(script, command))
         {
             return null;
         }
@@ -181,26 +168,72 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         var commandStart = command.Extent.StartOffset;
         var matches = script.FindAll(node => node is FunctionDefinitionAst function &&
             function.Extent.StartOffset < commandStart &&
-            string.Equals(function.Name[(function.Name.LastIndexOf(':') + 1)..], name, StringComparison.OrdinalIgnoreCase),
+            string.Equals(UnqualifiedName(function), name, StringComparison.OrdinalIgnoreCase),
             searchNestedScriptBlocks: true).Take(2).ToArray();
-        if (matches is not [FunctionDefinitionAst { IsFilter: false, IsWorkflow: false } definition] ||
-            !ReferenceEquals(definition.Parent, end) ||
-            !string.Equals(definition.Name, name, StringComparison.OrdinalIgnoreCase) ||
+        return matches is [FunctionDefinitionAst definition] &&
+            IsRootDeclaration(script, definition, GetFunctionNameToken(definition, tokens), tokens, errors, commandStart)
+            ? definition : null;
+    }
+
+    internal static string UnqualifiedName(FunctionDefinitionAst definition) =>
+        definition.Name[(definition.Name.LastIndexOf(':') + 1)..];
+
+    internal static bool IsRootInvocation(ScriptBlockAst script, CommandAst command)
+    {
+        // A nested script block can have its own command shadowing rules.
+        var scope = command.Parent;
+        while (scope is not null and not ScriptBlockAst)
+        {
+            scope = scope.Parent;
+        }
+
+        return script.EndBlock is { Unnamed: true } && ReferenceEquals(scope, script);
+    }
+
+    internal static bool IsRootDeclaration(ScriptBlockAst script, FunctionDefinitionAst definition,
+        Token? nameToken, Token[] tokens, ParseError[] errors, int commandStart)
+    {
+        if (definition.IsFilter || definition.IsWorkflow ||
+            !ReferenceEquals(definition.Parent, script.EndBlock) ||
+            !IsSimpleName(definition.Name.AsSpan(), allowDots: false) ||
             definition.Extent.EndOffset > commandStart ||
             errors.Any(error => error.Extent.StartOffset < definition.Extent.EndOffset &&
                 error.Extent.EndOffset >= definition.Extent.StartOffset))
         {
-            return null;
+            return false;
         }
 
         // The name on the AST is decoded; require the literal bare spelling in source.
-        var keyword = Array.FindIndex(tokens, token => token.Extent.StartOffset == definition.Extent.StartOffset);
-        return keyword >= 0 && tokens[keyword].Kind == TokenKind.Function &&
-            keyword + 1 < tokens.Length &&
-            string.Equals(tokens[keyword + 1].Text, definition.Name, StringComparison.OrdinalIgnoreCase) &&
-            tokens.Any(token => token.Kind == TokenKind.RCurly && token.Extent.EndOffset == definition.Extent.EndOffset)
-            ? definition
-            : null;
+        return string.Equals(nameToken?.Text, definition.Name, StringComparison.OrdinalIgnoreCase) &&
+            tokens.Any(token => token.Kind == TokenKind.RCurly && token.Extent.EndOffset == definition.Extent.EndOffset);
+    }
+
+    internal static Token? GetFunctionNameToken(FunctionDefinitionAst definition, IReadOnlyList<Token> tokens)
+    {
+        var offset = definition.Extent.StartOffset;
+        for (var i = 0; i + 1 < tokens.Count && tokens[i].Extent.StartOffset <= offset; i++)
+        {
+            if (tokens[i] is StringExpandableToken { NestedTokens: { } nested } stringToken &&
+                offset < stringToken.Extent.EndOffset && GetFunctionNameToken(definition, nested) is { } name)
+            {
+                return name;
+            }
+
+            if (tokens[i].Extent.StartOffset == offset &&
+                tokens[i].Kind is TokenKind.Function or TokenKind.Filter or TokenKind.Workflow)
+            {
+                for (var j = i + 1; j < tokens.Count && tokens[j].Extent.StartOffset < definition.Body.Extent.StartOffset; j++)
+                {
+                    if (tokens[j].Kind is not (TokenKind.Comment or TokenKind.NewLine or TokenKind.LineContinuation))
+                    {
+                        return tokens[j];
+                    }
+                }
+                return null;
+            }
+        }
+
+        return null;
     }
 
     public static bool IsCommandName(string name)

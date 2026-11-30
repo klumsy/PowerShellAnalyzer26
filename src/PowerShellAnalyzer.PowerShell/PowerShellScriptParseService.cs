@@ -6,6 +6,10 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed class PowerShellScriptParseService : IScriptParseService
 {
+    // Automatic completion also parses to classify the typed character.
+    public static bool CanParseForEditorCompletion(string scriptText) =>
+        !EditorDraftCompletion.MayContainDeclaration(scriptText) || CommandSignatureContext.CanParseWithoutDiscovery(scriptText);
+
     public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
         Task.Run(() =>
         {

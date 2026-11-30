@@ -1,0 +1,123 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class EditorDraftCompletionUiTests
+{
+    private const string Definition = """
+        function Get-PsaDraftWidget {
+            param([string]$Destination, [string]$Detail)
+            throw 'Completion must not run this function'
+        }
+
+
+        """;
+    private const string Suffix = " | Out-Null # keep this";
+
+    [AvaloniaFact]
+    public async Task KeyboardCompletionInsertsTheDraftNameAndParameterWithoutRunningIt()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1080;
+        shell.Window.Height = 780;
+        var document = shell.ViewModel.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+
+        document.Text = Definition + "Get-PsaDrTypo" + Suffix;
+        document.CaretOffset = (Definition + "Get-PsaDr").Length;
+        Assert.True(view.FocusEditor());
+        Complete(shell);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(["Get-PsaDraftWidget"], view.VisibleCompletionItems);
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Assert.Equal(Definition + "Get-PsaDraftWidget" + Suffix, document.Text);
+        Assert.Equal((Definition + "Get-PsaDraftWidget").Length, editor.CaretOffset);
+
+        const string parameterPrefix = Definition + "Get-PsaDraftWidget -";
+        document.Text = parameterPrefix + Suffix;
+        document.CaretOffset = parameterPrefix.Length;
+        shell.Window.KeyTextInput("D");
+        await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants()
+            .OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        Assert.Equal(["-Destination", "-Detail"], view.VisibleCompletionItems);
+        Assert.Equal(parameterPrefix + "D" + Suffix, document.Text);
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(shell.Window);
+        Assert.Contains("draft function", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-draft-completions.png", shell.ContentRoot)));
+
+        shell.Window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.Equal(parameterPrefix + "Detail" + Suffix, document.Text);
+        Assert.Equal((parameterPrefix + "Detail").Length, editor.CaretOffset);
+        Assert.False(view.IsCompletionWindowOpen);
+        Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
+    public async Task SwitchingDocumentsOrEditingNeverReusesADraftAndTheCommandBarCannotSeeIt()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var owner = shell.ViewModel;
+        var document = owner.SelectedDocument!;
+        var runspace = owner.SelectedRunspace!;
+        var commandBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        const string query = "Get-PsaDraftWidget -D";
+        document.Text = Definition + query;
+        document.CaretOffset = document.Text.Length;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(view.FocusEditor());
+        Complete(shell);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        runspace.IsBusy = true;
+        Assert.False(view.IsCompletionWindowOpen);
+        runspace.IsBusy = false;
+        Complete(shell);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+
+        owner.NewDocumentCommand.Execute(null);
+        Assert.False(view.IsCompletionWindowOpen);
+        var other = owner.SelectedDocument!;
+        other.Text = query;
+        other.CaretOffset = query.Length;
+        view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(view.FocusEditor());
+        Complete(shell);
+        await AssertNoSuggestionsAsync();
+
+        owner.SelectedDocument = document;
+        view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(view.FocusEditor());
+        Complete(shell);
+        document.Text = query;
+        document.CaretOffset = query.Length;
+        await AssertNoSuggestionsAsync();
+
+        document.Text = Definition + query;
+        Assert.True(commandBox.Focus());
+        commandBox.Text = query;
+        commandBox.CaretIndex = query.Length;
+        Complete(shell);
+        await AssertNoSuggestionsAsync();
+        Assert.Equal(query, commandBox.Text);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        async Task AssertNoSuggestionsAsync()
+        {
+            // Use the same session gate to allow outstanding native completion work to finish.
+            await runspace.Session.CompleteAsync(query, query.Length, TestContext.Current.CancellationToken);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
+            Assert.False(view.IsCompletionWindowOpen);
+            Assert.Empty(runspace.CommandSuggestions);
+        }
+    }
+
+    private static void Complete(UiShellHandle shell) =>
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+}
