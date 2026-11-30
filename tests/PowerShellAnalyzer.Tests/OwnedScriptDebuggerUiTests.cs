@@ -500,8 +500,13 @@ public sealed class OwnedScriptDebuggerUiTests
                 await UiTestHost.WaitForAsync(() => ReferenceEquals(hits.SelectedItem, debugger.TraceCaptures[1]) &&
                     ReferenceEquals(values.ItemsSource, debugger.TraceCaptures[1].Values));
                 Assert.Equal(stop, debugger.StopId);
+                Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+                Assert.Contains("owned visit 2", await window.Clipboard!.TryGetTextAsync());
                 Press(window, Key.Tab, PhysicalKey.Tab);
                 Assert.True(values.IsKeyboardFocusWithin);
+                values.SelectedItem = debugger.TraceCaptures[1].Values[3];
+                Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+                Assert.Equal(new string('x', 512), await window.Clipboard!.TryGetTextAsync());
                 Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-trace-captures-640x480.png", shell.ContentRoot)));
             }
             else

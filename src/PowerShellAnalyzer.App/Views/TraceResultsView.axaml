@@ -67,6 +67,8 @@
                     ItemsSource="{Binding TraceCaptures}" SelectedItem="{Binding SelectedTraceCapture, Mode=OneWay}"
                     SelectionChanged="OnTraceCaptureChanged"
                     AutomationProperties.Name="Trace hits" HeadersVisibility="Column"
+                    AutomationProperties.HelpText="Press Ctrl/Cmd+C or open a row menu to copy the captured details."
+                    ClipboardCopyMode="None"
                     IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single"
                     CanUserSortColumns="False" RowHeight="35">
             <DataGrid.Columns>
@@ -117,6 +119,8 @@
                     IsVisible="{Binding SelectedTraceCapture.HasValues, FallbackValue=False}"
                     ItemsSource="{Binding SelectedTraceCapture.Values}"
                     AutomationProperties.Name="Captured variable values" HeadersVisibility="Column"
+                    AutomationProperties.HelpText="Press Ctrl/Cmd+C to copy the captured value, or add Shift to copy its details."
+                    ClipboardCopyMode="None"
                     IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False">
             <DataGrid.Columns>
               <DataGridTextColumn x:DataType="models:TracepointValue" Header="Variable" Width="*" MinWidth="64" Binding="{Binding Name}"/>

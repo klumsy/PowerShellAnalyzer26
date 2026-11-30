@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -17,6 +18,88 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class TraceResultsUiTests
 {
+    [AvaloniaFact]
+    public async Task TraceGridsCopyExactCapturesAndRetireMenusWhenTheCaptureIsCleared()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1080;
+        window.Height = 840;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        var path = Path.Combine(shell.ContentRoot, "trace-source.ps1");
+        var first = new TracepointValue("Payload", "System.String", "  data\nsecond line  ", true);
+        var other = new TracepointValue("Empty", "System.String", "", true);
+        runspace.RecordTracepointHit(new TracepointHitEvent(new TracepointHit(12, 7, path, 9,
+            "Captured literal $Payload", [first, other]), DateTimeOffset.UtcNow));
+        await ToggleTraceAsync(shell);
+        var view = FindView(shell);
+        var hits = view.FindControl<DataGrid>("TraceCaptureGrid")!;
+        var values = view.FindControl<DataGrid>("TraceValuesGrid")!;
+        await UiTestHost.WaitForAsync(() => IsFullyVisibleRow(hits, row => row is TracepointHitViewModel { Number: 1 }) &&
+            IsFullyVisibleRow(values, value => ReferenceEquals(value, other)));
+        var clipboard = window.Clipboard!;
+        Assert.True(hits.Focus());
+        Copy(window);
+        var details = await clipboard.TryGetTextAsync();
+        Assert.Contains("Captured literal $Payload", details);
+        Assert.Contains("Breakpoint #12, native hit 7", details);
+        Assert.Contains(path + ":9", details);
+        Assert.Contains(first.DisplayValue, details);
+
+        var valueRow = values.GetVisualDescendants().OfType<DataGridRow>().Single(row => ReferenceEquals(row.DataContext, first));
+        var hit = runspace.SelectedTraceCapture;
+        values.SelectedItem = first;
+        Assert.True(values.Focus());
+        Copy(window);
+        Assert.Equal(first.DisplayValue, await clipboard.TryGetTextAsync());
+        values.SelectedItem = other;
+        Copy(window);
+        Assert.Equal(string.Empty, await clipboard.TryGetTextAsync());
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        window.KeyRelease(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        await UiTestHost.WaitForAsync(() => values.ContextMenu is { IsOpen: true } opened &&
+            opened.Items[0] is MenuItem { Bounds.Width: > 0 });
+        var keyboardMenu = TopLevel.GetTopLevel(Assert.IsType<MenuItem>(values.ContextMenu!.Items[0]))!;
+        keyboardMenu.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        keyboardMenu.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => values.ContextMenu is null);
+
+        var point = valueRow.TranslatePoint(new Point(valueRow.Bounds.Width / 2, valueRow.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(point, MouseButton.Right);
+        window.MouseUp(point, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => values.ContextMenu is { IsOpen: true });
+        var menu = values.ContextMenu!;
+        var action = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Copy Value Details"));
+        await UiTestHost.WaitForAsync(() => action.Bounds.Width > 0);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "trace-captured-value-menu.png", shell.ContentRoot)));
+        var popup = TopLevel.GetTopLevel(action)!;
+        var click = action.TranslatePoint(new Point(action.Bounds.Width / 2, action.Bounds.Height / 2), popup)!.Value;
+        popup.MouseDown(click, MouseButton.Left);
+        popup.MouseUp(click, MouseButton.Left);
+        Assert.Equal($"Variable: Payload\nType: System.String\nValue: {first.DisplayValue}", await clipboard.TryGetTextAsync());
+        Assert.Same(hit, runspace.SelectedTraceCapture);
+        Assert.Same(other, values.SelectedItem);
+        await UiTestHost.WaitForAsync(() => values.ContextMenu is null);
+
+        window.MouseDown(point, MouseButton.Right);
+        window.MouseUp(point, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => values.ContextMenu is { IsOpen: true });
+        action = Assert.Single(values.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Copy Value"));
+        await clipboard.SetTextAsync("unmodified");
+        runspace.ClearTraceCaptures();
+        await UiTestHost.WaitForAsync(() => values.ContextMenu is null || !values.ContextMenu.IsOpen);
+        action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal("unmodified", await clipboard.TryGetTextAsync());
+
+        static void Copy(Window target)
+        {
+            target.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
+            target.KeyRelease(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
+        }
+    }
+
     [AvaloniaFact]
     public async Task TraceLimitIsVisibleAndClosingTracePreservesTheHierarchy()
     {

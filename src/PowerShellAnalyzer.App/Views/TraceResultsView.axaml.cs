@@ -27,6 +27,8 @@ public partial class TraceResultsView : UserControl
     public TraceResultsView()
     {
         InitializeComponent();
+        TraceGridClipboard.Attach(TraceCaptureGrid, values: false, GetTraceProjection);
+        TraceGridClipboard.Attach(TraceValuesGrid, values: true, GetTraceProjection);
         DataContextChanged += (_, _) =>
         {
             UpdatePaneVisibility();
@@ -35,6 +37,9 @@ public partial class TraceResultsView : UserControl
         TraceCaptureGrid.SizeChanged += OnTraceGridSizeChanged;
         TraceValuesGrid.SizeChanged += OnTraceGridSizeChanged;
     }
+
+    private TraceGridClipboard.Projection? GetTraceProjection() => DataContext is RunspaceTabViewModel { IsTraceResultsMode: true } runspace
+        ? new(runspace, runspace.TraceCaptures, runspace.SelectedTraceCapture) : null;
 
     private void OnTraceGridSizeChanged(object? sender, SizeChangedEventArgs e)
     {

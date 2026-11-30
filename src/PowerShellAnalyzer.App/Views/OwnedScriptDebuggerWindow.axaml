@@ -152,8 +152,9 @@
                         IsVisible="{Binding HasTraceCaptures}" ItemsSource="{Binding TraceCaptures}"
                         SelectedItem="{Binding SelectedTraceCapture, Mode=TwoWay}"
                         IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
+                        ClipboardCopyMode="None"
                         AutomationProperties.Name="Private trace hits"
-                        AutomationProperties.HelpText="Use Up and Down to select a capture, then Tab to its values.">
+                        AutomationProperties.HelpText="Use Up and Down to select a capture. Ctrl/Cmd+C copies its details; Tab moves to values.">
                 <DataGrid.Columns>
                   <DataGridTextColumn x:DataType="vm:TracepointHitViewModel" Header="#" Width="36" Binding="{Binding Number}"/>
                   <DataGridTextColumn x:DataType="vm:TracepointHitViewModel" Header="Source" Width="*" Binding="{Binding Location}"/>
@@ -166,12 +167,13 @@
                         RowHeight="20" ColumnHeaderHeight="20"
                         IsVisible="{Binding !!SelectedTraceValues.Count}" ItemsSource="{Binding SelectedTraceValues}"
                         IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
-                        AutomationProperties.Name="Values for the selected private trace hit">
+                        ClipboardCopyMode="None"
+                        AutomationProperties.Name="Values for the selected private trace hit"
+                        AutomationProperties.HelpText="Press Ctrl/Cmd+C to copy the captured value, or add Shift to copy its details.">
                 <DataGrid.Columns>
                   <DataGridTextColumn x:DataType="models:TracepointValue" Header="Name" Width="*" Binding="{Binding Name}"/>
                   <DataGridTextColumn x:DataType="models:TracepointValue" Header="Type" Width="*" Binding="{Binding TypeName}"/>
-                  <DataGridTemplateColumn x:DataType="models:TracepointValue" Header="Value" Width="1.4*"
-                                          ClipboardContentBinding="{Binding DisplayValue}">
+                  <DataGridTemplateColumn x:DataType="models:TracepointValue" Header="Value" Width="1.4*">
                     <DataGridTemplateColumn.CellTemplate>
                       <DataTemplate x:DataType="models:TracepointValue">
                         <TextBlock Text="{Binding DisplayValue}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0">

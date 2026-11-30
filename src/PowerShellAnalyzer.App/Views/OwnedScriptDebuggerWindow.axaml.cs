@@ -28,7 +28,12 @@ public partial class OwnedScriptDebuggerWindow : Window
         OwnedDebugFrames.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugLocals.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugLocalsFilter.AddHandler(KeyDownEvent, OnLocalsFilterKeyDown, RoutingStrategies.Tunnel);
+        TraceGridClipboard.Attach(OwnedDebugTraceHits, values: false, GetTraceProjection);
+        TraceGridClipboard.Attach(OwnedDebugTraceValues, values: true, GetTraceProjection);
     }
+
+    private TraceGridClipboard.Projection? GetTraceProjection() => DataContext is OwnedScriptDebuggerViewModel { IsTracePaneOpen: true } debugger
+        ? new(debugger, debugger.TraceCaptures, debugger.SelectedTraceCapture) : null;
 
     private void SetReviewOwner(OwnedScriptDebuggerViewModel? debugger)
     {
