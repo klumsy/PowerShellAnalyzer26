@@ -10,10 +10,11 @@ public sealed partial class PowerShellSession
 {
     private HostInteraction? _hostInteraction;
 
-    private sealed class HostInteraction(ChannelWriter<SessionEvent> writer, CancellationToken cancellation)
+    private sealed class HostInteraction(ChannelWriter<SessionEvent> writer, CancellationToken cancellation, OwnedDebugLease? lease)
     {
         public ChannelWriter<SessionEvent> Writer { get; } = writer;
         public CancellationToken Cancellation { get; } = cancellation;
+        public OwnedDebugLease? Lease { get; } = lease;
         public bool Retired { get; private set; }
         public PendingHostPrompt? Pending { get; set; }
 
@@ -29,12 +30,15 @@ public sealed partial class PowerShellSession
         public TaskCompletionSource<HostPromptResponse?> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    public bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response)
+    public bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => TryReplyToHostPrompt(requestId, response, null);
+
+    private bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response, OwnedDebugLease? lease)
     {
         lock (_pipelineSync)
         {
-            if (_disposed || _isDebuggerStopped || _hostInteraction is not { Retired: false, Pending: { } pending } owner ||
-                owner.Cancellation.IsCancellationRequested || pending.Request.Id != requestId || pending.Reply.Task.IsCompleted)
+            if (_disposed || _hostInteraction is not { Retired: false, Pending: { } pending } owner ||
+                !ReferenceEquals(owner.Lease, lease) || owner.Cancellation.IsCancellationRequested ||
+                pending.Request.Id != requestId || pending.Reply.Task.IsCompleted || !CanUseHostInteraction(owner))
             {
                 return false;
             }
@@ -71,18 +75,25 @@ public sealed partial class PowerShellSession
         }
     }
 
-    public async Task<bool> TryCancelHostPromptAsync(Guid requestId)
+    public Task<bool> TryCancelHostPromptAsync(Guid requestId) => TryCancelHostPromptAsync(requestId, null);
+
+    private async Task<bool> TryCancelHostPromptAsync(Guid requestId, OwnedDebugLease? lease)
     {
         System.Management.Automation.PowerShell pipeline;
         lock (_pipelineSync)
         {
             if (_disposed || _activePowerShell is not { } active ||
                 _hostInteraction is not { Retired: false, Pending: { } pending } owner ||
-                pending.Request.Id != requestId || pending.Reply.Task.IsCompleted)
+                !ReferenceEquals(owner.Lease, lease) || owner.Cancellation.IsCancellationRequested ||
+                pending.Request.Id != requestId || pending.Reply.Task.IsCompleted || !CanUseHostInteraction(owner))
             {
                 return false;
             }
             pipeline = _pipelineStopRequested = active;
+            if (lease is not null && _debuggerEntry is { } entry)
+            {
+                entry.StopRequested = true;
+            }
             owner.Retire();
         }
         await StopPipelineAsync(pipeline).ConfigureAwait(false);
@@ -97,6 +108,24 @@ public sealed partial class PowerShellSession
         }
     }
 
+    // The caller holds _pipelineSync, so a detach cannot interleave with prompt admission.
+    private bool HasOwnedHostPrompt(OwnedDebugLease lease) =>
+        _hostInteraction is { Pending: not null } interaction && ReferenceEquals(interaction.Lease, lease);
+
+    private bool CanUseHostInteraction(HostInteraction interaction)
+    {
+        if (interaction.Lease is not { } lease)
+        {
+            return !_isDebuggerStopped;
+        }
+
+        lock (_debugSync)
+        {
+            return OwnsRunningInvocation(lease) && !_isDebuggerStopped && !_runspace.Debugger.InBreakpoint &&
+                lease.Invocation.EvaluatingCondition is null;
+        }
+    }
+
     private HostPromptResponse WaitForHostReply(HostPromptKind kind, string title, string message,
         IReadOnlyList<HostPromptChoice>? choices = null, int? defaultChoice = null, HostPromptCredential? credential = null,
         IReadOnlyList<HostPromptField>? fields = null)
@@ -105,14 +134,18 @@ public sealed partial class PowerShellSession
         PendingHostPrompt pending;
         lock (_pipelineSync)
         {
-            if (_isDebuggerStopped || _hostInteraction is not { } interaction)
+            if (_hostInteraction is not { } interaction)
             {
-                throw new HostException("Interactive input is only available while running a script or command in the workbench.");
+                throw HostInputUnavailable();
             }
             owner = interaction;
             if (_disposed || owner.Retired || owner.Cancellation.IsCancellationRequested)
             {
                 throw new PipelineStoppedException();
+            }
+            if (!CanUseHostInteraction(owner))
+            {
+                throw HostInputUnavailable();
             }
             if (owner.Pending is not null)
             {
@@ -134,7 +167,7 @@ public sealed partial class PowerShellSession
             lock (_pipelineSync)
             {
                 if (received is null || owner.Retired || owner.Cancellation.IsCancellationRequested ||
-                    _disposed || !ReferenceEquals(_hostInteraction, owner))
+                    _disposed || owner.Lease is not null && OwnedLaunchDisposalRequested || !ReferenceEquals(_hostInteraction, owner))
                 {
                     (received as HostPromptResponse.Secret)?.Value.Dispose();
                     (received as HostPromptResponse.Credential)?.Password.Dispose();
@@ -156,6 +189,9 @@ public sealed partial class PowerShellSession
             }
         }
     }
+
+    private static HostException HostInputUnavailable() =>
+        new("Interactive input is only available during a workbench run or a private debugger invocation that still owns input.");
 
     private string ReadHostLine(string title, string message) =>
         ((HostPromptResponse.Line)WaitForHostReply(HostPromptKind.Text, title, message)).Value;

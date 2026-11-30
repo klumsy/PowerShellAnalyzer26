@@ -61,7 +61,7 @@ public sealed partial class PowerShellSession
                 new OwnedDebugIdentity(Environment.ProcessId, _runspace.InstanceId, Guid.NewGuid()),
                 new ExecutionRequest($"& '{path.Replace("'", "''", StringComparison.Ordinal)}'", ExecutionKind.File,
                     Path.GetFileName(path), path, AddToHistory: false, StartInDebugger: true, StepAtEntry: true,
-                    ExpectedSavedFileText: expectedSource), breakpoints);
+                    ExpectedSavedFileText: expectedSource) { AllowHostInteraction = true }, breakpoints);
         }
     }
 
@@ -193,49 +193,47 @@ public sealed partial class PowerShellSession
     private bool TryDetachOwnedDebugLease(OwnedDebugLease lease, long? expectedStopId)
     {
         NativePowerShell? pendingPause = null;
-        lock (_debugSync)
+        lock (_pipelineSync)
         {
-            if (!OwnsRunningInvocation(lease) || lease.Invocation.PauseArming || lease.Invocation.PauseStepOutPending ||
-                lease.Invocation.EvaluatingCondition is not null || _debuggerPauseRequested && _runspace.Debugger.InBreakpoint)
+            lock (_debugSync)
             {
-                return false;
-            }
-
-            // Null means running-only, not "whichever stop happens to be current".
-            if (_debugResumeSource is { } resume)
-            {
-                if (expectedStopId is not > 0 || _completionDebugStop?.StopId != expectedStopId ||
-                    !resume.TrySetResult(DebugResumeActionKind.Continue))
+                // Host admission takes the same locks in this order. Detach must not orphan a request.
+                if (!OwnsRunningInvocation(lease) || HasOwnedHostPrompt(lease) || lease.Invocation.PauseArming ||
+                    lease.Invocation.PauseStepOutPending || lease.Invocation.EvaluatingCondition is not null ||
+                    _debuggerPauseRequested && _runspace.Debugger.InBreakpoint)
                 {
                     return false;
                 }
-            }
-            else if (expectedStopId is not null)
-            {
-                return false;
-            }
 
-            lease.Retire(OwnedDebugLeaseEnd.Detached);
-            if (_debuggerPauseRequested)
-            {
-                _debuggerPauseRequested = false;
-                pendingPause = lease.Invocation.Pipeline;
-            }
-        }
-
-        // The lease is no longer allowed to publish a stop. Disarm native stepping
-        // only while the same invocation is still bound, never under the stop lock.
-        if (pendingPause is not null)
-        {
-            lock (_pipelineSync)
-            {
-                if (ReferenceEquals(_activePowerShell, pendingPause))
+                // Null means running-only, not "whichever stop happens to be current".
+                if (_debugResumeSource is { } resume)
                 {
-                    OwnedDebuggerLocalPause.Disarm(_runspace.Debugger);
+                    if (expectedStopId is not > 0 || _completionDebugStop?.StopId != expectedStopId ||
+                        !resume.TrySetResult(DebugResumeActionKind.Continue))
+                    {
+                        return false;
+                    }
+                }
+                else if (expectedStopId is not null)
+                {
+                    return false;
+                }
+
+                lease.Retire(OwnedDebugLeaseEnd.Detached);
+                if (_debuggerPauseRequested)
+                {
+                    _debuggerPauseRequested = false;
+                    pendingPause = lease.Invocation.Pipeline;
                 }
             }
+
+            // Disarm native stepping while the invocation is still bound, never under the stop lock.
+            if (pendingPause is not null && ReferenceEquals(_activePowerShell, pendingPause))
+            {
+                OwnedDebuggerLocalPause.Disarm(_runspace.Debugger);
+            }
+            return true;
         }
-        return true;
     }
 
     internal sealed class OwnedDebugInvocation(PowerShellSession owner, OwnedDebugIdentity identity, ExecutionRequest request,
@@ -293,6 +291,9 @@ public sealed partial class PowerShellSession
         }
 
         internal bool TryDetach(long? expectedStopId) => Invocation.Owner.TryDetachOwnedDebugLease(this, expectedStopId);
+        internal bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) =>
+            Invocation.Owner.TryReplyToHostPrompt(requestId, response, this);
+        internal Task<bool> TryCancelHostPromptAsync(Guid requestId) => Invocation.Owner.TryCancelHostPromptAsync(requestId, this);
         internal Task<bool> TryPauseAsync() => Invocation.Owner.RequestDebuggerPauseCoreAsync(this, CancellationToken.None);
         internal void Retire(OwnedDebugLeaseEnd reason) => _completion.TrySetResult(reason);
     }

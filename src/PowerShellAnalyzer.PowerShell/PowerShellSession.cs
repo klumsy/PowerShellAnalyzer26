@@ -248,7 +248,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             ? new DebuggerEntry(wrapper.Script,
                 request.StepAtEntry, lockDuringAuthorization ? expectedDebugPath : null)
             : null;
-        var hostInteraction = request.AllowHostInteraction && ownedInvocation is null ? new HostInteraction(channel.Writer, cancellationToken) : null;
+        var hostInteraction = request.AllowHostInteraction
+            ? new HostInteraction(channel.Writer, cancellationToken, ownedInvocation?.Lease) : null;
         lock (_pipelineSync)
         {
             if (ownedInvocation is not null)

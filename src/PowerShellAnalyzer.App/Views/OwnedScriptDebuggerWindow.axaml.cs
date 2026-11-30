@@ -12,7 +12,7 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class OwnedScriptDebuggerWindow : Window
 {
     private bool _allowClose;
-    private OwnedScriptDebuggerViewModel? _reviewOwner;
+    private OwnedScriptDebuggerViewModel? _debuggerOwner;
     private bool _showingReview;
     private bool _reviewFocusPending;
     private int _reviewFocusRevision;
@@ -20,8 +20,9 @@ public partial class OwnedScriptDebuggerWindow : Window
     public OwnedScriptDebuggerWindow()
     {
         InitializeComponent();
-        DataContextChanged += (_, _) => SetReviewOwner(DataContext as OwnedScriptDebuggerViewModel);
-        Closed += (_, _) => SetReviewOwner(null);
+        ConfigureOwnedHostPrompt();
+        DataContextChanged += (_, _) => SetDebuggerOwner(DataContext as OwnedScriptDebuggerViewModel);
+        Closed += (_, _) => SetDebuggerOwner(null);
         Activated += (_, _) => RetryReviewFocus();
         AddHandler(KeyDownEvent, OnReviewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnStopNavigationKeyDown, RoutingStrategies.Tunnel);
@@ -35,27 +36,36 @@ public partial class OwnedScriptDebuggerWindow : Window
     private TraceGridClipboard.Projection? GetTraceProjection() => DataContext is OwnedScriptDebuggerViewModel { IsTracePaneOpen: true } debugger
         ? new(debugger, debugger.TraceCaptures, debugger.SelectedTraceCapture) : null;
 
-    private void SetReviewOwner(OwnedScriptDebuggerViewModel? debugger)
+    private void SetDebuggerOwner(OwnedScriptDebuggerViewModel? debugger)
     {
-        if (_reviewOwner is not null)
+        if (_debuggerOwner is not null)
         {
-            _reviewOwner.PropertyChanged -= OnReviewStateChanged;
+            _debuggerOwner.PropertyChanged -= OnDebuggerStateChanged;
         }
         _reviewFocusRevision++;
-        _reviewOwner = debugger;
+        _debuggerOwner = debugger;
         _showingReview = false;
         _reviewFocusPending = false;
         if (debugger is not null)
         {
-            debugger.PropertyChanged += OnReviewStateChanged;
-            OnReviewStateChanged(debugger, new PropertyChangedEventArgs(string.Empty));
+            debugger.PropertyChanged += OnDebuggerStateChanged;
         }
+        OnDebuggerStateChanged(debugger, new PropertyChangedEventArgs(string.Empty));
     }
 
-    private void OnReviewStateChanged(object? sender, PropertyChangedEventArgs e)
+    private void OnDebuggerStateChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_reviewOwner is not { } debugger || !ReferenceEquals(sender, debugger) ||
-            debugger.IsReviewingConditions == _showingReview)
+        if (!ReferenceEquals(sender, _debuggerOwner))
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(OwnedScriptDebuggerViewModel.PendingHostPrompt))
+        {
+            SyncOwnedHostPrompt();
+        }
+
+        if (_debuggerOwner is not { } debugger || debugger.IsReviewingConditions == _showingReview)
         {
             return;
         }
@@ -66,7 +76,7 @@ public partial class OwnedScriptDebuggerWindow : Window
 
     private void RetryReviewFocus()
     {
-        if (!_reviewFocusPending || _reviewOwner is not { IsReviewingConditions: true } debugger)
+        if (!_reviewFocusPending || _debuggerOwner is not { IsReviewingConditions: true } debugger)
         {
             return;
         }
@@ -104,7 +114,7 @@ public partial class OwnedScriptDebuggerWindow : Window
 
     private void OnReviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _reviewOwner is { IsReviewingConditions: true } debugger)
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _debuggerOwner is { IsReviewingConditions: true } debugger)
         {
             e.Handled = true;
             debugger.DecideConditionReview(false);

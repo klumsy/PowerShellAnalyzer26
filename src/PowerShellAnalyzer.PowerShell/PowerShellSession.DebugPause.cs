@@ -35,7 +35,7 @@ public sealed partial class PowerShellSession
                     {
                         if (_debuggerPauseRequested || _isDebuggerStopped || debugger.InBreakpoint ||
                             (lease is null ? _activeOwnedDebugInvocation is not null :
-                                !OwnsRunningInvocation(lease) || !lease.Invocation.EntryPublished ||
+                                !OwnsRunningInvocation(lease) || !lease.Invocation.EntryPublished || HasOwnedHostPrompt(lease) ||
                                 lease.Invocation.EvaluatingCondition is not null))
                         {
                             return false;

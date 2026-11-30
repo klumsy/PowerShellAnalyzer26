@@ -15,9 +15,12 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private readonly CancellationTokenSource _shutdown = new();
     private readonly StringBuilder _log = new();
     private IOwnedScriptDebugInvocation? _invocation;
+    private (IOwnedScriptDebugInvocation Invocation, HostPromptRequest Request)? _pendingHostPrompt;
     private Task? _execution;
     private Task? _disposal;
     private Phase _phase;
+    private string _phaseStatus = "Ready to start";
+    private string _notice = "Copies verified workspace line breakpoints and hit rules. Conditions require separate approval.";
     private bool _verifiedEntry;
     private bool _actionPending;
     private bool _pausePending;
@@ -30,8 +33,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
     public string SourcePath { get; } = sourcePath;
     public string SourceName => Path.GetFileName(SourcePath);
-    public string Status { get; private set; } = "Ready to start";
-    public string Notice { get; private set; } = "Copies verified workspace line breakpoints and hit rules. Conditions require separate approval.";
+    public HostPromptRequest? PendingHostPrompt => _pendingHostPrompt?.Request;
+    public string Status => PendingHostPrompt is null ? _phaseStatus : "Waiting for input";
+    public string Notice => PendingHostPrompt is null ? _notice : "Respond to the PowerShell prompt or cancel it to stop the invocation.";
     public string Output { get; private set; } = string.Empty;
     public OwnedSourceExcerpt? SourceExcerpt { get; private set; }
     public bool IsCapturedSourceUnavailable => StopId is not null && SourceExcerpt is null;
@@ -92,10 +96,12 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public bool IsReviewingConditions => !_closing && _phase == Phase.Reviewing;
     public string ConditionReviewText { get; private set; } = string.Empty;
     public bool CanLaunch => !_closing && _phase == Phase.Ready;
-    public bool CanPause => !_closing && !_actionPending && !_pausePending && _phase == Phase.Running && _verifiedEntry;
+    public bool CanPause => !_closing && !_actionPending && !_pausePending && PendingHostPrompt is null &&
+        _phase == Phase.Running && _verifiedEntry;
     public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
     public bool CanGoToExecutionFrame => ExecutionFrameToRestore is not null;
-    public bool CanDetach => !_closing && !_actionPending && (CanResume || _phase == Phase.Running && _verifiedEntry);
+    public bool CanDetach => !_closing && !_actionPending && PendingHostPrompt is null &&
+        (CanResume || _phase == Phase.Running && _verifiedEntry);
     internal bool CanReplace => _execution?.IsCompleted ?? true;
     internal bool IsCleanupPending => !CanReplace || _disposal is { IsCompleted: false };
 
@@ -242,6 +248,16 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         ? RunActionAsync(() => invocation.TryResumeAsync(id, action), id, action, detach: false)
         : Task.CompletedTask;
 
+    internal bool TryReplyToHostPrompt(HostPromptRequest prompt, HostPromptResponse response) =>
+        GetHostPromptOwner(prompt)?.TryReplyToHostPrompt(prompt.Id, response) == true;
+
+    internal Task<bool> TryCancelHostPromptAsync(HostPromptRequest prompt) =>
+        GetHostPromptOwner(prompt)?.TryCancelHostPromptAsync(prompt.Id) ?? Task.FromResult(false);
+
+    private IOwnedScriptDebugInvocation? GetHostPromptOwner(HostPromptRequest prompt) =>
+        !_closing && _pendingHostPrompt is { } pending && ReferenceEquals(pending.Request, prompt) &&
+        ReferenceEquals(_invocation, pending.Invocation) ? pending.Invocation : null;
+
     internal async Task PauseAsync()
     {
         if (!CanPause || _invocation is not { } invocation)
@@ -261,17 +277,17 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                     _pausePending = true;
                     SetRunning(null);
                 }
-                else
+                else if (PendingHostPrompt is null)
                 {
-                    Notice = "Pause was not armed. The invocation changed or is handling a breakpoint.";
+                    _notice = "Pause was not armed. The invocation changed or is handling a breakpoint.";
                 }
             }
         }
         catch (Exception error)
         {
-            if (!_closing && _phase == Phase.Running && ReferenceEquals(_invocation, invocation))
+            if (!_closing && _phase == Phase.Running && PendingHostPrompt is null && ReferenceEquals(_invocation, invocation))
             {
-                Notice = $"Could not request pause: {error.Message}";
+                _notice = $"Could not request pause: {error.Message}";
             }
         }
         finally
@@ -300,15 +316,16 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         try
         {
             var accepted = await apply();
-            if (_closing || _phase == Phase.Finished)
+            if (_closing || _phase == Phase.Finished || !ReferenceEquals(_invocation, invocation) ||
+                detach && PendingHostPrompt is not null)
             {
                 return;
             }
             if (!accepted)
             {
-                if (StopId == expectedStop && ReferenceEquals(_invocation, invocation))
+                if (StopId == expectedStop)
                 {
-                    Notice = detach ? "The invocation changed or a debugger step or condition is in flight. Nothing was applied."
+                    _notice = detach ? "The invocation changed or a debugger step or condition is in flight. Nothing was applied."
                         : "The invocation or stop changed before the request. Nothing was applied.";
                 }
             }
@@ -325,9 +342,10 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         }
         catch (Exception error)
         {
-            if (!_closing && _phase != Phase.Finished && StopId == expectedStop && ReferenceEquals(_invocation, invocation))
+            if (!_closing && _phase != Phase.Finished && StopId == expectedStop && ReferenceEquals(_invocation, invocation) &&
+                (!detach || PendingHostPrompt is null))
             {
-                Notice = $"Could not apply debugger action: {error.Message}";
+                _notice = $"Could not apply debugger action: {error.Message}";
             }
         }
         finally
@@ -361,7 +379,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                     batch.Add((sessionEvent, sessionEvent is DebuggerStoppedEvent stopped ? CaptureStop(stopped.StopInfo) : null));
                 }
 
-                await DispatchAsync(() => ApplyEvents(batch), token).ConfigureAwait(false);
+                await DispatchAsync(() => ApplyEvents(invocation, batch), token).ConfigureAwait(false);
                 batch.Clear();
             }
 
@@ -394,9 +412,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private static Task DispatchAsync(Action action, CancellationToken token) =>
         Dispatcher.UIThread.InvokeAsync(action, DispatcherPriority.Background, token).GetTask();
 
-    private void ApplyEvents(IEnumerable<(SessionEvent Event, CapturedStop? Capture)> events)
+    private void ApplyEvents(IOwnedScriptDebugInvocation invocation, IEnumerable<(SessionEvent Event, CapturedStop? Capture)> events)
     {
-        if (_closing)
+        if (_closing || !ReferenceEquals(_invocation, invocation))
         {
             return;
         }
@@ -411,6 +429,12 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 case DebuggerResumedEvent resumed when _phase is not (Phase.Detached or Phase.Finished):
                     ClearStop();
                     SetRunning(resumed.Action);
+                    break;
+                case HostPromptRequestedEvent prompt when _phase is Phase.Starting or Phase.Running:
+                    _pendingHostPrompt = (invocation, prompt.Request);
+                    break;
+                case HostPromptClosedEvent prompt when PendingHostPrompt?.Id == prompt.RequestId:
+                    _pendingHostPrompt = null;
                     break;
                 case ConsoleTextReceivedEvent console:
                     AppendLog(console.Text);
@@ -543,8 +567,12 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         {
             _pausePending = false;
         }
-        Status = status;
-        Notice = notice;
+        if (phase == Phase.Finished)
+        {
+            _pendingHostPrompt = null;
+        }
+        _phaseStatus = status;
+        _notice = notice;
     }
 
     private void Fail(string error)

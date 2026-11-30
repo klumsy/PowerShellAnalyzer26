@@ -47,6 +47,10 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
 
         public Task<bool> TryDetachAsync(long? stopId) => Task.Run(() => lease.TryDetach(stopId));
 
+        public bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => lease.TryReplyToHostPrompt(requestId, response);
+
+        public Task<bool> TryCancelHostPromptAsync(Guid requestId) => lease.TryCancelHostPromptAsync(requestId);
+
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
 }
