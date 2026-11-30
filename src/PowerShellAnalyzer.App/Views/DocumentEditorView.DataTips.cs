@@ -64,7 +64,7 @@ public partial class DocumentEditorView
 
     private void OnDataTipHover(object? sender, PointerEventArgs e)
     {
-        if (_completionWindow is not null || DataContext is not DocumentTabViewModel document ||
+        if (_completionWindow is not null || HasSignatureHelp || DataContext is not DocumentTabViewModel document ||
             _dataTipOwner?.GetDebuggerDataTips(document) is not { } snapshot || Editor.Document is not { } text)
         {
             return;

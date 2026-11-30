@@ -52,16 +52,18 @@ public partial class DocumentEditorView : UserControl
         WireEditor();
         WireBreakpointMenu();
         WireDataTips();
+        WireSignatureHelp();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
         DataContextChanged += OnDataContextChanged;
-        AddHandler(KeyDownEvent, OnCompletionPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnEditorPreviewKeyDown, RoutingStrategies.Tunnel);
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
         CancelAliasExpansion();
         DismissCompletion();
+        DismissSignatureHelp();
         DismissDataTip();
         AttachToDocument(DataContext as DocumentTabViewModel);
         SyncFromViewModel();
@@ -71,6 +73,7 @@ public partial class DocumentEditorView : UserControl
     {
         CancelAliasExpansion();
         DismissCompletion();
+        DismissSignatureHelp();
         DetachDataTips();
         base.OnDetachedFromVisualTree(e);
     }
@@ -445,6 +448,7 @@ public partial class DocumentEditorView : UserControl
     {
         CancelAliasExpansion();
         DismissCompletion();
+        DismissSignatureHelp();
         DismissDataTip();
         if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
         {
@@ -473,6 +477,7 @@ public partial class DocumentEditorView : UserControl
     {
         CancelAliasExpansion();
         DismissCompletion();
+        DismissSignatureHelp();
         if (DataContext is not DocumentTabViewModel document)
         {
             return;
@@ -504,6 +509,7 @@ public partial class DocumentEditorView : UserControl
     private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
     {
         CancelAliasExpansion();
+        DismissSignatureHelp();
         // AvaloniaEdit owns focus transitions into a displayed popup.
         if (_completionWindow is null)
         {
@@ -519,10 +525,14 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
-    private void OnCompletionPreviewKeyDown(object? sender, KeyEventArgs e)
+    private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (_completionWindow is not null && Editor.TextArea.IsFocused &&
-            e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.Shift)
+        if (!Editor.TextArea.IsFocused || TryHandleSignatureHelpKey(e))
+        {
+            return;
+        }
+
+        if (_completionWindow is not null && e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.Shift)
         {
             // AvaloniaEdit accepts either Tab chord in the popup; keep Shift+Tab for outdent.
             DismissCompletion();
@@ -581,11 +591,16 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
-    private void OnEditorSelectionChanged(object? sender, EventArgs e) => CancelAliasExpansion();
+    private void OnEditorSelectionChanged(object? sender, EventArgs e)
+    {
+        CancelAliasExpansion();
+        DismissSignatureHelp();
+    }
 
     private async Task ShowCompletionAsync(bool automatic = false)
     {
         DismissCompletion();
+        DismissSignatureHelp();
         if (!Editor.TextArea.IsFocused || DataContext is not DocumentTabViewModel document)
         {
             return;

@@ -180,14 +180,17 @@
               BorderThickness="1"
               CornerRadius="6"
               Padding="2">
-        <avaloniaEdit:TextEditor x:Name="Editor"
-                                 HorizontalAlignment="Stretch"
-                                 VerticalAlignment="Stretch"
-                                 ShowLineNumbers="True"
-                                 FontFamily="Consolas, Menlo, Monaco, monospace"
-                                 FontSize="13"
-                                 Background="#0B1020"
-                                 Foreground="#E2E8F0" />
+        <Grid>
+          <avaloniaEdit:TextEditor x:Name="Editor"
+                                   HorizontalAlignment="Stretch"
+                                   VerticalAlignment="Stretch"
+                                   ShowLineNumbers="True"
+                                   FontFamily="Consolas, Menlo, Monaco, monospace"
+                                   FontSize="13"
+                                   Background="#0B1020"
+                                   Foreground="#E2E8F0" />
+          <Canvas x:Name="SignatureHelpOverlay" ClipToBounds="True"/>
+        </Grid>
       </Border>
       <Border Grid.Row="5"
               IsVisible="{Binding HasParseIssues}"
