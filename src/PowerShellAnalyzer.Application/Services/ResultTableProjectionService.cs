@@ -81,7 +81,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 
     private static IEnumerable<KeyValuePair<string, ProjectedCell>> DescribeProperties(object? value)
     {
-        if (value is null || IsScalar(value))
+        if (value is null || SensitiveOutputDisplay.GetMarker(value) is not null || IsScalar(value))
         {
             yield break;
         }
@@ -91,7 +91,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             foreach (DictionaryEntry entry in dictionary)
             {
                 yield return new KeyValuePair<string, ProjectedCell>(
-                    entry.Key?.ToString() ?? "(key)",
+                    SensitiveOutputDisplay.GetMarker(entry.Key) ?? entry.Key?.ToString() ?? "(key)",
                     CaptureValue(entry.Value));
             }
 
@@ -208,11 +208,11 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         return DescribeInlineValue(value);
     }
 
-    private static string DescribeInlineValue(object? value) => value switch
+    private static string DescribeInlineValue(object? value) => SensitiveOutputDisplay.GetMarker(value) ?? (value switch
     {
         PSObject { BaseObject: PSCustomObject } => PassiveLabels.DescribePassiveIdentity(value),
         PSObject wrapper => wrapper.BaseObject?.ToString() ?? "<null>",
         _ => value?.ToString() ?? "<null>"
-    };
+    });
 
 }

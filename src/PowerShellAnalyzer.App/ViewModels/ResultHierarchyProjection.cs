@@ -34,6 +34,11 @@ internal static class ResultHierarchyProjection
 
         var shape = value is PSObject wrapper ? wrapper.BaseObject : value;
         var type = shape.GetType();
+        if (SensitiveOutputDisplay.GetMarker(value) is { } marker)
+        {
+            return new(name, type.Name, marker, value, shape: rowShape);
+        }
+
         var identity = shape is PSCustomObject ? value : shape;
         for (var parent = ancestors; parent is not null; parent = parent.Parent)
         {
@@ -54,7 +59,10 @@ internal static class ResultHierarchyProjection
                 count > 0 ? new PageReader(dictionary.GetEnumerator, (item, _) =>
                 {
                     var entry = (DictionaryEntry)item!;
-                    return Child(entry.Key?.ToString() ?? "<key>", entry.Value, ResultHierarchyRowShape.Dictionary);
+                    var key = entry.Key is { } rawKey
+                        ? SensitiveOutputDisplay.GetMarker(rawKey) ?? rawKey.ToString() ?? "<key>"
+                        : "<key>";
+                    return Child(key, entry.Value, ResultHierarchyRowShape.Dictionary);
                 }, ResultHierarchyRowShape.Dictionary, IsPageableCollection(type)).Read : null,
                 shape: rowShape);
         }

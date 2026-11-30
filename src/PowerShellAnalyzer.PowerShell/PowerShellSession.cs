@@ -223,7 +223,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         powerShell.Streams.Information.DataAdded += (_, eventArgs) =>
         {
             var record = powerShell.Streams.Information[eventArgs.Index];
-            WriteEvent(channel.Writer, new InformationReceivedEvent(record.MessageData?.ToString() ?? string.Empty, DateTimeOffset.UtcNow));
+            var text = SensitiveOutputDisplay.GetMarker(record.MessageData) ?? record.MessageData?.ToString() ?? string.Empty;
+            WriteEvent(channel.Writer, new InformationReceivedEvent(text, DateTimeOffset.UtcNow));
         };
 
         powerShell.Streams.Progress.DataAdded += (_, eventArgs) =>
@@ -2371,7 +2372,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         try
         {
-            return value?.ToString() ?? string.Empty;
+            return SensitiveOutputDisplay.GetMarker(value) ?? value?.ToString() ?? string.Empty;
         }
         catch (Exception exception)
         {

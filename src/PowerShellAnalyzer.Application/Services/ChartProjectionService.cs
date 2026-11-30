@@ -8,6 +8,8 @@ namespace PowerShellAnalyzer.Application.Services;
 
 public sealed class ChartProjectionService : IChartProjectionService
 {
+    private static readonly ObjectDisplayTextService PassiveLabels = new();
+
     public ChartProjection Project(IEnumerable<object?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
@@ -259,23 +261,24 @@ public sealed class ChartProjectionService : IChartProjectionService
 
     private static Dictionary<string, object?> GetProperties(object? value)
     {
-        if (value is null)
+        if (value is null || SensitiveOutputDisplay.GetMarker(value) is not null)
         {
             return [];
         }
 
-        if (value is IDictionary dictionary)
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        if (raw is IDictionary dictionary)
         {
             var map = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (DictionaryEntry entry in dictionary)
             {
-                map[entry.Key?.ToString() ?? string.Empty] = entry.Value;
+                map[GetLabel(entry.Key) ?? string.Empty] = entry.Value;
             }
 
             return map;
         }
 
-        if (TryConvertNumber(value, out _) || IsNonNumericScalar(value))
+        if (TryConvertNumber(value, out _) || IsNonNumericScalar(raw))
         {
             return [];
         }
@@ -305,17 +308,23 @@ public sealed class ChartProjectionService : IChartProjectionService
     private static string? TryGetString(IReadOnlyDictionary<string, object?> properties, string name)
     {
         return properties.TryGetValue(name, out var value)
-            ? value?.ToString()
+            ? GetLabel(value)
             : null;
     }
 
+    private static string? GetLabel(object? value) => SensitiveOutputDisplay.GetMarker(value) ??
+        (value is PSObject { BaseObject: PSCustomObject } ? PassiveLabels.DescribePassiveIdentity(value) : value?.ToString());
+
     private static bool TryConvertNumber(object? value, out double numericValue)
     {
+        if (SensitiveOutputDisplay.GetMarker(value) is not null || value is PSObject { BaseObject: PSCustomObject })
+        {
+            numericValue = 0;
+            return false;
+        }
+
         switch (value)
         {
-            case null:
-                numericValue = 0;
-                return false;
             case byte byteValue:
                 numericValue = byteValue;
                 return true;
@@ -349,6 +358,7 @@ public sealed class ChartProjectionService : IChartProjectionService
             case decimal decimalValue:
                 numericValue = (double)decimalValue;
                 return true;
+            case null:
             case bool:
             case char:
             case string:

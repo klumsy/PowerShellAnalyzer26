@@ -73,6 +73,10 @@ public sealed class ObjectDisplayTextService : IObjectDisplayTextService
 
     private static string? FormatPassiveValue(object? value)
     {
+        if (SensitiveOutputDisplay.GetMarker(value) is { } marker)
+        {
+            return marker;
+        }
         if (value is PSObject wrapper)
         {
             value = wrapper.BaseObject;
@@ -96,6 +100,10 @@ public sealed class ObjectDisplayTextService : IObjectDisplayTextService
         if (value is string text)
         {
             return text;
+        }
+        if (SensitiveOutputDisplay.GetMarker(value) is { } marker)
+        {
+            return marker;
         }
 
         var psObject = PSObject.AsPSObject(value);
@@ -256,7 +264,8 @@ public sealed class ObjectDisplayTextService : IObjectDisplayTextService
     {
         if (member is PSPropertyInfo propertyInfo && propertyInfo.IsGettable)
         {
-            return propertyInfo.Value?.ToString();
+            var value = propertyInfo.Value;
+            return SensitiveOutputDisplay.GetMarker(value) ?? value?.ToString();
         }
 
         return null;
@@ -299,7 +308,7 @@ public sealed class ObjectDisplayTextService : IObjectDisplayTextService
     {
         try
         {
-            return value?.ToString() ?? string.Empty;
+            return SensitiveOutputDisplay.GetMarker(value) ?? value?.ToString() ?? string.Empty;
         }
         catch (Exception exception)
         {

@@ -284,6 +284,10 @@ public sealed class ObjectInspectionService : IObjectInspectionService
 
     private static string DescribeValue(object? value, bool evaluate)
     {
+        if (SensitiveOutputDisplay.GetMarker(value) is { } marker)
+        {
+            return marker;
+        }
         var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
         if (raw is null)
         {
