@@ -328,10 +328,9 @@ public sealed partial class MainWindowViewModel
         try
         {
             runspace.RememberGroupedResultColumnWidths();
-            // Sort preferences belong to the runspace; row identities belong to this result history.
+            // Sort and grouping preferences belong to the runspace; row identities belong to this result history.
             runspace.GroupedResultsTreeSource = null;
             runspace.HierarchicalResultRoots.Clear();
-            runspace.RenderedResultGrouping = null;
             runspace.ResultRows.Clear();
             runspace.VisibleResultRows.Clear();
             runspace.VisibleResultColumns.Clear();
@@ -382,13 +381,8 @@ public sealed partial class MainWindowViewModel
         var prior = runspace.GroupedResultsTreeSource;
         var priorSelection = prior?.RowSelection?.SelectedItem;
         var selectedRow = priorSelection?.Row;
-        var sameGrouping = runspace.RenderedResultGrouping == runspace.SelectedResultGrouping;
-        var expandedKeys = sameGrouping && prior is not null &&
-            runspace.SelectedResultGrouping != RunspaceTabViewModel.NoResultGrouping
-            ? prior.Rows.OfType<HierarchicalRow<ResultTreeNodeViewModel>>()
-                .Where(row => row.Model.IsGroup && row.IsExpanded)
-                .Select(row => row.Model.GroupKey).ToHashSet(StringComparer.Ordinal)
-            : null;
+        var expandedKeys = prior?.Rows.OfType<HierarchicalRow<ResultTreeNodeViewModel>>()
+            .Where(row => row.IsExpanded).Select(row => row.Model.GroupPath).OfType<ResultGroupPath>().ToHashSet();
         var displayed = runspace.GetDisplayedGroupedResultColumns();
         var nodes = BuildResultTreeNodes(runspace, sortedRows, displayed.FirstOrDefault() ?? "Result").ToArray();
         runspace.RememberGroupedResultColumnWidths();
@@ -402,51 +396,50 @@ public sealed partial class MainWindowViewModel
             }
         }
         runspace.RestoreGroupedResultColumnWidths(source.Columns);
-        var selectedPath = default(IndexPath);
-
-        for (var i = 0; i < nodes.Length; i++)
+        runspace.ResultGroups.Clear();
+        foreach (var group in nodes.Select(node => node.Group).OfType<ResultGroupViewModel>())
         {
-            var node = nodes[i];
-            if (!node.IsGroup)
-            {
-                if (selectedRow is not null && ReferenceEquals(node.Row, selectedRow))
-                {
-                    selectedPath = new IndexPath(i);
-                }
-                continue;
-            }
-
-            if (expandedKeys?.Contains(node.GroupKey) == true)
-            {
-                source.Expand(i);
-            }
-
-            if (selectedRow is not null)
-            {
-                for (var j = 0; j < node.Children.Count; j++)
-                {
-                    if (ReferenceEquals(node.Children[j].Row, selectedRow))
-                    {
-                        source.Expand(i);
-                        selectedPath = new IndexPath(i, j);
-                        break;
-                    }
-                }
-            }
-            else if (sameGrouping && priorSelection?.GroupKey == node.GroupKey)
-            {
-                selectedPath = new IndexPath(i);
-            }
+            runspace.ResultGroups.Add(group);
         }
 
+        var selectedPath = default(IndexPath);
+        RestoreBranch(nodes, default);
         if (selectedPath.Count > 0)
         {
+            if (selectedPath.Count > 1)
+            {
+                source.Expand(selectedPath.Slice(0, selectedPath.Count - 1));
+            }
             source.RowSelection!.SelectedIndex = selectedPath;
         }
 
         TrackResultSelection(runspace, source, ResultExplorerMode.Grouped);
-        runspace.RenderedResultGrouping = runspace.SelectedResultGrouping;
         runspace.GroupedResultsTreeSource = source;
+
+        void RestoreBranch(IReadOnlyList<ResultTreeNodeViewModel> branch, IndexPath parent)
+        {
+            for (var i = 0; i < branch.Count; i++)
+            {
+                var node = branch[i];
+                if (node.GroupPath is { } key)
+                {
+                    var path = parent.Append(i);
+                    if (expandedKeys?.Contains(key) == true)
+                    {
+                        source.Expand(path);
+                    }
+                    if (key == priorSelection?.GroupPath)
+                    {
+                        selectedPath = path;
+                    }
+                    RestoreBranch(node.Children, path);
+                }
+                else if (selectedRow is not null && ReferenceEquals(node.Row, selectedRow))
+                {
+                    selectedPath = parent.Append(i);
+                }
+            }
+        }
     }
 
     private void TrackResultSelection<T>(
@@ -495,15 +488,14 @@ public sealed partial class MainWindowViewModel
             var selection = source?.RowSelection;
             var node = selection?.SelectedItem;
             var group = node is { IsGroup: true } ? node : null;
-            if (selection?.SelectedIndex is { Count: > 1 } index &&
-                source!.TryGetModelAt(new IndexPath(index[0]), out var parent))
+            if (group is null && selection?.SelectedIndex is { Count: > 1 } index &&
+                source!.TryGetModelAt(index.Slice(0, index.Count - 1), out var parent))
             {
                 group = parent;
             }
 
             runspace.SelectedHierarchicalResultNode = null;
-            runspace.SelectedResultGroup = group is null ? null : runspace.ResultGroups.FirstOrDefault(
-                item => string.Equals(item.Name, group.GroupKey, StringComparison.Ordinal));
+            runspace.SelectedResultGroup = group?.Group;
             runspace.SelectedResultRow = node?.Row;
             if (inspect && !runspace.IsDebuggerStopped && node?.Row?.Source is { } value)
             {

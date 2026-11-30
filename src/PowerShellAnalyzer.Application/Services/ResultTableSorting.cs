@@ -9,6 +9,10 @@ public static class ResultTableSorting
     private static readonly IComparer<ResultSortKey> Descending = Comparer<ResultSortKey>.Create(
         (left, right) => ResultSortKey.Compare(left, right, descending: true));
 
+    public static IComparer<ResultTableRow> ByColumn(ResultSortCriterion criterion) =>
+        Comparer<ResultTableRow>.Create((left, right) =>
+            ResultSortKey.Compare(left.GetSortKey(criterion.Column), right.GetSortKey(criterion.Column), criterion.Descending));
+
     public static IEnumerable<ResultTableRow> Sort(IEnumerable<ResultTableRow> rows, string? column, bool descending) =>
         string.IsNullOrWhiteSpace(column) ? rows : Sort(rows, [new ResultSortCriterion(column, descending)]);
 

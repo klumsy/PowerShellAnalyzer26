@@ -779,7 +779,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 PublishRichOutputPresentation(runspace, forceChart: true);
             }
-            else if (args.PropertyName is nameof(RunspaceTabViewModel.SelectedResultGrouping)
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.ActiveResultGroupKeys)
                 or nameof(RunspaceTabViewModel.ActiveResultSort))
             {
                 if (_resultPresentationSync.Contains(runspace))
@@ -3624,27 +3624,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await ReportArtifactStatusAsync(runspace, $"Opened HTML preview: {filePath}").ConfigureAwait(false);
     }
 
-    private static void RebuildResultGroups(RunspaceTabViewModel runspace, IReadOnlyList<ResultTableRow> rows)
-    {
-        runspace.ResultGroups.Clear();
-
-        if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        foreach (var group in GroupSortedResultRows(runspace, rows))
-        {
-            var viewModel = new ResultGroupViewModel(group.Key);
-            foreach (var item in group)
-            {
-                viewModel.Items.Add(item.Source);
-            }
-
-            runspace.ResultGroups.Add(viewModel);
-        }
-    }
-
     private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)
     {
         if (runspace.CachedResultProjection is not { } projection)
@@ -3655,7 +3634,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         ReplaceCollection(runspace.VisibleResultColumns, projection.Columns);
         var rows = ResultTableSorting.Sort(projection.Rows, runspace.ActiveResultSort).ToArray();
-        RebuildResultGroups(runspace, rows);
 
         runspace.VisibleResultRows.Clear();
         foreach (var item in rows)
@@ -3684,8 +3662,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else
         {
-            var groupingLabel = $"Grouped by {runspace.SelectedResultGrouping.Trim('(', ')')}";
-            var selectedGroupCount = runspace.SelectedResultGroup?.Items.Count ?? 0;
+            var groupingLabel = $"Grouped by {string.Join(", then ", runspace.ActiveResultGroupKeys.Select(RunspaceTabViewModel.ResultGroupColumnLabel))}";
+            var selectedGroupCount = runspace.SelectedResultGroup?.Count ?? 0;
             runspace.ResultSummaryText = string.IsNullOrWhiteSpace(groupLabel) || runspace.SelectedResultRow is not null
                 ? $"{totalCount} row{(totalCount == 1 ? string.Empty : "s")} across {groupCount} group{(groupCount == 1 ? string.Empty : "s")}. {groupingLabel}."
                 : $"Selected group: {selectedGroupCount} of {totalCount} row{(totalCount == 1 ? string.Empty : "s")}. '{groupLabel}'.";
@@ -4089,38 +4067,42 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return source;
     }
 
-    private IEnumerable<ResultTreeNodeViewModel> BuildResultTreeNodes(
+    private static IEnumerable<ResultTreeNodeViewModel> BuildResultTreeNodes(
         RunspaceTabViewModel runspace,
         IReadOnlyList<ResultTableRow> sortedRows,
         string firstColumn)
     {
-        if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
+        return BuildLevel(sortedRows, 0, null);
+
+        IEnumerable<ResultTreeNodeViewModel> BuildLevel(IEnumerable<ResultTableRow> rows, int depth, ResultGroupPath? parent)
         {
-            return sortedRows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));
+            if (depth == runspace.ActiveResultGroupKeys.Count)
+            {
+                return rows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));
+            }
+
+            var column = RunspaceTabViewModel.ResultGroupColumnLabel(runspace.ActiveResultGroupKeys[depth]);
+            var groups = rows.GroupBy(row => row.GetGroupingValue(column), StringComparer.Ordinal);
+            var presentFirst = groups.OrderBy(group => group.Key is null);
+            var sortKey = runspace.ActiveResultSort.FirstOrDefault(key => key.Column == column);
+            // Primary sort has already ordered these rows; secondary group keys need their own typed comparison.
+            var ordered = column == runspace.SelectedResultSortColumn ? presentFirst :
+                sortKey.Column is not null ? presentFirst.ThenBy(group => group.First(), ResultTableSorting.ByColumn(sortKey)) :
+                    presentFirst.ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase).ThenBy(group => group.Key, StringComparer.Ordinal);
+            return ordered.Select(group =>
+            {
+                var path = new ResultGroupPath(parent, column, group.Key);
+                var name = group.Key switch { null => "(blank)", "(blank)" => "\"(blank)\"", _ => group.Key };
+                var count = group.Count();
+                var label = $"{name} ({count} item{(count == 1 ? string.Empty : "s")})";
+                return new ResultTreeNodeViewModel($"{column} : {label}", groupKey: name,
+                    children: BuildLevel(group, depth + 1, path), displayLabel: label)
+                {
+                    GroupPath = path,
+                    Group = new(name, count)
+                };
+            });
         }
-
-        var groupingLabel = runspace.SelectedResultGrouping.Trim('(', ')');
-        return GroupSortedResultRows(runspace, sortedRows).Select(group =>
-        {
-            var count = group.Count();
-            var displayLabel = $"{group.Key} ({count} item{(count == 1 ? string.Empty : "s")})";
-            return new ResultTreeNodeViewModel(
-                $"{groupingLabel} : {displayLabel}",
-                groupKey: group.Key,
-                children: group.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row)),
-                displayLabel: displayLabel);
-        });
-    }
-
-    private static IEnumerable<IGrouping<string, ResultTableRow>> GroupSortedResultRows(
-        RunspaceTabViewModel runspace, IEnumerable<ResultTableRow> sortedRows)
-    {
-        var grouping = runspace.SelectedResultGrouping;
-        var column = grouping == RunspaceTabViewModel.TypeResultGrouping ? "Type" : grouping;
-        var groups = sortedRows.GroupBy(row => GetGroupKey(grouping, row), StringComparer.Ordinal);
-        // GroupBy preserves the first occurrence, so sorting the grouped column also orders its headers.
-        return string.Equals(column, runspace.SelectedResultSortColumn, StringComparison.Ordinal)
-            ? groups : groups.OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
     }
 
     private static string GetPrimaryResultLabel(ResultTableRow row, string firstColumn)
@@ -4223,14 +4205,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _resultPresentationSync.Add(runspace);
         try
         {
-            var selectedGrouping = runspace.SelectedResultGrouping;
-            var groupingOptions = new List<string> { RunspaceTabViewModel.NoResultGrouping, RunspaceTabViewModel.TypeResultGrouping };
-            groupingOptions.AddRange(projection.Columns.Where(static column => !string.Equals(column, "Type", StringComparison.Ordinal)));
-
-            ReplaceCollection(runspace.ResultGroupingOptions, groupingOptions);
-            runspace.SelectedResultGrouping = groupingOptions.Contains(selectedGrouping, StringComparer.Ordinal)
-                ? selectedGrouping : RunspaceTabViewModel.TypeResultGrouping;
-
+            runspace.UpdateResultGroupingOptions(projection.Columns);
             runspace.UpdateResultSortColumns(projection.Columns);
         }
         finally
@@ -4254,19 +4229,4 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private static string GetGroupKey(string groupingOption, ResultTableRow row)
-    {
-        if (string.Equals(groupingOption, RunspaceTabViewModel.TypeResultGrouping, StringComparison.Ordinal))
-        {
-            return row["Type"];
-        }
-
-        if (string.Equals(groupingOption, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
-        {
-            return "All Results";
-        }
-
-        var value = row[groupingOption];
-        return string.IsNullOrWhiteSpace(value) ? "(blank)" : value;
-    }
 }

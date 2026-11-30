@@ -120,8 +120,9 @@ public sealed class ResultsColumnSizingUiTests
                 !ReferenceEquals(prior, runspace.GroupedResultsTreeSource));
             tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ResultsExplorer;
             runspace.SelectedResultGrouping = grouping;
-            await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && ReferenceEquals(grid.Source, runspace.GroupedResultsTreeSource) &&
-                runspace.RenderedResultGrouping == grouping);
+            await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && runspace.GroupedResultsTreeSource is { } source &&
+                ReferenceEquals(grid.Source, source) &&
+                source.Items.All(node => groupByType ? node.GroupPath?.Column == "Type" : !node.IsGroup));
             if (groupByType)
             {
                 runspace.GroupedResultsTreeSource!.Expand(0);

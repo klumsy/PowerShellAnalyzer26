@@ -33,6 +33,9 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
 
     public bool IsGroup { get; }
 
+    internal ResultGroupPath? GroupPath { get; init; }
+    internal ResultGroupViewModel? Group { get; init; }
+
     public ObservableCollection<ResultTreeNodeViewModel> Children { get; } = [];
 
     public string GetCell(string columnName, string firstColumnName)
@@ -47,3 +50,6 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
         return Row[columnName];
     }
 }
+
+// Display text alone cannot distinguish a subgroup under two parents or a missing value from a literal caption.
+internal sealed record ResultGroupPath(ResultGroupPath? Parent, string Column, string? Value);

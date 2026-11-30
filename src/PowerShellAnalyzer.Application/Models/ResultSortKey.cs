@@ -20,6 +20,7 @@ internal readonly struct ResultSortKey
     }
 
     public static ResultSortKey Missing => new(Kind.Missing);
+    public bool IsMissing => _kind == Kind.Missing;
 
     public static ResultSortKey Display(string text) => new(Kind.Display, display: text);
 

@@ -173,7 +173,9 @@ public partial class RunspaceWorkspaceView : UserControl
         }
 
         _resultHeaderFocusRequest++;
+        _groupChildRevealRequest++;
         ResultSortKeysButton.Flyout?.Hide();
+        ResultGroupKeysButton.Flyout?.Hide();
         InvalidateProviderRowActions();
         AttachProviderSource(null);
         ResetCommandSuggestionPopup();
@@ -204,6 +206,7 @@ public partial class RunspaceWorkspaceView : UserControl
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults))
         {
             _resultHeaderFocusRequest++;
+            _groupChildRevealRequest++;
         }
 
         if (_resultSortOwner is not null && e.PropertyName is nameof(RunspaceTabViewModel.ActiveResultSort)
@@ -211,6 +214,13 @@ public partial class RunspaceWorkspaceView : UserControl
             or nameof(RunspaceTabViewModel.ShowGroupedResults))
         {
             RefreshResultSortFlyout();
+        }
+
+        if (_resultGroupOwner is not null && e.PropertyName is nameof(RunspaceTabViewModel.AuthoredResultGroupKeys)
+            or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.SelectedWorkspaceTab)
+            or nameof(RunspaceTabViewModel.ShowGroupedResults))
+        {
+            RefreshResultGroupFlyout();
         }
 
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ProviderTreeSource))

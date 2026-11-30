@@ -1,0 +1,186 @@
+using System.ComponentModel;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using PowerShellAnalyzer.App.ViewModels;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class RunspaceWorkspaceView
+{
+    private RunspaceTabViewModel? _resultGroupOwner;
+    private CancellationTokenSource? _resultGroupHistory;
+    private bool _refreshingResultGroupFlyout;
+    private long _resultGroupFlyoutVersion;
+
+    private RunspaceTabViewModel? CurrentResultGroupOwner =>
+        _resultGroupOwner is { } owner && ReferenceEquals(owner.ResultHistory, _resultGroupHistory) &&
+        owner.SelectedWorkspaceTab == RunspaceWorkspaceTab.ResultsExplorer && owner.ShowGroupedResults &&
+        IsActiveResultGrid(ResultsTreeGrid, owner) ? owner : null;
+
+    private void OnResultGroupOpening(object? sender, EventArgs e)
+    {
+        _resultGroupOwner = _trackedRunspace;
+        _resultGroupHistory = _trackedRunspace?.ResultHistory;
+        if (CurrentResultGroupOwner is null)
+        {
+            OnResultGroupClosed(sender, e);
+            if (e is CancelEventArgs cancel)
+            {
+                cancel.Cancel = true;
+            }
+            return;
+        }
+
+        RefreshResultGroupFlyout(resetDraft: true);
+    }
+
+    private void OnResultGroupOpened(object? sender, EventArgs e) => FocusSelectedResultGroupKey();
+
+    private void OnResultGroupClosed(object? sender, EventArgs e)
+    {
+        _resultGroupOwner = null;
+        _resultGroupHistory = null;
+        _resultGroupFlyoutVersion++;
+    }
+
+    private void RefreshResultGroupFlyout(string? select = null, bool resetDraft = false)
+    {
+        if (CurrentResultGroupOwner is not { } owner)
+        {
+            ResultGroupKeysButton.Flyout?.Hide();
+            return;
+        }
+
+        var keys = owner.AuthoredResultGroupKeys;
+        var priority = resetDraft ? 0 : ResultGroupKeyList.SelectedIndex;
+        var draft = resetDraft ? null : ResultThenGroupByComboBox.SelectedItem as string;
+        _refreshingResultGroupFlyout = true;
+        try
+        {
+            var labels = keys.Select((key, index) => $"{index + 1}. {RunspaceTabViewModel.ResultGroupColumnLabel(key)}" +
+                (owner.ResultGroupingOptions.Contains(key) ? "" : " (not in this output)")).ToArray();
+            if (!ResultGroupKeyList.Items.Cast<string>().SequenceEqual(labels))
+            {
+                ResultGroupKeyList.ItemsSource = labels;
+            }
+            ResultGroupKeyList.SelectedIndex = keys.Count == 0 ? -1 : select is null
+                ? Math.Clamp(priority, 0, keys.Count - 1)
+                : Math.Max(0, Array.IndexOf(keys.ToArray(), select));
+
+            var available = owner.ResultGroupingOptions.Where(key =>
+                key != RunspaceTabViewModel.NoResultGrouping && !keys.Contains(key)).ToArray();
+            if (!ResultThenGroupByComboBox.Items.Cast<string>().SequenceEqual(available))
+            {
+                ResultThenGroupByComboBox.ItemsSource = available;
+            }
+            ResultThenGroupByComboBox.SelectedItem = available.Contains(draft) ? draft : null;
+            ResultThenGroupByComboBox.IsEnabled = available.Length > 0 && keys.Count < RunspaceTabViewModel.MaxResultGroupKeys;
+        }
+        finally
+        {
+            _refreshingResultGroupFlyout = false;
+        }
+        UpdateResultGroupButtons();
+    }
+
+    private void OnResultGroupSelectionChanged(object? sender, SelectionChangedEventArgs e) => UpdateResultGroupButtons();
+
+    private void UpdateResultGroupButtons()
+    {
+        if (_refreshingResultGroupFlyout || CurrentResultGroupOwner is not { } owner)
+        {
+            return;
+        }
+
+        var index = ResultGroupKeyList.SelectedIndex;
+        var count = owner.AuthoredResultGroupKeys.Count;
+        ResultGroupKeyUp.IsEnabled = index > 0 && index < count;
+        ResultGroupKeyDown.IsEnabled = index >= 0 && index < count - 1;
+        ResultGroupKeyRemove.IsEnabled = index >= 0 && index < count;
+        ResultGroupClearSecondary.IsEnabled = count > 1;
+        ResultGroupKeyAdd.IsEnabled = ResultThenGroupByComboBox.IsEnabled && ResultThenGroupByComboBox.SelectedItem is string;
+    }
+
+    private void FocusSelectedResultGroupKey()
+    {
+        var version = _resultGroupFlyoutVersion;
+        var owner = CurrentResultGroupOwner;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (owner is null || !ReferenceEquals(owner, CurrentResultGroupOwner) ||
+                version != _resultGroupFlyoutVersion || ResultGroupKeysButton.Flyout?.IsOpen != true)
+            {
+                return;
+            }
+
+            if (ResultGroupKeyList.SelectedIndex is >= 0 and var index)
+            {
+                ResultGroupKeyList.ScrollIntoView(index);
+                (ResultGroupKeyList.ContainerFromIndex(index) ?? ResultGroupKeyList).Focus(NavigationMethod.Tab);
+            }
+            else
+            {
+                ResultThenGroupByComboBox.Focus(NavigationMethod.Tab);
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnResultGroupAddClick(object? sender, RoutedEventArgs e)
+    {
+        if (CurrentResultGroupOwner is { } owner && ResultGroupKeyAdd.IsEnabled &&
+            ResultThenGroupByComboBox.SelectedItem is string key && owner.ResultGroupingOptions.Contains(key))
+        {
+            owner.SetResultGroupingKeys([.. owner.AuthoredResultGroupKeys, key]);
+            RefreshResultGroupFlyout(key, resetDraft: true);
+            if (ResultThenGroupByComboBox.IsEnabled)
+            {
+                ResultThenGroupByComboBox.Focus();
+            }
+            else
+            {
+                FocusSelectedResultGroupKey();
+            }
+        }
+    }
+
+    private void OnResultGroupMoveClick(object? sender, RoutedEventArgs e) =>
+        ChangeResultGroup((keys, index) =>
+        {
+            var destination = index + (ReferenceEquals(sender, ResultGroupKeyUp) ? -1 : 1);
+            if (destination < 0 || destination >= keys.Count)
+            {
+                return null;
+            }
+            (keys[destination], keys[index]) = (keys[index], keys[destination]);
+            return keys[destination];
+        });
+
+    private void OnResultGroupRemoveClick(object? sender, RoutedEventArgs e) =>
+        ChangeResultGroup((keys, index) =>
+        {
+            keys.RemoveAt(index);
+            return keys.Count == 0 ? null : keys[Math.Min(index, keys.Count - 1)];
+        });
+
+    private void OnResultGroupClearClick(object? sender, RoutedEventArgs e) =>
+        ChangeResultGroup((keys, _) =>
+        {
+            keys.RemoveRange(1, keys.Count - 1);
+            return keys[0];
+        });
+
+    private void ChangeResultGroup(Func<List<string>, int, string?> change)
+    {
+        if (CurrentResultGroupOwner is { } owner && ResultGroupKeyList.SelectedIndex is >= 0 and var index &&
+            index < owner.AuthoredResultGroupKeys.Count)
+        {
+            var keys = owner.AuthoredResultGroupKeys.ToList();
+            var select = change(keys, index);
+            owner.SetResultGroupingKeys(keys);
+            RefreshResultGroupFlyout(select);
+            FocusSelectedResultGroupKey();
+        }
+    }
+}

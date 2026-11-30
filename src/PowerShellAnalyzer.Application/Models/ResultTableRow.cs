@@ -29,6 +29,9 @@ public sealed class ResultTableRow
 
     public IReadOnlyDictionary<string, string> Cells => _cells;
 
+    public string? GetGroupingValue(string columnName) => _cells.TryGetValue(columnName, out var display) &&
+        !string.IsNullOrWhiteSpace(display) && !GetSortKey(columnName).IsMissing ? display : null;
+
     internal ResultSortKey GetSortKey(string columnName) =>
         _typedSortKeys?.TryGetValue(columnName, out var typed) == true ? typed
             : _cells.TryGetValue(columnName, out var display) ? ResultSortKey.Display(display)

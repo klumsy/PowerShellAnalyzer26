@@ -205,7 +205,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ObservableCollection<ResultGroupViewModel> ResultGroups { get; } = [];
 
     internal AvaloniaList<HierarchicalResultNodeViewModel> HierarchicalResultRoots { get; } = [];
-    internal string? RenderedResultGrouping { get; set; }
     internal ResultTableProjection? CachedResultProjection { get; set; }
     internal CancellationTokenSource ResultHistory { get; set; } = new();
     internal object? TableProjectionRequest { get; set; }
@@ -1109,23 +1108,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             SelectedResultExplorerMode = mode;
         }
     }
-
-    private string _selectedResultGrouping = TypeResultGrouping;
-
-    public string SelectedResultGrouping
-    {
-        get => _selectedResultGrouping;
-        set
-        {
-            if (SetProperty(ref _selectedResultGrouping, value))
-            {
-                OnPropertyChanged(nameof(IsResultGroupingActive));
-            }
-        }
-    }
-
-    public bool IsResultGroupingActive =>
-        !string.Equals(SelectedResultGrouping, NoResultGrouping, StringComparison.Ordinal);
 
     private string _inspectorSearchText = string.Empty;
 

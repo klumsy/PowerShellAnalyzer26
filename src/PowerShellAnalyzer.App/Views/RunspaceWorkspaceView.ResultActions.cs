@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
@@ -15,6 +16,7 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class RunspaceWorkspaceView
 {
     private const double CompactResultsActionsWidth = 320;
+    private long _groupChildRevealRequest;
 
     private void OnResultsToolbarSizeChanged(object? sender, SizeChangedEventArgs e) =>
         ResultsExplorerToolbar.Classes.Set("compact-actions", e.NewSize.Width is > 0 and < CompactResultsActionsWidth);
@@ -136,8 +138,8 @@ public partial class RunspaceWorkspaceView
 
         var childIndex = groupIndex + 1;
         if (childIndex >= rows.Count || rows[childIndex] is not IModelIndexableRow
-            { Model: ResultTreeNodeViewModel { Row: not null } childModel, ModelIndexPath: var childPath } child ||
-            childPath.Count != groupPath.Count + 1 || !groupPath.IsAncestorOf(childPath))
+            { Model: ResultTreeNodeViewModel childModel, ModelIndexPath: var childPath } child ||
+            !groupPath.IsParentOf(childPath))
         {
             return true;
         }
@@ -163,6 +165,32 @@ public partial class RunspaceWorkspaceView
                 IsCurrentChild(childRow) && grid.TryGetRow(target, out var targetRow) && ReferenceEquals(childRow, targetRow))
             {
                 selection.SelectedIndex = childPath;
+                if (runspace.ActiveResultGroupKeys.Count > 1 &&
+                    presenter.FindAncestorOfType<ScrollContentPresenter>() is { } viewport &&
+                    viewport.FindAncestorOfType<ScrollViewer>() is { } viewer)
+                {
+                    var request = ++_groupChildRevealRequest;
+                    var offset = viewer.Offset;
+                    // The selection summary can wrap after the synchronous reveal. Refit vertically
+                    // after layout, without changing focus or a newer scroll/selection intent.
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (request != _groupChildRevealRequest || !IsActiveResultGrid(grid, runspace) ||
+                            !ReferenceEquals(grid.Rows, rows) || !ReferenceEquals(grid.RowSelection, selection) ||
+                            selection.SelectedIndex != childPath || !ReferenceEquals(selection.SelectedItem, childModel) ||
+                            !ReferenceEquals(focus.GetFocusedElement(), target) || !IsCurrentChild(childRow) ||
+                            viewer.Offset != offset || childRow.TranslatePoint(default, viewport) is not { } position)
+                        {
+                            return;
+                        }
+
+                        var delta = position.Y < 0 ? position.Y : position.Y + childRow.Bounds.Height - viewport.Bounds.Height;
+                        if (position.Y < 0 || delta > 0)
+                        {
+                            viewer.Offset = new Vector(offset.X, offset.Y + delta);
+                        }
+                    }, DispatcherPriority.Loaded);
+                }
             }
 
             return true;
