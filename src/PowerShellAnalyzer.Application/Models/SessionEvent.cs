@@ -2,6 +2,10 @@ namespace PowerShellAnalyzer.Application.Models;
 
 public abstract record SessionEvent(DateTimeOffset Timestamp);
 
+public sealed record HostPromptRequestedEvent(HostPromptRequest Request, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+
+public sealed record HostPromptClosedEvent(Guid RequestId, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+
 public sealed record ExecutionStartedEvent(string CommandText, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
 public sealed record OutputReceivedEvent(string Text, object? Value, DateTimeOffset Timestamp) : SessionEvent(Timestamp);

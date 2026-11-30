@@ -1536,7 +1536,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
         runspace.LastExecutionScriptText = request.ScriptText;
-        var reader = await runspace.Session.ExecuteAsync(request).ConfigureAwait(false);
+        var reader = await runspace.Session.ExecuteAsync(request with { AllowHostInteraction = true }).ConfigureAwait(false);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -1629,7 +1629,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private static bool IsSessionEventBoundary(SessionEvent sessionEvent) =>
         sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent or
-            DebuggerCommandStartedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent;
+            DebuggerCommandStartedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent or HostPromptRequestedEvent or HostPromptClosedEvent;
 
     private void ApplyEventBatch(RunspaceTabViewModel runspace, IReadOnlyList<SessionEvent> sessionEvents)
     {
@@ -1758,7 +1758,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         switch (sessionEvent)
         {
+            case HostPromptRequestedEvent prompt:
+                runspace.PendingHostPrompt = prompt.Request;
+                runspace.StatusText = "Waiting for PowerShell input.";
+                break;
+
+            case HostPromptClosedEvent prompt when runspace.PendingHostPrompt?.Id == prompt.RequestId:
+                runspace.PendingHostPrompt = null;
+                runspace.StatusText = "Command running.";
+                break;
+
             case ExecutionStartedEvent started:
+                runspace.PendingHostPrompt = null;
                 runspace.StatusText = $"Started {started.CommandText}.";
                 runspace.ClearProgress();
                 ClearResultPresentation(runspace);
@@ -1853,6 +1864,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                runspace.PendingHostPrompt = null;
                 runspace.FinishPendingDebuggerCommand();
                 if (runspace.CurrentDebuggerStop is not null)
                 {

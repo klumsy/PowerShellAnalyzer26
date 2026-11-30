@@ -15,6 +15,10 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task StopAsync(CancellationToken cancellationToken = default);
 
+    bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => false;
+
+    Task<bool> TryCancelHostPromptAsync(Guid requestId) => Task.FromResult(false);
+
     Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<CompletionItem>> CompleteAsync(

@@ -1,0 +1,216 @@
+using System.Security;
+using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class HostPromptIntegrationTests
+{
+    [Fact]
+    public async Task NamedAndUnnamedReadsWaitForExactRepliesWithoutBlockingAnotherRunspace()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("prompts");
+        await using var peer = new PowerShellSession("peer");
+        const string script = "'before'; Write-Host 'prompt prefix' -NoNewline; $a = Read-Host -Prompt 'Report label'; \"response:$a\"; $b = Read-Host; \"empty:$($b.Length)\"";
+        var run = await StartAsync(session, script, timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(HostPromptKind.Text, prompt.Kind);
+        Assert.Equal("Report label", prompt.Title);
+        Assert.Contains(run.Events.OfType<OutputReceivedEvent>(), item => Equals(item.Value, "before"));
+        Assert.Contains(run.Events.OfType<ConsoleTextReceivedEvent>(), item => item.Text.Contains("prompt prefix", StringComparison.Ordinal));
+
+        var other = await StartAsync(peer, "'peer ready'", timeout.Token);
+        Assert.Equal(new object?[] { "peer ready" }, (await other.CompleteAsync()).OutputObjects);
+        Assert.False(peer.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Line("wrong runspace")));
+        Assert.False(session.TryReplyToHostPrompt(Guid.NewGuid(), new HostPromptResponse.Line("wrong request")));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Choice(0)));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Line("not\na line")));
+        Assert.False(await session.TryCancelHostPromptAsync(Guid.NewGuid()));
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Line("night shift")));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Line("duplicate")));
+        Assert.Equal(prompt.Id, (await run.NextAsync<HostPromptClosedEvent>()).RequestId);
+
+        var second = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal("PowerShell input", second.Title);
+        Assert.NotEqual(prompt.Id, second.Id);
+        Assert.False(await session.TryCancelHostPromptAsync(prompt.Id));
+        Assert.True(session.TryReplyToHostPrompt(second.Id, new HostPromptResponse.Line(string.Empty)));
+        Assert.Equal(second.Id, (await run.NextAsync<HostPromptClosedEvent>()).RequestId);
+        var summary = await run.CompleteAsync();
+        Assert.Empty(summary.Errors);
+        Assert.Equal(new object?[] { "before", "response:night shift", "empty:0" }, summary.OutputObjects);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task ChoiceNeverAutomaticallySelectsDefault(int defaultChoice)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("choice");
+        var script = """
+            $choices = [System.Management.Automation.Host.ChoiceDescription[]]@('&Yes', '&No')
+            $Host.UI.PromptForChoice('Publish report', 'Publish the synthetic draft?', $choices, DEFAULT_CHOICE)
+            """.Replace("DEFAULT_CHOICE", defaultChoice.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var run = await StartAsync(session, script, timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(HostPromptKind.Choice, prompt.Kind);
+        Assert.Equal("Publish report", prompt.Title);
+        Assert.Equal(defaultChoice < 0 ? null : defaultChoice, prompt.DefaultChoice);
+        Assert.Equal(new[] { "Yes", "No" }, prompt.Choices.Select(choice => choice.Label));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Choice(2)));
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Choice(1)));
+        Assert.Equal(prompt.Id, (await run.NextAsync<HostPromptClosedEvent>()).RequestId);
+        Assert.Equal(new object?[] { 1 }, (await run.CompleteAsync()).OutputObjects);
+    }
+
+    [Fact]
+    public async Task NativeShouldProcessUsesTheSelectedAnswer()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("confirm");
+        const string script = """
+            function Test-Approval {
+                [CmdletBinding(SupportsShouldProcess)] param()
+                if ($PSCmdlet.ShouldProcess('draft report', 'Publish')) { 'approved' } else { 'declined' }
+            }
+            Test-Approval -Confirm
+            """;
+        var run = await StartAsync(session, script, timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Contains("draft report", prompt.Message, StringComparison.OrdinalIgnoreCase);
+        var no = Assert.Single(prompt.Choices, value => value.Label.Equals("No", StringComparison.OrdinalIgnoreCase));
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Choice(no.Index)));
+        Assert.Equal(new object?[] { "declined" }, (await run.CompleteAsync()).OutputObjects);
+    }
+
+    [Theory]
+    [InlineData("-AsSecureString", " -Prompt 'Synthetic password'")]
+    [InlineData("-MaskInput", " -Prompt 'Synthetic password'")]
+    [InlineData("-AsSecureString", "")]
+    public async Task SecureReadsTransferACopyWithoutPuttingRawInputInEvents(string option, string promptArgument)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("masked");
+        var run = await StartAsync(session, $"$value = Read-Host {option}{promptArgument}; $value.Length", timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(HostPromptKind.SecureText, prompt.Kind);
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Line("not a secure value")));
+        const string synthetic = "synthetic-test-only";
+        using (var response = new SecureString())
+        {
+            foreach (var character in synthetic) response.AppendChar(character);
+            Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Secret(response)));
+        }
+        Assert.Equal(new object?[] { synthetic.Length }, (await run.CompleteAsync()).OutputObjects);
+        Assert.DoesNotContain(run.Events, value => value.ToString().Contains(synthetic, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("cancel card")]
+    [InlineData("token")]
+    [InlineData("dispose")]
+    public async Task StoppingReleasesPromptWaitAndRetiresTheReply(string stop)
+    {
+        using var timeout = Deadline();
+        using var owner = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        await using var session = new PowerShellSession("stop-prompt");
+        var run = await StartAsync(session, "try { Read-Host -Prompt 'Wait here' } catch { 'caught' }; 'must not continue'", timeout.Token, owner.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        switch (stop)
+        {
+            case "stop": await session.StopAsync().WaitAsync(timeout.Token); break;
+            case "cancel card": Assert.True(await session.TryCancelHostPromptAsync(prompt.Id).WaitAsync(timeout.Token)); break;
+            case "token": await owner.CancelAsync(); break;
+            case "dispose": await session.DisposeAsync().AsTask().WaitAsync(timeout.Token); break;
+        }
+        Assert.Equal(prompt.Id, (await run.NextAsync<HostPromptClosedEvent>()).RequestId);
+        var summary = await run.CompleteAsync();
+        Assert.True(summary.WasStopped);
+        Assert.Empty(summary.OutputObjects);
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Line("too late")));
+        Assert.False(await session.TryCancelHostPromptAsync(prompt.Id));
+        if (stop != "dispose")
+        {
+            var next = await StartAsync(session, "'next execution'", timeout.Token);
+            Assert.Equal(new object?[] { "next execution" }, (await next.CompleteAsync()).OutputObjects);
+        }
+    }
+
+    [Fact]
+    public async Task NoninteractiveExecutionDoesNotWaitOrFabricateAnAnswer()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("noninteractive");
+        var reader = await session.ExecuteAsync(new ExecutionRequest("Read-Host -Prompt 'No owner'"), timeout.Token);
+        var run = new PromptRun(reader, timeout.Token);
+        var summary = await run.CompleteAsync();
+        Assert.Contains(summary.Errors, error => error.Contains("Interactive input is only available", StringComparison.Ordinal));
+        Assert.Empty(summary.OutputObjects);
+        Assert.DoesNotContain(run.Events, value => value is HostPromptRequestedEvent);
+    }
+
+    [Fact]
+    public async Task DebugConsoleCannotOpenAPromptInTheSuspendedPipeline()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("stopped-prompt");
+        var path = TestPaths.GetFixturePath("debug-console.ps1");
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(path, 7, cancellationToken: timeout.Token));
+        var script = $"& '{path.Replace("'", "''", StringComparison.Ordinal)}'";
+        var run = await StartAsync(session, script, timeout.Token);
+        var stop = (await run.NextAsync<DebuggerStoppedEvent>()).StopInfo;
+        var command = await session.ExecuteDebuggerCommandAsync("Read-Host -Prompt 'Not a foreground prompt'", stop.ActiveFrameIndex, timeout.Token);
+        var diagnostic = command.Errors.Concat(command.OutputObjects.OfType<System.Management.Automation.ErrorRecord>().Select(error => error.ToString()));
+        Assert.Contains(diagnostic, error => error.Contains("Interactive input is only available", StringComparison.Ordinal));
+        Assert.Null(command.DebuggerResumeAction);
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, timeout.Token);
+        Assert.Contains("after", (await run.CompleteAsync()).OutputObjects);
+        Assert.DoesNotContain(run.Events, value => value is HostPromptRequestedEvent);
+    }
+
+    [Fact]
+    public async Task UnsupportedCredentialsFailWithoutSupplyingAFakeValue()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("credential-declined");
+        var run = await StartAsync(session, "Get-Credential -UserName 'synthetic' -Message 'Test only'", timeout.Token);
+        var summary = await run.CompleteAsync();
+        Assert.Contains(summary.Errors, error => error.Contains("does not yet support credential prompts", StringComparison.Ordinal));
+        Assert.Empty(summary.OutputObjects);
+        Assert.DoesNotContain(run.Events, value => value is HostPromptRequestedEvent);
+    }
+
+    private static CancellationTokenSource Deadline()
+    {
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        return timeout;
+    }
+
+    private static async Task<PromptRun> StartAsync(PowerShellSession session, string script, CancellationToken timeout, CancellationToken? owner = null) =>
+        new(await session.ExecuteAsync(new ExecutionRequest(script) { AllowHostInteraction = true }, owner ?? timeout), timeout);
+
+    private sealed class PromptRun(ChannelReader<SessionEvent> reader, CancellationToken timeout)
+    {
+        internal List<SessionEvent> Events { get; } = [];
+
+        internal async Task<T> NextAsync<T>() where T : SessionEvent
+        {
+            while (await reader.WaitToReadAsync(timeout))
+            {
+                while (reader.TryRead(out var current))
+                {
+                    Events.Add(current);
+                    if (current is T next) return next;
+                }
+            }
+            throw new InvalidOperationException($"No {typeof(T).Name}. Observed {string.Join("; ", Events)}");
+        }
+
+        internal async Task<ExecutionSummary> CompleteAsync() => (await NextAsync<ExecutionCompletedEvent>()).Summary;
+    }
+}

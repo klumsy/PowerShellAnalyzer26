@@ -383,7 +383,7 @@
                       Background="#111827"
                       BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                       BorderThickness="1">
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
                   <TextBlock Text="PS"
                              FontWeight="Bold"
                              Foreground="#93C5FD"
@@ -395,6 +395,9 @@
                              FontWeight="SemiBold"
                              VerticalAlignment="Center"
                              TextTrimming="CharacterEllipsis"/>
+                  <PathIcon Grid.Column="2" IsVisible="{Binding HasPendingHostPrompt}" Width="9" Height="9"
+                            Foreground="#F1BD69" Data="M1,1 H9 V7 H5 L2,9 V7 H1 Z M3,3 V5 H7 V3 Z"
+                            AutomationProperties.Name="Waiting for PowerShell input" ToolTip.Tip="Waiting for PowerShell input"/>
                 </Grid>
               </Border>
             </DataTemplate>
@@ -1439,18 +1442,19 @@
             Padding="{StaticResource WorkbenchCommandInset}"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,1,0,0">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto"
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto,Auto"
             ColumnSpacing="4">
-        <TextBox x:Name="CommandBox"
+        <views:HostPromptCard x:Name="RunspaceHostPrompt" Grid.ColumnSpan="4" Margin="0,0,0,4"/>
+        <TextBox x:Name="CommandBox" Grid.Row="1"
                  Classes="workbench-input"
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
                  ToolTip.Tip="Ctrl+Space opens completion. Ctrl+Shift+Space shows parameter sets in an idle runspace. In the paused Debug Console, completion is manual and only available in the top (stopped) frame."
                  Text="{Binding SelectedRunspace.CommandText}"/>
-        <Button Classes="compact" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
-        <Button Classes="compact" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
-        <Button Classes="compact" Grid.Column="3" Content="Stop" Command="{Binding StopCommand}"/>
+        <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
+        <Button Classes="compact" Grid.Row="1" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
+        <Button Classes="compact" Grid.Row="1" Grid.Column="3" Content="Stop" Command="{Binding StopCommand}"/>
         <Popup x:Name="CommandSuggestionPopup"
                PlacementTarget="{Binding #CommandBox}"
                Placement="AnchorAndGravity"

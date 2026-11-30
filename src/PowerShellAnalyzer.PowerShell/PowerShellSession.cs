@@ -247,6 +247,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             ? new DebuggerEntry(wrapper.Script,
                 request.StepAtEntry, lockDuringAuthorization ? expectedDebugPath : null)
             : null;
+        var hostInteraction = request.AllowHostInteraction && ownedInvocation is null ? new HostInteraction(channel.Writer, cancellationToken) : null;
         lock (_pipelineSync)
         {
             if (ownedInvocation is not null)
@@ -259,6 +260,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 }
             }
             _activePowerShell = powerShell;
+            _hostInteraction = hostInteraction;
             _activeExecutionWrapper = wrapper;
             _debuggerEntry = debuggerEntry;
             _wasStoppedInDebugger = false;
@@ -274,6 +276,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 using var entryCancellation = debuggerEntry is null ? default :
                     cancellationToken.Register(() => TryStopDebuggerEntry(debuggerEntry));
+                using var hostCancellation = hostInteraction is null ? default :
+                    cancellationToken.Register(() => CancelHostInteraction(hostInteraction));
 
                 if (isParagraph)
                 {
@@ -413,6 +417,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     // Retire the invocation before resetting stepping so a delayed pause worker
                     // cannot re-arm it between here and the next execution.
                     _activePowerShell = null;
+                    _hostInteraction?.Retire();
+                    _hostInteraction = null;
                     RetireOwnedDebugInvocation(ownedInvocation);
                     _executionRequests--;
                 }
@@ -496,6 +502,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         System.Management.Automation.PowerShell? activePipeline;
         lock (_pipelineSync)
         {
+            _hostInteraction?.Retire();
             if (_debuggerEntry is { } entry)
             {
                 entry.StopRequested = true;
@@ -515,24 +522,26 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return Task.CompletedTask;
         }
 
-        return Task.Run(() =>
-        {
-            IAsyncResult? stop = null;
-            lock (_pipelineSync)
-            {
-                if (ReferenceEquals(_activePowerShell, activePipeline))
-                {
-                    DisarmPendingPauseBeforeStop();
-                    stop = activePipeline.BeginStop(null, null);
-                }
-            }
-
-            if (stop is not null)
-            {
-                activePipeline.EndStop(stop);
-            }
-        });
+        return StopPipelineAsync(activePipeline);
     }
+
+    private Task StopPipelineAsync(System.Management.Automation.PowerShell activePipeline) => Task.Run(() =>
+    {
+        IAsyncResult? stop = null;
+        lock (_pipelineSync)
+        {
+            if (ReferenceEquals(_activePowerShell, activePipeline))
+            {
+                DisarmPendingPauseBeforeStop();
+                stop = activePipeline.BeginStop(null, null);
+            }
+        }
+
+        if (stop is not null)
+        {
+            activePipeline.EndStop(stop);
+        }
+    });
 
     private bool TryStopDebuggerEntry(DebuggerEntry expectedEntry)
     {
@@ -3168,13 +3177,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
         public override PSHostRawUserInterface RawUI => _rawUi;
 
         public override Dictionary<string, PSObject> Prompt(string caption, string message, Collection<FieldDescription> descriptions) =>
-            [];
+            session.ReadHostField(caption, message, descriptions);
 
         public override int PromptForChoice(string caption, string message, Collection<ChoiceDescription> choices, int defaultChoice) =>
-            defaultChoice >= 0 ? defaultChoice : 0;
+            session.ReadHostChoice(caption, message, choices, defaultChoice);
 
         public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName) =>
-            new(userName ?? string.Empty, new SecureString());
+            throw new HostException("This host does not yet support credential prompts.");
 
         public override PSCredential PromptForCredential(
             string caption,
@@ -3183,11 +3192,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
             string targetName,
             PSCredentialTypes allowedCredentialTypes,
             PSCredentialUIOptions options) =>
-            new(userName ?? string.Empty, new SecureString());
+            throw new HostException("This host does not yet support credential prompts.");
 
-        public override string ReadLine() => string.Empty;
+        public override string ReadLine() => session.ReadHostLine("PowerShell input", string.Empty);
 
-        public override SecureString ReadLineAsSecureString() => new();
+        public override SecureString ReadLineAsSecureString() => session.ReadHostSecret("Secure PowerShell input", string.Empty);
 
         public override void Write(string value) => session.WriteHostText(value, appendNewLine: false);
 

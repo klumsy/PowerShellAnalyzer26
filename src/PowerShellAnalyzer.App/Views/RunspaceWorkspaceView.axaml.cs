@@ -27,6 +27,7 @@ public partial class RunspaceWorkspaceView : UserControl
     public RunspaceWorkspaceView()
     {
         InitializeComponent();
+        ConfigureHostPrompt();
         ConfigureOutputTabs();
         ConfigureOutputPropertiesDock();
         ConfigureXmlViewer();
@@ -200,11 +201,17 @@ public partial class RunspaceWorkspaceView : UserControl
         SyncXmlSurface();
         SyncHtmlSurface();
         SyncOutputPropertiesLayout();
+        SyncHostPrompt(focusNewRequest: false);
         FollowConsoleOutputToBottom();
     }
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RunspaceTabViewModel.PendingHostPrompt))
+        {
+            SyncHostPrompt(focusNewRequest: true);
+        }
+
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults))
         {
             _resultHeaderFocusRequest++;

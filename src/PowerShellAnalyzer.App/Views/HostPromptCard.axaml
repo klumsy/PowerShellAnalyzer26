@@ -1,0 +1,29 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:PowerShellAnalyzer.Application.Models"
+             x:Class="PowerShellAnalyzer.App.Views.HostPromptCard"
+             IsVisible="False">
+  <Border Background="#132235" BorderBrush="#4677A8" BorderThickness="2,0,0,0" CornerRadius="4" Padding="6,4">
+    <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="3">
+      <TextBlock x:Name="PromptTitle" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis"
+                 ToolTip.Tip="{Binding Text, ElementName=PromptTitle}"/>
+      <TextBlock Grid.Row="1" x:Name="PromptMessage" FontSize="10.5" TextWrapping="Wrap" MaxLines="2"
+                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, ElementName=PromptMessage}"/>
+      <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+        <TextBox x:Name="HostPromptInput" MinWidth="0" Classes="workbench-input" IsUndoEnabled="False"/>
+        <ComboBox x:Name="HostPromptChoices" MinWidth="0" MaxDropDownHeight="170" Padding="4,1" MinHeight="22" FontSize="11"
+                  PlaceholderText="Select an option" HorizontalAlignment="Stretch" AutomationProperties.Name="PowerShell options">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="models:HostPromptChoice">
+              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Help}"/>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Button x:Name="HostPromptSend" Grid.Column="1" Classes="workbench toolbar" Padding="7,2"
+                Content="Send" ToolTip.Tip="Send input to PowerShell" Click="OnSend"/>
+        <Button x:Name="HostPromptStop" Grid.Column="2" Classes="workbench toolbar" Padding="7,2"
+                Content="Cancel" AutomationProperties.Name="Stop the waiting script" ToolTip.Tip="Stop the waiting script" Click="OnStop"/>
+      </Grid>
+    </Grid>
+  </Border>
+</UserControl>

@@ -12,4 +12,7 @@ public sealed record ExecutionRequest(
     IReadOnlyList<LineBreakpointTarget>? LineBreakpointTargets = null,
     string? ExpectedSavedFileText = null,
     RunToCursorPosition? CursorTarget = null,
-    IParagraphInvocationPlan? ParagraphInvocationPlan = null);
+    IParagraphInvocationPlan? ParagraphInvocationPlan = null)
+{
+    public bool AllowHostInteraction { get; init; }
+}

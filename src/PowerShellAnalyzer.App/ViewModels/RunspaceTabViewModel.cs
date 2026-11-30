@@ -51,6 +51,22 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public string Name { get; }
 
+    private HostPromptRequest? _pendingHostPrompt;
+
+    public HostPromptRequest? PendingHostPrompt
+    {
+        get => _pendingHostPrompt;
+        internal set
+        {
+            if (SetProperty(ref _pendingHostPrompt, value))
+            {
+                OnPropertyChanged(nameof(HasPendingHostPrompt));
+            }
+        }
+    }
+
+    public bool HasPendingHostPrompt => PendingHostPrompt is not null;
+
     public ObservableCollection<OutputEntryViewModel> ConsoleEntries { get; } = [];
 
     public ObservableCollection<ConsoleTranscriptBlockViewModel> TranscriptBlocks { get; } = [];
