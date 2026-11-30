@@ -15,9 +15,25 @@ public sealed partial class PowerShellSession
     private OwnedDebugInvocation? _preparedOwnedDebugInvocation; // _pipelineSync
     // Protected by _debugSync. Binding/retirement at the execution gate also holds _pipelineSync.
     private OwnedDebugInvocation? _activeOwnedDebugInvocation;
+    private readonly object _ownedLaunchSync = new();
     private volatile bool _ownedLaunchDisposalRequested;
 
     internal bool OwnedLaunchDisposalRequested => _ownedLaunchDisposalRequested;
+
+    // Called with _pipelineSync, just before BeginInvoke. Disposal records its request
+    // under the same short lock, then releases it before waiting for _pipelineSync.
+    private bool TryCommitOwnedLaunch(OwnedDebugInvocation invocation, CancellationToken token)
+    {
+        lock (_ownedLaunchSync)
+        {
+            if (_ownedLaunchDisposalRequested || token.IsCancellationRequested)
+            {
+                return false;
+            }
+            invocation.LaunchCommitted = true;
+            return true;
+        }
+    }
 
     internal OwnedDebugInvocation? PrepareOwnedDebugInvocation(string sourcePath, string expectedSource,
         IReadOnlyList<OwnedScriptBreakpoint>? breakpoints = null)
@@ -109,6 +125,8 @@ public sealed partial class PowerShellSession
                 _activeOwnedDebugInvocation = null;
             }
             invocation.Pipeline = null;
+            invocation.EntryExecutionThread = null;
+            invocation.OwnerCancellation = default;
             invocation.RetireCondition();
             invocation.Lease?.Retire(OwnedDebugLeaseEnd.InvocationRetired);
         }
@@ -119,6 +137,7 @@ public sealed partial class PowerShellSession
         ReferenceEquals(_activePowerShell, pipeline);
 
     private bool OwnsRunningInvocation(OwnedDebugLease lease) => !_disposed &&
+        !OwnedLaunchDisposalRequested && !lease.Invocation.OwnerCancellation.IsCancellationRequested &&
         lease.Invocation.Pipeline is { } pipeline && OwnsBoundInvocation(lease.Invocation, pipeline) &&
         ReferenceEquals(lease.Invocation.Lease, lease) && !lease.Completion.IsCompleted && !lease.Invocation.StopChosen &&
         !ReferenceEquals(_pipelineStopRequested, pipeline) && _debuggerEntry?.StopRequested != true &&
@@ -174,6 +193,9 @@ public sealed partial class PowerShellSession
         internal ExecutionRequest Request { get; } = request;
         internal OwnedDebugLease? Lease { get; set; }
         internal bool EntryPublished { get; set; }
+        internal Thread? EntryExecutionThread { get; set; } // _debugSync
+        internal CancellationToken OwnerCancellation { get; set; } // _debugSync
+        internal bool LaunchCommitted { get; set; } // _ownedLaunchSync
         internal bool StopChosen { get; set; }
         internal OwnedConditionAdmission? EvaluatingCondition { get; set; } // _debugSync
         internal string? SourceVerificationError { get; set; }

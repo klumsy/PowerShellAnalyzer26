@@ -206,7 +206,6 @@ public sealed partial class PowerShellSession
                 return false;
             }
             binding.AdmittedHitCount = null;
-            binding.AdmittedConditionStop = null;
             binding.UnverifiedConditionHitCount = null;
             if (!verified)
             {
@@ -256,7 +255,6 @@ public sealed partial class PowerShellSession
         private volatile bool _retired;
         internal OwnedScriptBreakpointBinding Binding { get; } = binding;
         internal int Count { get; } = count;
-        internal Thread ExecutionThread { get; } = Thread.CurrentThread;
         internal bool IsRetired => _retired;
         internal void Retire() => _retired = true;
     }
@@ -291,7 +289,6 @@ public sealed partial class PowerShellSession
         internal int AcceptLine { get; } = FindBridgePredicateLine(point.Action, conditionKey, nameof(OwnedBreakpointHitAction.AcceptCondition));
         internal int ReleaseLine { get; } = FindBridgePredicateLine(point.Action, conditionKey, nameof(OwnedBreakpointHitAction.ReleaseCondition));
         internal int? AdmittedHitCount { get; set; } // _debugSync
-        internal OwnedConditionAdmission? AdmittedConditionStop { get; set; } // _debugSync
         internal int? UnverifiedConditionHitCount { get; set; } // _debugSync
 
         private static int FindBridgePredicateLine(ScriptBlock? action, string? key, string method)
@@ -414,7 +411,6 @@ public sealed partial class PowerShellSession
                     return false;
                 }
                 binding.AdmittedHitCount = hit.Count;
-                binding.AdmittedConditionStop = hit;
                 return true;
             }
         }

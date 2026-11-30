@@ -9,6 +9,39 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LostAmbientProvenanceFailsAnExactCopiedHitWithoutAnAcceptedCondition(bool losesLanguageMode)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script(losesLanguageMode
+            ? "'entry'\n$executed = 'target executed'\n$executed\n"
+            : "'entry'\n'false condition target'\n$executed = 'target executed'\n$executed\n");
+        await using var owner = new PowerShellSession("owned-unverified-copied-hit");
+        var condition = losesLanguageMode
+            ? "$([runspace]::DefaultRunspace = $null; $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; $true)"
+            : "$([runspace]::DefaultRunspace = $null; $false)";
+        var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            losesLanguageMode ? [new(2, Condition: condition)] : [new(2, Condition: condition), new(3)]));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var result = await FinishAsync(events, token);
+        Assert.True(result.WasStopped);
+        Assert.Contains($"could not verify the saved-source breakpoint at line {(losesLanguageMode ? 2 : 3)}", result.DebugSourceError);
+        Assert.Equal(losesLanguageMode ? new object[] { "entry" } : new object[] { "entry", "false condition target" }, result.OutputObjects);
+        Assert.Null(invocation.EvaluatingCondition);
+        Assert.Empty(invocation.NativeBreakpoints);
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+        Assert.Null(invocation.EntryExecutionThread);
+        Assert.False(lease.TryDetach(null));
+        Assert.False(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+    }
+
     [Fact]
     public async Task TrueConditionThatClearsDefaultRunspaceFailsBeforeItsStatement()
     {
@@ -45,6 +78,28 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.False(result.WasStopped);
         Assert.Empty(result.Errors);
         Assert.Equal(new object[] { "entry", "ordinary target" }, result.OutputObjects);
+    }
+
+    [Fact]
+    public async Task AnUnverifiedNonCopiedPointDoesNotStopTheOwnedInvocation()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n'shared location'\n");
+        await using var owner = new PowerShellSession("owned-uncopied-unverified-hit");
+        var other = await owner.AddLineBreakpointAsync(script.Path, 2, token);
+        var invocation = Prepare(owner, script, new(2, Condition: "$([runspace]::DefaultRunspace = $null; $false)"));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var result = await FinishAsync(events, token);
+        Assert.False(result.WasStopped);
+        Assert.Empty(result.Errors);
+        Assert.Equal(new object[] { "entry", "shared location" }, result.OutputObjects);
+        Assert.Equal(other with { HitCount = 1 }, Assert.Single(owner.GetBreakpointSnapshot()));
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
     }
 
     [Fact]
@@ -94,19 +149,24 @@ public sealed class OwnedDebugInvocationIntegrationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CancellationOrDirectDisposalWhileNativeSetIsGatedNeverStartsThePipeline(bool disposeOwner)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ShutdownBeforeCommitVetoesLaunchAndShutdownAfterCommitPreventsTheFirstStatement(bool disposeOwner, bool afterCommit)
     {
         using var deadline = Deadline();
         var token = deadline.Token;
         using var cancelOwner = new CancellationTokenSource();
-        using var script = new Script("'entry'\n'condition target'\n");
+        using var script = new Script("[IO.File]::WriteAllText(($PSCommandPath + '.executed'), 'unexpected')\n'condition target'\n");
+        var marker = script.Path + ".executed";
         await using var owner = new PowerShellSession("owned-cancel-during-set");
         var debugger = owner.NativeRunspace.Debugger;
         var set = new TaskCompletionSource<LineBreakpoint>(TaskCreationOptions.RunContinuationsAsynchronously);
         var removed = new TaskCompletionSource<Breakpoint>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var invocation = Prepare(owner, script, new(2, Condition: "$true"));
         var lease = Acquire(owner, invocation);
         var running = 0;
@@ -121,8 +181,19 @@ public sealed class OwnedDebugInvocationIntegrationTests
                 if (args.InvocationStateInfo.State == PSInvocationState.Running)
                 {
                     Interlocked.Increment(ref running);
+                    if (afterCommit)
+                    {
+                        enteredRunning.TrySetResult();
+                        releaseRunning.Task.WaitAsync(token).GetAwaiter().GetResult();
+                    }
                 }
             };
+            if (afterCommit)
+            {
+                release.TrySetResult();
+                await enteredRunning.Task.WaitAsync(token);
+            }
+            Assert.Equal(afterCommit, invocation.LaunchCommitted);
             Task shutdown;
             if (disposeOwner)
             {
@@ -140,12 +211,14 @@ public sealed class OwnedDebugInvocationIntegrationTests
                 Assert.True(cancelOwner.IsCancellationRequested);
             }
             release.TrySetResult();
+            releaseRunning.TrySetResult();
             await shutdown.WaitAsync(token);
             var result = await FinishAsync(events, token);
-            Assert.Equal(0, Volatile.Read(ref running));
+            Assert.Equal(afterCommit ? 1 : 0, Volatile.Read(ref running));
             Assert.True(result.WasStopped);
             Assert.Empty(result.Errors);
             Assert.Empty(result.OutputObjects);
+            Assert.False(File.Exists(marker));
             Assert.Same(point, await removed.Task.WaitAsync(token));
             Assert.Empty(owner.GetBreakpointSnapshot());
             Assert.Null(OwnedBreakpointHitAction.GetRegisteredBinding(point));
@@ -155,6 +228,7 @@ public sealed class OwnedDebugInvocationIntegrationTests
         finally
         {
             release.TrySetResult();
+            releaseRunning.TrySetResult();
             debugger.BreakpointUpdated -= HoldSet;
         }
 
@@ -1055,12 +1129,13 @@ public sealed class OwnedDebugInvocationIntegrationTests
         using var child = new AttachedRunspaceFixture();
         using var script = new Script(child.AttachCommand + "\n'controller tail'\n");
         await using var owner = new PowerShellSession("owned-forwarded-stop");
-        var invitation = Prepare(owner, script);
+        var invitation = Prepare(owner, script, new(2));
         var lease = Acquire(owner, invitation);
         try
         {
             var events = await owner.ExecuteOwnedDebugInvocationAsync(invitation, cancellation.Token);
-            var first = await ReadEntryAsync(events, token);
+            var first = await ReadStopAsync(events, token);
+            Assert.Single(invitation.NativeBreakpoints);
             Assert.True(lease.TryResume(first.StopId, DebugResumeActionKind.Continue));
             Assert.IsType<DebuggerResumedEvent>(await events.ReadAsync(token));
             await child.WaitForAttachAsync(token);
