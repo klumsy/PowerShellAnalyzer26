@@ -11,7 +11,7 @@ public partial class DebuggerToolView
 {
     private async void OnCopyDebuggerDetailsKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
+        if (e.Key is not (Key.C or Key.Insert) || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
             sender is not Control { IsKeyboardFocusWithin: true, IsEffectivelyVisible: true })
         {
             return;

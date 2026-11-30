@@ -142,7 +142,7 @@
             <DataGrid Grid.Row="1" x:Name="OwnedDebugFrames" Classes="compact-grid"
                       ItemsSource="{Binding Frames}" SelectedItem="{Binding SelectedFrame, Mode=OneWay}"
                       SelectionChanged="OnFrameSelectionChanged"
-                      SelectionMode="Single" IsReadOnly="True" AutoGenerateColumns="False"
+                      SelectionMode="Single" IsReadOnly="True" AutoGenerateColumns="False" ClipboardCopyMode="None"
                       CanUserSortColumns="False" AutomationProperties.Name="Captured call stack"
                       AutomationProperties.HelpText="Select a row to inspect its captured source and locals without changing execution. Press Ctrl or Command+C to copy its details.">
               <DataGrid.Columns>
@@ -175,7 +175,7 @@
                        Margin="8,0,8,5" Foreground="#A2B5CC" TextWrapping="Wrap"/>
             <DataGrid Grid.Row="2" x:Name="OwnedDebugLocals" Classes="compact-grid"
                       ItemsSource="{Binding VisibleLocals}" SelectedItem="{Binding SelectedLocal, Mode=OneWay}"
-                      IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single"
+                      IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
                       SelectionChanged="OnLocalSelectionChanged" CanUserSortColumns="False"
                       AutomationProperties.Name="Captured selected-frame locals"
                       AutomationProperties.HelpText="Press Ctrl or Command+C to copy the selected local and its captured frame.">

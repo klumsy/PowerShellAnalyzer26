@@ -758,6 +758,60 @@ public sealed class OwnedScriptDebuggerUiTests
     }
 
     [AvaloniaFact]
+    public async Task NewStopRetainsItsLocalSelectionWhileAnEarlierStepAcknowledgementIsPending()
+    {
+        using var files = new ScriptFile("'fixture'");
+        var launcher = new ControlledLauncher();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+        SendStop(71, "before");
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId == 71);
+        var grid = window.FindControl<DataGrid>("OwnedDebugLocals")!;
+        var clipboard = window.Clipboard!;
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        Assert.Equal(71L, await launcher.ResumeId.Task.WaitAsync(token));
+        try
+        {
+            SendStop(72, "after");
+            await UiTestHost.WaitForAsync(() => debugger.StopId == 72 && !debugger.CanResume);
+            var current = Assert.Single(debugger.VisibleLocals);
+            DataGridRow? row = null;
+            await UiTestHost.WaitForAsync(() => (row = grid.GetVisualDescendants().OfType<DataGridRow>()
+                .FirstOrDefault(item => item.Bounds.Height > 0 && ReferenceEquals(item.DataContext, current))) is not null);
+            Click(window, row!);
+            Assert.Same(current, grid.SelectedItem);
+            await clipboard.SetTextAsync("untouched while acknowledgement is pending");
+            Press(window, Key.Insert, PhysicalKey.Insert, RawInputModifiers.Control);
+            Assert.Equal("untouched while acknowledgement is pending", await clipboard.TryGetTextAsync());
+            Assert.Same(current, debugger.SelectedLocal);
+        }
+        finally
+        {
+            launcher.ResumeOutcome.TrySetResult(true);
+        }
+
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId == 72);
+        Assert.Same(debugger.SelectedLocal, grid.SelectedItem);
+        Assert.Equal("after", debugger.SelectedLocal?.Value);
+        Press(window, Key.Insert, PhysicalKey.Insert, RawInputModifiers.Control);
+        var capture = await clipboard.TryGetTextAsync();
+        Assert.Contains("Value: after", capture);
+        Assert.Contains("Stop: 72", capture);
+
+        void SendStop(long id, string value)
+        {
+            var locals = new[] { new DebugVariableInfo("station", "String", value, value) };
+            var active = new DebugCallStackFrameInfo(0, "StepFixture", files.Path, 1, 1, "", locals) { HasVerifiedLocalScope = true };
+            launcher.SendStop(new DebugStopInfo(files.Path, 1, 1, "StepFixture", "StepFixture", 0, [], [active], locals) { StopId = id });
+        }
+    }
+
+    [AvaloniaFact]
     public async Task CapturedSourceKeyboardCopyPreservesMixedEndingsAndTrailingSpaces()
     {
         const string captured = "# before  \r\n$answer = 42  \rWrite-Output $answer\n# after  ";

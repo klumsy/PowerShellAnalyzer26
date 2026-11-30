@@ -62,7 +62,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     internal void SelectVisibleLocal(Local? local)
     {
-        if (_projectingLocals || !CanResume || ReferenceEquals(local, _selectedLocal) ||
+        // The capture for a newer stop can arrive before the old Step call returns.
+        if (_projectingLocals || _closing || _phase != Phase.Paused || !HasCapturedStop || ReferenceEquals(local, _selectedLocal) ||
             local is not null && !VisibleLocals.Any(row => ReferenceEquals(row, local)))
         {
             return;

@@ -47,6 +47,9 @@ public sealed class DebuggerCopyLocalDetailsUiTests
         Assert.Equal(string.Join(Environment.NewLine, "Name: aReading", $"Type: {reading.TypeName}",
             $"Value: {reading.DisplayValue}", "", $"Frame: #{frame.Index}", $"Function: {frame.FunctionName}",
             $"Source: {path}", $"Line: {stop.Line}", $"Column: {stop.Column}"), details);
+        await clipboard.SetTextAsync("before Insert alias");
+        window.KeyPress(Key.Insert, RawInputModifiers.Control, PhysicalKey.Insert, null);
+        Assert.Equal(details, await clipboard.TryGetTextAsync());
         Assert.Same(focused, window.FocusManager.GetFocusedElement());
         Assert.Same(reading, runspace.SelectedDebuggerLocal);
         Assert.Equal(caret, vm.SelectedDocument.CaretOffset);

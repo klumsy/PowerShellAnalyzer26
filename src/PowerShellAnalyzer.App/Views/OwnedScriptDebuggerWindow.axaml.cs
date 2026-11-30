@@ -201,7 +201,7 @@ public partial class OwnedScriptDebuggerWindow : Window
 
     private async void OnCopyCapturedDetailsKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
+        if (e.Key is not (Key.C or Key.Insert) || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
             sender is not DataGrid { IsKeyboardFocusWithin: true, IsEffectivelyVisible: true } grid)
         {
             return;
