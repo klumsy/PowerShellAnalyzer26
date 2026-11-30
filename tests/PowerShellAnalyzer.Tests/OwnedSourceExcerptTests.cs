@@ -31,4 +31,37 @@ public sealed class OwnedSourceExcerptTests
         Assert.Null(OwnedSourceExcerpt.FromCapture(source, 3, isExecution: true));
         Assert.Null(OwnedSourceExcerpt.FromCapture(null, 1, isExecution: true));
     }
+
+    [Fact]
+    public void ExactLateColumnSurvivesBoundedClippingAsAnUnmodifiedSourceSlice()
+    {
+        const string statement = "$focus = 42";
+        var line = new string('x', 299) + "\U0001F9EA" + new string(' ', 72) + statement + new string('y', 300);
+        var column = line.IndexOf(statement, StringComparison.Ordinal) + 1;
+        var excerpt = Assert.IsType<OwnedSourceExcerpt>(OwnedSourceExcerpt.FromCapture(line + "\r\n next", 1,
+            isExecution: true, targetColumn: column));
+
+        Assert.True(excerpt.HasClippedLines);
+        Assert.Equal(column, excerpt.MarkedColumn);
+        var shownColumn = Assert.IsType<int>(excerpt.ExcerptColumn);
+        var shown = excerpt.Text[..excerpt.Text.IndexOf('\r')];
+        Assert.InRange(shown.Length, statement.Length, OwnedSourceExcerpt.MaxLineLength);
+        Assert.False(char.IsLowSurrogate(shown[0]));
+        Assert.Equal(line.Substring(column - shownColumn, shown.Length), shown);
+        Assert.StartsWith(statement, shown[(shownColumn - 1)..]);
+        Assert.EndsWith("\r\n next", excerpt.Text);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    [InlineData(99)]
+    public void InvalidColumnDoesNotInventAPosition(int column)
+    {
+        var excerpt = Assert.IsType<OwnedSourceExcerpt>(OwnedSourceExcerpt.FromCapture("\U0001F9EA tail", 1,
+            isExecution: false, targetColumn: column));
+
+        Assert.Null(excerpt.MarkedColumn);
+        Assert.Null(excerpt.ExcerptColumn);
+    }
 }

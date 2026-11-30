@@ -151,8 +151,12 @@ public partial class OwnedScriptDebuggerWindow : Window
             {
                 OwnedDebugFrames.ScrollIntoView(frame, column: null);
             }
-            if (frame.Excerpt is null || !ReferenceEquals(OwnedDebugSource.Excerpt, frame.Excerpt) ||
-                !OwnedDebugSource.TextArea.Focus(NavigationMethod.Tab))
+            if (frame.Excerpt is not null && ReferenceEquals(OwnedDebugSource.Excerpt, frame.Excerpt) &&
+                OwnedDebugSource.TextArea.Focus(NavigationMethod.Tab))
+            {
+                OwnedDebugSource.RevealMarkedLocation(moveCaret: true);
+            }
+            else
             {
                 // Missing source must not lose the keyboard route back into the captured stack.
                 OwnedDebugFrames.Focus(NavigationMethod.Tab);

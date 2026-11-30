@@ -134,7 +134,7 @@
               <TextBlock Text="Call Stack" Classes="owned-label" Margin="8,5" VerticalAlignment="Center"/>
               <Button Grid.Column="1" x:Name="OwnedDebugGoToExecution" Content="Go to Execution"
                       Classes="workbench toolbar" MinHeight="20" Padding="6,1" Margin="0,2,6,2"
-                      IsVisible="{Binding IsInspectingCaller}" IsEnabled="{Binding CanGoToExecutionFrame}"
+                      IsVisible="{Binding CanGoToExecutionFrame}"
                       AutomationProperties.AcceleratorKey="Alt+Home"
                       AutomationProperties.HelpText="Show the stopped frame's captured source and locals without resuming."
                       ToolTip.Tip="Go to the stopped frame without resuming (Alt+Home)" Click="OnGoToExecutionClick"/>
@@ -162,7 +162,7 @@
         <Border Grid.Row="1" Classes="owned-section">
           <Grid RowDefinitions="Auto,Auto,*">
             <Grid ColumnDefinitions="*,Auto,1.1*" ColumnSpacing="5" Margin="8,2,5,2">
-              <TextBlock Text="{Binding LocalsHeading}" Classes="owned-label" VerticalAlignment="Center"/>
+              <TextBlock x:Name="OwnedDebugLocalsHeading" Text="{Binding LocalsHeading}" Classes="owned-label" VerticalAlignment="Center"/>
               <TextBlock Grid.Column="1" x:Name="OwnedDebugLocalsCount" Text="{Binding LocalsCountLabel}"
                          IsVisible="{Binding HasCapturedStop}" Foreground="#A2B5CC" FontSize="10" VerticalAlignment="Center"/>
               <TextBox Grid.Column="2" x:Name="OwnedDebugLocalsFilter" Classes="workbench-input"

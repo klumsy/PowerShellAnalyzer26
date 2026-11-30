@@ -561,7 +561,7 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.True(goToExecution.Focus(NavigationMethod.Tab));
         Press(window, Key.Enter, PhysicalKey.Enter);
         AssertRestoredExecutionFrame();
-        Assert.False(goToExecution.IsEffectivelyVisible);
+        Assert.True(goToExecution.IsEffectivelyVisible);
 
         Click(window, callerRow);
         Assert.Same(caller, debugger.SelectedFrame);
@@ -1034,6 +1034,67 @@ public sealed class OwnedScriptDebuggerUiTests
             var location = source.Document.GetLocation(offset);
             var position = textView.GetVisualPosition(new TextViewPosition(location), VisualYPosition.TextMiddle) - textView.ScrollOffset;
             return textView.TranslatePoint(position, window)!.Value;
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(85)]
+    [InlineData(245)]
+    public async Task NativeStepShowsTheExactStatementWellPastTheLeftEdge(int padding)
+    {
+        var line = "$first = 1;" + new string(' ', padding) + "$second = 2; Write-Output $second";
+        var column = line.IndexOf("$second =", StringComparison.Ordinal) + 1;
+        using var files = new ScriptFile(line);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        Open(shell.Window, "StartOwnedScriptDebuggerMenuItem");
+        var window = Assert.Single(shell.Window.OwnedWindows.OfType<OwnedScriptDebuggerWindow>());
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var debugger = Assert.IsType<OwnedScriptDebuggerViewModel>(window.DataContext);
+        var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
+        var textView = source.TextArea.TextView;
+
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger is { StopId: > 0, CanResume: true } && source.Excerpt is not null);
+        var entry = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger is { StopId: > 0, CanResume: true } && debugger.StopId != entry &&
+            textView.VisualLinesValid);
+        Assert.Equal((1, column), (debugger.SelectedFrame!.Line, debugger.SelectedFrame.Column));
+        Assert.Contains(debugger.Locals, local => local.Name == "first" && local.Value == "1");
+        Assert.DoesNotContain(debugger.Locals, local => local.Name == "second");
+        Assert.Equal("Locals", window.FindControl<TextBlock>("OwnedDebugLocalsHeading")?.Text);
+        Assert.Contains("$second = 2", source.Text, StringComparison.Ordinal);
+        var statement = source.Text.IndexOf("$second =", StringComparison.Ordinal);
+        try
+        {
+            await UiTestHost.WaitForAsync(StatementIsVisible);
+        }
+        catch (TimeoutException error)
+        {
+            throw new InvalidOperationException($"Column {column} did not reach the text viewport. " +
+                $"x={textView.GetVisualPosition(new TextViewPosition(source.Document.GetLocation(statement)), VisualYPosition.TextMiddle).X}, " +
+                $"offset={textView.HorizontalOffset}, width={textView.Bounds.Width}.", error);
+        }
+        Assert.False(source.TextArea.IsFocused);
+        Assert.True(source.TextArea.Selection.IsEmpty);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"owned-source-native-column-{padding}-640.png", shell.ContentRoot)));
+
+        textView.MakeVisible(new Rect(0, 0, 1, textView.DefaultLineHeight));
+        await UiTestHost.WaitForAsync(() => !StatementIsVisible());
+        source.TextArea.Caret.Offset = 0;
+        Click(window, Button(window, "OwnedDebugGoToExecution"));
+        await UiTestHost.WaitForAsync(() => StatementIsVisible() && source.TextArea.IsFocused);
+        Assert.Equal(statement, source.TextArea.Caret.Offset);
+
+        bool StatementIsVisible()
+        {
+            if (!textView.VisualLinesValid || textView.GetVisualLine(1) is null) return false;
+            var start = textView.GetVisualPosition(new TextViewPosition(source.Document.GetLocation(statement)), VisualYPosition.TextMiddle);
+            var end = textView.GetVisualPosition(new TextViewPosition(source.Document.GetLocation(statement + "$second".Length)),
+                VisualYPosition.TextMiddle);
+            return start.X - textView.HorizontalOffset >= 0 && end.X - textView.HorizontalOffset < textView.Bounds.Width;
         }
     }
 

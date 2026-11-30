@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
@@ -28,6 +29,7 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
     private static readonly Geometry ExecutionArrow = Geometry.Parse("M0,0 L5,3 L0,6 Z");
     private SourceLineNumbers _lineNumbers;
     private IPointer? _textSelectionPointer;
+    private bool _revealPending;
 
     public OwnedCapturedSourceEditor()
     {
@@ -41,6 +43,7 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         _lineNumbers = new SourceLineNumbers(this);
         TextArea.LeftMargins.Add(_lineNumbers);
         TextArea.TextView.BackgroundRenderers.Add(new MarkedLineBackground(this));
+        LayoutUpdated += (_, _) => RevealPendingLocation();
         TextArea.AddHandler(PointerPressedEvent, PreventUnanchoredWordDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, OnTextSelectionPressed, RoutingStrategies.Bubble, handledEventsToo: true);
         TextArea.PointerCaptureLost += OnTextSelectionCaptureLost;
@@ -85,6 +88,7 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         }
 
         var excerpt = Excerpt;
+        _revealPending = false;
         // AvaloniaEdit's gutter keeps drag anchors in the old document until pointer release.
         _lineNumbers.ReleaseGesture();
         TextArea.LeftMargins.Remove(_lineNumbers);
@@ -93,10 +97,12 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         ReplaceDocument(excerpt?.Text ?? string.Empty);
         if (excerpt is not null)
         {
-            TextArea.Caret.Offset = Document.GetLineByNumber(excerpt.MarkedLine - excerpt.FirstLine + 1).Offset;
+            var line = Document.GetLineByNumber(excerpt.MarkedLine - excerpt.FirstLine + 1);
+            TextArea.Caret.Offset = line.Offset + (excerpt.ExcerptColumn ?? 1) - 1;
         }
         AutomationProperties.SetHelpText(TextArea, excerpt is null ? "No captured source." :
-            $"Read-only excerpt. {(excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}.");
+            $"Read-only excerpt. {(excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}" +
+            (excerpt.MarkedColumn is { } column ? $", column {column}." : "."));
         _lineNumbers = new SourceLineNumbers(this)
         {
             MinWidthInDigits = excerpt is null ? 2 :
@@ -104,6 +110,44 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         };
         TextArea.LeftMargins.Add(_lineNumbers);
         TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+        RevealMarkedLocation();
+    }
+
+    internal void RevealMarkedLocation(bool moveCaret = false)
+    {
+        if (Excerpt is not { } excerpt)
+        {
+            return;
+        }
+        if (moveCaret)
+        {
+            var line = Document.GetLineByNumber(excerpt.MarkedLine - excerpt.FirstLine + 1);
+            TextArea.Caret.Offset = line.Offset + (excerpt.ExcerptColumn ?? 1) - 1;
+            TextArea.ClearSelection();
+        }
+        if (!_revealPending)
+        {
+            _revealPending = true;
+            Dispatcher.UIThread.Post(RevealPendingLocation, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void RevealPendingLocation()
+    {
+        var view = TextArea.TextView;
+        if (!_revealPending || Excerpt is not { } excerpt || !IsEffectivelyVisible ||
+            !view.VisualLinesValid || view.Bounds.Width <= 0 || view.Bounds.Height <= 0)
+        {
+            return;
+        }
+
+        _revealPending = false;
+        var position = view.GetVisualPosition(new TextViewPosition(excerpt.MarkedLine - excerpt.FirstLine + 1,
+            excerpt.ExcerptColumn ?? 1), VisualYPosition.TextMiddle);
+        var left = Math.Max(0, position.X - 6);
+        var top = Math.Max(0, position.Y - view.DefaultLineHeight / 2);
+        // Reveal the actual text bounds in the inner editor rather than the outer ScrollViewer's stale extent.
+        view.MakeVisible(new Rect(left, top, view.Bounds.Width * 0.7, view.DefaultLineHeight));
     }
 
     private void OnTextSelectionPressed(object? sender, PointerPressedEventArgs e)
@@ -268,6 +312,17 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
             using var clip = drawingContext.PushClip(new Rect(textView.Bounds.Size));
             var bounds = new Rect(0, line.VisualTop - textView.VerticalOffset, textView.Bounds.Width, line.Height);
             drawingContext.DrawRectangle(excerpt.IsExecution ? ExecutionTint : CallerTint, null, bounds);
+            if (excerpt.ExcerptColumn is { } column)
+            {
+                var location = textView.GetVisualPosition(new TextViewPosition(line.FirstDocumentLine.LineNumber, column),
+                    VisualYPosition.LineTop);
+                var x = location.X - textView.HorizontalOffset;
+                if (x >= 0 && x < bounds.Width)
+                {
+                    drawingContext.DrawRectangle(excerpt.IsExecution ? ExecutionAccent : CallerAccent, null,
+                        new Rect(Math.Max(0, x - 2), bounds.Y, 2, bounds.Height));
+                }
+            }
         }
     }
 }

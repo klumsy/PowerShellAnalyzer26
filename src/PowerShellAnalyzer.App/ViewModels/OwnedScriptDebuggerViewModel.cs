@@ -64,7 +64,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public string InspectedLocation => SelectedFrame is { IsActive: false } frame
         ? $"Caller: {(frame.Location.Length > 0 ? frame.Location : frame.Name)}"
         : string.Empty;
-    public string LocalsHeading => IsInspectingCaller ? "Caller Locals" : "Stopped-frame Locals";
+    public string LocalsHeading => IsInspectingCaller ? "Caller Locals" : "Locals";
     private Frame? ActiveFrame => Frames.FirstOrDefault(frame => frame.IsActive);
     public long? StopId { get; private set; }
     public bool CopyWorkspaceBreakpoints
@@ -99,8 +99,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     internal bool IsCleanupPending => !CanReplace || _disposal is { IsCompleted: false };
 
     private Frame? ExecutionFrameToRestore =>
-        CanResume && SelectedFrame is { IsActive: false } caller && caller.StopId == StopId &&
-        ActiveFrame is { } active && active.StopId == StopId ? active : null;
+        CanResume && SelectedFrame is { } selected && selected.StopId == StopId &&
+        ActiveFrame is { } active && active.StopId == StopId && (!selected.IsActive || active.Excerpt is not null) ? active : null;
 
     internal Frame? GoToExecutionFrame()
     {
@@ -444,7 +444,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 var column = active ? stop.Column : item.Column;
                 return new Frame(stop.StopId, item.Index, active ? $"> {item.FunctionName}" : item.FunctionName,
                     item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty,
-                    active, OwnedSourceExcerpt.FromCapture(item.DataTips?.SourceText, active ? stop.Line : item.Line, active),
+                    active, OwnedSourceExcerpt.FromCapture(item.DataTips?.SourceText, line, active, column),
                     active ? locals : ProjectLocals(item.Locals), item.HasVerifiedLocalScope, path, line, column);
             }).ToArray();
         var hit = stop.WasOwnedScriptBreakpoint ? stop.Breakpoints.FirstOrDefault(point => point.HitFilter is not null &&

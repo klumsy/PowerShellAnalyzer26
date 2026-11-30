@@ -6,13 +6,16 @@ public sealed class OwnedSourceExcerpt
 {
     internal const int MaxLineLength = 220;
 
-    private OwnedSourceExcerpt(string text, int firstLine, int markedLine, bool isExecution, bool hasClippedLines)
+    private OwnedSourceExcerpt(string text, int firstLine, int markedLine, bool isExecution, bool hasClippedLines,
+        int? markedColumn, int? excerptColumn)
     {
         Text = text;
         FirstLine = firstLine;
         MarkedLine = markedLine;
         IsExecution = isExecution;
         HasClippedLines = hasClippedLines;
+        MarkedColumn = markedColumn;
+        ExcerptColumn = excerptColumn;
     }
 
     public string Text { get; }
@@ -20,8 +23,10 @@ public sealed class OwnedSourceExcerpt
     public int MarkedLine { get; }
     public bool IsExecution { get; }
     public bool HasClippedLines { get; }
+    public int? MarkedColumn { get; }
+    internal int? ExcerptColumn { get; }
 
-    internal static OwnedSourceExcerpt? FromCapture(string? source, int targetLine, bool isExecution)
+    internal static OwnedSourceExcerpt? FromCapture(string? source, int targetLine, bool isExecution, int targetColumn = 0)
     {
         if (string.IsNullOrEmpty(source) || targetLine < 1)
         {
@@ -34,6 +39,8 @@ public sealed class OwnedSourceExcerpt
         ReadOnlySpan<char> separator = default;
         var foundTarget = false;
         var clipped = false;
+        int? markedColumn = null;
+        int? excerptColumn = null;
         for (var line = 1L; line <= (long)targetLine + 2 && !remaining.IsEmpty; line++)
         {
             var end = remaining.IndexOfAny('\r', '\n');
@@ -44,15 +51,31 @@ public sealed class OwnedSourceExcerpt
                 {
                     excerpt.Append(separator);
                 }
-                if (content.Length > MaxLineLength)
+                var marked = line == targetLine;
+                var targetOffset = targetColumn - 1;
+                var hasColumn = marked && targetColumn > 0 && targetOffset <= content.Length &&
+                    !SplitsSurrogatePair(content, targetOffset);
+                var start = 0;
+                var endOffset = content.Length;
+                if (endOffset > MaxLineLength)
                 {
-                    // Leave captured text unchanged, without splitting a surrogate pair or inserting an ellipsis.
-                    var length = char.IsHighSurrogate(content[MaxLineLength - 1]) ? MaxLineLength - 1 : MaxLineLength;
-                    content = content[..length];
+                    // Keep the actual statement and some context while leaving all copied characters unchanged.
+                    if (hasColumn && targetOffset >= MaxLineLength - 24)
+                    {
+                        start = targetOffset - MaxLineLength / 3;
+                        if (SplitsSurrogatePair(content, start)) start++;
+                    }
+                    endOffset = start + Math.Min(MaxLineLength, content.Length - start);
+                    if (SplitsSurrogatePair(content, endOffset)) endOffset--;
                     clipped = true;
                 }
-                excerpt.Append(content);
-                foundTarget |= line == targetLine;
+                excerpt.Append(content[start..endOffset]);
+                if (hasColumn)
+                {
+                    markedColumn = targetColumn;
+                    excerptColumn = targetColumn - start;
+                }
+                foundTarget |= marked;
             }
 
             if (end < 0)
@@ -64,6 +87,9 @@ public sealed class OwnedSourceExcerpt
             remaining = remaining[(end + delimiterLength)..];
         }
 
-        return foundTarget ? new(excerpt.ToString(), firstLine, targetLine, isExecution, clipped) : null;
+        return foundTarget ? new(excerpt.ToString(), firstLine, targetLine, isExecution, clipped, markedColumn, excerptColumn) : null;
     }
+
+    private static bool SplitsSurrogatePair(ReadOnlySpan<char> text, int offset) =>
+        offset > 0 && offset < text.Length && char.IsHighSurrogate(text[offset - 1]) && char.IsLowSurrogate(text[offset]);
 }
