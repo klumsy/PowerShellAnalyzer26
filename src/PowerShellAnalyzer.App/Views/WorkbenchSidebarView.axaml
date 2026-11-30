@@ -183,7 +183,7 @@
                          Text="{Binding Name}"
                          FontSize="11.5"
                          VerticalAlignment="Center"
-                         TextTrimming="CharacterEllipsis"/>
+                         TextTrimming="LeadingCharacterEllipsis"/>
               <TextBlock Grid.Column="2"
                          Classes="explorer-dirty-marker"
                          IsVisible="{Binding IsDirty}"
