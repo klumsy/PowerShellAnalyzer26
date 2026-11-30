@@ -1,0 +1,16 @@
+# Set a breakpoint on the $station.Ne line with F9, then start this saved file with F5.
+# At the stop, place the editor caret just after Ne and press Ctrl+Space.
+# PowerShell suggests NextReport from this frame. Tab edits the buffer only.
+# To see NextInspection on the second visit, close the first popup without editing and continue.
+function Invoke-StationPreview($record) {
+    $station = $record
+    $station.Ne # keep this comment
+}
+
+function Invoke-StationRound {
+    $station = [pscustomobject]@{ NextShift = 'Caller scope' }
+    Invoke-StationPreview ([pscustomobject]@{ Name = 'North Ridge'; NextReport = '14:00 UTC' })
+    Invoke-StationPreview ([pscustomobject]@{ Name = 'Harbor'; NextInspection = '16:00 UTC' })
+}
+
+Invoke-StationRound

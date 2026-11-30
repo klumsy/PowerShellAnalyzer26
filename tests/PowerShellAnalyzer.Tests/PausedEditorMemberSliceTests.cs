@@ -1,0 +1,94 @@
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class PausedEditorMemberSliceTests
+{
+    [Theory]
+    [InlineData("function Test-Example {\r\n\t$psaPausedValue.In^ # keep\r\n}", 2, 2)]
+    [InlineData("  $result = $psaPausedValue.I^n # keep", 1, 3)]
+    [InlineData("$result =\n  $psaPausedValue.In^", 1, 1)]
+    [InlineData("$psaPausedValue.^In", 1, 1)]
+    [InlineData("Write-Output $psaPausedValue.In^", 1, 1)]
+    [InlineData("Write-Output 'first'; $psaPausedValue.In^", 1, 23)]
+    [InlineData("if ($true) { $psaPausedValue.In^ }", 1, 14)]
+    public void ProjectsExactSourceAtStoppedStatement(string markedSource, int line, int column)
+    {
+        var caret = markedSource.IndexOf('^');
+        var source = markedSource.Remove(caret, 1);
+
+        var slice = Assert.IsType<PausedEditorMemberSlice>(PausedEditorMemberSlice.TryCreate(source, caret, line, column));
+
+        Assert.Equal("psaPausedValue", slice.ReceiverName);
+        Assert.Equal(source.IndexOf("$psaPausedValue", StringComparison.Ordinal), slice.ReceiverStart);
+        Assert.Equal(source.IndexOf(".In", StringComparison.Ordinal) + 1, slice.MemberStart);
+        Assert.Equal(slice.MemberStart + 2, slice.MemberEnd);
+        Assert.Equal("$psaPausedValue.In", source[slice.ReceiverStart..slice.MemberEnd]);
+    }
+
+    [Fact]
+    public void MethodSliceEndsBeforeItsOpener()
+    {
+        const string source = "$value.Sub(1)";
+        var opener = source.IndexOf('(');
+
+        var slice = Assert.IsType<PausedEditorMemberSlice>(PausedEditorMemberSlice.TryCreate(source, opener, 1, 1));
+
+        Assert.Equal("value", slice.ReceiverName);
+        Assert.Equal(7, slice.MemberStart);
+        Assert.Equal(opener, slice.MemberEnd);
+        Assert.Equal("$value.Sub", source[slice.ReceiverStart..slice.MemberEnd]);
+    }
+
+    [Theory]
+    [InlineData("$value^.In", 1, 1)]
+    [InlineData("$value.In ^# keep", 1, 1)]
+    [InlineData("$value.In # ke^ep", 1, 1)]
+    [InlineData("# $value.I^n", 1, 1)]
+    [InlineData("$value.<# comment #>I^n", 1, 1)]
+    [InlineData("$value.'I^n'", 1, 1)]
+    [InlineData("$value.$na^me", 1, 1)]
+    [InlineData("$value.Sub(^1)", 1, 1)]
+    [InlineData("$value.Sub(1^)", 1, 1)]
+    [InlineData("$value.Sub($other.I^n)", 1, 1)]
+    [InlineData("$value.I^n.More", 1, 1)]
+    [InlineData("$value.In.Mo^re", 1, 1)]
+    [InlineData("$value[0].I^n", 1, 1)]
+    [InlineData("(Get-Thing).I^n", 1, 1)]
+    [InlineData("$(Get-Thing).I^n", 1, 1)]
+    [InlineData("[string]::Jo^in", 1, 1)]
+    [InlineData("${value}?.I^n", 1, 1)]
+    [InlineData("${value}.I^n", 1, 1)]
+    [InlineData("$global:value.I^n", 1, 1)]
+    [InlineData("$local:value.I^n", 1, 1)]
+    [InlineData("$script:value.I^n", 1, 1)]
+    [InlineData("$env:value.I^n", 1, 1)]
+    [InlineData("$using:value.I^n", 1, 1)]
+    [InlineData("$value.I^n = 42", 1, 1)]
+    [InlineData("$result = $value.I^n", 1, 11)]
+    [InlineData("Write-Output 'first'; $value.I^n", 1, 1)]
+    [InlineData("$value.I^n; Write-Output 'second'", 1, 12)]
+    [InlineData("$first.In\r\n$value.I^n", 1, 1)]
+    [InlineData("  $value.I^n", 1, 1)]
+    [InlineData("if ($true) { $value.I^n }", 1, 1)]
+    [InlineData("Write-Output { $value.I^n }", 1, 1)]
+    [InlineData("'first' | Write-Output $value.I^n", 1, 1)]
+    [InlineData("$value.^", 1, 1)]
+    [InlineData("$value.I^n\n{", 1, 1)]
+    [InlineData("using module 'PausedEditorNoDiscovery'\n$value.I^n", 2, 1)]
+    [InlineData("using assembly 'PausedEditorNoDiscovery'\n$value.I^n", 2, 1)]
+    [InlineData("#requires -Modules PausedEditorNoDiscovery\n$value.I^n", 2, 1)]
+    public void RejectsUnprovedSlices(string markedSource, int line, int column)
+    {
+        var caret = markedSource.IndexOf('^');
+        Assert.Null(PausedEditorMemberSlice.TryCreate(markedSource.Remove(caret, 1), caret, line, column));
+    }
+
+    [Theory]
+    [InlineData(-1, 1, 1)]
+    [InlineData(10, 1, 1)]
+    [InlineData(9, 0, 1)]
+    [InlineData(9, 1, 0)]
+    public void RejectsInvalidCoordinates(int caret, int line, int column) =>
+        Assert.Null(PausedEditorMemberSlice.TryCreate("$value.In", caret, line, column));
+}

@@ -57,7 +57,7 @@ public partial class DocumentEditorView
             }
             else
             {
-                await ShowCompletionAsync(automatic: true);
+                await ShowCompletionAsync(CompletionTrigger.Typing);
             }
 
             return;
@@ -128,7 +128,7 @@ public partial class DocumentEditorView
         if (space is not null)
         {
             // Resolve the alias before asking for normal Space-triggered argument completion.
-            await ShowCompletionAsync(automatic: true);
+            await ShowCompletionAsync(CompletionTrigger.Typing);
         }
 
         void OnWorkspaceChanged(object? sender, PropertyChangedEventArgs e)

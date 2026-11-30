@@ -11,11 +11,13 @@ namespace PowerShellAnalyzer.App.Views;
 internal sealed class EditorCompletionData : ICompletionData
 {
     private readonly Func<bool>? _canInsert;
+    private readonly bool _exactCandidateRange;
 
-    public EditorCompletionData(CompletionItem item, Func<bool>? canInsert = null)
+    public EditorCompletionData(CompletionItem item, Func<bool>? canInsert = null, bool exactCandidateRange = false)
     {
         Candidate = new CompletionSuggestionViewModel(item);
         _canInsert = canInsert;
+        _exactCandidateRange = exactCandidateRange;
     }
 
     public CompletionSuggestionViewModel Candidate { get; }
@@ -41,7 +43,14 @@ internal sealed class EditorCompletionData : ICompletionData
         var offset = completionSegment.Offset;
         var length = completionSegment.Length;
         var document = textArea.Document;
-        var insertion = CompletionInsertion.Plan(Candidate.Item, offset, length, document.TextLength, document.GetCharAt);
+        if (_exactCandidateRange && (offset != Candidate.Item.ReplacementIndex || length != Candidate.Item.ReplacementLength))
+        {
+            return;
+        }
+        var insertion = _exactCandidateRange
+            ? CompletionInsertion.Plan(Candidate.Item, offset, length,
+                offset + length < document.TextLength ? document.GetCharAt(offset + length) : null)
+            : CompletionInsertion.Plan(Candidate.Item, offset, length, document.TextLength, document.GetCharAt);
         document.Replace(offset, length + insertion.FollowingCharactersToReplace, insertion.Text);
         textArea.Caret.Offset = insertion.CaretIndex;
     }

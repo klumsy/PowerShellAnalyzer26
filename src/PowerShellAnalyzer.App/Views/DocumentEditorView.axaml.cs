@@ -42,6 +42,7 @@ public partial class DocumentEditorView : UserControl
     private CancellationTokenSource? _completionRefresh;
     private MainWindowViewModel? _completionOwner;
     private RunspaceTabViewModel? _completionRunspace;
+    private Window? _pausedCompletionWindowOwner;
     private Action? _retireCompletionInsertion;
     private bool _completionIsExplicit;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
@@ -213,6 +214,10 @@ public partial class DocumentEditorView : UserControl
         if (e.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath))
         {
             DismissDataTip();
+            if (_pausedCompletionWindowOwner is not null)
+            {
+                DismissCompletion();
+            }
         }
 
         if (e.PropertyName == nameof(DocumentTabViewModel.ParseIssues))
@@ -313,7 +318,7 @@ public partial class DocumentEditorView : UserControl
 
     public Task ShowCompletionForTestingAsync()
     {
-        return ShowCompletionAsync();
+        return ShowCompletionAsync(CompletionTrigger.Explicit);
     }
 
     public void Undo()
@@ -552,7 +557,7 @@ public partial class DocumentEditorView : UserControl
         }
         else
         {
-            await ShowCompletionAsync(automatic: true);
+            await ShowCompletionAsync(CompletionTrigger.Typing);
         }
     }
 
@@ -580,11 +585,16 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCompletionRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped))
+        if (e.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped) ||
+            _pausedCompletionWindowOwner is not null && e.PropertyName is
+                (nameof(RunspaceTabViewModel.DebuggerCommandContextVersion) or nameof(RunspaceTabViewModel.SelectedCallStackFrame)
+                or nameof(RunspaceTabViewModel.IsWatchResumePending) or nameof(RunspaceTabViewModel.PendingDebuggerCommand)))
         {
             DismissCompletion();
         }
     }
+
+    private void OnPausedCompletionOwnerDeactivated(object? sender, EventArgs e) => DismissCompletion();
 
     private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
@@ -661,7 +671,7 @@ public partial class DocumentEditorView : UserControl
         else if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             e.Handled = true;
-            await ShowCompletionAsync();
+            await ShowCompletionAsync(CompletionTrigger.Explicit);
         }
     }
 
@@ -669,14 +679,21 @@ public partial class DocumentEditorView : UserControl
     {
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
+        if (_pausedCompletionWindowOwner is not null && !Editor.TextArea.Selection.IsEmpty)
+        {
+            DismissCompletion();
+        }
         if (_trackedSignature is null || !Editor.TextArea.Selection.IsEmpty)
         {
             DismissSignatureHelp();
         }
     }
 
-    private async Task ShowCompletionAsync(bool automatic = false)
+    private enum CompletionTrigger { Explicit, Typing, Backspace }
+
+    private async Task ShowCompletionAsync(CompletionTrigger trigger)
     {
+        var automatic = trigger == CompletionTrigger.Typing;
         if (automatic && _trackedSignature is not null)
         {
             return;
@@ -694,10 +711,25 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } owner ||
+        if (this.FindAncestorOfType<MainWindow>() is not
+            { DataContext: MainWindowViewModel { SelectedRunspace: { } runspace } owner } mainWindow ||
             !ReferenceEquals(owner.SelectedDocument, document))
         {
             return;
+        }
+
+        var text = Editor.Text;
+        var caret = Editor.CaretOffset;
+        MainWindowViewModel.PausedEditorCompletionContext? paused = null;
+        if (runspace.IsDebuggerStopped || runspace.CurrentDebuggerStop is not null)
+        {
+            if (trigger != CompletionTrigger.Explicit || !Editor.TextArea.Selection.IsEmpty ||
+                (paused = owner.CapturePausedEditorCompletion(document, text)) is null)
+            {
+                return;
+            }
+            _pausedCompletionWindowOwner = mainWindow;
+            mainWindow.Deactivated += OnPausedCompletionOwnerDeactivated;
         }
 
         using var refresh = new CancellationTokenSource();
@@ -707,9 +739,7 @@ public partial class DocumentEditorView : UserControl
         _completionIsExplicit = !automatic;
         owner.PropertyChanged += OnCompletionOwnerPropertyChanged;
         runspace.PropertyChanged += OnCompletionRunspacePropertyChanged;
-        var text = Editor.Text;
-        var caret = Editor.CaretOffset;
-        var workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissCompletion);
+        var workspace = paused is null ? CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissCompletion) : null;
         _workspaceCompletion = workspace;
         try
         {
@@ -723,11 +753,13 @@ public partial class DocumentEditorView : UserControl
             }
 
             refresh.Token.ThrowIfCancellationRequested();
-            var completions = workspace is null
-                ? await owner.GetEditorCompletionsAsync(text, caret, refresh.Token)
-                : await runspace.Session.CompleteEditorAsync(workspace.CompletionRequest, refresh.Token);
+            var completions = paused is not null
+                ? await owner.GetPausedEditorCompletionsAsync(paused, caret, refresh.Token)
+                : workspace is null
+                    ? await owner.GetEditorCompletionsAsync(text, caret, refresh.Token)
+                    : await runspace.Session.CompleteEditorAsync(workspace.CompletionRequest, refresh.Token);
             if (!ReferenceEquals(_completionRefresh, refresh) || refresh.IsCancellationRequested ||
-                !Editor.TextArea.IsFocused || workspace?.IsCurrent() == false)
+                !Editor.TextArea.IsFocused || !CanInsert())
             {
                 return;
             }
@@ -754,12 +786,16 @@ public partial class DocumentEditorView : UserControl
                 return;
             }
 
-            ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength, () =>
+            ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength, CanInsert,
+                exactCandidateRange: paused is not null);
+
+            bool CanInsert() =>
                 ReferenceEquals(DataContext, document) && ReferenceEquals(owner.SelectedDocument, document) &&
                 ReferenceEquals(owner.SelectedRunspace, runspace) &&
-                ReferenceEquals(this.FindAncestorOfType<MainWindow>()?.DataContext, owner) &&
+                ReferenceEquals(this.FindAncestorOfType<MainWindow>(), mainWindow) && ReferenceEquals(mainWindow.DataContext, owner) &&
                 Editor.CaretOffset == caret && string.Equals(Editor.Text, text, StringComparison.Ordinal) &&
-                workspace?.IsCurrent() != false);
+                workspace?.IsCurrent() != false &&
+                (paused is null || Editor.TextArea.Selection.IsEmpty && owner.IsPausedEditorCompletionCurrent(paused));
         }
         catch (OperationCanceledException) when (refresh.IsCancellationRequested)
         {
@@ -777,7 +813,8 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
-    private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length, Func<bool> canInsert)
+    private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length, Func<bool> canInsert,
+        bool exactCandidateRange)
     {
         DismissDataTip();
         var textView = Editor.TextArea.TextView;
@@ -819,7 +856,7 @@ public partial class DocumentEditorView : UserControl
         Func<bool> canAccept = () => !retired && canInsert();
         foreach (var completion in completions)
         {
-            list.CompletionData.Add(new EditorCompletionData(completion, canAccept));
+            list.CompletionData.Add(new EditorCompletionData(completion, canAccept, exactCandidateRange));
         }
 
         var details = new CompletionCandidateDetails();
@@ -869,6 +906,11 @@ public partial class DocumentEditorView : UserControl
         _retireCompletionInsertion?.Invoke();
         _retireCompletionInsertion = null;
         _completionIsExplicit = false;
+        if (_pausedCompletionWindowOwner is { } pausedOwner)
+        {
+            pausedOwner.Deactivated -= OnPausedCompletionOwnerDeactivated;
+            _pausedCompletionWindowOwner = null;
+        }
         _workspaceCompletion?.Dispose();
         _workspaceCompletion = null;
         if (_completionOwner is not null)

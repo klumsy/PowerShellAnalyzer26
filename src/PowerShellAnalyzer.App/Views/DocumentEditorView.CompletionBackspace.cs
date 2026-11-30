@@ -13,7 +13,8 @@ public partial class DocumentEditorView
 
     private void TrackCompletionBackspace(KeyEventArgs e)
     {
-        if (e is not { Key: Key.Back, KeyModifiers: KeyModifiers.None } || !Editor.TextArea.Selection.IsEmpty)
+        if (e is not { Key: Key.Back, KeyModifiers: KeyModifiers.None } || !Editor.TextArea.Selection.IsEmpty ||
+            _pausedCompletionWindowOwner is not null)
         {
             RetireBackspaceCompletion();
             return;
@@ -58,7 +59,7 @@ public partial class DocumentEditorView
         {
             // An open completion conveyed explicit intent for this prefix. Ask PowerShell for a fresh list;
             // the previous, narrower list cannot supply candidates that the SDK did not return.
-            await ShowCompletionAsync();
+            await ShowCompletionAsync(CompletionTrigger.Backspace);
         }
         finally
         {
