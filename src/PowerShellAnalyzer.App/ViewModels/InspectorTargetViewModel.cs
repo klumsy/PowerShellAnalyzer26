@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class InspectorTargetViewModel
@@ -20,4 +22,8 @@ public sealed class InspectorTargetViewModel
     public string TypeName { get; }
 
     public string DetailText { get; }
+
+    internal DebuggerInspectorScope? DebuggerScope { get; init; }
 }
+
+internal sealed record DebuggerInspectorScope(DebugStopInfo Stop, int? FrameIndex, bool IsLocal = false);

@@ -71,6 +71,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<InspectorTargetViewModel> InspectorTargets { get; } = [];
     private readonly Dictionary<object, InspectorTargetViewModel> _inspectorTargetsByValue = new(ReferenceEqualityComparer.Instance);
+    internal List<InspectorTargetViewModel> DebuggerInspectorTargets { get; } = [];
 
     internal InspectorTargetViewModel? FindInspectorTarget(object value) => _inspectorTargetsByValue.GetValueOrDefault(value);
 
@@ -79,9 +80,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         if (args.Action == NotifyCollectionChangedAction.Reset)
         {
             _inspectorTargetsByValue.Clear();
+            DebuggerInspectorTargets.Clear();
             foreach (var target in InspectorTargets)
             {
-                _inspectorTargetsByValue.TryAdd(target.RawValue, target);
+                IndexTarget(target);
             }
             return;
         }
@@ -90,14 +92,33 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             foreach (InspectorTargetViewModel target in args.OldItems)
             {
-                _inspectorTargetsByValue.Remove(target.RawValue);
+                if (target.DebuggerScope is null)
+                {
+                    _inspectorTargetsByValue.Remove(target.RawValue);
+                }
+                else
+                {
+                    DebuggerInspectorTargets.Remove(target);
+                }
             }
         }
         if (args.NewItems is not null)
         {
             foreach (InspectorTargetViewModel target in args.NewItems)
             {
+                IndexTarget(target);
+            }
+        }
+
+        void IndexTarget(InspectorTargetViewModel target)
+        {
+            if (target.DebuggerScope is null)
+            {
                 _inspectorTargetsByValue.TryAdd(target.RawValue, target);
+            }
+            else
+            {
+                DebuggerInspectorTargets.Add(target);
             }
         }
     }
@@ -1109,7 +1130,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private ObjectInspectionSnapshot? _currentInspectorSnapshot;
     internal CancellationTokenSource? InspectionRequest { get; set; }
-    internal string? InspectorSourceOverride { get; set; }
+    internal InspectorTargetViewModel? InspectedTarget { get; set; }
     internal bool InspectorEvaluatesDeferred { get; set; }
 
     private string _inspectionStatus = string.Empty;

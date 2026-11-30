@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class DebuggerWatchEntryViewModel : ViewModelBase
@@ -27,6 +29,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     }
 
     internal long WatchRequestVersion { get; set; }
+    internal DebugStopInfo? ValueDebuggerStop { get; set; }
 
     private WatchCapture? _lastCapture;
 
@@ -48,6 +51,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         LastUpdatedFrameIndex = capture.FrameIndex;
         // A captured description is stable; an earlier live object can change after a step.
         RawValue = null;
+        ValueDebuggerStop = null;
         IsStale = true;
         return true;
     }

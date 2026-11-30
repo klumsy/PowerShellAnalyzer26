@@ -1331,6 +1331,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         watchEntry.IsStale = false;
         watchEntry.Status = "Deferred";
         watchEntry.RawValue = null;
+        watchEntry.ValueDebuggerStop = null;
         watchEntry.TypeName = string.Empty;
         watchEntry.DisplayValue = "<deferred until next stop or live evaluation>";
         watchEntry.FrameDisplay = "Awaiting stop";
@@ -1373,6 +1374,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 existing.EvaluationSource = DebuggerWatchEvaluationSource.None;
                 existing.IsStale = false;
                 existing.RawValue = null;
+                existing.ValueDebuggerStop = null;
                 existing.TypeName = string.Empty;
                 existing.DisplayValue = "<use Refresh to evaluate>";
                 existing.LastUpdatedFrame = string.Empty;
@@ -1390,6 +1392,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         existing.IsStale = false;
         existing.Status = existing.EvaluationState.ToString();
         existing.RawValue = result.OutputObjects.FirstOrDefault();
+        existing.ValueDebuggerStop = context.Source == DebuggerWatchEvaluationSource.DebuggerFrame && existing.RawValue is not null
+            ? runspace.CurrentDebuggerStop : null;
         existing.TypeName = DescribeObjectType(existing.RawValue);
         existing.DisplayValue = result.Errors.Count > 0
             ? string.Join(Environment.NewLine, result.Errors)
@@ -1642,6 +1646,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.SelectedInspectorTarget = null;
                 runspace.CurrentInspectorSnapshot = null;
                 runspace.CurrentInspectorRawValue = null;
+                runspace.InspectedTarget = null;
                 runspace.InspectorSearchText = string.Empty;
                 runspace.InspectorSourceLabel = "No object selected.";
                 runspace.InspectorSourceDetailText = string.Empty;
@@ -1688,6 +1693,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.CallStackFrames.Clear();
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
+                UpdateInspectorFromTarget(runspace);
                 break;
 
             case ExecutionCompletedEvent completed:
@@ -1725,6 +1731,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             if (!canEvaluate && watchEntry.EvaluationSource == DebuggerWatchEvaluationSource.DebuggerFrame)
             {
                 watchEntry.RestorePinnedCapture();
+                if (watchEntry.RawValue is not (string or bool or char or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal or DateTime or DateTimeOffset or TimeSpan or Guid))
+                {
+                    watchEntry.RawValue = null;
+                }
+                watchEntry.ValueDebuggerStop = null;
                 watchEntry.IsStale = true;
             }
         }
@@ -1829,23 +1840,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void PopulateDebuggerLocals(RunspaceTabViewModel runspace, IReadOnlyList<DebugVariableInfo> locals)
     {
+        var selectedTarget = runspace.SelectedInspectorTarget;
         runspace.DebuggerLocals.Clear();
-        runspace.InspectorEntries.Clear();
 
         foreach (var local in locals)
         {
             runspace.DebuggerLocals.Add(new DebuggerVariableViewModel(local));
-            runspace.InspectorEntries.Add(new PropertyEntryViewModel(local.Name, $"{local.TypeName} = {local.DisplayValue}"));
         }
 
-        // Automatic selection must not inspect arbitrary objects or ETS wrappers on every stop.
-        // Selecting an object explicitly in Locals still opens it in the Inspector.
-        runspace.SelectedDebuggerLocal = runspace.DebuggerLocals.FirstOrDefault(
-            static local => !local.VariableInfo.IsTypeOnly && local.RawValue is not PSObject);
+        // Keep explicit inspector targets across a frame refresh. Restore this frame's
+        // previously selected local if the Debug Console refreshed its variable value.
+        runspace.SelectedDebuggerLocal = selectedTarget is { SourceKind: "Debugger local", DebuggerScope: { } scope } &&
+            ReferenceEquals(scope.Stop, runspace.CurrentDebuggerStop) && scope.FrameIndex == GetSelectedDebuggerFrameIndex(runspace)
+            ? runspace.DebuggerLocals.FirstOrDefault(local => local.Name == selectedTarget.DetailText)
+            : selectedTarget is null ? runspace.DebuggerLocals.FirstOrDefault(
+                static local => !local.VariableInfo.IsTypeOnly && local.RawValue is not PSObject) : null;
         if (runspace.SelectedDebuggerLocal is null)
         {
-            runspace.SelectedPropertyNode = null;
-            UpdateSelectedPropertyDetails(runspace);
+            UpdateInspectorFromTarget(runspace);
         }
     }
 
@@ -1983,52 +1995,39 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        UpdateInspectorFromValue(runspace, runspace.SelectedOutput.RawValue);
+        EnsureInspectorTarget(runspace, runspace.SelectedOutput.RawValue, "Output", detailText: null, select: true,
+            capturedDisplayText: runspace.SelectedOutput.Text);
     }
 
     private void UpdateInspectorFromDebuggerLocal(RunspaceTabViewModel runspace)
     {
-        if (!runspace.IsDebuggerStopped || runspace.SelectedDebuggerLocal is null)
+        if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending ||
+            runspace.CurrentDebuggerStop is not { } stop || runspace.SelectedDebuggerLocal is not { } local ||
+            !runspace.DebuggerLocals.Contains(local) ||
+            !(runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? stop.Locals)
+                .Any(variable => ReferenceEquals(variable, local.VariableInfo)))
         {
             return;
         }
 
-        UpdateInspectorFromValue(runspace, runspace.SelectedDebuggerLocal.RawValue ?? runspace.SelectedDebuggerLocal.DisplayValue,
-            sourceLabel: $"Debugger local {runspace.SelectedDebuggerLocal.Name}");
-        if (runspace.SelectedDebuggerLocal.RawValue is not null)
-        {
-            EnsureInspectorTarget(runspace, runspace.SelectedDebuggerLocal.RawValue, "Debugger local", runspace.SelectedDebuggerLocal.Name);
-        }
+        EnsureInspectorTarget(runspace, local.RawValue ?? local.DisplayValue, "Debugger local", local.Name, select: true,
+            debuggerScope: new(stop, local.RawValue is null ? null : GetSelectedDebuggerFrameIndex(runspace), IsLocal: true));
     }
 
     private void UpdateInspectorFromWatchEntry(RunspaceTabViewModel runspace)
     {
-        if (!runspace.IsDebuggerStopped || runspace.SelectedWatchEntry is not { } entry ||
-            entry.EvaluationState == DebuggerWatchEvaluationState.Evaluating)
+        if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending || runspace.CurrentDebuggerStop is not { } stop ||
+            runspace.SelectedWatchEntry is not { } entry ||
+            !runspace.WatchEntries.Contains(entry) || entry.EvaluationState == DebuggerWatchEvaluationState.Evaluating)
         {
             return;
         }
 
-        UpdateInspectorFromValue(runspace, entry.RawValue ?? entry.DisplayValue, sourceLabel: $"Watch {entry.Expression}");
-        if (entry.RawValue is not null)
-        {
-            EnsureInspectorTarget(runspace, entry.RawValue, "Watch", entry.Expression);
-        }
-    }
-
-    private void UpdateInspectorFromTarget(RunspaceTabViewModel runspace)
-    {
-        if (runspace.IsDebuggerStopped)
-        {
-            return;
-        }
-
-        if (runspace.SelectedInspectorTarget is null)
-        {
-            return;
-        }
-
-        UpdateInspectorFromValue(runspace, runspace.SelectedInspectorTarget.RawValue);
+        var ownsValue = ReferenceEquals(entry.ValueDebuggerStop, stop) && !entry.IsStale &&
+            entry.EvaluationSource == DebuggerWatchEvaluationSource.DebuggerFrame &&
+            entry.EvaluationState == DebuggerWatchEvaluationState.Ready && entry.RawValue is not null && entry.LastUpdatedFrameIndex >= 0;
+        EnsureInspectorTarget(runspace, ownsValue ? entry.RawValue! : entry.DisplayValue, "Watch", entry.Expression, select: true,
+            debuggerScope: new(stop, ownsValue ? entry.LastUpdatedFrameIndex : null));
     }
 
     private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue, string capturedDisplayText)
@@ -2043,10 +2042,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void EnsureInspectorTarget(
         RunspaceTabViewModel runspace, object rawValue, string sourceKind, string? detailText, bool select = false,
-        string? capturedDisplayText = null)
+        string? capturedDisplayText = null, DebuggerInspectorScope? debuggerScope = null)
     {
-        var existing = runspace.FindInspectorTarget(rawValue);
-        if (existing is null)
+        var existing = debuggerScope is null ? runspace.FindInspectorTarget(rawValue) :
+            runspace.DebuggerInspectorTargets.FirstOrDefault(target => target.SourceKind == sourceKind && target.DetailText == detailText &&
+                target.DebuggerScope is { } origin && ReferenceEquals(origin.Stop, debuggerScope.Stop) &&
+                origin.FrameIndex == debuggerScope.FrameIndex);
+        if (existing is null || !ReferenceEquals(existing.RawValue, rawValue))
         {
             var identity = _objectDisplayTextService.DescribePassiveIdentity(rawValue);
             var baseValue = rawValue is PSObject wrapper ? wrapper.BaseObject : rawValue;
@@ -2059,26 +2061,33 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     identity = capturedDisplayText[..visibleLength].Trim();
                 }
             }
-            var displayName = $"({runspace.InspectorTargets.Count + 1}) {sourceKind}: {identity}";
+            var targetName = debuggerScope is null ? identity : $"{detailText ?? identity}" +
+                (debuggerScope.FrameIndex is { } index ? $" (frame {index})" : " (captured text)");
+            var previousIndex = existing is null ? -1 : runspace.InspectorTargets.IndexOf(existing);
+            var displayIndex = previousIndex >= 0 ? previousIndex + 1 : runspace.InspectorTargets.Count + 1;
+            var displayName = $"({displayIndex}) {sourceKind}: {targetName}";
             existing = new InspectorTargetViewModel(
                 displayName,
                 rawValue,
                 sourceKind,
                 DescribeObjectType(rawValue),
-                detailText ?? identity);
-            runspace.InspectorTargets.Add(existing);
+                detailText ?? identity) { DebuggerScope = debuggerScope };
+            if (previousIndex >= 0)
+            {
+                runspace.InspectorTargets[previousIndex] = existing;
+            }
+            else
+            {
+                runspace.InspectorTargets.Add(existing);
+            }
         }
 
         if ((select || runspace.SelectedInspectorTarget is null) &&
             !ReferenceEquals(runspace.SelectedInspectorTarget, existing))
         {
             runspace.SelectedInspectorTarget = existing;
-            if (runspace.IsDebuggerStopped)
-            {
-                UpdateInspectorFromValue(runspace, rawValue);
-            }
         }
-        else if (select && !ReferenceEquals(runspace.CurrentInspectorRawValue, rawValue))
+        else if (select)
         {
             UpdateInspectorFromTarget(runspace);
         }
@@ -2160,13 +2169,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private IEnumerable<PropertyEntryViewModel> BuildInspectorEntries(RunspaceTabViewModel runspace, string filter)
     {
         var rawValue = runspace.CurrentInspectorRawValue;
-        if (rawValue is null)
+        if (rawValue is null || runspace.InspectedTarget is not { } target)
         {
             yield break;
         }
 
         var stop = runspace.CurrentDebuggerStop;
         var frame = GetSelectedDebuggerFrameIndex(runspace);
+        var allowEditing = runspace.CurrentInspectorSnapshot is { IsPreview: false } && CanInspectTargetLive(runspace, target);
         foreach (var property in runspace.CurrentInspectorSnapshot?.SummaryEntries ?? [])
         {
             var type = property.ValueType;
@@ -2176,7 +2186,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 continue;
             }
 
-            var isEditable = !property.IsError && property.IsWritable && IsSupportedInspectorEditType(type);
+            var isEditable = allowEditing && !property.IsError && property.IsWritable && IsSupportedInspectorEditType(type);
             var enumOptions = type is not null && ResolveUnderlyingInspectorType(type)?.IsEnum == true
                 ? Enum.GetNames(ResolveUnderlyingInspectorType(type)!)
                 : null;
@@ -2185,6 +2195,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             bool IsCurrentEntry() => ReferenceEquals(SelectedRunspace, runspace) &&
                 !runspace.IsWatchResumePending && ReferenceEquals(runspace.CurrentDebuggerStop, stop) &&
                 (stop is null || GetSelectedDebuggerFrameIndex(runspace) == frame) &&
+                ReferenceEquals(runspace.SelectedInspectorTarget, target) && CanInspectTargetLive(runspace, target) &&
                 ReferenceEquals(runspace.CurrentInspectorRawValue, rawValue) &&
                 entry is not null && runspace.InspectorEntries.Contains(entry);
 
@@ -2209,7 +2220,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         return;
                     }
 
-                    UpdateInspectorFromValue(runspace, rawValue, runspace.InspectorSourceOverride, force: true,
+                    UpdateInspectorFromTarget(runspace, force: true,
                         evaluateDeferred: runspace.InspectorEvaluatesDeferred);
                     InvalidateOutputData(runspace);
                 };
@@ -2311,18 +2322,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void ApplyInspectorSourceMetadata(RunspaceTabViewModel runspace)
     {
-        if (runspace.InspectorSourceOverride is { } source)
-        {
-            runspace.InspectorSourceLabel = source;
-            runspace.InspectorSourceDetailText = source;
-            return;
-        }
-
-        var selectedTarget = runspace.SelectedInspectorTarget;
+        var selectedTarget = runspace.InspectedTarget;
         if (selectedTarget is not null && ReferenceEquals(selectedTarget.RawValue, runspace.CurrentInspectorRawValue))
         {
-            runspace.InspectorSourceLabel = selectedTarget.SourceKind;
-            runspace.InspectorSourceDetailText = selectedTarget.DetailText;
+            runspace.InspectorSourceLabel = selectedTarget.DebuggerScope is null ? selectedTarget.SourceKind :
+                $"{selectedTarget.SourceKind} {selectedTarget.DetailText}";
+            runspace.InspectorSourceDetailText = selectedTarget.DebuggerScope?.FrameIndex is { } index ?
+                $"{selectedTarget.DetailText} (frame {index})" : selectedTarget.DetailText;
             runspace.InspectorTypeName = selectedTarget.TypeName;
             return;
         }

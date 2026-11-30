@@ -76,6 +76,7 @@ public sealed partial class MainWindowViewModel
             }
 
             runspace.IsDebuggerStopped = true;
+            RetireDebuggerInspectorTargets(runspace);
             SetWatchEntriesEvaluable(runspace, canEvaluate: true);
             RefreshBreakpointDisplay(runspace);
 
@@ -190,7 +191,12 @@ public sealed partial class MainWindowViewModel
     private void ClearDebuggerSourceStop(RunspaceTabViewModel runspace)
     {
         InvalidateDebuggerDataTips(runspace);
+        if (runspace.CurrentDebuggerStop is not null)
+        {
+            InvalidateInspectorSnapshot(runspace);
+        }
         runspace.CurrentDebuggerStop = null;
+        RetireDebuggerInspectorTargets(runspace);
         runspace.DebuggerStopReason = string.Empty;
         if (ReferenceEquals(SelectedRunspace, runspace))
         {

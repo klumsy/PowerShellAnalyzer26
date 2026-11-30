@@ -1812,16 +1812,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             foreach (var item in output)
             {
-                var value = item.BaseObject;
-                outputObjects.Add(value);
-                WriteEvent(_activeEventWriter, new OutputReceivedEvent(GetOutputDisplayText(item), value, DateTimeOffset.UtcNow));
+                PublishValue(item.BaseObject, item);
             }
 
             if (resumeAction is null && outputObjects.Count == 0 &&
                 TryEvaluateStoppedExpression(commandText, frameIndex, out var evaluatedValue))
             {
-                outputObjects.Add(evaluatedValue);
-                WriteEvent(_activeEventWriter, new OutputReceivedEvent(GetOutputDisplayText(evaluatedValue), evaluatedValue, DateTimeOffset.UtcNow));
+                PublishValue(evaluatedValue, evaluatedValue);
             }
         }
         catch (RuntimeException runtimeException)
@@ -1855,6 +1852,25 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             DebuggerResumeAction = resumeAction
         };
+
+        void PublishValue(object? value, object? displaySource)
+        {
+            string text;
+            if (_attachedStopDebugger is not null)
+            {
+                // Attached objects may outlive this stop in another runspace. Keep scalar
+                // values, not live object handles that history could reopen in the controller.
+                var (typeName, capturedText) = DebuggerLocalPreview.Describe(value);
+                text = capturedText ?? $"<{typeName}>";
+                value = capturedText is null ? text : value;
+            }
+            else
+            {
+                text = GetOutputDisplayText(displaySource);
+            }
+            outputObjects.Add(value);
+            WriteEvent(_activeEventWriter, new OutputReceivedEvent(text, value, DateTimeOffset.UtcNow));
+        }
     }
 
     private DebuggerWatchResult EvaluatePausedWatchWhileStopped(string expression, int frameIndex)

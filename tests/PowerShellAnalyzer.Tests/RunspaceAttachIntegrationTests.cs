@@ -56,6 +56,13 @@ public sealed class RunspaceAttachIntegrationTests
             Assert.Empty(local.Errors);
             Assert.Equal(41, Assert.Single(local.OutputObjects));
             Assert.True(local.DebugStopInfo?.IsAttachedRunspace);
+            var captured = await controller.ExecuteDebuggerCommandAsync("[pscustomobject]@{ Caption = 'child-owned' }", activeFrame.Index, token);
+            Assert.Empty(captured.Errors);
+            Assert.Equal("<System.Management.Automation.PSCustomObject>", Assert.Single(captured.OutputObjects));
+            var scalarEvent = await ReadUntilAsync<OutputReceivedEvent>(events, token);
+            Assert.Equal(41, scalarEvent.Value);
+            var capturedEvent = await ReadUntilAsync<OutputReceivedEvent>(events, token);
+            Assert.Equal(Assert.Single(captured.OutputObjects), capturedEvent.Value);
             var callerEvaluation = await controller.ExecuteDebuggerCommandAsync("$childValue", caller.Index, token);
             Assert.Contains("Select the stopped frame", Assert.Single(callerEvaluation.Errors), StringComparison.Ordinal);
             await controller.ResumeDebuggerAsync(DebugResumeActionKind.StepOver, token);

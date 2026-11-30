@@ -76,6 +76,11 @@ public sealed class InspectorPropertyMutationIntegrationTests
         Assert.NotNull(caller);
         Assert.True(caller.IsPreview);
         Assert.DoesNotContain(caller.SummaryEntries, entry => entry.Name == "Owner");
+        var requestedPreview = await session.InspectObjectAsync(target, true, stop, stop.ActiveFrameIndex, token, evaluateDeferred: true);
+        Assert.NotNull(requestedPreview);
+        Assert.True(requestedPreview.IsPreview);
+        Assert.All(requestedPreview.SummaryEntries, entry => Assert.False(entry.IsWritable));
+        Assert.DoesNotContain(requestedPreview.SummaryEntries, entry => entry.Name == "Owner");
         await session.ExecuteDebuggerCommandAsync("$null = 1", cancellationToken: token);
         // The debug-console result event is legitimate; the accessor must not add another.
         while (reader.TryRead(out _))
@@ -154,6 +159,47 @@ public sealed class InspectorPropertyMutationIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             session.SetInspectablePropertyAsync(target, "Count", 22, timeout.Token, stop, stop.ActiveFrameIndex));
         Assert.Equal(9, PSObject.AsPSObject(target).Properties["Count"].Value);
+    }
+
+    [Fact]
+    public async Task QueuedPropertyWriteDoesNotStartAfterResumeIsAccepted()
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        var token = deadline.Token;
+        using var barrier = new PipelineTestBarrier();
+        await using var session = new PowerShellSession("inspector-resume-queue");
+        var target = new PSObject();
+        target.Properties.Add(new PSNoteProperty("Count", 5));
+        var path = TestPaths.GetFixturePath("debug-script.ps1");
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(path, 6, cancellationToken: token));
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{path.Replace("'", "''")}'", ExecutionKind.File, path, path), token);
+        DebuggerStoppedEvent? pause = null;
+        while (pause is null)
+        {
+            pause = await reader.ReadAsync(token) as DebuggerStoppedEvent;
+        }
+
+        var stop = pause.StopInfo;
+        try
+        {
+            var command = session.ExecuteDebuggerCommandAsync(barrier.WaitScript, stop.ActiveFrameIndex, token);
+            await barrier.WaitUntilReachedAsync(token);
+            var queued = session.SetInspectablePropertyAsync(target, "Count", 9, token, stop, stop.ActiveFrameIndex);
+            Assert.False(queued.IsCompleted);
+            await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, token);
+            barrier.Release();
+            await command.WaitAsync(token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => queued.WaitAsync(token));
+            await foreach (var _ in reader.ReadAllAsync(token))
+            {
+            }
+            Assert.Equal(5, target.Properties["Count"].Value);
+        }
+        finally
+        {
+            barrier.Release();
+        }
     }
 
     private static async Task<ExecutionSummary> RunAsync(PowerShellSession session, string command, CancellationToken cancellationToken)

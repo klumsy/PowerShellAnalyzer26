@@ -77,6 +77,50 @@ public sealed class InspectorSnapshotUiTests
             runspace.InspectorEntries.SingleOrDefault()?.DisplayValue == value;
     }
 
+    [AvaloniaFact]
+    public async Task LateCallerPreviewCannotOverwriteAnActiveFrameTarget()
+    {
+        using var projection = new GatedProjection();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IObjectInspectionService>(projection));
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var token = TestContext.Current.CancellationToken;
+        var path = TestPaths.GetFixturePath("paused-inspector-targets.ps1");
+        await shell.ViewModel.OpenDocumentFromPathAsync(path);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(path, 6, cancellationToken: token));
+        await shell.ViewModel.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.SelectedCallStackFrame is not null);
+
+        try
+        {
+            var active = runspace.SelectedCallStackFrame!;
+            runspace.SelectedDebuggerLocal = Assert.Single(runspace.DebuggerLocals, local => local.Name == "activeRecord");
+            await UiTestHost.WaitForAsync(() => runspace.InspectorEntries.Any(entry => entry.Name == "Status" && entry.IsEditable));
+            var target = runspace.SelectedInspectorTarget;
+            runspace.SelectedCallStackFrame = Assert.Single(runspace.CallStackFrames,
+                frame => frame.FrameInfo.FunctionName == "Invoke-InspectorCaller");
+            var caller = Assert.Single(runspace.DebuggerLocals, local => local.Name == "callerRecord");
+            projection.BlockedTarget = caller.RawValue;
+            runspace.SelectedDebuggerLocal = caller;
+            await projection.Entered.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
+
+            runspace.SelectedCallStackFrame = active;
+            runspace.SelectedInspectorTarget = target;
+            Assert.True(projection.BlockedToken.IsCancellationRequested);
+            Assert.DoesNotContain(runspace.InspectorEntries, entry => entry.Name == "Owner");
+            projection.Release();
+            await projection.Returning.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
+            await UiTestHost.WaitForAsync(() => runspace.InspectorEntries.Any(entry => entry.Name == "Status" && entry.IsEditable));
+            Assert.Same(target, runspace.SelectedInspectorTarget);
+            Assert.DoesNotContain(runspace.InspectorEntries, entry => entry.Name == "Owner");
+        }
+        finally
+        {
+            projection.Release();
+            await shell.ViewModel.StopCommand.ExecuteAsync(null);
+        }
+    }
+
     private static InspectorTargetViewModel CreateTarget(string name)
     {
         var value = new PSObject();

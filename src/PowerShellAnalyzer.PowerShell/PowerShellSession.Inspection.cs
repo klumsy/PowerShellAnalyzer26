@@ -23,12 +23,12 @@ public sealed partial class PowerShellSession
         {
             var queued = TryQueueDebuggerOperation<ObjectInspectionSnapshot?>(() =>
             {
-                if (!ReferenceEquals(_completionDebugStop, debuggerStop))
+                if (!TryClaimInspectorStop(debuggerStop))
                 {
                     return null;
                 }
                 // A debugger thread is not automatically the caller's execution context.
-                return _attachedStopDebugger is null && debuggerFrame == debuggerStop.ActiveFrameIndex
+                return !previewOnly && _attachedStopDebugger is null && debuggerFrame == debuggerStop.ActiveFrameIndex
                     ? InspectOwnedObject()
                     : InspectPreview();
             }, cancellationToken);
@@ -129,7 +129,7 @@ public sealed partial class PowerShellSession
 
             var debuggerWrite = TryQueueDebuggerOperation(() =>
             {
-                if (!ReferenceEquals(_completionDebugStop, debuggerStop))
+                if (!TryClaimInspectorStop(debuggerStop))
                 {
                     throw new InvalidOperationException("The selected debugger stop has changed.");
                 }
@@ -160,6 +160,16 @@ public sealed partial class PowerShellSession
         finally
         {
             _executionGate.Release();
+        }
+    }
+
+    private bool TryClaimInspectorStop(DebugStopInfo stop)
+    {
+        // Resume and inspection share the stop lock. Once claimed, the callback cannot
+        // leave the stop until that request returns; a queued request cannot claim after resume.
+        lock (_debugSync)
+        {
+            return !_disposed && ReferenceEquals(_completionDebugStop, stop) && _debugResumeSource?.Task.IsCompleted == false;
         }
     }
 }

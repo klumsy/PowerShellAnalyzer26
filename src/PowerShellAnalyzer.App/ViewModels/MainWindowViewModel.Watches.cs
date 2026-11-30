@@ -30,10 +30,9 @@ public sealed partial class MainWindowViewModel
 
     private void InvalidateWatchContext(RunspaceTabViewModel runspace)
     {
-        if (runspace.IsDebuggerStopped || runspace.InspectorSourceOverride is { } source &&
-            (source.StartsWith("Debugger local ", StringComparison.Ordinal) || source.StartsWith("Watch ", StringComparison.Ordinal)))
+        if (runspace.IsDebuggerStopped || runspace.InspectedTarget?.DebuggerScope is not null)
         {
-            InvalidateDebuggerInspection(runspace);
+            InvalidateInspectorSnapshot(runspace);
         }
         runspace.WatchContextVersion++;
         if (QuickWatch is { } quickWatch && ReferenceEquals(quickWatch.Runspace, runspace))
@@ -95,6 +94,7 @@ public sealed partial class MainWindowViewModel
                 if (runspace.WatchContextVersion == version)
                 {
                     runspace.IsWatchResumePending = false;
+                    UpdateInspectorFromTarget(runspace);
                     OnPropertyChanged(nameof(CanOpenQuickWatch));
                 }
             });
@@ -244,6 +244,12 @@ public sealed partial class MainWindowViewModel
         }
 
         ApplyWatchResult(runspace, request.Entry, result, context);
+        if (ReferenceEquals(runspace.SelectedWatchEntry, request.Entry) &&
+            runspace.SelectedInspectorTarget is { SourceKind: "Watch" } inspected &&
+            inspected.DetailText == request.Expression)
+        {
+            UpdateInspectorFromWatchEntry(runspace);
+        }
         if (status is not null && runspace.EditingWatchEntry is null)
         {
             SetWatchStatus(runspace, $"{status}: {request.Expression}");
