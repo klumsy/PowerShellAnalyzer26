@@ -53,6 +53,7 @@ public partial class RunspaceWorkspaceView : UserControl
             DismissCommandSignatureHelp();
         };
         TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
+        TranscriptHistoryList.AddHandler(ScrollViewer.ScrollChangedEvent, OnTranscriptScrollChanged);
         TranscriptHistoryList.AddHandler(KeyDownEvent, OnTranscriptHistoryKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         SuggestionList.DoubleTapped += OnSuggestionListDoubleTapped;
         SuggestionList.AddHandler(PointerPressedEvent, OnSuggestionListPointerPressed, RoutingStrategies.Tunnel);
@@ -344,9 +345,31 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        var scrollY = Math.Max(scrollViewer.Extent.Height - scrollViewer.Viewport.Height, 0);
-        scrollViewer.Offset = new Vector(scrollViewer.Offset.X, scrollY);
+        ScrollTranscriptToEnd(scrollViewer);
     }
+
+    private void OnTranscriptScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if ((e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0) ||
+            e.Source is not ScrollViewer scroll || !ReferenceEquals(scroll.TemplatedParent, TranscriptHistoryList) ||
+            !TranscriptHistoryList.IsEffectivelyVisible || _trackedRunspace?.SelectedTranscriptBlock is not { } selected ||
+            !ReferenceEquals(selected, _trackedRunspace.TranscriptBlocks.LastOrDefault()))
+        {
+            return;
+        }
+
+        // Use the geometry before reflow; otherwise a resize that creates overflow looks like scrollback.
+        var end = scroll.Extent.Height - scroll.Viewport.Height;
+        var previousEnd = Math.Max(0, end - e.ExtentDelta.Y + e.ViewportDelta.Y);
+        var previousOffset = scroll.Offset.Y - e.OffsetDelta.Y;
+        if (previousOffset >= previousEnd - 1 && scroll.Offset.Y >= previousEnd - 1 && scroll.Offset.Y < end - 1)
+        {
+            ScrollTranscriptToEnd(scroll);
+        }
+    }
+
+    private static void ScrollTranscriptToEnd(ScrollViewer scroll) =>
+        scroll.Offset = new Vector(scroll.Offset.X, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height));
 
     private ScrollViewer? FindTranscriptScrollViewer()
     {
