@@ -1,28 +1,41 @@
 using System.Management.Automation;
 using System.Management.Automation.Language;
+using System.Text.RegularExpressions;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class AutomaticWatchExpression
+internal static partial class AutomaticWatchExpression
 {
     internal delegate bool ReadVariable(VariablePath path, out object? value);
 
     private static readonly DebuggerWatchResult ManualOnly = new([], [], RequiresExplicitEvaluation: true);
 
-    public static DebuggerWatchResult Read(string text, ReadVariable readVariable)
+    public static ExpressionAst? Parse(string text)
     {
+        // PowerShell's full parser can resolve modules and dynamic keywords before it returns an AST.
+        if (ParserDirectives().IsMatch(text))
+        {
+            return null;
+        }
+
         var script = Parser.ParseInput(text, out _, out var errors);
         if (errors.Length != 0 || script.EndBlock is not { Unnamed: true, Statements: [var statement] } ||
             script.EndBlock.Traps is { Count: > 0 } ||
             script.BeginBlock is not null || script.ProcessBlock is not null || script.CleanBlock is not null ||
             script.DynamicParamBlock is not null || script.ParamBlock is not null ||
-            script.UsingStatements.Count != 0 || script.ScriptRequirements is not null ||
-            GetSingleExpression(statement) is not { } expression)
+            script.UsingStatements.Count != 0 || script.ScriptRequirements is not null)
         {
-            return ManualOnly;
+            return null;
         }
+        return GetSingleExpression(statement);
+    }
 
+    [GeneratedRegex(@"\b(?:using|configuration)\b|#\s*requires\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ParserDirectives();
+
+    public static DebuggerWatchResult Read(ExpressionAst? expression, ReadVariable readVariable)
+    {
         var members = new Stack<string>();
         var current = expression;
         object? value;

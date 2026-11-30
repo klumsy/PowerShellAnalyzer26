@@ -61,7 +61,9 @@ public sealed partial class MainWindowViewModel
             runspace.SelectedCallStackFrame = runspace.CallStackFrames.FirstOrDefault(frame => frame.Index == stop.ActiveFrameIndex)
                 ?? runspace.CallStackFrames.FirstOrDefault();
             PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? stop.Locals);
-            runspace.DetailsText = $"{runspace.DebugLocation} via {stop.InvocationName}.";
+            runspace.DetailsText = string.IsNullOrWhiteSpace(stop.InvocationName) || stop.InvocationName is "." or "&"
+                ? runspace.DebugLocation
+                : $"{runspace.DebugLocation} via {stop.InvocationName}.";
             runspace.StatusText = runspace.DetailsText;
         }
         finally

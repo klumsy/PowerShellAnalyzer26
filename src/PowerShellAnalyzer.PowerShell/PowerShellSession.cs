@@ -42,6 +42,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private volatile bool _suppressInspectorBreakpoint;
     private readonly SessionPsHost _host;
     private readonly Runspace _runspace;
+    private readonly SessionState _watchSessionState;
     private readonly IObjectInspectionService _objectInspection;
     private Dictionary<string, object?> _debugVariableValues = new(StringComparer.OrdinalIgnoreCase);
     private DebugStopInfo? _currentDebugStopInfo;
@@ -61,7 +62,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         _host = new SessionPsHost(this);
         _runspace = RunspaceFactory.CreateRunspace(_host, InitialSessionState.CreateDefault2());
         _runspace.Open();
-        InitializeInternalCommands();
+        _watchSessionState = InitializeInternalCommands();
         _runspace.Debugger.SetDebugMode(DebugModes.LocalScript);
         _runspace.Debugger.DebuggerStop += HandleDebuggerStop;
         _runspace.Debugger.BreakpointUpdated += HandleBreakpointUpdated;
@@ -471,12 +472,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return NormalizeHelpContent(help, commandName);
     }
 
-    private void InitializeInternalCommands()
+    private SessionState InitializeInternalCommands()
     {
         using var powerShell = System.Management.Automation.PowerShell.Create();
         powerShell.Runspace = _runspace;
         powerShell.AddScript(BuildInternalCommandBootstrap(), useLocalScope: false);
         powerShell.Invoke();
+        powerShell.Commands.Clear();
+        powerShell.AddScript("$ExecutionContext.SessionState", useLocalScope: false);
+        return (SessionState)powerShell.Invoke().Single().BaseObject;
     }
 
     private static string BuildInternalCommandBootstrap()
@@ -853,7 +857,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             ?? Task.FromException<ExecutionSummary>(new InvalidOperationException("The debugger is not currently stopped."));
     }
 
-    public Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
+    public async Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
         string expression,
         int frameIndex,
         DebuggerWatchEvaluationMode mode,
@@ -861,17 +865,40 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(expression);
         cancellationToken.ThrowIfCancellationRequested();
+        if (mode is not (DebuggerWatchEvaluationMode.Automatic or DebuggerWatchEvaluationMode.Explicit))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
 
-        return TryQueueDebuggerOperation(
-            () => EvaluatePausedWatchWhileStopped(expression, frameIndex, mode), cancellationToken)
-            ?? Task.FromException<DebuggerWatchResult>(new InvalidOperationException("The debugger is not currently stopped."));
+        TaskCompletionSource<DebugResumeActionKind>? stop;
+        lock (_debugSync)
+        {
+            stop = _debugResumeSource;
+        }
+        if (stop?.Task.IsCompleted != false)
+        {
+            throw new InvalidOperationException("The debugger is not currently stopped.");
+        }
+
+        // Parse away from the stopped runspace, with no access to its execution context.
+        var parsed = mode == DebuggerWatchEvaluationMode.Automatic
+            ? await Task.Run(() => AutomaticWatchExpression.Parse(expression), cancellationToken).ConfigureAwait(false)
+            : null;
+        var request = TryQueueDebuggerOperation(() => mode == DebuggerWatchEvaluationMode.Automatic
+            ? RunPrivateInspectorOperation(() => AutomaticWatchExpression.Read(parsed,
+                (VariablePath path, out object? value) => TryReadStoredWatchVariable(path, frameIndex, out value)))
+            : EvaluatePausedWatchWhileStopped(expression, frameIndex), cancellationToken, stop);
+        return await (request ?? Task.FromException<DebuggerWatchResult>(
+            new InvalidOperationException("The debugger is not currently stopped."))).ConfigureAwait(false);
     }
 
-    private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken)
+    private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken,
+        TaskCompletionSource<DebugResumeActionKind>? expectedStop = null)
     {
         lock (_debugSync)
         {
-            if (_debugResumeSource?.Task.IsCompleted != false)
+            if (_debugResumeSource?.Task.IsCompleted != false ||
+                (expectedStop is not null && !ReferenceEquals(_debugResumeSource, expectedStop)))
             {
                 return null;
             }
@@ -1741,20 +1768,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         };
     }
 
-    private DebuggerWatchResult EvaluatePausedWatchWhileStopped(
-        string expression, int frameIndex, DebuggerWatchEvaluationMode mode)
+    private DebuggerWatchResult EvaluatePausedWatchWhileStopped(string expression, int frameIndex)
     {
-        if (mode == DebuggerWatchEvaluationMode.Automatic)
-        {
-            return RunPrivateInspectorOperation(() => AutomaticWatchExpression.Read(expression,
-                (VariablePath path, out object? value) => TryReadStoredWatchVariable(path, frameIndex, out value)));
-        }
-
-        if (mode != DebuggerWatchEvaluationMode.Explicit)
-        {
-            throw new ArgumentOutOfRangeException(nameof(mode));
-        }
-
         // Do not resolve a user-defined Write-Output command when inspecting an expression.
         var script = $"({expression}\n)";
         if (frameIndex > 0)
@@ -1818,74 +1833,34 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private bool TryReadStoredWatchVariable(VariablePath path, int frameIndex, out object? value)
     {
         value = null;
-        var name = path.UserPath;
-        if (path.IsGlobal || path.IsLocal)
-        {
-            name = name[(name.IndexOf(':') + 1)..];
-        }
-        else if (!path.IsUnqualified)
+        if (!(path.IsUnqualified || path.IsLocal || path.IsGlobal) ||
+            _runspace.Debugger.GetCallStack().ElementAtOrDefault(frameIndex) is not { } frame)
         {
             return false;
         }
 
-        if (string.IsNullOrEmpty(name) || _currentDebugStopInfo is not { } stop ||
-            frameIndex < 0 || frameIndex >= stop.CallStack.Count)
+        PSVariable? variable;
+        if (path.IsGlobal)
+        {
+            variable = _watchSessionState.PSVariable.Get(path.UserPath);
+        }
+        else
+        {
+            var name = path.IsLocal ? path.UserPath[(path.UserPath.IndexOf(':') + 1)..] : path.UserPath;
+            frame.GetFrameVariables().TryGetValue(name, out variable);
+            // The active non-module frame can also see variables stored outside its compiled local tuple.
+            if (variable is null && frameIndex == 0 && frame.InvocationInfo.MyCommand?.Module is null)
+            {
+                variable = _watchSessionState.PSVariable.Get(path.UserPath);
+            }
+        }
+
+        if (variable is null || !IsStoredDebuggerVariable(variable))
         {
             return false;
         }
-
-        // Pass the name as data and request PSVariable records, not values.
-        var pattern = WildcardPattern.Escape(name);
-        // Unlike a script wrapper, a cmdlet does not add a local scope.
-        var firstScope = frameIndex;
-        IEnumerable<string> scopes = path.IsGlobal ? ["Global"]
-            : path.IsLocal ? [firstScope.ToString(CultureInfo.InvariantCulture)]
-            : Enumerable.Range(firstScope, stop.CallStack.Count - frameIndex)
-                .Select(scope => scope.ToString(CultureInfo.InvariantCulture)).Append("Global");
-        var isLocal = !path.IsGlobal;
-        foreach (var scope in scopes)
-        {
-            using var output = new PSDataCollection<PSObject>();
-            var command = new PSCommand().AddCommand(@"Microsoft.PowerShell.Utility\Get-Variable", useLocalScope: true)
-                .AddParameter("Scope", scope)
-                .AddParameter("Name", new[] { pattern })
-                .AddParameter("ErrorAction", ActionPreference.Ignore);
-            try
-            {
-                _runspace.Debugger.ProcessCommand(command, output);
-            }
-            catch (CmdletInvocationException exception) when (exception.InnerException is PSArgumentOutOfRangeException)
-            {
-                // Dot-sourced calls may share a scope and have more stack entries than numbered scopes.
-                if (isLocal)
-                {
-                    return false;
-                }
-                continue;
-            }
-            foreach (var item in output)
-            {
-                if (item.BaseObject is not PSVariable variable ||
-                    !string.Equals(variable.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (IsStoredDebuggerVariable(variable))
-                {
-                    if (!isLocal && !path.IsGlobal && (variable.Options & ScopedItemOptions.Private) != 0)
-                    {
-                        continue;
-                    }
-
-                    value = variable.Value;
-                    return true;
-                }
-                return false;
-            }
-            isLocal = false;
-        }
-        return false;
+        value = variable.Value;
+        return true;
     }
 
     private DebugStopInfo? BuildCurrentDebugStopInfo()

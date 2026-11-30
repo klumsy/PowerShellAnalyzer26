@@ -15,6 +15,23 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerWatchRequestTests
 {
+    [Fact]
+    public void ReplacingCapturedWatchValuesDoesNotCallUserEquality()
+    {
+        var oldValue = new WatchEqualityTrap();
+        var newValue = new WatchEqualityTrap();
+        var row = new DebuggerWatchEntryViewModel("$probe") { RawValue = oldValue };
+
+        row.RawValue = newValue;
+        Assert.Same(newValue, row.RawValue);
+    }
+
+    private sealed class WatchEqualityTrap
+    {
+        public override bool Equals(object? obj) => throw new InvalidOperationException("Watch invoked user equality.");
+        public override int GetHashCode() => 0;
+    }
+
     [AvaloniaFact]
     public async Task DisposingWorkbenchDoesNotApplyQueuedRunspaceEvents()
     {

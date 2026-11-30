@@ -126,8 +126,7 @@ public sealed class QuickWatchUiTests
             pinnedList.BringIntoView();
             await UiTestHost.WaitForAsync(() => IsInViewport(pinnedList, scroll));
             Assert.True(editor.TextArea.IsFocused);
-            var path = Path.Combine(shell.ContentRoot, "artifacts", "quick-watch", "after-pin.png");
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, path)));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-quick-watch-after-pin.png", shell.ContentRoot)));
         }
 
         await vm.ContinueDebugCommand.ExecuteAsync(null);

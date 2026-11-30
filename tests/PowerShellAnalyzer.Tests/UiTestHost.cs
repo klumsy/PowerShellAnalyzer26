@@ -56,17 +56,16 @@ internal static class UiTestHost
         return new UiShellHandle(host, window, viewModel, contentRoot);
     }
 
-    public static Task<string> CaptureAsync(TopLevel topLevel, string fileName, string contentRoot) =>
-        CaptureAsync(topLevel, Path.Combine(contentRoot, "Agentworking", "UiSnapshots", fileName));
-
-    public static async Task<string> CaptureAsync(TopLevel topLevel, string path)
+    public static async Task<string> CaptureAsync(TopLevel topLevel, string fileName, string contentRoot)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var snapshotDirectory = Path.Combine(contentRoot, "Agentworking", "UiSnapshots");
+        Directory.CreateDirectory(snapshotDirectory);
 
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
         using var bitmap = await Dispatcher.UIThread.InvokeAsync(() => topLevel.CaptureRenderedFrame());
         ArgumentNullException.ThrowIfNull(bitmap);
 
+        var path = Path.Combine(snapshotDirectory, fileName);
         await using var stream = File.Create(path);
         bitmap.Save(stream, PngBitmapEncoderOptions.Default);
         return path;

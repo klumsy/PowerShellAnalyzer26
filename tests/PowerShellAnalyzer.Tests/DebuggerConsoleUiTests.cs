@@ -38,6 +38,7 @@ public sealed class DebuggerConsoleUiTests
 
         Assert.Equal("Invoke-DebugConsoleNested", runspace.SelectedCallStackFrame?.FrameInfo.FunctionName);
         Assert.StartsWith("Paused at ", runspace.StatusText, StringComparison.Ordinal);
+        Assert.DoesNotContain(" via .", runspace.StatusText, StringComparison.Ordinal);
         Assert.Single(runspace.TranscriptBlocks, block => block.CommandText == "s");
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debug-console-stepped.png", shell.ContentRoot)));
 

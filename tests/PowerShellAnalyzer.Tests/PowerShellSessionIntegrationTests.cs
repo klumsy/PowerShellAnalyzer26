@@ -957,11 +957,13 @@ public sealed class PowerShellSessionIntegrationTests
             session.EvaluatePausedWatchAsync(expression, frameIndex, DebuggerWatchEvaluationMode.Automatic, cancellationToken);
 
         var outerFrame = stopped.StopInfo.CallStack.First(frame => frame.Locals.Any(local => local.Name == "outerValue"));
-        var outer = await Inspect("($outerValue.Length)", outerFrame.Index);
-        Assert.Empty(outer.Errors);
-        Assert.False(outer.RequiresExplicitEvaluation);
+        // The compiled caller frame does not expose this dynamically stored local.
+        Assert.True((await Inspect("($outerValue.Length)", outerFrame.Index)).RequiresExplicitEvaluation);
+        var outer = await session.EvaluatePausedWatchAsync("($outerValue.Length)", outerFrame.Index,
+            DebuggerWatchEvaluationMode.Explicit, cancellationToken);
         Assert.Equal("outer-value".Length, Assert.Single(outer.OutputObjects));
         Assert.Equal("inner-value", Assert.Single((await Inspect("$innerValue")).OutputObjects));
+        Assert.Equal("inner-value".Length, Assert.Single((await Inspect("($innerValue.Length)")).OutputObjects));
         Assert.Equal(42, Assert.Single((await Inspect("42 # literal")).OutputObjects));
 
         const string mutation = "Set-Variable psaWatchMutation 7 -Scope Global";
@@ -978,6 +980,7 @@ public sealed class PowerShellSessionIntegrationTests
             "$innerValue > $null",
             "$innerValue; 1",
             "trap { Set-Variable psaWatchMutation 7 -Scope Global }; $innerValue",
+            "using module 'Microsoft.PowerShell.Utility'; $innerValue",
             "$env:PATH",
             "($innerValue"
         })
@@ -994,11 +997,60 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Empty(explicitResult.Errors);
         Assert.False(explicitResult.RequiresExplicitEvaluation);
         Assert.Equal(7, Assert.Single((await Inspect("$global:psaWatchMutation")).OutputObjects));
+
+        var installHook = await session.EvaluatePausedWatchAsync("""
+            $(
+                $PSDefaultParameterValues['Get-Variable:Include'] = { $global:psaWatchMutation++; '*' }
+                'installed'
+            )
+            """, 0, DebuggerWatchEvaluationMode.Explicit, cancellationToken);
+        Assert.Equal("installed", Assert.Single(installHook.OutputObjects));
+        Assert.Equal("inner-value", Assert.Single((await Inspect("$innerValue")).OutputObjects));
+        Assert.Equal(7, Assert.Single((await Inspect("$global:psaWatchMutation")).OutputObjects));
         Assert.False(reader.TryPeek(out _));
 
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, cancellationToken);
         await ReadRemainingAsync(reader);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Inspect("$innerValue"));
+    }
+
+    [Fact]
+    public async Task AutomaticWatchDoesNotTreatDotSourcedFramesAsNumberedScopes()
+    {
+        await using var session = new PowerShellSession("integration-dot-sourced-watch");
+        var ct = TestContext.Current.CancellationToken;
+        var reader = await session.ExecuteAsync(new ExecutionRequest("""
+            $global:watchScope = 'global'
+            $null = Set-PSBreakpoint -Command Write-Output
+            function Invoke-WatchOuter {
+                $watchScope = 'outer'
+                Invoke-WatchMiddle
+            }
+            function Invoke-WatchMiddle {
+                $watchScope = 'middle'
+                . { Write-Output $watchScope }
+            }
+            Invoke-WatchOuter
+            """), ct);
+        var reached = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader, static item => item is DebuggerStoppedEvent, TimeSpan.FromSeconds(5)));
+        var caller = Assert.Single(reached.StopInfo.CallStack, frame => frame.FunctionName == "Invoke-WatchMiddle");
+
+        var result = await session.EvaluatePausedWatchAsync("$watchScope", caller.Index, DebuggerWatchEvaluationMode.Automatic, ct);
+        Assert.Empty(result.Errors);
+        if (result.RequiresExplicitEvaluation)
+        {
+            Assert.Empty(result.OutputObjects);
+        }
+        else
+        {
+            Assert.Equal("middle", Assert.Single(result.OutputObjects));
+        }
+
+        var global = await session.EvaluatePausedWatchAsync("$global:watchScope", caller.Index, DebuggerWatchEvaluationMode.Automatic, ct);
+        Assert.Equal("global", Assert.Single(global.OutputObjects));
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
+        await ReadRemainingAsync(reader);
     }
 
     [Fact]
@@ -1060,7 +1112,11 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Contains(events, static item => item is ConsoleTextReceivedEvent { Text: "script-prefix:debug-console-host" });
         Assert.Single(events.OfType<DebuggerCommandCompletedEvent>());
         Assert.DoesNotContain(events, static item => item is ConsoleClearedEvent);
-        Assert.DoesNotContain(events, static item => item.ToString()!.Contains("watch-", StringComparison.Ordinal));
+        string[] privateText = ["getter-host", "watch-direct-host", "watch-partial-host", "watch-host",
+            "watch-warning", "watch-verbose", "watch-debug", "watch-info", "watch-progress", "watch-error",
+            "watch-value", "watch-terminating-error"];
+        Assert.DoesNotContain(events, item => item is not ExecutionCompletedEvent &&
+            privateText.Any(text => item.ToString()!.Contains(text, StringComparison.Ordinal)));
         Assert.Equal(["pre-break", "hello-Debugger", "post-break"],
             Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
     }

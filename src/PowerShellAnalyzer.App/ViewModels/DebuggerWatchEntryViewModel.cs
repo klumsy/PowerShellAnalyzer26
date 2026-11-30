@@ -99,7 +99,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     public object? RawValue
     {
         get => _rawValue;
-        set => SetProperty(ref _rawValue, value);
+        set => SetProperty(ref _rawValue, value, ReferenceEqualityComparer.Instance);
     }
 
     private bool _isEnabled = true;
