@@ -1002,6 +1002,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             var text = document.Text;
+            var sourceRevision = document.TextRevision;
+            var savedPath = !document.IsDirty && document.LastSavedText == text ? document.SourcePath : null;
             if (SourceBreakpointAnchor.Create(text, line) is not { } anchor)
             {
                 await PublishBreakpointChangeAsync(runspace, "Set a breakpoint on a source line with content.").ConfigureAwait(false);
@@ -1040,7 +1042,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 {
                     anchor.Apply(text, document.Text, SourceTextEdit.Between(text, document.Text));
                 }
-                runspace.SourceBreakpointAnchors[breakpoint.Id] = new(document, anchor);
+                var witness = savedPath is not null && document.TextRevision == sourceRevision && !document.IsDirty &&
+                    document.LastSavedText == text && PathsEqual(document.SourcePath, savedPath) &&
+                    PathsEqual(breakpoint.Path, savedPath) && breakpoint.Line == line &&
+                    breakpoint is { IsWorkspaceOwned: true, IsBindingSuppressed: false, Column: 0 }
+                    ? new SavedSourceBreakpointWitness(savedPath, SavedSourceBreakpointWitness.Hash(text), line) : null;
+                runspace.SourceBreakpointAnchors[breakpoint.Id] = new(document, anchor, witness);
             });
             await PublishBreakpointChangeAsync(runspace, $"Breakpoint set at line {line}.").ConfigureAwait(false);
         }

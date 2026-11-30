@@ -7,6 +7,69 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportedBreakpointRequiresLiveSourceAndNeverParksAfterDetach(bool reenterReplacement)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script(reenterReplacement
+            ? "'entry'\n    'original breakpoint'\n& $PSCommandPath\n'outer tail'\n"
+            : "'entry'\n    'original breakpoint'\n'outer tail'\n");
+        await using var workbench = new PowerShellSession("origin");
+        var original = await workbench.AddLineBreakpointAsync(script.Path, 2, token);
+        await using var owner = new PowerShellSession("private-breakpoints");
+        var invitation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            reenterReplacement ? [2] : [2, 3]));
+        var lease = Acquire(owner, invitation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invitation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.Equal(1, entry.Line);
+        Assert.False(entry.WasOwnedScriptBreakpoint);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var next = await ReadStopAsync(events, token);
+        Assert.Equal((script.Path, 2, 5), (next.ScriptPath, next.Line, next.Column));
+        Assert.True(next.WasOwnedScriptBreakpoint);
+        var hit = Assert.Single(next.Breakpoints);
+        Assert.NotEqual(original.Id, hit.Id);
+        Assert.Equal(1, hit.HitCount);
+        Assert.False(lease.TryDetach(entry.StopId));
+
+        if (reenterReplacement)
+        {
+            await File.WriteAllTextAsync(script.Path, "'replacement entry'\n    'never execute replacement breakpoint'\n", token);
+            Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.Continue));
+            var failed = await FinishAsync(events, token);
+            Assert.Contains("could not verify the saved-source breakpoint at line 2", failed.DebugSourceError);
+            Assert.Equal(new object[] { "entry", "original breakpoint", "replacement entry" }, failed.OutputObjects);
+        }
+        else
+        {
+            Assert.True(lease.TryDetach(next.StopId));
+            var detached = await FinishAsync(events, token);
+            Assert.Null(detached.DebugSourceError);
+            Assert.False(detached.WasStopped);
+            Assert.Equal(new object[] { "entry", "original breakpoint", "outer tail" }, detached.OutputObjects);
+        }
+
+        Assert.Empty(owner.GetBreakpointSnapshot());
+        Assert.Equal(original, Assert.Single(workbench.GetBreakpointSnapshot()));
+    }
+
+    private static async Task<DebugStopInfo> ReadStopAsync(ChannelReader<SessionEvent> events, CancellationToken token)
+    {
+        await foreach (var item in events.ReadAllAsync(token))
+        {
+            if (item is DebuggerStoppedEvent stopped)
+            {
+                return stopped.StopInfo;
+            }
+            Assert.IsNotType<ExecutionCompletedEvent>(item);
+        }
+        throw new InvalidOperationException("The invocation ended without pausing.");
+    }
+
     [Fact]
     public async Task OnePreparedLeaseOwnsExactStopsAndUsesTheExistingLiveEventStream()
     {

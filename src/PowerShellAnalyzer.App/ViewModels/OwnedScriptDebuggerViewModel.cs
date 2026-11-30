@@ -6,7 +6,8 @@ using PowerShellAnalyzer.Application.Models;
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class OwnedScriptDebuggerViewModel(
-    IOwnedScriptDebugLauncher launcher, string sourcePath, string sourceText, Func<bool> canLaunchSource)
+    IOwnedScriptDebugLauncher launcher, string sourcePath, string sourceText, Func<bool> canLaunchSource,
+    Func<CancellationToken, Task<IReadOnlyList<int>?>> captureBreakpoints)
     : ViewModelBase, IAsyncDisposable
 {
     private const int LogLimit = 32_768;
@@ -24,7 +25,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     public string SourcePath { get; } = sourcePath;
     public string SourceName => Path.GetFileName(SourcePath);
     public string Status { get; private set; } = "Ready to start";
-    public string Notice { get; private set; } = "The saved script will run in a separate PowerShell session.";
+    public string Notice { get; private set; } = "Only plain workspace breakpoints verified against this saved script can stop the private session.";
     public string Output { get; private set; } = string.Empty;
     public string SourcePreview { get; private set; } = string.Empty;
     public string Location { get; private set; } = "No verified stop yet";
@@ -52,8 +53,37 @@ public sealed class OwnedScriptDebuggerViewModel(
         }
 
         SetPhase(Phase.Starting, "Starting", "Waiting for the first verified script stop.");
-        _execution = Task.Run(() => ReadEventsAsync(_shutdown.Token));
+        _execution = StartAsync(_shutdown.Token);
         Publish();
+    }
+
+    private async Task StartAsync(CancellationToken token)
+    {
+        try
+        {
+            var lines = await captureBreakpoints(token);
+            if (_closing)
+            {
+                return;
+            }
+            if (lines is null)
+            {
+                SetPhase(Phase.Finished, "Workspace changed", "Reopen the debugger with the saved script and its original runspace idle.");
+                Publish();
+                return;
+            }
+            await Task.Run(() => ReadEventsAsync(lines, token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            if (!_closing)
+            {
+                Fail(error.Message);
+            }
+        }
     }
 
     internal Task ResumeAsync(DebugResumeActionKind action) => CanResume && _invocation is { } invocation && StopId is { } id
@@ -111,11 +141,11 @@ public sealed class OwnedScriptDebuggerViewModel(
         }
     }
 
-    private async Task ReadEventsAsync(CancellationToken token)
+    private async Task ReadEventsAsync(IReadOnlyList<int> breakpointLines, CancellationToken token)
     {
         try
         {
-            await using var invocation = await launcher.LaunchAsync(SourcePath, sourceText, token).ConfigureAwait(false);
+            await using var invocation = await launcher.LaunchAsync(SourcePath, sourceText, breakpointLines, token).ConfigureAwait(false);
             await DispatchAsync(() =>
             {
                 if (!_closing)
@@ -215,7 +245,7 @@ public sealed class OwnedScriptDebuggerViewModel(
                 item.Index == stop.ActiveFrameIndex ? $"> {item.FunctionName}" : item.FunctionName,
                 item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty)).ToArray();
         var locals = stop.Locals.Take(256).Select(item => new Local(item.Name, item.DisplayValue, item.TypeName)).ToArray();
-        return new CapturedStop(stop.StopId, location, excerpt, frames, locals);
+        return new CapturedStop(stop.StopId, location, excerpt, frames, locals, stop.WasOwnedScriptBreakpoint);
     }
 
     private void ShowStop(CapturedStop stop)
@@ -226,7 +256,8 @@ public sealed class OwnedScriptDebuggerViewModel(
         SourcePreview = stop.Excerpt;
         Frames = stop.Frames;
         Locals = stop.Locals;
-        SetPhase(Phase.Paused, "Paused", $"Verified stop {stop.StopId}. Locals are captured values, not live evaluations.");
+        var reason = stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint" : "Verified stop";
+        SetPhase(Phase.Paused, "Paused", $"{reason} {stop.StopId}. Locals are captured values, not live evaluations.");
     }
 
     private void Finish(ExecutionSummary summary)
@@ -359,6 +390,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     public sealed record Frame(string Name, string Location);
     public sealed record Local(string Name, string Value, string Type);
     private sealed record CapturedStop(
-        long StopId, string Location, string Excerpt, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals);
+        long StopId, string Location, string Excerpt, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
+        bool WasOwnedScriptBreakpoint);
     private enum Phase { Ready, Starting, Paused, Running, Detached, Stopping, Finished }
 }

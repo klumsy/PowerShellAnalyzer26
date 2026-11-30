@@ -303,6 +303,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     .AddParameter(nameof(CapturePipelineOutputCommand.Capture), (Action<PSObject?>)CaptureOutput)
                     .AddCommand("Microsoft.PowerShell.Core\\Out-Default");
 
+                var ownedBreakpointLocations = ResolveOwnedScriptBreakpoints(ownedInvocation);
                 IAsyncResult asyncResult;
                 lock (_pipelineSync)
                 {
@@ -326,6 +327,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     if (cursorTarget is not null && !TryInstallRunToCursorBreakpoint(cursorTarget))
                     {
                         throw new DebugSourceVerificationException("PowerShell could not bind a temporary breakpoint at the cursor.");
+                    }
+
+                    if (ownedInvocation is not null)
+                    {
+                        InstallOwnedScriptBreakpoints(ownedInvocation, ownedBreakpointLocations);
                     }
 
                     if (debuggerEntry is not null)
@@ -371,6 +377,18 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 }
                 debuggerEntry?.ReleaseSourceLease();
                 ClearRunToCursorBreakpoint();
+                if (ownedInvocation is not null)
+                {
+                    try
+                    {
+                        ClearOwnedScriptBreakpoints(ownedInvocation);
+                    }
+                    catch (Exception error)
+                    {
+                        errors.Add(error.Message);
+                        WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+                    }
+                }
                 if (ResetDebuggerStepping() is { } resetError)
                 {
                     var message = $"Could not reset debugger stepping: {resetError}";
@@ -393,10 +411,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
                 FlushPendingConsoleBuffer();
 
-                if (ownedInvocation?.EntryVerificationError is { } entryError)
+                if (ownedInvocation?.SourceVerificationError is { } sourceError)
                 {
-                    debugSourceError = entryError;
-                    errors.Add(entryError);
+                    debugSourceError = sourceError;
+                    errors.Add(sourceError);
                 }
                 WriteEvent(channel.Writer, new PipelineFinishedEvent(request.ScriptText,
                     stopped || _wasStoppedInDebugger, errors.AsReadOnly(), DateTimeOffset.UtcNow, debugSourceError));
@@ -1441,12 +1459,31 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     string.Equals(frame.DataTips?.SourceText, ownedInvocation.Request.ExpectedSavedFileText, StringComparison.Ordinal)))
                 {
                     const string entryError = "The owned debugger could not verify its saved-script entry stop.";
-                    ownedInvocation.EntryVerificationError = entryError;
+                    ownedInvocation.SourceVerificationError = entryError;
                     eventArgs.ResumeAction = DebuggerResumeAction.Stop;
                     _wasStoppedInDebugger = true;
                     _debugVariableValues.Clear();
                     WriteEvent(writer, new ErrorReceivedEvent(entryError, DateTimeOffset.UtcNow));
                     return;
+                }
+
+                var imported = ownedInvocation.NativeBreakpoints.FirstOrDefault(point =>
+                    eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, point)));
+                if (imported is not null)
+                {
+                    if (!IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported))
+                    {
+                        // A native path match can be a different version loaded by this script.
+                        // Fail this owned run explicitly rather than losing a concurrent Step or parking on stale text.
+                        var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {imported.Line}.";
+                        ownedInvocation.SourceVerificationError = sourceError;
+                        eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+                        _wasStoppedInDebugger = true;
+                        _debugVariableValues.Clear();
+                        WriteEvent(writer, new ErrorReceivedEvent(sourceError, DateTimeOffset.UtcNow));
+                        return;
+                    }
+                    stopInfo = stopInfo with { WasOwnedScriptBreakpoint = true };
                 }
 
                 ownedInvocation.EntryPublished = true;

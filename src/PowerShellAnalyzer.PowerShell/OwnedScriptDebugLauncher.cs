@@ -6,14 +6,17 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInspection) : IOwnedScriptDebugLauncher
 {
-    public Task<IOwnedScriptDebugInvocation> LaunchAsync(string sourcePath, string expectedSource, CancellationToken ownerCancellation) =>
-        Task.Run<IOwnedScriptDebugInvocation>(async () =>
+    public Task<IOwnedScriptDebugInvocation> LaunchAsync(string sourcePath, string expectedSource,
+        IReadOnlyList<int> breakpointLines, CancellationToken ownerCancellation)
+    {
+        var frozenLines = breakpointLines.ToArray();
+        return Task.Run<IOwnedScriptDebugInvocation>(async () =>
         {
             ownerCancellation.ThrowIfCancellationRequested();
             var session = new PowerShellSession("Owned script", objectInspection);
             try
             {
-                var invocation = session.PrepareOwnedDebugInvocation(sourcePath, expectedSource);
+                var invocation = session.PrepareOwnedDebugInvocation(sourcePath, expectedSource, frozenLines);
                 var lease = invocation is null ? null : session.TryAcquireOwnedDebugLease(invocation, invocation.Identity);
                 if (lease is null)
                 {
@@ -29,6 +32,7 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
                 throw;
             }
         }, ownerCancellation);
+    }
 
     private sealed class Handle(
         PowerShellSession session, PowerShellSession.OwnedDebugLease lease, ChannelReader<SessionEvent> events)

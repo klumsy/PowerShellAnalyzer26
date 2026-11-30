@@ -16,6 +16,146 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedScriptDebuggerUiTests
 {
+    [AvaloniaFact]
+    public async Task ContinueHitsOnlyPlainAdmittedBreakpointsAndShowsTheVerifiedLocation()
+    {
+        using var files = new ScriptFile("'entry'\n'disabled'\n'condition'\n'hit rule'\n'logpoint'\n'plain'\n'tail'\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        foreach (var line in Enumerable.Range(2, 5))
+        {
+            await ToggleLineAsync(vm, line);
+        }
+        var sourcePoints = runspace.Session.GetBreakpointSnapshot().ToDictionary(point => point.Line);
+        Assert.True(await runspace.Session.SetLineBreakpointConditionAsync(sourcePoints[3].Id, "$true", token));
+        Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(sourcePoints[4].Id, null,
+            new BreakpointHitFilter(BreakpointHitMode.Exactly, 1), token));
+        Assert.True(await runspace.Session.SetLineBreakpointTracepointAsync(sourcePoints[5].Id, new("should not copy", []), token));
+        var (window, debugger) = OpenOwned(shell.Window);
+        Assert.True(await runspace.Session.SetBreakpointEnabledAsync(sourcePoints[2].Id, false, token));
+
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry);
+        Assert.StartsWith($"{Path.GetFileName(files.Path)}:6:", debugger.Location);
+        Assert.Contains("Verified workspace breakpoint", debugger.Notice);
+        Assert.DoesNotContain("tail", debugger.Output);
+        Assert.All(runspace.Session.GetBreakpointSnapshot(), point => Assert.Equal(0, point.HitCount));
+        Assert.False(runspace.IsDebuggerStopped);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-owned-workspace-breakpoint.png", shell.ContentRoot)));
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed" && debugger.Output.Contains("tail"));
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SameLineReplacementNeedsFreshF9OrExplicitRebind(bool rebind)
+    {
+        const string original = "'entry'\n'old reading'\n'end of run'\n";
+        using var files = new ScriptFile(original);
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 2);
+        var oldPoint = Assert.Single(runspace.Breakpoints);
+        if (!rebind)
+        {
+            await vm.CloseDocumentCommand.ExecuteAsync(vm.SelectedDocument);
+        }
+        await File.WriteAllTextAsync(files.Path, original.Replace("old reading", "new reading", StringComparison.Ordinal), token);
+        if (rebind)
+        {
+            await vm.RevertSelectedDocumentCommand.ExecuteAsync(null);
+            Assert.True(oldPoint.CanRebindSource);
+        }
+        else
+        {
+            await vm.OpenDocumentFromPathAsync(files.Path, token);
+            Assert.False(oldPoint.IsPending);
+            Assert.Equal(2, oldPoint.Line);
+        }
+        Assert.Same(oldPoint, Assert.Single(runspace.Breakpoints));
+
+        var (window, debugger) = OpenOwned(shell.Window);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed" && debugger.CanReplace);
+        Assert.Contains("new reading", debugger.Output);
+
+        if (rebind)
+        {
+            vm.SelectedDocument!.CaretLine = 2;
+            await vm.RebindSourceBreakpointAtCaretAsync(runspace, oldPoint);
+            Assert.False(oldPoint.IsUnbound);
+        }
+        else
+        {
+            await ToggleLineAsync(vm, 2);
+            Assert.Empty(runspace.Breakpoints);
+            await ToggleLineAsync(vm, 2);
+        }
+        (window, debugger) = OpenOwned(shell.Window);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry);
+        Assert.Contains(":2:", debugger.Location);
+        Assert.Contains("Verified workspace breakpoint", debugger.Notice);
+        Assert.DoesNotContain("new reading", debugger.Output);
+    }
+
+    [AvaloniaFact]
+    public async Task StartRejectsSwitchedOwnerAndUsesCurrentMuteState()
+    {
+        using var files = new ScriptFile("'entry'\n'eligible if unmuted'\n'tail'\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 2);
+        var (window, debugger) = OpenOwned(shell.Window);
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        Assert.NotSame(owner, vm.SelectedRunspace);
+        await ToggleLineAsync(vm, 2);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Workspace changed" && debugger.CanReplace);
+        Assert.Empty(debugger.Output);
+
+        vm.SelectedRunspace = owner;
+        (window, debugger) = OpenOwned(shell.Window);
+        Assert.True(await owner.Session.TrySetWorkspaceBreakpointsMutedAsync(true, token));
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        Assert.True(await owner.Session.TrySetWorkspaceBreakpointsMutedAsync(false, token));
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.Contains("eligible if unmuted", debugger.Output);
+    }
+
+    private static Task ToggleLineAsync(MainWindowViewModel vm, int line)
+    {
+        vm.SelectedDocument!.CaretLine = line;
+        return vm.ToggleBreakpointCommand.ExecuteAsync(null);
+    }
+
+    private static (OwnedScriptDebuggerWindow Window, OwnedScriptDebuggerViewModel Debugger) OpenOwned(MainWindow window)
+    {
+        Open(window, "StartOwnedScriptDebuggerMenuItem");
+        var owned = Assert.Single(window.OwnedWindows.OfType<OwnedScriptDebuggerWindow>());
+        return (owned, Assert.IsType<OwnedScriptDebuggerViewModel>(owned.DataContext));
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
@@ -270,7 +410,8 @@ public sealed class OwnedScriptDebuggerUiTests
         public CancellationToken OwnerToken { get; private set; }
         public bool HoldDisposal { get; init; }
 
-        public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, CancellationToken ownerCancellation)
+        public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, IReadOnlyList<int> breakpointLines,
+            CancellationToken ownerCancellation)
         {
             OwnerToken = ownerCancellation;
             Launched.SetResult();

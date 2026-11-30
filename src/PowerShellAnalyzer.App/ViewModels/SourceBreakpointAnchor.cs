@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 internal readonly record struct SourceTextEdit(int Offset, string Removed, string Inserted)
@@ -25,11 +28,19 @@ internal readonly record struct SourceTextEdit(int Offset, string Removed, strin
     }
 }
 
-internal sealed class TrackedSourceBreakpoint(DocumentTabViewModel document, SourceBreakpointAnchor anchor)
+internal sealed class TrackedSourceBreakpoint(DocumentTabViewModel document, SourceBreakpointAnchor anchor,
+    SavedSourceBreakpointWitness? witness = null)
 {
     public DocumentTabViewModel Document { get; set; } = document;
     public SourceBreakpointAnchor Anchor { get; set; } = anchor;
+    // Moving an editor anchor does not approve a different disk version for a private launch.
+    public SavedSourceBreakpointWitness? Witness { get; } = witness;
     public string? TargetPath => Document.SourcePath ?? Document.WorkingCopyPath;
+}
+
+internal sealed record SavedSourceBreakpointWitness(string Path, string TextHash, int Line)
+{
+    public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(text.AsSpan())));
 }
 
 internal sealed class SourceBreakpointAnchor

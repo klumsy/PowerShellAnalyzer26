@@ -16,4 +16,5 @@ public sealed record DebugStopInfo(
     public bool IsAttachedRunspace { get; init; }
     public bool WasPauseRequested { get; init; }
     public bool WasRunToCursor { get; init; }
+    public bool WasOwnedScriptBreakpoint { get; init; }
 }

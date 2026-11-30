@@ -40,6 +40,11 @@ public sealed partial class PowerShellSession
         }
     }
 
+    public Task<IReadOnlyList<BreakpointInfo>?> TryCaptureIdleBreakpointSnapshotAsync(BreakpointEditContext context,
+        CancellationToken cancellationToken = default) => context is BreakpointEditAdmission { StopId: null }
+        ? TryEditBreakpointAsync<IReadOnlyList<BreakpointInfo>?>(GetBreakpointSnapshot, context, cancellationToken)
+        : Task.FromResult<IReadOnlyList<BreakpointInfo>?>(null);
+
     private Task<T> TryEditBreakpointAsync<T>(Func<T> edit, BreakpointEditContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

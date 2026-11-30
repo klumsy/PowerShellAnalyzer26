@@ -105,16 +105,22 @@ public sealed partial class PowerShellSession
 
     private static int? ResolveRunToCursorColumn(string source, int line, int cursorColumn)
     {
+        var columns = FindExecutableStatementStarts(source, line).Select(static position => position.StartColumnNumber)
+            .Distinct().Order().ToArray();
+        return columns.Length > 0 ? columns.LastOrDefault(column => column <= cursorColumn, columns[0]) : null;
+    }
+
+    private static IEnumerable<IScriptExtent> FindExecutableStatementStarts(string source, int? line = null)
+    {
         // Avoid discovery directives during this additional, non-executing parse.
-        if (line < 1 || source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
+        if (line is < 1 || source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
             CommandSignatureContext.ParseWithoutDiscovery(source, out _, out var errors) is not { } ast || errors.Length != 0)
         {
-            return null;
+            return [];
         }
-        var columns = ast.FindAll(node => node is StatementAst and not (FunctionDefinitionAst or TypeDefinitionAst) &&
-                (node.Parent is NamedBlockAst or StatementBlockAst) && node.Extent.StartLineNumber == line, searchNestedScriptBlocks: true)
-            .Select(static node => node.Extent.StartColumnNumber).Distinct().Order().ToArray();
-        return columns.Length > 0 ? columns.LastOrDefault(column => column <= cursorColumn, columns[0]) : null;
+        return ast.FindAll(node => node is StatementAst and not (FunctionDefinitionAst or TypeDefinitionAst) &&
+                node.Parent is NamedBlockAst or StatementBlockAst && (line is null || node.Extent.StartLineNumber == line),
+                searchNestedScriptBlocks: true).Select(static node => node.Extent);
     }
 
     private void ClearRunToCursorBreakpoint()

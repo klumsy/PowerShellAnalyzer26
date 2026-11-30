@@ -16,7 +16,8 @@ public sealed partial class PowerShellSession
     // Protected by _debugSync. Binding/retirement at the execution gate also holds _pipelineSync.
     private OwnedDebugInvocation? _activeOwnedDebugInvocation;
 
-    internal OwnedDebugInvocation? PrepareOwnedDebugInvocation(string sourcePath, string expectedSource)
+    internal OwnedDebugInvocation? PrepareOwnedDebugInvocation(string sourcePath, string expectedSource,
+        IReadOnlyList<int>? breakpointLines = null)
     {
         ArgumentNullException.ThrowIfNull(sourcePath);
         ArgumentNullException.ThrowIfNull(expectedSource);
@@ -40,7 +41,7 @@ public sealed partial class PowerShellSession
                 new OwnedDebugIdentity(Environment.ProcessId, _runspace.InstanceId, Guid.NewGuid()),
                 new ExecutionRequest($"& '{path.Replace("'", "''", StringComparison.Ordinal)}'", ExecutionKind.File,
                     Path.GetFileName(path), path, AddToHistory: false, StartInDebugger: true, StepAtEntry: true,
-                    ExpectedSavedFileText: expectedSource));
+                    ExpectedSavedFileText: expectedSource), breakpointLines);
         }
     }
 
@@ -161,7 +162,8 @@ public sealed partial class PowerShellSession
         }
     }
 
-    internal sealed class OwnedDebugInvocation(PowerShellSession owner, OwnedDebugIdentity identity, ExecutionRequest request)
+    internal sealed class OwnedDebugInvocation(PowerShellSession owner, OwnedDebugIdentity identity, ExecutionRequest request,
+        IReadOnlyList<int>? breakpointLines = null)
     {
         internal PowerShellSession Owner { get; } = owner;
         internal OwnedDebugIdentity Identity { get; } = identity;
@@ -169,7 +171,9 @@ public sealed partial class PowerShellSession
         internal OwnedDebugLease? Lease { get; set; }
         internal bool EntryPublished { get; set; }
         internal bool StopChosen { get; set; }
-        internal string? EntryVerificationError { get; set; }
+        internal string? SourceVerificationError { get; set; }
+        internal IReadOnlyList<int> BreakpointLines { get; } = Array.AsReadOnly(breakpointLines?.ToArray() ?? []);
+        internal List<LineBreakpoint> NativeBreakpoints { get; } = [];
         internal NativePowerShell? Pipeline { get; set; }
     }
 

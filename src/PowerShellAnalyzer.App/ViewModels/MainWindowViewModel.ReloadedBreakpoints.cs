@@ -143,7 +143,7 @@ public sealed partial class MainWindowViewModel
             await ReportAsync("Open the breakpoint's saved script and place the caret on its new line.");
             return;
         }
-        var (line, text) = (document.CaretLine, document.Text);
+        var (line, text, revision) = (document.CaretLine, document.Text, document.TextRevision);
         var anchor = SourceBreakpointAnchor.Create(text, line);
         if (anchor is null || runspace.Breakpoints.Any(row => row.Id != breakpoint.Id && row.Kind == BreakpointKind.Line &&
             !row.IsUnbound && row.Line == line && PathsEqual(row.Path, path)))
@@ -176,7 +176,10 @@ public sealed partial class MainWindowViewModel
             {
                 anchor.Apply(text, target.Text, SourceTextEdit.Between(text, target.Text));
             }
-            runspace.SourceBreakpointAnchors[breakpoint.Id] = new(target, anchor);
+            var witness = ReferenceEquals(target, document) && document.TextRevision == revision && !document.IsDirty &&
+                document.LastSavedText == text && breakpoint.Column == 0
+                ? new SavedSourceBreakpointWitness(path, SavedSourceBreakpointWitness.Hash(text), line) : null;
+            runspace.SourceBreakpointAnchors[breakpoint.Id] = new(target, anchor, witness);
             await ReportAsync($"Rebound breakpoint to {System.IO.Path.GetFileName(path)}:{line}.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
