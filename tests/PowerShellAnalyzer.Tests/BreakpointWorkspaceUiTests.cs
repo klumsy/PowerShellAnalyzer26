@@ -61,7 +61,7 @@ public sealed class BreakpointWorkspaceUiTests
                 await vm.ToggleBreakpointEnabledCommand.ExecuteAsync(watch);
                 Assert.False(watch!.Enabled);
 
-                await vm.FlushBreakpointWorkspaceAsync();
+                await vm.FlushProfileWritesAsync();
                 var store = shell.Host.Services.GetRequiredService<IBreakpointWorkspaceStore>();
                 var disk = await store.LoadAsync(artifactRoot, ct);
                 Assert.Equal(4, disk.Count);
@@ -98,7 +98,7 @@ public sealed class BreakpointWorkspaceUiTests
             await restoredVm.ContinueDebugCommand.ExecuteAsync(null);
             await UiTestHost.WaitForAsync(() => !restored.IsBusy);
             Assert.Contains("replacement", restored.ResultRows);
-            await restoredVm.FlushBreakpointWorkspaceAsync();
+            await restoredVm.FlushProfileWritesAsync();
             Assert.Contains(await reopened.Host.Services.GetRequiredService<IBreakpointWorkspaceStore>().LoadAsync(artifactRoot, ct),
                 definition => definition.RunspaceName == "runspace2" && !definition.Enabled);
 

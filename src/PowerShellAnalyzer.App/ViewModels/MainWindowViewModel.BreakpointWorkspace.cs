@@ -17,18 +17,6 @@ public sealed partial class MainWindowViewModel
     private long _breakpointWriteRevision;
     private Task _breakpointWorkspaceWrite = Task.CompletedTask;
 
-    internal bool IsBreakpointWorkspaceWritePending => !_breakpointWorkspaceWrite.IsCompleted;
-
-    internal async Task FlushBreakpointWorkspaceAsync()
-    {
-        Task pending;
-        do
-        {
-            pending = _breakpointWorkspaceWrite;
-            await pending;
-        } while (pending != _breakpointWorkspaceWrite);
-    }
-
     private async Task LoadBreakpointWorkspaceAsync()
     {
         if (!_persistBreakpoints)

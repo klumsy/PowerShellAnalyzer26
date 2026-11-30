@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -18,6 +19,101 @@ public sealed class AliasExpansionUiTests
 {
     private const string Alias = "psa-edit";
     private const string NotExpanded = "Alias not expanded. Use a bare command in the selected idle runspace.";
+
+    [AvaloniaFact]
+    public async Task EditMenuChoiceRestoresInFreshWorkbenchLifetimesWithoutChangingScriptOrReplExecution()
+    {
+        var profile = Directory.CreateTempSubdirectory("psa-alias-restart-");
+        try
+        {
+            await using (var first = await UiTestHost.LaunchMainWindowAsync(profile.FullName))
+            {
+                Assert.False(GetAutoExpandToggle(first).IsChecked);
+                Assert.False(Directory.Exists(Path.Combine(profile.FullName, "Editor")));
+                await ClickAutoExpandToggleAsync(first);
+                Assert.True(GetAutoExpandToggle(first).IsChecked);
+                await CloseAsync(first);
+            }
+
+            await using (var second = await UiTestHost.LaunchMainWindowAsync(profile.FullName))
+            {
+                Assert.True(GetAutoExpandToggle(second).IsChecked);
+                Assert.True(second.ViewModel.AutoExpandAliases);
+
+                // Native execution must use the alias set within the input, not the existing editor lookup.
+                await RunSetupAsync(second, "Set-Alias psa-edit Write-Output");
+                await RunSetupAsync(second, "Set-Alias psa-edit Out-Null; psa-edit 'repl'");
+                await RunSetupAsync(second, "Set-Alias psa-edit Write-Output");
+                var doc = second.ViewModel.SelectedDocument!;
+                var starterText = doc.Text;
+                const string script = "Set-Alias psa-edit Out-Null\npsa-edit 'script'";
+                doc.Text = script;
+                await second.ViewModel.RunDocumentCommand.ExecuteAsync(null);
+                var runspace = second.ViewModel.SelectedRunspace!;
+                await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+                Assert.Equal("Completed with 0 outputs and 0 errors.", runspace.StatusText);
+                Assert.Equal(script, doc.Text);
+
+                await RunSetupAsync(second, "Set-Alias psa-edit Write-Output");
+                var editor = SetDraft(second, Alias, "");
+                second.Window.KeyTextInput(" ");
+                await UiTestHost.WaitForAsync(() => editor.Text == "Write-Output ");
+                doc.Text = starterText;
+                doc.IsDirty = false;
+
+                await ClickAutoExpandToggleAsync(second);
+                Assert.False(GetAutoExpandToggle(second).IsChecked);
+                await CloseAsync(second);
+            }
+
+            await using var third = await UiTestHost.LaunchMainWindowAsync(profile.FullName);
+            Assert.False(GetAutoExpandToggle(third).IsChecked);
+            Assert.False(third.ViewModel.AutoExpandAliases);
+            await RunSetupAsync(third, "Set-Alias psa-edit Write-Output");
+            var draft = SetDraft(third, Alias, "");
+            third.Window.KeyTextInput(" ");
+            Assert.False(GetEditorView(third).IsAliasExpansionPending);
+            Assert.Equal(Alias + " ", draft.Text);
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ClosingWaitsForTheLatestChoiceWhenAnOlderWriteIsInFlight()
+    {
+        var profile = Directory.CreateTempSubdirectory("psa-alias-close-");
+        var store = new GatedPreferenceStore();
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(profile.FullName,
+                services => services.AddSingleton<IEditorAliasPreferenceStore>(store));
+            try
+            {
+                await ClickAutoExpandToggleAsync(shell);
+                await store.FirstWriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                await ClickAutoExpandToggleAsync(shell);
+                shell.Window.Close();
+                Assert.True(shell.Window.IsVisible);
+
+                store.AllowFirstWrite.TrySetResult();
+                await UiTestHost.WaitForAsync(() => !shell.Window.IsVisible);
+                Assert.Equal("false", await File.ReadAllTextAsync(
+                    Path.Combine(profile.FullName, "Editor", "auto-expand-aliases.json"), token));
+            }
+            finally
+            {
+                store.AllowFirstWrite.TrySetResult();
+            }
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
+        }
+    }
 
     [AvaloniaFact]
     public async Task CheckedEditMenuEnablesSpaceExpansionWithExactCaretAndIndependentUndo()
@@ -458,6 +554,24 @@ public sealed class AliasExpansionUiTests
         root.MouseUp(point, MouseButton.Left);
     }
 
+    private static MenuItem GetAutoExpandToggle(UiShellHandle shell) =>
+        shell.Window.FindControl<MenuItem>("AutoExpandAliasesMenuItem")!;
+
+    private static async Task ClickAutoExpandToggleAsync(UiShellHandle shell)
+    {
+        var toggle = GetAutoExpandToggle(shell);
+        var menu = Assert.IsType<MenuItem>(toggle.Parent);
+        Click(menu);
+        await UiTestHost.WaitForAsync(() => menu.IsSubMenuOpen && toggle.Bounds.Height > 0);
+        Click(toggle);
+    }
+
+    private static async Task CloseAsync(UiShellHandle shell)
+    {
+        shell.Window.Close();
+        await UiTestHost.WaitForAsync(() => !shell.Window.IsVisible);
+    }
+
     private static DocumentEditorView GetEditorView(UiShellHandle shell) =>
         UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
 
@@ -503,6 +617,30 @@ public sealed class AliasExpansionUiTests
     {
         // A deliberately noncooperative lookup: cancellation does not complete this task.
         public TaskCompletionSource<AliasExpansion?> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class GatedPreferenceStore : IEditorAliasPreferenceStore
+    {
+        private readonly JsonEditorAliasPreferenceStore _store = new();
+
+        public TaskCompletionSource FirstWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource AllowFirstWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<bool> LoadAsync(string profileRoot, CancellationToken cancellationToken)
+        {
+            Assert.False(Dispatcher.UIThread.CheckAccess());
+            return _store.LoadAsync(profileRoot, cancellationToken);
+        }
+
+        public async Task SaveAsync(string profileRoot, bool autoExpandAliases, CancellationToken cancellationToken)
+        {
+            Assert.False(Dispatcher.UIThread.CheckAccess());
+            if (FirstWriteStarted.TrySetResult())
+            {
+                await AllowFirstWrite.Task.WaitAsync(cancellationToken);
+            }
+            await _store.SaveAsync(profileRoot, autoExpandAliases, cancellationToken);
+        }
     }
 
     private sealed class DelayedAliasSession : IPowerShellSession, IPowerShellSessionManager

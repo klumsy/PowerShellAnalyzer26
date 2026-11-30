@@ -133,6 +133,7 @@
                 <MenuItem x:Name="ExpandAliasMenuItem" Header="Expand Alias at Caret"
                           Click="OnExpandAliasMenuItemClick" InputGesture="Ctrl+Shift+L"/>
                 <MenuItem x:Name="AutoExpandAliasesMenuItem" Header="Auto-expand Aliases"
+                          IsEnabled="{Binding EditorPreferencesLoaded}"
                           ToggleType="CheckBox" IsChecked="{Binding AutoExpandAliases, Mode=TwoWay}"/>
                 <Separator/>
                 <MenuItem Header="Toggle Bookmark" Command="{Binding ToggleBookmarkCommand}" InputGesture="Ctrl+F2"/>

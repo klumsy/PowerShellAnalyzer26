@@ -11,6 +11,7 @@ using Microsoft.Extensions.Hosting;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application;
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Infrastructure;
 using PowerShellAnalyzer.PowerShell;
 
@@ -30,6 +31,11 @@ internal static class UiTestHost
                 services.AddPowerShellAnalyzerApplication();
                 services.AddPowerShellAnalyzerInfrastructure(contentRoot);
                 services.AddPowerShellAnalyzerPowerShell();
+                if (artifactRoot is null)
+                {
+                    // Ordinary UI fixtures share the artifact directory, not user preferences.
+                    services.AddSingleton<IEditorAliasPreferenceStore>(new TransientEditorAliasPreferenceStore());
+                }
                 configureServices?.Invoke(services);
             })
             .Build();
@@ -100,6 +106,12 @@ internal static class UiTestHost
             .OfType<T>()
             .FirstOrDefault(visual => string.Equals((visual as Control)?.Name, name, StringComparison.Ordinal))
             ?? throw new InvalidOperationException($"Unable to locate descendant of type {typeof(T).Name} named '{name}'.");
+    }
+
+    private sealed class TransientEditorAliasPreferenceStore : IEditorAliasPreferenceStore
+    {
+        public Task<bool> LoadAsync(string profileRoot, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task SaveAsync(string profileRoot, bool autoExpandAliases, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }
 

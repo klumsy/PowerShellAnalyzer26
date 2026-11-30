@@ -12,6 +12,7 @@ public static class InfrastructureServiceCollectionExtensions
             Directory.Exists(snippetDirectory) ? snippetDirectory : Path.Combine(AppContext.BaseDirectory, "snippets")));
         services.AddSingleton<IWorkspaceFileService, WorkspaceFileService>();
         services.AddSingleton<IBreakpointWorkspaceStore, JsonBreakpointWorkspaceStore>();
+        services.AddSingleton<IEditorAliasPreferenceStore, JsonEditorAliasPreferenceStore>();
         return services;
     }
 }

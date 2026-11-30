@@ -58,6 +58,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IWorkspaceFileService workspaceFileService,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
+        IEditorAliasPreferenceStore editorAliasPreferenceStore,
         string artifactRoot,
         bool persistBreakpoints = false)
     {
@@ -74,6 +75,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _xmlPresentationService = xmlPresentationService;
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;
+        _editorAliasPreferenceStore = editorAliasPreferenceStore;
         _persistBreakpoints = persistBreakpoints;
 
         RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, CanExecuteAgainstRunspace);
@@ -321,14 +323,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         set => SetProperty(ref _statusText, value);
     }
 
-    private bool _autoExpandAliases;
-
-    public bool AutoExpandAliases
-    {
-        get => _autoExpandAliases;
-        set => SetProperty(ref _autoExpandAliases, value);
-    }
-
     private bool _isPropertyPaneVisible = true;
 
     public bool IsPropertyPaneVisible
@@ -370,6 +364,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         _initialized = true;
+
+        await LoadEditorPreferencesAsync().ConfigureAwait(false);
+        if (_isDisposing)
+        {
+            return;
+        }
 
         var snippets = await _snippetCatalog.GetSnippetsAsync().ConfigureAwait(false);
 
@@ -417,6 +417,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
 
+    internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted;
+
+    internal async Task FlushProfileWritesAsync()
+    {
+        do
+        {
+            await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite);
+        } while (IsProfileWritePending);
+    }
+
     private async Task DisposeCoreAsync()
     {
         _isDisposing = true;
@@ -428,7 +438,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             CancelRichOutputTimer(runspace);
             RetireResultHistory(runspace);
         }
-        await _breakpointWorkspaceWrite.ConfigureAwait(false);
+        await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite).ConfigureAwait(false);
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
     }
 
