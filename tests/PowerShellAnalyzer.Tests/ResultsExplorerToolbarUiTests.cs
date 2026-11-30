@@ -22,6 +22,7 @@ public sealed class ResultsExplorerToolbarUiTests
     private const string GroupValue = "North America Operations - Production Cluster With A Long Display Name";
 
     [AvaloniaTheory]
+    [InlineData(0)]
     [InlineData(280)]
     [InlineData(350)]
     [InlineData(700)]
@@ -40,7 +41,19 @@ public sealed class ResultsExplorerToolbarUiTests
         var hierarchy = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
         var trace = workspace.FindControl<ToggleButton>("TraceResultsToggle")!;
         Control[] controls = [group, sort, direction, hierarchy, trace];
-        await SetPaneWidthAsync(shell, toolbar, paneWidth);
+        var minimumWindow = paneWidth == 0;
+        if (minimumWindow)
+        {
+            shell.Window.Width = shell.Window.MinWidth;
+            shell.Window.Height = shell.Window.MinHeight;
+            await UiTestHost.WaitForAsync(() => toolbar.IsEffectivelyVisible && toolbar.Bounds.Width is > 240 and < 280);
+            paneWidth = (int)Math.Round(toolbar.Bounds.Width);
+        }
+        else
+        {
+            await SetPaneWidthAsync(shell, toolbar, paneWidth);
+        }
+        var compact = paneWidth < 320;
 
         runspace.CommandText = $$"""
             [pscustomobject]@{ {{GroupColumn}} = '{{GroupValue}}'; Name = 'Alpha'; Count = 3 }
@@ -53,12 +66,32 @@ public sealed class ResultsExplorerToolbarUiTests
         Assert.True(grid.IsEffectivelyVisible);
         Assert.Equal(RunspaceTabViewModel.TypeResultGrouping, group.SelectedItem);
         AssertToolbarFits(toolbar, controls);
-        AssertLabelFits(group, "Group");
-        AssertLabelFits(sort, "Sort");
-        if (paneWidth >= 350)
+        if (compact)
         {
+            Assert.Contains("compact-actions", toolbar.Classes);
+            AssertLabelFits(group, "Type");
+            AssertLabelFits(sort, "Type");
+            AssertIconFits(group);
+            AssertIconFits(sort);
+            AssertIconFits(hierarchy);
+            AssertIconFits(trace);
+        }
+        else
+        {
+            AssertLabelFits(group, "Group");
+            AssertLabelFits(sort, "Sort");
             AssertLabelFits(group, ": Type");
             AssertLabelFits(sort, ": Type");
+        }
+        runspace.SelectedResultGrouping = "Name";
+        runspace.SelectedResultSortColumn = "Count";
+        await UiTestHost.WaitForAsync(() => ShownLabel(group, compact ? "Name" : ": Name") is not null &&
+            ShownLabel(sort, compact ? "Count" : ": Count") is not null);
+        AssertLabelFits(group, compact ? "Name" : ": Name");
+        AssertLabelFits(sort, compact ? "Count" : ": Count");
+        if (minimumWindow)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "results-toolbar-selected-fields-minimum.png", shell.ContentRoot)));
         }
 
         runspace.SelectedResultGrouping = GroupColumn;
@@ -67,6 +100,15 @@ public sealed class ResultsExplorerToolbarUiTests
         await UiTestHost.WaitForAsync(() =>
             (groupRow = grid.GetVisualDescendants().OfType<TreeDataGridRow>().FirstOrDefault(row =>
                 row.Bounds.Height > 0 && row.Model is ResultTreeNodeViewModel { IsGroup: true, GroupKey: GroupValue })) is not null);
+        if (compact)
+        {
+            var groupField = ShownLabel(group, GroupColumn)!;
+            var sortField = ShownLabel(sort, GroupColumn)!;
+            Assert.True(Assert.Single(groupField.TextLayout.TextLines).HasCollapsed);
+            Assert.True(Assert.Single(sortField.TextLayout.TextLines).HasCollapsed);
+            Assert.Equal($"Group by: {GroupColumn}", ToolTip.GetTip(group));
+            Assert.Equal($"Sort by: {GroupColumn}", ToolTip.GetTip(sort));
+        }
         if (paneWidth == 280)
         {
             await UiTestHost.WaitForAsync(() => FindGroupLabel("Testing (1 item)") is { Bounds.Width: > 0 } &&
@@ -168,7 +210,11 @@ public sealed class ResultsExplorerToolbarUiTests
         await UiTestHost.WaitForAsync(() => tracePeer.GetName() == "Trace (1)");
         await TabToAsync(trace);
         AssertToolbarFits(toolbar, controls);
-        AssertLabelFits(trace, "Trace (1)");
+        AssertLabelFits(trace, compact ? "1" : "Trace (1)");
+        if (compact)
+        {
+            AssertIconFits(trace);
+        }
         Space();
         var traceSummary = workspace.FindControl<TextBlock>("TraceExplorerSummary")!;
         await UiTestHost.WaitForAsync(() => traceSummary.IsEffectivelyVisible && !summary.IsEffectivelyVisible);
@@ -236,6 +282,24 @@ public sealed class ResultsExplorerToolbarUiTests
         var line = Assert.Single(label.TextLayout.TextLines);
         Assert.False(line.HasCollapsed, $"'{text}' collapsed in {control.Name} at {control.Bounds.Width} DIP.");
         Assert.InRange(line.Width, 1, label.Bounds.Width + 1);
+        if (control is ComboBox)
+        {
+            var glyph = Assert.Single(control.GetVisualDescendants().OfType<PathIcon>(), icon => icon.Name == "DropDownGlyph");
+            Assert.True(label.TranslatePoint(new Point(label.Bounds.Width, 0), control)!.Value.X <=
+                glyph.TranslatePoint(default, control)!.Value.X + 1, $"'{text}' overlaps the dropdown arrow.");
+        }
+    }
+
+    private static TextBlock? ShownLabel(Control control, string text) => control.GetVisualDescendants().OfType<TextBlock>()
+        .FirstOrDefault(label => label.IsEffectivelyVisible && label.Bounds.Width > 0 && label.Text == text);
+
+    private static void AssertIconFits(Control control)
+    {
+        var icon = Assert.Single(control.GetVisualDescendants().OfType<PathIcon>(),
+            candidate => candidate.IsEffectivelyVisible && candidate.Name != "DropDownGlyph");
+        var point = icon.TranslatePoint(default, control)!.Value;
+        Assert.InRange(icon.Bounds.Width, 10, 14);
+        Assert.True(new Rect(control.Bounds.Size).Contains(new Rect(point, icon.Bounds.Size)));
     }
 
     private static async Task SetPaneWidthAsync(UiShellHandle shell, Control toolbar, int width)

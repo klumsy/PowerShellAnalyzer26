@@ -9,6 +9,10 @@
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView"
              x:Name="RootWorkspaceView">
   <UserControl.Resources>
+    <StreamGeometry x:Key="ResultsGroupGlyph">M1,1 H5 V6 H1 Z M7,1 H15 V2.5 H7 Z M7,4.5 H13 V6 H7 Z M1,9 H5 V14 H1 Z M7,9 H15 V10.5 H7 Z M7,12.5 H13 V14 H7 Z</StreamGeometry>
+    <StreamGeometry x:Key="ResultsSortGlyph">M1,2 H9 V3.5 H1 Z M1,6 H7 V7.5 H1 Z M1,10 H5 V11.5 H1 Z M11,2 H12.5 V10.5 L15,8 V10 L11.75,13.25 L8.5,10 V8 L11,10.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ResultsHierarchyGlyph">M1,1 H6 V5 H1 Z M3,5 H4.5 V8 H10 V6 H15 V10 H10 V9.5 H4.5 V12 H10 V11 H15 V15 H10 V13.5 H3 Z</StreamGeometry>
+    <StreamGeometry x:Key="ResultsTraceGlyph">M1,7 H4 L6,3 L9,11 L11,7 H15 V9 H12 L8.75,14 L5.75,6.75 L5,9 H1 Z</StreamGeometry>
     <DataTemplate x:Key="ResultsHierarchyIndexCell" x:DataType="vm:HierarchicalResultNodeViewModel">
       <Grid RowDefinitions="Auto,25" ClipToBounds="True">
         <Border Classes="hierarchy-heading" IsVisible="{Binding StartsBranch}">
@@ -172,6 +176,27 @@
       <Setter Property="Padding" Value="5,2"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Grid#ResultsExplorerToolbar :is(Control).results-compact-content">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Grid#ResultsExplorerToolbar.compact-actions :is(Control).results-compact-content">
+      <Setter Property="IsVisible" Value="True"/>
+    </Style>
+    <Style Selector="Grid#ResultsExplorerToolbar.compact-actions :is(Control).results-wide-content">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <!-- Keep Fluent's popup and focus handling, but reclaim the unused part of its arrow column. -->
+    <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ComboBox.workbench-input /template/ ContentControl#ContentPresenter">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="4,1,19,1"/>
+    </Style>
+    <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ComboBox.workbench-input /template/ PathIcon#DropDownGlyph">
+      <Setter Property="Margin" Value="0,0,4,0"/>
+    </Style>
+    <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ToggleButton.results-mode">
+      <Setter Property="MinWidth" Value="28"/>
+      <Setter Property="Padding" Value="4,2"/>
     </Style>
   </UserControl.Styles>
   <Grid x:DataType="vm:MainWindowViewModel"
@@ -455,7 +480,8 @@
 
         <TabItem Header="Results Explorer">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="0,3,0,4">
-            <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto" ColumnSpacing="4"
+                  SizeChanged="OnResultsToolbarSizeChanged">
               <Grid ColumnDefinitions="1.07*,*,Auto,Auto" ColumnSpacing="3"
                     MaxWidth="630" HorizontalAlignment="Left"
                     IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
@@ -472,9 +498,15 @@
                   <ComboBox.SelectionBoxItemTemplate>
                     <DataTemplate x:DataType="x:String">
                       <DockPanel>
-                        <TextBlock DockPanel.Dock="Left" Text="Group" FontSize="10"/>
-                        <TextBlock FontSize="10" TextTrimming="CharacterEllipsis"
-                                   Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat=': {0}'}"/>
+                        <TextBlock DockPanel.Dock="Left" Classes="results-wide-content" Text="Group" FontSize="10"/>
+                        <PathIcon DockPanel.Dock="Left" Classes="results-compact-content" Data="{StaticResource ResultsGroupGlyph}"
+                                  Width="11" Height="11" Margin="0,0,4,0"/>
+                        <Panel ClipToBounds="True">
+                          <TextBlock Classes="results-wide-content" FontSize="10" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat=': {0}'}"/>
+                          <TextBlock Classes="results-compact-content" FontSize="11" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}}"/>
+                        </Panel>
                       </DockPanel>
                     </DataTemplate>
                   </ComboBox.SelectionBoxItemTemplate>
@@ -492,8 +524,13 @@
                   <ComboBox.SelectionBoxItemTemplate>
                     <DataTemplate x:DataType="x:String">
                       <DockPanel>
-                        <TextBlock DockPanel.Dock="Left" Text="Sort" FontSize="10"/>
-                        <TextBlock FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding StringFormat=': {0}'}"/>
+                        <TextBlock DockPanel.Dock="Left" Classes="results-wide-content" Text="Sort" FontSize="10"/>
+                        <PathIcon DockPanel.Dock="Left" Classes="results-compact-content" Data="{StaticResource ResultsSortGlyph}"
+                                  Width="11" Height="11" Margin="0,0,4,0"/>
+                        <Panel ClipToBounds="True">
+                          <TextBlock Classes="results-wide-content" FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding StringFormat=': {0}'}"/>
+                          <TextBlock Classes="results-compact-content" FontSize="11" TextTrimming="CharacterEllipsis" Text="{Binding}"/>
+                        </Panel>
                       </DockPanel>
                     </DataTemplate>
                   </ComboBox.SelectionBoxItemTemplate>
@@ -510,19 +547,31 @@
                   </Panel>
                 </ToggleButton>
                 <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="3"
-                              Classes="workbench toolbar" Content="Hierarchy"
+                              Classes="workbench toolbar results-mode"
                               AutomationProperties.Name="Hierarchy"
                               AutomationProperties.HelpText="Off shows grouped results; on shows hierarchical results."
                               ToolTip.Tip="Off shows grouped results; on shows hierarchical results."
-                              IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}"/>
+                              IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}">
+                  <Panel>
+                    <TextBlock Classes="results-wide-content" Text="Hierarchy"/>
+                    <PathIcon Classes="results-compact-content" Data="{StaticResource ResultsHierarchyGlyph}" Width="13" Height="13"/>
+                  </Panel>
+                </ToggleButton>
               </Grid>
-              <ToggleButton Grid.Column="1" x:Name="TraceResultsToggle" Classes="workbench toolbar"
-                            MinWidth="42"
+              <ToggleButton Grid.Column="1" x:Name="TraceResultsToggle" Classes="workbench toolbar results-mode"
                             AutomationProperties.Name="{Binding SelectedRunspace.TraceToggleLabel}"
                             AutomationProperties.HelpText="Switch between pipeline results and tracepoint captures."
-                            ToolTip.Tip="Switch between pipeline results and tracepoint captures."
-                            Content="{Binding SelectedRunspace.TraceToggleLabel}"
-                            IsChecked="{Binding SelectedRunspace.IsTraceResultsMode}"/>
+                            ToolTip.Tip="{Binding SelectedRunspace.TraceToggleLabel, StringFormat='Switch between pipeline results and tracepoint captures ({0}).'}"
+                            IsChecked="{Binding SelectedRunspace.IsTraceResultsMode}">
+                <Panel>
+                  <TextBlock Classes="results-wide-content" Text="{Binding SelectedRunspace.TraceToggleLabel}"/>
+                  <StackPanel Classes="results-compact-content" Orientation="Horizontal" Spacing="3">
+                    <PathIcon Data="{StaticResource ResultsTraceGlyph}" Width="13" Height="13"/>
+                    <TextBlock FontSize="10" MaxWidth="20" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                               IsVisible="{Binding SelectedRunspace.HasTraceCaptures}" Text="{Binding SelectedRunspace.TraceCaptures.Count}"/>
+                  </StackPanel>
+                </Panel>
+              </ToggleButton>
             </Grid>
             <Panel Grid.Row="1">
               <TextBlock x:Name="ResultsExplorerSummary" TextWrapping="Wrap" MaxLines="2"

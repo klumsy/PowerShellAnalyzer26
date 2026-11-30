@@ -14,6 +14,11 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
+    private const double CompactResultsActionsWidth = 320;
+
+    private void OnResultsToolbarSizeChanged(object? sender, SizeChangedEventArgs e) =>
+        ResultsExplorerToolbar.Classes.Set("compact-actions", e.NewSize.Width is > 0 and < CompactResultsActionsWidth);
+
     public static IValueConverter ResultGroupingLabel { get; } = new FuncValueConverter<string, string>(grouping =>
         grouping is RunspaceTabViewModel.TypeResultGrouping or RunspaceTabViewModel.NoResultGrouping
             ? grouping[1..^1]
