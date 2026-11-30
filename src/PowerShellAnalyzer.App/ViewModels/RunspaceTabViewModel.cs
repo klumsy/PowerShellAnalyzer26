@@ -52,6 +52,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string Name { get; }
 
     internal long ExecutionDeliveryId { get; set; }
+    // A queued request can supersede a restart before its delivery reaches the UI.
+    private long _latestExecutionRequestId;
+    internal long LatestExecutionRequestId => Interlocked.Read(ref _latestExecutionRequestId);
+    internal long ReserveExecutionRequest() => Interlocked.Increment(ref _latestExecutionRequestId);
+    internal RestartableDebugDelivery? RestartableDebugDelivery { get; set; }
 
     private HostPromptRequest? _pendingHostPrompt;
 

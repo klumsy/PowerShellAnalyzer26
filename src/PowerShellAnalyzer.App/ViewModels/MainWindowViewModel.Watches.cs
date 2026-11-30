@@ -106,7 +106,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private async Task LeaveWatchDebuggerStopAsync(
+    private async Task<bool> LeaveWatchDebuggerStopAsync(
         RunspaceTabViewModel runspace, Func<Task<bool>> resume, DebugStopInfo expectedStop)
     {
         bool MatchesExpectedStop() => MatchesDebuggerStop(runspace.CurrentDebuggerStop, expectedStop);
@@ -129,7 +129,7 @@ public sealed partial class MainWindowViewModel
 
         if (version is null)
         {
-            return;
+            return false;
         }
 
         var resumed = false;
@@ -152,6 +152,7 @@ public sealed partial class MainWindowViewModel
                 });
             }
         }
+        return resumed;
     }
 
     private RunspaceTabViewModel? GetLocalWatchOwner(DebuggerVariableViewModel? local) =>

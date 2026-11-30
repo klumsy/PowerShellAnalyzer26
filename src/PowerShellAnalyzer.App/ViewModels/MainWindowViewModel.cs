@@ -107,6 +107,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RevertSelectedDocumentCommand = new AsyncRelayCommand(() => RevertSelectedDocumentAsync(), CanRevertSelectedDocument);
         DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
+        RestartDebugCommand = new AsyncRelayCommand(RestartDebugAsync, CanRestartDebug);
+        Documents.CollectionChanged += OnRestartDocumentsChanged;
         _scriptParseService = scriptParseService;
         _functionHelpScaffoldService = functionHelpScaffoldService;
         Documents.CollectionChanged += OnParseDocumentsChanged;
@@ -198,6 +200,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand DebugDocumentCommand { get; }
 
     public IAsyncRelayCommand StartOrContinueDebugCommand { get; }
+    public IAsyncRelayCommand RestartDebugCommand { get; }
 
     public IAsyncRelayCommand ParseDocumentCommand { get; }
 
@@ -302,6 +305,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 _inspectorCollectionPagingRevision++;
                 Interlocked.Increment(ref _sourceRunIntent);
+                _pendingDebugRestart?.Cancellation.Cancel();
                 if (QuickWatch is { } quickWatch)
                 {
                     DismissQuickWatch(quickWatch);
@@ -501,6 +505,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         void StopWorkspaceWork()
         {
+            _pendingDebugRestart?.Cancellation.Cancel();
+            Documents.CollectionChanged -= OnRestartDocumentsChanged;
             ownedCleanup = StopOwnedScriptDebuggerAsync();
             _commandCompletionRefresh?.Cancel();
             Documents.CollectionChanged -= OnSourceNavigationDocumentsChanged;
@@ -933,10 +939,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var debugSourcePath = GetExecutableSourcePath(document);
         var launchText = document.Text;
-        var targets = runspace.SourceBreakpointAnchors
-            .Where(entry => ReferenceEquals(entry.Value.Document, document))
-            .Select(entry => new LineBreakpointTarget(entry.Key, entry.Value.Anchor.Line))
-            .ToArray();
+        var targets = GetDebugBreakpointTargets(runspace, document);
+        var savedEntry = cursor is null && !document.IsDirty && document.SourcePath is not null
+            ? new SavedDebugEntry(document, debugSourcePath, launchText, document.TextRevision, document.SourcePathRevision, stepAtEntry)
+            : null;
         string? fileTextOverride = null;
         if (string.IsNullOrWhiteSpace(document.SourcePath))
         {
@@ -972,7 +978,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 StepAtEntry: stepAtEntry,
                 LineBreakpointTargets: targets,
                 ExpectedSavedFileText: fileTextOverride is null && (document.SourcePath is not null || cursor is not null) ? launchText : null,
-                CursorTarget: cursor)).ConfigureAwait(false);
+                CursorTarget: cursor), savedDebugEntry: savedEntry).ConfigureAwait(false);
     }
 
     private async Task StartOrContinueDebugAsync()
@@ -1122,6 +1128,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task StopAsync()
     {
+        _pendingDebugRestart?.Cancellation.Cancel();
         if (SelectedRunspace is { } runspace)
         {
             if (!runspace.IsDebuggerStopped)
@@ -1227,10 +1234,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private AsyncRelayCommand CreateRegionCommand(int hotkeyNumber) =>
         new(() => RunRegionAsync(hotkeyNumber), CanExecuteAgainstDocument);
 
-    private Task ResumeDebuggerAsync(DebugResumeActionKind action) =>
-        SelectedRunspace is { IsDebuggerStopped: true, CurrentDebuggerStop: { } stop } runspace
+    private Task ResumeDebuggerAsync(DebugResumeActionKind action)
+    {
+        _pendingDebugRestart?.Cancellation.Cancel();
+        return SelectedRunspace is { IsDebuggerStopped: true, CurrentDebuggerStop: { } stop } runspace
             ? LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop)
             : Task.CompletedTask;
+    }
 
     private void RemoveSelectedWatchExpression()
     {
@@ -1529,9 +1539,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private long _executionDeliverySequence;
-
-    private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null)
+    private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null,
+        SavedDebugEntry? savedDebugEntry = null, PendingDebugRestart? restarting = null)
     {
         Interlocked.Increment(ref _sourceRunIntent);
         if (runspace.IsUpdatingReloadedBreakpoints)
@@ -1540,8 +1549,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
         runspace.LastExecutionScriptText = request.ScriptText;
-        var deliveryId = Interlocked.Increment(ref _executionDeliverySequence);
-        var reader = await runspace.Session.ExecuteAsync(request with { AllowHostInteraction = true }).ConfigureAwait(false);
+        var deliveryId = runspace.ReserveExecutionRequest();
+        if (_pendingDebugRestart is not null && restarting is null)
+        {
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (_pendingDebugRestart is { } pending && ReferenceEquals(pending.Runspace, runspace))
+                {
+                    pending.Cancellation.Cancel();
+                }
+            });
+        }
+        var restartableDelivery = savedDebugEntry is null ? null : new RestartableDebugDelivery(savedDebugEntry, deliveryId);
+        var reader = await runspace.Session.ExecuteAsync(request with { AllowHostInteraction = true }, restarting?.Cancellation.Token ?? default)
+            .ConfigureAwait(false);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -1551,7 +1572,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             // Invocation is serialized by the runspace, but the old event reader may still be draining.
+            runspace.RestartableDebugDelivery?.Completion.TrySetResult(false);
             runspace.ExecutionDeliveryId = deliveryId;
+            runspace.RestartableDebugDelivery = restartableDelivery;
             runspace.PendingHostPrompt = null;
             BeginTranscriptCommandBlock(runspace, request.ScriptText);
             runspace.IsBusy = true;
@@ -1563,7 +1586,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
         });
 
-        _ = Task.Run(() => ConsumeEventsAsync(runspace, deliveryId, reader));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ConsumeEventsAsync(runspace, deliveryId, reader).ConfigureAwait(false);
+            }
+            finally
+            {
+                restartableDelivery?.Completion.TrySetResult(false);
+            }
+        });
     }
 
     private async Task ConsumeEventsAsync(RunspaceTabViewModel runspace, long deliveryId, ChannelReader<SessionEvent> reader)
@@ -1770,7 +1803,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void ApplyEvent(RunspaceTabViewModel runspace, long deliveryId, SessionEvent sessionEvent, StringBuilder transcriptBuilder)
     {
         if (deliveryId != runspace.ExecutionDeliveryId && sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or
-            HostPromptRequestedEvent or HostPromptClosedEvent)
+            HostPromptRequestedEvent or HostPromptClosedEvent or DebuggerStoppedEvent or DebuggerResumedEvent)
         {
             return;
         }
@@ -1907,6 +1940,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
                 _ = RefreshPromptAsync(runspace);
+                if (runspace.RestartableDebugDelivery is { } delivery && delivery.Id == deliveryId)
+                {
+                    runspace.RestartableDebugDelivery = null;
+                    delivery.Completion.TrySetResult(completed.Summary.WasStopped);
+                }
                 break;
         }
     }
@@ -2716,6 +2754,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RevertSelectedDocumentCommand.NotifyCanExecuteChanged();
         DebugDocumentCommand.NotifyCanExecuteChanged();
         StartOrContinueDebugCommand.NotifyCanExecuteChanged();
+        NotifyRestartAvailability();
         ParseDocumentCommand.NotifyCanExecuteChanged();
         ToggleBreakpointCommand.NotifyCanExecuteChanged();
         ToggleWorkspaceBreakpointMuteCommand.NotifyCanExecuteChanged();
@@ -2995,6 +3034,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         TrackDocumentBreakpoints(document);
         document.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName is nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.Text))
+            {
+                OnRestartEntryChanged(document);
+            }
             if (args.PropertyName is nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.SourcePath))
             {
                 RefreshFileExplorerDirtyState();

@@ -44,8 +44,18 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public string? SourcePath
     {
         get => _sourcePath;
-        internal set => SetProperty(ref _sourcePath, value);
+        internal set
+        {
+            if (_sourcePath == value)
+            {
+                return;
+            }
+            SourcePathRevision++;
+            SetProperty(ref _sourcePath, value);
+        }
     }
+
+    internal long SourcePathRevision { get; private set; }
 
     private string? _workingCopyPath;
 
