@@ -209,6 +209,59 @@ public sealed class PausedSignatureHelpIntegrationTests
         await foreach (var _ in reader.ReadAllAsync(token)) { }
     }
 
+    [Fact]
+    public async Task StaleWatchesDoNotRunOrInvalidateSignatureHelpAtTheNextNativeStop()
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        using var gate = new PausedCompletionGate();
+        await using var session = new PowerShellSession("exact-stop-watch");
+        await RunAsync(session, gate.Script + "\n$global:psaExactWatchMutation = 0", token);
+        var reader = await StartAsync(session, token);
+        var first = await ReadStopAsync(reader, token);
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, first.StopId, token));
+        var second = await ReadStopAsync(reader, token);
+        Assert.True(second.StopId > first.StopId);
+        Assert.Equal(first.Line, second.Line);
+
+        const string sentinel = "$global:psaExactWatchMutation";
+        const string mutation = "($global:psaExactWatchMutation = 7)";
+        var blocker = session.CompletePausedDebuggerAsync(second, PausedCompletionGate.Draft, PausedCompletionGate.Draft.Length, token);
+        Task<CommandSignatureHelp?> pendingHelp;
+        try
+        {
+            await gate.WaitUntilEnteredAsync(token);
+            pendingHelp = DescribeAsync(session, second, AliasDraft, token);
+            Assert.False(pendingHelp.IsCompleted);
+            Assert.Null(await session.TryEvaluatePausedWatchAsync(first.StopId, mutation, 0,
+                DebuggerWatchEvaluationMode.Explicit, token));
+            Assert.Null(await session.TryEvaluatePausedWatchAsync(first.StopId, sentinel, 0,
+                DebuggerWatchEvaluationMode.Automatic, token));
+            Assert.Null(await session.TryEvaluatePausedWatchAsync(0, mutation, 0, DebuggerWatchEvaluationMode.Explicit, token));
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await blocker;
+        Assert.NotNull(await pendingHelp);
+        var untouched = Assert.IsType<DebuggerWatchResult>(await session.TryEvaluatePausedWatchAsync(
+            second.StopId, sentinel, 0, DebuggerWatchEvaluationMode.Automatic, token));
+        Assert.Equal(0, Assert.Single(untouched.OutputObjects));
+
+        var applied = Assert.IsType<DebuggerWatchResult>(await session.TryEvaluatePausedWatchAsync(
+            second.StopId, mutation, 0, DebuggerWatchEvaluationMode.Explicit, token));
+        Assert.Empty(applied.Errors);
+        Assert.Equal(7, Assert.Single(applied.OutputObjects));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, second.StopId, token));
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            Assert.IsNotType<DebuggerStoppedEvent>(item);
+            Assert.IsNotType<ErrorReceivedEvent>(item);
+        }
+    }
+
     private static Task<CommandSignatureHelp?> DescribeAsync(PowerShellSession session, DebugStopInfo stop, string draft,
         CancellationToken token) => session.GetPausedCommandSignatureHelpAsync(stop, draft, draft.Length, token);
 

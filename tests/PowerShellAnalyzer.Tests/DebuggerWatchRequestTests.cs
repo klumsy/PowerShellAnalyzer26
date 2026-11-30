@@ -207,6 +207,7 @@ public sealed class DebuggerWatchRequestTests
         await (await session.NextRequestAsync("$second", frameIndex: 0)).ReplyAsync(20);
         await otherFrame.ReplyAsync(99);
         await initial.ReplyAsync(98);
+        await UiTestHost.WaitForAsync(() => second.EvaluationState == DebuggerWatchEvaluationState.Ready);
 
         Assert.False(session.HasUnreadRequests);
         AssertFrameResult(first, 10, activeFrame.Summary, 0);
@@ -231,6 +232,7 @@ public sealed class DebuggerWatchRequestTests
         var label = runspace.SelectedCallStackFrame?.Summary ?? "Frame 0";
         await current.ReplyAsync(20);
         await old.ReplyAsync(10);
+        await UiTestHost.WaitForAsync(() => entry.EvaluationState == DebuggerWatchEvaluationState.Ready);
 
         Assert.False(session.HasUnreadRequests);
         AssertFrameResult(entry, 20, label, 0);
@@ -305,6 +307,76 @@ public sealed class DebuggerWatchRequestTests
         Assert.Null(runspace.SelectedWatchEntry);
         Assert.Equal(DebuggerWatchEvaluationState.Deferred, replacement.EvaluationState);
         Assert.Equal("Removed watch: $replacement", runspace.StatusText);
+    }
+
+    [AvaloniaFact]
+    public async Task WatchRequestsCarryTheCapturedStopForBothModesAndIgnoreLateReplies()
+    {
+        var session = new WatchControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var entry = AddWatch(runspace, "$probe");
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10, stopId: 17);
+        var passive = await session.NextRequestAsync(entry.Expression, 0);
+        Assert.Equal(17L, passive.StopId);
+        var refresh = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        var explicitRequest = await session.NextRequestAsync(entry.Expression, 0, DebuggerWatchEvaluationMode.Explicit);
+        Assert.Equal(17L, explicitRequest.StopId);
+
+        session.StopAt(20, stopId: 18);
+        var current = await session.NextRequestAsync(entry.Expression, 0);
+        Assert.Equal(18L, current.StopId);
+        await passive.ReplyAsync(10);
+        await explicitRequest.ReplyAsync(11);
+        await refresh;
+        Assert.Equal(DebuggerWatchEvaluationState.Evaluating, entry.EvaluationState);
+        Assert.Null(entry.RawValue);
+        await current.ReplyAsync(20);
+        await UiTestHost.WaitForAsync(() => entry.EvaluationState == DebuggerWatchEvaluationState.Ready);
+        AssertFrameResult(entry, 20, runspace.SelectedCallStackFrame!.Summary, 0);
+
+        var rejectedRefresh = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        var rejected = await session.NextRequestAsync(entry.Expression, 0, DebuggerWatchEvaluationMode.Explicit);
+        Assert.Equal(18L, rejected.StopId);
+        await rejected.RejectAsync();
+        await rejectedRefresh;
+        Assert.Equal(DebuggerWatchEvaluationState.Deferred, entry.EvaluationState);
+        Assert.Null(entry.RawValue);
+    }
+
+    [AvaloniaFact]
+    public async Task QuickWatchUsesItsOpeningStopAndDoesNotPublishARejectedEvaluation()
+    {
+        var session = new WatchControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10, stopId: 17);
+        await UiTestHost.WaitForAsync(() => viewModel.CanOpenQuickWatch);
+        var first = Assert.IsType<QuickWatchViewModel>(viewModel.OpenQuickWatch("$probe"));
+        var evaluate = first.EvaluateCommand.ExecuteAsync(null);
+        var rejected = await session.NextRequestAsync("$probe", 0, DebuggerWatchEvaluationMode.Explicit);
+        Assert.Equal(17L, rejected.StopId);
+        await rejected.RejectAsync();
+        await evaluate;
+        Assert.Null(first.Result);
+        Assert.False(first.PinCommand.CanExecute(null));
+
+        session.StopAt(20, stopId: 18);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.StopId == 18);
+        Assert.Null(viewModel.QuickWatch);
+        Assert.False(first.EvaluateCommand.CanExecute(null));
+        var second = Assert.IsType<QuickWatchViewModel>(viewModel.OpenQuickWatch("$probe"));
+        evaluate = second.EvaluateCommand.ExecuteAsync(null);
+        var accepted = await session.NextRequestAsync("$probe", 0, DebuggerWatchEvaluationMode.Explicit);
+        Assert.Equal(18L, accepted.StopId);
+        await accepted.ReplyAsync(42);
+        await evaluate;
+        Assert.Equal(42, second.Result?.RawValue);
+        Assert.True(second.PinCommand.CanExecute(null));
     }
 
     [AvaloniaFact]
@@ -560,7 +632,7 @@ public sealed class DebuggerWatchRequestTests
         Assert.Equal(oldFrame, entry.LastUpdatedFrame);
         Assert.True(entry.IsStale);
         await automatic.ReplyManualOnlyAsync();
-        Assert.Equal(DebuggerWatchEvaluationState.ManualOnly, entry.EvaluationState);
+        await UiTestHost.WaitForAsync(() => entry.EvaluationState == DebuggerWatchEvaluationState.ManualOnly);
         Assert.Equal("42", entry.DisplayValue);
         Assert.Equal($"Last frame value • {oldFrame}", entry.SourceText);
         Assert.Null(entry.RawValue);
@@ -593,7 +665,7 @@ public sealed class DebuggerWatchRequestTests
 
         runspace.SelectedCallStackFrame = runspace.CallStackFrames[1];
         await (await session.NextRequestAsync(entry.Expression, 1)).ReplyManualOnlyAsync();
-        Assert.Equal(DebuggerWatchEvaluationState.ManualOnly, entry.EvaluationState);
+        await UiTestHost.WaitForAsync(() => entry.EvaluationState == DebuggerWatchEvaluationState.ManualOnly);
         Assert.Equal("Manual only", entry.StateText);
         Assert.Contains("Refresh", entry.DisplayValue, StringComparison.Ordinal);
         Assert.Null(entry.RawValue);
@@ -643,26 +715,36 @@ public sealed class DebuggerWatchRequestTests
         Assert.Equal(index, entry.LastUpdatedFrameIndex);
     }
 
-    private sealed class PendingRequest(string expression, int frameIndex, DebuggerWatchEvaluationMode? mode)
+    private sealed class PendingRequest(string expression, int frameIndex, DebuggerWatchEvaluationMode? mode, long? stopId)
     {
-        private readonly TaskCompletionSource<DebuggerWatchResult> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<DebuggerWatchResult?> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public string Expression { get; } = expression;
         public int FrameIndex { get; } = frameIndex;
         public DebuggerWatchEvaluationMode? Mode { get; } = mode;
-        public Task<DebuggerWatchResult> Reply => _reply.Task;
+        public long? StopId { get; } = stopId;
+        public Task<DebuggerWatchResult?> Reply => _reply.Task;
 
         public Task ReplyAsync(int value) => ReplyAsync(new DebuggerWatchResult([value], [], value.ToString()));
 
         public Task ReplyManualOnlyAsync() => ReplyAsync(new DebuggerWatchResult([], [], RequiresExplicitEvaluation: true));
 
-        private async Task ReplyAsync(DebuggerWatchResult result)
+        public Task RejectAsync() => ReplyAsync(null);
+
+        private async Task ReplyAsync(DebuggerWatchResult? result)
         {
-            // Completing on the UI thread posts the evaluation continuation before the idle barrier.
             Dispatcher.UIThread.VerifyAccess();
             _reply.SetResult(result);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         }
+    }
+
+    private sealed class WatchControlledSession : ControlledSession, IPowerShellSession
+    {
+        public Task<DebuggerWatchResult?> TryEvaluatePausedWatchAsync(
+            long expectedStopId, string expression, int frameIndex, DebuggerWatchEvaluationMode mode,
+            CancellationToken cancellationToken = default) =>
+            QueueEvaluation(expression, frameIndex, mode, expectedStopId);
     }
 
     private sealed class ResumeControlledSession(Func<DebugResumeActionKind, long, Task<bool>> resume)
@@ -731,19 +813,21 @@ public sealed class DebuggerWatchRequestTests
         public Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, int frameIndex = 0, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("Watch evaluation must not execute a Debug Console command.");
 
-        public Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
+        public async Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
             string expression, int frameIndex, DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken = default) =>
-            Request(expression, frameIndex, mode);
+            await QueueEvaluation(expression, frameIndex, mode) ?? throw new InvalidOperationException("Legacy watch yielded no evaluation.");
 
         public async Task<ExecutionSummary> ExecuteWatchExpressionAsync(string expression, CancellationToken cancellationToken = default)
         {
-            var reply = await Request(expression, frameIndex: -1, mode: null);
+            var reply = await QueueEvaluation(expression, frameIndex: -1, mode: null)
+                ?? throw new InvalidOperationException("Live watch yielded no evaluation.");
             return new ExecutionSummary(expression, WasStopped: false, reply.OutputObjects, reply.Errors);
         }
 
-        private Task<DebuggerWatchResult> Request(string expression, int frameIndex, DebuggerWatchEvaluationMode? mode)
+        protected Task<DebuggerWatchResult?> QueueEvaluation(
+            string expression, int frameIndex, DebuggerWatchEvaluationMode? mode, long? stopId = null)
         {
-            var request = new PendingRequest(expression, frameIndex, mode);
+            var request = new PendingRequest(expression, frameIndex, mode, stopId);
             Assert.True(_requests.Writer.TryWrite(request));
             return request.Reply;
         }

@@ -87,12 +87,12 @@ public sealed class QuickWatchViewModel : ViewModelBase
         };
         PinCommand.NotifyCanExecuteChanged();
 
-        DebuggerWatchResult evaluated;
+        DebuggerWatchResult? evaluated;
         try
         {
             Runspace.InvalidateDebuggerCommandContext();
-            evaluated = await Runspace.Session.EvaluatePausedWatchAsync(
-                expression, Context.FrameIndex, DebuggerWatchEvaluationMode.Explicit, cancellationToken);
+            evaluated = await Runspace.Session.TryEvaluatePausedWatchAsync(
+                Context.StopId, expression, Context.FrameIndex, DebuggerWatchEvaluationMode.Explicit, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -105,6 +105,12 @@ public sealed class QuickWatchViewModel : ViewModelBase
 
         if (!IsCurrent || revision != _revision || cancellationToken.IsCancellationRequested)
         {
+            return;
+        }
+
+        if (evaluated is null)
+        {
+            Result = null;
             return;
         }
 

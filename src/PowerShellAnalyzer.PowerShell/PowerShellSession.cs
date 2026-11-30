@@ -961,7 +961,18 @@ public sealed partial class PowerShellSession : IPowerShellSession
         string expression,
         int frameIndex,
         DebuggerWatchEvaluationMode mode,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        await EvaluatePausedWatchCoreAsync(null, expression, frameIndex, mode, cancellationToken).ConfigureAwait(false)
+        ?? throw new InvalidOperationException("The debugger is not currently stopped.");
+
+    public Task<DebuggerWatchResult?> TryEvaluatePausedWatchAsync(
+        long expectedStopId, string expression, int frameIndex, DebuggerWatchEvaluationMode mode,
+        CancellationToken cancellationToken = default) =>
+        EvaluatePausedWatchCoreAsync(expectedStopId, expression, frameIndex, mode, cancellationToken);
+
+    private async Task<DebuggerWatchResult?> EvaluatePausedWatchCoreAsync(
+        long? expectedStopId, string expression, int frameIndex, DebuggerWatchEvaluationMode mode,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(expression);
         cancellationToken.ThrowIfCancellationRequested();
@@ -974,17 +985,18 @@ public sealed partial class PowerShellSession : IPowerShellSession
         lock (_debugSync)
         {
             stop = _debugResumeSource;
-        }
-        if (stop?.Task.IsCompleted != false)
-        {
-            throw new InvalidOperationException("The debugger is not currently stopped.");
+            if (_disposed || stop?.Task.IsCompleted != false ||
+                (expectedStopId is { } stopId && _completionDebugStop?.StopId != stopId))
+            {
+                return null;
+            }
         }
 
         // Parse away from the stopped runspace, with no access to its execution context.
         var parsed = mode == DebuggerWatchEvaluationMode.Automatic
             ? await Task.Run(() => AutomaticWatchExpression.Parse(expression), cancellationToken).ConfigureAwait(false)
             : null;
-        DebuggerWatchResult EvaluateAtStop()
+        DebuggerWatchResult? EvaluateAtStop()
         {
             if (mode == DebuggerWatchEvaluationMode.Explicit)
             {
@@ -999,9 +1011,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         var request = TryQueueDebuggerOperation(EvaluateAtStop, cancellationToken, stop,
-            invalidatesSignatures: mode == DebuggerWatchEvaluationMode.Explicit);
-        return await (request ?? Task.FromException<DebuggerWatchResult>(
-            new InvalidOperationException("The debugger is not currently stopped."))).ConfigureAwait(false);
+            invalidatesSignatures: mode == DebuggerWatchEvaluationMode.Explicit, expectedStopId: expectedStopId,
+            onRetired: expectedStopId.HasValue ? static () => null : null);
+        return request is null ? null : await request.ConfigureAwait(false);
     }
 
     private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken,

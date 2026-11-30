@@ -145,6 +145,17 @@ public interface IPowerShellSession : IAsyncDisposable
         DebuggerWatchEvaluationMode mode,
         CancellationToken cancellationToken = default);
 
+    // Null means the requested stop could not admit or start the evaluation.
+    async Task<DebuggerWatchResult?> TryEvaluatePausedWatchAsync(
+        long expectedStopId, string expression, int frameIndex, DebuggerWatchEvaluationMode mode,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return expectedStopId == 0
+            ? await EvaluatePausedWatchAsync(expression, frameIndex, mode, cancellationToken).ConfigureAwait(false)
+            : null;
+    }
+
     Task<ExecutionSummary> ExecuteWatchExpressionAsync(
         string expression,
         CancellationToken cancellationToken = default);

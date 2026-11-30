@@ -8,15 +8,18 @@ public sealed partial class MainWindowViewModel
     internal event Action<RunspaceTabViewModel, DebuggerWatchEntryViewModel>? WatchEditRequested;
 
     internal readonly record struct WatchContext(
-        long Version, DebuggerWatchEvaluationSource Source, int FrameIndex, string FrameDisplay)
+        long Version, DebuggerWatchEvaluationSource Source, int FrameIndex, string FrameDisplay, long StopId)
     {
         public static WatchContext Capture(RunspaceTabViewModel runspace) => runspace.IsDebuggerStopped
             ? new(runspace.WatchContextVersion, DebuggerWatchEvaluationSource.DebuggerFrame,
-                GetSelectedDebuggerFrameIndex(runspace), runspace.SelectedCallStackFrame?.Summary ?? "Frame 0")
-            : new(runspace.WatchContextVersion, DebuggerWatchEvaluationSource.LiveRunspace, -1, "Live runspace");
+                GetSelectedDebuggerFrameIndex(runspace), runspace.SelectedCallStackFrame?.Summary ?? "Frame 0",
+                runspace.CurrentDebuggerStop?.StopId ?? 0)
+            : new(runspace.WatchContextVersion, DebuggerWatchEvaluationSource.LiveRunspace, -1, "Live runspace", 0);
 
         public bool IsCurrent(RunspaceTabViewModel runspace) =>
-            Version == runspace.WatchContextVersion && !runspace.IsWatchResumePending;
+            Version == runspace.WatchContextVersion && !runspace.IsWatchResumePending &&
+            (Source != DebuggerWatchEvaluationSource.DebuggerFrame ||
+                (runspace.IsDebuggerStopped && (runspace.CurrentDebuggerStop?.StopId ?? 0) == StopId));
     }
 
     private readonly record struct WatchRequest(DebuggerWatchEntryViewModel Entry, string Expression, long Version)
@@ -45,16 +48,21 @@ public sealed partial class MainWindowViewModel
         {
             if (entry.EvaluationState == DebuggerWatchEvaluationState.Evaluating)
             {
-                if (entry.RestorePinnedCapture())
-                {
-                    entry.EvaluationState = DebuggerWatchEvaluationState.Deferred;
-                    entry.Status = "Deferred";
-                }
-                else
-                {
-                    SetDeferredWatchValue(runspace, entry);
-                }
+                DeferWatchEvaluation(runspace, entry);
             }
+        }
+    }
+
+    private static void DeferWatchEvaluation(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry)
+    {
+        if (entry.RestorePinnedCapture())
+        {
+            entry.EvaluationState = DebuggerWatchEvaluationState.Deferred;
+            entry.Status = "Deferred";
+        }
+        else
+        {
+            SetDeferredWatchValue(runspace, entry);
         }
     }
 
@@ -227,7 +235,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var inDebugger = context.Source == DebuggerWatchEvaluationSource.DebuggerFrame;
-        DebuggerWatchResult result;
+        DebuggerWatchResult? result;
         try
         {
             if (inDebugger)
@@ -236,7 +244,7 @@ public sealed partial class MainWindowViewModel
                 {
                     runspace.InvalidateDebuggerCommandContext();
                 }
-                result = await runspace.Session.EvaluatePausedWatchAsync(request.Expression, context.FrameIndex, mode);
+                result = await runspace.Session.TryEvaluatePausedWatchAsync(context.StopId, request.Expression, context.FrameIndex, mode);
             }
             else
             {
@@ -252,6 +260,12 @@ public sealed partial class MainWindowViewModel
 
         if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
         {
+            return;
+        }
+
+        if (result is null)
+        {
+            DeferWatchEvaluation(runspace, request.Entry);
             return;
         }
 
