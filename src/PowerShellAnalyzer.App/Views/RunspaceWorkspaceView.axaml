@@ -441,8 +441,7 @@
                           Content="Open In Editor"
                           ToolTip.Tip="{Binding SelectedRunspace.ProviderActionSummaryText}"
                           ToolTip.ShowOnDisabled="True"
-                          Command="{Binding OpenSelectedProviderItemCommand}"
-                          IsEnabled="{Binding SelectedRunspace.SelectedProvider.CanOpenInEditor}"/>
+                          Command="{Binding OpenSelectedProviderItemCommand}"/>
                 </WrapPanel>
               </StackPanel>
 
@@ -488,30 +487,51 @@
                   </DataGrid>
                 </TabItem>
                 <TabItem Header="Children">
-                  <ListBox x:Name="ProviderChildList"
-                           Classes="compact-list"
-                           BorderBrush="{DynamicResource TreeDataGridGridLinesBrush}"
-                           BorderThickness="1"
-                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                           ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
-                           SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}">
-                    <ListBox.Styles>
-                      <Style Selector="ListBoxItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                      </Style>
-                    </ListBox.Styles>
-                    <ListBox.ItemTemplate>
-                      <DataTemplate x:DataType="vm:ProviderItemViewModel">
-                        <StackPanel ToolTip.Tip="{Binding DisplayPath}">
-                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11" Opacity="0.8"/>
-                          </Grid>
-                          <TextBlock Classes="explorer-meta" Text="{Binding DisplayPath}" Opacity="0.8"/>
-                        </StackPanel>
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
+                  <DataGrid x:Name="ProviderChildGrid" Classes="compact-grid explorer-grid"
+                            AutomationProperties.Name="Provider children"
+                            AutomationProperties.HelpText="Select a row to inspect it. Press Enter to browse a folder or open a file. Sort using column headers."
+                            ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
+                            SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}"
+                            AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                            CanUserSortColumns="True" HeadersVisibility="Column" ColumnHeaderHeight="22"
+                            GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TreeDataGridGridLinesBrush}"
+                            HorizontalScrollBarVisibility="Auto" DoubleTapped="OnProviderChildDoubleTapped">
+                    <DataGrid.Resources>
+                      <SolidColorBrush x:Key="DataGridColumnHeaderBackgroundBrush"
+                                       Color="{DynamicResource SystemChromeMediumLowColor}"/>
+                      <x:Double x:Key="DataGridSortIconMinWidth">10</x:Double>
+                    </DataGrid.Resources>
+                    <DataGrid.Columns>
+                      <DataGridTemplateColumn Header="Name" SortMemberPath="Name" Width="*" MinWidth="88">
+                        <DataGridTemplateColumn.CellTemplate>
+                          <DataTemplate x:DataType="vm:ProviderItemViewModel">
+                            <TextBlock Classes="provider-detail-cell" Text="{Binding Name}" ToolTip.Tip="{Binding DisplayPath}"/>
+                          </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                      </DataGridTemplateColumn>
+                      <DataGridTemplateColumn Header="Bytes" SortMemberPath="SizeBytes" Width="72">
+                        <DataGridTemplateColumn.CellTemplate>
+                          <DataTemplate x:DataType="vm:ProviderItemViewModel">
+                            <TextBlock Classes="provider-detail-cell" Text="{Binding SizeDisplay}" HorizontalAlignment="Right"/>
+                          </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                      </DataGridTemplateColumn>
+                      <DataGridTemplateColumn Header="Modified" SortMemberPath="LastModifiedUtc" Width="122">
+                        <DataGridTemplateColumn.CellTemplate>
+                          <DataTemplate x:DataType="vm:ProviderItemViewModel">
+                            <TextBlock Classes="provider-detail-cell" Text="{Binding LastModifiedDisplay}"/>
+                          </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                      </DataGridTemplateColumn>
+                      <DataGridTemplateColumn Header="Kind" SortMemberPath="ItemKind" Width="74">
+                        <DataGridTemplateColumn.CellTemplate>
+                          <DataTemplate x:DataType="vm:ProviderItemViewModel">
+                            <TextBlock Classes="provider-detail-cell" Text="{Binding ItemKind}"/>
+                          </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                      </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                  </DataGrid>
                 </TabItem>
               </TabControl>
             </Grid>

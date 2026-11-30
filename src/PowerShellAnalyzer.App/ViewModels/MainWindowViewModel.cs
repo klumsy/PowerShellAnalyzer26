@@ -608,16 +608,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedProvider))
             {
+                runspace.SelectedProviderChild = null;
+                runspace.ProviderChildren.Clear();
                 _ = LoadProviderChildrenAsync(runspace);
                 UpdateProviderInspector(runspace);
                 UpdateCommandStates();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedProviderChild))
             {
-                if (runspace.SelectedProviderChild is not null)
-                {
-                    runspace.SelectedProvider = runspace.SelectedProviderChild;
-                }
+                UpdateProviderInspectionTarget(runspace);
+                OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.InspectorSearchText))
             {
@@ -2569,9 +2569,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private bool CanExportChart() => SelectedRunspace?.ChartBars.Count > 0;
 
-    private bool CanOpenSelectedProviderItem() => SelectedRunspace?.SelectedProvider?.CanOpenInEditor == true;
+    private bool CanOpenSelectedProviderItem() => SelectedRunspace is { } runspace &&
+        ProviderActionTarget(runspace)?.CanOpenInEditor == true;
 
-    private bool CanReloadSelectedProvider() => SelectedRunspace?.SelectedProvider is not null;
+    private bool CanReloadSelectedProvider() => SelectedRunspace?.SelectedProvider?.IsContainer == true;
 
     public bool TryMoveCommandHistory(int direction)
     {
@@ -2763,7 +2764,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             entry.IsContainer,
             entry.Root,
             entry.Description,
-            entry.RawValue);
+            entry.RawValue)
+        {
+            SizeBytes = entry.SizeBytes,
+            LastModifiedUtc = entry.LastModifiedUtc
+        };
         item.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ProviderItemViewModel.IsExpanded) && item.IsExpanded)
@@ -3106,7 +3111,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         var runspace = SelectedRunspace;
         var provider = runspace?.SelectedProvider;
-        if (runspace is null || provider is null || string.IsNullOrWhiteSpace(provider.DisplayPath))
+        if (runspace is null || provider is not { IsContainer: true } || string.IsNullOrWhiteSpace(provider.DisplayPath))
         {
             return;
         }
@@ -3132,7 +3137,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace, ProviderItemViewModel? provider)
     {
-        if (provider is null || string.IsNullOrWhiteSpace(provider.DisplayPath) || provider.IsLoading)
+        if (provider is not { IsContainer: true } || string.IsNullOrWhiteSpace(provider.DisplayPath) || provider.IsLoading)
         {
             return;
         }
@@ -3141,6 +3146,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (!ReferenceEquals(runspace.SelectedProvider, provider))
+                {
+                    return;
+                }
                 SyncProviderChildrenForSelection(runspace, provider);
                 provider.LoadErrorText = string.Empty;
                 runspace.ProviderChildrenStatusText = provider.LoadStateText;
@@ -3161,12 +3170,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             provider.LoadRequestVersion++;
             provider.LoadErrorText = string.Empty;
             provider.LoadState = ProviderLoadState.Loading;
-            runspace.ProviderChildrenStatusText = provider.LoadStateText;
-            runspace.ProviderSummaryText = BuildProviderSummary(provider);
-            runspace.ProviderSelectionDetailText = BuildProviderSelectionDetail(provider);
-            runspace.ProviderActionSummaryText = "Loading provider children...";
             if (ReferenceEquals(runspace.SelectedProvider, provider))
             {
+                runspace.ProviderChildrenStatusText = provider.LoadStateText;
+                runspace.ProviderSummaryText = BuildProviderSummary(provider);
+                runspace.ProviderSelectionDetailText = BuildProviderSelectionDetail(provider);
+                runspace.ProviderActionSummaryText = "Loading provider children...";
                 runspace.ProviderChildren.Clear();
             }
 
@@ -3196,6 +3205,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 provider.LoadState = provider.Children.Count(static child => !child.IsPlaceholder) == 0
                     ? ProviderLoadState.Empty
                     : ProviderLoadState.Loaded;
+                if (!ReferenceEquals(runspace.SelectedProvider, provider))
+                {
+                    return;
+                }
                 SyncProviderChildrenForSelection(runspace, provider);
                 runspace.ProviderChildrenStatusText = provider.LoadStateText;
                 runspace.DetailsText = $"{provider.DisplayPath} contains {provider.Children.Count(static child => !child.IsPlaceholder)} items.";
@@ -3221,6 +3234,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 provider.HasLoadedChildren = false;
                 provider.LoadErrorText = exception.Message;
                 provider.LoadState = ProviderLoadState.Error;
+                if (!ReferenceEquals(runspace.SelectedProvider, provider))
+                {
+                    return;
+                }
                 SyncProviderChildrenForSelection(runspace, provider);
                 runspace.ProviderChildrenStatusText = provider.LoadStateText;
                 runspace.DetailsText = provider.DisplayPath;
@@ -3265,12 +3282,39 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : runspace.SelectedProvider.IsContainer
                 ? "Use Reload to refresh this container."
                 : "This provider item is not file-backed.";
-        EnsureInspectorTarget(
-            runspace,
-            runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider,
-            "Provider",
-            runspace.SelectedProvider.DisplayPath,
-            select: true);
+        UpdateProviderInspectionTarget(runspace);
+    }
+
+    private static ProviderItemViewModel? ProviderActionTarget(RunspaceTabViewModel runspace) =>
+        runspace.SelectedProviderChild is { } child && runspace.ProviderChildren.Contains(child) ? child : runspace.SelectedProvider;
+
+    private void UpdateProviderInspectionTarget(RunspaceTabViewModel runspace)
+    {
+        if (!runspace.IsDebuggerStopped && ProviderActionTarget(runspace) is { } target)
+        {
+            runspace.ProviderActionSummaryText = target.CanOpenInEditor
+                ? "Open the selected file in the editor."
+                : target.IsContainer ? "Activate a folder to browse it. Reload refreshes the current folder." : "This provider item is not file-backed.";
+            EnsureInspectorTarget(runspace, target.RawValue ?? target, "Provider", target.DisplayPath, select: true);
+        }
+    }
+
+    internal async Task ActivateProviderChildAsync(ProviderItemViewModel child)
+    {
+        if (SelectedRunspace is not { } runspace || !runspace.ProviderChildren.Contains(child))
+        {
+            return;
+        }
+
+        if (child.IsContainer)
+        {
+            runspace.SelectedProvider = child;
+        }
+        else if (child.CanOpenInEditor)
+        {
+            runspace.SelectedProviderChild = child;
+            await OpenSelectedProviderItemAsync();
+        }
     }
 
     private static string BuildProviderSummary(ProviderItemViewModel provider)
@@ -3842,7 +3886,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task OpenSelectedProviderItemAsync()
     {
         var runspace = SelectedRunspace;
-        var provider = runspace?.SelectedProvider;
+        var provider = runspace is null ? null : ProviderActionTarget(runspace);
         if (provider?.CanOpenInEditor != true)
         {
             return;
@@ -3851,8 +3895,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await OpenDocumentFromPathAsync(provider.DisplayPath).ConfigureAwait(false);
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            runspace!.StatusText = $"Opened provider item {provider.Name} in the editor.";
-            StatusText = runspace.StatusText;
+            if (Documents.Any(document => PathsEqual(document.SourcePath, provider.DisplayPath)))
+            {
+                runspace!.StatusText = $"Opened provider item {provider.Name} in the editor.";
+                StatusText = runspace.StatusText;
+            }
         });
     }
 

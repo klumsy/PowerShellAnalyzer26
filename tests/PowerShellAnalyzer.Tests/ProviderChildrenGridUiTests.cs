@@ -1,0 +1,122 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class ProviderChildrenGridUiTests
+{
+    [AvaloniaFact]
+    public async Task FilesSortByTypedMetadataAndSelectingSiblingsDoesNotNavigate()
+    {
+        using var temporary = new TemporaryProviderFolder();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.CommandText = $"New-PSDrive -Name Observatory -PSProvider FileSystem -Root '{temporary.Path.Replace("'", "''", StringComparison.Ordinal)}' -Scope Global | Out-Null";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        await vm.RefreshProvidersCommand.ExecuteAsync(null);
+        var folder = Assert.Single(runspace.ProviderItems, item => item.Name == "Observatory");
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+        await UiTestHost.WaitForAsync(() => FolderCell() is not null);
+        Click(FolderCell()!);
+        var details = workspace.FindControl<TabControl>("ProviderDetailsTabs")!;
+        details.SelectedIndex = 1;
+        var grid = workspace.FindControl<DataGrid>("ProviderChildGrid")!;
+        await UiTestHost.WaitForAsync(() => TopLevel.GetTopLevel(grid) == window && Rows().Length == 3 && folder.HasLoadedChildren);
+        Assert.Equal(new long?[] { 2, 10, 100 }, runspace.ProviderChildren.Select(file => file.SizeBytes).Order());
+
+        Click(Header("Bytes"));
+        await UiTestHost.WaitForAsync(() => Rows().Select(FileName).SequenceEqual(["Zeta.ps1", "Alpha.ps1", "Middle.ps1"]));
+        Click(Header("Modified"));
+        await UiTestHost.WaitForAsync(() => Rows().Select(FileName).SequenceEqual(["Middle.ps1", "Zeta.ps1", "Alpha.ps1"]));
+        foreach (var row in Rows())
+        {
+            var entry = Assert.IsType<ProviderItemViewModel>(row.DataContext);
+            Assert.NotNull(entry.LastModifiedUtc);
+            Assert.NotEmpty(entry.LastModifiedDisplay);
+            Assert.Contains(row.GetVisualDescendants().OfType<TextBlock>(), text =>
+                text.IsEffectivelyVisible && text.Text == entry.LastModifiedDisplay);
+        }
+
+        Click(Rows()[0]);
+        await AssertInspectionAsync("Middle.ps1");
+        Press(Key.Down, PhysicalKey.ArrowDown);
+        await AssertInspectionAsync("Zeta.ps1");
+        Assert.Single(vm.Documents);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-children-sort-and-inspect.png", shell.ContentRoot)));
+        Press(Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == System.IO.Path.Combine(temporary.Path, "Zeta.ps1"));
+        Assert.Same(folder, runspace.SelectedProvider);
+        Assert.Equal(3, runspace.ProviderChildren.Count);
+
+        async Task AssertInspectionAsync(string file)
+        {
+            var path = System.IO.Path.Combine(temporary.Path, file);
+            await UiTestHost.WaitForAsync(() => runspace.SelectedProviderChild?.DisplayPath == path &&
+                runspace.SelectedInspectorTarget?.DetailText == path);
+            Assert.Same(folder, runspace.SelectedProvider);
+            Assert.Equal(3, runspace.ProviderChildren.Count);
+            Assert.Contains(temporary.Path, runspace.ProviderSelectionDetailText, StringComparison.Ordinal);
+        }
+
+        DataGridRow[] Rows() => grid.GetVisualDescendants().OfType<DataGridRow>()
+            .Where(row => row.IsEffectivelyVisible && row.DataContext is ProviderItemViewModel)
+            .OrderBy(row => row.TranslatePoint(default, grid)?.Y).ToArray();
+
+        static string FileName(DataGridRow row) => ((ProviderItemViewModel)row.DataContext!).Name;
+
+        TextBlock? FolderCell() => tree.GetVisualDescendants().OfType<TextBlock>()
+            .FirstOrDefault(text => text.IsEffectivelyVisible && text.Text == folder.Name);
+
+        DataGridColumnHeader Header(string label) => grid.GetVisualDescendants().OfType<DataGridColumnHeader>()
+            .Single(header => header.IsEffectivelyVisible && Equals(header.Content, label));
+
+        void Press(Key key, PhysicalKey physicalKey)
+        {
+            window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
+            window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
+        }
+
+        void Click(Control control)
+        {
+            var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+        }
+    }
+
+    private sealed class TemporaryProviderFolder : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("psa-provider-grid-");
+
+        public TemporaryProviderFolder()
+        {
+            Path = _root.CreateSubdirectory("Observatory [files]").FullName;
+            Write("Zeta.ps1", 2, 2);
+            Write("Alpha.ps1", 10, 3);
+            Write("Middle.ps1", 100, 1);
+        }
+
+        public string Path { get; }
+
+        private void Write(string name, int size, int day)
+        {
+            var file = System.IO.Path.Combine(Path, name);
+            File.WriteAllText(file, "#" + new string('x', size - 1));
+            File.SetLastWriteTimeUtc(file, new DateTime(2025, 5, day, 12, 0, 0, DateTimeKind.Utc));
+        }
+
+        public void Dispose() => _root.Delete(recursive: true);
+    }
+}

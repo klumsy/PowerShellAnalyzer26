@@ -695,8 +695,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
     public async Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default)
     {
         var scriptText =
-            "Get-ChildItem -Force -ErrorAction Stop -Path " + EscapeSingleQuoted(path) +
-            " | Select-Object Name, FullName, PSPath, PSIsContainer, @{Name='ProviderName';Expression={$_.PSProvider.Name}}";
+            "Microsoft.PowerShell.Management\\Get-ChildItem -Force -ErrorAction Stop -LiteralPath " + EscapeSingleQuoted(path) +
+            " | Microsoft.PowerShell.Utility\\Select-Object Name, FullName, PSPath, PSIsContainer," +
+            " @{Name='ProviderName';Expression={$_.PSProvider.Name}}," +
+            " @{Name='SizeBytes';Expression={if ($_ -is [System.IO.FileInfo]) { $_.Length }}}," +
+            " @{Name='LastModifiedUtc';Expression={if ($_ -is [System.IO.FileSystemInfo]) { $_.LastWriteTimeUtc }}}";
 
         var records = await InvokeObjectsAsync(
             scriptText,
@@ -710,8 +713,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 GetStringProperty(record, "ProviderName"),
                 null,
                 null,
-                record))
+                record)
+            {
+                SizeBytes = ReadProviderMetadata<long>(record, "SizeBytes"),
+                LastModifiedUtc = ReadProviderMetadata<DateTime>(record, "LastModifiedUtc")
+            })
             .ToArray();
+    }
+
+    private static T? ReadProviderMetadata<T>(PSObject record, string name) where T : struct
+    {
+        var value = record.Properties[name]?.Value;
+        // File timestamps can carry ETS formatting metadata; use the native value for sorting.
+        return (value is PSObject wrapper ? wrapper.BaseObject : value) is T typed ? typed : null;
     }
 
     private static string NormalizeProviderDisplayPath(string providerName, string root, string currentLocation)

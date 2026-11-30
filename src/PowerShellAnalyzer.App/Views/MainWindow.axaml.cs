@@ -290,7 +290,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
             if (e.Key == Key.E)
             {
-                e.Handled = DocumentArea.FocusActiveEditor();
+                e.Handled = editorHasFocus ? RunspaceWorkspace.FocusCommandEntry() : DocumentArea.FocusActiveEditor();
                 return;
             }
 

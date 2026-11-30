@@ -7,4 +7,8 @@ public sealed record ProviderEntry(
     string ProviderName,
     string? Root,
     string? Description,
-    object? RawValue = null);
+    object? RawValue = null)
+{
+    public long? SizeBytes { get; init; }
+    public DateTime? LastModifiedUtc { get; init; }
+}

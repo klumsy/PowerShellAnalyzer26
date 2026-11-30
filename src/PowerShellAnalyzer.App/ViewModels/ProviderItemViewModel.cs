@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Globalization;
 using System.Linq;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -53,6 +54,14 @@ public sealed class ProviderItemViewModel : ViewModelBase
 
     public object? RawValue { get; }
 
+    public long? SizeBytes { get; init; }
+
+    public DateTime? LastModifiedUtc { get; init; }
+
+    public string SizeDisplay => SizeBytes?.ToString("N0", CultureInfo.CurrentCulture) ?? string.Empty;
+
+    public string LastModifiedDisplay => LastModifiedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture) ?? string.Empty;
+
     public string DisplayText => IsPlaceholder ? "Loading..." : $"{Name}  [{ProviderName}]";
 
     public string ItemKind => IsContainer ? "Container" : "Leaf";
@@ -61,7 +70,7 @@ public sealed class ProviderItemViewModel : ViewModelBase
         !IsPlaceholder &&
         !IsContainer &&
         string.Equals(ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase) &&
-        File.Exists(DisplayPath);
+        Path.IsPathFullyQualified(DisplayPath);
 
     public ObservableCollection<ProviderItemViewModel> Children { get; } = [];
 
@@ -123,7 +132,7 @@ public sealed class ProviderItemViewModel : ViewModelBase
     }
 
     public string LoadStateText =>
-        LoadState switch
+        !IsContainer ? "No children for this item." : LoadState switch
         {
             ProviderLoadState.Loading => "Loading children...",
             ProviderLoadState.Empty => "No children loaded.",
