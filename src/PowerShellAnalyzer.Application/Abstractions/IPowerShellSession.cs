@@ -56,4 +56,7 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<ExecutionSummary> ExecuteWatchExpressionAsync(
         string expression,
         CancellationToken cancellationToken = default);
+
+    Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
+        CancellationToken cancellationToken = default);
 }

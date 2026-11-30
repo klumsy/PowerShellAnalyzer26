@@ -388,6 +388,8 @@ public sealed class DebuggerWatchRequestTests
         public Task<BreakpointInfo?> ToggleLineBreakpointAsync(string sourcePath, int line, int column = 0, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public ValueTask DisposeAsync()
         {

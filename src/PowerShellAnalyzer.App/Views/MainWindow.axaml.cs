@@ -121,6 +121,12 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible) &&
+            sender is MainWindowViewModel { IsPropertyPaneVisible: false })
+        {
+            InspectorPropertiesView.CancelActiveEdit();
+        }
+
         if (e.PropertyName is nameof(MainWindowViewModel.IsFileExplorerVisible) or nameof(MainWindowViewModel.IsPropertyPaneVisible))
         {
             SyncSidePaneLayout();
@@ -636,6 +642,10 @@ public partial class MainWindow : Window
     private void SelectInspectorMode(int index)
     {
         var showDebugger = index == 1;
+        if (showDebugger)
+        {
+            InspectorPropertiesView.CancelActiveEdit();
+        }
         InspectorPropertiesModeButton.IsChecked = !showDebugger;
         InspectorDebuggerModeButton.IsChecked = showDebugger;
         InspectorPropertiesView.IsVisible = !showDebugger;

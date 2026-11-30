@@ -741,6 +741,61 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private static string BuildWatchExpressionCommand(string expression) => $"Write-Output ({expression})";
 
+    public async Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentException.ThrowIfNullOrWhiteSpace(propertyName);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        bool WriteProperty()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var previousRunspace = Runspace.DefaultRunspace;
+            try
+            {
+                Runspace.DefaultRunspace = _runspace;
+                var property = PSObject.AsPSObject(target).Properties[propertyName];
+                if (property is not { IsSettable: true })
+                {
+                    throw new InvalidOperationException("This property is no longer writable.");
+                }
+
+                property.Value = value;
+                return true;
+            }
+            finally
+            {
+                Runspace.DefaultRunspace = previousRunspace;
+            }
+        }
+
+        if (TryQueueDebuggerOperation(WriteProperty, cancellationToken) is { } debuggerWrite)
+        {
+            await debuggerWrite.ConfigureAwait(false);
+            return;
+        }
+
+        // Never defer an edit until an unrelated running pipeline has finished.
+        if (!await _executionGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("Pause or finish the running command before editing values.");
+        }
+
+        try
+        {
+            lock (_pipelineSync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+            }
+            await Task.Run(WriteProperty, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         lock (_pipelineSync)

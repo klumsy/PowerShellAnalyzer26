@@ -14,9 +14,13 @@ public partial class InspectorToolView : UserControl
     public static readonly StyledProperty<double> NameColumnWidthProperty =
         AvaloniaProperty.Register<InspectorToolView, double>(nameof(NameColumnWidth), 120d);
 
+    private EditSession? _edit;
+
     public InspectorToolView()
     {
         InitializeComponent();
+        InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
+        DetachedFromVisualTree += (_, _) => CancelActiveEdit();
     }
 
     public double NameColumnWidth
@@ -45,45 +49,175 @@ public partial class InspectorToolView : UserControl
 
     private void OnInspectorValueCellDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (sender is not Control control || control.DataContext is not PropertyEntryViewModel entry)
+        if (sender is Control control && control.FindAncestorOfType<ListBoxItem>() is { } row && BeginEdit(row))
         {
-            return;
-        }
-
-        entry.BeginEdit();
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            var editor = control.GetVisualDescendants().OfType<InputElement>()
-                .FirstOrDefault(element => element.Focusable && element.IsVisible);
-            editor?.Focus();
-        }, Avalonia.Threading.DispatcherPriority.Background);
-    }
-
-    private void OnInspectorTextEditorLostFocus(object? sender, RoutedEventArgs e)
-    {
-        if (sender is TextBox textBox && textBox.DataContext is PropertyEntryViewModel entry)
-        {
-            entry.CommitEditedText();
-        }
-    }
-
-    private void OnInspectorTextEditorKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (sender is not TextBox textBox || textBox.DataContext is not PropertyEntryViewModel entry)
-        {
-            return;
-        }
-
-        if (e.Key == Key.Enter)
-        {
-            entry.CommitEditedText();
             e.Handled = true;
         }
-        else if (e.Key == Key.Escape)
+    }
+
+    public void CancelActiveEdit()
+    {
+        if (_edit is { } edit)
+        {
+            _edit = null;
+            edit.Entry.CancelEdit();
+            if (edit.Editor is ComboBox comboBox)
+            {
+                comboBox.IsDropDownOpen = false;
+            }
+        }
+    }
+
+    private bool BeginEdit(ListBoxItem row)
+    {
+        if (row.DataContext is not PropertyEntryViewModel { SupportsInlineEditor: true } entry ||
+            DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } ||
+            runspace.CurrentInspectorRawValue is not { } target)
+        {
+            return false;
+        }
+
+        if (!ReferenceEquals(_edit?.Entry, entry))
+        {
+            CancelActiveEdit();
+        }
+
+        if (!entry.BeginEdit())
+        {
+            return false;
+        }
+
+        var editor = row.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
+            control.Classes.Contains(entry.IsTextEditor ? "inspector-text-editor" : "inspector-enum-editor"));
+        if (editor is null)
         {
             entry.CancelEdit();
+            return false;
+        }
+
+        var edit = _edit = new EditSession(runspace, target, entry, editor);
+        InspectorPropertySheetList.SelectedItem = entry;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsCurrent(edit) && entry.IsEditing && editor.Focus() && editor is TextBox textBox)
+            {
+                textBox.SelectAll();
+            }
+        }, DispatcherPriority.Background);
+        return true;
+    }
+
+    private async void OnPropertySheetKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Enter or Key.Escape))
+        {
+            return;
+        }
+
+        if (_edit is { Entry.IsEditing: true } edit && edit.Editor.IsKeyboardFocusWithin)
+        {
+            if (edit.Editor is ComboBox { IsDropDownOpen: true })
+            {
+                return;
+            }
+
+            e.Handled = true;
+            if (e.Key == Key.Escape)
+            {
+                CancelActiveEdit();
+                RestoreRowFocus(edit);
+            }
+            else
+            {
+                await CommitAsync(edit, restoreFocus: true);
+            }
+            return;
+        }
+
+        var origin = e.Source as Control;
+        var row = origin as ListBoxItem ?? origin?.FindAncestorOfType<ListBoxItem>();
+        if (e.Key == Key.Enter && origin is not CheckBox && row is not null && BeginEdit(row))
+        {
             e.Handled = true;
         }
     }
+
+    private void OnInspectorEditorLostFocus(object? sender, RoutedEventArgs e) => QueueFocusCheck(sender);
+
+    private void OnInspectorEnumClosed(object? sender, EventArgs e) => QueueFocusCheck(sender);
+
+    private void QueueFocusCheck(object? editor)
+    {
+        if (_edit is not { } edit || !ReferenceEquals(editor, edit.Editor))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (ReferenceEquals(_edit, edit) && edit.Entry.IsEditing && !edit.Entry.IsCommitting &&
+                !edit.Editor.IsKeyboardFocusWithin && edit.Editor is not ComboBox { IsDropDownOpen: true })
+            {
+                if (InspectorTargetPicker.IsKeyboardFocusWithin || InspectorTargetPicker.IsDropDownOpen)
+                {
+                    CancelActiveEdit();
+                    return;
+                }
+
+                await CommitAsync(edit, restoreFocus: false);
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private bool IsCurrent(EditSession edit) =>
+        ReferenceEquals(_edit, edit) && HasSameTarget(edit) &&
+        edit.Runspace.InspectorEntries.Contains(edit.Entry) && edit.Editor.IsEffectivelyVisible;
+
+    private bool HasSameTarget(EditSession edit) =>
+        IsEffectivelyVisible && DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } &&
+        ReferenceEquals(runspace, edit.Runspace) && ReferenceEquals(runspace.CurrentInspectorRawValue, edit.Target);
+
+    private async Task CommitAsync(EditSession edit, bool restoreFocus)
+    {
+        if (!IsCurrent(edit))
+        {
+            if (ReferenceEquals(_edit, edit))
+            {
+                CancelActiveEdit();
+            }
+            return;
+        }
+
+        if (await edit.Entry.CommitEditAsync() && ReferenceEquals(_edit, edit))
+        {
+            _edit = null;
+            if (restoreFocus)
+            {
+                RestoreRowFocus(edit);
+            }
+        }
+    }
+
+    private void RestoreRowFocus(EditSession edit)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!HasSameTarget(edit) || _edit is not null ||
+                edit.Runspace.SelectedInspectorEntry is not { } selected || selected.Name != edit.Entry.Name)
+            {
+                return;
+            }
+
+            if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control focus &&
+                focus is not Window && focus.IsEffectivelyVisible && !InspectorPropertySheetList.IsKeyboardFocusWithin)
+            {
+                return;
+            }
+
+            InspectorPropertySheetList.GetVisualDescendants().OfType<ListBoxItem>()
+                .FirstOrDefault(row => ReferenceEquals(row.DataContext, selected) && row.IsEffectivelyVisible)?.Focus();
+        }, DispatcherPriority.Background);
+    }
+
+    private sealed record EditSession(RunspaceTabViewModel Runspace, object Target, PropertyEntryViewModel Entry, Control Editor);
 }

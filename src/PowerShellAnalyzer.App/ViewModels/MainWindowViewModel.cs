@@ -251,6 +251,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 if (previousRunspace is not null)
                 {
                     ClearCommandSuggestions(previousRunspace);
+                    CancelInspectorEdits(previousRunspace);
                 }
 
                 if (value is not null)
@@ -1619,6 +1620,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.ClearChart();
                 runspace.InspectorTargets.Clear();
                 runspace.PropertyTree.Clear();
+                CancelInspectorEdits(runspace);
                 runspace.InspectorEntries.Clear();
                 runspace.SelectedInspectorTarget = null;
                 runspace.CurrentInspectorSnapshot = null;
@@ -2040,12 +2042,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void UpdateInspectorFromValue(RunspaceTabViewModel runspace, object rawValue)
     {
+        var selectedProperty = ReferenceEquals(runspace.CurrentInspectorRawValue, rawValue)
+            ? runspace.SelectedInspectorEntry?.Name : null;
         runspace.CurrentInspectorRawValue = rawValue;
         runspace.CurrentInspectorSnapshot = _objectInspectionService.Inspect(rawValue);
         runspace.InspectorTypeName = DescribeInspectorType(rawValue);
         runspace.InspectorPreviewText = runspace.CurrentInspectorSnapshot.DetailsText;
         runspace.InspectorRawText = BuildInspectorRawText(rawValue, runspace.CurrentInspectorSnapshot.DetailsText);
-        RefreshInspectorPresentation(runspace);
+        RefreshInspectorPresentation(runspace, selectedProperty);
     }
 
     private static PropertyNodeViewModel ToPropertyNodeViewModel(ObjectInspectionNode node) =>
@@ -2055,8 +2059,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             node.DisplayValue,
             node.Children.Select(ToPropertyNodeViewModel).ToArray());
 
-    private void RefreshInspectorPresentation(RunspaceTabViewModel runspace)
+    private static void CancelInspectorEdits(RunspaceTabViewModel runspace)
     {
+        foreach (var entry in runspace.InspectorEntries)
+        {
+            if (entry.IsEditing || entry.IsCommitting)
+            {
+                entry.CancelEdit();
+            }
+        }
+    }
+
+    private void RefreshInspectorPresentation(RunspaceTabViewModel runspace, string? selectedProperty = null)
+    {
+        CancelInspectorEdits(runspace);
         runspace.InspectorEntries.Clear();
         runspace.PropertyTree.Clear();
 
@@ -2093,7 +2109,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (runspace.SelectedInspectorEntry is null || !runspace.InspectorEntries.Contains(runspace.SelectedInspectorEntry))
         {
-            runspace.SelectedInspectorEntry = runspace.InspectorEntries.FirstOrDefault();
+            runspace.SelectedInspectorEntry = runspace.InspectorEntries.FirstOrDefault(item => item.Name == selectedProperty)
+                ?? runspace.InspectorEntries.FirstOrDefault();
         }
 
         var selectedNode = runspace.SelectedPropertyNode;
@@ -2123,11 +2140,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             yield break;
         }
 
-        foreach (var property in System.Management.Automation.PSObject.AsPSObject(rawValue).Properties
+        var psObject = PSObject.AsPSObject(rawValue);
+        foreach (var property in psObject.Properties
                      .Where(static property => property is not null && property.IsGettable))
         {
             object? propertyValue;
             string displayValue;
+            var readSucceeded = true;
 
             try
             {
@@ -2136,11 +2155,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             catch (Exception exception)
             {
+                readSucceeded = false;
                 propertyValue = null;
                 displayValue = $"<error: {exception.Message}>";
             }
 
-            var type = ResolveInspectorPropertyType(property, propertyValue);
+            var type = ResolveInspectorPropertyType(psObject, property, propertyValue);
             var typeName = type?.Name ?? property.TypeNameOfValue ?? string.Empty;
 
             if (!MatchesInspectorFilter(filter, property.Name, displayValue, typeName))
@@ -2148,51 +2168,80 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 continue;
             }
 
-            var isEditable = property.IsSettable && IsSupportedInspectorEditType(type);
+            var isEditable = readSucceeded && property.IsSettable && IsSupportedInspectorEditType(type);
             var enumOptions = type is not null && ResolveUnderlyingInspectorType(type)?.IsEnum == true
                 ? Enum.GetNames(ResolveUnderlyingInspectorType(type)!)
                 : null;
 
-            Func<object?, string?>? commit = null;
+            PropertyEntryViewModel? entry = null;
+            bool IsCurrentEntry() => ReferenceEquals(SelectedRunspace, runspace) &&
+                ReferenceEquals(runspace.CurrentInspectorRawValue, rawValue) &&
+                entry is not null && runspace.InspectorEntries.Contains(entry);
+
+            Func<object?, CancellationToken, Task>? commit = null;
+            Action? refresh = null;
             if (isEditable)
             {
-                commit = value =>
+                var propertyName = property.Name;
+                commit = (value, cancellationToken) =>
                 {
+                    if (!IsCurrentEntry())
+                    {
+                        throw new InvalidOperationException("The selected property has changed.");
+                    }
+
+                    return runspace.Session.SetInspectablePropertyAsync(rawValue, propertyName, value, cancellationToken);
+                };
+                refresh = () =>
+                {
+                    if (!IsCurrentEntry())
+                    {
+                        return;
+                    }
+
                     try
                     {
-                        property.Value = value;
                         UpdateInspectorFromValue(runspace, rawValue);
-                        return null;
                     }
                     catch (Exception exception)
                     {
-                        return exception.Message;
+                        StatusText = $"Value saved, but Properties could not refresh: {exception.Message}";
                     }
                 };
             }
 
-            var entry = new PropertyEntryViewModel(
+            entry = new PropertyEntryViewModel(
                 property.Name,
                 displayValue,
                 typeName,
                 isEditable,
                 type,
                 enumOptions,
-                commit);
+                commit,
+                refresh);
 
-            entry.UpdateCurrentValue(propertyValue);
+            if (readSucceeded)
+            {
+                entry.UpdateCurrentValue(propertyValue);
+            }
             yield return entry;
         }
     }
 
-    private static Type? ResolveInspectorPropertyType(System.Management.Automation.PSPropertyInfo property, object? value)
+    private static Type? ResolveInspectorPropertyType(PSObject target, PSPropertyInfo property, object? value)
     {
-        if (value is not null)
+        if (property is PSProperty && property.IsSettable && target.BaseObject is { } baseObject)
         {
-            return value.GetType();
+            var declared = baseObject.GetType().GetProperties()
+                .FirstOrDefault(member => member.Name == property.Name && member.GetSetMethod() is not null &&
+                    member.GetIndexParameters().Length == 0)?.PropertyType;
+            if (declared is not null && declared != typeof(object))
+            {
+                return declared;
+            }
         }
 
-        return null;
+        return value?.GetType();
     }
 
     private static Type? ResolveUnderlyingInspectorType(Type? type) =>

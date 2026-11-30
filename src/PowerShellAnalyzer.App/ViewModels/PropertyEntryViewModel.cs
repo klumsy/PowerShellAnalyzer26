@@ -4,14 +4,18 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class PropertyEntryViewModel : ViewModelBase
 {
-    private readonly Func<object?, string?>? _commitValue;
+    private readonly Func<object?, CancellationToken, Task>? _commitValue;
+    private readonly Action? _refreshAfterCommit;
     private readonly Type? _valueType;
+    private object? _committedValue;
+    private CancellationTokenSource? _commitCancellation;
     private string _displayValue;
     private string _editableText;
     private bool _boolValue;
     private string? _selectedEnumOption;
     private string _errorText = string.Empty;
     private bool _isEditing;
+    private bool _isCommitting;
 
     public PropertyEntryViewModel(
         string name,
@@ -20,7 +24,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         bool isEditable = false,
         Type? valueType = null,
         IReadOnlyList<string>? enumOptions = null,
-        Func<object?, string?>? commitValue = null)
+        Func<object?, CancellationToken, Task>? commitValue = null,
+        Action? refreshAfterCommit = null)
     {
         Name = name;
         _displayValue = displayValue;
@@ -29,7 +34,11 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         IsEditable = isEditable && commitValue is not null && valueType is not null;
         _valueType = valueType;
         _commitValue = commitValue;
-        EnumOptions = enumOptions ?? Array.Empty<string>();
+        _refreshAfterCommit = refreshAfterCommit;
+        var options = enumOptions ?? Array.Empty<string>();
+        EnumOptions = IsEnumEditor && !string.IsNullOrWhiteSpace(displayValue) && !options.Contains(displayValue, StringComparer.Ordinal)
+            ? [displayValue, .. options]
+            : options;
     }
 
     public PropertyEntryViewModel(string name, string displayValue)
@@ -45,13 +54,16 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     public bool IsBooleanEditor => IsEditable && ResolveUnderlyingType(_valueType) == typeof(bool);
 
-    public bool IsEnumEditor => IsEditable && ResolveUnderlyingType(_valueType)?.IsEnum == true;
+    public bool IsEnumEditor => IsEditable && ResolveUnderlyingType(_valueType) is { IsEnum: true } type &&
+        !type.IsDefined(typeof(FlagsAttribute), inherit: false);
 
     public bool IsTextEditor => IsEditable && !IsBooleanEditor && !IsEnumEditor;
 
     public bool IsReadOnly => !IsEditable;
 
     public bool SupportsInlineEditor => IsTextEditor || IsEnumEditor;
+
+    public string EditHelp => IsReadOnly ? "Read-only value" : IsBooleanEditor ? "Toggle with Space" : "Press Enter to edit";
 
     public bool IsEditing
     {
@@ -72,6 +84,12 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     public bool IsTextEditorVisible => IsTextEditor && IsEditing;
 
     public bool IsEnumEditorVisible => IsEnumEditor && IsEditing;
+
+    public bool IsCommitting
+    {
+        get => _isCommitting;
+        private set => SetProperty(ref _isCommitting, value);
+    }
 
     public IReadOnlyList<string> EnumOptions { get; }
 
@@ -94,9 +112,9 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         get => _boolValue;
         set
         {
-            if (SetProperty(ref _boolValue, value) && IsBooleanEditor)
+            if (IsBooleanEditor && !IsCommitting && SetProperty(ref _boolValue, value))
             {
-                CommitValue(value);
+                _ = CommitBooleanAsync(value);
             }
         }
     }
@@ -104,17 +122,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     public string? SelectedEnumOption
     {
         get => _selectedEnumOption;
-        set
-        {
-            if (SetProperty(ref _selectedEnumOption, value) && IsEnumEditor && !string.IsNullOrWhiteSpace(value))
-            {
-                var enumType = ResolveUnderlyingType(_valueType);
-                if (enumType is not null)
-                {
-                    CommitValue(Enum.Parse(enumType, value, ignoreCase: true));
-                }
-            }
-        }
+        set => SetProperty(ref _selectedEnumOption, value);
     }
 
     public string ErrorText
@@ -125,31 +133,39 @@ public sealed class PropertyEntryViewModel : ViewModelBase
             if (SetProperty(ref _errorText, value))
             {
                 OnPropertyChanged(nameof(HasError));
+                OnPropertyChanged(nameof(ErrorSummary));
             }
         }
     }
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
+    public string ErrorSummary => HasError ? $"{Name}: {ErrorText}" : string.Empty;
 
-    public void BeginEdit()
+    public bool BeginEdit()
     {
-        if (!SupportsInlineEditor)
+        if (!SupportsInlineEditor || IsCommitting)
         {
-            return;
+            return false;
         }
 
+        if (!IsEditing)
+        {
+            ResetDraft();
+        }
         IsEditing = true;
+        return true;
     }
 
     public void CancelEdit()
     {
-        EditableText = DisplayValue;
-        ErrorText = string.Empty;
         IsEditing = false;
+        _commitCancellation?.Cancel();
+        ResetDraft();
     }
 
     public void UpdateCurrentValue(object? rawValue)
     {
+        _committedValue = rawValue;
         DisplayValue = FormatValue(rawValue);
         EditableText = DisplayValue;
         ErrorText = string.Empty;
@@ -168,44 +184,100 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         IsEditing = false;
     }
 
-    public void CommitEditedText()
+    public async Task<bool> CommitEditAsync()
     {
-        if (!IsTextEditor)
+        if (!IsEditing || IsCommitting || ResolveUnderlyingType(_valueType) is not { } targetType)
         {
-            return;
+            return false;
         }
 
-        var targetType = ResolveUnderlyingType(_valueType);
-        if (targetType is null)
+        var draft = IsEnumEditor ? SelectedEnumOption : EditableText;
+        if (draft == DisplayValue)
         {
-            return;
+            CancelEdit();
+            return true;
         }
 
+        object? value;
         try
         {
-            CommitValue(ConvertTextToType(EditableText, targetType));
+            value = string.IsNullOrEmpty(draft) && Nullable.GetUnderlyingType(_valueType!) is not null
+                ? null : ConvertTextToType(draft ?? string.Empty, targetType);
         }
-        catch (Exception exception)
+        catch (Exception error) when (error is ArgumentException or FormatException or OverflowException or InvalidCastException)
         {
-            ErrorText = exception.Message;
+            ErrorText = targetType.IsDefined(typeof(FlagsAttribute), inherit: false)
+                ? "Enter comma-separated flag names or 0." : $"Enter a valid {targetType.Name} value.";
+            return false;
+        }
+
+        return await CommitValueAsync(value);
+    }
+
+    private async Task CommitBooleanAsync(bool value)
+    {
+        if (!await CommitValueAsync(value) && _committedValue is bool committed)
+        {
+            SetProperty(ref _boolValue, committed, nameof(BoolValue));
         }
     }
 
-    private void CommitValue(object? value)
+    private async Task<bool> CommitValueAsync(object? value)
     {
-        if (_commitValue is null)
+        if (_commitValue is null || IsCommitting)
         {
-            return;
+            return false;
         }
 
-        var error = _commitValue(value);
-        ErrorText = error ?? string.Empty;
-        if (error is null)
+        if (Equals(value, _committedValue))
         {
-            DisplayValue = FormatValue(value);
-            EditableText = DisplayValue;
-            IsEditing = false;
+            CancelEdit();
+            return true;
         }
+
+        using var cancellation = new CancellationTokenSource();
+        _commitCancellation = cancellation;
+        IsCommitting = true;
+        ErrorText = string.Empty;
+        try
+        {
+            await _commitValue(value, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception error)
+        {
+            if (!cancellation.IsCancellationRequested)
+            {
+                ErrorText = error.Message;
+            }
+            return false;
+        }
+        finally
+        {
+            _commitCancellation = null;
+            IsCommitting = false;
+        }
+
+        if (!cancellation.IsCancellationRequested)
+        {
+            UpdateCurrentValue(value);
+        }
+        // Refresh after closing the draft. A rejected write must never trigger a refresh and a second commit.
+        _refreshAfterCommit?.Invoke();
+        return !cancellation.IsCancellationRequested;
+    }
+
+    private void ResetDraft()
+    {
+        EditableText = DisplayValue;
+        if (IsEnumEditor)
+        {
+            SelectedEnumOption = _committedValue?.ToString();
+        }
+        ErrorText = string.Empty;
     }
 
     private static Type? ResolveUnderlyingType(Type? type) =>
@@ -225,12 +297,21 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
         if (targetType.IsEnum)
         {
+            if (targetType.IsDefined(typeof(FlagsAttribute), inherit: false) && text.Trim() != "0")
+            {
+                var names = Enum.GetNames(targetType);
+                if (text.Split(',', StringSplitOptions.TrimEntries)
+                    .Any(flag => !names.Contains(flag, StringComparer.OrdinalIgnoreCase)))
+                {
+                    throw new FormatException("Unknown flag.");
+                }
+            }
             return Enum.Parse(targetType, text, ignoreCase: true);
         }
 
         if (targetType == typeof(char))
         {
-            return string.IsNullOrEmpty(text) ? throw new FormatException("Value cannot be empty.") : text[0];
+            return text.Length == 1 ? text[0] : throw new FormatException("Enter one character.");
         }
 
         return Convert.ChangeType(text, targetType, CultureInfo.InvariantCulture);

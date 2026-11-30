@@ -22,6 +22,9 @@
       <Setter Property="MinHeight" Value="22"/>
       <Setter Property="Padding" Value="7,2"/>
     </Style>
+    <Style Selector="TextBox.inspector-text-editor.invalid, ComboBox.inspector-enum-editor.invalid">
+      <Setter Property="BorderBrush" Value="#CB725A"/>
+    </Style>
   </UserControl.Styles>
 
   <Grid x:Name="InspectorLayoutGrid"
@@ -99,7 +102,7 @@
             Background="{DynamicResource ThemeControlLowBrush}"
             ClipToBounds="True"
             SizeChanged="OnInspectorPropertyGridHostSizeChanged">
-      <Grid RowDefinitions="Auto,*">
+      <Grid RowDefinitions="Auto,*,Auto">
         <Border Background="{DynamicResource ThemeControlMidBrush}"
                 BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                 BorderThickness="0,0,0,1">
@@ -151,20 +154,25 @@
                     <TextBlock x:Name="InspectorValueDisplay"
                                Classes="inspector-line"
                                IsVisible="{Binding IsDisplayCellVisible}"
+                               AutomationProperties.HelpText="{Binding EditHelp}"
                                Text="{Binding DisplayValue}"
                                ToolTip.Tip="{Binding DisplayValue}"/>
 
-                    <TextBox IsVisible="{Binding IsTextEditorVisible}"
+                    <TextBox Classes="inspector-text-editor"
+                             Classes.invalid="{Binding HasError}"
+                             IsVisible="{Binding IsTextEditorVisible}"
+                             IsReadOnly="{Binding IsCommitting}"
+                             AutomationProperties.Name="{Binding Name}"
                              FontSize="{DynamicResource WorkbenchContentFontSize}"
                              Padding="4,1"
                              MinWidth="0"
                              MinHeight="22"
                              Text="{Binding EditableText, Mode=TwoWay}"
                              VerticalContentAlignment="Center"
-                             LostFocus="OnInspectorTextEditorLostFocus"
-                             KeyDown="OnInspectorTextEditorKeyDown"/>
+                             LostFocus="OnInspectorEditorLostFocus"/>
 
                     <CheckBox IsVisible="{Binding IsBooleanEditor}"
+                              IsEnabled="{Binding !IsCommitting}"
                               IsChecked="{Binding BoolValue, Mode=TwoWay}"
                               AutomationProperties.Name="{Binding Name}"
                               VerticalAlignment="Center"
@@ -175,12 +183,16 @@
                     </CheckBox>
 
                     <ComboBox IsVisible="{Binding IsEnumEditorVisible}"
-                              Classes="workbench-input"
+                              Classes="workbench-input inspector-enum-editor"
+                              Classes.invalid="{Binding HasError}"
+                              IsEnabled="{Binding !IsCommitting}"
                               AutomationProperties.Name="{Binding Name}"
                               MinHeight="22"
                               Padding="4,1,0,1"
                               ItemsSource="{Binding EnumOptions}"
                               SelectedItem="{Binding SelectedEnumOption, Mode=TwoWay}"
+                              LostFocus="OnInspectorEditorLostFocus"
+                              DropDownClosed="OnInspectorEnumClosed"
                               HorizontalAlignment="Stretch"
                               VerticalAlignment="Center">
                       <ComboBox.SelectionBoxItemTemplate>
@@ -201,6 +213,18 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
+        <Border Grid.Row="2"
+                IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.HasError, FallbackValue=False}"
+                BorderBrush="#6A4135" BorderThickness="0,1,0,0"
+                Background="#281C18" Padding="7,4">
+          <TextBlock x:Name="InspectorEditError"
+                     AutomationProperties.LiveSetting="Polite"
+                     FontSize="{DynamicResource WorkbenchContentFontSize}"
+                     Foreground="#FFC7AE" TextWrapping="Wrap" MaxLines="3"
+                     TextTrimming="CharacterEllipsis"
+                     Text="{Binding SelectedRunspace.SelectedInspectorEntry.ErrorSummary}"
+                     ToolTip.Tip="{Binding SelectedRunspace.SelectedInspectorEntry.ErrorSummary}"/>
+        </Border>
       </Grid>
     </Border>
 
