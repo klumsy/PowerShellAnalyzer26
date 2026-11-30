@@ -44,28 +44,27 @@ public sealed partial class MainWindowViewModel
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            return false;
         }
         catch (Exception error)
         {
             failure = error.Message;
         }
 
-        if (_isDisposing || request.IsCancellationRequested)
-        {
-            return false;
-        }
-
         var applied = false;
         await _uiDispatcher.InvokeAsync(() =>
         {
-            if (_isDisposing || !ReferenceEquals(runspace.InspectionRequest, request))
+            if (!ReferenceEquals(runspace.InspectionRequest, request))
             {
                 return;
             }
 
             runspace.InspectionRequest = null;
             runspace.IsReadingInspectorProperty = false;
+            if (_isDisposing || request.IsCancellationRequested)
+            {
+                return;
+            }
+
             runspace.InspectionStatus = RunspaceTabViewModel.DeferredInspectionStatus;
             if (!ReferenceEquals(SelectedRunspace, runspace) || !ReferenceEquals(runspace.CurrentDebuggerStop, stop) ||
                 GetSelectedDebuggerFrameIndex(runspace) != frame || runspace.IsWatchResumePending ||
@@ -222,13 +221,15 @@ public sealed partial class MainWindowViewModel
             }
             finally
             {
-                if (!_isDisposing)
+                // Shutdown still cancels the published request on the UI thread.
+                // Unpublish it there before disposing the worker's source.
+                try
                 {
                     await _uiDispatcher.InvokeAsync(() =>
                     {
                         if (ReferenceEquals(runspace.InspectionRequest, request))
                         {
-                            if (request.IsCancellationRequested || committingEntry is not null && !applied && !IsCurrent())
+                            if (!_isDisposing && (request.IsCancellationRequested || committingEntry is not null && !applied && !IsCurrent()))
                             {
                                 runspace.InspectionStatus = runspace.CurrentInspectorSnapshot is { HasDeferredReads: true }
                                     ? RunspaceTabViewModel.DeferredInspectionStatus : string.Empty;
@@ -237,7 +238,10 @@ public sealed partial class MainWindowViewModel
                         }
                     });
                 }
-                request.Dispose();
+                finally
+                {
+                    request.Dispose();
+                }
             }
         }
 

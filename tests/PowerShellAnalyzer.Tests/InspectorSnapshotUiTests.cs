@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -79,6 +80,71 @@ public sealed class InspectorSnapshotUiTests
 
         bool HasRow(string value, bool preview) => runspace.CurrentInspectorSnapshot?.IsPreview == preview &&
             runspace.InspectorEntries.SingleOrDefault()?.DisplayValue == value;
+    }
+
+    [AvaloniaFact]
+    public async Task ShutdownNeverLeavesADisposedInspectionPublishedWhileTheUiIsBusy()
+    {
+        using var pipeline = new PipelineTestBarrier();
+        using var projection = new GatedProjection();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IObjectInspectionService>(projection));
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var previous = CreateTarget("Previous command");
+        var target = CreateTarget("Finishing while the workbench closes");
+        runspace.InspectorTargets.Add(previous);
+        projection.BlockedTarget = target.RawValue;
+        runspace.CommandText = pipeline.WaitScript;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsBusy && pipeline.IsReached &&
+            !runspace.InspectorTargets.Contains(previous));
+        runspace.InspectorTargets.Add(target);
+        runspace.SelectedInspectorTarget = target;
+        var timeout = TimeSpan.FromSeconds(4);
+        var token = TestContext.Current.CancellationToken;
+        Task? shutdown = null;
+        try
+        {
+            await projection.Entered.Task.WaitAsync(timeout, token);
+            var closing = typeof(MainWindowViewModel).GetField("_isDisposing", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                // The background shutdown queues UI cancellation, but this turn keeps the slot published.
+                var request = Assert.IsType<CancellationTokenSource>(runspace.InspectionRequest);
+                shutdown = Task.Run(async () => await vm.DisposeAsync(), token);
+                Assert.True(SpinWait.SpinUntil(() => closing.GetValue(vm) is true, timeout));
+                projection.Release();
+                Assert.True(SpinWait.SpinUntil(() => projection.Returning.Task.IsCompletedSuccessfully, timeout));
+                Assert.False(SpinWait.SpinUntil(() => IsDisposed(request), TimeSpan.FromMilliseconds(350)));
+                Assert.Same(request, runspace.InspectionRequest);
+            });
+        }
+        finally
+        {
+            projection.Release();
+            pipeline.Release();
+            if (shutdown is not null)
+            {
+                await shutdown.WaitAsync(timeout, token);
+            }
+        }
+        Assert.Null(runspace.InspectionRequest);
+        Assert.Null(runspace.CurrentInspectorSnapshot);
+        Assert.True(projection.BlockedToken.IsCancellationRequested);
+
+        static bool IsDisposed(CancellationTokenSource source)
+        {
+            try
+            {
+                _ = source.Token;
+                return false;
+            }
+            catch (ObjectDisposedException)
+            {
+                return true;
+            }
+        }
     }
 
     [AvaloniaFact]
