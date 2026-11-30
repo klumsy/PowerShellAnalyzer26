@@ -1,5 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
@@ -14,22 +16,37 @@ public partial class MainWindow : Window
 {
     private const double MinimumSidebarWidth = 180d;
     private const double MinimumInspectorWidth = 220d;
+    private const double DefaultSidebarWidth = 236d;
+    private const double DefaultInspectorWidth = 240d;
+    private const double PreferredCenterMinimum = 280d;
+    private const double SplitterWidth = 4d;
     private MainWindowViewModel? _trackedViewModel;
     private ObservableCollection<SnippetDefinition>? _trackedSnippets;
     private AppHelpWindow? _appHelpWindow;
     private BreakpointsWindow? _breakpointsWindow;
-    private double _lastSidebarPaneWidth = 236d;
-    private double _lastInspectorPaneWidth = 240d;
+    private double _preferredSidebarWidth = DefaultSidebarWidth;
+    private double _preferredInspectorWidth = DefaultInspectorWidth;
+    private readonly GridLength _defaultRunspaceHeight;
+    private readonly GridLength _defaultEditorHeight;
 
     public MainWindow()
     {
         InitializeComponent();
+        _defaultRunspaceHeight = CenterWorkbenchGrid.RowDefinitions[0].Height;
+        _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
         Opened += OnOpened;
         Closed += OnClosed;
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
-        WorkbenchSidebar.SizeChanged += OnSidebarPaneSizeChanged;
-        InspectorPane.SizeChanged += OnInspectorPaneSizeChanged;
+        SizeChanged += (_, args) =>
+        {
+            if (args.WidthChanged)
+            {
+                SyncSidePaneLayout();
+            }
+        };
+        TrackPaneSplitter(SidebarSplitter, 1, width => _preferredSidebarWidth = width);
+        TrackPaneSplitter(InspectorSplitter, 5, width => _preferredInspectorWidth = width);
         SelectInspectorMode(0);
     }
 
@@ -58,8 +75,7 @@ public partial class MainWindow : Window
         _trackedViewModel = DataContext as MainWindowViewModel;
         SubscribeToViewModel(_trackedViewModel);
         TrackSnippetCollection(_trackedViewModel?.Snippets);
-        SyncSidebarPaneLayout();
-        SyncInspectorPaneLayout();
+        SyncSidePaneLayout();
         RebuildSnippetMenu();
     }
 
@@ -105,46 +121,49 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainWindowViewModel.IsFileExplorerVisible))
+        if (e.PropertyName is nameof(MainWindowViewModel.IsFileExplorerVisible) or nameof(MainWindowViewModel.IsPropertyPaneVisible))
         {
-            SyncSidebarPaneLayout();
-        }
-
-        if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible))
-        {
-            SyncInspectorPaneLayout();
+            SyncSidePaneLayout();
         }
     }
 
-    private void OnSidebarPaneSizeChanged(object? sender, SizeChangedEventArgs e)
+    private void TrackPaneSplitter(GridSplitter splitter, int columnIndex, Action<double> saveWidth)
     {
-        if (WorkbenchSidebar.IsVisible && WorkbenchSidebar.Bounds.Width > 0)
+        // Save only intentional changes. Let the native splitter keep the other pane fixed during the gesture.
+        var startWidth = 0d;
+        var beforeKeyWidth = 0d;
+        var column = RootWorkbenchGrid.ColumnDefinitions[columnIndex];
+        splitter.AddHandler(Thumb.DragStartedEvent, (_, _) => startWidth = column.Width.Value, handledEventsToo: true);
+        splitter.AddHandler(Thumb.DragCompletedEvent, (_, _) =>
         {
-            _lastSidebarPaneWidth = Math.Max(MinimumSidebarWidth, WorkbenchSidebar.Bounds.Width);
-        }
-    }
-
-    private void OnInspectorPaneSizeChanged(object? sender, SizeChangedEventArgs e)
-    {
-        if (InspectorPane.IsVisible && InspectorPane.Bounds.Width > 0)
+            if (splitter.IsVisible && startWidth > 0 && column.Width.Value != startWidth)
+            {
+                saveWidth(column.Width.Value);
+            }
+        }, handledEventsToo: true);
+        splitter.AddHandler(KeyDownEvent, (_, _) => beforeKeyWidth = column.Width.Value, RoutingStrategies.Tunnel);
+        splitter.AddHandler(KeyDownEvent, (_, args) =>
         {
-            _lastInspectorPaneWidth = Math.Max(MinimumInspectorWidth, InspectorPane.Bounds.Width);
-        }
+            if (args.Key is Key.Left or Key.Right && splitter.IsFocused && column.Width.Value != beforeKeyWidth)
+            {
+                saveWidth(column.Width.Value);
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     public void SetInspectorPaneWidth(double width)
     {
-        _lastInspectorPaneWidth = Math.Max(MinimumInspectorWidth, width);
-        SyncInspectorPaneLayout();
+        _preferredInspectorWidth = Math.Max(MinimumInspectorWidth, width);
+        SyncSidePaneLayout();
     }
 
     public void SetSidebarPaneWidth(double width)
     {
-        _lastSidebarPaneWidth = Math.Max(MinimumSidebarWidth, width);
-        SyncSidebarPaneLayout();
+        _preferredSidebarWidth = Math.Max(MinimumSidebarWidth, width);
+        SyncSidePaneLayout();
     }
 
-    private void SyncSidebarPaneLayout()
+    private void SyncSidePaneLayout()
     {
         if (DataContext is not MainWindowViewModel viewModel)
         {
@@ -152,41 +171,27 @@ public partial class MainWindow : Window
         }
 
         var columns = RootWorkbenchGrid.ColumnDefinitions;
-        if (columns.Count < 3)
-        {
-            return;
-        }
+        var sidebarVisible = viewModel.IsFileExplorerVisible;
+        var inspectorVisible = viewModel.IsPropertyPaneVisible;
+        var sidebarMinimum = sidebarVisible ? MinimumSidebarWidth : 0d;
+        var inspectorMinimum = inspectorVisible ? MinimumInspectorWidth : 0d;
+        var sidebarExtra = sidebarVisible ? _preferredSidebarWidth - sidebarMinimum : 0d;
+        var inspectorExtra = inspectorVisible ? _preferredInspectorWidth - inspectorMinimum : 0d;
 
-        columns[1].MinWidth = viewModel.IsFileExplorerVisible ? MinimumSidebarWidth : 0d;
-        columns[1].Width = viewModel.IsFileExplorerVisible
-            ? new GridLength(_lastSidebarPaneWidth)
-            : new GridLength(0);
-        columns[2].Width = viewModel.IsFileExplorerVisible
-            ? new GridLength(4)
-            : new GridLength(0);
-    }
+        columns[2].Width = new GridLength(sidebarVisible ? SplitterWidth : 0d);
+        columns[4].Width = new GridLength(inspectorVisible ? SplitterWidth : 0d);
+        var chromeWidth = columns[0].Width.Value + columns[2].Width.Value + columns[4].Width.Value + columns[6].Width.Value;
+        var clientWidth = ClientSize.Width > 0 ? ClientSize.Width : double.PositiveInfinity;
+        var flexibleSpace = Math.Max(0, clientWidth - chromeWidth - sidebarMinimum - inspectorMinimum);
+        var centerMinimum = Math.Min(flexibleSpace, PreferredCenterMinimum);
+        var requestedExtra = sidebarExtra + inspectorExtra;
+        var fraction = requestedExtra > 0 ? Math.Min(1, (flexibleSpace - centerMinimum) / requestedExtra) : 0d;
 
-    private void SyncInspectorPaneLayout()
-    {
-        if (DataContext is not MainWindowViewModel viewModel)
-        {
-            return;
-        }
-
-        var columns = RootWorkbenchGrid.ColumnDefinitions;
-        if (columns.Count < 7)
-        {
-            return;
-        }
-
-        columns[4].Width = viewModel.IsPropertyPaneVisible
-            ? new GridLength(4)
-            : new GridLength(0);
-        columns[5].MinWidth = viewModel.IsPropertyPaneVisible ? MinimumInspectorWidth : 0d;
-        columns[5].Width = viewModel.IsPropertyPaneVisible
-            ? new GridLength(_lastInspectorPaneWidth)
-            : new GridLength(0);
-        columns[6].Width = new GridLength(28);
+        columns[1].MinWidth = sidebarMinimum;
+        columns[1].Width = new GridLength(sidebarMinimum + sidebarExtra * fraction);
+        columns[3].MinWidth = centerMinimum;
+        columns[5].MinWidth = inspectorMinimum;
+        columns[5].Width = new GridLength(inspectorMinimum + inspectorExtra * fraction);
     }
 
     private void OnMainWindowKeyDown(object? sender, KeyEventArgs e)
@@ -447,10 +452,11 @@ public partial class MainWindow : Window
 
         viewModel.IsFileExplorerVisible = true;
         viewModel.IsPropertyPaneVisible = true;
-        _lastSidebarPaneWidth = 236d;
-        _lastInspectorPaneWidth = 240d;
-        SyncSidebarPaneLayout();
-        SyncInspectorPaneLayout();
+        _preferredSidebarWidth = DefaultSidebarWidth;
+        _preferredInspectorWidth = DefaultInspectorWidth;
+        SyncSidePaneLayout();
+        CenterWorkbenchGrid.RowDefinitions[0].Height = _defaultRunspaceHeight;
+        CenterWorkbenchGrid.RowDefinitions[2].Height = _defaultEditorHeight;
     }
 
     private void OnResetLayoutToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -594,7 +600,6 @@ public partial class MainWindow : Window
 
         viewModel.IsPropertyPaneVisible = true;
         SelectInspectorMode(0);
-        SyncInspectorPaneLayout();
     }
 
     private void OnShowDebuggerPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -606,7 +611,6 @@ public partial class MainWindow : Window
 
         viewModel.IsPropertyPaneVisible = true;
         SelectInspectorMode(1);
-        SyncInspectorPaneLayout();
     }
 
     private void OnInspectorPropertiesModeButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
