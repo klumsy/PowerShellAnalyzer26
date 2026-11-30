@@ -17,6 +17,7 @@ public sealed class WorkspaceContentLayoutUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
+        var workbenchHeight = window.Bounds.Height;
         var vm = shell.ViewModel;
         var runspace = Assert.Single(vm.Runspaces);
         var scripts = Path.Combine(shell.ContentRoot, "scripts");
@@ -59,6 +60,19 @@ public sealed class WorkspaceContentLayoutUiTests
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"workspace-aligned-content-{width}.png", shell.ContentRoot)));
         }
 
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - window.MinWidth) <= 1 &&
+            Math.Abs(window.Bounds.Height - window.MinHeight) <= 1);
+        var compactHeader = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
+        AssertCenterEdges();
+        Assert.InRange(InCenter(surface).Top - InCenter(compactHeader).Bottom, 0, 1);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-aligned-content-minimum.png", shell.ContentRoot)));
+
+        window.Width = 800;
+        window.Height = workbenchHeight;
+        await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - 800) <= 1 &&
+            Math.Abs(window.Bounds.Height - workbenchHeight) <= 1);
         var dockedWidth = center.Bounds.Width;
         vm.ToggleFileExplorerCommand.Execute(null);
         await vm.TogglePropertyPaneCommand.ExecuteAsync(null);
