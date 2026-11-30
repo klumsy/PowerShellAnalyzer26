@@ -54,8 +54,12 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
                 !definition.Name.AsSpan(0, separator).Equals("private", StringComparison.OrdinalIgnoreCase));
     }
 
-    public bool IsVerifiedDeclaration(FunctionDefinitionAst definition, Token? nameToken) =>
-        CommandSignatureContext.IsDeclarationIn(block, definition, nameToken, tokens, errors, commandStart);
+    public bool HasPrecedingDotInvocation => precedingDotInvocation;
+
+    public bool MayRunBeforeCall(Ast node) => node.Extent.StartOffset < commandStart && MayShareScope(node, scope);
+
+    public bool IsVerifiedDeclaration(FunctionDefinitionAst definition, Token? nameToken, bool allowFilter = false) =>
+        CommandSignatureContext.IsDeclarationIn(block, definition, nameToken, tokens, errors, commandStart, allowFilter);
 
     public static bool HasUncertainParameters(CommandAst command) => command.CommandElements.Skip(1).Any(element =>
         element is VariableExpressionAst { Splatted: true } or CommandParameterAst { ParameterName: "-" or "--" } or

@@ -165,12 +165,13 @@
                 <MenuItem x:Name="InsertSnippetMenuItem" Header="Insert Snippet"/>
                 <MenuItem Header="Insert Function Help" Click="OnInsertFunctionHelpMenuItemClick" InputGesture="Ctrl+Shift+D"/>
             </MenuItem>
-            <MenuItem Header="_Search">
+            <MenuItem x:Name="WorkbenchSearchMenu" Header="_Search">
                 <MenuItem Header="Find" Click="OnFindMenuItemClick" InputGesture="Ctrl+F"/>
                 <MenuItem x:Name="FindInFilesMenuItem" Header="Find in Files..." Click="OnFindInFilesClick"
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+F"/>
                 <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
+                <MenuItem Header="Go to Definition" Click="OnGoToDefinitionMenuItemClick" InputGesture="Alt+F12"/>
                 <Separator/>
                 <MenuItem x:Name="NavigateBackMenuItem" Header="Navigate Back" Command="{Binding NavigateSourceBackCommand}"
                           InputGesture="Ctrl+OemMinus"/>

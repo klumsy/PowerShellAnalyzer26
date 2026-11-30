@@ -28,7 +28,7 @@ internal static class DotSourcedDefinitionResolver
 
         var location = new DotSourcedDefinitionLocation(match.Source.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset)
         {
-            DiskWitness = match.Source.DiskVersion is null ? null : new DiskWitness(graph)
+            DiskWitness = match.Source.DiskVersion is null ? null : CreateWitness(graph)
         };
         return new(location, graph);
     }
@@ -73,10 +73,31 @@ internal static class DotSourcedDefinitionResolver
     }
 
     internal static HelperGraph? ReadGraph(CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) => ReadGraph(site.WorkspaceRoot, site.CallerPath, site.Imports, snapshots, cancellationToken);
+
+    internal static HelperGraph? ReadVerifiedBufferImports(DotSourcedDefinitionRequest request, ScriptBlockAst script,
+        IReadOnlyList<CommandAst> precedingDots, ParseError[] errors, CancellationToken cancellationToken)
+    {
+        if (NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
+            NormalizeLocalPath(request.Caller.SourcePath) is not { } callerPath ||
+            !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
+            !IsWithinWorkspace(workspace, callerPath) || script.EndBlock?.Statements is not { } statements ||
+            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Count: > 0 } imports ||
+            imports.Count != precedingDots.Count ||
+            !statements.Take(imports.Count).Select(GetDirectCommand).SequenceEqual(precedingDots) ||
+            errors.Any(error => error.Extent.StartOffset < statements[imports.Count - 1].Extent.EndOffset))
+        {
+            return null;
+        }
+
+        return ReadGraph(workspace, callerPath, imports, request.OpenScripts, cancellationToken);
+    }
+
+    private static HelperGraph? ReadGraph(string workspace, string callerPath, IReadOnlyList<string> imports,
+        IReadOnlyList<WorkspaceScriptSnapshot> snapshots, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken))
+        if (!DiskSiblingSource.IsOrdinaryFile(callerPath, cancellationToken))
         {
             return null;
         }
@@ -91,26 +112,26 @@ internal static class DotSourcedDefinitionResolver
             }
         }
 
-        var directory = Path.GetDirectoryName(site.CallerPath)!;
+        var directory = Path.GetDirectoryName(callerPath)!;
         var sources = new List<HelperSource>();
         var ordered = new List<Declaration>();
         var winners = new Dictionary<string, Declaration?>(StringComparer.OrdinalIgnoreCase);
         var remaining = MaximumImports;
-        if (!Visit(site.Imports))
+        if (!Visit(imports))
         {
             return null;
         }
 
-        return new(site.CallerPath, sources, ordered.Where(item => ReferenceEquals(winners[item.Definition.Name], item)).ToArray());
+        return new(callerPath, sources, ordered.Where(item => ReferenceEquals(winners[item.Definition.Name], item)).ToArray());
 
-        bool Visit(IReadOnlyList<string> imports)
+        bool Visit(IReadOnlyList<string> paths)
         {
-            foreach (var path in imports)
+            foreach (var path in paths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (remaining-- == 0 || ReadSource(path) is not { } source ||
                     ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not { EndBlock.Statements: { } statements } helper ||
-                    ReadImports(site.WorkspaceRoot, path, statements, cancellationToken) is not { } nested || !Visit(nested))
+                    ReadImports(workspace, path, statements, cancellationToken) is not { } nested || !Visit(nested))
                 {
                     return false;
                 }
@@ -178,6 +199,8 @@ internal static class DotSourcedDefinitionResolver
         public DotSourcedDefinitionLocation? GetCurrentLocation(CancellationToken cancellationToken) =>
             Graph.IsCurrent(cancellationToken) ? Location : null;
     }
+
+    internal static IDotSourcedDiskWitness CreateWitness(HelperGraph graph) => new DiskWitness(graph);
 
     private sealed class DiskWitness(HelperGraph graph) : IDotSourcedDiskWitness
     {

@@ -39,6 +39,10 @@ public interface IPowerShellSession : IAsyncDisposable
         string scriptText, int hoverOffset, CancellationToken cancellationToken = default) =>
         Task.FromResult<string?>(null);
 
+    Task<BufferDefinitionLocation?> GetBufferDefinitionAsync(string scriptText, int caretOffset,
+        DotSourcedDefinitionRequest? workspace = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult<BufferDefinitionLocation?>(null);
+
     Task<DotSourcedDefinitionLocation?> GetDotSourcedDefinitionAsync(
         DotSourcedDefinitionRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult<DotSourcedDefinitionLocation?>(null);

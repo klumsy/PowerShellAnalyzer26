@@ -134,18 +134,18 @@ public partial class DocumentEditorView
                 };
                 menu.Items.Add(item);
             }
-            if (target?.Kind == BreakpointKind.Command && CanRequestDotSourcedDefinition(owner, document))
+            if (target?.Kind == BreakpointKind.Command && runspace is { IsBusy: false, IsDebuggerStopped: false })
             {
                 var definition = new MenuItem
                 {
-                    Header = "Go to Dot-Sourced Definition",
+                    Header = "Go to Definition",
                     InputGesture = new KeyGesture(Key.F12, KeyModifiers.Alt)
                 };
                 definition.Click += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
                     if (IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) && Editor.CaretOffset == caret)
                     {
-                        _ = GoToDotSourcedDefinitionAsync(offset);
+                        _ = GoToDefinitionAsync(offset);
                     }
                 }, DispatcherPriority.Input);
                 menu.Items.Add(definition);

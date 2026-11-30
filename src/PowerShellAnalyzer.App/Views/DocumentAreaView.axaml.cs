@@ -217,6 +217,8 @@ public partial class DocumentAreaView : UserControl
 
     public void ShowGotoLineInActiveEditor() => GetActiveEditorView()?.ShowGotoLineBar();
 
+    internal Task GoToActiveEditorDefinitionAsync() => GetActiveEditorView()?.GoToDefinitionAtCaretAsync() ?? Task.CompletedTask;
+
     public void InsertSnippetIntoActiveEditor(SnippetDefinition snippet)
     {
         if (snippet is null)

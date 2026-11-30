@@ -99,10 +99,8 @@ public sealed class EditorBreakpointMenuUiTests
         async Task<MenuItem> FindMenuItemAsync(string header)
         {
             await UiTestHost.WaitForAsync(() => textView.ContextMenu is { IsOpen: true } menu &&
-                menu.Items.OfType<MenuItem>().Any(item => item.Bounds.Width > 0));
-            var item = Assert.IsType<MenuItem>(Assert.Single(textView.ContextMenu!.Items));
-            Assert.Equal(header, item.Header);
-            return item;
+                menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, header) && item.Bounds.Width > 0));
+            return Assert.Single(textView.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, header));
         }
     }
 

@@ -2,6 +2,11 @@ namespace PowerShellAnalyzer.Application.Models;
 
 public sealed record WorkspaceScriptSnapshot(string SourcePath, string Text, long Revision);
 
+public sealed record BufferDefinitionLocation(string Name, int NameOffset)
+{
+    public IDotSourcedDiskWitness? ImportWitness { get; init; }
+}
+
 public sealed record DotSourcedDefinitionRequest(
     string WorkspaceRoot, WorkspaceScriptSnapshot Caller, int CaretOffset, IReadOnlyList<WorkspaceScriptSnapshot> OpenScripts);
 

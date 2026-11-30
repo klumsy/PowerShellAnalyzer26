@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
@@ -715,6 +716,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     {
         DocumentArea.ShowGotoLineInActiveEditor();
     }
+
+    private void OnGoToDefinitionMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Dispatcher.UIThread.Post(() => _ = DocumentArea.GoToActiveEditorDefinitionAsync(), DispatcherPriority.Input);
 
     private async Task OpenContextHelpAsync(MainWindowViewModel viewModel)
     {

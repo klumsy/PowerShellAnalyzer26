@@ -203,9 +203,9 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         IsDeclarationIn(script.EndBlock, definition, nameToken, tokens, errors, commandStart);
 
     internal static bool IsDeclarationIn(NamedBlockAst? block, FunctionDefinitionAst definition,
-        Token? nameToken, Token[] tokens, ParseError[] errors, int commandStart)
+        Token? nameToken, Token[] tokens, ParseError[] errors, int commandStart, bool allowFilter = false)
     {
-        if (definition.IsFilter || definition.IsWorkflow ||
+        if (definition.IsFilter && !allowFilter || definition.IsWorkflow ||
             !ReferenceEquals(definition.Parent, block) ||
             !IsSimpleName(definition.Name.AsSpan(), allowDots: false) ||
             definition.Extent.EndOffset > commandStart ||

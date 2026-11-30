@@ -152,9 +152,9 @@ public sealed class DotSourcedDefinitionUiTests
             textView.ScrollOffset + new Vector(2, 0);
         Click(shell.Window, textView.TranslatePoint(point, shell.Window)!.Value, MouseButton.Right);
         await UiTestHost.WaitForAsync(() => textView.ContextMenu is { IsOpen: true } menu &&
-            menu.Items.OfType<MenuItem>().Any(item => item.Header as string == "Go to Dot-Sourced Definition" && item.Bounds.Width > 0));
+            menu.Items.OfType<MenuItem>().Any(item => item.Header as string == "Go to Definition" && item.Bounds.Width > 0));
         var definition = Assert.Single(textView.ContextMenu!.Items.OfType<MenuItem>(),
-            item => item.Header as string == "Go to Dot-Sourced Definition");
+            item => item.Header as string == "Go to Definition");
         Assert.Contains(textView.ContextMenu.Items.OfType<MenuItem>(), item => item.Header as string == "Break on Command");
         var popup = TopLevel.GetTopLevel(definition)!;
         Click(popup, definition.TranslatePoint(new Point(definition.Bounds.Width / 2, definition.Bounds.Height / 2), popup)!.Value,
@@ -219,6 +219,45 @@ public sealed class DotSourcedDefinitionUiTests
         else
         {
             Assert.DoesNotContain(owner.Documents, document => document.SourcePath == files.Helper);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DelayedBufferResultCannotMoveAnEditedOrRetiredDocument()
+    {
+        const string source = "function Get-BufferWidget {}\nGet-BufferWidget";
+        var call = source.LastIndexOf("Get-BufferWidget", StringComparison.Ordinal) + 2;
+        var manager = new DelayedDefinitionSessions(captureBuffer: true);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IPowerShellSessionManager>(manager));
+        var owner = shell.ViewModel;
+        var caller = owner.SelectedDocument!;
+        caller.Text = source;
+        var originalRunspace = owner.SelectedRunspace!;
+        await owner.NewRunspaceCommand.ExecuteAsync(null);
+        var otherRunspace = owner.SelectedRunspace!;
+        owner.SelectedRunspace = originalRunspace;
+
+        foreach (var change in new Action[]
+        {
+            () => { caller.Text += "\n# changed"; caller.Text = source; },
+            () => { owner.SelectedRunspace = otherRunspace; owner.SelectedRunspace = originalRunspace; }
+        })
+        {
+            var (_, editor) = await FocusCallerAsync(shell, caller, call);
+            Press(shell.Window, RawInputModifiers.Alt);
+            await UiTestHost.WaitForAsync(() => !manager.BufferRequests.IsEmpty);
+            Assert.True(manager.BufferRequests.TryDequeue(out var request));
+            Assert.Equal(source, request.Source);
+            Assert.Equal(call, request.Offset);
+            Assert.False(request.Token.IsCancellationRequested);
+            change();
+            Assert.True(request.Token.IsCancellationRequested);
+            request.Reply.SetResult(new("Get-BufferWidget", "function ".Length));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.Same(caller, owner.SelectedDocument);
+            Assert.Equal(call, editor.CaretOffset);
+            Assert.False(owner.NavigateSourceBackCommand.CanExecute(null));
         }
     }
 
@@ -353,6 +392,11 @@ public sealed class DotSourcedDefinitionUiTests
         public TaskCompletionSource<DotSourcedDefinitionLocation?> Reply { get; } = new();
     }
 
+    public sealed record PendingBufferDefinition(string Source, int Offset, CancellationToken Token)
+    {
+        public TaskCompletionSource<BufferDefinitionLocation?> Reply { get; } = new();
+    }
+
     private sealed class PendingDiskWitness : IDotSourcedDiskWitness
     {
         public TaskCompletionSource<CancellationToken> Entered { get; } = new();
@@ -365,14 +409,17 @@ public sealed class DotSourcedDefinitionUiTests
         }
     }
 
-    private sealed class DelayedDefinitionSessions : IPowerShellSessionManager
+    private sealed class DelayedDefinitionSessions(bool captureBuffer = false) : IPowerShellSessionManager
     {
         public ConcurrentQueue<PendingDefinition> Requests { get; } = new();
+        public ConcurrentQueue<PendingBufferDefinition> BufferRequests { get; } = new();
 
         public Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken)
         {
             var session = DispatchProxy.Create<IPowerShellSession, DelayedDefinitionSession>();
-            ((DelayedDefinitionSession)(object)session).Requests = Requests;
+            var proxy = (DelayedDefinitionSession)(object)session;
+            proxy.Requests = Requests;
+            proxy.BufferRequests = captureBuffer ? BufferRequests : null;
             return Task.FromResult(session);
         }
 
@@ -382,6 +429,7 @@ public sealed class DotSourcedDefinitionUiTests
     public class DelayedDefinitionSession : DispatchProxy
     {
         public ConcurrentQueue<PendingDefinition> Requests { get; set; } = null!;
+        public ConcurrentQueue<PendingBufferDefinition>? BufferRequests { get; set; }
 
         protected override object? Invoke(MethodInfo? method, object?[]? arguments) => method?.Name switch
         {
@@ -391,9 +439,21 @@ public sealed class DotSourcedDefinitionUiTests
             nameof(IPowerShellSession.GetDrivesAsync) => Task.FromResult<IReadOnlyList<ProviderEntry>>([]),
             nameof(IPowerShellSession.GetPromptTextAsync) => Task.FromResult("PS> "),
             nameof(IPowerShellSession.DisposeAsync) => ValueTask.CompletedTask,
+            nameof(IPowerShellSession.GetBufferDefinitionAsync) => QueueBuffer(arguments!),
             nameof(IPowerShellSession.GetDotSourcedDefinitionAsync) => Queue(arguments!),
             _ => throw new NotSupportedException(method?.Name)
         };
+
+        private Task<BufferDefinitionLocation?> QueueBuffer(object?[] arguments)
+        {
+            if (BufferRequests is null)
+            {
+                return Task.FromResult<BufferDefinitionLocation?>(null);
+            }
+            var request = new PendingBufferDefinition((string)arguments[0]!, (int)arguments[1]!, (CancellationToken)arguments[3]!);
+            BufferRequests.Enqueue(request);
+            return request.Reply.Task;
+        }
 
         private Task<DotSourcedDefinitionLocation?> Queue(object?[] arguments)
         {

@@ -597,7 +597,7 @@ public partial class DocumentEditorView : UserControl
             return;
         }
         TrackCompletionBackspace(e);
-        if (TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDotSourcedDefinitionKey(e) ||
+        if (TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDefinitionKey(e) ||
             TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
             return;
