@@ -12,6 +12,218 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task OwnedTracepointCapturesBeforeAnEntryOrSteppedStatementExactlyOnce(int tracedLine)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("$value = 'before'\n$value = 'after'\n$value\n");
+        await using var owner = new PowerShellSession("owned-stepped-trace");
+        var invocation = Prepare(owner, script, new(tracedLine, Tracepoint: new("before-line", ["value", "$?"])));
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.Equal((script.Path, 1), (entry.ScriptPath, entry.Line));
+        var stop = entry;
+        if (tracedLine == 2)
+        {
+            Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.StepInto));
+            stop = await ReadStopAsync(reader, token, noTraceHits: true);
+            Assert.Equal((script.Path, 2), (stop.ScriptPath, stop.Line));
+            Assert.NotEqual(entry.StopId, stop.StopId);
+        }
+        Assert.False(stop.WasOwnedScriptBreakpoint);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+
+        var events = new List<SessionEvent>();
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            Assert.IsNotType<DebuggerStoppedEvent>(item);
+            events.Add(item);
+        }
+        var summary = Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary;
+        Assert.Empty(summary.Errors);
+        Assert.Equal("after", Assert.Single(summary.OutputObjects));
+        var capture = Assert.Single(events.OfType<TracepointHitEvent>());
+        Assert.IsType<DebuggerResumedEvent>(events[events.IndexOf(capture) + 1]);
+        var hit = capture.Hit;
+        Assert.Equal((script.Path, tracedLine, "before-line"), (hit.Path, hit.Line, hit.Message));
+        Assert.Equal(0, hit.HitCount);
+        Assert.Equal(1, hit.OwnedVisit);
+        var variable = hit.Values[0];
+        Assert.Equal(tracedLine == 2, variable.IsAvailable);
+        if (tracedLine == 2)
+        {
+            Assert.Equal("before", variable.DisplayValue);
+        }
+        Assert.False(hit.Values[1].IsAvailable);
+    }
+
+    [Fact]
+    public async Task SteppedAndNativeVisitsToTheSameOwnedTracepointStayDistinct()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n1,2 | ForEach-Object {\n    $_\n}\n'after'\n");
+        await using var owner = new PowerShellSession("owned-mixed-trace-dispatch");
+        var invocation = Prepare(owner, script, new(3, Tracepoint: new("iteration", ["$_", "$PSItem"])));
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var stop = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.Equal(1, stop.Line);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.StepInto));
+        stop = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.Equal(2, stop.Line);
+        for (var step = 0; step < 5 && stop.Line == 2; step++)
+        {
+            Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.StepInto));
+            stop = await ReadStopAsync(reader, token, noTraceHits: true);
+        }
+        Assert.Equal((script.Path, 3), (stop.ScriptPath, stop.Line));
+        Assert.False(stop.WasOwnedScriptBreakpoint);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+
+        var captured = new List<TracepointHit>();
+        ExecutionCompletedEvent? completion = null;
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            Assert.IsNotType<DebuggerStoppedEvent>(item);
+            if (item is TracepointHitEvent trace) captured.Add(trace.Hit);
+            if (item is ExecutionCompletedEvent completed) completion = completed;
+        }
+        Assert.NotNull(completion);
+        Assert.Empty(completion.Summary.Errors);
+        Assert.Equal(new object[] { "entry", 1, 2, "after" }, completion.Summary.OutputObjects);
+        Assert.Equal(new int?[] { 1, 2 }, captured.Select(hit => hit.OwnedVisit));
+        Assert.Equal(new[] { 0, 1 }, captured.Select(hit => hit.HitCount));
+        Assert.Equal(new[] { "1", "1", "2", "2" }, captured.SelectMany(hit => hit.Values).Select(value => value.DisplayValue));
+        Assert.Single(captured.Select(hit => hit.BreakpointId).Distinct());
+    }
+
+    [Fact]
+    public async Task SteppedTracepointDoesNotCaptureSamePathAndLocationFromAReplacedScript()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'outer entry'\n& $PSCommandPath\n'approved original line'\n");
+        const string replacement = "'replacement entry'\n'replacement middle'\n'unreviewed substitute'\n";
+        await using var owner = new PowerShellSession("owned-stale-stepped-trace");
+        var invocation = Prepare(owner, script, new(3, Tracepoint: new("approved only", [])));
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var stop = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.Equal((script.Path, 1), (stop.ScriptPath, stop.Line));
+        await File.WriteAllTextAsync(script.Path, replacement, token);
+        var debugger = owner.NativeRunspace.Debugger;
+        var point = Assert.IsType<LineBreakpoint>(Assert.Single(debugger.GetBreakpoints()));
+        var replacementBindings = 0;
+        debugger.DebuggerStop += (_, args) =>
+        {
+            if (OwnedDebuggerNativeContext.GetSteppedLineHit(debugger, args, point) is { } binding &&
+                binding.Position.StartScriptPosition.GetFullScript() == replacement)
+            {
+                Interlocked.Increment(ref replacementBindings);
+            }
+        };
+
+        string? StoppedSource() => stop.CallStack.Single(frame => frame.Index == stop.ActiveFrameIndex).DataTips?.SourceText;
+        for (var step = 0; step < 6 && (stop.Line != 3 || StoppedSource() != replacement); step++)
+        {
+            Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.StepInto));
+            stop = await ReadStopAsync(reader, token, noTraceHits: true);
+        }
+
+        Assert.Equal((script.Path, 3, 1), (stop.ScriptPath, stop.Line, stop.Column));
+        Assert.Equal(replacement, StoppedSource());
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        var events = new List<SessionEvent>();
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            Assert.IsNotType<DebuggerStoppedEvent>(item);
+            events.Add(item);
+        }
+        var summary = Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary;
+        Assert.Empty(summary.Errors);
+        Assert.Equal(new object[] { "outer entry", "replacement entry", "replacement middle", "unreviewed substitute", "approved original line" },
+            summary.OutputObjects);
+        // PowerShell rebinds the point to the substitute's compiled array. The
+        // native step witness still matches it, but the approved text does not.
+        Assert.Equal(1, Volatile.Read(ref replacementBindings));
+        Assert.DoesNotContain(events, item => item is TracepointHitEvent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnedTraceDoesNotCaptureTheEngineInjectedStopContext(bool step)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n$null -eq $PSDebugContext\n");
+        await using var owner = new PowerShellSession("owned-trace-no-injected-locals");
+        var invocation = Prepare(owner, script, new(2, Tracepoint: new("debug context", ["$pSdebugContext"])));
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var stop = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.Equal(1, stop.Line);
+        if (step)
+        {
+            Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.StepInto));
+            stop = await ReadStopAsync(reader, token, noTraceHits: true);
+            Assert.Equal(2, stop.Line);
+        }
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        var events = new List<SessionEvent>();
+        await foreach (var item in reader.ReadAllAsync(token)) events.Add(item);
+        Assert.DoesNotContain(events, item => item is DebuggerStoppedEvent or ErrorReceivedEvent);
+        Assert.Equal(new object[] { "entry", true }, Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
+        var value = Assert.Single(Assert.Single(events.OfType<TracepointHitEvent>()).Hit.Values);
+        Assert.False(value.IsAvailable);
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("detach")]
+    [InlineData("cancel")]
+    public async Task RetiringAnExactSteppedTraceStopDoesNotPublishItsSnapshot(string decision)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var cancellation = new CancellationTokenSource();
+        using var script = new Script("'earlier'\n'only if continued'\n");
+        await using var owner = new PowerShellSession("owned-retired-trace");
+        var invocation = Prepare(owner, script, new(2, Tracepoint: new("not published", [])));
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, cancellation.Token);
+        var entry = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.StepInto));
+        var step = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.Equal((script.Path, 2), (step.ScriptPath, step.Line));
+        Assert.False(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        switch (decision)
+        {
+            case "detach":
+                Assert.True(lease.TryDetach(step.StopId));
+                break;
+            case "cancel":
+                await cancellation.CancelAsync().WaitAsync(token);
+                break;
+            default:
+                Assert.True(lease.TryResume(step.StopId, DebugResumeActionKind.Stop));
+                break;
+        }
+
+        var events = new List<SessionEvent>();
+        await foreach (var item in reader.ReadAllAsync(token)) events.Add(item);
+        Assert.DoesNotContain(events, item => item is TracepointHitEvent or DebuggerStoppedEvent);
+        var summary = Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary;
+        Assert.Equal(decision != "detach", summary.WasStopped);
+        Assert.Equal(decision == "detach" ? new object[] { "earlier", "only if continued" } : ["earlier"], summary.OutputObjects);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task OwnedTracepointsCaptureOnlyWhileTheExactInvocationIsAttached(bool detachAtEntry)
@@ -1452,13 +1664,18 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.Equal(original, Assert.Single(workbench.GetBreakpointSnapshot()));
     }
 
-    private static async Task<DebugStopInfo> ReadStopAsync(ChannelReader<SessionEvent> events, CancellationToken token)
+    private static async Task<DebugStopInfo> ReadStopAsync(ChannelReader<SessionEvent> events, CancellationToken token,
+        bool noTraceHits = false)
     {
         await foreach (var item in events.ReadAllAsync(token))
         {
             if (item is DebuggerStoppedEvent stopped)
             {
                 return stopped.StopInfo;
+            }
+            if (noTraceHits)
+            {
+                Assert.IsNotType<TracepointHitEvent>(item);
             }
             Assert.IsNotType<ExecutionCompletedEvent>(item);
         }

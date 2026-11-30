@@ -328,6 +328,7 @@ public sealed partial class PowerShellSession
         internal int ReleaseLine { get; } = FindBridgePredicateLine(point.Action, conditionKey, nameof(OwnedBreakpointHitAction.ReleaseCondition));
         internal int? AdmittedHitCount { get; set; } // _debugSync
         internal int? UnverifiedConditionHitCount { get; set; } // _debugSync
+        internal int TraceVisitCount { get; set; } // _debugSync; includes verified visits skipped by native stepping
 
         private static int FindBridgePredicateLine(ScriptBlock? action, string? key, string method)
         {

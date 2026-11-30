@@ -88,7 +88,9 @@ public sealed class TracepointHitViewModel(int number, TracepointHit hit, DateTi
     public string Location => CanNavigate ? $"{System.IO.Path.GetFileName(Path)}:{Line}" : "Source unavailable";
     public string Time => timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
     public string Description { get; } = string.IsNullOrWhiteSpace(hit.Message) ? $"Tracepoint #{hit.BreakpointId}" : hit.Message;
-    public string HitDetails { get; } = $"Breakpoint #{hit.BreakpointId}, native hit {hit.HitCount}";
+    public string HitDetails { get; } = hit.OwnedVisit is { } visit
+        ? $"Breakpoint #{hit.BreakpointId}, owned visit {visit}"
+        : $"Breakpoint #{hit.BreakpointId}, native hit {hit.HitCount}";
     public IReadOnlyList<TracepointValue> Values { get; } = hit.Values;
     public bool HasValues => Values.Count > 0;
     public bool CanNavigate => Line > 0 && System.IO.Path.IsPathFullyQualified(Path);

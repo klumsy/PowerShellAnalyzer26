@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Reflection;
@@ -12,6 +13,12 @@ internal static class OwnedDebuggerNativeContext
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private const int UnderbarSlot = 0;
     private static readonly Assembly Engine = typeof(InvocationInfo).Assembly;
+    private static readonly Type? NativeDebugger = Engine.GetType("System.Management.Automation.ScriptDebugger");
+    private static readonly FieldInfo? NativeStepBreakpoints =
+        NativeDebugger?.GetField("s_emptyBreakpointList", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly FieldInfo? NativeCurrentStop = NativeDebugger?.GetField("_currentInvocationInfo", PrivateInstance);
+    private static readonly PropertyInfo? BreakpointList =
+        typeof(ReadOnlyCollection<Breakpoint>).GetProperty("Items", PrivateInstance);
     private static readonly FieldInfo? NativePosition = typeof(InvocationInfo).GetField("_scriptPosition", PrivateInstance);
     private static readonly PropertyInfo? FrameContext = typeof(CallStackFrame).GetProperty("FunctionContext", PrivateInstance);
     private static readonly FieldInfo? ContextScriptBlock = FrameContext?.PropertyType.GetField("_scriptBlock", PrivateInstance);
@@ -20,6 +27,12 @@ internal static class OwnedDebuggerNativeContext
     private static readonly PropertyInfo? BreakpointSequencePoints = typeof(LineBreakpoint).GetProperty("SequencePoints", PrivateInstance);
     private static readonly PropertyInfo? BreakpointSequenceIndex = typeof(LineBreakpoint).GetProperty("SequencePointIndex", PrivateInstance);
     private static readonly FieldInfo? ContextTuple = FrameContext?.PropertyType.GetField("_localsTuple", PrivateInstance);
+    private static readonly FieldInfo? ContextExecution = FrameContext?.PropertyType.GetField("_executionContext", PrivateInstance);
+    private static readonly PropertyInfo? EngineState = ContextExecution?.FieldType.GetProperty("EngineSessionState", PrivateInstance);
+    private static readonly PropertyInfo? CurrentScope = EngineState?.PropertyType.GetProperty("CurrentScope", PrivateInstance);
+    private static readonly PropertyInfo? ScopeTuple = CurrentScope?.PropertyType.GetProperty("LocalsTuple", PrivateInstance);
+    private static readonly PropertyInfo? ScopeDottedTuples = CurrentScope?.PropertyType.GetProperty("DottedScopes", PrivateInstance);
+    private static readonly FieldInfo? ScopeVariables = CurrentScope?.PropertyType.GetField("_variables", PrivateInstance);
     private static readonly Type? TupleType = Engine.GetType("System.Management.Automation.MutableTuple");
     private static readonly FieldInfo? TupleValuesSet = TupleType?.GetField("_valuesSet", PrivateInstance);
     private static readonly MethodInfo? TupleGetValue = TupleType?.GetMethod("GetValue", [typeof(int)]);
@@ -45,18 +58,72 @@ internal static class OwnedDebuggerNativeContext
 
             // The immediately suspended script frame must be at this point, not at a
             // matching caller or a nearby line chosen by the engine's binding heuristics.
-            var hit = frames.Current;
-            return FrameContext?.GetValue(hit) is { } hitContext &&
-                BreakpointSequencePoints?.GetValue(point) is IScriptExtent[] sequence &&
-                ReferenceEquals(ContextSequencePoints?.GetValue(hitContext), sequence) &&
-                BreakpointSequenceIndex?.GetValue(point) is int index && (uint)index < (uint)sequence.Length &&
-                ContextSequenceIndex?.GetValue(hitContext) is int current && current == index
-                ? (hit, sequence[index]) : null;
+            return GetBoundPoint(point, frames.Current);
         }
         catch (Exception error) when (IsTupleLookupFailure(error))
         {
             return null;
         }
+    }
+
+    internal static (CallStackFrame Frame, IScriptExtent Position)? GetSteppedLineHit(Debugger debugger,
+        DebuggerStopEventArgs stop, LineBreakpoint point)
+    {
+        try
+        {
+            // The pinned engine passes this exact backing list only in the sequence-point
+            // branch that skips breakpoint dispatch. An arbitrary empty stop isn't proof.
+            if (NativeDebugger != debugger.GetType() || stop.Breakpoints.Count != 0 ||
+                NativeStepBreakpoints?.GetValue(null) is not List<Breakpoint> nativeStepList ||
+                !ReferenceEquals(BreakpointList?.GetValue(stop.Breakpoints), nativeStepList) ||
+                !ReferenceEquals(NativeCurrentStop?.GetValue(debugger), stop.InvocationInfo) ||
+                debugger.GetDebuggerStopArgs() is not { } nativeStop ||
+                !ReferenceEquals(nativeStop.InvocationInfo, stop.InvocationInfo) ||
+                !ReferenceEquals(BreakpointList?.GetValue(nativeStop.Breakpoints), nativeStepList) ||
+                GetSequencePoint(stop.InvocationInfo) is not { } position ||
+                debugger.GetCallStack().FirstOrDefault() is not { } frame ||
+                !ReferenceEquals(frame.Position, position) ||
+                GetBoundPoint(point, frame, requireTuple: true) is not { } hit || !ReferenceEquals(hit.Position, position))
+            {
+                return null;
+            }
+            return hit;
+        }
+        catch (Exception error) when (IsTupleLookupFailure(error))
+        {
+            return null;
+        }
+    }
+
+    private static (CallStackFrame Frame, IScriptExtent Position)? GetBoundPoint(LineBreakpoint point, CallStackFrame frame,
+        bool requireTuple = false) =>
+        point.Enabled && FrameContext?.GetValue(frame) is { } context &&
+        (!requireTuple || ContextTuple?.GetValue(context) is not null) &&
+        BreakpointSequencePoints?.GetValue(point) is IScriptExtent[] sequence &&
+        ReferenceEquals(ContextSequencePoints?.GetValue(context), sequence) &&
+        BreakpointSequenceIndex?.GetValue(point) is int index && (uint)index < (uint)sequence.Length &&
+        ContextSequenceIndex?.GetValue(context) is int current && current == index
+            ? (frame, sequence[index]) : null;
+
+    internal static IReadOnlyDictionary<string, PSVariable>? GetCurrentFrameStoredVariables(CallStackFrame frame)
+    {
+        try
+        {
+            // In unoptimized scripts, dynamically assigned locals live in the local
+            // table rather than the tuple returned by GetFrameVariables().
+            if (FrameContext?.GetValue(frame) is { } context && ContextTuple?.GetValue(context) is { } tuple &&
+                ContextExecution?.GetValue(context) is { } execution && EngineState?.GetValue(execution) is { } session &&
+                CurrentScope?.GetValue(session) is { } scope && ScopeDottedTuples?.GetValue(scope) is IEnumerable dotted &&
+                ReferenceEquals(tuple, dotted.Cast<object>().FirstOrDefault() ?? ScopeTuple?.GetValue(scope)))
+            {
+                return ScopeVariables?.GetValue(scope) as IReadOnlyDictionary<string, PSVariable>;
+            }
+        }
+        catch (Exception error) when (IsTupleLookupFailure(error))
+        {
+            // No proved dynamic scope; tuple locals are still available.
+        }
+        return null;
     }
 
     internal static InjectedBreakpointSlot? FindInjectedBreakpointSlot(CallStackFrame action, LineBreakpoint point)

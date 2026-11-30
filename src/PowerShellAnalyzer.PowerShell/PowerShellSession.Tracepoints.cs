@@ -156,12 +156,55 @@ public sealed partial class PowerShellSession
     }
 
     private bool CanCaptureOwnedTracepoint(OwnedScriptBreakpointBinding binding, ChannelWriter<SessionEvent> writer) =>
-        ReferenceEquals(_activeEventWriter, writer) && binding.Invocation.EntryPublished &&
-        ReferenceEquals(binding.Invocation.EntryExecutionThread, Thread.CurrentThread) &&
-        binding.Invocation.Lease is { } lease && OwnsRunningInvocation(lease);
+        CanCaptureOwnedTracepoint(binding.Invocation, writer) && binding.Invocation.EntryPublished;
+
+    // Caller holds _debugSync. Before entry is published the native stop must establish
+    // its own exact frame; subsequent snapshots also require the established owner thread.
+    private bool CanCaptureOwnedTracepoint(OwnedDebugInvocation invocation, ChannelWriter<SessionEvent> writer) =>
+        ReferenceEquals(_activeEventWriter, writer) &&
+        (!invocation.EntryPublished || ReferenceEquals(invocation.EntryExecutionThread, Thread.CurrentThread)) &&
+        invocation.Lease is { } lease && OwnsRunningInvocation(lease);
+
+    private PendingSteppedTrace? SnapshotSteppedTrace(OwnedDebugInvocation invocation, DebuggerStopEventArgs stop,
+        ChannelWriter<SessionEvent> writer)
+    {
+        if (stop.Breakpoints.Count != 0 || _tracepointHits > TracepointHitLimit ||
+            invocation.Request.SourcePath is not { } expectedPath || !SameBreakpointPath(stop.InvocationInfo.ScriptName, expectedPath) ||
+            invocation.NativeBreakpoints.FirstOrDefault(binding => binding.IsTracepoint &&
+                binding.Point.Line == stop.InvocationInfo.ScriptLineNumber &&
+                binding.Point.Column == stop.InvocationInfo.OffsetInLine) is not { } binding)
+        {
+            return null;
+        }
+        lock (_debugSync)
+        {
+            if (_debuggerPauseRequested || !CanCaptureOwnedTracepoint(invocation, writer)) return null;
+        }
+
+        var point = binding.Point;
+        var debugger = _runspace.Debugger;
+        if (!ReferenceEquals(debugger.GetBreakpoint(point.Id), point) ||
+            GetTracepointRegistration(point) is not { } registration || !ReferenceEquals(registration.Owned, binding) ||
+            OwnedDebuggerNativeContext.GetSteppedLineHit(debugger, stop, point) is not { } hit ||
+            hit.Position is not { File: { Length: > 0 } path } ||
+            !SameBreakpointPath(path, point.Script) ||
+            (hit.Position.StartLineNumber, hit.Position.StartColumnNumber) != (point.Line, point.Column) ||
+            !string.Equals(hit.Position.StartScriptPosition.GetFullScript(), invocation.Request.ExpectedSavedFileText,
+                StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // Collect before debugger commands can change the paused scope. The stored
+        // frame is exact; inherited lookup and debugger-modified automatic values are not.
+        var values = _tracepointHits == TracepointHitLimit ? [] :
+            ReadTracepointValues(registration, hit.Frame, hitSessionState: null, executionStatus: null,
+                OwnedDebuggerNativeContext.GetCurrentFrameStoredVariables(hit.Frame));
+        return new(binding, registration, values);
+    }
 
     private static TracepointValue[] ReadTracepointValues(TracepointRegistration registration, CallStackFrame frame,
-        SessionState hitSessionState, bool executionStatus)
+        SessionState? hitSessionState, bool? executionStatus, IReadOnlyDictionary<string, PSVariable>? exactScopeVariables = null)
     {
         var values = new TracepointValue[registration.LookupNames.Length];
         if (values.Length != 0)
@@ -173,15 +216,25 @@ public sealed partial class PowerShellSession
                 var lookup = registration.LookupNames[index];
                 if (lookup == "?")
                 {
-                    values[index] = new TracepointValue(name, "System.Boolean", executionStatus.ToString(), true);
+                    values[index] = executionStatus is { } status
+                        ? new TracepointValue(name, "System.Boolean", status.ToString(), true)
+                        : new TracepointValue(name, string.Empty, "<unavailable>", false);
                     continue;
                 }
 
-                var variable = frameVariables.GetValueOrDefault(lookup);
+                // PowerShell injects this variable before raising the stop event and
+                // removes it before resuming. It is not a value at the traced statement.
+                if (executionStatus is null && lookup.Equals("PSDebugContext", StringComparison.OrdinalIgnoreCase))
+                {
+                    values[index] = new TracepointValue(name, string.Empty, "<unavailable>", false);
+                    continue;
+                }
+
+                var variable = frameVariables.GetValueOrDefault(lookup) ?? exactScopeVariables?.GetValueOrDefault(lookup);
                 // The action has a child scope. Its own automatic variables are not hit values.
                 if (variable is null && !ActionAutomaticVariables.Contains(lookup))
                 {
-                    variable = hitSessionState.PSVariable.Get(lookup);
+                    variable = hitSessionState?.PSVariable.Get(lookup);
                 }
 
                 if (variable is null || !IsStoredDebuggerVariable(variable))
@@ -209,7 +262,10 @@ public sealed partial class PowerShellSession
             return;
         }
         WriteEvent(writer, new TracepointHitEvent(new TracepointHit(breakpoint.Id, breakpoint.HitCount,
-            breakpoint.Script, breakpoint.Line, registration.Info.Message, Array.AsReadOnly(values)), timestamp));
+            breakpoint.Script, breakpoint.Line, registration.Info.Message, Array.AsReadOnly(values))
+        {
+            OwnedVisit = registration.Owned is { } binding ? ++binding.TraceVisitCount : null
+        }, timestamp));
     }
 
     private static readonly HashSet<string> ActionAutomaticVariables = new(StringComparer.OrdinalIgnoreCase)
@@ -229,6 +285,9 @@ public sealed partial class PowerShellSession
     }
 
     private sealed record TracepointDefinition(TracepointInfo Info, string[] LookupNames);
+
+    private sealed record PendingSteppedTrace(OwnedScriptBreakpointBinding Binding, TracepointRegistration Registration,
+        TracepointValue[] Values);
 
     private sealed record TracepointRegistration(int BreakpointId, TracepointDefinition Definition, OwnedScriptBreakpointBinding? Owned)
     {

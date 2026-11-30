@@ -1548,6 +1548,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         ClearRunToCursorBreakpoint();
         // A default can step into a real frame before the next default's frameless sequence point.
         var parameterStop = ownedInvocation is not null ? TryBuildOwnedParameterDefaultStop(ownedInvocation, eventArgs) : null;
+        var steppedTrace = ownedInvocation is not null && parameterStop is null
+            ? SnapshotSteppedTrace(ownedInvocation, eventArgs, writer)
+            : null;
         var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
         if (reachedCursor)
         {
@@ -1738,6 +1741,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     if (resumeSource.Task.IsCompleted)
                     {
                         action = resumeSource.Task.GetAwaiter().GetResult();
+                        // The snapshot is scoped to this callback, not a line or a native hit
+                        // count. Detach also returns Continue, but retires the lease first.
+                        if ((action is DebugResumeActionKind.Continue or DebugResumeActionKind.StepInto or
+                                DebugResumeActionKind.StepOver or DebugResumeActionKind.StepOut) &&
+                            steppedTrace is { } trace && !stopInfo.WasPauseRequested && CanCaptureOwnedTracepoint(trace.Binding, writer))
+                        {
+                            PublishTracepoint(writer, trace.Binding.Point, trace.Registration, trace.Values);
+                        }
                         break;
                     }
 
