@@ -112,7 +112,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunRegion8Command = CreateRegionCommand(8);
         RunRegion9Command = CreateRegionCommand(9);
         ContinueDebugCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.Continue), CanResumeDebugger);
-        StepIntoCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepInto), CanResumeDebugger);
+        StepIntoCommand = new AsyncRelayCommand(StepIntoAsync, CanStepInto);
         StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
         StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
         EvaluateWatchExpressionCommand = new AsyncRelayCommand(EvaluateWatchExpressionAsync, CanAddOrUpdateWatchExpression);
@@ -835,11 +835,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 AddToHistory: true)).ConfigureAwait(false);
     }
 
-    private async Task DebugDocumentAsync()
+    private Task DebugDocumentAsync() => LaunchDebugDocumentAsync(stepAtEntry: false);
+
+    private async Task LaunchDebugDocumentAsync(bool stepAtEntry)
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
-        if (runspace is null || document is null)
+        if (runspace is null || document is null || (stepAtEntry && runspace.IsBusy))
         {
             return;
         }
@@ -876,7 +878,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 debugSourcePath,
                 AddToHistory: true,
                 StartInDebugger: true,
-                FileTextOverride: fileTextOverride)).ConfigureAwait(false);
+                FileTextOverride: fileTextOverride,
+                StepAtEntry: stepAtEntry)).ConfigureAwait(false);
     }
 
     private async Task StartOrContinueDebugAsync()
@@ -889,6 +892,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await DebugDocumentAsync().ConfigureAwait(false);
     }
+
+    private Task StepIntoAsync() => SelectedRunspace?.IsDebuggerStopped == true
+        ? ResumeDebuggerAsync(DebugResumeActionKind.StepInto)
+        : LaunchDebugDocumentAsync(stepAtEntry: true);
 
     private async Task ParseDocumentAsync()
     {
@@ -2551,6 +2558,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         (!string.IsNullOrWhiteSpace(SelectedRunspace.WatchExpressionInput) || SelectedRunspace.SelectedWatchEntry is not null);
 
     private bool CanResumeDebugger() => SelectedRunspace?.IsDebuggerStopped == true;
+
+    private bool CanStepInto() => CanResumeDebugger() ||
+        (SelectedRunspace is { IsBusy: false } && SelectedDocument is not null);
 
     private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
 

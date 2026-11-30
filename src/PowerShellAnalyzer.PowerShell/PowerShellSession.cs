@@ -38,6 +38,7 @@ public sealed class PowerShellSession : IPowerShellSession
     private DebugStopInfo? _currentDebugStopInfo;
     private System.Management.Automation.PowerShell? _activePowerShell;
     private ChannelWriter<SessionEvent>? _activeEventWriter;
+    private volatile DebuggerEntry? _debuggerEntry;
     private TaskCompletionSource<DebugResumeActionKind>? _debugResumeSource;
     private bool _isDebuggerStopped;
     private bool _disposed;
@@ -61,7 +62,12 @@ public sealed class PowerShellSession : IPowerShellSession
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.FileTextOverride is not null)
+        if (request.StepAtEntry && request.Kind != ExecutionKind.File)
+        {
+            throw new ArgumentException("Stepping at entry requires a file execution.", nameof(request));
+        }
+
+        if (request.FileTextOverride is not null || request.StepAtEntry)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
         }
@@ -142,15 +148,22 @@ public sealed class PowerShellSession : IPowerShellSession
 
         WriteEvent(channel.Writer, new ExecutionStartedEvent(request.DisplayName ?? request.Kind.ToString(), DateTimeOffset.UtcNow));
 
+        var debuggerEntry = request.StepAtEntry
+            ? new DebuggerEntry(powerShell.Commands.Commands.FirstOrDefault(static command => command.IsScript)?.CommandText)
+            : null;
         lock (_pipelineSync)
         {
             _activePowerShell = powerShell;
+            _debuggerEntry = debuggerEntry;
         }
 
         _ = Task.Run(() =>
         {
             try
             {
+                using var entryCancellation = debuggerEntry is null ? default :
+                    cancellationToken.Register(() => TryStopDebuggerEntry(debuggerEntry));
+
                 if (request.FileTextOverride is not null)
                 {
                     // Keep the saved file's identity for breakpoint binding and $PSScriptRoot.
@@ -166,11 +179,16 @@ public sealed class PowerShellSession : IPowerShellSession
                 IAsyncResult asyncResult;
                 lock (_pipelineSync)
                 {
-                    if (_disposed || cancellationToken.IsCancellationRequested ||
+                    if (_disposed || cancellationToken.IsCancellationRequested || debuggerEntry?.StopRequested == true ||
                         powerShell.InvocationStateInfo.State == PSInvocationState.Stopped)
                     {
                         stopped = true;
                         return;
+                    }
+
+                    if (debuggerEntry is not null)
+                    {
+                        _runspace.Debugger.SetDebuggerStepMode(true);
                     }
 
                     asyncResult = powerShell.BeginInvoke();
@@ -215,7 +233,7 @@ public sealed class PowerShellSession : IPowerShellSession
 
                 var summary = new ExecutionSummary(
                     request.ScriptText,
-                    stopped,
+                    stopped || debuggerEntry?.WasStoppedInDebugger == true,
                     outputObjects.AsReadOnly(),
                     errors.AsReadOnly());
 
@@ -224,6 +242,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 lock (_pipelineSync)
                 {
                     _activePowerShell = null;
+                    _debuggerEntry = null;
                 }
 
                 powerShell.Dispose();
@@ -242,7 +261,7 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (TryResumeDebugger(DebugResumeActionKind.Stop))
+        if (TryStopDebuggerEntry() || TryResumeDebugger(DebugResumeActionKind.Stop))
         {
             return Task.CompletedTask;
         }
@@ -268,6 +287,27 @@ public sealed class PowerShellSession : IPowerShellSession
                 }
             }
         }, cancellationToken);
+    }
+
+    private bool TryStopDebuggerEntry(DebuggerEntry? expectedEntry = null)
+    {
+        lock (_pipelineSync)
+        {
+            if (_debuggerEntry is not { } entry || _activePowerShell is not { } pipeline ||
+                (expectedEntry is not null && !ReferenceEquals(expectedEntry, entry)))
+            {
+                return false;
+            }
+
+            entry.StopRequested = true;
+            if (!TryResumeDebugger(DebugResumeActionKind.Stop) && pipeline.InvocationStateInfo.State == PSInvocationState.Running)
+            {
+                // Do not wait here: a debugger stop may be entering the handler on the pipeline thread.
+                pipeline.BeginStop(null, null);
+            }
+
+            return true;
+        }
     }
 
     public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default)
@@ -890,11 +930,36 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private void HandleDebuggerStop(object? sender, DebuggerStopEventArgs eventArgs)
     {
+        var entry = _debuggerEntry;
+        if (entry?.TryApplyRequestedStop(eventArgs) == true)
+        {
+            return;
+        }
+
+        if (entry?.WrapperScript is { } wrapperScript)
+        {
+            // Verify the actual stopped frame, not just a missing file path or a wrapper somewhere in the stack.
+            if (eventArgs.Breakpoints.Count == 0 && string.IsNullOrEmpty(eventArgs.InvocationInfo.ScriptName) &&
+                _runspace.Debugger.GetCallStack().FirstOrDefault()?.Position?.StartScriptPosition.GetFullScript() == wrapperScript)
+            {
+                eventArgs.ResumeAction = DebuggerResumeAction.StepInto;
+                return;
+            }
+
+            entry.WrapperScript = null;
+        }
+
         var stopInfo = BuildDebugStopInfo(eventArgs);
         var resumeSource = new TaskCompletionSource<DebugResumeActionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         lock (_debugSync)
         {
+            if (entry?.TryApplyRequestedStop(eventArgs) == true)
+            {
+                _debugVariableValues.Clear();
+                return;
+            }
+
             _debugResumeSource = resumeSource;
             _isDebuggerStopped = true;
             _currentDebugStopInfo = stopInfo;
@@ -956,7 +1021,32 @@ public sealed class PowerShellSession : IPowerShellSession
             _ => DebuggerResumeAction.Continue
         };
 
+        if (entry is not null && action == DebugResumeActionKind.Stop)
+        {
+            // Native debugger Stop can end the script without a PipelineStoppedException.
+            entry.WasStoppedInDebugger = true;
+        }
+
         WriteEvent(_activeEventWriter, new DebuggerResumedEvent(action, DateTimeOffset.UtcNow));
+    }
+
+    private sealed class DebuggerEntry(string? wrapperScript)
+    {
+        public string? WrapperScript { get; set; } = wrapperScript;
+        public volatile bool StopRequested;
+        public bool WasStoppedInDebugger { get; set; }
+
+        public bool TryApplyRequestedStop(DebuggerStopEventArgs eventArgs)
+        {
+            if (!StopRequested)
+            {
+                return false;
+            }
+
+            eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+            WasStoppedInDebugger = true;
+            return true;
+        }
     }
 
     private void HandleBreakpointUpdated(object? sender, BreakpointUpdatedEventArgs eventArgs)
