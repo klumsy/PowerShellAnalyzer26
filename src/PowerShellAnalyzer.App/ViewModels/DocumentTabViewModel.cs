@@ -12,11 +12,6 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         _title = title;
         _text = text;
         _sourcePath = sourcePath;
-        ParseIssues.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(HasParseIssues));
-            OnPropertyChanged(nameof(StateSummary));
-        };
         BreakpointLines.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(HasBreakpoints));
@@ -101,17 +96,25 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
 
     private string _parseSummary = "Parse ready.";
+    private IReadOnlyList<ParseIssueViewModel> _parseIssues = [];
 
-    public string ParseSummary
-    {
-        get => _parseSummary;
-        set => SetProperty(ref _parseSummary, value);
-    }
+    public string ParseSummary => _parseSummary;
 
-    public ObservableCollection<ParseIssueViewModel> ParseIssues { get; } = [];
+    public IReadOnlyList<ParseIssueViewModel> ParseIssues => _parseIssues;
 
     public bool HasParseIssues => ParseIssues.Count > 0;
 
+    internal void SetParseFeedback(string summary, IReadOnlyList<ParseIssueViewModel> issues)
+    {
+        ActiveParseIssue = null;
+        if (SetProperty(ref _parseIssues, issues, nameof(ParseIssues)))
+        {
+            OnPropertyChanged(nameof(HasParseIssues));
+            OnPropertyChanged(nameof(StateSummary));
+        }
+
+        SetProperty(ref _parseSummary, summary, nameof(ParseSummary));
+    }
     public ObservableCollection<int> BreakpointLines { get; } = [];
 
     private IReadOnlyList<int> _disabledBreakpointLines = [];
@@ -253,7 +256,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public bool HasActiveParseIssue => ActiveParseIssue is not null;
 
-    public string ActiveParseIssueSummary => ActiveParseIssue?.InlineSummary ?? "No issue at caret.";
+    public string ActiveParseIssueSummary => ActiveParseIssue?.DisplayText ?? "No issue at caret.";
 
     public string StateSummary
     {

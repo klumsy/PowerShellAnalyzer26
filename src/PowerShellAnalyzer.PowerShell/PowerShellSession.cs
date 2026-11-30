@@ -395,22 +395,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
     }
 
-    public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        Parser.ParseInput(scriptText, out _, out var parseErrors);
-
-        IReadOnlyList<ParseIssue> issues = parseErrors
-            .Select(error => new ParseIssue(
-                error.Message,
-                error.Extent.StartLineNumber,
-                error.Extent.StartColumnNumber,
-                error.Extent.Text))
-            .ToArray();
-
-        return Task.FromResult(issues);
-    }
+    public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
+        PowerShellScriptParseService.ParseOnWorkerAsync(scriptText, cancellationToken);
 
     public Task<IReadOnlyList<CompletionItem>> CompleteAsync(
         string scriptText,

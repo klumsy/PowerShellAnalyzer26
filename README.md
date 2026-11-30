@@ -15,6 +15,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 ## What you can do with it
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, snippets, and a file explorer.
+- Use [live editor parse diagnostics](docs/screenshots/live-editor-diagnostics.png) to jump to syntax issues by line and column. Press `F8` to parse the current buffer without running it.
 - Keep several runspaces open. Each has its own console transcript, provider browser, help view, and results.
 - Follow live pipeline, progress, and diagnostic output. Inspect the original objects in grouped or hierarchical grids and the property pane.
 - View XML, render HTML with `Out-PSAhtml`, and plot numeric output with `Out-PSAchart`.

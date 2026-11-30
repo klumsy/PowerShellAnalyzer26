@@ -10,6 +10,7 @@ using PowerShellAnalyzer.Application;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Infrastructure;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -468,6 +469,7 @@ public sealed class DebuggerWatchRequestTests
         using var services = new ServiceCollection()
             .AddPowerShellAnalyzerApplication()
             .AddPowerShellAnalyzerInfrastructure(contentRoot)
+            .AddSingleton<IScriptParseService, PowerShellScriptParseService>()
             .BuildServiceProvider();
         var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, session, contentRoot);
         await viewModel.InitializeAsync();

@@ -1,28 +1,18 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
-public sealed class ParseIssueViewModel
+public sealed class ParseIssueViewModel(ParseIssue issue)
 {
-    public ParseIssueViewModel(string message, int line, int column, string extentText)
-    {
-        Message = message;
-        Line = line;
-        Column = column;
-        ExtentText = extentText;
-    }
+    public string Message => issue.Message;
 
-    public string Message { get; }
+    public int Line => issue.Line;
 
-    public int Line { get; }
+    public int Column => issue.Column;
 
-    public int Column { get; }
+    public int StartOffset => issue.StartOffset;
 
-    public string ExtentText { get; }
-
-    public int SpanLength => Math.Max(1, string.IsNullOrWhiteSpace(ExtentText) ? 1 : ExtentText.Length);
-
-    public int EndColumn => Column + SpanLength;
+    public int EndOffset => issue.EndOffset;
 
     public string DisplayText => $"Ln {Line}, Col {Column}: {Message}";
-
-    public string InlineSummary => $"Ln {Line}, Col {Column}: {Message}";
 }

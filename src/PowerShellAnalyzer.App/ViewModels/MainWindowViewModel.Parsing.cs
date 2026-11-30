@@ -1,0 +1,173 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using PowerShellAnalyzer.Application.Abstractions;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private static readonly TimeSpan AutoParseDelay = TimeSpan.FromMilliseconds(350);
+    private readonly IScriptParseService _scriptParseService;
+    private readonly Dictionary<DocumentTabViewModel, ParseRequest?> _documentParses = [];
+    private bool _autoParse = true;
+
+    public bool AutoParse
+    {
+        get => _autoParse;
+        set
+        {
+            if (!SetProperty(ref _autoParse, value) || _isDisposing)
+            {
+                return;
+            }
+
+            foreach (var (document, request) in _documentParses.ToArray())
+            {
+                if (value && request is null)
+                {
+                    QueueAutoParse(document);
+                }
+                else if (!value && request is { Automatic: true })
+                {
+                    CancelDocumentParse(document);
+                    document.SetParseFeedback("Auto Parse off. Press F8 to parse.", []);
+                }
+            }
+        }
+    }
+
+    private void OnParseDocumentsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        foreach (var document in _documentParses.Keys.Where(document => !Documents.Contains(document)).ToArray())
+        {
+            document.PropertyChanged -= OnParseDocumentChanged;
+            CancelDocumentParse(document);
+            _documentParses.Remove(document);
+        }
+
+        foreach (var document in Documents)
+        {
+            if (_documentParses.TryAdd(document, null))
+            {
+                document.PropertyChanged += OnParseDocumentChanged;
+                QueueAutoParse(document);
+            }
+        }
+    }
+
+    private void OnParseDocumentChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DocumentTabViewModel.Text) && sender is DocumentTabViewModel document)
+        {
+            QueueAutoParse(document);
+        }
+    }
+
+    private void QueueAutoParse(DocumentTabViewModel document)
+    {
+        if (_isDisposing)
+        {
+            return;
+        }
+
+        if (AutoParse)
+        {
+            _ = StartDocumentParse(document, automatic: true);
+        }
+        else
+        {
+            CancelDocumentParse(document);
+            document.SetParseFeedback("Auto Parse off. Press F8 to parse.", []);
+        }
+    }
+
+    private Task ParseDocumentAsync() =>
+        !_isDisposing && SelectedDocument is { } document && _documentParses.ContainsKey(document)
+            ? StartDocumentParse(document, automatic: false)
+            : Task.CompletedTask;
+
+    private Task StartDocumentParse(DocumentTabViewModel document, bool automatic)
+    {
+        CancelDocumentParse(document);
+        var request = new ParseRequest(document.Text, automatic);
+        _documentParses[document] = request;
+        document.SetParseFeedback(automatic ? "Waiting to parse..." : "Parsing...", []);
+        return RunDocumentParseAsync(document, request);
+    }
+
+    private async Task RunDocumentParseAsync(DocumentTabViewModel document, ParseRequest request)
+    {
+        var token = request.Cancellation.Token;
+        ParseIssueViewModel[] issues = [];
+        string? summary = null;
+
+        try
+        {
+            if (request.Automatic)
+            {
+                await Task.Delay(AutoParseDelay, token).ConfigureAwait(false);
+            }
+
+            var result = await _scriptParseService.ParseAsync(request.Text, token).ConfigureAwait(false);
+            issues = result.OrderBy(issue => issue.Line).ThenBy(issue => issue.Column)
+                .Select(issue => new ParseIssueViewModel(issue)).ToArray();
+            summary = issues.Length switch
+            {
+                0 => "Parse succeeded.",
+                1 => "1 parse issue",
+                _ => $"{issues.Length} parse issues"
+            };
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            summary = $"Could not parse: {error.Message}";
+        }
+
+        await _uiDispatcher.InvokeAsync(() =>
+        {
+            // Request identity rejects superseded parses even if the text was edited back to the same value.
+            if (!_isDisposing &&
+                _documentParses.TryGetValue(document, out var current) && ReferenceEquals(current, request))
+            {
+                _documentParses[document] = null;
+                if (summary is not null && document.Text == request.Text)
+                {
+                    document.SetParseFeedback(summary, issues);
+                }
+            }
+
+            request.Cancellation.Dispose();
+        });
+    }
+
+    private void CancelDocumentParse(DocumentTabViewModel document)
+    {
+        if (_documentParses[document] is { } request)
+        {
+            _documentParses[document] = null;
+            request.Cancellation.Cancel();
+        }
+    }
+
+    private void StopDocumentParsing()
+    {
+        Documents.CollectionChanged -= OnParseDocumentsChanged;
+        foreach (var document in _documentParses.Keys.ToArray())
+        {
+            document.PropertyChanged -= OnParseDocumentChanged;
+            CancelDocumentParse(document);
+        }
+
+        _documentParses.Clear();
+    }
+
+    private sealed class ParseRequest(string text, bool automatic)
+    {
+        public string Text { get; } = text;
+        public bool Automatic { get; } = automatic;
+        public CancellationTokenSource Cancellation { get; } = new();
+    }
+}

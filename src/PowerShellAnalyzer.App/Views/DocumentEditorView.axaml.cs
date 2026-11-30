@@ -68,6 +68,7 @@ public partial class DocumentEditorView : UserControl
         DismissDataTip();
         AttachToDocument(DataContext as DocumentTabViewModel);
         SyncFromViewModel();
+        UpdateActiveParseIssueFromCaret();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -160,7 +161,6 @@ public partial class DocumentEditorView : UserControl
         if (_attachedDocument is not null)
         {
             _attachedDocument.PropertyChanged -= OnAttachedDocumentPropertyChanged;
-            _attachedDocument.ParseIssues.CollectionChanged -= OnMarkerCollectionChanged;
             _attachedDocument.BreakpointLines.CollectionChanged -= OnMarkerCollectionChanged;
             _attachedDocument.BookmarkLines.CollectionChanged -= OnMarkerCollectionChanged;
         }
@@ -172,13 +172,11 @@ public partial class DocumentEditorView : UserControl
         if (_attachedDocument is not null)
         {
             _attachedDocument.PropertyChanged += OnAttachedDocumentPropertyChanged;
-            _attachedDocument.ParseIssues.CollectionChanged += OnMarkerCollectionChanged;
             _attachedDocument.BreakpointLines.CollectionChanged += OnMarkerCollectionChanged;
             _attachedDocument.BookmarkLines.CollectionChanged += OnMarkerCollectionChanged;
         }
 
         InvalidateEditorMarkers();
-        UpdateActiveParseIssueFromCaret();
     }
 
     private void OnAttachedDocumentPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -186,6 +184,13 @@ public partial class DocumentEditorView : UserControl
         if (e.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath))
         {
             DismissDataTip();
+        }
+
+        if (e.PropertyName == nameof(DocumentTabViewModel.ParseIssues))
+        {
+            InvalidateEditorMarkers();
+            UpdateActiveParseIssueFromCaret();
+            return;
         }
 
         if (_syncingFromViewModel || _syncingFromEditor || sender is not DocumentTabViewModel document)
@@ -221,7 +226,6 @@ public partial class DocumentEditorView : UserControl
     private void OnMarkerCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         InvalidateEditorMarkers();
-        UpdateActiveParseIssueFromCaret();
     }
 
     private void InvalidateEditorMarkers()
@@ -854,46 +858,66 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        var orderedIssues = document.ParseIssues
-            .OrderBy(static issue => issue.Line)
-            .ThenBy(static issue => issue.Column)
-            .ToArray();
-
-        var currentOffset = Math.Max(Editor.CaretOffset, 0);
-        var currentIndex = Array.FindIndex(orderedIssues, issue => GetIssueStartOffset(issue) >= currentOffset);
-        if (direction < 0)
+        var issues = document.ParseIssues;
+        var caret = Editor.CaretOffset;
+        var selectedIndex = ParseIssueList.SelectedIndex;
+        int targetIndex;
+        if (selectedIndex >= 0 && selectedIndex < issues.Count &&
+            ReferenceEquals(ParseIssueList.SelectedItem, issues[selectedIndex]) && issues[selectedIndex].StartOffset == caret)
         {
-            currentIndex = Array.FindLastIndex(orderedIssues, issue => GetIssueStartOffset(issue) < currentOffset);
+            targetIndex = (selectedIndex + direction + issues.Count) % issues.Count;
+        }
+        else if (direction > 0)
+        {
+            targetIndex = 0;
+            while (targetIndex < issues.Count && issues[targetIndex].StartOffset <= caret)
+            {
+                targetIndex++;
+            }
+            targetIndex %= issues.Count;
+        }
+        else
+        {
+            targetIndex = issues.Count - 1;
+            while (targetIndex >= 0 && issues[targetIndex].StartOffset >= caret)
+            {
+                targetIndex--;
+            }
+            if (targetIndex < 0)
+            {
+                targetIndex = issues.Count - 1;
+            }
         }
 
-        if (currentIndex < 0)
+        if (ParseIssueList.SelectedIndex != targetIndex)
         {
-            currentIndex = direction >= 0 ? 0 : orderedIssues.Length - 1;
+            ParseIssueList.SelectedItem = issues[targetIndex];
         }
-
-        var target = orderedIssues[currentIndex];
-        ParseIssueList.SelectedItem = target;
-        NavigateToParseIssue(target, focusEditor: true);
+        else
+        {
+            NavigateToParseIssue(issues[targetIndex], focusEditor: false);
+        }
+        FocusEditor();
     }
 
     private void NavigateToParseIssue(ParseIssueViewModel issue, bool focusEditor)
     {
-        var line = Editor.Document?.GetLineByNumber(Math.Max(issue.Line, 1));
-        if (line is null)
+        if (DataContext is not DocumentTabViewModel document || !document.ParseIssues.Contains(issue) ||
+            Editor.Document is not { } source || Editor.Text != document.Text)
         {
             return;
         }
 
-        var offset = line.Offset + Math.Clamp(issue.Column - 1, 0, Math.Max(line.Length, 0));
+        var offset = Math.Clamp(issue.StartOffset, 0, source.TextLength);
+        var location = source.GetLocation(offset);
         Editor.CaretOffset = offset;
-        Editor.ScrollTo(Math.Max(issue.Line - 2, 1), issue.Column);
-        Editor.ScrollTo(issue.Line, issue.Column);
-        UpdateActiveParseIssueFromCaret();
+        Editor.ScrollTo(location.Line, location.Column);
+        document.ActiveParseIssue = issue;
+        ToolTip.SetTip(Editor, issue.DisplayText);
 
         if (focusEditor)
         {
-            Editor.Focus();
-            Editor.TextArea.Focus();
+            FocusEditor();
         }
     }
 
@@ -901,12 +925,13 @@ public partial class DocumentEditorView : UserControl
     {
         if (DataContext is not DocumentTabViewModel document || Editor.Document is null)
         {
+            ToolTip.SetTip(Editor, null);
             return;
         }
 
-        var issue = FindIssueAtOffset(document, Editor.CaretOffset);
+        var issue = Editor.Text == document.Text ? FindIssueAtCaret(document) : null;
         document.ActiveParseIssue = issue;
-        ToolTip.SetTip(Editor, issue?.InlineSummary);
+        ToolTip.SetTip(Editor, issue?.DisplayText);
     }
 
     private void ToggleCommentSelection()
@@ -1176,36 +1201,13 @@ public partial class DocumentEditorView : UserControl
         return true;
     }
 
-    private ParseIssueViewModel? FindIssueAtOffset(DocumentTabViewModel document, int offset)
+    private ParseIssueViewModel? FindIssueAtCaret(DocumentTabViewModel document)
     {
-        if (Editor.Document is null)
-        {
-            return null;
-        }
-
-        foreach (var issue in document.ParseIssues)
-        {
-            var startOffset = GetIssueStartOffset(issue);
-            var endOffset = startOffset + Math.Max(issue.SpanLength, 1);
-            if (offset >= startOffset && offset <= endOffset)
-            {
-                return issue;
-            }
-        }
-
-        var currentLine = Math.Max(Editor.TextArea.Caret.Line, 1);
-        return document.ParseIssues.FirstOrDefault(issue => issue.Line == currentLine);
-    }
-
-    private int GetIssueStartOffset(ParseIssueViewModel issue)
-    {
-        var line = Editor.Document?.GetLineByNumber(Math.Max(issue.Line, 1));
-        if (line is null)
-        {
-            return 0;
-        }
-
-        return line.Offset + Math.Clamp(issue.Column - 1, 0, Math.Max(line.Length, 0));
+        var offset = Editor.CaretOffset;
+        return document.ParseIssues.FirstOrDefault(issue => issue.StartOffset == offset)
+            ?? document.ParseIssues.FirstOrDefault(issue => issue.StartOffset < offset && offset < issue.EndOffset)
+            ?? document.ParseIssues.Where(issue => issue.Line == Editor.TextArea.Caret.Line)
+                .MinBy(issue => Math.Abs(issue.StartOffset - offset));
     }
 
     private sealed class DocumentMarkerColorizer : DocumentColorizingTransformer
@@ -1238,22 +1240,15 @@ public partial class DocumentEditorView : UserControl
                 ColorizeRange(line.Offset, line.EndOffset, static properties => properties.SetBackgroundBrush(CurrentExecutionBrush));
             }
 
-            foreach (var issue in document.ParseIssues.Where(issue => issue.Line == line.LineNumber))
+            foreach (var issue in document.ParseIssues)
             {
-                var startOffset = line.Offset + Math.Clamp(issue.Column - 1, 0, Math.Max(line.Length, 0));
-                var extentLength = string.IsNullOrWhiteSpace(issue.ExtentText)
-                    ? Math.Max(1, line.Length - Math.Clamp(issue.Column - 1, 0, line.Length))
-                    : Math.Max(1, issue.ExtentText.Length);
-                var endOffset = Math.Min(line.EndOffset, startOffset + extentLength);
-
-                if (line.Length == 0)
+                var startOffset = Math.Max(line.Offset, issue.StartOffset);
+                var endOffset = Math.Min(line.EndOffset, issue.EndOffset);
+                if (issue.StartOffset == issue.EndOffset && issue.Line == line.LineNumber && line.Length > 0)
                 {
-                    continue;
-                }
-
-                if (endOffset <= startOffset)
-                {
-                    endOffset = Math.Min(line.EndOffset, startOffset + 1);
+                    // Point errors at end of line underline the preceding character.
+                    startOffset = Math.Clamp(startOffset, line.Offset, line.EndOffset - 1);
+                    endOffset = startOffset + 1;
                 }
 
                 ColorizeRange(startOffset, endOffset, static properties =>

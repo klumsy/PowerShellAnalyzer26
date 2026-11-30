@@ -8,7 +8,10 @@
           Background="#05070A">
     <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-        <TextBlock Text="{Binding ParseSummary}" VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
+        <TextBlock x:Name="ParseStatusText"
+                   Text="{Binding ParseSummary}" ToolTip.Tip="{Binding ParseSummary}"
+                   TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
         <Border Grid.Column="1"
                 Background="#3B1F1F"
                 BorderBrush="#7F1D1D"
@@ -29,12 +32,16 @@
                 x:Name="PreviousParseIssueButton"
                 Classes="workbench toolbar"
                 Content="Prev Issue"
+                AutomationProperties.Name="Previous parse issue"
+                ToolTip.Tip="Go to the previous parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
                 Click="OnPreviousParseIssueClicked"/>
         <Button Grid.Column="3"
                 x:Name="NextParseIssueButton"
                 Classes="workbench toolbar"
                 Content="Next Issue"
+                AutomationProperties.Name="Next parse issue"
+                ToolTip.Tip="Go to the next parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
                 Click="OnNextParseIssueClicked"/>
         <TextBlock Grid.Column="4"
@@ -199,13 +206,12 @@
               CornerRadius="6">
         <StackPanel Spacing="6">
           <TextBlock Text="Parse Issues" FontWeight="Bold" Foreground="#F8FAFC" FontSize="11.5"/>
-          <ListBox x:Name="ParseIssueList" Classes="compact-list" ItemsSource="{Binding ParseIssues}" MaxHeight="108">
+          <ListBox x:Name="ParseIssueList" Classes="compact-list" ItemsSource="{Binding ParseIssues}"
+                   AutomationProperties.Name="Parse issues" MaxHeight="108">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:ParseIssueViewModel">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold" Foreground="#F8FAFC" FontSize="11"/>
-                  <TextBlock Text="{Binding ExtentText}" FontSize="11" TextWrapping="Wrap" Foreground="#FDE68A"/>
-                </StackPanel>
+                <TextBlock Text="{Binding DisplayText}" ToolTip.Tip="{Binding DisplayText}"
+                           TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#F8FAFC" FontSize="11"/>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>

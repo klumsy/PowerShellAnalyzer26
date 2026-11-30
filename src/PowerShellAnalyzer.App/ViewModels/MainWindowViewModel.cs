@@ -59,6 +59,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
+        IScriptParseService scriptParseService,
         string artifactRoot,
         bool persistBreakpoints = false)
     {
@@ -89,7 +90,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RevertSelectedDocumentCommand = new AsyncRelayCommand(() => RevertSelectedDocumentAsync(), CanRevertSelectedDocument);
         DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
-        ParseDocumentCommand = new AsyncRelayCommand(ParseDocumentAsync, CanExecuteAgainstDocument);
+        _scriptParseService = scriptParseService;
+        Documents.CollectionChanged += OnParseDocumentsChanged;
+        ParseDocumentCommand = new AsyncRelayCommand(
+            ParseDocumentAsync, () => !_isDisposing && SelectedDocument is not null,
+            AsyncRelayCommandOptions.AllowConcurrentExecutions);
         ToggleBreakpointCommand = new AsyncRelayCommand(ToggleBreakpointAsync, CanToggleLineBreakpoint);
         ToggleBreakpointEnabledCommand = new AsyncRelayCommand<BreakpointViewModel?>(
             breakpoint => ChangeBreakpointAsync(breakpoint, remove: false), CanChangeBreakpoint);
@@ -430,6 +435,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task DisposeCoreAsync()
     {
         _isDisposing = true;
+        if (_uiDispatcher.CheckAccess())
+        {
+            StopDocumentParsing();
+        }
+        else
+        {
+            await _uiDispatcher.InvokeAsync(StopDocumentParsing);
+        }
         _commandCompletionRefresh?.Cancel();
         foreach (var runspace in Runspaces)
         {
@@ -866,35 +879,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private Task StepIntoAsync() => SelectedRunspace?.IsDebuggerStopped == true
         ? ResumeDebuggerAsync(DebugResumeActionKind.StepInto)
         : LaunchDebugDocumentAsync(stepAtEntry: true);
-
-    private async Task ParseDocumentAsync()
-    {
-        var runspace = SelectedRunspace;
-        var document = SelectedDocument;
-        if (runspace is null || document is null)
-        {
-            return;
-        }
-
-        var issues = await runspace.Session.ParseAsync(document.Text).ConfigureAwait(false);
-        var summary = issues.Count switch
-        {
-            0 => "Parse succeeded.",
-            1 => $"1 issue at line {issues[0].Line}, column {issues[0].Column}: {issues[0].Message}",
-            _ => $"{issues.Count} issues. First: line {issues[0].Line}, column {issues[0].Column}: {issues[0].Message}"
-        };
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            document.ParseSummary = summary;
-            document.ParseIssues.Clear();
-            foreach (var issue in issues)
-            {
-                document.ParseIssues.Add(new ParseIssueViewModel(issue.Message, issue.Line, issue.Column, issue.ExtentText ?? string.Empty));
-            }
-            StatusText = summary;
-        });
-    }
 
     private async Task ToggleBreakpointAsync()
     {

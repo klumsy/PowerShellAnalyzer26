@@ -8,6 +8,7 @@ public static class PowerShellServiceCollectionExtensions
     public static IServiceCollection AddPowerShellAnalyzerPowerShell(this IServiceCollection services)
     {
         services.AddSingleton<IPowerShellSessionManager, PowerShellSessionManager>();
+        services.AddSingleton<IScriptParseService, PowerShellScriptParseService>();
         return services;
     }
 }

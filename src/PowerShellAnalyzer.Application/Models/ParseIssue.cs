@@ -4,4 +4,6 @@ public sealed record ParseIssue(
     string Message,
     int Line,
     int Column,
-    string? ExtentText);
+    string? ExtentText,
+    int StartOffset,
+    int EndOffset);

@@ -114,7 +114,9 @@
                 <MenuItem Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>
                 <MenuItem Header="Run Paragraph" Command="{Binding RunParagraphCommand}" InputGesture="F6"/>
                 <MenuItem Header="Run Single Line" Command="{Binding RunSingleLineCommand}" InputGesture="F7"/>
-                <MenuItem Header="Parse" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
+                <MenuItem Header="Parse Now" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
+                <MenuItem x:Name="AutoParseMenuItem" Header="Auto Parse"
+                          ToggleType="CheckBox" IsChecked="{Binding AutoParse, Mode=TwoWay}"/>
                 <MenuItem Header="Stop" Command="{Binding StopCommand}" InputGesture="Shift+F5"/>
             </MenuItem>
             <MenuItem Header="_Edit">
@@ -274,7 +276,7 @@
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource StopIcon}"/>
                         </Button>
                         <Button Classes="workbench toolbar toolbar-action" Command="{Binding ParseDocumentCommand}"
-                                AutomationProperties.Name="Parse script" ToolTip.Tip="Parse script (F8)">
+                                AutomationProperties.Name="Parse script now" ToolTip.Tip="Parse the current editor buffer without running it (F8)">
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource ParseIcon}"/>
                         </Button>
                         <Border Classes="toolbar-divider"/>
