@@ -402,7 +402,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public string WatchInteractionHint =>
         IsDebuggerStopped
-            ? "Stops and frame changes refresh simple expressions only. Add, update, or refresh explicitly to run other expressions. Property reads can invoke getters."
+            ? "Automatic refresh reads stored values without running getters. Use Refresh to evaluate a manual watch."
             : "Add watches now and evaluate them live or wait for the next debugger stop.";
 
     private string _helpQuery = "Get-Process";

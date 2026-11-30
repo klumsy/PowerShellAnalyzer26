@@ -10,6 +10,43 @@ public sealed class DebuggerDataTipTests
     internal const int BreakpointLine = 8;
 
     [Fact]
+    public async Task AutomaticWatchDoesNotTouchManagedGettersToStringOrEnumerators()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        await using var session = new PowerShellSession("watch-preview-traps");
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(ScriptPath, BreakpointLine, cancellationToken: ct));
+        var escapedPath = ScriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var events = await session.ExecuteAsync(
+            new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, ScriptPath, ScriptPath), ct);
+        DebuggerStoppedEvent? stopped = null;
+        while (stopped is null)
+        {
+            stopped = await events.ReadAsync(ct) as DebuggerStoppedEvent;
+        }
+
+        var frame = stopped.StopInfo.ActiveFrameIndex;
+        var trap = Assert.IsType<DebuggerDataTipTrap>(stopped.StopInfo.Locals.Single(local => local.Name == "aTrap").RawValue);
+        var objectResult = await session.EvaluatePausedWatchAsync("$aTrap", frame, DebuggerWatchEvaluationMode.Automatic, ct);
+        Assert.Equal($"<{typeof(DebuggerDataTipTrap).FullName}>", objectResult.DisplayValue);
+        Assert.Same(trap, Assert.Single(objectResult.OutputObjects));
+
+        var getter = await session.EvaluatePausedWatchAsync("$aTrap.ThrowingProperty", frame, DebuggerWatchEvaluationMode.Automatic, ct);
+        Assert.True(getter.RequiresExplicitEvaluation);
+        Assert.Empty(getter.OutputObjects);
+        Assert.Equal(0, trap.Calls);
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Stop, ct);
+        var resumed = false;
+        await foreach (var item in events.ReadAllAsync(ct))
+        {
+            resumed |= item is DebuggerResumedEvent;
+        }
+        Assert.True(resumed);
+        Assert.Equal(0, trap.Calls);
+    }
+
+    [Fact]
     public async Task StopSnapshotUsesTheSelectedFrameAndOnlyStandaloneVariableAstExtents()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

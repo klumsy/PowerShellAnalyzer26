@@ -1243,21 +1243,24 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var locals = new List<DebugVariableInfo>(output.Count);
         foreach (var item in output)
         {
-            if (item.BaseObject is not PSVariable variable || HiddenDebuggerLocals.Contains(variable.Name))
+            if (item.BaseObject is not PSVariable variable || HiddenDebuggerLocals.Contains(variable.Name) ||
+                !IsStoredDebuggerVariable(variable))
             {
                 continue;
             }
 
-            // Value is virtual. Read stored values and the engine's tuple-backed locals, not custom variable getters.
-            var type = variable.GetType();
-            if (type == typeof(PSVariable) ||
-                (type.Assembly == typeof(PSVariable).Assembly && type.FullName == "System.Management.Automation.LocalVariable"))
-            {
-                locals.Add(DebuggerLocalPreview.Capture(variable.Name, variable.Value));
-            }
+            locals.Add(DebuggerLocalPreview.Capture(variable.Name, variable.Value));
         }
 
         return locals.OrderBy(static local => local.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static bool IsStoredDebuggerVariable(PSVariable variable)
+    {
+        // Value is virtual. Read only stored variables and the engine's tuple-backed locals.
+        var type = variable.GetType();
+        return type == typeof(PSVariable) ||
+            (type.Assembly == typeof(PSVariable).Assembly && type.FullName == "System.Management.Automation.LocalVariable");
     }
 
     private static int FindActiveFrameIndex(
@@ -1712,19 +1715,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private DebuggerWatchResult EvaluatePausedWatchWhileStopped(
         string expression, int frameIndex, DebuggerWatchEvaluationMode mode)
     {
-        var expressionToRun = mode switch
+        if (mode == DebuggerWatchEvaluationMode.Automatic)
         {
-            DebuggerWatchEvaluationMode.Automatic => AutomaticWatchExpression.GetAllowedExpression(expression),
-            DebuggerWatchEvaluationMode.Explicit => expression,
-            _ => throw new ArgumentOutOfRangeException(nameof(mode))
-        };
-        if (expressionToRun is null)
+            return RunPrivateInspectorOperation(() => AutomaticWatchExpression.Read(expression,
+                (VariablePath path, out object? value) => TryReadStoredWatchVariable(path, frameIndex, out value)));
+        }
+
+        if (mode != DebuggerWatchEvaluationMode.Explicit)
         {
-            return new DebuggerWatchResult([], [], RequiresExplicitEvaluation: true);
+            throw new ArgumentOutOfRangeException(nameof(mode));
         }
 
         // Do not resolve a user-defined Write-Output command when inspecting an expression.
-        var script = $"({expressionToRun}\n)";
+        var script = $"({expression}\n)";
         if (frameIndex > 0)
         {
             script = BuildFrameScopedDebuggerScript(script, frameIndex + 1);
@@ -1781,6 +1784,79 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         return new DebuggerWatchResult(values.AsReadOnly(), errors.AsReadOnly(), displayValue);
+    }
+
+    private bool TryReadStoredWatchVariable(VariablePath path, int frameIndex, out object? value)
+    {
+        value = null;
+        var name = path.UserPath;
+        if (path.IsGlobal || path.IsLocal)
+        {
+            name = name[(name.IndexOf(':') + 1)..];
+        }
+        else if (!path.IsUnqualified)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(name) || _currentDebugStopInfo is not { } stop ||
+            frameIndex < 0 || frameIndex >= stop.CallStack.Count)
+        {
+            return false;
+        }
+
+        // Pass the name as data and request PSVariable records, not values.
+        var pattern = WildcardPattern.Escape(name);
+        // Unlike a script wrapper, a cmdlet does not add a local scope.
+        var firstScope = frameIndex;
+        IEnumerable<string> scopes = path.IsGlobal ? ["Global"]
+            : path.IsLocal ? [firstScope.ToString(CultureInfo.InvariantCulture)]
+            : Enumerable.Range(firstScope, stop.CallStack.Count - frameIndex)
+                .Select(scope => scope.ToString(CultureInfo.InvariantCulture)).Append("Global");
+        var isLocal = !path.IsGlobal;
+        foreach (var scope in scopes)
+        {
+            using var output = new PSDataCollection<PSObject>();
+            var command = new PSCommand().AddCommand(@"Microsoft.PowerShell.Utility\Get-Variable", useLocalScope: true)
+                .AddParameter("Scope", scope)
+                .AddParameter("Name", new[] { pattern })
+                .AddParameter("ErrorAction", ActionPreference.Ignore);
+            try
+            {
+                _runspace.Debugger.ProcessCommand(command, output);
+            }
+            catch (CmdletInvocationException exception) when (exception.InnerException is PSArgumentOutOfRangeException)
+            {
+                // Dot-sourced calls may share a scope and have more stack entries than numbered scopes.
+                if (isLocal)
+                {
+                    return false;
+                }
+                continue;
+            }
+            foreach (var item in output)
+            {
+                if (item.BaseObject is not PSVariable variable ||
+                    !string.Equals(variable.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (IsStoredDebuggerVariable(variable))
+                {
+                    if (!isLocal && !path.IsGlobal && (variable.Options & ScopedItemOptions.Private) != 0)
+                    {
+                        continue;
+                    }
+
+                    value = variable.Value;
+                    return true;
+                }
+                return false;
+            }
+            isLocal = false;
+        }
+        return false;
     }
 
     private DebugStopInfo? BuildCurrentDebugStopInfo()

@@ -64,6 +64,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
             if (SetProperty(ref _status, value))
             {
                 OnPropertyChanged(nameof(IsError));
+                OnPropertyChanged(nameof(StateText));
                 OnPropertyChanged(nameof(StatusBrush));
                 OnPropertyChanged(nameof(StatusGlyph));
                 OnPropertyChanged(nameof(Summary));

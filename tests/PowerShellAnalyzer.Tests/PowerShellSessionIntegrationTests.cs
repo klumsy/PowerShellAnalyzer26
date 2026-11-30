@@ -1020,6 +1020,10 @@ public sealed class PowerShellSessionIntegrationTests
 
         var getter = await session.EvaluatePausedWatchAsync("$global:psaWatchObject.Observed", 0,
             DebuggerWatchEvaluationMode.Automatic, cancellationToken);
+        Assert.True(getter.RequiresExplicitEvaluation);
+        Assert.Empty(getter.OutputObjects);
+        getter = await session.EvaluatePausedWatchAsync("$global:psaWatchObject.Observed", 0,
+            DebuggerWatchEvaluationMode.Explicit, cancellationToken);
         Assert.Empty(getter.Errors);
         Assert.Equal(24, Assert.Single(getter.OutputObjects));
 
