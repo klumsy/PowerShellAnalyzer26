@@ -15,6 +15,9 @@ internal sealed record DraftFunctionSignature(
         ["vb", "db", "ea", "wa", "infa", "proga", "ev", "wv", "iv", "ov", "ob", "pv"];
 
     public bool CanProveExplicitPositions { get; private init; }
+    private IReadOnlySet<string> SwitchParameterNames { get; init; } = new HashSet<string>(Names);
+
+    public bool IsSwitchParameter(string name) => SwitchParameterNames.Contains(name);
 
     // These spellings describe syntax, not resolved types. Never ask the AST for
     // StaticType or compile a script block just to read a draft declaration.
@@ -126,14 +129,14 @@ internal sealed record DraftFunctionSignature(
                     continue;
                 }
 
-                var position = inferPositions && parameter.Type != nameof(SwitchParameter)
+                var position = inferPositions && !parameter.Type.IsSwitch
                     ? nextPosition++ : binding.Position;
                 if (position is int index && !occupied.Add(index))
                 {
                     return null;
                 }
 
-                models.Add(new(parameter.Name, parameter.Type, binding.Mandatory, position, binding.Pipeline));
+                models.Add(new(parameter.Name, parameter.Type.DisplayName, binding.Mandatory, position, binding.Pipeline));
             }
 
             sets.Add(new(set, set == defaultSet || !isAdvanced, isAdvanced
@@ -147,7 +150,9 @@ internal sealed record DraftFunctionSignature(
             // Runtime binding can use the all-sets position even when a specific
             // set's metadata presents a different position or no position.
             CanProveExplicitPositions = hasExplicitPositions && parameters.All(static parameter =>
-                parameter.Bindings.Count <= 1 || !parameter.Bindings.ContainsKey(AllSets))
+                parameter.Bindings.Count <= 1 || !parameter.Bindings.ContainsKey(AllSets)),
+            SwitchParameterNames = parameters.Where(static parameter => parameter.Type.IsSwitch)
+                .Select(static parameter => parameter.Name).ToHashSet(Names)
         };
     }
 
@@ -163,7 +168,7 @@ internal sealed record DraftFunctionSignature(
             return null;
         }
 
-        string? type = null;
+        DeclaredType? type = null;
         var bindings = new Dictionary<string, ParameterBinding>(Names);
         var aliases = new List<string>();
         foreach (var attribute in parameter.Attributes)
@@ -188,7 +193,7 @@ internal sealed record DraftFunctionSignature(
             }
         }
 
-        return new(name.UserPath, type ?? nameof(Object), bindings, aliases.ToArray());
+        return new(name.UserPath, type ?? new DeclaredType(nameof(Object)), bindings, aliases.ToArray());
     }
 
     private static bool ReadBinding(AttributeAst attribute, out string set, out ParameterBinding binding)
@@ -249,12 +254,13 @@ internal sealed record DraftFunctionSignature(
     private static bool IsSimpleAlias(string value) => value.Length != 0 && char.IsLetter(value[0]) &&
         value.All(static ch => char.IsLetterOrDigit(ch) || ch is '_' or '-');
 
-    private static string? DescribeType(ITypeName typeName, Func<TypeName, string?>? describeDeclaredType) => typeName switch
+    private static DeclaredType? DescribeType(ITypeName typeName, Func<TypeName, string?>? describeDeclaredType) => typeName switch
     {
         TypeName { AssemblyName: null or "" } simple =>
-            describeDeclaredType?.Invoke(simple) ?? BuiltInTypes.GetValueOrDefault(simple.Name),
+            describeDeclaredType?.Invoke(simple) is { } draftName ? new(draftName) :
+            BuiltInTypes.TryGetValue(simple.Name, out var builtIn) ? new(builtIn, Names.Equals(simple.Name, "switch")) : null,
         ArrayTypeName { Rank: 1, AssemblyName: null or "" } array when DescribeType(array.ElementType, describeDeclaredType) is { } element
-            => element + "[]",
+            => new(element.DisplayName + "[]"),
         _ => null
     };
 
@@ -270,7 +276,9 @@ internal sealed record DraftFunctionSignature(
 
     public sealed record ParameterSet(string Name, bool IsDefault, CommandSignatureParameter[] Parameters);
 
-    private sealed record DeclaredParameter(string Name, string Type, Dictionary<string, ParameterBinding> Bindings, string[] Aliases);
+    private sealed record DeclaredParameter(string Name, DeclaredType Type, Dictionary<string, ParameterBinding> Bindings, string[] Aliases);
+
+    private readonly record struct DeclaredType(string DisplayName, bool IsSwitch = false);
 
     private readonly record struct ParameterBinding(int? Position, bool Mandatory, bool Pipeline);
 }

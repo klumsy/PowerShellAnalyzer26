@@ -132,6 +132,39 @@ public sealed class DraftEnumPositionCompletionTests
     }
 
     [Theory]
+    [InlineData("SwitchParameter")]
+    [InlineData("switch")]
+    public async Task AnEnumThatLooksLikeASwitchStillConsumesItsNamedArgument(string modeType)
+    {
+        var definitions = $$"""
+            enum {{modeType}} { Online }
+            enum PsaShadowingAuditTint { PsaBronze }
+            function Set-PsaShadowingAuditTint {
+                param(
+                    [{{modeType}}]$Mode,
+                    [Parameter(Position=0)][string]$Label,
+                    [Parameter(Position=1)][PsaShadowingAuditTint]$Tint)
+                "${Mode}:${Label}:$Tint"
+            }
+            """;
+        await using var session = new PowerShellSession("draft-enum-shadowed-switch");
+
+        var (label, labelCaret) = Unmark(definitions + "\nSet-PsaShadowingAuditTint -Mode Online PsaBr^Typo");
+        var nativeLabel = NativeRows(session, label, labelCaret);
+        Assert.Empty(nativeLabel);
+        Assert.Equal(nativeLabel, await session.CompleteEditorAsync(label, labelCaret, Token));
+
+        var (tint, tintCaret) = Unmark(definitions + "\nSet-PsaShadowingAuditTint -Mode Online label PsaBr^Typo");
+        Assert.Empty(NativeRows(session, tint, tintCaret));
+        var candidate = Assert.Single(await session.CompleteEditorAsync(tint, tintCaret, Token));
+        Assert.Equal("PsaBronze", candidate.CompletionText);
+        Assert.Equal("PsaBrTypo", tint.Substring(candidate.ReplacementIndex, candidate.ReplacementLength));
+
+        var actual = await ExecuteAsync(session, definitions + "\nSet-PsaShadowingAuditTint -Mode Online label PsaBronze");
+        Assert.Equal("Online:label:PsaBronze", Assert.Single(actual));
+    }
+
+    [Theory]
     [InlineData("param([PsaPositionCheck]$Tint)", "Set-PsaCheck PsaBr^Typo")]
     [InlineData("[CmdletBinding()] param([PsaPositionCheck]$Tint, [switch]$Skip)", "Set-PsaCheck PsaBr^Typo")]
     [InlineData("param([Parameter(Position=0)][PsaPositionCheck]$Tint)", "Set-PsaCheck PsaBr^Typo @more")]

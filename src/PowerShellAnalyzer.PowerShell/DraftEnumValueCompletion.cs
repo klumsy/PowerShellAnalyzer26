@@ -1,4 +1,3 @@
-using System.Management.Automation;
 using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Models;
 
@@ -141,8 +140,6 @@ internal static class DraftEnumValueCompletion
         // PowerShell binds named arguments first, even those written after a
         // positional one. An alias must be declared and exact.
         var bound = new HashSet<string>(Names);
-        var parameters = signature.Sets.SelectMany(static set => set.Parameters)
-            .DistinctBy(static param => param.Name, Names).ToDictionary(static param => param.Name, Names);
         var positional = new List<ExpressionAst>();
         var namedValuesAreLiteral = true;
         string? selected = null;
@@ -174,7 +171,7 @@ internal static class DraftEnumValueCompletion
             }
 
             var value = named.Argument;
-            if (value is null && parameters[canonical].TypeName != nameof(SwitchParameter))
+            if (value is null && !signature.IsSwitchParameter(canonical))
             {
                 if (++i == elements.Count || elements[i] is not ExpressionAst expression)
                 {
@@ -212,7 +209,7 @@ internal static class DraftEnumValueCompletion
             // way; never use defaults or value coercion to choose a set.
             var slots = set.Parameters.Where(parameter => parameter.Position is not null && !bound.Contains(parameter.Name))
                 .OrderBy(static parameter => parameter.Position).Take(positional.Count).ToArray();
-            if (slots.Length != positional.Count || slots.Any(static parameter => parameter.TypeName == nameof(SwitchParameter)))
+            if (slots.Length != positional.Count || slots.Any(parameter => signature.IsSwitchParameter(parameter.Name)))
             {
                 return null;
             }
