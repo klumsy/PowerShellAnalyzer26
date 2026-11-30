@@ -73,7 +73,8 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(SelectedRunspace, owner) && Runspaces.Contains(owner) && !ToggleBreakpointCommand.IsRunning &&
             !_documentFileOperationInProgress;
 
-        async Task<OwnedScriptDebuggerViewModel.BreakpointCapture?> CaptureBreakpointsAsync(bool includeConditions, CancellationToken token)
+        async Task<OwnedScriptDebuggerViewModel.BreakpointCapture?> CaptureBreakpointsAsync(
+            bool includeConditions, bool includeTracepoints, CancellationToken token)
         {
             if (owner is null || !CanCaptureOwner() || owner.Session.CaptureBreakpointEditContext(null) is not { } context)
             {
@@ -87,8 +88,11 @@ public sealed partial class MainWindowViewModel
                 return null;
             }
 
-            var plan = Array.AsReadOnly(captured.Select(point => new OwnedScriptBreakpoint(point.Line, point.HitFilter, point.Condition)).ToArray());
-            return new(plan, async confirmToken => await ReadEligibleAsync(confirmToken) is { } current && captured.SequenceEqual(current));
+            var plan = Array.AsReadOnly(captured.Select(point =>
+                new OwnedScriptBreakpoint(point.Line, point.HitFilter, point.Condition, point.Tracepoint)).ToArray());
+            return new(plan, async confirmToken => await ReadEligibleAsync(confirmToken) is { } current &&
+                captured.Length == current.Length &&
+                captured.Zip(current).All(pair => SameOwnedBreakpointPlan(pair.First, pair.Second)));
 
             async Task<BreakpointInfo[]?> ReadEligibleAsync(CancellationToken captureToken)
             {
@@ -105,13 +109,27 @@ public sealed partial class MainWindowViewModel
                 return snapshot.Where(point => point.Kind == BreakpointKind.Line && PathsEqual(point.Path, path))
                     .GroupBy(point => point.Line).Where(group => group.Count() == 1).Select(group => group.Single())
                     .Where(point => point is { IsWorkspaceOwned: true, Enabled: true, IsMuted: false, IsBindingSuppressed: false,
-                        Column: 0, HasCustomAction: false, Tracepoint: null } && (includeConditions || point.Condition is null) &&
+                        Column: 0, HasCustomAction: false } &&
+                        (point.Tracepoint is null || includeTracepoints && point is { Condition: null, HitFilter: null }) &&
+                        (includeConditions || point.Condition is null) &&
                         point.HitFilter is not { IsValid: false } &&
                         owner.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) && ReferenceEquals(tracked.Document, document) &&
                         tracked.Witness is { } witness && witness.Line == point.Line && tracked.Anchor.Line == point.Line &&
                         witness.TextHash == hash && PathsEqual(witness.Path, path))
-                    .OrderBy(point => point.Line).Select(point => point with { HitCount = 0 }).ToArray();
+                    .OrderBy(point => point.Line).Select(point => point with
+                    {
+                        HitCount = 0,
+                        Tracepoint = point.Tracepoint is { } trace
+                            ? trace with { Variables = Array.AsReadOnly(trace.Variables.ToArray()) }
+                            : null
+                    }).ToArray();
             }
         }
     }
+
+    private static bool SameOwnedBreakpointPlan(BreakpointInfo first, BreakpointInfo second) =>
+        (first with { Tracepoint = null }) == (second with { Tracepoint = null }) &&
+        (first.Tracepoint is { } a && second.Tracepoint is { } b
+            ? a.Message == b.Message && a.Variables.SequenceEqual(b.Variables, StringComparer.Ordinal)
+            : first.Tracepoint is null && second.Tracepoint is null);
 }

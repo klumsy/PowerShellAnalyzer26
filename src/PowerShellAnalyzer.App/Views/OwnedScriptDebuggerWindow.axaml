@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:converters="using:Avalonia.Data.Converters"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
         xmlns:views="using:PowerShellAnalyzer.App.Views"
         x:Class="PowerShellAnalyzer.App.Views.OwnedScriptDebuggerWindow"
         x:DataType="vm:OwnedScriptDebuggerViewModel"
@@ -18,6 +19,10 @@
       <Setter Property="Margin" Value="6,0"/>
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <Style Selector="DataGrid.owned-trace DataGridColumnHeader">
+      <Setter Property="MinHeight" Value="0"/>
+      <Setter Property="Padding" Value="6,0,0,0"/>
     </Style>
     <Style Selector="Border.owned-section">
       <Setter Property="Background" Value="#101721"/>
@@ -43,7 +48,7 @@
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="10" RowSpacing="8">
     <Border Classes="owned-section" Padding="10,8">
-      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
         <TextBlock Text="{Binding SourceName}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
         <Border Grid.Column="1" Background="#1A3146" CornerRadius="3" Padding="7,3">
           <TextBlock x:Name="OwnedDebugState" Text="{Binding Status}" Foreground="#C3E4FF" FontWeight="SemiBold"
@@ -60,6 +65,11 @@
                   Content="Review breakpoint conditions before running" MinHeight="22" Padding="4,0" FontSize="11.5"
                   IsVisible="{Binding CanRequestConditionReview}" IsChecked="{Binding ReviewBreakpointConditions, Mode=TwoWay}"
                   AutomationProperties.HelpText="Conditions can execute code. This option requires a second approval for the exact policy."/>
+        <CheckBox Grid.Row="4" Grid.ColumnSpan="2" x:Name="OwnedDebugCopyTracepoints"
+                  Content="Copy Verified Tracepoints" MinHeight="22" Padding="4,0" FontSize="11.5"
+                  IsVisible="{Binding CanLaunch}" IsEnabled="{Binding CopyWorkspaceBreakpoints}"
+                  IsChecked="{Binding CopyWorkspaceTracepoints, Mode=TwoWay}"
+                  AutomationProperties.HelpText="Opt in to capturing the configured values from verified workspace tracepoints in this private run only."/>
       </Grid>
     </Border>
     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5" IsVisible="{Binding !IsReviewingConditions}">
@@ -120,10 +130,61 @@
         </Border>
         <Border Grid.Row="1" Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
-            <TextBlock Text="Output" Classes="owned-label" Margin="8,5"/>
+            <Grid ColumnDefinitions="*,Auto" Margin="8,2,5,2">
+              <TextBlock Text="{Binding SecondaryPaneHeading}" Classes="owned-label" VerticalAlignment="Center"/>
+              <ToggleButton Grid.Column="1" x:Name="OwnedDebugTraceToggle" Classes="workbench toolbar"
+                            Content="{Binding TraceToggleLabel}" IsVisible="{Binding CanShowTracePane}"
+                            IsChecked="{Binding IsTracePaneOpen, Mode=TwoWay}" MinHeight="22" Padding="6,1"
+                            AutomationProperties.HelpText="Switch between private trace captures and script output."/>
+            </Grid>
             <TextBox Grid.Row="1" x:Name="OwnedDebugOutput" Classes="owned-text"
                      Text="{Binding Output, Mode=OneWay}" AutomationProperties.Name="Private script output"
+                     IsVisible="{Binding !IsTracePaneOpen}"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+            <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto,*" IsVisible="{Binding IsTracePaneOpen}">
+              <TextBlock x:Name="OwnedDebugTraceLimit" Margin="8,2" Foreground="#FFCE80" FontSize="10.5"
+                         Text="{Binding TraceLimitNotice}" IsVisible="{Binding HasTraceLimitNotice}"
+                         TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+              <TextBlock Grid.Row="1" x:Name="OwnedDebugEmptyTrace" Margin="8,6" Foreground="#A2B5CC" Text="{Binding EmptyTraceMessage}"
+                         IsVisible="{Binding !HasTraceCaptures}" TextWrapping="Wrap"/>
+              <DataGrid Grid.Row="1" x:Name="OwnedDebugTraceHits" Classes="compact-grid owned-trace" HeadersVisibility="Column"
+                        RowHeight="20" ColumnHeaderHeight="20"
+                        IsVisible="{Binding HasTraceCaptures}" ItemsSource="{Binding TraceCaptures}"
+                        SelectedItem="{Binding SelectedTraceCapture, Mode=TwoWay}"
+                        IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
+                        AutomationProperties.Name="Private trace hits"
+                        AutomationProperties.HelpText="Use Up and Down to select a capture, then Tab to its values.">
+                <DataGrid.Columns>
+                  <DataGridTextColumn x:DataType="vm:TracepointHitViewModel" Header="#" Width="36" Binding="{Binding Number}"/>
+                  <DataGridTextColumn x:DataType="vm:TracepointHitViewModel" Header="Source" Width="*" Binding="{Binding Location}"/>
+                  <DataGridTextColumn x:DataType="vm:TracepointHitViewModel" Header="Message" Width="1.2*" Binding="{Binding Description}"/>
+                </DataGrid.Columns>
+              </DataGrid>
+              <TextBlock Grid.Row="2" Text="{Binding TraceValuesHeading}" Classes="owned-label" Margin="8,3"
+                         IsVisible="{Binding HasTraceCaptures}"/>
+              <DataGrid Grid.Row="3" x:Name="OwnedDebugTraceValues" Classes="compact-grid owned-trace" HeadersVisibility="Column"
+                        RowHeight="20" ColumnHeaderHeight="20"
+                        IsVisible="{Binding !!SelectedTraceValues.Count}" ItemsSource="{Binding SelectedTraceValues}"
+                        IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
+                        AutomationProperties.Name="Values for the selected private trace hit">
+                <DataGrid.Columns>
+                  <DataGridTextColumn x:DataType="models:TracepointValue" Header="Name" Width="*" Binding="{Binding Name}"/>
+                  <DataGridTextColumn x:DataType="models:TracepointValue" Header="Type" Width="*" Binding="{Binding TypeName}"/>
+                  <DataGridTemplateColumn x:DataType="models:TracepointValue" Header="Value" Width="1.4*"
+                                          ClipboardContentBinding="{Binding DisplayValue}">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="models:TracepointValue">
+                        <TextBlock Text="{Binding DisplayValue}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0">
+                          <ToolTip.Tip>
+                            <TextBlock Text="{Binding DisplayValue}" MaxWidth="300" TextWrapping="Wrap"/>
+                          </ToolTip.Tip>
+                        </TextBlock>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+            </Grid>
           </Grid>
         </Border>
       </Grid>

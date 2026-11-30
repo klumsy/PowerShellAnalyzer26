@@ -7,7 +7,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class OwnedScriptDebuggerViewModel(
     IOwnedScriptDebugLauncher launcher, string sourcePath, string sourceText, Func<bool> canLaunchSource,
-    Func<bool, CancellationToken, Task<OwnedScriptDebuggerViewModel.BreakpointCapture?>> captureBreakpoints)
+    Func<bool, bool, CancellationToken, Task<OwnedScriptDebuggerViewModel.BreakpointCapture?>> captureBreakpoints)
     : ViewModelBase, IAsyncDisposable
 {
     private const int LogLimit = 32_768;
@@ -77,6 +77,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 if (!value)
                 {
                     ReviewBreakpointConditions = false;
+                    CopyWorkspaceTracepoints = false;
                 }
                 OnPropertyChanged(nameof(CanRequestConditionReview));
             }
@@ -129,8 +130,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
         var copyBreakpoints = CopyWorkspaceBreakpoints;
         var reviewConditions = copyBreakpoints && ReviewBreakpointConditions;
+        var copyTracepoints = copyBreakpoints && CopyWorkspaceTracepoints;
         SetPhase(Phase.Starting, "Starting", "Waiting for the first verified script stop.");
-        _execution = StartAsync(copyBreakpoints, reviewConditions, _shutdown.Token);
+        _execution = StartAsync(copyBreakpoints, reviewConditions, copyTracepoints, _shutdown.Token);
         Publish();
     }
 
@@ -142,11 +144,11 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         }
     }
 
-    private async Task StartAsync(bool copyBreakpoints, bool reviewConditions, CancellationToken token)
+    private async Task StartAsync(bool copyBreakpoints, bool reviewConditions, bool copyTracepoints, CancellationToken token)
     {
         try
         {
-            var captured = copyBreakpoints ? await captureBreakpoints(reviewConditions, token) : null;
+            var captured = copyBreakpoints ? await captureBreakpoints(reviewConditions, copyTracepoints, token) : null;
             if (_closing)
             {
                 return;
@@ -166,10 +168,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 return;
             }
             var breakpoints = captured?.Breakpoints ?? Array.Empty<OwnedScriptBreakpoint>();
-            if (!reviewConditions)
-            {
-                breakpoints = breakpoints.Where(point => point.Condition is null).ToArray();
-            }
+            breakpoints = breakpoints.Where(point => (reviewConditions || point.Condition is null) &&
+                (copyTracepoints || point.Tracepoint is null)).ToArray();
             if (captured is not null && reviewConditions && breakpoints.Any(point => point.Condition is not null))
             {
                 if (!await ReviewConditionsAsync(captured, token))
@@ -177,6 +177,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                     return;
                 }
             }
+            HasTracePlan = breakpoints.Any(point => point.Tracepoint is not null);
+            CanShowTracePane = copyTracepoints;
+            Publish();
             await Task.Run(() => ReadEventsAsync(breakpoints, token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -420,6 +423,12 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                     break;
                 case ConsoleClearedEvent:
                     _log.Clear();
+                    break;
+                case TracepointHitEvent trace when HasTracePlan:
+                    RecordTraceCapture(trace);
+                    break;
+                case TracepointLimitReachedEvent limit when HasTracePlan:
+                    TraceLimitNotice = $"Capture limit reached ({limit.Limit:N0}). Further hits were not collected.";
                     break;
                 case ExecutionCompletedEvent completed:
                     Finish(completed.Summary);

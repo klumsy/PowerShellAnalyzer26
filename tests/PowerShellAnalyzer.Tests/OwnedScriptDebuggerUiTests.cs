@@ -85,7 +85,7 @@ public sealed class OwnedScriptDebuggerUiTests
         var capture = new TaskCompletionSource<OwnedScriptDebuggerViewModel.BreakpointCapture?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         await using var debugger = new OwnedScriptDebuggerViewModel(launcher, files.Path, "'target'\n", () => true,
-            (_, cancellationToken) => capture.Task.WaitAsync(cancellationToken))
+            (_, _, cancellationToken) => capture.Task.WaitAsync(cancellationToken))
         {
             ReviewBreakpointConditions = true
         };
@@ -401,6 +401,230 @@ public sealed class OwnedScriptDebuggerUiTests
     {
         vm.SelectedDocument!.CaretLine = line;
         return vm.ToggleBreakpointCommand.ExecuteAsync(null);
+    }
+
+    [AvaloniaFact]
+    public async Task VerifiedTraceOptInStreamsPrivateCapturesAndDetachKeepsOnlyEarlierHits()
+    {
+        using var files = new ScriptFile("""
+            'entry'
+            1, 2, 3 | ForEach-Object {
+                $wide = 'x' * 600
+                Write-Error 'ignored' -ErrorAction Ignore
+                "pipeline $_"
+                $null = $_
+                $null = $wide
+            }
+            'owned tail'
+            """);
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 5);
+        await ToggleLineAsync(vm, 7);
+        var points = owner.Session.GetBreakpointSnapshot().ToDictionary(point => point.Line);
+        string[] names = ["$PSItem", "$_", "$?", "wide", "missing"];
+        Assert.True(await owner.Session.SetLineBreakpointTracepointAsync(points[5].Id, new("literal $PSItem", names), token));
+        Assert.True(await owner.Session.SetLineBreakpointPolicyAsync(points[7].Id, null, new(BreakpointHitMode.Exactly, 2), token));
+        var path = files.Path.Replace("'", "''", StringComparison.Ordinal);
+        owner.CommandText = $"Set-PSBreakpoint -Script '{path}' -Line 6 -Action {{ throw 'foreign action ran' }} | Out-Null; 'ordinary output'";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.ResultRows.OfType<string>().Contains("ordinary output"));
+        Assert.True(Assert.Single(owner.Session.GetBreakpointSnapshot(), point => point.Line == 6).HasCustomAction);
+        var ordinaryTranscript = owner.ConsoleTranscript;
+        var ordinaryResults = owner.ResultRows.ToArray();
+
+        foreach (var optIn in new[] { false, true })
+        {
+            var (window, debugger) = OpenOwned(shell.Window);
+            window.Width = window.MinWidth;
+            window.Height = window.MinHeight;
+            var traceOption = window.FindControl<CheckBox>("OwnedDebugCopyTracepoints")!;
+            var traceToggle = window.FindControl<ToggleButton>("OwnedDebugTraceToggle")!;
+            Assert.True(traceOption.IsEffectivelyVisible && traceOption.IsEffectivelyEnabled);
+            Assert.False(traceOption.IsChecked == true);
+            if (optIn)
+            {
+                Assert.True(traceOption.Focus());
+                Press(window, Key.Space, PhysicalKey.Space);
+                Assert.True(debugger.CopyWorkspaceTracepoints);
+            }
+            else
+            {
+                var copyBreakpoints = window.FindControl<CheckBox>("OwnedDebugCopyBreakpoints")!;
+                Click(window, traceOption);
+                Click(window, copyBreakpoints);
+                Assert.False(traceOption.IsEffectivelyEnabled);
+                Click(window, copyBreakpoints);
+                Assert.False(traceOption.IsChecked == true);
+            }
+
+            Click(window, Button(window, "OwnedDebugLaunch"));
+            await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Location.Contains(":1:", StringComparison.Ordinal));
+            Assert.Equal(optIn, traceToggle.IsEffectivelyVisible);
+            var entry = debugger.StopId;
+            Click(window, Button(window, "OwnedDebugContinue"));
+            await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry);
+            Assert.Contains(":7:", debugger.Location);
+            Assert.Contains("hit 2, rule: exactly 2", debugger.Notice);
+            Assert.Contains("pipeline 2", debugger.Output);
+            Assert.DoesNotContain("pipeline 3", debugger.Output);
+            Assert.DoesNotContain("foreign action ran", debugger.Output);
+            Assert.DoesNotContain("literal $PSItem", debugger.Output);
+            var stop = debugger.StopId;
+
+            if (optIn)
+            {
+                Assert.Equal("Trace (2)", traceToggle.Content);
+                Assert.Equal(new Size(640, 480), window.ClientSize);
+                Assert.Equal(new[] { 1, 2 }, debugger.TraceCaptures.Select(row => row.Number));
+                Assert.All(debugger.TraceCaptures, hit =>
+                {
+                    Assert.Equal((files.Path, 5, "literal $PSItem"), (hit.Path, hit.Line, hit.Description));
+                    Assert.EndsWith($"native hit {hit.Number}", hit.HitDetails);
+                    Assert.Equal(names, hit.Values.Select(value => value.Name));
+                    Assert.Equal(new[] { hit.Number.ToString(), hit.Number.ToString(), "False", new string('x', 512), "<unavailable>" },
+                        hit.Values.Select(value => value.DisplayValue));
+                });
+
+                Assert.True(traceToggle.Focus());
+                Press(window, Key.Space, PhysicalKey.Space);
+                var hits = window.FindControl<DataGrid>("OwnedDebugTraceHits")!;
+                var values = window.FindControl<DataGrid>("OwnedDebugTraceValues")!;
+                await UiTestHost.WaitForAsync(() => hits.IsEffectivelyVisible && values.IsEffectivelyVisible);
+                Press(window, Key.Tab, PhysicalKey.Tab);
+                Assert.True(hits.IsKeyboardFocusWithin);
+                Press(window, Key.Down, PhysicalKey.ArrowDown);
+                await UiTestHost.WaitForAsync(() => ReferenceEquals(hits.SelectedItem, debugger.TraceCaptures[1]) &&
+                    ReferenceEquals(values.ItemsSource, debugger.TraceCaptures[1].Values));
+                Assert.Equal(stop, debugger.StopId);
+                Press(window, Key.Tab, PhysicalKey.Tab);
+                Assert.True(values.IsKeyboardFocusWithin);
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-trace-captures-640x480.png", shell.ContentRoot)));
+            }
+            else
+            {
+                Assert.Empty(debugger.TraceCaptures);
+            }
+
+            Click(window, Button(window, "OwnedDebugDetach"));
+            await UiTestHost.WaitForAsync(() => debugger.CanReplace && debugger.Status == "Completed" &&
+                debugger.Output.Contains("owned tail", StringComparison.Ordinal));
+            Assert.Contains("pipeline 3", debugger.Output);
+            Assert.Equal(optIn ? 2 : 0, debugger.TraceCaptures.Count);
+            if (optIn)
+            {
+                Assert.Same(debugger.TraceCaptures[1], debugger.SelectedTraceCapture);
+                Assert.True(debugger.IsTracePaneOpen);
+            }
+            Assert.Empty(owner.TraceCaptures);
+            Assert.False(owner.IsDebuggerStopped);
+            Assert.Equal(ordinaryTranscript, owner.ConsoleTranscript);
+            Assert.Equal(ordinaryResults, owner.ResultRows);
+            Assert.All(owner.Session.GetBreakpointSnapshot(), point => Assert.Equal(0, point.HitCount));
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TraceOptInDoesNotCopyAReplacedStatementUntilExplicitRebind()
+    {
+        const string original = "$reading = 'captured'\n'old statement'\n'owned tail'\n";
+        using var files = new ScriptFile(original);
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 2);
+        var point = Assert.Single(owner.Breakpoints);
+        Assert.True(await owner.Session.SetLineBreakpointTracepointAsync(point.Id, new("verified trace", ["reading"]), token));
+        await File.WriteAllTextAsync(files.Path, original.Replace("old statement", "new statement", StringComparison.Ordinal), token);
+        await vm.RevertSelectedDocumentCommand.ExecuteAsync(null);
+        Assert.Same(point, Assert.Single(owner.Breakpoints));
+        Assert.True(point.CanRebindSource);
+
+        foreach (var rebound in new[] { false, true })
+        {
+            if (rebound)
+            {
+                vm.SelectedDocument!.CaretLine = 2;
+                await vm.RebindSourceBreakpointAtCaretAsync(owner, point);
+                Assert.False(point.IsUnbound);
+            }
+
+            var (window, debugger) = OpenOwned(shell.Window);
+            Click(window, window.FindControl<CheckBox>("OwnedDebugCopyTracepoints")!);
+            Click(window, Button(window, "OwnedDebugLaunch"));
+            await UiTestHost.WaitForAsync(() => debugger.CanResume);
+            Click(window, window.FindControl<ToggleButton>("OwnedDebugTraceToggle")!);
+            Assert.Equal(rebound ? "No captured hits yet." : "No verified tracepoints copied.",
+                window.FindControl<TextBlock>("OwnedDebugEmptyTrace")!.Text);
+            Click(window, Button(window, "OwnedDebugContinue"));
+            await UiTestHost.WaitForAsync(() => debugger.CanReplace && debugger.Status == "Completed");
+            Assert.Contains("new statement", debugger.Output);
+            if (rebound)
+            {
+                var trace = Assert.Single(debugger.TraceCaptures);
+                Assert.Equal((files.Path, 2, "captured"), (trace.Path, trace.Line, Assert.Single(trace.Values).DisplayValue));
+            }
+            else
+            {
+                Assert.Empty(debugger.TraceCaptures);
+            }
+        }
+        Assert.Empty(owner.TraceCaptures);
+        Assert.Equal(0, Assert.Single(owner.Session.GetBreakpointSnapshot()).HitCount);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewedLaunchRevalidatesTheOrderedTypedTracePlan(bool reorderDuringReview)
+    {
+        using var files = new ScriptFile("$a = 4\n$b = 2\n$null = $a\n'conditional target'\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 3);
+        await ToggleLineAsync(vm, 4);
+        var points = owner.Session.GetBreakpointSnapshot().ToDictionary(point => point.Line);
+        Assert.True(await owner.Session.SetLineBreakpointTracepointAsync(points[3].Id, new("exact order", ["a", "b"]), token));
+        Assert.True(await owner.Session.SetLineBreakpointConditionAsync(points[4].Id, "$a -eq 4", token));
+
+        var (window, debugger) = OpenOwned(shell.Window);
+        Click(window, window.FindControl<CheckBox>("OwnedDebugCopyTracepoints")!);
+        Click(window, window.FindControl<CheckBox>("OwnedDebugReviewConditions")!);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions);
+        if (reorderDuringReview)
+        {
+            Assert.True(await owner.Session.SetLineBreakpointTracepointAsync(points[3].Id, new("exact order", ["b", "a"]), token));
+        }
+
+        Click(window, Button(window, "OwnedDebugApproveConditions"));
+        if (reorderDuringReview)
+        {
+            await UiTestHost.WaitForAsync(() => debugger.CanLaunch && debugger.Status == "Review expired");
+            Assert.Null(debugger.StopId);
+            Assert.Empty(debugger.TraceCaptures);
+            Assert.False(debugger.CanShowTracePane);
+            return;
+        }
+
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry);
+        Assert.Contains(":4:", debugger.Location);
+        var capture = Assert.Single(debugger.TraceCaptures);
+        Assert.Equal(new[] { "a", "b" }, capture.Values.Select(value => value.Name));
+        Assert.Equal(new[] { "4", "2" }, capture.Values.Select(value => value.DisplayValue));
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
     }
 
     private static (OwnedScriptDebuggerWindow Window, OwnedScriptDebuggerViewModel Debugger) OpenOwned(MainWindow window)
