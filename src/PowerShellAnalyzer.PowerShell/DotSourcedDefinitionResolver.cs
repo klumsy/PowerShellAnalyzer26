@@ -6,47 +6,46 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal static class DotSourcedDefinitionResolver
 {
+    private const int MaximumImports = 16;
     private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private static readonly Regex HelperSuffix = new(
         @"\A(?:/[A-Za-z0-9_](?:[A-Za-z0-9_. -]*[A-Za-z0-9_-])?)*/[A-Za-z0-9_][A-Za-z0-9_. -]*\.ps1\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    public static DotSourcedDefinitionLocation? Resolve(DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
+    public static DotSourcedDefinitionLocation? Resolve(DotSourcedDefinitionRequest request, CancellationToken cancellationToken) =>
+        ProjectDefinition(request, cancellationToken)?.GetCurrentLocation(cancellationToken);
+
+    internal static DefinitionProjection? ProjectDefinition(DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
     {
-        if (FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
-                allowLocalDeclarations: false, cancellationToken) is not { } site ||
+        if (request.OpenScripts.Count == 0 || FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset, cancellationToken) is not { } site ||
             request.CaretOffset < site.Name.Extent.StartOffset || request.CaretOffset > site.Name.Extent.EndOffset ||
-            ReadHelper(site, request.OpenScripts, cancellationToken) is not { } helper)
+            site.LocalNames.Contains(site.Name.Value) ||
+            ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph ||
+            graph.Find(site.Name.Value) is not { Source.DiskVersion: null } match)
         {
             return null;
         }
 
-        var matches = helper.Declarations.Where(declaration =>
-            declaration.Definition.Name.Equals(site.Name.Value, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return matches is [var match]
-            ? new DotSourcedDefinitionLocation(helper.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset)
-            : null;
+        return new(new(match.Source.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset), graph);
     }
 
     internal static CallSite? FindCallSite(string workspaceRoot, WorkspaceScriptSnapshot caller, int caret,
-        bool allowLocalDeclarations, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         if ((uint)caret > (uint)caller.Text.Length || !caller.Text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
             NormalizeLocalPath(workspaceRoot) is not { } workspace ||
             NormalizeLocalPath(caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) ||
-            ParseScript(caller.Text, out var tokens, out var errors) is not { EndBlock.Statements: [var prologue, _, ..] } script ||
-            GetDirectCommand(prologue) is not { InvocationOperator: TokenKind.Dot, CommandElements: [ExpandableStringExpressionAst path] } ||
-            GetHelperRelativePath(path) is not { } relativeHelper)
+            ParseScript(caller.Text, out var tokens, out var errors) is not { EndBlock.Statements: { } statements } script ||
+            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Count: > 0 } imports)
         {
             return null;
         }
 
         var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var statements = script.EndBlock!.Statements;
-        var useIndex = 1;
-        while (allowLocalDeclarations && useIndex < statements.Count && statements[useIndex] is FunctionDefinitionAst definition)
+        var useIndex = imports.Count;
+        while (useIndex < statements.Count && statements[useIndex] is FunctionDefinitionAst definition)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (ReadDeclaration(script, definition, tokens, errors) is null)
@@ -66,73 +65,115 @@ internal static class DotSourcedDefinitionResolver
             return null;
         }
 
-        var pathFromCaller = relativeHelper.Replace('/', Path.DirectorySeparatorChar);
-        if (NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(callerPath)!, pathFromCaller)) is not { } helperPath ||
-            Paths.Equals(callerPath, helperPath) || !IsWithinWorkspace(workspace, helperPath))
-        {
-            return null;
-        }
-
-        return new(callerPath, helperPath, relativeHelper, script, tokens, command, name, localNames);
+        return new(workspace, callerPath, imports, script, tokens, command, name, localNames);
     }
 
-    internal static HelperScript? ReadHelper(
-        CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots, CancellationToken cancellationToken, bool allowDisk = false)
+    internal static HelperGraph? ReadGraph(CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots,
+        CancellationToken cancellationToken)
     {
-        var targets = snapshots.Where(snapshot => Paths.Equals(site.HelperPath, NormalizeLocalPath(snapshot.SourcePath)))
-            .Take(2).ToArray();
         cancellationToken.ThrowIfCancellationRequested();
-        if (targets.Length > 1 || targets.Length == 0 && !allowDisk ||
-            !DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken))
+        if (!DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken))
         {
             return null;
         }
 
-        var target = targets.SingleOrDefault();
-        DiskSiblingSource.Stamp? diskVersion = null;
-        // A present buffer is authoritative, even if dirty, invalid, or empty.
-        if (target is null && DiskSiblingSource.Read(site.HelperPath, cancellationToken) is { } disk)
-        {
-            target = new(site.HelperPath, disk.Text, 0);
-            diskVersion = disk.Version;
-        }
-        else if (target is not null && !DiskSiblingSource.IsOrdinaryFile(site.HelperPath, cancellationToken))
-        {
-            return null;
-        }
-        if (target is null || ParseScript(target.Text, out var tokens, out var errors) is not { EndBlock: { } body } helper)
-        {
-            return null;
-        }
-
-        var declarations = new List<Declaration>(body.Statements.Count);
-        foreach (var statement in body.Statements)
+        var open = new Dictionary<string, WorkspaceScriptSnapshot?>(Paths);
+        foreach (var snapshot in snapshots)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (statement is not FunctionDefinitionAst definition ||
-                ReadDeclaration(helper, definition, tokens, errors) is not { } declaration)
+            if (NormalizeLocalPath(snapshot.SourcePath) is { } path && !open.TryAdd(path, snapshot))
             {
-                return null;
+                open[path] = null;
             }
-
-            declarations.Add(declaration);
         }
 
-        return new(target, declarations, diskVersion);
+        var directory = Path.GetDirectoryName(site.CallerPath)!;
+        var sources = new List<HelperSource>();
+        var ordered = new List<Declaration>();
+        var winners = new Dictionary<string, Declaration?>(StringComparer.OrdinalIgnoreCase);
+        var remaining = MaximumImports;
+        if (!Visit(site.Imports))
+        {
+            return null;
+        }
+
+        return new(site.CallerPath, sources, ordered.Where(item => ReferenceEquals(winners[item.Definition.Name], item)).ToArray());
+
+        bool Visit(IReadOnlyList<string> imports)
+        {
+            foreach (var path in imports)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (remaining-- == 0 || ReadSource(path) is not { } source ||
+                    ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not { EndBlock.Statements: { } statements } helper ||
+                    ReadImports(site.WorkspaceRoot, path, statements, cancellationToken) is not { } nested || !Visit(nested))
+                {
+                    return false;
+                }
+
+                sources.Add(source);
+                var declaredHere = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (var index = nested.Count; index < statements.Count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (statements[index] is not FunctionDefinitionAst definition ||
+                        ReadDeclaration(helper, definition, tokens, errors) is not { } name)
+                    {
+                        return false;
+                    }
+
+                    // Imports run in lexical order; each helper's own declarations follow its imports.
+                    // Keep the existing ambiguity rule for repeated names in a single file.
+                    var declaration = new Declaration(source, definition, name);
+                    ordered.Add(declaration);
+                    winners[definition.Name] = declaredHere.Add(definition.Name) ? declaration : null;
+                }
+            }
+            return true;
+        }
+
+        HelperSource? ReadSource(string path)
+        {
+            var relative = Path.GetRelativePath(directory, path).Replace(Path.DirectorySeparatorChar, '/');
+            // A present buffer is authoritative, even if dirty, invalid, or empty.
+            if (open.TryGetValue(path, out var snapshot))
+            {
+                return snapshot is not null && DiskSiblingSource.IsOrdinaryFile(path, cancellationToken)
+                    ? new(path, relative, snapshot, null) : null;
+            }
+            return DiskSiblingSource.Read(path, cancellationToken) is { } disk
+                ? new(path, relative, new(path, disk.Text, 0), disk.Version) : null;
+        }
     }
 
-    private static Declaration? ReadDeclaration(ScriptBlockAst script, FunctionDefinitionAst definition,
+    private static Token? ReadDeclaration(ScriptBlockAst script, FunctionDefinitionAst definition,
         Token[] tokens, ParseError[] errors) =>
         CommandSignatureContext.GetFunctionNameToken(definition, tokens) is { } name &&
         CommandSignatureContext.IsRootDeclaration(script, definition, name, tokens, errors, script.Extent.EndOffset)
-            ? new(definition, name) : null;
+            ? name : null;
 
-    internal sealed record CallSite(string CallerPath, string HelperPath, string RelativeHelperPath, ScriptBlockAst Script, Token[] Tokens,
+    internal sealed record CallSite(string WorkspaceRoot, string CallerPath, IReadOnlyList<string> Imports, ScriptBlockAst Script, Token[] Tokens,
         CommandAst Command, StringConstantExpressionAst Name, IReadOnlySet<string> LocalNames);
 
-    internal sealed record Declaration(FunctionDefinitionAst Definition, Token NameToken);
+    internal sealed record Declaration(HelperSource Source, FunctionDefinitionAst Definition, Token NameToken);
 
-    internal sealed record HelperScript(WorkspaceScriptSnapshot Snapshot, IReadOnlyList<Declaration> Declarations, DiskSiblingSource.Stamp? DiskVersion);
+    internal sealed record HelperSource(string Path, string RelativePath, WorkspaceScriptSnapshot Snapshot, DiskSiblingSource.Stamp? DiskVersion);
+
+    internal sealed record HelperGraph(string CallerPath, IReadOnlyList<HelperSource> Sources, IReadOnlyList<Declaration> Declarations)
+    {
+        public Declaration? Find(string name) => Declarations.FirstOrDefault(item => item.Definition.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        public bool IsCurrent(CancellationToken cancellationToken) =>
+            DiskSiblingSource.IsOrdinaryFile(CallerPath, cancellationToken) && Sources.All(source => source.DiskVersion is { } stamp
+                ? DiskSiblingSource.IsCurrent(source.Path, stamp, cancellationToken)
+                : DiskSiblingSource.IsOrdinaryFile(source.Path, cancellationToken));
+    }
+
+    internal sealed record DefinitionProjection(DotSourcedDefinitionLocation Location, HelperGraph Graph)
+    {
+        public DotSourcedDefinitionLocation? GetCurrentLocation(CancellationToken cancellationToken) =>
+            Graph.IsCurrent(cancellationToken) ? Location : null;
+    }
 
     private static ScriptBlockAst? ParseScript(string source, out Token[] tokens, out ParseError[] errors)
     {
@@ -147,6 +188,30 @@ internal static class DotSourcedDefinitionResolver
 
     private static CommandAst? GetDirectCommand(StatementAst statement) =>
         statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;
+
+    private static List<string>? ReadImports(string workspace, string sourcePath, IReadOnlyList<StatementAst> statements,
+        CancellationToken cancellationToken)
+    {
+        var imports = new List<string>();
+        var directory = Path.GetDirectoryName(sourcePath)!;
+        foreach (var statement in statements)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Dot } command)
+            {
+                break;
+            }
+            if (imports.Count == MaximumImports || command.CommandElements is not [ExpandableStringExpressionAst path] ||
+                GetHelperRelativePath(path) is not { } relative ||
+                NormalizeLocalPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar))) is not { } helper ||
+                Paths.Equals(sourcePath, helper) || !IsWithinWorkspace(workspace, helper))
+            {
+                return null;
+            }
+            imports.Add(helper);
+        }
+        return imports;
+    }
 
     private static string? GetHelperRelativePath(ExpandableStringExpressionAst path)
     {

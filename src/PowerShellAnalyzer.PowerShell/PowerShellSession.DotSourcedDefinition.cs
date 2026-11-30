@@ -13,7 +13,7 @@ public sealed partial class PowerShellSession
     private DotSourcedDefinitionLocation? FindDotSourcedDefinition(
         DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
     {
-        if (DotSourcedDefinitionResolver.Resolve(request, cancellationToken) is not { } location)
+        if (DotSourcedDefinitionResolver.ProjectDefinition(request, cancellationToken) is not { } projection)
         {
             return null;
         }
@@ -39,12 +39,13 @@ public sealed partial class PowerShellSession
             var commands = _runspace.SessionStateProxy.InvokeCommand;
             const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter |
                 CommandTypes.Cmdlet | CommandTypes.Configuration;
-            var shadowed = commands.GetCommands(location.Name, kinds, nameIsPattern: false)
+            var shadowed = commands.GetCommands(projection.Location.Name, kinds, nameIsPattern: false)
                 .Any(static command => command.Visibility == SessionStateEntryVisibility.Public);
+            var location = shadowed ? null : projection.GetCurrentLocation(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)
             {
-                return _disposed || shadowed ? null : location;
+                return _disposed ? null : location;
             }
         }
         catch (RuntimeException)

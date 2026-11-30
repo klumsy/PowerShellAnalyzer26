@@ -12,34 +12,27 @@ internal static class DotSourcedSignatureHelp
         // signature context already proved that gap belongs to this command.
         if (EditorDraftScope.HasUncertainParameters(context.Command) ||
             DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller,
-                Math.Min(request.CaretOffset, call.EndOffset), allowLocalDeclarations: true, cancellationToken) is not { } site ||
+                Math.Min(request.CaretOffset, call.EndOffset), cancellationToken) is not { } site ||
             site.Command.Extent.StartOffset != call.StartOffset || site.Command.Extent.EndOffset != call.EndOffset ||
             site.LocalNames.Contains(context.InvocationName) ||
-            DotSourcedDefinitionResolver.ReadHelper(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } helper)
+            DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph ||
+            graph.Find(site.Name.Value) is not { } match)
         {
             return null;
         }
 
-        var matches = helper.Declarations.Where(declaration =>
-            declaration.Definition.Name.Equals(site.Name.Value, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        var source = helper.DiskVersion is null ? CommandSignatureSource.DotSourcedDraft : CommandSignatureSource.DotSourcedDisk;
-        return matches is [var match] &&
-            DraftFunctionSignature.Read(match.Definition, cancellationToken) is { } signature &&
+        var source = match.Source.DiskVersion is null ? CommandSignatureSource.DotSourcedDraft : CommandSignatureSource.DotSourcedDisk;
+        return DraftFunctionSignature.Read(match.Definition, cancellationToken) is { } signature &&
             StaticCommandSignatures.ProjectDeclaration(match.Definition.Name, signature, context, moduleName: null, source) is { } help
-            ? new(help with { SourceFileName = site.RelativeHelperPath },
-                site.CallerPath, site.HelperPath, helper.DiskVersion)
+            ? new(help with { SourceFileName = match.Source.RelativePath }, graph)
             : null;
     }
 
-    internal sealed record Projection(CommandSignatureHelp Help, string CallerPath, string HelperPath, DiskSiblingSource.Stamp? DiskVersion)
+    internal sealed record Projection(CommandSignatureHelp Help, DotSourcedDefinitionResolver.HelperGraph Graph)
     {
         public CommandSignatureHelp? GetCurrentHelp(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return DiskVersion is not { } version ||
-                DiskSiblingSource.IsOrdinaryFile(CallerPath, cancellationToken) &&
-                DiskSiblingSource.IsCurrent(HelperPath, version, cancellationToken)
-                ? Help : null;
+            return Graph.IsCurrent(cancellationToken) ? Help : null;
         }
     }
 }

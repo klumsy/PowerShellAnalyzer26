@@ -124,7 +124,7 @@ public sealed class DiskSiblingCompletionTests
     }
 
     [Fact]
-    public void UnsafeOrTransitiveDiskSourceIsNeitherLoadedNorFollowed()
+    public void UnsafeDiskSourceIsNeitherLoadedNorFollowedEvenThroughALiteralImport()
     {
         using var files = new DotSourcedDefinitionFiles();
         var module = Path.Combine(files.Root, "DiskDiscovery.psm1");
@@ -135,8 +135,12 @@ public sealed class DiskSiblingCompletionTests
         Assert.False(File.Exists(files.ExecutedMarker));
 
         File.WriteAllText(Path.Combine(files.Workspace, "Other.ps1"), Declaration);
-        File.WriteAllText(files.Helper, ". \"$PSScriptRoot/Other.ps1\"\n");
+        File.WriteAllText(files.Helper, "if ($true) { . \"$PSScriptRoot/Other.ps1\" }\n");
         Assert.Empty(Append(request));
+        File.WriteAllText(files.Helper, ". \"$PSScriptRoot/Other.ps1\"\n");
+        File.WriteAllText(Path.Combine(files.Workspace, "Other.ps1"), $"using module '{module.Replace("'", "''")}'\n" + Declaration);
+        Assert.Empty(Append(request));
+        Assert.False(File.Exists(files.ExecutedMarker));
         File.WriteAllText(files.Helper, Declaration);
         Assert.Empty(Append(Request(files, "if ($true) {\n" + Import + "}\nGet-WorkspaceD^", includeImport: false)));
         Assert.Empty(Append(Request(files, ". \"$(Get-Location)/Helpers.ps1\"\nGet-WorkspaceD^", includeImport: false)));

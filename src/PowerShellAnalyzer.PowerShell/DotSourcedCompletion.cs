@@ -10,13 +10,13 @@ internal static class DotSourcedCompletion
         Func<string, bool> hasLiveCommand, CancellationToken cancellationToken)
     {
         if (DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
-                allowLocalDeclarations: true, cancellationToken) is not { } site ||
+                cancellationToken) is not { } site ||
             EditorDraftCompletion.FindSlot(request.Caller.Text, request.CaretOffset, site.Script, site.Tokens) is not
                 { Kind: EditorDraftCompletion.SlotKind.CommandName or EditorDraftCompletion.SlotKind.ParameterName } slot ||
             !ReferenceEquals(slot.Command, site.Command) ||
             slot.Kind == EditorDraftCompletion.SlotKind.ParameterName && EditorDraftScope.HasUncertainParameters(site.Command) ||
             !EditorDraftCompletion.HasCompatibleSpan(slot, baseline) ||
-            DotSourcedDefinitionResolver.ReadHelper(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } helper)
+            DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph)
         {
             return baseline;
         }
@@ -24,13 +24,12 @@ internal static class DotSourcedCompletion
         var usingCommandName = slot.Kind == EditorDraftCompletion.SlotKind.CommandName;
         var seen = baseline.Select(item => item.CompletionText).ToHashSet(Names);
         var additions = new List<CompletionItem>();
-        var helperPath = site.RelativeHelperPath;
-        foreach (var group in helper.Declarations.Where(declaration => slot.Matches(declaration.Definition.Name))
-            .GroupBy(declaration => declaration.Definition.Name, Names))
+        foreach (var declaration in graph.Declarations.Where(item => slot.Matches(item.Definition.Name)))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (group.Take(2).ToArray() is not [var declaration] || site.LocalNames.Contains(group.Key) ||
-                usingCommandName && seen.Contains(group.Key) || hasLiveCommand(group.Key))
+            var name = declaration.Definition.Name;
+            var helperPath = declaration.Source.RelativePath;
+            if (site.LocalNames.Contains(name) || usingCommandName && seen.Contains(name) || hasLiveCommand(name))
             {
                 continue;
             }
@@ -43,14 +42,12 @@ internal static class DotSourcedCompletion
             {
                 foreach (var parameter in EditorDraftCompletion.MatchDeclaredParameters(declaration.Definition, slot, cancellationToken))
                 {
-                    Add("-" + parameter, parameter, $"Declared parameter of {group.Key} in {helperPath}", CompletionKind.ParameterName);
+                    Add("-" + parameter, parameter, $"Declared parameter of {name} in {helperPath}", CompletionKind.ParameterName);
                 }
             }
         }
 
-        if (additions.Count == 0 || helper.DiskVersion is { } version &&
-            (!DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken) ||
-             !DiskSiblingSource.IsCurrent(site.HelperPath, version, cancellationToken)))
+        if (additions.Count == 0 || !graph.IsCurrent(cancellationToken))
         {
             return baseline;
         }
