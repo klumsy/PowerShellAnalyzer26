@@ -89,6 +89,7 @@ namespace Avalonia.Controls.Primitives
 
         protected abstract Orientation Orientation { get; }
         protected Rect Viewport { get; private set; } = s_invalidViewport;
+        protected virtual bool RealizeAllElements => false;
 
         public Control? BringIntoView(int index, Rect? rect = null)
         {
@@ -576,10 +577,17 @@ namespace Avalonia.Controls.Primitives
             // Get the viewport in the orientation direction.
             var viewportStart = Orientation == Orientation.Horizontal ? viewport.X : viewport.Y;
             var viewportEnd = Orientation == Orientation.Horizontal ? viewport.Right : viewport.Bottom;
+            var realizeAll = RealizeAllElements;
+            if (realizeAll)
+            {
+                viewportStart = 0;
+                viewportEnd = double.PositiveInfinity;
+            }
 
             // Get or estimate the anchor element from which to start realization.
             var itemCount = items.Count;
-            var (anchorIndex, anchorU) = GetOrEstimateAnchorElementForViewport(viewportStart, viewportEnd, itemCount);
+            var (anchorIndex, anchorU) = realizeAll ? (0, 0d) :
+                GetOrEstimateAnchorElementForViewport(viewportStart, viewportEnd, itemCount);
 
             // Check if the anchor element is not within the currently realized elements.
             var disjunct = anchorIndex < _realizedElements.FirstIndex ||

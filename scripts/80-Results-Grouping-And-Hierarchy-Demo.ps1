@@ -94,3 +94,15 @@ $topFiles = Get-ChildItem . -File | Select-Object -First 3
     )
 )
 #endregion
+
+#region @4 Dictionary Keys And List Indexes
+# In Hierarchy, expand the root, then expand its key "0" and the list index 0.
+[ordered]@{
+    '0' = @(
+        [ordered]@{ Mode = 'Canary'; Online = $true; Health = 98 }
+        [ordered]@{ Mode = 'Stable'; Online = $true; Health = 100 }
+    )
+    Fleet = 'West Ridge'
+    Generation = 42
+}
+#endregion

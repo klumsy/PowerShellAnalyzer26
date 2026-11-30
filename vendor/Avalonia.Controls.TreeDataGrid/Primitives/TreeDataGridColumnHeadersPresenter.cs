@@ -8,9 +8,22 @@ namespace Avalonia.Controls.Primitives
 {
     public class TreeDataGridColumnHeadersPresenter : TreeDataGridColumnarPresenterBase<IColumn>, IChildIndexProvider
     {
+        public static readonly StyledProperty<bool> RealizeAllColumnsProperty =
+            AvaloniaProperty.Register<TreeDataGridColumnHeadersPresenter, bool>(nameof(RealizeAllColumns));
+
+        static TreeDataGridColumnHeadersPresenter() =>
+            AffectsMeasure<TreeDataGridColumnHeadersPresenter>(RealizeAllColumnsProperty);
+
         public event EventHandler<ChildIndexChangedEventArgs>? ChildIndexChanged;
 
+        public bool RealizeAllColumns
+        {
+            get => GetValue(RealizeAllColumnsProperty);
+            set => SetValue(RealizeAllColumnsProperty, value);
+        }
+
         protected override Orientation Orientation => Orientation.Horizontal;
+        protected override bool RealizeAllElements => RealizeAllColumns;
 
         protected override Size ArrangeOverride(Size finalSize)
         {

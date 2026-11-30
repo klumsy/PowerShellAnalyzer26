@@ -52,10 +52,10 @@ public sealed partial class RunspaceTabViewModel
     }
 
     internal static GridLength DefaultResultColumnWidth(bool hierarchical, int index) =>
-        new(hierarchical ? index switch { 0 => 0.8, 2 => 1.5, _ => 1 } : index == 0 ? 1.45 : 1, GridUnitType.Star);
+        new(hierarchical ? index switch { 0 => 1, 2 => 0.86, _ => 0.64 } : index == 0 ? 1.45 : 1, GridUnitType.Star);
 
     internal static double MinimumResultColumnWidth(bool hierarchical, int index) =>
-        hierarchical ? index switch { 0 => 84, 2 => 86, _ => 64 } : index == 0 ? 156 : 96;
+        hierarchical ? index switch { 0 => 100, 2 => 86, _ => 64 } : index == 0 ? 156 : 96;
 
     internal void RememberGroupedResultColumnWidths()
     {

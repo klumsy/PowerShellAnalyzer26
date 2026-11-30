@@ -3902,35 +3902,38 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var source = new HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>(nodes);
         source.Columns.Add(
             new HierarchicalExpanderColumn<HierarchicalResultNodeViewModel>(
-                new TextColumn<HierarchicalResultNodeViewModel, string>(
+                new TemplateColumn<HierarchicalResultNodeViewModel>(
                     "Index",
-                    node => node.Name,
+                    "ResultsHierarchyIndexCell",
                     width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: true, 0),
-                    options: new TextColumnOptions<HierarchicalResultNodeViewModel>
+                    options: new TemplateColumnOptions<HierarchicalResultNodeViewModel>
                     {
                         IsTextSearchEnabled = true,
+                        TextSearchValueSelector = node => node.Name,
                         MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: true, 0))
                     }),
                 node => node.Children,
                 node => node.HasChildren));
         source.Columns.Add(
-            new TextColumn<HierarchicalResultNodeViewModel, string>(
+            new TemplateColumn<HierarchicalResultNodeViewModel>(
                 "Class",
-                node => node.TypeName,
+                "ResultsHierarchyClassCell",
                 width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: true, 1),
-                options: new TextColumnOptions<HierarchicalResultNodeViewModel>
+                options: new TemplateColumnOptions<HierarchicalResultNodeViewModel>
                 {
                     IsTextSearchEnabled = true,
+                    TextSearchValueSelector = node => node.MiddleText,
                     MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: true, 1))
                 }));
         source.Columns.Add(
-            new TextColumn<HierarchicalResultNodeViewModel, string>(
+            new TemplateColumn<HierarchicalResultNodeViewModel>(
                 "Contents",
-                node => node.Contents,
+                "ResultsHierarchyContentsCell",
                 width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: true, 2),
-                options: new TextColumnOptions<HierarchicalResultNodeViewModel>
+                options: new TemplateColumnOptions<HierarchicalResultNodeViewModel>
                 {
                     IsTextSearchEnabled = true,
+                    TextSearchValueSelector = node => node.UsesKeyValueLayout ? null : node.Contents,
                     MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: true, 2))
                 }));
         return source;

@@ -17,7 +17,7 @@ internal static class ResultHierarchyProjection
         var name = IndexName(outputIndex);
         try
         {
-            return ProjectNode(name, value, depth: 0, ancestors: null);
+            return ProjectNode(name, value, depth: 0, ancestors: null, ResultHierarchyRowShape.Sequence);
         }
         catch (Exception error)
         {
@@ -25,11 +25,12 @@ internal static class ResultHierarchyProjection
         }
     }
 
-    private static HierarchicalResultNodeViewModel ProjectNode(string name, object? value, int depth, Ancestor? ancestors)
+    private static HierarchicalResultNodeViewModel ProjectNode(
+        string name, object? value, int depth, Ancestor? ancestors, ResultHierarchyRowShape rowShape)
     {
         if (value is null)
         {
-            return new(name, "null", "<null>");
+            return new(name, "null", "<null>", shape: rowShape);
         }
 
         var shape = value is PSObject wrapper ? wrapper.BaseObject : value;
@@ -39,27 +40,28 @@ internal static class ResultHierarchyProjection
         {
             if (ReferenceEquals(parent.Value, identity))
             {
-                return new(name, type.Name, "<cycle>", value);
+                return new(name, type.Name, "<cycle>", value, shape: rowShape);
             }
         }
 
         var branch = type.IsValueType ? ancestors : new Ancestor(identity, ancestors);
-        HierarchicalResultNodeViewModel Child(string childName, object? childValue) =>
-            ProjectNode(childName, childValue, depth + 1, branch);
+        HierarchicalResultNodeViewModel Child(string childName, object? childValue, ResultHierarchyRowShape shape) =>
+            ProjectNode(childName, childValue, depth + 1, branch, shape);
 
         var canExpand = depth < MaxDepth;
         if (shape is IDictionary dictionary)
         {
             var count = dictionary.Count;
             return new(name, type.Name, DescribeCount(count), value,
-                canExpand && count > 0 ? () => ReadChildren(DictionaryChildren()) : null);
+                canExpand && count > 0 ? () => ReadChildren(DictionaryChildren(), ResultHierarchyRowShape.Dictionary) : null,
+                shape: rowShape);
 
             IEnumerable<HierarchicalResultNodeViewModel> DictionaryChildren()
             {
                 // IDictionary's enumerator yields DictionaryEntry even for generic Dictionary<TKey, TValue>.
                 foreach (DictionaryEntry entry in dictionary)
                 {
-                    yield return Child(entry.Key?.ToString() ?? "<key>", entry.Value);
+                    yield return Child(entry.Key?.ToString() ?? "<key>", entry.Value, ResultHierarchyRowShape.Dictionary);
                 }
             }
         }
@@ -69,14 +71,15 @@ internal static class ResultHierarchyProjection
             var count = (shape as ICollection)?.Count;
             return new(name, type.Name, count is int size ? DescribeCount(size) : "[Collection]", value,
                 canExpand && count != 0
-                    ? () => ReadChildren(sequence.Cast<object?>().Select((item, index) => Child(IndexName(index), item)))
-                    : null);
+                    ? () => ReadChildren(sequence.Cast<object?>().Select((item, index) =>
+                        Child(IndexName(index), item, ResultHierarchyRowShape.Sequence)), ResultHierarchyRowShape.Sequence)
+                    : null, shape: rowShape);
         }
 
         var contents = SafeDisplay(value);
         if (!canExpand || IsLeaf(type))
         {
-            return new(name, type.Name, contents, value);
+            return new(name, type.Name, contents, value, shape: rowShape);
         }
 
         var properties = PSObject.AsPSObject(value).Properties
@@ -84,27 +87,31 @@ internal static class ResultHierarchyProjection
             .Take(MaxChildren + 1)
             .ToArray();
         return new(name, type.Name, contents, value,
-            properties.Length > 0 ? () => ReadChildren(properties.Select(ReadProperty)) : null);
+            properties.Length > 0 ? () => ReadChildren(properties.Select(ReadProperty), ResultHierarchyRowShape.Properties) : null,
+            shape: rowShape);
 
         HierarchicalResultNodeViewModel ReadProperty(PSPropertyInfo property)
         {
             if (!ResultPropertyReadPolicy.IsContextFree(property))
             {
-                return new(property.Name, property.MemberType.ToString(), ResultPropertyReadPolicy.DeferredValue);
+                return new(property.Name, property.MemberType.ToString(), ResultPropertyReadPolicy.DeferredValue,
+                    shape: ResultHierarchyRowShape.Properties);
             }
 
             try
             {
-                return Child(property.Name, property.Value);
+                return Child(property.Name, property.Value, ResultHierarchyRowShape.Properties);
             }
             catch (Exception exception)
             {
-                return new(property.Name, property.MemberType.ToString(), $"<error: {exception.Message}>");
+                return new(property.Name, property.MemberType.ToString(), $"<error: {exception.Message}>",
+                    shape: ResultHierarchyRowShape.Properties);
             }
         }
     }
 
-    private static IReadOnlyList<HierarchicalResultNodeViewModel> ReadChildren(IEnumerable<HierarchicalResultNodeViewModel> children)
+    private static IReadOnlyList<HierarchicalResultNodeViewModel> ReadChildren(
+        IEnumerable<HierarchicalResultNodeViewModel> children, ResultHierarchyRowShape shape)
     {
         var rows = new List<HierarchicalResultNodeViewModel>();
         try
@@ -113,7 +120,7 @@ internal static class ResultHierarchyProjection
             {
                 if (rows.Count == MaxChildren)
                 {
-                    rows.Add(new("...", string.Empty, "More items not shown"));
+                    rows.Add(new("...", string.Empty, "More items not shown", shape: shape));
                     break;
                 }
 
@@ -122,7 +129,7 @@ internal static class ResultHierarchyProjection
         }
         catch (Exception exception)
         {
-            rows.Add(new("...", string.Empty, $"<error: {exception.Message}>"));
+            rows.Add(new("...", string.Empty, $"<error: {exception.Message}>", shape: shape));
         }
 
         return rows;

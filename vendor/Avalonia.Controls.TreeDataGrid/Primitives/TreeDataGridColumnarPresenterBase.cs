@@ -60,7 +60,7 @@ namespace Avalonia.Controls.Primitives
             return ((IColumns)Items!).GetColumnAt(position);
         }
 
-        protected sealed override Size GetFinalConstraint(Control element, int index, Size availableSize)
+        protected override Size GetFinalConstraint(Control element, int index, Size availableSize)
         {
             var column = Columns![index];
             return new(column.ActualWidth, double.PositiveInfinity);

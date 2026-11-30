@@ -8,6 +8,35 @@
              xmlns:lc="clr-namespace:LiveChartsCore.SkiaSharpView.Avalonia;assembly=LiveChartsCore.SkiaSharpView.Avalonia"
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView"
              x:Name="RootWorkspaceView">
+  <UserControl.Resources>
+    <DataTemplate x:Key="ResultsHierarchyIndexCell" x:DataType="vm:HierarchicalResultNodeViewModel">
+      <Grid RowDefinitions="Auto,25" ClipToBounds="True">
+        <Border Classes="hierarchy-heading" IsVisible="{Binding StartsBranch}">
+          <TextBlock x:Name="HierarchyFirstHeading" Text="{Binding FirstHeading}"/>
+        </Border>
+        <TextBlock Grid.Row="1" x:Name="HierarchyNameText" Classes="hierarchy-value"
+                   Text="{Binding Name}" ToolTip.Tip="{Binding Name}"/>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ResultsHierarchyClassCell" x:DataType="vm:HierarchicalResultNodeViewModel">
+      <Grid RowDefinitions="Auto,25" ClipToBounds="True">
+        <Border Classes="hierarchy-heading" IsVisible="{Binding StartsBranch}">
+          <TextBlock x:Name="HierarchyMiddleHeading" Text="{Binding MiddleHeading}"/>
+        </Border>
+        <TextBlock Grid.Row="1" x:Name="HierarchyMiddleText" Classes="hierarchy-value"
+                   Text="{Binding MiddleText}" ToolTip.Tip="{Binding MiddleText}"/>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ResultsHierarchyContentsCell" x:DataType="vm:HierarchicalResultNodeViewModel">
+      <Grid RowDefinitions="Auto,25" ClipToBounds="True" IsVisible="{Binding !UsesKeyValueLayout}">
+        <Border Classes="hierarchy-heading" IsVisible="{Binding StartsBranch}">
+          <TextBlock x:Name="HierarchyLastHeading" Text="Contents"/>
+        </Border>
+        <TextBlock Grid.Row="1" x:Name="HierarchyContentsText" Classes="hierarchy-value"
+                   Text="{Binding Contents}" ToolTip.Tip="{Binding Contents}"/>
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="TabControl#ResultTabControl[SelectedIndex=0]">
       <Setter Property="Padding" Value="0"/>
@@ -44,6 +73,60 @@
       <Setter Property="MinHeight" Value="22"/>
       <Setter Property="BorderBrush" Value="{DynamicResource TreeDataGridGridLinesBrush}"/>
       <Setter Property="BorderThickness" Value="0,0,0,1"/>
+    </Style>
+    <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid TreeDataGridRow">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+            <views:ResultHierarchyCellsPresenter Name="PART_CellsPresenter"
+                                                 ElementFactory="{TemplateBinding ElementFactory}"
+                                                 Items="{TemplateBinding Columns}" Rows="{TemplateBinding Rows}"/>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid TreeDataGridRow:selected /template/ views|ResultHierarchyCellsPresenter">
+      <Setter Property="Background" Value="{DynamicResource TreeDataGridSelectedCellBackgroundBrush}"/>
+    </Style>
+    <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid /template/ TreeDataGridColumnHeadersPresenter">
+      <Setter Property="RealizeAllColumns" Value="True"/>
+    </Style>
+    <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid TreeDataGridExpanderCell">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Indent, Converter={x:Static views:ResultHierarchyCellsPresenter.BranchIndent}}">
+            <DockPanel>
+              <Border DockPanel.Dock="Left" Margin="4,0,4,6" Width="12" Height="12" VerticalAlignment="Bottom">
+                <ToggleButton Theme="{DynamicResource TreeDataGridExpandCollapseChevron}" Focusable="False"
+                              IsChecked="{TemplateBinding IsExpanded, Mode=TwoWay}" IsVisible="{TemplateBinding ShowExpander}"/>
+              </Border>
+              <Decorator Name="PART_Content"/>
+            </DockPanel>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Border.hierarchy-heading">
+      <Setter Property="Background" Value="#172334"/>
+      <Setter Property="BorderBrush" Value="#304158"/>
+      <Setter Property="BorderThickness" Value="0,0,0,1"/>
+      <Setter Property="Padding" Value="4,0"/>
+      <Setter Property="Height" Value="17"/>
+    </Style>
+    <Style Selector="Border.hierarchy-heading > TextBlock">
+      <Setter Property="Foreground" Value="#B9C9DF"/>
+      <Setter Property="FontSize" Value="10.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="TextBlock.hierarchy-value">
+      <Setter Property="Margin" Value="4,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
     <Style Selector="TreeDataGrid.results-grid TreeDataGridTextCell">
       <Setter Property="ToolTip.Tip">
@@ -471,7 +554,7 @@
               <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Hierarchical results grid"
-                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions. Alt+Left/Right resizes the focused column."
+                            AutomationProperties.HelpText="Expanded branches have headings for their own data shape. Right-click or press Shift+F10 for row actions. Alt+Left/Right resizes the focused column."
                             Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>
