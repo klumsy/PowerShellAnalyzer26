@@ -1,0 +1,97 @@
+using System.Numerics;
+
+namespace PowerShellAnalyzer.Application.Models;
+
+// Exact ratios avoid collapsing large integers or nearby decimals when a column also contains doubles.
+internal readonly struct ResultNumberSortKey
+{
+    private enum Kind { NaN, NegativeInfinity, Finite, PositiveInfinity }
+
+    private readonly Kind _kind;
+    private readonly BigInteger _numerator;
+    private readonly BigInteger _denominator;
+
+    private ResultNumberSortKey(Kind kind, BigInteger numerator = default, BigInteger denominator = default)
+    {
+        _kind = kind;
+        _numerator = numerator;
+        _denominator = denominator;
+    }
+
+    public static ResultNumberSortKey? Capture(object value) => value switch
+    {
+        sbyte number => Integer(number),
+        byte number => Integer(number),
+        short number => Integer(number),
+        ushort number => Integer(number),
+        int number => Integer(number),
+        uint number => Integer(number),
+        long number => Integer(number),
+        ulong number => Integer(number),
+        nint number => Integer((long)number),
+        nuint number => Integer((ulong)number),
+        Int128 number => Integer(number),
+        UInt128 number => Integer(number),
+        BigInteger number => Integer(number),
+        decimal number => Decimal(number),
+        double number => Floating(number),
+        float number => Floating(number),
+        Half number => Floating((double)number),
+        _ => null
+    };
+
+    public int CompareTo(ResultNumberSortKey other)
+    {
+        if (_kind != other._kind || _kind != Kind.Finite)
+        {
+            return ((int)_kind).CompareTo((int)other._kind);
+        }
+
+        return _denominator == other._denominator
+            ? _numerator.CompareTo(other._numerator)
+            : (_numerator * other._denominator).CompareTo(other._numerator * _denominator);
+    }
+
+    private static ResultNumberSortKey Integer(BigInteger value) => new(Kind.Finite, value, BigInteger.One);
+
+    private static ResultNumberSortKey Decimal(decimal value)
+    {
+        if (decimal.Truncate(value) == value)
+        {
+            return Integer(new BigInteger(value));
+        }
+
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(value, bits);
+        BigInteger magnitude = (UInt128)(uint)bits[0] | ((UInt128)(uint)bits[1] << 32) | ((UInt128)(uint)bits[2] << 64);
+        var scale = (bits[3] >> 16) & 0xff;
+        return new(Kind.Finite, bits[3] < 0 ? -magnitude : magnitude, BigInteger.Pow(10, scale));
+    }
+
+    private static ResultNumberSortKey Floating(double value)
+    {
+        if (double.IsNaN(value)) return new(Kind.NaN);
+        if (double.IsNegativeInfinity(value)) return new(Kind.NegativeInfinity);
+        if (double.IsPositiveInfinity(value)) return new(Kind.PositiveInfinity);
+        if (value == 0) return Integer(BigInteger.Zero);
+
+        // A finite IEEE 754 double is its (possibly subnormal) significand times a power of two.
+        var bits = BitConverter.DoubleToUInt64Bits(value);
+        var biasedExponent = (int)((bits >> 52) & 0x7ff);
+        var significand = bits & 0x000f_ffff_ffff_ffff;
+        var exponent = biasedExponent == 0 ? -1074 : biasedExponent - 1075;
+        if (biasedExponent != 0)
+        {
+            significand |= 1UL << 52;
+        }
+        if (exponent < 0)
+        {
+            var shift = Math.Min(BitOperations.TrailingZeroCount(significand), -exponent);
+            significand >>= shift;
+            exponent += shift;
+        }
+
+        BigInteger numerator = value < 0 ? -(BigInteger)significand : significand;
+        return exponent >= 0 ? Integer(numerator << exponent) : new(Kind.Finite, numerator, BigInteger.One << -exponent);
+    }
+}

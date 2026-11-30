@@ -16,6 +16,7 @@ using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 using SkiaSharp;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -3437,11 +3438,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var groups = rows
-            .GroupBy(row => GetGroupKey(runspace.SelectedResultGrouping, row), StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var group in groups)
+        foreach (var group in GroupSortedResultRows(runspace, rows))
         {
             var viewModel = new ResultGroupViewModel(group.Key);
             foreach (var item in group)
@@ -3460,10 +3457,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
         EnsureResultPresentationOptions(runspace, projection);
-        RebuildResultGroups(runspace, projection.Rows);
 
         ReplaceCollection(runspace.VisibleResultColumns, projection.Columns);
-        var rows = ApplyResultSort(runspace, projection.Rows).ToArray();
+        var rows = ResultTableSorting.Sort(projection.Rows, runspace.SelectedResultSortColumn, runspace.IsResultSortDescending).ToArray();
+        RebuildResultGroups(runspace, rows);
 
         runspace.VisibleResultRows.Clear();
         foreach (var item in rows)
@@ -3901,25 +3898,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return sortedRows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));
         }
 
-        return sortedRows
-            .GroupBy(row => GetGroupKey(runspace.SelectedResultGrouping, row), StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+        return GroupSortedResultRows(runspace, sortedRows)
             .Select(group => new ResultTreeNodeViewModel(
                 $"{runspace.SelectedResultGrouping.Trim('(', ')')} : {group.Key} ({group.Count()} item{(group.Count() == 1 ? string.Empty : "s")})",
                 groupKey: group.Key,
                 children: group.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row))));
     }
 
-    private static IEnumerable<ResultTableRow> ApplyResultSort(RunspaceTabViewModel runspace, IEnumerable<ResultTableRow> rows)
+    private static IEnumerable<IGrouping<string, ResultTableRow>> GroupSortedResultRows(
+        RunspaceTabViewModel runspace, IEnumerable<ResultTableRow> sortedRows)
     {
-        if (string.IsNullOrWhiteSpace(runspace.SelectedResultSortColumn))
-        {
-            return rows;
-        }
-
-        return runspace.IsResultSortDescending
-            ? rows.OrderByDescending(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase)
-            : rows.OrderBy(row => row[runspace.SelectedResultSortColumn], StringComparer.OrdinalIgnoreCase);
+        var grouping = runspace.SelectedResultGrouping;
+        var column = grouping == RunspaceTabViewModel.TypeResultGrouping ? "Type" : grouping;
+        var groups = sortedRows.GroupBy(row => GetGroupKey(grouping, row), StringComparer.Ordinal);
+        // GroupBy preserves the first occurrence, so sorting the grouped column also orders its headers.
+        return string.Equals(column, runspace.SelectedResultSortColumn, StringComparison.Ordinal)
+            ? groups : groups.OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
     }
 
     private static string GetPrimaryResultLabel(ResultTableRow row, string firstColumn)

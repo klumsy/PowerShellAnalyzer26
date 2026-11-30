@@ -22,16 +22,17 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 
         foreach (var value in values)
         {
-            Dictionary<string, string> cells;
+            RowCells cells;
             try
             {
                 cells = BuildCells(value);
             }
             catch (Exception error)
             {
-                cells = new(StringComparer.Ordinal) { ["Type"] = DescribeType(value), ["Value"] = $"<error: {error.Message}>" };
+                cells = new RowCells(DescribeType(value));
+                cells.Set("Value", new($"<error: {error.Message}>", ResultSortKey.Missing));
             }
-            foreach (var key in cells.Keys)
+            foreach (var key in cells.Display.Keys)
             {
                 if (columns.Count >= MaxColumns)
                 {
@@ -44,7 +45,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 }
             }
 
-            rows.Add(new ResultTableRow(value, cells, rows.Count));
+            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys));
         }
 
         if (columns.Count == 1)
@@ -55,32 +56,29 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         return new ResultTableProjection(columns, rows);
     }
 
-    private static Dictionary<string, string> BuildCells(object? value)
+    private static RowCells BuildCells(object? value)
     {
-        var cells = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["Type"] = DescribeType(value)
-        };
+        var cells = new RowCells(DescribeType(value));
 
         foreach (var property in DescribeProperties(value))
         {
-            if (cells.Count >= MaxPropertiesPerRow + 1)
+            if (cells.Display.Count >= MaxPropertiesPerRow + 1)
             {
                 break;
             }
 
-            cells[property.Key] = property.Value;
+            cells.Set(property.Key, property.Value);
         }
 
-        if (cells.Count == 1)
+        if (cells.Display.Count == 1)
         {
-            cells["Value"] = DescribeValue(value);
+            cells.Set("Value", CaptureValue(value));
         }
 
         return cells;
     }
 
-    private static IEnumerable<KeyValuePair<string, string>> DescribeProperties(object? value)
+    private static IEnumerable<KeyValuePair<string, ProjectedCell>> DescribeProperties(object? value)
     {
         if (value is null || IsScalar(value))
         {
@@ -91,9 +89,9 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         {
             foreach (DictionaryEntry entry in dictionary)
             {
-                yield return new KeyValuePair<string, string>(
+                yield return new KeyValuePair<string, ProjectedCell>(
                     entry.Key?.ToString() ?? "(key)",
-                    DescribeValue(entry.Value));
+                    CaptureValue(entry.Value));
             }
 
             yield break;
@@ -104,17 +102,17 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                      .Where(static property => property.Name is not "PSComputerName" and not "RunspaceId")
                      .Take(MaxPropertiesPerRow))
         {
-            string displayValue;
+            ProjectedCell cell;
 
             try
             {
                 if (!ResultPropertyReadPolicy.IsContextFree(property))
                 {
-                    displayValue = ResultPropertyReadPolicy.DeferredValue;
+                    cell = new(ResultPropertyReadPolicy.DeferredValue, ResultSortKey.Missing);
                 }
                 else if (property.IsGettable)
                 {
-                    displayValue = DescribeValue(property.Value);
+                    cell = CaptureValue(property.Value);
                 }
                 else
                 {
@@ -123,10 +121,33 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             }
             catch (Exception exception)
             {
-                displayValue = $"<error: {exception.Message}>";
+                cell = new($"<error: {exception.Message}>", ResultSortKey.Missing);
             }
 
-            yield return new KeyValuePair<string, string>(property.Name, displayValue);
+            yield return new KeyValuePair<string, ProjectedCell>(property.Name, cell);
+        }
+    }
+
+    private static ProjectedCell CaptureValue(object? value) => new(DescribeValue(value), ResultSortKey.CaptureTyped(value));
+
+    private readonly record struct ProjectedCell(string Display, ResultSortKey? SortKey);
+
+    private sealed class RowCells(string type)
+    {
+        public Dictionary<string, string> Display { get; } = new(StringComparer.Ordinal) { ["Type"] = type };
+        public Dictionary<string, ResultSortKey>? SortKeys { get; private set; }
+
+        public void Set(string name, ProjectedCell cell)
+        {
+            Display[name] = cell.Display;
+            if (cell.SortKey is { } key)
+            {
+                (SortKeys ??= new(StringComparer.Ordinal))[name] = key;
+            }
+            else
+            {
+                SortKeys?.Remove(name);
+            }
         }
     }
 
