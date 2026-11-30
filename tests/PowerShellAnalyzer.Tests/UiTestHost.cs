@@ -124,6 +124,7 @@ internal sealed class UiShellHandle(
             }
         });
 
+        await ViewModel.DisposeAsync();
         await Host.StopAsync();
         Host.Dispose();
     }

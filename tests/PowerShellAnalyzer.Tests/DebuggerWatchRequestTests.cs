@@ -15,6 +15,24 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerWatchRequestTests
 {
+    [AvaloniaFact]
+    public async Task DisposingWorkbenchDoesNotApplyQueuedRunspaceEvents()
+    {
+        var session = new ControlledSession();
+        var vm = await InitializeAsync(session);
+        var runspace = vm.SelectedRunspace!;
+        await StartExecutionAsync(vm);
+
+        session.StopAt(10);
+        var disposal = vm.DisposeAsync().AsTask();
+        Assert.Same(disposal, vm.DisposeAsync().AsTask());
+        await disposal;
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        Assert.False(runspace.IsDebuggerStopped);
+        Assert.Empty(runspace.CallStackFrames);
+    }
+
     [AvaloniaTheory]
     [InlineData("frame")]
     [InlineData("stop")]

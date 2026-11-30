@@ -25,7 +25,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 {
     private static readonly TimeSpan EventBatchInterval = TimeSpan.FromMilliseconds(33);
     private const int EventBatchSize = 32;
+    private readonly Avalonia.Threading.Dispatcher _uiDispatcher = Avalonia.Threading.Dispatcher.UIThread;
     private volatile bool _isDisposing;
+    private Task? _disposeTask;
     private readonly IChartProjectionService _chartProjectionService;
     private readonly string _artifactRoot;
     private CancellationTokenSource? _commandCompletionRefresh;
@@ -391,7 +393,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await NewRunspaceAsync().ConfigureAwait(false);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
+
+    private async Task DisposeCoreAsync()
     {
         _isDisposing = true;
         _commandCompletionRefresh?.Cancel();
@@ -1518,7 +1522,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             DebuggerStoppedEvent or DebuggerResumedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent)
             ? Avalonia.Threading.DispatcherPriority.Default
             : Avalonia.Threading.DispatcherPriority.Background;
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ApplyEventBatch(runspace, pending), priority);
+        if (!_isDisposing)
+        {
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (!_isDisposing)
+                {
+                    ApplyEventBatch(runspace, pending);
+                }
+            }, priority);
+        }
     }
 
     private void ApplyEventBatch(RunspaceTabViewModel runspace, IReadOnlyList<SessionEvent> sessionEvents)
@@ -1772,10 +1785,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RefreshPromptAsync(RunspaceTabViewModel runspace)
     {
+        if (_isDisposing)
+        {
+            return;
+        }
+
         if (runspace.IsDebuggerStopped)
         {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            await _uiDispatcher.InvokeAsync(() =>
             {
+                if (_isDisposing)
+                {
+                    return;
+                }
+
                 var promptText = string.IsNullOrWhiteSpace(runspace.CurrentPromptText)
                     ? "PS> "
                     : runspace.CurrentPromptText;
@@ -1788,14 +1811,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             var promptText = await runspace.Session.GetPromptTextAsync().ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(promptText))
+            if (_isDisposing || string.IsNullOrWhiteSpace(promptText))
             {
                 return;
             }
 
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            await _uiDispatcher.InvokeAsync(() =>
             {
-                if (runspace.IsBusy)
+                if (_isDisposing || runspace.IsBusy)
                 {
                     return;
                 }

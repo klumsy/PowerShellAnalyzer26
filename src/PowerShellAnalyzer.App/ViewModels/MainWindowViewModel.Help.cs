@@ -1,4 +1,3 @@
-using Avalonia.Threading;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.Application.Models;
 
@@ -36,7 +35,7 @@ public sealed partial class MainWindowViewModel
         try
         {
             query = await resolveQuery(request.Token).ConfigureAwait(false);
-            var shouldLoad = await Dispatcher.UIThread.InvokeAsync(() =>
+            var shouldLoad = await _uiDispatcher.InvokeAsync(() =>
             {
                 if (!IsCurrent() || runspace.HelpQuery != originalQuery)
                 {
@@ -92,7 +91,7 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await _uiDispatcher.InvokeAsync(() =>
             {
                 if (ReferenceEquals(runspace.HelpRequest, request))
                 {
@@ -101,7 +100,7 @@ public sealed partial class MainWindowViewModel
             });
         }
 
-        Task ApplyResultAsync(HelpContent? help, string status) => Dispatcher.UIThread.InvokeAsync(() =>
+        Task ApplyResultAsync(HelpContent? help, string status) => _uiDispatcher.InvokeAsync(() =>
         {
             if (!IsCurrent())
             {
