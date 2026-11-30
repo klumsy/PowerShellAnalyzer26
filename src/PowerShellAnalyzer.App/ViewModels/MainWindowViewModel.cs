@@ -1718,7 +1718,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.ClearChart();
                 CancelInspectorInspection(runspace);
                 runspace.InspectorTargets.Clear();
-                runspace.PropertyTree.Clear();
+                runspace.ClearInspectorTree();
                 CancelInspectorEdits(runspace);
                 runspace.CapturedInspectorEntries = [];
                 runspace.InspectorEntries = [];
@@ -2213,12 +2213,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         CancelInspectorEdits(runspace);
         runspace.InspectorEntries = [];
-        runspace.PropertyTree.Clear();
 
         var snapshot = runspace.CurrentInspectorSnapshot;
         runspace.CapturedInspectorEntries = snapshot is null ? [] : BuildInspectorEntries(runspace).ToArray();
         if (snapshot is null)
         {
+            runspace.ClearInspectorTree();
             runspace.InspectorSourceLabel = "No object selected.";
             runspace.InspectorSourceDetailText = string.Empty;
             runspace.InspectorTypeName = string.Empty;
@@ -2262,7 +2262,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var previousEntryPath = previousEntry is null ? null : CapturedPropertyPath.Property(CapturedPropertyPath.Root, previousEntry.Name);
         var wasTreeSelection = previousTreePath is not null && previousTreePath != previousEntryPath;
         var visible = runspace.CapturedInspectorEntries.Where(entry =>
-            MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName)).ToArray();
+            RunspaceTabViewModel.MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName)).ToArray();
 
         // A filter never chooses a new target for Read Selected or changes where Copy Path points.
         runspace.IsApplyingInspectorFilter = true;
@@ -2285,14 +2285,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             runspace.SelectedInspectorEntry = previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null;
-            runspace.PropertyTree.Clear();
-            foreach (var node in runspace.CurrentInspectorSnapshot?.Tree ?? [])
-            {
-                if (ToFilteredPropertyNodeViewModel(node, filter) is { } projected)
-                {
-                    runspace.PropertyTree.Add(projected);
-                }
-            }
+            runspace.ProjectInspectorTree(filter);
             if (runspace.SelectedInspectorEntry is null && !wasTreeSelection)
             {
                 previousTreePath = null;
@@ -2335,16 +2328,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
         }
         return null;
-    }
-
-    private static bool MatchesInspectorFilter(string filter, params string?[] values)
-    {
-        if (string.IsNullOrWhiteSpace(filter))
-        {
-            return true;
-        }
-
-        return values.Any(value => value?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true);
     }
 
     private IEnumerable<PropertyEntryViewModel> BuildInspectorEntries(RunspaceTabViewModel runspace)
@@ -2453,22 +2436,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                underlyingType == typeof(double) ||
                underlyingType == typeof(decimal) ||
                underlyingType == typeof(char);
-    }
-
-    private static PropertyNodeViewModel? ToFilteredPropertyNodeViewModel(ObjectInspectionNode node, string filter)
-    {
-        var children = node.Children
-            .Select(child => ToFilteredPropertyNodeViewModel(child, filter))
-            .Where(static child => child is not null)
-            .Select(static child => child!)
-            .ToArray();
-
-        if (!MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue) && children.Length == 0)
-        {
-            return null;
-        }
-
-        return new PropertyNodeViewModel(node.Name, node.TypeName, node.DisplayValue, node.CapturedPath, children);
     }
 
     private static string DescribeInspectorSource(object? rawValue)

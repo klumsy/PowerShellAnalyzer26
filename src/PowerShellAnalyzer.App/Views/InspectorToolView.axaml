@@ -292,11 +292,19 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <TextBlock Grid.Row="2" x:Name="InspectorNoMatchingProperties" Margin="7,5"
-                   FontSize="{DynamicResource WorkbenchFontSize}" Opacity="0.82" TextWrapping="Wrap"
-                   VerticalAlignment="Top" IsHitTestVisible="False"
-                   Text="No matches in the property sheet."
-                   IsVisible="{Binding SelectedRunspace.HasNoMatchingInspectorEntries}"/>
+        <Grid Grid.Row="2" Margin="7,5" VerticalAlignment="Top"
+              IsVisible="{Binding SelectedRunspace.HasNoMatchingInspectorEntries}">
+          <TextBlock x:Name="InspectorNoMatchingProperties" FontSize="{DynamicResource WorkbenchFontSize}"
+                     Opacity="0.82" TextWrapping="Wrap" IsHitTestVisible="False"
+                     Text="No matches in the property sheet."
+                     IsVisible="{Binding !SelectedRunspace.HasInspectorTreeSearchMatches}"/>
+          <StackPanel Spacing="4" IsVisible="{Binding SelectedRunspace.HasInspectorTreeSearchMatches}">
+            <TextBlock Text="Matches in the Details tree." TextWrapping="Wrap" Opacity="0.82"
+                       FontSize="{DynamicResource WorkbenchFontSize}"/>
+            <Button x:Name="InspectorShowMatchingTree" Content="Show Tree" Classes="workbench compact"
+                    HorizontalAlignment="Left" Click="OnInspectorShowMatchingTreeClick"/>
+          </StackPanel>
+        </Grid>
         <Border Grid.Row="3" x:Name="InspectorEditErrorBar"
                 IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.HasError, FallbackValue=False}"
                 BorderBrush="#6A4135" BorderThickness="0,1,0,0"
@@ -387,25 +395,40 @@
                   HorizontalContentAlignment="Stretch"
                   VerticalContentAlignment="Stretch">
         <TabItem Header="Tree">
+          <Grid>
             <TreeView x:Name="InspectorDetailsTree" Classes="compact-tree"
                       ScrollViewer.VerticalScrollBarVisibility="Auto"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ItemsSource="{Binding SelectedRunspace.PropertyTree}"
                       SelectedItem="{Binding SelectedRunspace.SelectedPropertyNode}">
+              <TreeView.Resources>
+                <x:Double x:Key="TreeViewItemIndent">7</x:Double>
+              </TreeView.Resources>
+              <TreeView.Styles>
+                <Style Selector="TreeViewItem">
+                  <Setter Property="IsExpanded" Value="{ReflectionBinding IsExpanded, Mode=TwoWay}"/>
+                  <Setter Property="Padding" Value="1,0"/>
+                </Style>
+              </TreeView.Styles>
               <TreeView.ItemTemplate>
                 <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:PropertyNodeViewModel">
-                  <Grid ColumnDefinitions="3*,2*" ColumnSpacing="6" Margin="0,0,6,0">
+                  <Grid ColumnDefinitions="*,1.5*" ColumnSpacing="3">
                     <TextBlock Classes="inspector-line"
                                Text="{Binding Name}"
                                ToolTip.Tip="{Binding Name}"/>
                     <TextBlock Grid.Column="1"
                                Classes="inspector-line secondary"
-                               Text="{Binding TypeName}"
-                               ToolTip.Tip="{Binding TypeName}"/>
+                               Text="{Binding TreePreview}"
+                               ToolTip.Tip="{Binding TreePreviewTip}"/>
                   </Grid>
                 </TreeDataTemplate>
               </TreeView.ItemTemplate>
             </TreeView>
+            <TextBlock x:Name="InspectorTreeNoMatches" Margin="4" VerticalAlignment="Top"
+                       TextWrapping="Wrap" IsHitTestVisible="False" Opacity="0.82"
+                       FontSize="{DynamicResource WorkbenchFontSize}" Text="No matches in the captured tree."
+                       IsVisible="{Binding SelectedRunspace.HasNoMatchingInspectorTreeNodes}"/>
+          </Grid>
         </TabItem>
 
         <TabItem Header="Captured">

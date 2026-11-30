@@ -43,6 +43,12 @@ public partial class InspectorToolView : UserControl
         InspectorPropertyFilter.Clear();
     }
 
+    private void OnInspectorShowMatchingTreeClick(object? sender, RoutedEventArgs e)
+    {
+        InspectorDetailsTabs.SelectedIndex = 0;
+        InspectorDetailsToggle.IsChecked = true;
+    }
+
     private void OnInspectorFilterKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.KeyModifiers != KeyModifiers.None)

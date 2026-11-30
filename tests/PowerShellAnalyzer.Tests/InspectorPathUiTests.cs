@@ -18,6 +18,100 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class InspectorPathUiTests
 {
     [AvaloniaFact]
+    public async Task SearchRevealsTheNestedMatchAndRestoresUnfilteredDisclosure()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1040;
+        window.Height = 760;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var details = inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
+        var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
+        var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+        var showTree = inspector.FindControl<Button>("InspectorShowMatchingTree")!;
+        var noMatches = inspector.FindControl<TextBlock>("InspectorTreeNoMatches")!;
+        var path = inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
+
+        runspace.CommandText = """
+            [pscustomobject]@{
+                Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-north' } }
+                Storage = [pscustomobject]@{ Tier = 'Archive' }
+            }
+            [pscustomobject]@{
+                Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-south' } }
+                Storage = [pscustomobject]@{ Tier = 'Active' }
+            }
+            """;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.InspectorTargets.Count == 2 &&
+            runspace.PropertyTree.Count == 1 && details.Bounds.Width > 0);
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        Click(window, details);
+        await ExpandAsync("$");
+        await ExpandAsync("$.Storage");
+        Assert.False(Row("$.Network")!.IsExpanded);
+        Click(window, details);
+        await UiTestHost.WaitForAsync(() => !tree.IsEffectivelyVisible);
+
+        Assert.True(filter.Focus());
+        window.KeyTextInput("edge-north");
+        const string address = "$.Network.Gateway.Address";
+        await UiTestHost.WaitForAsync(() => showTree.IsEffectivelyVisible && showTree.Bounds.Width > 0);
+        Click(window, showTree);
+        await UiTestHost.WaitForAsync(() => Row(address) is { Bounds.Height: > 0 } && Row("$.Storage") is null);
+        Assert.True(Row("$")!.IsExpanded && Row("$.Network")!.IsExpanded && Row("$.Network.Gateway")!.IsExpanded);
+        Assert.Null(runspace.SelectedPropertyPath);
+        SelectTreeRow(Row(address)!);
+        await UiTestHost.WaitForAsync(() => path.Text == address);
+        Assert.Equal("edge-north", runspace.SelectedPropertyValue);
+        var preview = Assert.Single(Row(address)!.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "edge-north");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-search-matching-path-220.png", shell.ContentRoot)));
+        Assert.False(Assert.Single(preview.TextLayout.TextLines).HasCollapsed, $"Depth-three value has only {preview.Bounds.Width:0.0} DIP.");
+
+        // Collapsing a search result does not overwrite the unfiltered expansion choices.
+        var root = Row("$")!;
+        Assert.True(root.Focus());
+        window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
+        await UiTestHost.WaitForAsync(() => !root.IsExpanded);
+        Assert.True(filter.Focus());
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => Row("$.Storage") is { IsExpanded: true } && Row("$.Storage.Tier") is not null);
+        Assert.True(Row("$")!.IsExpanded);
+        Assert.False(Row("$.Network")!.IsExpanded);
+        Assert.Null(Row(address));
+        Assert.True(filter.IsFocused);
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+
+        window.KeyTextInput("nothing matches here");
+        await UiTestHost.WaitForAsync(() => noMatches.IsEffectivelyVisible && runspace.PropertyTree.Count == 0);
+        Assert.Null(runspace.SelectedPropertyPath);
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => Row("$.Storage") is { IsExpanded: true });
+
+        runspace.SelectedInspectorTarget = runspace.InspectorTargets[1];
+        await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is { } replacement &&
+            !ReferenceEquals(snapshot, replacement) && Row("$") is { Bounds.Height: > 0, IsExpanded: false });
+        Assert.Null(Row("$.Storage"));
+
+        TreeViewItem? Row(string capturedPath) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+            .SingleOrDefault(row => row.IsEffectivelyVisible && row.DataContext is PropertyNodeViewModel node && node.CapturedPath == capturedPath);
+
+        void SelectTreeRow(TreeViewItem row) => Click(window, row.GetVisualDescendants().OfType<TextBlock>()
+            .First(text => text.FindAncestorOfType<TreeViewItem>() == row));
+
+        async Task ExpandAsync(string capturedPath)
+        {
+            await UiTestHost.WaitForAsync(() => Row(capturedPath) is { Bounds.Height: > 0 });
+            var row = Row(capturedPath)!;
+            SelectTreeRow(row);
+            window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+            await UiTestHost.WaitForAsync(() => row.IsExpanded);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task NestedPathKeepsItsLeafAtNarrowWidthsAndCopiesInEitherDock()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

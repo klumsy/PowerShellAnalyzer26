@@ -121,7 +121,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         }
     }
 
-    public ObservableCollection<PropertyNodeViewModel> PropertyTree { get; } = [];
 
     public ObservableCollection<DebuggerWatchEntryViewModel> WatchEntries { get; } = [];
 
@@ -1147,6 +1146,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(InspectorFilterCount));
         OnPropertyChanged(nameof(HasNoMatchingInspectorEntries));
+        OnPropertyChanged(nameof(HasNoMatchingInspectorTreeNodes));
+        OnPropertyChanged(nameof(HasInspectorTreeSearchMatches));
     }
 
     private string _inspectorSourceLabel = "No object selected.";
