@@ -148,7 +148,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         AddLocalToWatchCommand = new RelayCommand<DebuggerVariableViewModel?>(AddLocalToWatch, local => GetLocalWatchOwner(local) is not null);
         EvaluateWatchNowCommand = new AsyncRelayCommand(EvaluateWatchExpressionNowAsync, CanEvaluateWatchNow);
         TogglePinWatchEntryCommand = new RelayCommand<DebuggerWatchEntryViewModel?>(TogglePinWatchEntry);
-        RefreshWatchEntryCommand = new AsyncRelayCommand<DebuggerWatchEntryViewModel?>(RefreshWatchEntryAsync);
+        RefreshWatchEntryCommand = new AsyncRelayCommand<DebuggerWatchEntryViewModel?>(RefreshWatchEntryAsync, CanRefreshWatchEntry);
         EditWatchEntryCommand = new RelayCommand<DebuggerWatchEntryViewModel?>(EditWatchEntry);
         RemoveWatchEntryCommand = new RelayCommand<DebuggerWatchEntryViewModel?>(RemoveWatchEntry);
         MovePinnedWatchUpCommand = new RelayCommand<DebuggerWatchEntryViewModel?>(MovePinnedWatchUp);
@@ -1387,7 +1387,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : runspace.PinnedWatchEntries.Max(static pinned => pinned.PinnedOrder) + 1;
     }
 
-    private DebuggerWatchEntryViewModel ResolveWatchEntryForInput(RunspaceTabViewModel runspace, string expression)
+    private static DebuggerWatchEntryViewModel? FindWatchEntryForInput(RunspaceTabViewModel runspace, string expression)
     {
         var editingEntry = runspace.EditingWatchEntry;
         if (editingEntry is not null && runspace.WatchEntries.Contains(editingEntry))
@@ -1402,8 +1402,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return selectedEntry;
         }
 
-        return runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Expression, expression, StringComparison.Ordinal))
-               ?? new DebuggerWatchEntryViewModel(expression);
+        return runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Expression, expression, StringComparison.Ordinal));
     }
 
     private void ApplyDeferredWatchState(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel watchEntry, string expression)
@@ -1415,15 +1414,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         watchEntry.WatchRequestVersion++;
         watchEntry.Expression = expression;
-        SetDeferredWatchValue(runspace, watchEntry);
+        if (watchEntry.IsEnabled)
+        {
+            SetDeferredWatchValue(runspace, watchEntry);
+        }
+        else
+        {
+            DeferWatchEvaluation(runspace, watchEntry, retainCapture: true);
+        }
         runspace.SelectedWatchEntry = watchEntry;
         SyncPinnedWatchEntries(runspace);
     }
 
     private static void SetDeferredWatchValue(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel watchEntry)
     {
-        watchEntry.CanEvaluateInDebugger = runspace.IsDebuggerStopped;
-        watchEntry.CanEvaluateInRunspace = !runspace.IsDebuggerStopped;
+        watchEntry.CanEvaluateInDebugger = watchEntry.IsEnabled && runspace.IsDebuggerStopped;
+        watchEntry.CanEvaluateInRunspace = watchEntry.IsEnabled && !runspace.IsDebuggerStopped;
         watchEntry.EvaluationState = DebuggerWatchEvaluationState.Deferred;
         watchEntry.EvaluationSource = DebuggerWatchEvaluationSource.None;
         watchEntry.IsStale = false;
@@ -1431,7 +1437,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         watchEntry.RawValue = null;
         watchEntry.ValueDebuggerStop = null;
         watchEntry.TypeName = string.Empty;
-        watchEntry.DisplayValue = "<deferred until next stop or live evaluation>";
+        watchEntry.DisplayValue = watchEntry.IsEnabled ? "<deferred until next stop or live evaluation>" : "<disabled>";
         watchEntry.FrameDisplay = "Awaiting stop";
         watchEntry.LastUpdatedFrame = watchEntry.FrameDisplay;
         watchEntry.LastUpdatedFrameIndex = -1;
@@ -1864,8 +1870,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         foreach (var watchEntry in runspace.WatchEntries)
         {
-            watchEntry.CanEvaluateInDebugger = canEvaluate;
-            watchEntry.CanEvaluateInRunspace = !canEvaluate;
+            watchEntry.CanEvaluateInDebugger = watchEntry.IsEnabled && canEvaluate;
+            watchEntry.CanEvaluateInRunspace = watchEntry.IsEnabled && !canEvaluate;
             if (!canEvaluate && watchEntry.EvaluationSource == DebuggerWatchEvaluationSource.DebuggerFrame)
             {
                 watchEntry.RestorePinnedCapture();
@@ -2157,7 +2163,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var ownsValue = ReferenceEquals(entry.ValueDebuggerStop, stop) && !entry.IsStale &&
+        var ownsValue = entry.IsEnabled && ReferenceEquals(entry.ValueDebuggerStop, stop) && !entry.IsStale &&
             entry.EvaluationSource == DebuggerWatchEvaluationSource.DebuggerFrame &&
             entry.EvaluationState == DebuggerWatchEvaluationState.Ready && entry.RawValue is not null && entry.LastUpdatedFrameIndex >= 0;
         EnsureInspectorTarget(runspace, ownsValue ? entry.RawValue! : entry.DisplayValue, "Watch", entry.Expression, select: true,
@@ -2699,6 +2705,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
         AddLocalToWatchCommand.NotifyCanExecuteChanged();
         EvaluateWatchNowCommand.NotifyCanExecuteChanged();
+        RefreshWatchEntryCommand.NotifyCanExecuteChanged();
         RemoveWatchExpressionCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanOpenQuickWatch));
         RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
@@ -2723,11 +2730,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SelectedRunspace is not null &&
         !string.IsNullOrWhiteSpace(SelectedRunspace.WatchExpressionInput);
 
-    private bool CanEvaluateWatchNow() =>
-        SelectedRunspace is not null &&
-        !SelectedRunspace.IsDebuggerStopped &&
-        (!string.IsNullOrWhiteSpace(SelectedRunspace.WatchExpressionInput) ||
-            (SelectedRunspace.EditingWatchEntry is null && SelectedRunspace.SelectedWatchEntry is not null));
+    private bool CanEvaluateWatchNow()
+    {
+        if (SelectedRunspace is not { IsDebuggerStopped: false, IsWatchResumePending: false } runspace)
+        {
+            return false;
+        }
+
+        var expression = runspace.WatchExpressionInput.Trim();
+        return expression.Length > 0
+            ? FindWatchEntryForInput(runspace, expression)?.IsEnabled != false
+            : runspace.EditingWatchEntry is null && runspace.SelectedWatchEntry is { IsEnabled: true };
+    }
 
     private bool CanResumeDebugger() => SelectedRunspace?.IsDebuggerStopped == true;
 

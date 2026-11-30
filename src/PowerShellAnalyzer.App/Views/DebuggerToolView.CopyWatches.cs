@@ -10,7 +10,7 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DebuggerToolView
 {
-    private WatchMenuCopy? _watchMenuCopy;
+    private WatchMenuTarget? _watchMenuTarget;
 
     private async void OnCopyWatchKeyDown(object? sender, KeyEventArgs e)
     {
@@ -42,12 +42,8 @@ public partial class DebuggerToolView
 
     private async void OnCopyWatchMenuClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is not MenuItem item || _watchMenuCopy is not { } opened ||
-            !ReferenceEquals(_openWatchActions, opened.Flyout) || !opened.Flyout.IsOpen ||
-            !opened.Flyout.Items.Contains(item) || !ReferenceEquals(opened.Flyout.Target, opened.Button) ||
-            !ReferenceEquals(opened.Button.DataContext, opened.Entry) || !opened.Button.IsEffectivelyVisible ||
-            !IsCurrentWatchList(opened.Button.Name == "PinnedWatchActionsButton" ? PinnedWatchList : WatchList, opened.Runspace, opened.Entry) ||
-            opened.Runspace.WatchContextVersion != opened.ContextVersion || opened.Entry.WatchRequestVersion != opened.RequestVersion ||
+        if (sender is not MenuItem item || GetCurrentWatchMenu(item) is not { } opened ||
+            opened.Entry.WatchRequestVersion != opened.RequestVersion ||
             WatchClipboardCapture.From(opened.Entry) != opened.Capture)
         {
             return;
@@ -55,6 +51,22 @@ public partial class DebuggerToolView
 
         await CopyWatchAsync(opened.Capture, details: item.Name == "CopyWatchDetailsAction");
     }
+
+    private void OnToggleWatchEnabledClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem item && GetCurrentWatchMenu(item) is { } opened &&
+            opened.Entry.IsEnabled == opened.WasEnabled && opened.Entry.Expression == opened.Capture.Expression)
+        {
+            _owner?.SetWatchEnabled(opened.Runspace, opened.Entry, !opened.WasEnabled);
+        }
+    }
+
+    private WatchMenuTarget? GetCurrentWatchMenu(MenuItem item) =>
+        _watchMenuTarget is { } opened && ReferenceEquals(_openWatchActions, opened.Flyout) && opened.Flyout.IsOpen &&
+        opened.Flyout.Items.Contains(item) && ReferenceEquals(opened.Flyout.Target, opened.Button) &&
+        ReferenceEquals(opened.Button.DataContext, opened.Entry) && opened.Button.IsEffectivelyVisible &&
+        IsCurrentWatchList(opened.Button.Name == "PinnedWatchActionsButton" ? PinnedWatchList : WatchList, opened.Runspace, opened.Entry) &&
+        opened.Runspace.WatchContextVersion == opened.ContextVersion ? opened : null;
 
     private bool IsCurrentWatchList(Control list, RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry) =>
         IsEffectivelyVisible && list.IsEffectivelyVisible && ReferenceEquals(_owner?.SelectedRunspace, runspace) &&
@@ -71,8 +83,8 @@ public partial class DebuggerToolView
         }
     }
 
-    private sealed record WatchMenuCopy(MenuFlyout Flyout, Button Button, RunspaceTabViewModel Runspace, DebuggerWatchEntryViewModel Entry,
-        long ContextVersion, long RequestVersion, WatchClipboardCapture Capture);
+    private sealed record WatchMenuTarget(MenuFlyout Flyout, Button Button, RunspaceTabViewModel Runspace, DebuggerWatchEntryViewModel Entry,
+        long ContextVersion, long RequestVersion, bool WasEnabled, WatchClipboardCapture Capture);
 
     private readonly record struct WatchClipboardCapture(string Expression, string State, string Source, string TypeName, string? Value,
         string? Error, bool IsStale)

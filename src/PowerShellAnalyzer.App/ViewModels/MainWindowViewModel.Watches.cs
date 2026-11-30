@@ -28,7 +28,7 @@ public sealed partial class MainWindowViewModel
             new(entry, entry.Expression, ++entry.WatchRequestVersion);
 
         public bool IsCurrent(RunspaceTabViewModel runspace) =>
-            Version == Entry.WatchRequestVersion && runspace.WatchEntries.Contains(Entry);
+            Entry.IsEnabled && Version == Entry.WatchRequestVersion && runspace.WatchEntries.Contains(Entry);
     }
 
     private void InvalidateWatchContext(RunspaceTabViewModel runspace)
@@ -53,10 +53,12 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private static void DeferWatchEvaluation(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry)
+    private static void DeferWatchEvaluation(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, bool retainCapture = false)
     {
-        if (entry.RestorePinnedCapture())
+        if (retainCapture ? entry.RestoreLastCapture() : entry.RestorePinnedCapture())
         {
+            entry.CanEvaluateInDebugger = entry.IsEnabled && runspace.IsDebuggerStopped;
+            entry.CanEvaluateInRunspace = entry.IsEnabled && !runspace.IsDebuggerStopped;
             entry.EvaluationState = DebuggerWatchEvaluationState.Deferred;
             entry.Status = "Deferred";
         }
@@ -64,6 +66,35 @@ public sealed partial class MainWindowViewModel
         {
             SetDeferredWatchValue(runspace, entry);
         }
+    }
+
+    internal void SetWatchEnabled(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, bool enabled)
+    {
+        if (_isDisposing || !ReferenceEquals(SelectedRunspace, runspace) || runspace.IsWatchResumePending ||
+            !runspace.WatchEntries.Contains(entry) || entry.IsEnabled == enabled)
+        {
+            return;
+        }
+
+        entry.IsEnabled = enabled;
+        DeferWatchEvaluation(runspace, entry, retainCapture: true);
+        if (!enabled)
+        {
+            // Retire work still waiting on the runspace without stopping its pipeline or debugger.
+            foreach (var evaluation in entry.ActiveWatchEvaluations.ToArray())
+            {
+                evaluation.Cancel();
+            }
+        }
+
+        if (ReferenceEquals(runspace.SelectedWatchEntry, entry) &&
+            runspace.SelectedInspectorTarget is { SourceKind: "Watch" } inspected && inspected.DetailText == entry.Expression)
+        {
+            UpdateInspectorFromWatchEntry(runspace);
+        }
+        SetWatchStatus(runspace, $"Watch {(enabled ? "enabled" : "disabled")}: {entry.Expression}");
+        EvaluateWatchNowCommand.NotifyCanExecuteChanged();
+        RefreshWatchEntryCommand.NotifyCanExecuteChanged();
     }
 
     private void OnWatchFrameChanged(RunspaceTabViewModel runspace)
@@ -202,8 +233,18 @@ public sealed partial class MainWindowViewModel
                 : Task.CompletedTask;
         }
 
-        var entry = ResolveWatchEntryForInput(runspace, expression);
+        var entry = FindWatchEntryForInput(runspace, expression) ?? new DebuggerWatchEntryViewModel(expression);
+        if (evaluateLive && !entry.IsEnabled)
+        {
+            return Task.CompletedTask;
+        }
         ClearWatchDraft(runspace);
+        if (!entry.IsEnabled)
+        {
+            ApplyDeferredWatchState(runspace, entry, expression);
+            SetWatchStatus(runspace, $"Saved disabled watch: {expression}");
+            return Task.CompletedTask;
+        }
         if (!runspace.IsDebuggerStopped && !evaluateLive)
         {
             ApplyDeferredWatchState(runspace, entry, expression);
@@ -227,7 +268,7 @@ public sealed partial class MainWindowViewModel
         Dispatcher.UIThread.InvokeAsync(() =>
         {
             var runspace = SelectedRunspace;
-            if (runspace is null || entry is null || runspace.IsWatchResumePending || !runspace.WatchEntries.Contains(entry))
+            if (runspace is null || entry is not { IsEnabled: true } || !CanRefreshWatchEntry(entry))
             {
                 return Task.CompletedTask;
             }
@@ -236,6 +277,10 @@ public sealed partial class MainWindowViewModel
             return EvaluateWatchRequestAsync(runspace, WatchContext.Capture(runspace), WatchRequest.Claim(entry),
                 DebuggerWatchEvaluationMode.Explicit, status);
         });
+
+    private bool CanRefreshWatchEntry(DebuggerWatchEntryViewModel? entry) =>
+        !_isDisposing && entry is { IsEnabled: true } && SelectedRunspace is { IsWatchResumePending: false } runspace &&
+        runspace.WatchEntries.Contains(entry);
 
     private Task RefreshSelectedDebuggerFrameAsync() =>
         Dispatcher.UIThread.InvokeAsync(() => SelectedRunspace is { } runspace
@@ -290,9 +335,15 @@ public sealed partial class MainWindowViewModel
         {
             runspace.SelectedWatchEntry = request.Entry;
         }
+        if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
+        {
+            return;
+        }
 
         var inDebugger = context.Source == DebuggerWatchEvaluationSource.DebuggerFrame;
         DebuggerWatchResult? result;
+        using var cancellation = new CancellationTokenSource();
+        request.Entry.ActiveWatchEvaluations.Add(cancellation);
         try
         {
             if (inDebugger)
@@ -301,18 +352,27 @@ public sealed partial class MainWindowViewModel
                 {
                     runspace.InvalidateDebuggerCommandContext();
                 }
-                result = await runspace.Session.TryEvaluatePausedWatchAsync(context.StopId, request.Expression, context.FrameIndex, mode);
+                result = await runspace.Session.TryEvaluatePausedWatchAsync(context.StopId, request.Expression, context.FrameIndex,
+                    mode, cancellation.Token);
             }
             else
             {
-                var summary = await runspace.Session.ExecuteWatchExpressionAsync(request.Expression);
+                var summary = await runspace.Session.ExecuteWatchExpressionAsync(request.Expression, cancellation.Token);
                 result = new DebuggerWatchResult(summary.OutputObjects, summary.Errors);
             }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return;
         }
         catch (InvalidOperationException exception) when (inDebugger)
         {
             // A resumed session can reject a queued command before the UI processes the event.
             result = new DebuggerWatchResult([], [exception.Message]);
+        }
+        finally
+        {
+            request.Entry.ActiveWatchEvaluations.Remove(cancellation);
         }
 
         if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))

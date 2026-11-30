@@ -271,6 +271,45 @@ public sealed class DebuggerWatchRequestTests
         Assert.Equal("$unsubmitted", runspace.WatchExpressionInput);
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisablingRetiresWaitingAndAlreadyClaimedWatchRequests(bool reenableBeforeReply)
+    {
+        var session = new WatchControlledSession();
+        await using var vm = await InitializeAsync(session);
+        var runspace = vm.SelectedRunspace!;
+        var active = AddWatch(runspace, "$active");
+        active.EvaluationState = DebuggerWatchEvaluationState.Ready;
+        active.EvaluationSource = DebuggerWatchEvaluationSource.LiveRunspace;
+        active.DisplayValue = "17";
+        active.RememberCapture();
+        var queued = AddWatch(runspace, "$queued");
+        await StartExecutionAsync(vm);
+        session.StopAt(10, stopId: 101);
+        var old = await session.NextRequestAsync(active.Expression, 0);
+
+        vm.SetWatchEnabled(runspace, active, enabled: false);
+        vm.SetWatchEnabled(runspace, queued, enabled: false);
+        Assert.True(old.CancellationToken.IsCancellationRequested);
+        Assert.False(vm.RefreshWatchEntryCommand.CanExecute(active));
+        if (reenableBeforeReply)
+        {
+            vm.SetWatchEnabled(runspace, active, enabled: true);
+            vm.SetWatchEnabled(runspace, queued, enabled: true);
+            Assert.True(vm.RefreshWatchEntryCommand.CanExecute(active));
+        }
+
+        // The fake can still return after cancellation, like an expression already inside the engine.
+        await old.ReplyAsync(99);
+        Assert.False(session.HasUnreadRequests);
+        Assert.Equal("17", active.DisplayValue);
+        Assert.True(active.IsStale);
+        Assert.Empty(active.ActiveWatchEvaluations);
+        Assert.Null(queued.RawValue);
+        Assert.Equal(reenableBeforeReply ? "Deferred" : "Disabled", active.StateText);
+    }
+
     [AvaloniaFact]
     public async Task ExplicitEditAndRemovalInvalidateInFlightReplies()
     {
@@ -585,26 +624,30 @@ public sealed class DebuggerWatchRequestTests
     }
 
     [AvaloniaFact]
-    public async Task StopInvalidatesLiveReplyWithoutAReplacementRequest()
+    public async Task StopInvalidatesLiveReplyEvenIfTheSameRowReturnsWithoutAnotherRequest()
     {
         var session = new ControlledSession();
         await using var viewModel = await InitializeAsync(session);
         var runspace = viewModel.SelectedRunspace!;
         var entry = AddWatch(runspace, "$watch");
-        entry.IsEnabled = false; // Do not let automatic refresh supersede the request by entry version.
         await StartExecutionAsync(viewModel);
 
         var evaluate = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
         var live = await session.NextRequestAsync("$watch", frameIndex: -1);
+        var version = entry.WatchRequestVersion;
+        // Keep the row out of the stopped refresh batch, then restore its identity without claiming another request.
+        runspace.WatchEntries.Remove(entry);
         session.StopAt(10);
         await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped);
+        runspace.WatchEntries.Add(entry);
         var stopStatus = runspace.StatusText;
         await live.ReplyAsync(10);
         await evaluate;
 
         Assert.False(session.HasUnreadRequests);
         Assert.Null(entry.RawValue);
-        Assert.Equal(DebuggerWatchEvaluationState.Deferred, entry.EvaluationState);
+        Assert.Equal(version, entry.WatchRequestVersion);
+        Assert.NotEqual(DebuggerWatchEvaluationState.Ready, entry.EvaluationState);
         Assert.Equal(stopStatus, runspace.StatusText);
     }
 
@@ -715,7 +758,8 @@ public sealed class DebuggerWatchRequestTests
         Assert.Equal(index, entry.LastUpdatedFrameIndex);
     }
 
-    private sealed class PendingRequest(string expression, int frameIndex, DebuggerWatchEvaluationMode? mode, long? stopId)
+    private sealed class PendingRequest(
+        string expression, int frameIndex, DebuggerWatchEvaluationMode? mode, long? stopId, CancellationToken cancellationToken)
     {
         private readonly TaskCompletionSource<DebuggerWatchResult?> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -723,6 +767,7 @@ public sealed class DebuggerWatchRequestTests
         public int FrameIndex { get; } = frameIndex;
         public DebuggerWatchEvaluationMode? Mode { get; } = mode;
         public long? StopId { get; } = stopId;
+        public CancellationToken CancellationToken { get; } = cancellationToken;
         public Task<DebuggerWatchResult?> Reply => _reply.Task;
 
         public Task ReplyAsync(int value) => ReplyAsync(new DebuggerWatchResult([value], [], value.ToString()));
@@ -744,7 +789,7 @@ public sealed class DebuggerWatchRequestTests
         public Task<DebuggerWatchResult?> TryEvaluatePausedWatchAsync(
             long expectedStopId, string expression, int frameIndex, DebuggerWatchEvaluationMode mode,
             CancellationToken cancellationToken = default) =>
-            QueueEvaluation(expression, frameIndex, mode, expectedStopId);
+            QueueEvaluation(expression, frameIndex, mode, expectedStopId, cancellationToken);
     }
 
     private sealed class ResumeControlledSession(Func<DebugResumeActionKind, long, Task<bool>> resume)
@@ -825,9 +870,10 @@ public sealed class DebuggerWatchRequestTests
         }
 
         protected Task<DebuggerWatchResult?> QueueEvaluation(
-            string expression, int frameIndex, DebuggerWatchEvaluationMode? mode, long? stopId = null)
+            string expression, int frameIndex, DebuggerWatchEvaluationMode? mode, long? stopId = null,
+            CancellationToken cancellationToken = default)
         {
-            var request = new PendingRequest(expression, frameIndex, mode, stopId);
+            var request = new PendingRequest(expression, frameIndex, mode, stopId, cancellationToken);
             Assert.True(_requests.Writer.TryWrite(request));
             return request.Reply;
         }

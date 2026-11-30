@@ -386,6 +386,7 @@
                         <StackPanel Classes="watch-inline-detail" Spacing="1">
                           <TextBlock Text="{Binding StateText}"
                                      Classes="debugger-detail debugger-cell"
+                                     Classes.watch-stale="{Binding !IsEnabled}"
                                      ToolTip.Tip="{Binding StateText}"/>
                           <TextBlock Text="Pinned"
                                      Classes="debugger-detail"
@@ -438,6 +439,7 @@
                             <MenuItem Name="PinWatchAction" Header="Pin Watch"/>
                             <MenuItem Name="RefreshWatchAction" Header="Refresh Watch"/>
                             <MenuItem Name="EditWatchAction" Header="Edit Watch"/>
+                            <MenuItem Name="ToggleWatchEnabledAction" Header="Disable Watch" Click="OnToggleWatchEnabledClick"/>
                             <Separator/>
                             <MenuItem Name="CopyWatchValueAction" Header="Copy Value" Click="OnCopyWatchMenuClick"/>
                             <MenuItem Name="CopyWatchDetailsAction" Header="Copy Watch Details" Click="OnCopyWatchMenuClick"/>
@@ -490,7 +492,8 @@
                       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                         <TextBlock Text="{Binding SourceText}" Classes="debugger-detail debugger-cell"
                                    Classes.watch-stale="{Binding IsStale}" ToolTip.Tip="{Binding SourceText}"/>
-                        <TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="debugger-detail"/>
+                        <TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="debugger-detail"
+                                   Classes.watch-stale="{Binding !IsEnabled}"/>
                       </Grid>
                     </StackPanel>
                     <Button Grid.Column="1" Name="PinnedWatchActionsButton" Classes="workbench toolbar debugger-action"
@@ -501,6 +504,7 @@
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
                           <MenuItem Name="RefreshWatchAction" Header="Refresh Watch"/>
                           <MenuItem Name="EditWatchAction" Header="Edit Watch"/>
+                          <MenuItem Name="ToggleWatchEnabledAction" Header="Disable Watch" Click="OnToggleWatchEnabledClick"/>
                           <MenuItem Name="MovePinnedWatchUpAction" Header="Move Up"/>
                           <MenuItem Name="MovePinnedWatchDownAction" Header="Move Down"/>
                           <MenuItem Name="PinWatchAction" Header="Unpin Watch"/>

@@ -295,7 +295,8 @@ public partial class DebuggerToolView : UserControl
 
         _openWatchActions = flyout;
         var capture = WatchClipboardCapture.From(entry);
-        _watchMenuCopy = new(flyout, button, runspace, entry, runspace.WatchContextVersion, entry.WatchRequestVersion, capture);
+        _watchMenuTarget = new(flyout, button, runspace, entry, runspace.WatchContextVersion, entry.WatchRequestVersion,
+            entry.IsEnabled, capture);
         var pinnedIndex = runspace.PinnedWatchEntries.IndexOf(entry);
         // The presenter can already exist when Opening fires. Bind the recycled row's commands.
         foreach (var item in flyout.Items.OfType<MenuItem>())
@@ -315,6 +316,7 @@ public partial class DebuggerToolView : UserControl
             {
                 "MovePinnedWatchUpAction" => pinnedIndex > 0,
                 "MovePinnedWatchDownAction" => pinnedIndex >= 0 && pinnedIndex < runspace.PinnedWatchEntries.Count - 1,
+                "RefreshWatchAction" => entry.IsEnabled,
                 "CopyWatchValueAction" => capture.Value is not null,
                 _ => true
             };
@@ -326,6 +328,10 @@ public partial class DebuggerToolView : UserControl
             {
                 item.Header = capture.IsStale && capture.Value is not null ? "Copy Last Value" : "Copy Value";
             }
+            else if (item.Name == "ToggleWatchEnabledAction")
+            {
+                item.Header = entry.IsEnabled ? "Disable Watch" : "Enable Watch";
+            }
         }
     }
 
@@ -334,7 +340,7 @@ public partial class DebuggerToolView : UserControl
         if (ReferenceEquals(sender, _openWatchActions))
         {
             _openWatchActions = null;
-            _watchMenuCopy = null;
+            _watchMenuTarget = null;
         }
     }
 

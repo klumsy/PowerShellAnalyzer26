@@ -31,6 +31,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
 
     internal long WatchRequestVersion { get; set; }
     internal DebugStopInfo? ValueDebuggerStop { get; set; }
+    internal HashSet<CancellationTokenSource> ActiveWatchEvaluations { get; } = [];
 
     private WatchCapture? _lastCapture;
     private DebuggerWatchEvaluationState? _retainedDisplayState;
@@ -45,9 +46,11 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         _ => (null, null)
     };
 
-    internal bool RestorePinnedCapture()
+    internal bool RestorePinnedCapture() => IsPinned && RestoreLastCapture();
+
+    internal bool RestoreLastCapture()
     {
-        if (!IsPinned || _lastCapture is not { } capture)
+        if (_lastCapture is not { } capture)
         {
             return false;
         }
@@ -123,7 +126,19 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     public bool IsEnabled
     {
         get => _isEnabled;
-        set => SetProperty(ref _isEnabled, value);
+        set
+        {
+            if (_isEnabled == value)
+            {
+                return;
+            }
+            WatchRequestVersion++;
+            SetProperty(ref _isEnabled, value);
+            OnPropertyChanged(nameof(StateText));
+            OnPropertyChanged(nameof(SourceText));
+            OnPropertyChanged(nameof(StatusGlyph));
+            OnPropertyChanged(nameof(Summary));
+        }
     }
 
     private string _frameDisplay = "Frame 0";
@@ -195,7 +210,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
 
     public string StatusBrush => IsError ? "#FCA5A5" : "#94A3B8";
 
-    public string StatusGlyph =>
+    public string StatusGlyph => !IsEnabled ? "-" :
         EvaluationState switch
         {
             DebuggerWatchEvaluationState.Ready => "●",
@@ -206,7 +221,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
             _ => "…"
         };
 
-    public string StateText =>
+    public string StateText => !IsEnabled ? "Disabled" :
         EvaluationState switch
         {
             DebuggerWatchEvaluationState.Deferred => "Deferred",
@@ -224,7 +239,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
             DebuggerWatchEvaluationSource.DebuggerFrame => $"Debugger frame • {FrameDisplay}",
             DebuggerWatchEvaluationSource.LiveRunspace when IsStale => "Last live value",
             DebuggerWatchEvaluationSource.LiveRunspace => "Live runspace",
-            _ => "Awaiting evaluation"
+            _ => IsEnabled ? "Awaiting evaluation" : "Not evaluated"
         };
 
     private bool _isPinned;

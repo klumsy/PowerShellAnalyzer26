@@ -54,6 +54,10 @@ public sealed partial class MainWindowViewModel
             // Preserve row identity and ordering, but supersede any older persistent evaluation.
             entry.WatchRequestVersion++;
             ApplyWatchResult(runspace, entry, evaluated, quickWatch.Context);
+            if (!entry.IsEnabled)
+            {
+                DeferWatchEvaluation(runspace, entry, retainCapture: true);
+            }
         }
 
         if (!entry.IsPinned)
