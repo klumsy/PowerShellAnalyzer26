@@ -805,33 +805,52 @@
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,1,0,0">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto"
-            RowDefinitions="Auto,Auto"
             ColumnSpacing="4">
         <TextBox x:Name="CommandBox"
                  Classes="workbench-input"
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
+                 ToolTip.Tip="Ctrl+Space opens completion. While open: Up/Down select, Tab accepts, Enter accepts after selection, Esc dismisses. Otherwise, Up/Down recall history and Enter runs."
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
         <Button Classes="compact" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
         <Button Classes="compact" Grid.Column="3" Content="Stop" Command="{Binding StopCommand}"/>
-        <ListBox Grid.Row="1"
-                 x:Name="SuggestionList"
-                 Classes="compact-list"
-                 Grid.ColumnSpan="4"
-                 ItemsSource="{Binding SelectedRunspace.CommandSuggestions}"
-                 SelectedItem="{Binding SelectedRunspace.SelectedCommandSuggestion}"
-                 MaxHeight="90">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:CompletionSuggestionViewModel">
-              <StackPanel Spacing="1">
-                <TextBlock Text="{Binding DisplayText}" FontWeight="SemiBold" FontSize="11"/>
-                <TextBlock Text="{Binding ToolTip}" FontSize="9.5" Opacity="0.72" TextWrapping="Wrap"/>
-              </StackPanel>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
+        <Popup x:Name="CommandSuggestionPopup"
+               PlacementTarget="{Binding #CommandBox}"
+               Placement="AnchorAndGravity"
+               PlacementAnchor="BottomLeft"
+               PlacementGravity="BottomRight"
+               PlacementConstraintAdjustment="SlideX,FlipY"
+               ShouldUseOverlayLayer="True"
+               TakesFocusFromNativeControl="False">
+          <ListBox x:Name="SuggestionList"
+                   Classes="compact-list"
+                   AutomationProperties.Name="Command completions"
+                   AutomationProperties.HelpText="Up or Down selects, Tab accepts, Enter accepts after selection, Escape dismisses."
+                   ItemsSource="{Binding SelectedRunspace.CommandSuggestions}"
+                   SelectedItem="{Binding SelectedRunspace.SelectedCommandSuggestion, Mode=TwoWay}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   Focusable="False"
+                   Background="{DynamicResource ThemeControlLowBrush}"
+                   BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                   BorderThickness="1"
+                   Padding="2">
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="Focusable" Value="False"/>
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:CompletionSuggestionViewModel">
+                <TextBlock Text="{Binding DisplayText}"
+                           ToolTip.Tip="{Binding ToolTip}"
+                           TextTrimming="CharacterEllipsis"
+                           FontSize="11"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Popup>
       </Grid>
     </Border>
   </Grid>

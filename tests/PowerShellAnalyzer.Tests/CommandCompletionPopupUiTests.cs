@@ -1,0 +1,231 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class CommandCompletionPopupUiTests
+{
+    [AvaloniaFact]
+    public async Task PopupAnchorsAtCaretWithoutMovingTranscriptAndFitsNarrowWindow()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        var transcript = UiTestHost.FindRequiredDescendant<ListBox>(shell.Window, "TranscriptHistoryList");
+        var documents = UiTestHost.FindRequiredDescendant<DocumentAreaView>(shell.Window);
+        var transcriptBefore = GetWindowBounds(transcript, shell.Window);
+        var documentsBefore = GetWindowBounds(documents, shell.Window);
+
+        SetDraft(commandBox, "[string]::");
+        RequestCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && popup.Child!.Bounds.Height > 0);
+
+        var commandBounds = GetWindowBounds(commandBox, shell.Window);
+        var popupBounds = GetWindowBounds(popup.Child!, shell.Window);
+        Assert.True(popup.IsUsingOverlayLayer);
+        Assert.True(commandBox.IsFocused);
+        Assert.NotNull(popup.PlacementRect);
+        Assert.InRange(popup.PlacementRect.Value.X, 15, commandBounds.Width);
+        Assert.InRange(popupBounds.X, commandBounds.X + 15, commandBounds.Right);
+        Assert.InRange(popupBounds.Y, commandBounds.Bottom - 1, commandBounds.Bottom + 1);
+        Assert.Equal(transcriptBefore, GetWindowBounds(transcript, shell.Window));
+        Assert.Equal(documentsBefore, GetWindowBounds(documents, shell.Window));
+        AssertPopupFits(popupBounds, shell.Window.ClientSize);
+
+        var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "command-intellisense-popup.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshotPath));
+
+        shell.Window.Width = 720;
+        shell.Window.Height = 760;
+        await UiTestHost.WaitForAsync(() => shell.Window.ClientSize.Width == 720 && popup.IsOpen);
+        await UiTestHost.CaptureAsync(shell.Window, "command-intellisense-narrow.png", shell.ContentRoot);
+        AssertPopupFits(GetWindowBounds(popup.Child!, shell.Window), shell.Window.ClientSize);
+
+        Press(shell.Window, Key.Escape, PhysicalKey.Escape);
+        Assert.False(popup.IsOpen);
+        var narrowTranscript = GetWindowBounds(transcript, shell.Window);
+        RequestCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && popup.Child!.Bounds.Height > 0);
+        Assert.Equal(narrowTranscript, GetWindowBounds(transcript, shell.Window));
+
+        // Give the console all the vertical workbench space, leaving no room below its command bar.
+        var workbench = Assert.IsType<Grid>(documents.GetVisualParent());
+        documents.IsVisible = false;
+        workbench.RowDefinitions[2].MinHeight = 0;
+        workbench.RowDefinitions[2].Height = new GridLength(0);
+        await UiTestHost.WaitForAsync(() =>
+            GetWindowBounds(popup.Child!, shell.Window).Bottom <= GetWindowBounds(commandBox, shell.Window).Y + 1);
+        AssertPopupFits(GetWindowBounds(popup.Child!, shell.Window), shell.Window.ClientSize);
+    }
+
+    [AvaloniaFact]
+    public async Task ArrowSelectionAndEnterCompleteWithoutRunningThenClosedKeysUseHistoryAndExecution()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        runspace.AddCommandToHistory("'older'");
+        runspace.AddCommandToHistory("'newer'");
+
+        const string draft = "[string]::IsNullOr | Out-String";
+        var caret = "[string]::IsNullOr".Length;
+        SetDraft(commandBox, draft, caret);
+        RequestCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Count == 2);
+        var first = runspace.CommandSuggestions[0];
+        var second = runspace.CommandSuggestions[1];
+        var list = Assert.IsType<ListBox>(popup.Child);
+        Assert.Same(first, list.SelectedItem);
+
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Assert.Same(second, list.SelectedItem);
+        Assert.Equal(draft, commandBox.Text);
+        Press(shell.Window, Key.Up, PhysicalKey.ArrowUp);
+        Assert.Same(first, list.SelectedItem);
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+
+        Assert.False(popup.IsOpen);
+        var expected = draft[..second.Item.ReplacementIndex] + second.CompletionText +
+                       draft[(second.Item.ReplacementIndex + second.Item.ReplacementLength)..];
+        Assert.Equal(expected, commandBox.Text);
+        Assert.Equal(second.Item.ReplacementIndex + second.CompletionText.Length, commandBox.CaretIndex);
+        Assert.Equal(expected, runspace.CommandText);
+        Assert.Equal(commandBox.CaretIndex, runspace.CommandCaretIndex);
+        Assert.True(commandBox.IsFocused);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        Press(shell.Window, Key.Up, PhysicalKey.ArrowUp);
+        Assert.Equal("'newer'", commandBox.Text);
+        Press(shell.Window, Key.Up, PhysicalKey.ArrowUp);
+        Assert.Equal("'older'", commandBox.Text);
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Assert.Equal("'newer'", commandBox.Text);
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() =>
+            !runspace.IsBusy && runspace.TranscriptBlocks.Any(block => block.CommandText == "'newer'"));
+    }
+
+    [AvaloniaFact]
+    public async Task EnterStillRunsWhenOnlyTheDefaultSuggestionIsHighlighted()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        const string draft = "Write-Output -InputObject 'entered'";
+        SetDraft(commandBox, draft, "Write-Output -Input".Length);
+        RequestCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy &&
+            runspace.TranscriptBlocks.Any(block => block.CommandText == draft) &&
+            runspace.ConsoleTranscript.Contains("entered", StringComparison.Ordinal));
+        Assert.False(popup.IsOpen);
+    }
+
+    [AvaloniaFact]
+    public async Task ClickingSuggestionSelectsItWithoutTakingCommandFocus()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        SetDraft(commandBox, "[string]::IsNullOr");
+        RequestCompletion(shell.Window);
+        var list = Assert.IsType<ListBox>(popup.Child);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && list.ContainerFromIndex(1)?.Bounds.Height > 0);
+        var second = runspace.CommandSuggestions[1];
+        var itemBounds = GetWindowBounds(Assert.IsType<ListBoxItem>(list.ContainerFromIndex(1)), shell.Window);
+        shell.Window.MouseDown(itemBounds.Center, MouseButton.Left, RawInputModifiers.None);
+        shell.Window.MouseUp(itemBounds.Center, MouseButton.Left, RawInputModifiers.None);
+
+        Assert.True(commandBox.IsFocused);
+        Assert.Same(second, list.SelectedItem);
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal("[string]::" + second.CompletionText, commandBox.Text);
+        Assert.False(popup.IsOpen);
+    }
+
+    [AvaloniaFact]
+    public async Task EscapeSuppressesPendingSuggestionsUntilDraftChangesOrCompletionIsRequested()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+
+        runspace.CommandText = "Start-Sleep -Seconds 30";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        const string draft = "[string]::IsNullOr";
+        try
+        {
+            SetDraft(commandBox, draft);
+            RequestCompletion(shell.Window);
+            Assert.True(runspace.IsBusy);
+            Assert.False(popup.IsOpen);
+            Press(shell.Window, Key.Escape, PhysicalKey.Escape);
+        }
+        finally
+        {
+            await shell.ViewModel.StopCommand.ExecuteAsync(null);
+        }
+
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CommandSuggestions.Count == 2);
+        Assert.False(popup.IsOpen);
+        Assert.Equal(draft, commandBox.Text);
+        Assert.True(commandBox.IsFocused);
+
+        RequestCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Press(shell.Window, Key.Escape, PhysicalKey.Escape);
+        Assert.False(popup.IsOpen);
+
+        shell.Window.KeyTextInput("E");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        const string completed = "[string]::IsNullOrEmpty(";
+        Assert.Equal(completed, commandBox.Text);
+        Assert.Equal(completed.Length, commandBox.CaretIndex);
+        Assert.False(popup.IsOpen);
+    }
+
+    private static (TextBox CommandBox, Popup Popup) GetCommandControls(MainWindow window)
+    {
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        return (workspace.FindControl<TextBox>("CommandBox")!, workspace.FindControl<Popup>("CommandSuggestionPopup")!);
+    }
+
+    private static Rect GetWindowBounds(Control control, Window window)
+    {
+        var origin = control.TranslatePoint(default, window);
+        Assert.NotNull(origin);
+        return new Rect(origin.Value, control.Bounds.Size);
+    }
+
+    private static void AssertPopupFits(Rect bounds, Size clientSize)
+    {
+        Assert.InRange(bounds.Width, 1, 320);
+        Assert.InRange(bounds.Height, 1, 168);
+        Assert.InRange(bounds.X, 0, clientSize.Width - bounds.Width);
+        Assert.InRange(bounds.Y, 0, clientSize.Height - bounds.Height);
+    }
+
+    private static void SetDraft(TextBox commandBox, string text, int? caret = null)
+    {
+        commandBox.Focus();
+        commandBox.Text = text;
+        commandBox.CaretIndex = caret ?? text.Length;
+    }
+
+    private static void RequestCompletion(Window window) =>
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+
+    private static void Press(Window window, Key key, PhysicalKey physicalKey) =>
+        window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
+}

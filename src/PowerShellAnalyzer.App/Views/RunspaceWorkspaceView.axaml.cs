@@ -3,6 +3,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Selection;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -23,18 +24,24 @@ public partial class RunspaceWorkspaceView : UserControl
     private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _trackedProviderSource;
     private NativeWebView? _htmlWebView;
     private bool _htmlWebViewUnavailable;
+    private bool _commandSuggestionsDismissed;
+    private bool _commandSuggestionExplicitlySelected;
 
     public RunspaceWorkspaceView()
     {
         InitializeComponent();
         ConfigureXmlViewer();
         HtmlPaneHost.AttachedToVisualTree += (_, _) => SyncHtmlSurface();
-        CommandBox.KeyDown += OnCommandBoxKeyDown;
+        CommandBox.AddHandler(KeyDownEvent, OnCommandBoxKeyDown, RoutingStrategies.Tunnel);
         CommandBox.GetObservable(TextBox.CaretIndexProperty).Subscribe(OnCommandBoxCaretIndexChanged);
+        CommandBox.GotFocus += (_, _) => UpdateCommandSuggestionPopup();
+        CommandBox.LostFocus += (_, _) => DismissCommandSuggestions();
+        CommandBox.LayoutUpdated += (_, _) => UpdateCommandSuggestionPopup();
+        CommandBox.DetachedFromVisualTree += (_, _) => DismissCommandSuggestions();
         TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
         TranscriptHistoryList.AddHandler(KeyDownEvent, OnTranscriptHistoryKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         SuggestionList.DoubleTapped += OnSuggestionListDoubleTapped;
-        SuggestionList.KeyDown += OnSuggestionListKeyDown;
+        SuggestionList.AddHandler(PointerPressedEvent, OnSuggestionListPointerPressed, RoutingStrategies.Tunnel);
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -141,6 +148,7 @@ public partial class RunspaceWorkspaceView : UserControl
         AttachGroupedResultsSource(null);
         AttachHierarchicalResultsSource(null);
         AttachProviderSource(null);
+        ResetCommandSuggestionPopup();
         _trackedRunspace = runspace;
 
         if (_trackedRunspace is not null)
@@ -164,6 +172,23 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RunspaceTabViewModel.CommandText))
+        {
+            ResetCommandSuggestionPopup();
+            return;
+        }
+
+        if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedCommandSuggestion))
+        {
+            if (_trackedRunspace?.SelectedCommandSuggestion is null)
+            {
+                _commandSuggestionExplicitlySelected = false;
+            }
+
+            UpdateCommandSuggestionPopup();
+            return;
+        }
+
         if (e.PropertyName is nameof(RunspaceTabViewModel.ConsoleTranscript)
             or nameof(RunspaceTabViewModel.IsBusy)
             or nameof(RunspaceTabViewModel.SelectedTranscriptBlock))
@@ -485,85 +510,146 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (sender is not TextBox commandBox)
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Control)
+        {
+            e.Handled = true;
+            ResetCommandSuggestionPopup();
+            await viewModel.ForceRefreshCommandSuggestionsAsync();
+            return;
+        }
+
+        if (e.KeyModifiers != KeyModifiers.None)
         {
             return;
+        }
+
+        if (e.Key == Key.Escape && !_commandSuggestionsDismissed &&
+            !string.IsNullOrWhiteSpace(CommandBox.Text))
+        {
+            e.Handled = true;
+            DismissCommandSuggestions();
+            return;
+        }
+
+        if (CommandSuggestionPopup.IsOpen)
+        {
+            if (e.Key is Key.Up or Key.Down)
+            {
+                MoveCommandSuggestionSelection(e.Key == Key.Up ? -1 : 1);
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Tab || (e.Key == Key.Enter && _commandSuggestionExplicitlySelected))
+            {
+                e.Handled = true;
+                AcceptCommandSuggestion();
+                return;
+            }
         }
 
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
+            DismissCommandSuggestions();
             if (viewModel.RunCommandCommand.CanExecute(null))
             {
                 await viewModel.RunCommandCommand.ExecuteAsync(null);
             }
-
-            return;
         }
-
-        if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        else if (e.Key is Key.Up or Key.Down && viewModel.TryMoveCommandHistory(e.Key == Key.Up ? -1 : 1))
         {
             e.Handled = true;
-            await viewModel.ForceRefreshCommandSuggestionsAsync().ConfigureAwait(true);
+            DismissCommandSuggestions();
+        }
+    }
+
+    private void UpdateCommandSuggestionPopup()
+    {
+        if (_commandSuggestionsDismissed || !CommandBox.IsFocused ||
+            _trackedRunspace is not { SelectedCommandSuggestion: not null } runspace ||
+            runspace.CommandCaretIndex != CommandBox.CaretIndex ||
+            !string.Equals(runspace.CommandText, CommandBox.Text, StringComparison.Ordinal))
+        {
+            CommandSuggestionPopup.IsOpen = false;
             return;
         }
 
-        if (e.Key == Key.Tab)
+        if (TopLevel.GetTopLevel(CommandBox) is not { } topLevel ||
+            CommandBox.TranslatePoint(default, topLevel) is not { } origin ||
+            CommandBox.Bounds.Width <= 0 || CommandBox.Bounds.Height <= 0)
         {
-            var result = viewModel.ApplySelectedCommandSuggestion(commandBox.CaretIndex);
-            if (result is not null)
-            {
-                commandBox.CaretIndex = result.CaretIndex;
-                e.Handled = true;
-            }
-
             return;
         }
 
-        if (e.Key == Key.Up)
+        var presenter = CommandBox.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
+        var caretX = presenter?.TranslatePoint(presenter.TextLayout.HitTestTextPosition(CommandBox.CaretIndex).TopLeft, CommandBox)?.X;
+        var anchorX = Math.Clamp(caretX ?? 0, 0, Math.Max(0, CommandBox.Bounds.Width - 1));
+        var spaceAbove = origin.Y;
+        var spaceBelow = topLevel.ClientSize.Height - origin.Y - CommandBox.Bounds.Height;
+
+        CommandSuggestionPopup.PlacementRect = new Rect(anchorX, 0, 1, CommandBox.Bounds.Height);
+        CommandSuggestionPopup.Width = Math.Min(320, topLevel.ClientSize.Width);
+        CommandSuggestionPopup.MaxHeight = Math.Clamp(Math.Max(spaceAbove, spaceBelow), 0, 168);
+        CommandSuggestionPopup.IsOpen = CommandSuggestionPopup.Width > 0 && CommandSuggestionPopup.MaxHeight >= 28;
+    }
+
+    private void MoveCommandSuggestionSelection(int direction)
+    {
+        if (SuggestionList.ItemCount == 0)
         {
-            e.Handled = viewModel.TryMoveCommandHistory(-1);
+            return;
         }
-        else if (e.Key == Key.Down)
+
+        _commandSuggestionExplicitlySelected = true;
+        SuggestionList.SelectedIndex = Math.Clamp(SuggestionList.SelectedIndex + direction, 0, SuggestionList.ItemCount - 1);
+        SuggestionList.ScrollIntoView(SuggestionList.SelectedIndex);
+    }
+
+    private void OnSuggestionListPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(SuggestionList).Properties.IsLeftButtonPressed && IsSuggestionItem(e.Source))
         {
-            e.Handled = viewModel.TryMoveCommandHistory(1);
+            _commandSuggestionExplicitlySelected = true;
         }
     }
 
     private void OnSuggestionListDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel viewModel)
+        if (IsSuggestionItem(e.Source))
         {
-            var result = viewModel.ApplySelectedCommandSuggestion(CommandBox.CaretIndex);
-            if (result is not null)
-            {
-                CommandBox.CaretIndex = result.CaretIndex;
-            }
+            AcceptCommandSuggestion();
         }
     }
 
-    private void OnSuggestionListKeyDown(object? sender, KeyEventArgs e)
+    private static bool IsSuggestionItem(object? source) =>
+        source is ListBoxItem || source is Visual visual && visual.FindAncestorOfType<ListBoxItem>() is not null;
+
+    private void AcceptCommandSuggestion()
     {
-        if (DataContext is not MainWindowViewModel viewModel)
+        if (CommandSuggestionPopup.IsOpen && _viewModel?.ApplySelectedCommandSuggestion(CommandBox.CaretIndex) is { } result)
         {
-            return;
+            CommandBox.CaretIndex = result.CaretIndex;
         }
 
-        if (e.Key is Key.Enter or Key.Tab)
-        {
-            var result = viewModel.ApplySelectedCommandSuggestion(CommandBox.CaretIndex);
-            if (result is not null)
-            {
-                CommandBox.CaretIndex = result.CaretIndex;
-                e.Handled = true;
-            }
-        }
+        DismissCommandSuggestions();
     }
+
+    private void ResetCommandSuggestionPopup(bool dismissed = false)
+    {
+        _commandSuggestionsDismissed = dismissed;
+        _commandSuggestionExplicitlySelected = false;
+        CommandSuggestionPopup.IsOpen = false;
+    }
+
+    // A completion already in flight may still publish for the unchanged draft.
+    private void DismissCommandSuggestions() => ResetCommandSuggestionPopup(dismissed: true);
 
     private void OnCommandBoxCaretIndexChanged(int caretIndex)
     {
-        if (_trackedRunspace is not null)
+        if (_trackedRunspace is not null && _trackedRunspace.CommandCaretIndex != caretIndex)
         {
+            ResetCommandSuggestionPopup();
             _trackedRunspace.CommandCaretIndex = caretIndex;
         }
     }
