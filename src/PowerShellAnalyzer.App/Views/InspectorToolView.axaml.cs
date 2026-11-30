@@ -21,7 +21,11 @@ public partial class InspectorToolView : UserControl
     {
         InitializeComponent();
         InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
-        DetachedFromVisualTree += (_, _) => CancelActiveEdit();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            CancelColumnResize();
+            CancelActiveEdit();
+        };
     }
 
     public double NameColumnWidth
@@ -57,11 +61,6 @@ public partial class InspectorToolView : UserControl
         {
             await clipboard.SetTextAsync(text);
         }
-    }
-
-    private void OnInspectorPropertyGridHostSizeChanged(object? sender, SizeChangedEventArgs e)
-    {
-        NameColumnWidth = Math.Round(Math.Min(e.NewSize.Width * 0.4d, 210d), MidpointRounding.AwayFromZero);
     }
 
     private void OnInspectorDetailsToggleIsCheckedChanged(object? sender, RoutedEventArgs e)

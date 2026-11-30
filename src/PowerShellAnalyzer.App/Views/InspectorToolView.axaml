@@ -29,6 +29,12 @@
     <Style Selector="TextBox.inspector-text-editor.invalid, ComboBox.inspector-enum-editor.invalid">
       <Setter Property="BorderBrush" Value="#CB725A"/>
     </Style>
+    <Style Selector="Border#InspectorColumnDivider:pointerover, Border#InspectorColumnDivider.dragging">
+      <Setter Property="Background" Value="#34465C"/>
+    </Style>
+    <Style Selector="Border#InspectorColumnDivider:focus-visible">
+      <Setter Property="BorderBrush" Value="#9CBDE4"/>
+    </Style>
   </UserControl.Styles>
 
   <Grid x:Name="InspectorLayoutGrid"
@@ -113,9 +119,7 @@
                 BorderThickness="0,0,0,1">
           <Grid ColumnDefinitions="Auto,*" MinHeight="20">
             <Border Width="{Binding #InspectorPropertyGridControl.NameColumnWidth}"
-                    BorderBrush="{StaticResource InspectorGridRuleBrush}"
-                    BorderThickness="0,0,1,0"
-                    Padding="7,0">
+                    Padding="7,0,8,0">
               <TextBlock Classes="inspector-line" Text="Name" FontWeight="SemiBold"/>
             </Border>
             <TextBlock Grid.Column="1"
@@ -123,6 +127,33 @@
                        Margin="7,0"
                        Text="Value"
                        FontWeight="SemiBold"/>
+            <Border Grid.Column="1"
+                    x:Name="InspectorColumnDivider"
+                    Width="14"
+                    HorizontalAlignment="Left"
+                    RenderTransform="translateX(-7px)"
+                    Background="Transparent"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    Cursor="SizeWestEast"
+                    Focusable="True"
+                    FocusAdorner="{x:Null}"
+                    AutomationProperties.Name="Resize property Name and Value columns"
+                    AutomationProperties.HelpText="Drag or use Left and Right. Double-click or press Home to reset."
+                    ToolTip.Tip="Resize columns: drag or Tab to the grip and use Left/Right. Double-click or press Home to reset."
+                    GettingFocus="OnColumnDividerGettingFocus"
+                    PointerPressed="OnColumnDividerPressed"
+                    PointerMoved="OnColumnDividerMoved"
+                    PointerReleased="OnColumnDividerReleased"
+                    PointerCaptureLost="OnColumnDividerCaptureLost"
+                    KeyDown="OnColumnDividerKeyDown">
+              <Path Data="M 0.5,0 V 10 M 3.5,0 V 10"
+                    Stroke="#A7B8CC"
+                    StrokeThickness="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    IsHitTestVisible="False"/>
+            </Border>
           </Grid>
         </Border>
 

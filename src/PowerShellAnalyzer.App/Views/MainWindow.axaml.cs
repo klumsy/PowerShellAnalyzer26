@@ -500,6 +500,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         viewModel.IsPropertyPaneVisible = true;
         _preferredSidebarWidth = DefaultSidebarWidth;
         _preferredInspectorWidth = DefaultInspectorWidth;
+        InspectorPropertiesView.ResetColumnSizing();
         RunspaceWorkspace.ResetOutputPropertiesLayout();
         SyncSidePaneLayout();
         CenterWorkbenchGrid.RowDefinitions[0].Height = _defaultRunspaceHeight;

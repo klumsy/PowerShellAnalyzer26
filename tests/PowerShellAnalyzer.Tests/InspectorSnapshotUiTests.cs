@@ -24,15 +24,19 @@ public sealed class InspectorSnapshotUiTests
         var runspace = vm.SelectedRunspace!;
         var filter = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "InspectorPropertyFilter");
         var load = UiTestHost.FindRequiredDescendant<TextBlock>(shell.Window, "InspectorLoadStatus");
+        var previous = CreateTarget("Previous command");
         var first = CreateTarget("First");
         var second = CreateTarget("Second");
+        runspace.InspectorTargets.Add(previous);
         projection.BlockedTarget = first.RawValue;
         runspace.CommandText = pipeline.WaitScript;
 
         try
         {
             await vm.RunCommandCommand.ExecuteAsync(null);
-            await UiTestHost.WaitForAsync(() => runspace.IsBusy && pipeline.IsReached);
+            // Wait for the UI to apply ExecutionStarted and clear the previous targets.
+            await UiTestHost.WaitForAsync(() => runspace.IsBusy && pipeline.IsReached &&
+                !runspace.InspectorTargets.Contains(previous));
             runspace.InspectorTargets.Add(first);
             runspace.InspectorTargets.Add(second);
             runspace.SelectedInspectorTarget = first;
