@@ -1221,8 +1221,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
                 }
 
-                return LiveModuleQualifierCompletion.CompleteIfMissing(
+                baseline = LiveModuleQualifierCompletion.CompleteIfMissing(
                     scriptText, cursorIndex, baseline, ReadLoadedModules, cancellationToken);
+                return QuotedSplatCompletion.CompleteIfMissing(
+                    scriptText, cursorIndex, baseline, FindSplatCommand, cancellationToken);
             });
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
@@ -1244,6 +1246,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
+
+            CommandInfo? FindSplatCommand(string name, Func<string, bool> isDraftName) =>
+                ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken, out _,
+                    preferLive: true, isDraftName: isDraftName);
 
             FunctionInfo? FindLiveFunction(string name) =>
                 ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken, out _) as FunctionInfo;

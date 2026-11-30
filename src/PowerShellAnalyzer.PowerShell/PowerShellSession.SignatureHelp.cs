@@ -227,7 +227,7 @@ public sealed partial class PowerShellSession
     }
 
     private static CommandInfo? ResolveLoadedCommand(CommandInvocationIntrinsics commands, string name,
-        CancellationToken cancellationToken, out bool blocksDraft, bool preferLive = false)
+        CancellationToken cancellationToken, out bool blocksDraft, bool preferLive = false, Func<string, bool>? isDraftName = null)
     {
         blocksDraft = false;
         const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter |
@@ -238,6 +238,11 @@ public sealed partial class PowerShellSession
         while (CommandSignatureContext.IsCommandName(name) && visited.Add(name))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (isDraftName?.Invoke(name) is true)
+            {
+                blocksDraft = true;
+                return null;
+            }
             // Exact enumeration avoids lookup hooks and module autoload. Applications
             // and external scripts can block a draft without reading their metadata.
             var command = commands.GetCommands(name, lookupKinds, nameIsPattern: false)
