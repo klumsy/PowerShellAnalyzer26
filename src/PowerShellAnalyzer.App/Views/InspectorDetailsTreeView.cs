@@ -10,6 +10,21 @@ public sealed class InspectorDetailsTreeView : TreeView
 
     internal event Action<TreeViewItem>? SelectedRowTapped;
 
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        // Browse can focus a disclosure without selecting it. Start Down from that
+        // branch instead of letting TreeView's empty-selection fallback pick the root.
+        if (!e.Handled && e.Key == Key.Down && e.KeyModifiers == KeyModifiers.None && SelectedItem is null &&
+            e.Source is TreeViewItem { IsFocused: true, IsExpanded: true } branch &&
+            branch.ContainerFromIndex(0) is TreeViewItem child && child.Focus(NavigationMethod.Directional))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        base.OnKeyDown(e);
+    }
+
     public override bool UpdateSelectionFromEvent(Control container, RoutedEventArgs eventArgs)
     {
         var selected = SelectedItem;
