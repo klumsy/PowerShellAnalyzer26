@@ -54,7 +54,7 @@ public partial class DocumentEditorView : UserControl
     {
         InitializeComponent();
         WireEditor();
-        WireBreakpointMenu();
+        WireEditorMenu();
         WireDataTips();
         WireSignatureHelp();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;

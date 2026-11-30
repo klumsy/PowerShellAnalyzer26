@@ -187,15 +187,27 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        // Seed with display text only. The ordinary Watch refresh owns all later reads.
         var context = WatchContext.Capture(runspace);
-        entry = new DebuggerWatchEntryViewModel(expression)
+        entry = CreateCapturedWatch(expression, local.TypeName,
+            local.VariableInfo.IsTypeOnly ? $"<{local.TypeName}>" : local.DisplayValue, context);
+        runspace.WatchEntries.Add(entry);
+        if (runspace.EditingWatchEntry is null)
+        {
+            runspace.SelectedWatchEntry = entry;
+        }
+        SetWatchStatus(runspace, $"Added {expression} to Watch from Locals.");
+    }
+
+    private static DebuggerWatchEntryViewModel CreateCapturedWatch(string expression, string typeName, string value, WatchContext context)
+    {
+        // Seed with display text only. The ordinary Watch refresh owns all later reads.
+        var entry = new DebuggerWatchEntryViewModel(expression)
         {
             EvaluationState = DebuggerWatchEvaluationState.Ready,
             EvaluationSource = context.Source,
             Status = "Ready",
-            TypeName = local.TypeName,
-            DisplayValue = local.VariableInfo.IsTypeOnly ? $"<{local.TypeName}>" : local.DisplayValue,
+            TypeName = typeName,
+            DisplayValue = value,
             FrameDisplay = context.FrameDisplay,
             LastUpdatedFrame = context.FrameDisplay,
             LastUpdatedFrameIndex = context.FrameIndex,
@@ -203,12 +215,7 @@ public sealed partial class MainWindowViewModel
             CanEvaluateInRunspace = false
         };
         entry.RememberCapture();
-        runspace.WatchEntries.Add(entry);
-        if (runspace.EditingWatchEntry is null)
-        {
-            runspace.SelectedWatchEntry = entry;
-        }
-        SetWatchStatus(runspace, $"Added {expression} to Watch from Locals.");
+        return entry;
     }
 
     private Task EvaluateWatchExpressionAsync() =>

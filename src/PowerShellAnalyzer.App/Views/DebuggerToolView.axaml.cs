@@ -144,6 +144,25 @@ public partial class DebuggerToolView : UserControl
         return true;
     }
 
+    internal bool RevealWatch(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, Func<bool> canReveal)
+    {
+        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) ||
+            !ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries))
+        {
+            return false;
+        }
+
+        WatchList.ScrollIntoView(entry, column: null);
+        if (!canReveal() || WatchList.GetVisualDescendants().OfType<DataGridRow>().FirstOrDefault(row =>
+            row.IsEffectivelyVisible && ReferenceEquals(row.DataContext, entry)) is not { } row)
+        {
+            return false;
+        }
+
+        row.BringIntoView();
+        return true;
+    }
+
     private void RestoreWatchSelection()
     {
         if (_owner?.SelectedRunspace is { } runspace &&
