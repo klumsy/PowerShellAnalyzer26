@@ -28,6 +28,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     private ObservableCollection<SnippetDefinition>? _trackedSnippets;
     private AppHelpWindow? _appHelpWindow;
     private BreakpointsWindow? _breakpointsWindow;
+    private LocalRunspacesWindow? _localRunspacesWindow;
     private double _preferredSidebarWidth = DefaultSidebarWidth;
     private double _preferredInspectorWidth = DefaultInspectorWidth;
     private readonly GridLength _defaultRunspaceHeight;
@@ -90,6 +91,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     {
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
+        _localRunspacesWindow?.Close();
         SubscribeToViewModel(_trackedViewModel);
         TrackPropertiesDockRunspace(_trackedViewModel?.SelectedRunspace);
         TrackSnippetCollection(_trackedViewModel?.Snippets);
@@ -543,6 +545,20 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         _breakpointsWindow = new BreakpointsWindow { DataContext = DataContext };
         _breakpointsWindow.Closed += (_, _) => _breakpointsWindow = null;
         _breakpointsWindow.Show(this);
+    }
+
+    private void OnLocalRunspacesMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        if (_localRunspacesWindow is { IsVisible: true })
+        {
+            _localRunspacesWindow.Activate();
+        }
+        else if (DataContext is MainWindowViewModel workspace)
+        {
+            _localRunspacesWindow = new LocalRunspacesWindow(workspace, this);
+            _localRunspacesWindow.Closed += (_, _) => _localRunspacesWindow = null;
+            _localRunspacesWindow.Show(this);
+        }
     }
 
     private async void OnContextHelpMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

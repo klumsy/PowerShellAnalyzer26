@@ -72,6 +72,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     public string Name { get; }
 
+    public Guid? ActiveLocalRunspaceId => !_disposed && _runspace.RunspaceStateInfo.State == RunspaceState.Opened
+        ? _runspace.InstanceId : null;
+
+    internal Runspace NativeRunspace => _runspace;
+
     public async Task<ChannelReader<SessionEvent>> ExecuteAsync(
         ExecutionRequest request,
         CancellationToken cancellationToken = default)

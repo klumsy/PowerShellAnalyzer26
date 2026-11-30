@@ -5,6 +5,8 @@ namespace PowerShellAnalyzer.Application.Abstractions;
 
 public interface IPowerShellSession : IAsyncDisposable
 {
+    Guid? ActiveLocalRunspaceId => null;
+
     string Name { get; }
 
     Task<ChannelReader<SessionEvent>> ExecuteAsync(

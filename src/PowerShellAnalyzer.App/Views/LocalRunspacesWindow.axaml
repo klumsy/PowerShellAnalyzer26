@@ -1,0 +1,65 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.LocalRunspacesWindow"
+        x:DataType="vm:LocalRunspacesViewModel"
+        Width="704" Height="320" MinWidth="495" MinHeight="255"
+        RequestedThemeVariant="Dark" Background="#0D1117"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Title="Local Runspaces">
+  <Window.Resources>
+    <x:Double x:Key="DataGridSortIconMinWidth">12</x:Double>
+  </Window.Resources>
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Padding" Value="8,0,4,0"/>
+    </Style>
+    <Style Selector="DataGridCell TextBlock">
+      <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}"/>
+    </Style>
+    <Style Selector="TextBlock.runspace-cell">
+      <Setter Property="Margin" Value="8,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+    <StackPanel Spacing="3">
+      <TextBlock Text="Local Runspaces" FontSize="17" FontWeight="SemiBold"/>
+      <TextBlock Text="Inspect runspaces in this PowerShell process. Discovery does not attach or pause a runspace."
+                 FontSize="11" Foreground="#A5B4C9" TextWrapping="Wrap"/>
+    </StackPanel>
+    <DataGrid x:Name="LocalRunspacesGrid" Grid.Row="1" Classes="compact-grid" AutomationProperties.Name="Local runspaces"
+              AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
+              ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}">
+      <DataGrid.Columns>
+        <DataGridTextColumn x:DataType="vm:LocalRunspaceRow" Header="ID" Binding="{Binding NativeId}" Width="48"/>
+        <DataGridTemplateColumn Header="Native name" Width="*" MinWidth="115">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:LocalRunspaceRow">
+              <TextBlock Classes="runspace-cell" Text="{Binding Name}" ToolTip.Tip="{Binding IdentityDetails}"/>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Owner" Width="1.2*" MinWidth="92">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:LocalRunspaceRow">
+              <TextBlock Classes="runspace-cell" Text="{Binding Owner}" FontWeight="SemiBold" ToolTip.Tip="{Binding Owner}"/>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn x:DataType="vm:LocalRunspaceRow" Header="State" Binding="{Binding State}" Width="80"/>
+        <DataGridTextColumn x:DataType="vm:LocalRunspaceRow" Header="Availability" Binding="{Binding Availability}" Width="128"/>
+      </DataGrid.Columns>
+    </DataGrid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="DiscoveryStatus" Text="{Binding Status}" FontSize="11" Foreground="#A5B4C9"
+                 TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+        <Button x:Name="GoToOwningTabButton" Classes="workbench toolbar" Content="Go to Owning Tab" Command="{Binding GoToOwnerCommand}"/>
+        <Button x:Name="RefreshLocalRunspacesButton" Classes="workbench toolbar" Content="Refresh" Command="{Binding RefreshCommand}"/>
+        <Button Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>
