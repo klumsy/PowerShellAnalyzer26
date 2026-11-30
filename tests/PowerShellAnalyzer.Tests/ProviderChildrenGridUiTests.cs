@@ -97,6 +97,9 @@ public sealed class ProviderChildrenGridUiTests
             var viewportBottom = viewport.TranslatePoint(new Point(0, viewport.Bounds.Height), window)!.Value.Y;
             var scrollbarTop = scrollbar.TranslatePoint(default, window)!.Value.Y;
             Assert.True(viewportBottom <= scrollbarTop, $"Provider rows end at {viewportBottom}, scrollbar starts at {scrollbarTop}.");
+            var headerViewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(tree, "PART_HeaderScrollViewer");
+            Assert.Equal(0, viewer.Offset.X);
+            Assert.Equal(0, headerViewer.Offset.X);
             Click(Chevron(sibling)!);
             await UiTestHost.WaitForAsync(() => sibling.IsExpanded && sibling.HasLoadedChildren);
             Assert.Equal("sibling.ps1", Assert.Single(sibling.Children).Name);
@@ -108,6 +111,7 @@ public sealed class ProviderChildrenGridUiTests
             Assert.Equal(2, runspace.ProviderChildren.Count);
             Assert.Contains(child, runspace.ProviderChildren);
             Assert.Contains(sibling, runspace.ProviderChildren);
+            Assert.Equal(0, viewer.Offset.X);
             if (!pointer)
             {
                 Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-chevron-scroll-track-800.png", shell.ContentRoot)));
@@ -125,6 +129,21 @@ public sealed class ProviderChildrenGridUiTests
             Assert.Same(drive, runspace.SelectedProvider);
             Assert.Same(child, runspace.SelectedProviderChild);
             Assert.Same(inspection, runspace.SelectedInspectorTarget);
+
+            window.MouseMove(default);
+            var thumb = Assert.Single(scrollbar.GetVisualDescendants().OfType<Thumb>(), item => item.IsEffectivelyVisible);
+            var thumbCenter = thumb.TranslatePoint(new Point(thumb.Bounds.Width / 2, thumb.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(thumbCenter, MouseButton.Left);
+            window.MouseMove(thumbCenter + new Vector(8, 0), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(thumbCenter + new Vector(8, 0), MouseButton.Left);
+            await UiTestHost.WaitForAsync(() => viewer.Offset.X > 0 && viewer.Offset.X == headerViewer.Offset.X);
+            var userOffset = viewer.Offset.X;
+            Assert.True(TreeRow(drive)!.TryGetCell(0)!.Focus());
+            window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(source.RowSelection.SelectedItem, child));
+            Assert.Equal(userOffset, viewer.Offset.X);
+            Assert.Equal(userOffset, headerViewer.Offset.X);
 
             TreeDataGridRow? TreeRow(ProviderItemViewModel model) => tree.GetVisualDescendants().OfType<TreeDataGridRow>()
                 .FirstOrDefault(row => ReferenceEquals(row.Model, model) && row.IsEffectivelyVisible && row.Bounds.Height > 0);

@@ -491,6 +491,7 @@
             <TreeDataGrid x:Name="ProviderTreeGrid"
                           Classes="compact-grid explorer-grid"
                           Source="{Binding SelectedRunspace.ProviderTreeSource}"
+                          ScrollViewer.BringIntoViewOnFocusChange="False"
                           CanUserSortColumns="False"
                           ShowColumnHeaders="True"/>
 
