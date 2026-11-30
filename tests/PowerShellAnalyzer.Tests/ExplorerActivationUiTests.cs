@@ -34,12 +34,12 @@ public sealed class ExplorerActivationUiTests
         Press(shell.Window, Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == workspace.Beta);
         var active = vm.SelectedDocument;
-        var status = vm.StatusText;
+        var statuses = TrackStatuses(vm);
 
         files.Release(oldReadFails);
         await old;
         Assert.Same(active, vm.SelectedDocument);
-        Assert.Equal(status, vm.StatusText);
+        Assert.DoesNotContain(statuses, status => status.Contains(Path.GetFileName(workspace.Alpha), StringComparison.Ordinal));
         Assert.DoesNotContain(vm.Documents, document => document.SourcePath == workspace.Alpha);
     }
 
@@ -58,14 +58,27 @@ public sealed class ExplorerActivationUiTests
         await files.WaitUntilReadingAsync();
 
         await vm.OpenFolderAsync(workspace.Second);
-        var status = vm.StatusText;
+        var statuses = TrackStatuses(vm);
         files.Release(oldReadFails);
         await old;
 
         Assert.Equal(workspace.Second, vm.WorkspaceFolderPath);
         Assert.Same(active, vm.SelectedDocument);
-        Assert.Equal(status, vm.StatusText);
+        Assert.DoesNotContain(statuses, status => status.Contains(Path.GetFileName(workspace.Alpha), StringComparison.Ordinal));
         Assert.Same(active, Assert.Single(vm.Documents));
+    }
+
+    private static List<string> TrackStatuses(MainWindowViewModel vm)
+    {
+        var statuses = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.StatusText))
+            {
+                statuses.Add(vm.StatusText);
+            }
+        };
+        return statuses;
     }
 
     [AvaloniaFact]
