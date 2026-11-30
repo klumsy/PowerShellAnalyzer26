@@ -109,25 +109,29 @@ public sealed class DebuggerFrameNavigationUiTests
             AssertFitsHorizontally(button, debugger);
             Assert.Same(local, grid.SelectedItem);
             Assert.Same(caller, stack.SelectedItem);
-            var cells = FindLocalRow()!.GetVisualDescendants().OfType<DataGridCell>()
-                .Where(cell => cell.Content is TextBlock).OrderBy(cell => BoundsIn(cell, grid).Left).ToArray();
+            var renderedCells = FindLocalRow()!.GetVisualDescendants().OfType<DataGridCell>()
+                .Select(cell => (Cell: cell, Label: cell.Content as TextBlock ?? cell.GetVisualDescendants()
+                    .OfType<TextBlock>().SingleOrDefault(label => label.Name == "LocalCellValue")))
+                .Where(item => item.Label is not null).OrderBy(item => BoundsIn(item.Cell, grid).Left).ToArray();
+            var cells = renderedCells.Select(item => item.Cell).ToArray();
+            var labels = renderedCells.Select(item => item.Label!).ToArray();
             Assert.Equal(new[] { localName, local.DisplayValue, "System.String" },
-                cells.Select(cell => Assert.IsType<TextBlock>(cell.Content).Text));
-            Assert.All(cells, cell =>
+                labels.Select(label => label.Text));
+            for (var index = 0; index < cells.Length; index++)
             {
-                AssertFitsHorizontally(cell, grid);
-                AssertFitsHorizontally(Assert.IsType<TextBlock>(cell.Content), cell);
-            });
+                AssertFitsHorizontally(cells[index], grid);
+                AssertFitsHorizontally(labels[index], cells[index]);
+            }
             for (var index = 1; index < cells.Length; index++)
             {
-                var previous = BoundsIn(Assert.IsType<TextBlock>(cells[index - 1].Content), grid);
-                var current = BoundsIn(Assert.IsType<TextBlock>(cells[index].Content), grid);
+                var previous = BoundsIn(labels[index - 1], grid);
+                var current = BoundsIn(labels[index], grid);
                 Assert.True(previous.Right <= current.Left + 1,
                     $"Adjacent local labels overlap with a {width}px inspector: {previous} and {current}.");
             }
             if (width == 220)
             {
-                Assert.True(Assert.Single(Assert.IsType<TextBlock>(cells[0].Content).TextLayout.TextLines).HasCollapsed);
+                Assert.True(Assert.Single(labels[0].TextLayout.TextLines).HasCollapsed);
             }
         }
 

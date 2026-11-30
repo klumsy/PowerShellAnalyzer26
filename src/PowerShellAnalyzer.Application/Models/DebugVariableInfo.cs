@@ -5,4 +5,12 @@ public sealed record DebugVariableInfo(
     string TypeName,
     string DisplayValue,
     object? RawValue,
-    bool IsTypeOnly = false);
+    bool IsTypeOnly = false)
+{
+    public DebugVariableChange? Change { get; init; }
+}
+
+public sealed record DebugVariableChange(string? PreviousTypeName, string? PreviousDisplayValue)
+{
+    public bool IsNew => PreviousTypeName is null;
+}

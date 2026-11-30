@@ -50,6 +50,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private System.Management.Automation.PowerShell? _activePowerShell;
     private System.Management.Automation.PowerShell? _pipelineStopRequested;
     private ChannelWriter<SessionEvent>? _activeEventWriter;
+    private readonly DebuggerLocalChangeTracker _debuggerLocalChanges = new();
     private volatile DebuggerEntry? _debuggerEntry;
     private volatile bool _wasStoppedInDebugger;
     private TaskCompletionSource<DebugResumeActionKind>? _debugResumeSource;
@@ -291,6 +292,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 }
 
                 powerShell.Dispose();
+                _debuggerLocalChanges.Reset();
                 if (ReferenceEquals(_activeEventWriter, channel.Writer))
                 {
                     _activeEventWriter = null;
@@ -1272,21 +1274,26 @@ public sealed partial class PowerShellSession : IPowerShellSession
             DateTimeOffset.UtcNow));
     }
 
-    private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs, Debugger? attachedDebugger)
+    private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs, Debugger? attachedDebugger, bool newStop = true)
     {
-        var callStack = (attachedDebugger ?? _runspace.Debugger).GetCallStack().ToArray();
+        var owner = attachedDebugger ?? _runspace.Debugger;
+        var callStack = owner.GetCallStack().ToArray();
         var callStackFrames = new List<DebugCallStackFrameInfo>(callStack.Length);
-        var frameLocals = new List<IReadOnlyList<DebugVariableInfo>>(callStack.Length);
+        var frameLocals = new IReadOnlyList<DebugVariableInfo>[callStack.Length];
         var dataTipSources = new Dictionary<string, DebuggerDataTipSource>(StringComparer.Ordinal);
 
         for (var index = 0; index < callStack.Length; index++)
         {
+            frameLocals[index] = attachedDebugger is null
+                ? RunWithoutBreakpoints(() => CaptureDebuggerLocalsForScope(index + 1))
+                : CaptureStoredFrameLocals(callStack[index]);
+        }
+        _debuggerLocalChanges.Annotate(owner, callStack, frameLocals, newStop);
+
+        for (var index = 0; index < callStack.Length; index++)
+        {
             var frame = callStack[index];
-            var scope = index + 1;
-            var locals = attachedDebugger is null
-                ? RunWithoutBreakpoints(() => CaptureDebuggerLocalsForScope(scope))
-                : CaptureStoredFrameLocals(frame);
-            frameLocals.Add(locals);
+            var locals = frameLocals[index];
             DebugDataTipSnapshot? dataTips = null;
             if (!string.IsNullOrEmpty(frame.ScriptName) && frame.Position is { } position &&
                 position.StartScriptPosition.GetFullScript() is { Length: > 0 } source)
@@ -1310,7 +1317,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
-        var activeLocals = activeFrameIndex >= 0 && activeFrameIndex < frameLocals.Count
+        var activeLocals = activeFrameIndex >= 0 && activeFrameIndex < frameLocals.Length
             ? frameLocals[activeFrameIndex]
             : Array.Empty<DebugVariableInfo>();
         var values = activeLocals
@@ -1804,6 +1811,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 DebuggerResumeAction.Stop => DebugResumeActionKind.Stop,
                 _ => null
             };
+            if (isDetach)
+            {
+                _debuggerLocalChanges.Reset();
+            }
             if (resumeAction is null)
             {
                 FlushPendingConsoleBuffer();
@@ -1978,7 +1989,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return null;
         }
 
-        var stopInfo = BuildDebugStopInfo(stopArgs, _attachedStopDebugger);
+        var stopInfo = BuildDebugStopInfo(stopArgs, _attachedStopDebugger, newStop: false);
         lock (_debugSync)
         {
             _currentDebugStopInfo = stopInfo;
