@@ -57,11 +57,12 @@ public sealed class WorkspaceTextSearchUiTests
 
             KeyInput(search, Key.Down, PhysicalKey.ArrowDown);
             Assert.Equal(1, results.SelectedIndex);
-            KeyInput(search, Key.Enter, PhysicalKey.Enter);
+            search.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             await UiTestHost.WaitForAsync(() => !search.IsVisible && vm.SelectedDocument?.SourcePath == second && vm.SelectedDocument.CaretLine == 2);
             TextEditor? active = null;
             await UiTestHost.WaitForAsync(() => (active = window.GetVisualDescendants().OfType<TextEditor>().SingleOrDefault(control =>
                 control.IsEffectivelyVisible && control.TextArea.IsFocused && control.SelectedText == "Beacon")) is not null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             Assert.Equal(16, active!.Document.GetLocation(active.SelectionStart).Column);
             var targetCaret = active.CaretOffset;
             Assert.DoesNotContain("beacon", await File.ReadAllTextAsync(first, token), StringComparison.OrdinalIgnoreCase);
@@ -187,8 +188,9 @@ public sealed class WorkspaceTextSearchUiTests
             await UiTestHost.WaitForAsync(() => UiTestHost.FindRequiredDescendant<Button>(search, "WorkspaceSearchOpenButton").IsEnabled);
             Assert.Same(main, vm.SelectedDocument);
             Assert.DoesNotContain(vm.Documents, document => document.SourcePath == second);
-            KeyInput(search, Key.Escape, PhysicalKey.Escape);
+            search.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             await UiTestHost.WaitForAsync(() => !search.IsVisible && command.IsFocused);
+            window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         }
         finally
         {
