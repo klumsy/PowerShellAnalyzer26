@@ -125,7 +125,7 @@
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
         <DataGridTextColumn x:DataType="vm:BreakpointViewModel" Header="Hits" Binding="{Binding HitCount}" Width="60"/>
-        <DataGridTemplateColumn Header="Condition / action" Width="*" MinWidth="110">
+        <DataGridTemplateColumn Header="Stop rules / action" Width="*" MinWidth="110">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <TextBlock Margin="8,0" VerticalAlignment="Center" Classes="breakpoint-secondary"
@@ -142,7 +142,7 @@
         <Button x:Name="RebindSourceBreakpointButton" Classes="workbench" Content="Rebind to Caret" Click="OnRebindToCaretClick"
                 ToolTip.Tip="Place the caret on the new line in the breakpoint's saved script, then rebind it here."
                 IsVisible="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanRebindSource, FallbackValue=False}"/>
-        <Button x:Name="EditBreakpointConditionButton" Classes="workbench" Content="Condition..." Click="OnEditConditionClick">
+        <Button x:Name="EditBreakpointConditionButton" Classes="workbench" Content="Stop Rules..." Click="OnEditConditionClick">
           <Button.IsEnabled>
             <MultiBinding Converter="{x:Static BoolConverters.And}">
               <MultiBinding.FallbackValue><sys:Boolean>False</sys:Boolean></MultiBinding.FallbackValue>

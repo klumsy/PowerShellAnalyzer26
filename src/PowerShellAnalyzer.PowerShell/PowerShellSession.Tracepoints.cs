@@ -33,8 +33,8 @@ public sealed partial class PowerShellSession
 
         if (breakpoint.Action is not null && previous is null)
         {
-            throw new InvalidOperationException(GetBreakpointCondition(breakpoint) is not null
-                ? "Clear the breakpoint condition before adding a tracepoint."
+            throw new InvalidOperationException(GetBreakpointPolicy(breakpoint) is not null
+                ? "Clear the breakpoint condition and hit filter before adding a tracepoint."
                 : "This breakpoint has a custom PowerShell action. Edit it in PowerShell.");
         }
 

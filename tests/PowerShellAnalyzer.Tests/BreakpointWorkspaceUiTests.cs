@@ -26,6 +26,7 @@ public sealed class BreakpointWorkspaceUiTests
             'done'
             """;
         var artifactRoot = Path.Combine(root.FullName, "profile");
+        var hitFilter = new BreakpointHitFilter(BreakpointHitMode.Exactly, 1);
         var ct = TestContext.Current.CancellationToken;
         try
         {
@@ -38,8 +39,8 @@ public sealed class BreakpointWorkspaceUiTests
                 var document = vm.SelectedDocument!;
                 Assert.Null(await vm.ApplyBreakpointTracepointAsync(runspace,
                     await AddLineAsync(vm, runspace, 3), new TracepointInfo("Station health", ["station", "signal"])));
-                Assert.Null(await vm.ApplyBreakpointConditionAsync(runspace,
-                    await AddLineAsync(vm, runspace, 4), "$signal -eq 24"));
+                Assert.Null(await vm.ApplyBreakpointPolicyAsync(runspace,
+                    await AddLineAsync(vm, runspace, 4), "$signal -eq 24", hitFilter));
                 await AddLineAsync(vm, runspace, 5);
 
                 runspace.CommandText = "$null = Set-PSBreakpoint -Command 'Write-ConsoleOnly' -Action {}";
@@ -67,6 +68,7 @@ public sealed class BreakpointWorkspaceUiTests
                 Assert.Equal(4, disk.Count);
                 Assert.All(disk.Where(item => item.RunspaceName == runspace.Name), item => Assert.Equal(source, item.SourcePath));
                 Assert.Equal(3, Assert.Single(disk, item => item.Tracepoint is not null).Line);
+                Assert.Equal(hitFilter, Assert.Single(disk, item => item.Condition is not null).HitFilter);
             }
 
             await File.WriteAllTextAsync(source, "# inserted externally\n" + saved.Replace("'obsolete line'", "'replacement'"), ct);
@@ -76,7 +78,10 @@ public sealed class BreakpointWorkspaceUiTests
             Assert.Equal("runspace1", restored.Name);
             Assert.Equal(3, restored.Breakpoints.Count);
             Assert.Equal(4, Assert.Single(restored.Breakpoints, row => row.IsTracepoint).Line);
-            Assert.Equal(5, Assert.Single(restored.Breakpoints, row => row.Condition is not null).Line);
+            var filtered = Assert.Single(restored.Breakpoints, row => row.Condition is not null);
+            Assert.Equal(5, filtered.Line);
+            Assert.Equal(hitFilter, filtered.HitFilter);
+            Assert.Equal(0, filtered.HitCount);
             var unbound = Assert.Single(restored.Breakpoints, row => row.IsUnbound);
             Assert.False(unbound.CanNavigate);
             Assert.Equal("Saved line 5", unbound.Trigger);

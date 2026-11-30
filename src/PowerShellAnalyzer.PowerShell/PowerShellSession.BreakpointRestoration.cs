@@ -32,8 +32,8 @@ public sealed partial class PowerShellSession
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(resolvedLine, nameof(boundLine));
         }
 
-        if (definition.Target is not null || definition.Access is not null ||
-            (definition.Condition is not null && definition.Tracepoint is not null))
+        if (definition.Target is not null || definition.Access is not null || definition.HitFilter is { IsValid: false } ||
+            ((definition.Condition is not null || definition.HitFilter is not null) && definition.Tracepoint is not null))
         {
             throw new ArgumentException("Invalid target or conflicting actions for a line breakpoint.", nameof(definition));
         }
@@ -41,7 +41,8 @@ public sealed partial class PowerShellSession
         var path = Path.GetFullPath(definition.SourcePath);
         var tracepoint = definition.Tracepoint is { } trace ? PrepareTracepoint(trace) : null;
         var action = tracepoint is not null ? CreateTracepointAction()
-            : definition.Condition is { } condition ? CreateRegisteredConditionAction(condition.Trim()) : null;
+            : definition.Condition is not null || definition.HitFilter is not null
+                ? CreateBreakpointPolicyAction(new(definition.Condition?.Trim(), definition.HitFilter)) : null;
 
         return RegisterWorkspaceBreakpoint(
             () => _runspace.Debugger.SetLineBreakpoint(path, boundLine ?? definition.Line, definition.Column, action),
@@ -52,7 +53,7 @@ public sealed partial class PowerShellSession
     private BreakpointInfo RestoreWorkspaceNamedBreakpoint(SavedWorkspaceBreakpoint definition, int? boundLine)
     {
         if (boundLine is not null || definition.Line != 0 || definition.Column != 0 ||
-            definition.Condition is not null || definition.Tracepoint is not null)
+            definition.Condition is not null || definition.Tracepoint is not null || definition.HitFilter is not null)
         {
             throw new ArgumentException("Named breakpoints cannot have a line binding or action.", nameof(definition));
         }

@@ -1,18 +1,27 @@
+using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class BreakpointConditionWindow : Window
 {
-    private readonly Func<string, Task<string?>>? _applyCondition;
+    private readonly Func<string, BreakpointHitFilter?, Task<string?>>? _applyRules;
     private bool _isApplying;
 
     public BreakpointConditionWindow()
     {
         InitializeComponent();
+        HitModePicker.SelectionChanged += (_, _) =>
+        {
+            UpdateHitCountInput();
+            ConditionError.IsVisible = false;
+        };
+        HitCountInput.TextChanged += (_, _) => ConditionError.IsVisible = false;
+        ConditionInput.TextChanged += (_, _) => ConditionError.IsVisible = false;
         Opened += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             if (IsVisible)
@@ -25,19 +34,39 @@ public partial class BreakpointConditionWindow : Window
     }
 
     internal BreakpointConditionWindow(RunspaceTabViewModel runspace, BreakpointViewModel breakpoint,
-        Func<string, Task<string?>> applyCondition) : this()
+        Func<string, BreakpointHitFilter?, Task<string?>> applyRules) : this()
     {
-        _applyCondition = applyCondition;
+        _applyRules = applyRules;
         ConditionLocation.Text = $"{runspace.Name} / {breakpoint.FileName}:{breakpoint.Location}";
         ToolTip.SetTip(ConditionLocation, breakpoint.Path);
         ConditionInput.Text = breakpoint.Condition;
+        if (breakpoint.HitFilter is { } hitFilter)
+        {
+            HitModePicker.SelectedItem = HitModePicker.Items.OfType<ComboBoxItem>()
+                .First(item => Equals(item.Tag, hitFilter.Mode));
+            HitCountInput.Text = hitFilter.Count.ToString(CultureInfo.InvariantCulture);
+        }
     }
+
+    private BreakpointHitMode? HitMode =>
+        HitModePicker.SelectedItem is ComboBoxItem { Tag: BreakpointHitMode mode } ? mode : null;
 
     private async void OnApplyClick(object? sender, RoutedEventArgs e)
     {
-        if (_isApplying || _applyCondition is null)
+        if (_isApplying || _applyRules is null)
         {
             return;
+        }
+
+        BreakpointHitFilter? hitFilter = null;
+        if (HitMode is { } mode)
+        {
+            if (!int.TryParse(HitCountInput.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count < 1)
+            {
+                ShowError("Enter a positive whole number for the hit count.", HitCountInput);
+                return;
+            }
+            hitFilter = new(mode, count);
         }
 
         _isApplying = true;
@@ -46,7 +75,7 @@ public partial class BreakpointConditionWindow : Window
         string? error;
         try
         {
-            error = await _applyCondition(ConditionInput.Text ?? string.Empty);
+            error = await _applyRules(ConditionInput.Text ?? string.Empty, hitFilter);
         }
         finally
         {
@@ -60,17 +89,26 @@ public partial class BreakpointConditionWindow : Window
         }
         else
         {
-            ConditionError.Text = error;
-            ConditionError.IsVisible = true;
-            ConditionInput.Focus();
+            ShowError(error, ConditionInput);
         }
     }
 
     private void SetEditingEnabled(bool enabled)
     {
         ConditionInput.IsEnabled = enabled;
+        HitModePicker.IsEnabled = enabled;
+        UpdateHitCountInput();
         ApplyConditionButton.IsEnabled = enabled;
         CancelConditionButton.IsEnabled = enabled;
+    }
+
+    private void UpdateHitCountInput() => HitCountInput.IsEnabled = !_isApplying && HitMode is not null;
+
+    private void ShowError(string error, TextBox input)
+    {
+        ConditionError.Text = error;
+        ConditionError.IsVisible = true;
+        input.Focus();
     }
 
     private void OnCancelClick(object? sender, RoutedEventArgs e) => Close();

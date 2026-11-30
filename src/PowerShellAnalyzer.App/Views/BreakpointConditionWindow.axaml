@@ -1,16 +1,36 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
         x:Class="PowerShellAnalyzer.App.Views.BreakpointConditionWindow"
         Width="450" SizeToContent="Height" CanResize="False"
         RequestedThemeVariant="Dark"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
-        Title="Breakpoint Condition">
+        Title="Breakpoint Stop Rules">
   <StackPanel Margin="14" Spacing="8">
     <TextBlock x:Name="ConditionLocation" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-    <TextBlock Text="Break when this PowerShell expression is true at the hit location. Leave it blank to always break."
-               TextWrapping="Wrap" FontSize="11"/>
-    <TextBox x:Name="ConditionInput" Classes="workbench-input" PlaceholderText="$item -eq 3"
-             AutomationProperties.Name="Breakpoint condition expression"/>
+    <StackPanel Spacing="4">
+      <TextBlock Text="Condition" FontWeight="SemiBold"/>
+      <TextBox x:Name="ConditionInput" Classes="workbench-input" PlaceholderText="$item -eq 3"
+               AutomationProperties.Name="Breakpoint condition expression"/>
+      <TextBlock Text="Optional PowerShell expression evaluated at the hit location."
+                 Foreground="#AEBBCD" TextWrapping="Wrap" FontSize="11"/>
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock Text="Hit count" FontWeight="SemiBold"/>
+      <Grid ColumnDefinitions="*,96" ColumnSpacing="6">
+        <ComboBox x:Name="HitModePicker" SelectedIndex="0" HorizontalAlignment="Stretch"
+                  AutomationProperties.Name="Breakpoint hit count rule">
+          <ComboBoxItem Content="No hit count rule"/>
+          <ComboBoxItem Content="Exactly N" Tag="{x:Static models:BreakpointHitMode.Exactly}"/>
+          <ComboBoxItem Content="N or later" Tag="{x:Static models:BreakpointHitMode.AtLeast}"/>
+          <ComboBoxItem Content="Every Nth hit" Tag="{x:Static models:BreakpointHitMode.Multiple}"/>
+        </ComboBox>
+        <TextBox Grid.Column="1" x:Name="HitCountInput" Classes="workbench-input" IsEnabled="False"
+                 PlaceholderText="N" AutomationProperties.Name="Breakpoint hit count"/>
+      </Grid>
+      <TextBlock Text="Both rules must match when set. Counts reset when rules change or the breakpoint is rebound."
+                 Foreground="#AEBBCD" TextWrapping="Wrap" FontSize="11"/>
+    </StackPanel>
     <TextBlock x:Name="ConditionError" AutomationProperties.Name="Breakpoint condition error"
                AutomationProperties.LiveSetting="Polite" Foreground="#FCA5A5" IsVisible="False" TextWrapping="Wrap"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">

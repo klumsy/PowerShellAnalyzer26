@@ -98,6 +98,11 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<bool> SetLineBreakpointConditionAsync(int breakpointId, string? condition, CancellationToken cancellationToken = default);
 
+    Task<bool> SetLineBreakpointPolicyAsync(int breakpointId, string? condition, BreakpointHitFilter? hitFilter,
+        CancellationToken cancellationToken = default) => hitFilter is null
+        ? SetLineBreakpointConditionAsync(breakpointId, condition, cancellationToken)
+        : Task.FromException<bool>(new NotSupportedException("This session does not support a breakpoint hit filter."));
+
     Task<bool> SetLineBreakpointTracepointAsync(
         int breakpointId, TracepointInfo? tracepoint, CancellationToken cancellationToken = default) =>
         Task.FromException<bool>(new NotSupportedException("This session does not support tracepoints."));

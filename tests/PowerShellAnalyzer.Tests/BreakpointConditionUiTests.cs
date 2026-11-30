@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -135,6 +136,40 @@ public sealed class BreakpointConditionUiTests
             Press(dialog, Key.Enter, PhysicalKey.Enter);
             await UiTestHost.WaitForAsync(() => !dialog.IsVisible && breakpoint.Condition is null);
             Assert.Same(breakpoint, grid.SelectedItem);
+
+            (dialog, input) = await OpenConditionAsync();
+            dialog.KeyTextInput("$item -gt 1");
+            var picker = dialog.FindControl<ComboBox>("HitModePicker")!;
+            var count = dialog.FindControl<TextBox>("HitCountInput")!;
+            Assert.False(count.IsEffectivelyEnabled);
+            Click(dialog, picker);
+            var every = picker.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, BreakpointHitMode.Multiple));
+            await UiTestHost.WaitForAsync(() => picker.IsDropDownOpen && every.Bounds.Width > 0 && TopLevel.GetTopLevel(every) is not null);
+            Click(TopLevel.GetTopLevel(every)!, every);
+            await UiTestHost.WaitForAsync(() => !picker.IsDropDownOpen && count.IsEffectivelyEnabled);
+            Assert.True(count.Focus());
+            dialog.KeyTextInput("0");
+            Press(dialog, Key.Enter, PhysicalKey.Enter);
+            var countError = dialog.FindControl<TextBlock>("ConditionError")!;
+            await UiTestHost.WaitForAsync(() => countError.IsVisible && count.IsFocused);
+            Assert.Contains("positive whole number", countError.Text, StringComparison.Ordinal);
+            Assert.Null(breakpoint.HitFilter);
+            count.SelectAll();
+            dialog.KeyTextInput("2");
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "breakpoint-hit-filter.png", shell.ContentRoot)));
+            Press(dialog, Key.Enter, PhysicalKey.Enter);
+            var expectedRule = new BreakpointHitFilter(BreakpointHitMode.Multiple, 2);
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible && breakpoint.HitFilter == expectedRule);
+            Assert.Equal("Every 2 hits; $item -gt 1", breakpoint.ActionLabel);
+            Assert.False(breakpoint.CanEditTracepoint);
+            Assert.Equal(nativeId, breakpoint.Id);
+            manager.Close();
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => owner.IsDebuggerStopped &&
+                owner.DebuggerLocals.Any(local => local.Name == "item" && local.DisplayValue == "2"));
+            Assert.Equal(2, breakpoint.HitCount);
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => !owner.IsBusy);
 
             async Task SelectRowAsync()
             {

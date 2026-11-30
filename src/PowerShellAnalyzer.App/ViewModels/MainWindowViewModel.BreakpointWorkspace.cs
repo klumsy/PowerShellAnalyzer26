@@ -179,7 +179,7 @@ public sealed partial class MainWindowViewModel
     {
         var definition = new SavedWorkspaceBreakpoint(runspace.Name, native.Kind,
             string.IsNullOrEmpty(native.Path) ? null : native.Path, native.Line, native.Column,
-            native.Enabled, native.Target, native.Access, native.Condition, native.Tracepoint);
+            native.Enabled, native.Target, native.Access, native.Condition, native.Tracepoint, HitFilter: native.HitFilter);
         if (native.Kind != BreakpointKind.Line)
         {
             return new(definition, null);

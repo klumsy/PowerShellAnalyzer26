@@ -64,18 +64,37 @@ public sealed class BreakpointViewModel : ViewModelBase
     public bool IsBoundEnabled => Enabled && !IsUnbound;
 
     private string? _condition;
+    private BreakpointHitFilter? _hitFilter;
     private bool _hasCustomAction;
     private TracepointInfo? _tracepoint;
 
     public string? Condition => _condition;
+    public BreakpointHitFilter? HitFilter => _hitFilter;
 
     public TracepointInfo? Tracepoint => _tracepoint;
     public bool IsTracepoint => Tracepoint is not null;
 
-    public string ActionLabel => IsTracepoint ? "Log without pausing" : _hasCustomAction ? "Custom action" : Condition ?? string.Empty;
+    public string ActionLabel
+    {
+        get
+        {
+            if (IsTracepoint)
+                return "Log without pausing";
+            if (_hasCustomAction)
+                return "Custom action";
+            var hits = HitFilter switch
+            {
+                { Mode: BreakpointHitMode.Exactly } filter => $"Hit {filter.Count} only",
+                { Mode: BreakpointHitMode.AtLeast } filter => $"Hit {filter.Count} or later",
+                { Mode: BreakpointHitMode.Multiple } filter => $"Every {filter.Count} hits",
+                _ => null
+            };
+            return hits is null ? Condition ?? string.Empty : Condition is null ? hits : $"{hits}; {Condition}";
+        }
+    }
 
     public bool CanEditCondition => Kind == BreakpointKind.Line && !_hasCustomAction && !IsTracepoint;
-    public bool CanEditTracepoint => Kind == BreakpointKind.Line && !_hasCustomAction && Condition is null;
+    public bool CanEditTracepoint => Kind == BreakpointKind.Line && !_hasCustomAction && Condition is null && HitFilter is null;
 
     public string TracepointButtonLabel => IsTracepoint ? "Edit Tracepoint..." : "Add Tracepoint...";
 
@@ -84,6 +103,7 @@ public sealed class BreakpointViewModel : ViewModelBase
         not BreakpointKind.Line => "Tracepoints are only available on line breakpoints.",
         _ when _hasCustomAction => "This breakpoint's custom PowerShell action is not overwritten by a tracepoint.",
         _ when Condition is not null => "Clear the condition before adding a tracepoint. Conditions are not overwritten.",
+        _ when HitFilter is not null => "Clear the hit rule before adding a tracepoint. Hit rules are not overwritten.",
         _ when IsTracepoint => "This tracepoint logs without pausing. Remove it to restore a standard line breakpoint.",
         _ => "Add a tracepoint to log this line's hits without pausing the script."
     };
@@ -138,6 +158,7 @@ public sealed class BreakpointViewModel : ViewModelBase
         }
         Enabled = breakpoint.Enabled;
         var conditionChanged = SetProperty(ref _condition, breakpoint.Condition, nameof(Condition));
+        var hitFilterChanged = SetProperty(ref _hitFilter, breakpoint.HitFilter, nameof(HitFilter));
         var customActionChanged = _hasCustomAction != breakpoint.HasCustomAction;
         _hasCustomAction = breakpoint.HasCustomAction;
         var wasTracepoint = IsTracepoint;
@@ -149,7 +170,7 @@ public sealed class BreakpointViewModel : ViewModelBase
             OnPropertyChanged(nameof(KindLabel));
             OnPropertyChanged(nameof(TracepointButtonLabel));
         }
-        if (conditionChanged || customActionChanged || tracepointKindChanged || kindChanged)
+        if (conditionChanged || hitFilterChanged || customActionChanged || tracepointKindChanged || kindChanged)
         {
             OnPropertyChanged(nameof(ActionLabel));
             OnPropertyChanged(nameof(CanEditCondition));

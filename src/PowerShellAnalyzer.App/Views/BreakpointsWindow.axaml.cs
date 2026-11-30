@@ -118,7 +118,7 @@ public partial class BreakpointsWindow : Window
             runspace.Breakpoints.Contains(breakpoint))
         {
             var dialog = new BreakpointConditionWindow(runspace, breakpoint,
-                expression => viewModel.ApplyBreakpointConditionAsync(runspace, breakpoint, expression));
+                (expression, hits) => viewModel.ApplyBreakpointPolicyAsync(runspace, breakpoint, expression, hits));
             await dialog.ShowDialog(this);
             if (IsVisible)
             {

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PowerShellAnalyzer.Application.Models;
 
 public sealed record SavedWorkspaceBreakpoint(
@@ -11,4 +13,5 @@ public sealed record SavedWorkspaceBreakpoint(
     VariableBreakpointAccess? Access = null,
     string? Condition = null,
     TracepointInfo? Tracepoint = null,
-    SavedBreakpointAnchor? Anchor = null);
+    SavedBreakpointAnchor? Anchor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BreakpointHitFilter? HitFilter = null);

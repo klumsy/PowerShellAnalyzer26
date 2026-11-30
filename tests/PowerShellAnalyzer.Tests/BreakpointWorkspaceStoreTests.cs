@@ -38,7 +38,7 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
         var tracepoint = new TracepointInfo("capture {0}", ["$_", "item"]);
         SavedWorkspaceBreakpoint[] entries =
         [
-            LineBreakpoint with { Condition = "$item -eq 3", Anchor = anchor },
+            LineBreakpoint with { Condition = "$item -eq 3", Anchor = anchor, HitFilter = new(BreakpointHitMode.Multiple, 3) },
             LineBreakpoint with { Line = 5, Column = 2, Enabled = false, Tracepoint = tracepoint },
             new("Runspace 1", BreakpointKind.Command, null, 0, 0, true, "Get-*"),
             new("Runspace 2", BreakpointKind.Variable, SourcePath, 0, 0, false, "item", VariableBreakpointAccess.ReadWrite)
@@ -60,6 +60,12 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
         Assert.Equal(1, document.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.DoesNotContain(sourceText, json);
         Assert.DoesNotContain("\"action\"", json, StringComparison.OrdinalIgnoreCase);
+        var definitions = document.RootElement.GetProperty("breakpoints");
+        var filter = definitions[0].GetProperty("hitFilter");
+        Assert.Equal("multiple", filter.GetProperty("mode").GetString());
+        Assert.Equal(3, filter.GetProperty("count").GetInt32());
+        Assert.False(filter.TryGetProperty("isValid", out _));
+        Assert.False(definitions[1].TryGetProperty("hitFilter", out _));
         Assert.Equal([SourcePath], Directory.GetFiles(Path.GetDirectoryName(SourcePath)!));
         Assert.Equal(sourceText, await File.ReadAllTextAsync(SourcePath, Cancellation));
         Assert.Empty(await store.LoadAsync(Path.Combine(_root, "another-user"), Cancellation));
@@ -173,6 +179,9 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
     [InlineData("\"enabled\":true", "\"action\":\"private payload\"")]
     [InlineData("\"enabled\":true", "\"enabled\":true,\"sourceText\":\"private payload\"")]
     [InlineData("\"line\":3", "\"line\":0")]
+    [InlineData("\"line\":3", "\"line\":3,\"hitFilter\":{\"mode\":\"exactly\",\"count\":0}")]
+    [InlineData("\"line\":3", "\"line\":3,\"hitFilter\":{\"mode\":0,\"count\":1}")]
+    [InlineData("\"line\":3", "\"line\":3,\"hitFilter\":{\"count\":1}")]
     [InlineData("Runspace 1", "\\uD800")]
     [InlineData("Runspace 1", "\\u0000")]
     public async Task RejectsUnknownOrInvalidBreakpointFieldsWithoutEchoingPayload(string original, string replacement)
@@ -212,11 +221,15 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
             LineBreakpoint with { Column = -1 },
             LineBreakpoint with { Condition = new string('x', 8193) },
             LineBreakpoint with { Condition = "$true", Tracepoint = new("", []) },
+            LineBreakpoint with { HitFilter = new(BreakpointHitMode.Exactly, 0) },
+            LineBreakpoint with { HitFilter = new((BreakpointHitMode)90, 3) },
+            LineBreakpoint with { HitFilter = new(BreakpointHitMode.AtLeast, 3), Tracepoint = new("", []) },
             LineBreakpoint with { Tracepoint = new("", Enumerable.Repeat("item", 17).ToArray()) },
             LineBreakpoint with { Tracepoint = new("", [null!]) },
             LineBreakpoint with { Anchor = new("plain source text", null, null, new string('a', 64)) },
             new("Elsewhere", BreakpointKind.Command, null, 1, 0, true, "Get-Item"),
             new("Elsewhere", BreakpointKind.Command, null, 0, 0, true, "Get-Item", VariableBreakpointAccess.Read),
+            new("Elsewhere", BreakpointKind.Command, null, 0, 0, true, "Get-Item", HitFilter: new(BreakpointHitMode.Exactly, 1)),
             new("Elsewhere", BreakpointKind.Variable, null, 0, 0, true, "item", (VariableBreakpointAccess)23)
         ];
 

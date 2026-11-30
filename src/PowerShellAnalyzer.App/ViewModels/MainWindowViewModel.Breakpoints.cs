@@ -75,8 +75,12 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    internal async Task<string?> ApplyBreakpointConditionAsync(
-        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition)
+    internal Task<string?> ApplyBreakpointConditionAsync(
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition) =>
+        ApplyBreakpointPolicyAsync(runspace, breakpoint, condition, breakpoint.HitFilter);
+
+    internal async Task<string?> ApplyBreakpointPolicyAsync(
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition, BreakpointHitFilter? hitFilter)
     {
         if (!Runspaces.Contains(runspace) || !runspace.Breakpoints.Contains(breakpoint))
         {
@@ -90,21 +94,24 @@ public sealed partial class MainWindowViewModel
 
         if (breakpoint.IsTracepoint)
         {
-            return "Remove the tracepoint before setting a condition.";
+            return "Remove the tracepoint before setting a condition or hit rule.";
         }
 
         try
         {
-            if (!await runspace.Session.SetLineBreakpointConditionAsync(breakpoint.Id, condition).ConfigureAwait(false))
+            var usesHitFilter = hitFilter is not null || breakpoint.HitFilter is not null;
+            if (!await runspace.Session.SetLineBreakpointPolicyAsync(breakpoint.Id, condition, hitFilter).ConfigureAwait(false))
             {
                 return "That breakpoint no longer exists.";
             }
 
             var action = string.IsNullOrWhiteSpace(condition) ? "cleared" : "updated";
-            await PublishBreakpointChangeAsync(runspace, $"Breakpoint condition {action} at line {breakpoint.Line}.").ConfigureAwait(false);
+            var message = usesHitFilter ? $"Breakpoint stop rules updated at line {breakpoint.Line}."
+                : $"Breakpoint condition {action} at line {breakpoint.Line}.";
+            await PublishBreakpointChangeAsync(runspace, message).ConfigureAwait(false);
             return null;
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
         {
             return exception.Message;
         }
