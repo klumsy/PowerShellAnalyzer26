@@ -14,12 +14,18 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         get => _expression;
         set
         {
-            if (SetProperty(ref _expression, value))
+            if (string.Equals(_expression, value, StringComparison.Ordinal))
             {
-                OnPropertyChanged(nameof(Summary));
+                return;
             }
+
+            WatchRequestVersion++;
+            SetProperty(ref _expression, value);
+            OnPropertyChanged(nameof(Summary));
         }
     }
+
+    internal long WatchRequestVersion { get; set; }
 
     private string _status = "Pending";
 
@@ -81,7 +87,14 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     public string FrameDisplay
     {
         get => _frameDisplay;
-        set => SetProperty(ref _frameDisplay, value);
+        set
+        {
+            if (SetProperty(ref _frameDisplay, value))
+            {
+                OnPropertyChanged(nameof(SourceText));
+                OnPropertyChanged(nameof(Summary));
+            }
+        }
     }
 
     private DebuggerWatchEvaluationState _evaluationState = DebuggerWatchEvaluationState.Deferred;

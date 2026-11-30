@@ -74,6 +74,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<DebuggerWatchEntryViewModel> PinnedWatchEntries { get; } = [];
 
+    internal long WatchContextVersion { get; set; }
+
+    internal bool IsApplyingWatchStop { get; set; }
+
+    internal bool IsWatchResumePending { get; set; }
+
     public ObservableCollection<DebuggerCallStackFrameViewModel> CallStackFrames { get; } = [];
 
     public ObservableCollection<DebuggerVariableViewModel> DebuggerLocals { get; } = [];

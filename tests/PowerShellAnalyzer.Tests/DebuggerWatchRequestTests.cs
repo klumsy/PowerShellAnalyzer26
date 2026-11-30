@@ -1,0 +1,356 @@
+using System.Threading.Channels;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Microsoft.Extensions.DependencyInjection;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class DebuggerWatchRequestTests
+{
+    [AvaloniaFact]
+    public async Task ReturningToSameFrameDoesNotRevalidateAnOldBatch()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var first = AddWatch(runspace, "$first");
+        var second = AddWatch(runspace, "$second");
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10);
+        var initial = await session.NextRequestAsync("$first", frameIndex: 0);
+        var activeFrame = runspace.SelectedCallStackFrame!;
+        string? notifiedSource = null;
+        first.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(first.SourceText))
+            {
+                notifiedSource = first.SourceText;
+            }
+        };
+        runspace.SelectedCallStackFrame = runspace.CallStackFrames[1];
+        var otherFrame = await session.NextRequestAsync("$first", frameIndex: 1);
+        Assert.Equal(runspace.SelectedCallStackFrame.Summary, first.FrameDisplay);
+        Assert.Equal(first.SourceText, notifiedSource);
+        runspace.SelectedCallStackFrame = activeFrame;
+        var latest = await session.NextRequestAsync("$first", frameIndex: 0);
+        await latest.ReplyAsync(10);
+        await (await session.NextRequestAsync("$second", frameIndex: 0)).ReplyAsync(20);
+        await otherFrame.ReplyAsync(99);
+        await initial.ReplyAsync(98);
+
+        Assert.False(session.HasUnreadRequests);
+        AssertFrameResult(first, 10, activeFrame.Summary, 0);
+        AssertFrameResult(second, 20, activeFrame.Summary, 0);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NewStopInvalidatesPriorStopEvenWhenFrameIndexIsUnchanged(bool hasFrames)
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var entry = AddWatch(runspace, "$watch");
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10, hasFrames);
+        var old = await session.NextRequestAsync("$watch", frameIndex: 0);
+        session.StopAt(20, hasFrames);
+        var current = await session.NextRequestAsync("$watch", frameIndex: 0);
+        var label = runspace.SelectedCallStackFrame?.Summary ?? "Frame 0";
+        await current.ReplyAsync(20);
+        await old.ReplyAsync(10);
+
+        Assert.False(session.HasUnreadRequests);
+        AssertFrameResult(entry, 20, label, 0);
+    }
+
+    [AvaloniaFact]
+    public async Task BackgroundBatchDoesNotOverwriteAnEditOrEvaluateRemovedRows()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var first = AddWatch(runspace, "$first");
+        var edited = AddWatch(runspace, "$original");
+        var removed = AddWatch(runspace, "$removed");
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10);
+        var background = await session.NextRequestAsync("$first", frameIndex: 0);
+        viewModel.RemoveWatchEntryCommand.Execute(removed);
+        viewModel.EditWatchEntryCommand.Execute(edited);
+        runspace.WatchExpressionInput = "$replacement";
+        var edit = viewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        await (await session.NextRequestAsync("$replacement", frameIndex: 0)).ReplyAsync(20);
+        await edit;
+
+        viewModel.EditWatchEntryCommand.Execute(edited);
+        runspace.WatchExpressionInput = "$unsubmitted";
+        await background.ReplyAsync(10);
+
+        Assert.False(session.HasUnreadRequests);
+        Assert.Equal(new[] { first, edited }, runspace.WatchEntries);
+        Assert.Equal("$replacement", edited.Expression);
+        AssertFrameResult(edited, 20, runspace.SelectedCallStackFrame!.Summary, 0);
+        Assert.Same(edited, runspace.SelectedWatchEntry);
+        Assert.Same(edited, runspace.EditingWatchEntry);
+        Assert.Equal("$unsubmitted", runspace.WatchExpressionInput);
+    }
+
+    [AvaloniaFact]
+    public async Task ExplicitEditAndRemovalInvalidateInFlightReplies()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        await StartExecutionAsync(viewModel);
+        session.StopAt(10);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped);
+        var entry = AddWatch(runspace, "$original");
+
+        var refresh = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        var old = await session.NextRequestAsync("$original", frameIndex: 0);
+        viewModel.EditWatchEntryCommand.Execute(entry);
+        runspace.WatchExpressionInput = "$replacement";
+        var edit = viewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        await (await session.NextRequestAsync("$replacement", frameIndex: 0)).ReplyAsync(20);
+        await edit;
+        await old.ReplyAsync(10);
+        await refresh;
+
+        Assert.Equal("$replacement", entry.Expression);
+        AssertFrameResult(entry, 20, runspace.SelectedCallStackFrame!.Summary, 0);
+        Assert.Equal("Watch evaluated in frame: $replacement", runspace.StatusText);
+
+        var removedRefresh = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        var removed = await session.NextRequestAsync("$replacement", frameIndex: 0);
+        viewModel.RemoveWatchEntryCommand.Execute(entry);
+        var replacement = AddWatch(runspace, "$replacement");
+        await removed.ReplyAsync(30);
+        await removedRefresh;
+
+        Assert.Same(replacement, Assert.Single(runspace.WatchEntries));
+        Assert.Null(runspace.SelectedWatchEntry);
+        Assert.Equal(DebuggerWatchEvaluationState.Deferred, replacement.EvaluationState);
+        Assert.Equal("Removed watch: $replacement", runspace.StatusText);
+    }
+
+    [AvaloniaFact]
+    public async Task ResumeRequestRejectsFrameReplyBeforeResumedEvent()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var settled = AddWatch(runspace, "$settled");
+        var pending = AddWatch(runspace, "$pending");
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10);
+        await (await session.NextRequestAsync("$settled", frameIndex: 0)).ReplyAsync(10);
+        var old = await session.NextRequestAsync("$pending", frameIndex: 0);
+        var label = runspace.SelectedCallStackFrame!.Summary;
+        await viewModel.ContinueDebugCommand.ExecuteAsync(null);
+        Assert.True(runspace.IsDebuggerStopped);
+        await old.ReplyAsync(20);
+        Assert.Null(pending.RawValue);
+        Assert.Equal(DebuggerWatchEvaluationState.Deferred, pending.EvaluationState);
+
+        session.Publish(new DebuggerResumedEvent(DebugResumeActionKind.Continue, DateTimeOffset.UtcNow));
+        await UiTestHost.WaitForAsync(() => !runspace.IsDebuggerStopped);
+        Assert.True(settled.IsStale);
+        AssertFrameResult(settled, 10, label, 0);
+    }
+
+    [AvaloniaFact]
+    public async Task LiveReplyCannotOverwriteNewerSameExpressionRequestsOrDeferredEdits()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var entry = AddWatch(runspace, "$original");
+
+        var evaluate = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        var old = await session.NextRequestAsync("$original", frameIndex: -1);
+        runspace.WatchExpressionInput = entry.Expression;
+        var evaluateNow = viewModel.EvaluateWatchNowCommand.ExecuteAsync(null);
+        await (await session.NextRequestAsync("$original", frameIndex: -1)).ReplyAsync(20);
+        await evaluateNow;
+        await old.ReplyAsync(10);
+        await evaluate;
+
+        Assert.Equal(20, entry.RawValue);
+        Assert.Equal("Live runspace", entry.LastUpdatedFrame);
+        Assert.Equal(-1, entry.LastUpdatedFrameIndex);
+
+        var reEvaluate = viewModel.EvaluateWatchNowCommand.ExecuteAsync(null);
+        var pending = await session.NextRequestAsync("$original", frameIndex: -1);
+        viewModel.EditWatchEntryCommand.Execute(entry);
+        runspace.WatchExpressionInput = "$replacement";
+        await viewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        await pending.ReplyAsync(30);
+        await reEvaluate;
+
+        Assert.Equal("$replacement", entry.Expression);
+        Assert.Equal(DebuggerWatchEvaluationState.Deferred, entry.EvaluationState);
+        Assert.Null(entry.RawValue);
+        Assert.Equal("Watch added and deferred: $replacement", runspace.StatusText);
+    }
+
+    [AvaloniaFact]
+    public async Task StopInvalidatesLiveReplyWithoutAReplacementRequest()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var entry = AddWatch(runspace, "$watch");
+        entry.IsEnabled = false; // Do not let automatic refresh supersede the request by entry version.
+        await StartExecutionAsync(viewModel);
+
+        var evaluate = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        var live = await session.NextRequestAsync("$watch", frameIndex: -1);
+        session.StopAt(10);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped);
+        var stopStatus = runspace.StatusText;
+        await live.ReplyAsync(10);
+        await evaluate;
+
+        Assert.False(session.HasUnreadRequests);
+        Assert.Null(entry.RawValue);
+        Assert.Equal(DebuggerWatchEvaluationState.Deferred, entry.EvaluationState);
+        Assert.Equal(stopStatus, runspace.StatusText);
+    }
+
+    private static async Task<MainWindowViewModel> InitializeAsync(ControlledSession session)
+    {
+        var contentRoot = TestPaths.FindRepoRoot();
+        using var services = new ServiceCollection()
+            .AddPowerShellAnalyzerApplication()
+            .AddPowerShellAnalyzerInfrastructure(contentRoot)
+            .BuildServiceProvider();
+        var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, session, contentRoot);
+        await viewModel.InitializeAsync();
+        return viewModel;
+    }
+
+    private static Task StartExecutionAsync(MainWindowViewModel viewModel)
+    {
+        viewModel.SelectedRunspace!.CommandText = "debug script";
+        return viewModel.RunCommandCommand.ExecuteAsync(null);
+    }
+
+    private static DebuggerWatchEntryViewModel AddWatch(RunspaceTabViewModel runspace, string expression)
+    {
+        var entry = new DebuggerWatchEntryViewModel(expression);
+        runspace.WatchEntries.Add(entry);
+        return entry;
+    }
+
+    private static void AssertFrameResult(DebuggerWatchEntryViewModel entry, int value, string label, int index)
+    {
+        Assert.Equal(DebuggerWatchEvaluationState.Ready, entry.EvaluationState);
+        Assert.Equal(DebuggerWatchEvaluationSource.DebuggerFrame, entry.EvaluationSource);
+        Assert.Equal(value, entry.RawValue);
+        Assert.Equal(label, entry.FrameDisplay);
+        Assert.Equal(label, entry.LastUpdatedFrame);
+        Assert.Equal(index, entry.LastUpdatedFrameIndex);
+    }
+
+    private sealed class PendingRequest(string expression, int frameIndex)
+    {
+        private readonly TaskCompletionSource<ExecutionSummary> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Expression { get; } = expression;
+        public int FrameIndex { get; } = frameIndex;
+        public Task<ExecutionSummary> Reply => _reply.Task;
+
+        public async Task ReplyAsync(int value)
+        {
+            // Completing on the UI thread posts the evaluation continuation before the idle barrier.
+            Dispatcher.UIThread.VerifyAccess();
+            _reply.SetResult(new ExecutionSummary(Expression, WasStopped: false, [value], []));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
+    }
+
+    private sealed class ControlledSession : IPowerShellSession, IPowerShellSessionManager
+    {
+        private readonly Channel<SessionEvent> _events = Channel.CreateUnbounded<SessionEvent>();
+        private readonly Channel<PendingRequest> _requests = Channel.CreateUnbounded<PendingRequest>();
+
+        public string Name => "controlled";
+        public bool HasUnreadRequests => _requests.Reader.TryPeek(out _);
+
+        public async Task<PendingRequest> NextRequestAsync(string expression, int frameIndex)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var request = await _requests.Reader.ReadAsync(timeout.Token);
+            Assert.Equal(expression, request.Expression);
+            Assert.Equal(frameIndex, request.FrameIndex);
+            return request;
+        }
+
+        public void Publish(SessionEvent sessionEvent) => Assert.True(_events.Writer.TryWrite(sessionEvent));
+
+        public void StopAt(int line, bool hasFrames = true)
+        {
+            DebugCallStackFrameInfo Frame(int index) =>
+                new(index, $"Frame{index}", "test.ps1", line + index, 1, string.Empty, []);
+
+            Publish(new DebuggerStoppedEvent(
+                new DebugStopInfo("test.ps1", line, 1, "Frame0", "Test", 0, [], hasFrames ? [Frame(0), Frame(1)] : [], []),
+                DateTimeOffset.UtcNow));
+        }
+
+        public Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IPowerShellSession>(this);
+
+        public Task<ChannelReader<SessionEvent>> ExecuteAsync(ExecutionRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_events.Reader);
+
+        public Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, int frameIndex = 0, CancellationToken cancellationToken = default)
+        {
+            Assert.StartsWith("Write-Output (", commandText);
+            Assert.EndsWith(")", commandText);
+            return Request(commandText["Write-Output (".Length..^1], frameIndex);
+        }
+
+        public Task<ExecutionSummary> ExecuteWatchExpressionAsync(string expression, CancellationToken cancellationToken = default) =>
+            Request(expression, frameIndex: -1);
+
+        private Task<ExecutionSummary> Request(string expression, int frameIndex)
+        {
+            var request = new PendingRequest(expression, frameIndex);
+            Assert.True(_requests.Writer.TryWrite(request));
+            return request.Reply;
+        }
+
+        public IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot() => [];
+        public Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ProviderEntry>>([]);
+        public Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default) => Task.FromResult("PS> ");
+        public Task StopAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<CompletionItem>> CompleteAsync(string scriptText, int cursorIndex, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<CompletionItem>>([]);
+        public Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<BreakpointInfo?> ToggleLineBreakpointAsync(string sourcePath, int line, int column = 0, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public ValueTask DisposeAsync()
+        {
+            _events.Writer.TryComplete();
+            _requests.Writer.TryComplete();
+            return ValueTask.CompletedTask;
+        }
+    }
+}

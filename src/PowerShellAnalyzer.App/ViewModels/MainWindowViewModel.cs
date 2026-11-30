@@ -643,7 +643,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
 
                 UpdateCommandStates();
-                _ = RefreshSelectedDebuggerFrameAsync(runspace);
+                OnWatchFrameChanged(runspace);
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultRow))
             {
@@ -690,6 +690,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy))
             {
+                if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerStopped))
+                {
+                    runspace.IsWatchResumePending = false;
+                    InvalidateWatchContext(runspace);
+                }
+
                 UpdateCommandStates();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.WatchExpressionInput))
@@ -1005,9 +1011,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task StopAsync()
     {
-        if (SelectedRunspace is not null)
+        if (SelectedRunspace is { } runspace)
         {
-            await SelectedRunspace.Session.StopAsync().ConfigureAwait(false);
+            await LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.StopAsync()).ConfigureAwait(false);
         }
     }
 
@@ -1190,177 +1196,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task ResumeDebuggerAsync(DebugResumeActionKind action)
     {
-        if (SelectedRunspace is null)
+        if (SelectedRunspace is { } runspace)
         {
-            return;
+            await LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.ResumeDebuggerAsync(action)).ConfigureAwait(false);
         }
-
-        await SelectedRunspace.Session.ResumeDebuggerAsync(action).ConfigureAwait(false);
-    }
-
-    private async Task EvaluateWatchExpressionAsync()
-    {
-        var runspace = SelectedRunspace;
-        if (runspace is null || string.IsNullOrWhiteSpace(runspace.WatchExpressionInput))
-        {
-            return;
-        }
-
-        var expression = runspace.WatchExpressionInput.Trim();
-        var watchEntry = ResolveWatchEntryForInput(runspace, expression);
-
-        if (runspace.IsDebuggerStopped)
-        {
-            await EvaluateAndApplyWatchEntryAsync(runspace, expression, watchEntry).ConfigureAwait(false);
-
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                runspace.StatusText = $"Watch evaluated in frame: {expression}";
-                StatusText = runspace.StatusText;
-            });
-            return;
-        }
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            ApplyDeferredWatchState(runspace, watchEntry, expression);
-            runspace.StatusText = $"Watch added and deferred: {expression}";
-            StatusText = runspace.StatusText;
-        });
-    }
-
-    private async Task EvaluateWatchExpressionNowAsync()
-    {
-        var runspace = SelectedRunspace;
-        if (runspace is null || runspace.IsDebuggerStopped)
-        {
-            return;
-        }
-
-        var expression = !string.IsNullOrWhiteSpace(runspace.WatchExpressionInput)
-            ? runspace.WatchExpressionInput.Trim()
-            : runspace.SelectedWatchEntry?.Expression;
-        if (string.IsNullOrWhiteSpace(expression))
-        {
-            return;
-        }
-
-        var watchEntry = ResolveWatchEntryForInput(runspace, expression);
-        await EvaluateAndApplyWatchEntryInRunspaceAsync(runspace, expression, watchEntry).ConfigureAwait(false);
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            runspace.StatusText = $"Watch evaluated in runspace: {expression}";
-            StatusText = runspace.StatusText;
-        });
-    }
-
-    private async Task RefreshWatchEntriesAsync(RunspaceTabViewModel runspace)
-    {
-        var watchEntries = runspace.WatchEntries
-            .Where(static item => item.IsEnabled)
-            .ToArray();
-
-        foreach (var watchEntry in watchEntries)
-        {
-            if (!runspace.IsDebuggerStopped)
-            {
-                return;
-            }
-
-            await EvaluateAndApplyWatchEntryAsync(runspace, watchEntry.Expression, watchEntry).ConfigureAwait(false);
-        }
-    }
-
-    private async Task RefreshWatchEntryAsync(DebuggerWatchEntryViewModel? watchEntry)
-    {
-        var runspace = SelectedRunspace;
-        if (runspace is null || watchEntry is null)
-        {
-            return;
-        }
-
-        if (runspace.IsDebuggerStopped)
-        {
-            await EvaluateAndApplyWatchEntryAsync(runspace, watchEntry.Expression, watchEntry).ConfigureAwait(false);
-        }
-        else
-        {
-            await EvaluateAndApplyWatchEntryInRunspaceAsync(runspace, watchEntry.Expression, watchEntry).ConfigureAwait(false);
-        }
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            runspace.SelectedWatchEntry = watchEntry;
-            runspace.StatusText = runspace.IsDebuggerStopped
-                ? $"Watch refreshed in frame: {watchEntry.Expression}"
-                : $"Watch evaluated in runspace: {watchEntry.Expression}";
-            StatusText = runspace.StatusText;
-        });
-    }
-
-    private async Task RefreshSelectedDebuggerFrameAsync()
-    {
-        if (SelectedRunspace is null)
-        {
-            return;
-        }
-
-        await RefreshSelectedDebuggerFrameAsync(SelectedRunspace).ConfigureAwait(false);
-    }
-
-    private async Task RefreshSelectedDebuggerFrameAsync(RunspaceTabViewModel runspace)
-    {
-        if (!runspace.IsDebuggerStopped)
-        {
-            return;
-        }
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            var locals = runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? [];
-            PopulateDebuggerLocals(runspace, locals);
-        });
-
-        await RefreshWatchEntriesAsync(runspace).ConfigureAwait(false);
-    }
-
-    private async Task EvaluateAndApplyWatchEntryAsync(
-        RunspaceTabViewModel runspace,
-        string expression,
-        DebuggerWatchEntryViewModel? existing = null)
-    {
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            ApplyWatchEvaluationState(runspace, existing ?? ResolveWatchEntryForInput(runspace, expression), expression, DebuggerWatchEvaluationState.Evaluating, DebuggerWatchEvaluationSource.DebuggerFrame, "<evaluating...>");
-        });
-
-        var summary = await runspace.Session.ExecuteDebuggerCommandAsync(
-            BuildWatchCommand(expression),
-            GetSelectedDebuggerFrameIndex(runspace)).ConfigureAwait(false);
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            UpsertWatchEntry(runspace, expression, summary, DebuggerWatchEvaluationSource.DebuggerFrame, existing);
-        });
-    }
-
-    private async Task EvaluateAndApplyWatchEntryInRunspaceAsync(
-        RunspaceTabViewModel runspace,
-        string expression,
-        DebuggerWatchEntryViewModel? existing = null)
-    {
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            ApplyWatchEvaluationState(runspace, existing ?? ResolveWatchEntryForInput(runspace, expression), expression, DebuggerWatchEvaluationState.Evaluating, DebuggerWatchEvaluationSource.LiveRunspace, "<evaluating...>");
-        });
-
-        var summary = await runspace.Session.ExecuteWatchExpressionAsync(expression).ConfigureAwait(false);
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            UpsertWatchEntry(runspace, expression, summary, DebuggerWatchEvaluationSource.LiveRunspace, existing);
-        });
     }
 
     private void RemoveSelectedWatchExpression()
@@ -1433,6 +1272,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.EditingWatchEntry = null;
         }
 
+        watchEntry.WatchRequestVersion++;
         runspace.WatchEntries.Remove(watchEntry);
         runspace.PinnedWatchEntries.Remove(watchEntry);
         runspace.SelectedWatchEntry = runspace.WatchEntries.FirstOrDefault();
@@ -1514,14 +1354,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private DebuggerWatchEntryViewModel ResolveWatchEntryForInput(RunspaceTabViewModel runspace, string expression)
     {
         var editingEntry = runspace.EditingWatchEntry;
-        if (editingEntry is not null)
+        if (editingEntry is not null && runspace.WatchEntries.Contains(editingEntry))
         {
-            editingEntry.Expression = expression;
             return editingEntry;
         }
 
         var selectedEntry = runspace.SelectedWatchEntry;
-        if (selectedEntry is not null && string.Equals(selectedEntry.Expression, expression, StringComparison.Ordinal))
+        if (selectedEntry is not null && runspace.WatchEntries.Contains(selectedEntry) &&
+            string.Equals(selectedEntry.Expression, expression, StringComparison.Ordinal))
         {
             return selectedEntry;
         }
@@ -1537,9 +1377,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.WatchEntries.Add(watchEntry);
         }
 
+        watchEntry.WatchRequestVersion++;
         watchEntry.Expression = expression;
-        watchEntry.CanEvaluateInDebugger = false;
-        watchEntry.CanEvaluateInRunspace = true;
+        SetDeferredWatchValue(runspace, watchEntry);
+        runspace.SelectedWatchEntry = watchEntry;
+        runspace.EditingWatchEntry = null;
+        SyncPinnedWatchEntries(runspace);
+    }
+
+    private static void SetDeferredWatchValue(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel watchEntry)
+    {
+        watchEntry.CanEvaluateInDebugger = runspace.IsDebuggerStopped;
+        watchEntry.CanEvaluateInRunspace = !runspace.IsDebuggerStopped;
         watchEntry.EvaluationState = DebuggerWatchEvaluationState.Deferred;
         watchEntry.EvaluationSource = DebuggerWatchEvaluationSource.None;
         watchEntry.IsStale = false;
@@ -1550,51 +1399,29 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         watchEntry.FrameDisplay = "Awaiting stop";
         watchEntry.LastUpdatedFrame = watchEntry.FrameDisplay;
         watchEntry.LastUpdatedFrameIndex = -1;
-        runspace.SelectedWatchEntry = watchEntry;
-        runspace.EditingWatchEntry = null;
-        SyncPinnedWatchEntries(runspace);
     }
 
-    private void ApplyWatchEvaluationState(
+    private static void ApplyWatchEvaluationState(
         RunspaceTabViewModel runspace,
         DebuggerWatchEntryViewModel watchEntry,
-        string expression,
-        DebuggerWatchEvaluationState evaluationState,
-        DebuggerWatchEvaluationSource evaluationSource,
-        string displayValue)
+        WatchContext context)
     {
-        if (!runspace.WatchEntries.Contains(watchEntry))
-        {
-            runspace.WatchEntries.Add(watchEntry);
-        }
-
-        watchEntry.Expression = expression;
-        watchEntry.EvaluationState = evaluationState;
-        watchEntry.EvaluationSource = evaluationSource;
+        watchEntry.EvaluationState = DebuggerWatchEvaluationState.Evaluating;
+        watchEntry.EvaluationSource = context.Source;
+        watchEntry.FrameDisplay = context.FrameDisplay;
         watchEntry.IsStale = false;
-        watchEntry.Status = evaluationState.ToString();
-        watchEntry.DisplayValue = displayValue;
+        watchEntry.Status = "Evaluating";
+        watchEntry.DisplayValue = "<evaluating...>";
         watchEntry.CanEvaluateInDebugger = runspace.IsDebuggerStopped;
         watchEntry.CanEvaluateInRunspace = !runspace.IsDebuggerStopped;
-        runspace.SelectedWatchEntry = watchEntry;
-        SyncPinnedWatchEntries(runspace);
     }
 
-    private void UpsertWatchEntry(
+    private void ApplyWatchResult(
         RunspaceTabViewModel runspace,
-        string expression,
+        DebuggerWatchEntryViewModel existing,
         ExecutionSummary summary,
-        DebuggerWatchEvaluationSource evaluationSource,
-        DebuggerWatchEntryViewModel? existing = null)
+        WatchContext context)
     {
-        existing ??= runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Expression, expression, StringComparison.Ordinal));
-        if (existing is null)
-        {
-            existing = new DebuggerWatchEntryViewModel(expression);
-            runspace.WatchEntries.Add(existing);
-        }
-
-        existing.Expression = expression;
         existing.CanEvaluateInDebugger = runspace.IsDebuggerStopped;
         existing.CanEvaluateInRunspace = !runspace.IsDebuggerStopped;
         existing.EvaluationState = summary.Errors.Count > 0
@@ -1602,7 +1429,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : summary.OutputObjects.Count == 0
                 ? DebuggerWatchEvaluationState.Empty
                 : DebuggerWatchEvaluationState.Ready;
-        existing.EvaluationSource = evaluationSource;
+        existing.EvaluationSource = context.Source;
         existing.IsStale = false;
         existing.Status = existing.EvaluationState.ToString();
         existing.RawValue = summary.OutputObjects.FirstOrDefault(static item => item is not string);
@@ -1612,17 +1439,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : summary.OutputObjects.Count == 0
                 ? "<no result>"
                 : string.Join(", ", summary.OutputObjects.Select(_objectDisplayTextService.DescribeIdentity));
-        existing.FrameDisplay = evaluationSource == DebuggerWatchEvaluationSource.DebuggerFrame
-            ? runspace.SelectedCallStackFrame?.Summary ?? "Frame 0"
-            : "Live runspace";
-        existing.LastUpdatedFrame = existing.FrameDisplay;
-        existing.LastUpdatedFrameIndex = evaluationSource == DebuggerWatchEvaluationSource.DebuggerFrame
-            ? GetSelectedDebuggerFrameIndex(runspace)
-            : -1;
-
-        runspace.EditingWatchEntry = null;
-        SyncPinnedWatchEntries(runspace);
-        runspace.SelectedWatchEntry = existing;
+        existing.FrameDisplay = context.FrameDisplay;
+        existing.LastUpdatedFrame = context.FrameDisplay;
+        existing.LastUpdatedFrameIndex = context.FrameIndex;
     }
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request)
@@ -1852,12 +1671,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case DebuggerStoppedEvent debugStop:
-                runspace.StoppedScriptPath = debugStop.StopInfo.ScriptPath;
-                runspace.IsDebuggerStopped = true;
-                SetWatchEntriesEvaluable(runspace, canEvaluate: true);
-                RefreshBreakpointDisplay(runspace);
-                ApplyDebugStopInfo(runspace, debugStop.StopInfo);
-                _ = RefreshWatchEntriesAsync(runspace);
+                ApplyWatchDebuggerStop(runspace, debugStop.StopInfo);
                 break;
 
             case DebuggerResumedEvent debugResume:
