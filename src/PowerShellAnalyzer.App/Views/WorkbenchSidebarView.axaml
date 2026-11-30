@@ -99,6 +99,7 @@
                   Background="Transparent"
                   Classes="explorer-row"
                   Classes.placeholder="{Binding IsPlaceholder}"
+                  Tapped="OnExplorerRowTapped"
                   ToolTip.Tip="{Binding FullPath, Converter={x:Static views:WorkbenchSidebarView.PathOrNull}}"
                   ToolTip.ShowDelay="550">
               <PathIcon Classes="explorer-item-icon"

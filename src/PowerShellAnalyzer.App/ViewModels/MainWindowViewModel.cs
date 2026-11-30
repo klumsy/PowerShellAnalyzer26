@@ -324,13 +324,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public FileExplorerItemViewModel? SelectedFileExplorerItem
     {
         get => _selectedFileExplorerItem;
-        set
-        {
-            if (SetProperty(ref _selectedFileExplorerItem, value) && value is not null)
-            {
-                _ = HandleSelectedFileExplorerItemAsync(value);
-            }
-        }
+        set => SetProperty(ref _selectedFileExplorerItem, value);
     }
 
     public async Task InitializeAsync()
@@ -428,6 +422,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var text = await _workspaceFileService.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false);
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            var alreadyOpened = Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath));
+            if (alreadyOpened is not null)
+            {
+                SelectedDocument = alreadyOpened;
+                return;
+            }
+
             var document = CreateDocumentTab(Path.GetFileName(filePath), text, filePath);
             document.IsDirty = false;
             Documents.Add(document);
@@ -2884,7 +2885,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private async Task HandleSelectedFileExplorerItemAsync(FileExplorerItemViewModel item)
+    public async Task ActivateFileExplorerItemAsync(FileExplorerItemViewModel item)
     {
         if (item.IsPlaceholder)
         {
@@ -2893,17 +2894,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (item.IsDirectory)
         {
-            if (item.IsExpanded)
+            if (item.HasChildren)
             {
-                return;
+                // The IsExpanded subscription owns lazy loading for every disclosure gesture.
+                item.IsExpanded = !item.IsExpanded;
             }
 
-            item.IsExpanded = true;
-            await EnsureFileExplorerChildrenLoadedAsync(item).ConfigureAwait(false);
             return;
         }
 
-        await OpenDocumentFromPathAsync(item.FullPath).ConfigureAwait(false);
+        try
+        {
+            await OpenDocumentFromPathAsync(item.FullPath).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                StatusText = $"Could not open {item.Name}: {ex.Message}");
+        }
     }
 
     private async Task SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken)

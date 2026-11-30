@@ -2366,7 +2366,7 @@ public sealed class MainWindowUiTests
             await UiTestHost.WaitForAsync(() => shell.ViewModel.FileExplorerItems.Count == 1);
 
             var explorerItem = shell.ViewModel.FileExplorerItems[0];
-            await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.SelectedFileExplorerItem = explorerItem);
+            await shell.ViewModel.ActivateFileExplorerItemAsync(explorerItem);
             await UiTestHost.WaitForAsync(() =>
                 shell.ViewModel.SelectedDocument is not null &&
                 string.Equals(shell.ViewModel.SelectedDocument.SourcePath, scriptPath, StringComparison.Ordinal));

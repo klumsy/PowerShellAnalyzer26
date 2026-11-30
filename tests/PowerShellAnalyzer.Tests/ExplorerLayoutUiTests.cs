@@ -4,6 +4,8 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Input.Raw;
 using Ellipse = Avalonia.Controls.Shapes.Ellipse;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -14,6 +16,85 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ExplorerLayoutUiTests
 {
+    [AvaloniaFact]
+    public async Task ExplorerKeyboardAndContextActionsActivateOnlyTheIntendedRow()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var root = Directory.CreateTempSubdirectory("psa-explorer-keys");
+        try
+        {
+            var folder = root.CreateSubdirectory("scripts");
+            var firstPath = Path.Combine(folder.FullName, "alpha.ps1");
+            var secondPath = Path.Combine(folder.FullName, "beta.ps1");
+            await File.WriteAllTextAsync(firstPath, "'alpha'");
+            await File.WriteAllTextAsync(secondPath, "'beta'");
+            await shell.ViewModel.OpenFolderAsync(root.FullName);
+            var tree = UiTestHost.FindRequiredDescendant<TreeView>(shell.Window, "SidebarExplorerTree");
+            var folderItem = Assert.Single(shell.ViewModel.FileExplorerItems);
+            await UiTestHost.WaitForAsync(() => Row(folderItem) is not null);
+            await Dispatcher.UIThread.InvokeAsync(() => Assert.True(Row(folderItem)!.Focus(NavigationMethod.Directional)));
+            await PressAsync(Key.Right, PhysicalKey.ArrowRight);
+            await UiTestHost.WaitForAsync(() => folderItem.LoadState == FileExplorerLoadState.Loaded &&
+                folderItem.Children.All(child => Row(child)?.IsEffectivelyVisible == true));
+            Assert.Single(shell.ViewModel.Documents);
+
+            var firstItem = folderItem.Children[0];
+            var secondItem = folderItem.Children[1];
+            await PressAsync(Key.Down, PhysicalKey.ArrowDown);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(tree.SelectedItem, firstItem));
+            await PressAsync(Key.Down, PhysicalKey.ArrowDown);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(tree.SelectedItem, secondItem));
+            Assert.Single(shell.ViewModel.Documents);
+
+            await PressAsync(Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => shell.ViewModel.SelectedDocument?.SourcePath == secondPath);
+            await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.CloseSelectedDocumentCommand.Execute(null));
+            Assert.Single(shell.ViewModel.Documents);
+            Assert.Same(secondItem, tree.SelectedItem);
+            await Dispatcher.UIThread.InvokeAsync(() => Assert.True(Row(secondItem)!.Focus()));
+            await PressAsync(Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => shell.ViewModel.SelectedDocument?.SourcePath == secondPath);
+            Assert.Equal(2, shell.ViewModel.Documents.Count);
+
+            var alphaLabel = Row(firstItem)!.GetVisualDescendants().OfType<TextBlock>()
+                .Single(block => block.Classes.Contains("explorer-item-name"));
+            await ClickAsync(shell.Window, alphaLabel, MouseButton.Right);
+            await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu?.IsOpen == true);
+            Assert.Equal(secondPath, shell.ViewModel.SelectedDocument?.SourcePath);
+            var copyPath = Assert.IsType<MenuItem>(Row(firstItem)!.ContextMenu!.Items[1]);
+            Assert.Equal("Copy Path", copyPath.Header);
+            await ClickAsync(Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(copyPath)), copyPath);
+            await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu is null);
+            Assert.Equal(firstPath, await shell.Window.Clipboard!.TryGetTextAsync());
+            Assert.Equal(secondPath, shell.ViewModel.SelectedDocument?.SourcePath);
+
+            await ClickAsync(shell.Window, alphaLabel, MouseButton.Right);
+            await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu?.IsOpen == true);
+            var open = Assert.IsType<MenuItem>(Row(firstItem)!.ContextMenu!.Items[0]);
+            Assert.Equal("Open", open.Header);
+            var popup = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(open));
+            await ClickAsync(popup, open);
+            await UiTestHost.WaitForAsync(() => shell.ViewModel.SelectedDocument?.SourcePath == firstPath);
+            Assert.Equal(3, shell.ViewModel.Documents.Count);
+
+            await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.CloseSelectedDocumentCommand.Execute(null));
+            File.Delete(firstPath);
+            await ClickAsync(shell.Window, alphaLabel);
+            await UiTestHost.WaitForAsync(() => shell.ViewModel.StatusText.StartsWith("Could not open alpha.ps1", StringComparison.Ordinal));
+            Assert.Equal(2, shell.ViewModel.Documents.Count);
+
+            TreeViewItem? Row(FileExplorerItemViewModel item) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+                .FirstOrDefault(row => ReferenceEquals(row.DataContext, item));
+
+            Task PressAsync(Key key, PhysicalKey physicalKey) => Dispatcher.UIThread.InvokeAsync(() =>
+                shell.Window.KeyPress(key, RawInputModifiers.None, physicalKey, null)).GetTask();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task ExplorerFitsPathsAndPreservesDisclosureAndSelectionAcrossPaneWidths()
     {
@@ -99,14 +180,14 @@ public sealed class ExplorerLayoutUiTests
         .Where(button => button.Name == "PART_ExpandCollapseChevron" && button.IsEffectivelyVisible)
         .ToArray();
 
-    private static async Task ClickAsync(Window window, Control control)
+    private static async Task ClickAsync(TopLevel window, Control control, MouseButton button = MouseButton.Left)
     {
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             var center = new Point(control.Bounds.Width / 2, control.Bounds.Height / 2);
             var point = control.TranslatePoint(center, window)!.Value;
-            window.MouseDown(point, MouseButton.Left);
-            window.MouseUp(point, MouseButton.Left);
+            window.MouseDown(point, button);
+            window.MouseUp(point, button);
         });
     }
 
