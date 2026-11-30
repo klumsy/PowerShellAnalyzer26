@@ -1,0 +1,533 @@
+using System.Globalization;
+using System.Management.Automation;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class InspectorCollectionEditIntegrationTests
+{
+    private const string SharedArrayScript = """
+        $global:psaCollectionGetterReads = 0
+        $global:psaCollectionOriginal = [int[]](4, 7, 9)
+        $global:psaCollectionSelected = [pscustomobject]@{ Label = 'selected'; Samples = $global:psaCollectionOriginal }
+        $global:psaCollectionSibling = [pscustomobject]@{ Label = 'sibling'; Samples = $global:psaCollectionOriginal }
+        $global:psaCollectionSelected | Add-Member ScriptProperty Deferred {
+            $global:psaCollectionGetterReads++
+            ,$this.Samples
+        }
+        $global:psaCollectionSelected
+        $global:psaCollectionSibling
+        """;
+
+    [Fact]
+    public async Task StagingIsPassiveAndApplyPatchesOnlyTheSelectedNoteAndCapture()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using IPowerShellSession session = new PowerShellSession("collection-edit-shared");
+        var output = await RunAsync(session, SharedArrayScript, ct);
+        Assert.Equal(2, output.OutputObjects.Count);
+        var target = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var sibling = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Samples(target);
+        Assert.Same(original, Samples(sibling));
+        // Output formatting can read the getter during fixture setup, before any edit exists.
+        await RunAsync(session, "$global:psaCollectionGetterReads = 0", ct);
+        var snapshot = await CaptureAsync(session, target, ct);
+        var siblingSnapshot = await CaptureAsync(session, sibling, ct);
+        Assert.True(Entry(snapshot, "Deferred").CanReadLive);
+
+        var discarded = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+        Assert.Equal("Samples", discarded.PropertyName);
+        Assert.False(discarded.AllowsNull);
+        Assert.Equal(new[] { "4", "7", "9" }, discarded.Items);
+        var staged = discarded.Items.ToArray();
+        (staged[1], staged[2]) = (staged[2], staged[1]);
+        staged[1] = "10";
+        session.DiscardInspectorCollectionEdit(discarded);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(discarded, staged, ct)).Snapshot);
+        Assert.Equal(new[] { "4", "7", "9" }, discarded.Items);
+        Assert.Same(original, Samples(target));
+        Assert.Same(original, Samples(sibling));
+        Assert.Equal(new[] { 4, 7, 9 }, original);
+
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+        Assert.NotSame(discarded, draft);
+        var result = await session.ApplyInspectorCollectionEditAsync(draft, staged, ct);
+        Assert.True(result.Snapshot is not null, result.Error);
+        var updated = result.Snapshot!;
+        var replacement = Samples(target);
+        Assert.NotSame(original, replacement);
+        Assert.Equal(new[] { 4, 10, 7 }, replacement);
+        Assert.Same(original, Samples(sibling));
+        Assert.Equal(new[] { 4, 7, 9 }, original);
+        Assert.Same(replacement, Entry(updated, "Samples").RawValue);
+        Assert.Same(original, Entry(siblingSnapshot, "Samples").RawValue);
+        Assert.Equal(new (string?, string)[] { ("$.Samples[0]", "4"), ("$.Samples[1]", "10"), ("$.Samples[2]", "7") },
+            Child(updated, "Samples").Children.Select(node => (node.CapturedPath, node.DisplayValue)));
+        Assert.Equal("7", Child(snapshot, "Samples").Children[1].DisplayValue);
+        Assert.True(updated.HasDeferredReads);
+        Assert.Equal(Entry(snapshot, "Deferred"), Entry(updated, "Deferred"));
+        Assert.Equal(Entry(snapshot, "Label"), Entry(updated, "Label"));
+        Assert.Equal(Child(snapshot, "Deferred"), Child(updated, "Deferred"));
+        Assert.Equal(Child(snapshot, "Label"), Child(updated, "Label"));
+
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["1", "2", "3"], ct)).Snapshot);
+        Assert.Same(replacement, Samples(target));
+        var reopened = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, updated, "Samples", ct));
+        Assert.Equal(new[] { "4", "10", "7" }, reopened.Items);
+        var checkedInRunspace = await RunAsync(session, """
+            $global:psaCollectionGetterReads
+            [object]::ReferenceEquals($psaCollectionSibling.Samples, $psaCollectionOriginal)
+            [object]::ReferenceEquals($psaCollectionSelected.Samples, $psaCollectionOriginal)
+            $psaCollectionSelected.Samples[1]
+            """, ct);
+        Assert.Equal(new object?[] { 0, true, false, 10 }, checkedInRunspace.OutputObjects.Select(UnwrapScalar));
+    }
+
+    [Fact]
+    public async Task NoOpApplyRetainsTheSharedArrayAndStillConsumesTheDraft()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-no-op");
+        var output = await RunAsync(session, SharedArrayScript, ct);
+        var target = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var sibling = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Samples(target);
+        Assert.Same(original, Samples(sibling));
+        var snapshot = await CaptureAsync(session, target, ct);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+
+        // Different spellings of the same typed values are still a no-op.
+        var result = await session.ApplyInspectorCollectionEditAsync(draft, ["04", "+7", " 9 "], ct);
+        Assert.True(result.Snapshot is not null, result.Error);
+        Assert.Same(original, Entry(result.Snapshot!, "Samples").RawValue);
+        Assert.Same(original, Samples(target));
+        Assert.Same(original, Samples(sibling));
+
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["4", "10", "7"], ct)).Snapshot);
+        Assert.Same(original, Samples(target));
+        Assert.Same(original, Samples(sibling));
+        Assert.Equal(new[] { 4, 7, 9 }, original);
+    }
+
+    [Fact]
+    public async Task OpenRequiresTheOwningSessionTargetAndExactNonPreviewSnapshot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-owner");
+        await using var other = new PowerShellSession("collection-edit-other");
+        var output = await RunAsync(session, """
+            [pscustomobject]@{ Samples = [int[]](1..20) }
+            [pscustomobject]@{ Samples = [int[]](1..20) }
+            """, ct);
+        var target = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var sibling = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Samples(target);
+        var snapshot = await CaptureAsync(session, target, ct);
+        Assert.False(snapshot.HasDeferredReads);
+        var preview = Assert.IsType<ObjectInspectionSnapshot>(await session.InspectObjectAsync(target, true, null, 0, ct));
+        var invented = new ObjectInspectionService().Inspect(target, cancellationToken: ct, evaluateDeferred: false);
+        foreach (var unowned in new[] { preview, invented, snapshot with { } })
+        {
+            Assert.Null(await session.OpenInspectorCollectionEditAsync(target, unowned, "Samples", ct));
+        }
+        Assert.Null(await other.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+        Assert.Null(await session.OpenInspectorCollectionEditAsync(sibling, snapshot, "Samples", ct));
+
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+        Assert.Equal(20, draft.Items.Count);
+        Assert.Equal("1", draft.Items[0]);
+        Assert.Equal("20", draft.Items[^1]);
+        Assert.Null((await other.ApplyInspectorCollectionEditAsync(draft, draft.Items, ct)).Snapshot);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft with { }, draft.Items, ct)).Snapshot);
+        var reversed = draft.Items.Reverse().ToArray();
+        var applied = await session.ApplyInspectorCollectionEditAsync(draft, reversed, ct);
+        Assert.True(applied.Snapshot is not null, applied.Error);
+        Assert.Equal(Enumerable.Range(1, 20).Reverse(), Samples(target));
+        Assert.Equal(Enumerable.Range(1, 20), Samples(sibling));
+
+        // Restore the reference and contents without running a command. Replay must still fail.
+        target.Properties["Samples"].Value = original;
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, reversed, ct)).Snapshot);
+        Assert.Same(original, Samples(target));
+    }
+
+    [Fact]
+    public async Task OpenRejectsPartialArbitraryRootAndIndirectCollectionsEvenWhenVisible()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-shapes");
+        var output = await RunAsync(session, """
+            Update-TypeData -TypeName PSA.CollectionEdit -MemberType NoteProperty -MemberName TypeData -Value ([int[]](4, 7)) -Force
+            $bag = [pscustomobject]@{
+                PSTypeName = 'PSA.CollectionEdit'
+                Direct = [int[]](4, 7)
+                Empty = [int[]]::new(0)
+                Partial = [int[]](1..21)
+                Untyped = [object[]](4, 7)
+                Jagged = [int[][]]::new(1)
+                Matrix = [int[,]]::new(1, 2)
+                Offset = [Array]::CreateInstance([int], [int[]]@(2), [int[]]@(1))
+                List = [System.Collections.Generic.List[int]]::new([int[]](4, 7))
+                Dictionary = @{ a = 4; b = 7 }
+            }
+            $bag | Add-Member AliasProperty Alias Direct
+            $bag | Add-Member ScriptProperty Computed { ,$this.Direct } { $this.Direct = $args[0] }
+            $bag
+            ,$bag.Direct
+            """, ct);
+        Assert.Equal(2, output.OutputObjects.Count);
+        var target = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var rootArray = Assert.IsType<int[]>(output.OutputObjects[1]);
+        var snapshot = Assert.IsType<ObjectInspectionSnapshot>(
+            await session.InspectObjectAsync(target, false, null, 0, ct, evaluateDeferred: true));
+        Assert.NotNull(Child(snapshot, "Partial").CollectionContinuation);
+        Assert.Equal(typeof(int[]), Entry(snapshot, "Computed").ValueType);
+        Assert.NotNull(await session.OpenInspectorCollectionEditAsync(target, snapshot, "Direct", ct));
+        foreach (var name in new[] { "Empty", "Partial", "Untyped", "Jagged", "Matrix", "Offset", "List", "Dictionary", "Alias", "Computed", "TypeData" })
+        {
+            Assert.Contains(snapshot.SummaryEntries, entry => entry.Name == name);
+            Assert.Null(await session.OpenInspectorCollectionEditAsync(target, snapshot, name, ct));
+        }
+
+        var adaptedTarget = new AdaptedArrayOwner();
+        var adapted = Assert.IsType<ObjectInspectionSnapshot>(
+            await session.InspectObjectAsync(adaptedTarget, false, null, 0, ct, evaluateDeferred: true));
+        Assert.Equal(typeof(int[]), Entry(adapted, "Samples").ValueType);
+        Assert.Null(await session.OpenInspectorCollectionEditAsync(adaptedTarget, adapted, "Samples", ct));
+        Assert.Null(await session.OpenInspectorCollectionEditAsync(rootArray, await CaptureAsync(session, rootArray, ct), "[0]", ct));
+    }
+
+    [Theory]
+    [InlineData(typeof(bool), "true", "True")]
+    [InlineData(typeof(char), "*", "*")]
+    [InlineData(typeof(byte), "255", "255")]
+    [InlineData(typeof(sbyte), "-128", "-128")]
+    [InlineData(typeof(short), "-32768", "-32768")]
+    [InlineData(typeof(ushort), "65535", "65535")]
+    [InlineData(typeof(int), "-2147483648", "-2147483648")]
+    [InlineData(typeof(uint), "4294967295", "4294967295")]
+    [InlineData(typeof(long), "-9223372036854775808", "-9223372036854775808")]
+    [InlineData(typeof(ulong), "18446744073709551615", "18446744073709551615")]
+    [InlineData(typeof(float), "1.25e1", "12.5")]
+    [InlineData(typeof(double), "-1.25", "-1.25")]
+    [InlineData(typeof(decimal), "1.25", "1.25")]
+    public async Task ScalarCorpusUsesInvariantParsingAndTheExactDeclaredElementType(Type type, string input, string expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-scalar");
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            var original = Array.CreateInstance(type, 1);
+            var target = ArrayTarget(original);
+            var draft = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorCollectionEditAsync(
+                target, await CaptureAsync(session, target, ct), "Samples", ct));
+            Assert.False(draft.AllowsNull);
+            var result = await session.ApplyInspectorCollectionEditAsync(draft, [input], ct);
+            Assert.True(result.Snapshot is not null, result.Error);
+            var replacement = Assert.IsAssignableFrom<Array>(target.Properties["Samples"].Value);
+            Assert.NotSame(original, replacement);
+            Assert.Equal(original.GetType(), replacement.GetType());
+            Assert.Equal(expected, Convert.ToString(replacement.GetValue(0), CultureInfo.InvariantCulture));
+            Assert.Equal(expected, Assert.Single(Child(result.Snapshot!, "Samples").Children).DisplayValue);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Theory]
+    [InlineData(typeof(bool), "1")]
+    [InlineData(typeof(char), "ab")]
+    [InlineData(typeof(byte), "256")]
+    [InlineData(typeof(uint), "-1")]
+    [InlineData(typeof(int), "2147483648")]
+    [InlineData(typeof(int), "1 + 2")]
+    [InlineData(typeof(int), "0xff")]
+    [InlineData(typeof(int), "")]
+    [InlineData(typeof(int), null)]
+    [InlineData(typeof(float), "NaN")]
+    [InlineData(typeof(double), "1.25e999")]
+    [InlineData(typeof(decimal), "1,25")]
+    public async Task InvalidScalarCorpusIsRejectedAtomically(Type type, string? invalid)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-invalid-scalar");
+        var original = Array.CreateInstance(type, 2);
+        var target = ArrayTarget(original);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorCollectionEditAsync(
+            target, await CaptureAsync(session, target, ct), "Samples", ct));
+        var firstEdit = type == typeof(bool) ? "True" : "1";
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, [firstEdit, invalid], ct)).Snapshot);
+        Assert.Same(original, target.Properties["Samples"].Value);
+        Assert.Equal(Activator.CreateInstance(type), original.GetValue(0));
+        Assert.Equal(Activator.CreateInstance(type), original.GetValue(1));
+    }
+
+    [Fact]
+    public async Task StringDraftDistinguishesNullFromTextAndCannotResize()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-null");
+        var original = new string?[] { null, "", "$null", "<null>" };
+        var target = ArrayTarget(original);
+        var snapshot = await CaptureAsync(session, target, ct);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+        Assert.True(draft.AllowsNull);
+        Assert.Equal(original, draft.Items);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["", null, "$null"], ct)).Snapshot);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["", null, "$null", "<null>", "extra"], ct)).Snapshot);
+        Assert.Same(original, target.Properties["Samples"].Value);
+
+        var result = await session.ApplyInspectorCollectionEditAsync(draft, ["<null>", "$null", "", null], ct);
+        Assert.True(result.Snapshot is not null, result.Error);
+        Assert.Equal(new string?[] { "<null>", "$null", "", null }, Assert.IsType<string[]>(target.Properties["Samples"].Value));
+        Assert.Equal(new string?[] { null, "", "$null", "<null>" }, original);
+    }
+
+    [Fact]
+    public async Task OpenDoesNotIssueADraftForValuesThatChangedSinceCapture()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-stale-capture");
+        var original = new[] { 4, 7 };
+        var target = ArrayTarget(original);
+        var snapshot = await CaptureAsync(session, target, ct);
+        original[1] = 70;
+
+        Assert.Null(await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+        Assert.Equal("7", Child(snapshot, "Samples").Children[1].DisplayValue);
+        var fresh = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorCollectionEditAsync(
+            target, await CaptureAsync(session, target, ct), "Samples", ct));
+        Assert.Equal(new[] { "4", "70" }, fresh.Items);
+    }
+
+    [Fact]
+    public async Task TreatsPastedPowerShellAsLiteralStringDataAndNeverExecutesIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-literal");
+        const string numericProperty = "Samples.'$(Invoke-PSACollectionWitness)'";
+        const string payload = "$(Invoke-PSACollectionWitness)";
+        var setup = await RunAsync(session, """
+            $global:psaCollectionCommandCalls = 0
+            function Invoke-PSACollectionWitness { $global:psaCollectionCommandCalls++; 42 }
+            $bag = [pscustomobject]@{
+                'Samples.''$(Invoke-PSACollectionWitness)''' = [int[]](4, 7)
+                Text = [string[]]@('original', 'keep')
+            }
+            $bag
+            """, ct);
+        var target = Assert.IsType<PSObject>(Assert.Single(setup.OutputObjects));
+        var original = Assert.IsType<int[]>(target.Properties[numericProperty].Value);
+        var snapshot = await CaptureAsync(session, target, ct);
+
+        var numeric = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, numericProperty, ct));
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(numeric, ["10", payload], ct)).Snapshot);
+        Assert.Same(original, target.Properties[numericProperty].Value);
+        Assert.Equal(new[] { 4, 7 }, original);
+
+        var fresh = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, numericProperty, ct));
+        var applied = await session.ApplyInspectorCollectionEditAsync(fresh, ["10", "7"], ct);
+        Assert.True(applied.Snapshot is not null, applied.Error);
+        Assert.Equal(new[] { 10, 7 }, Assert.IsType<int[]>(target.Properties[numericProperty].Value));
+        Assert.Equal("$.'Samples.''$(Invoke-PSACollectionWitness)'''[0]", Child(applied.Snapshot!, numericProperty).Children[0].CapturedPath);
+
+        var text = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, await CaptureAsync(session, target, ct), "Text", ct));
+        var textResult = await session.ApplyInspectorCollectionEditAsync(text, [payload, "keep"], ct);
+        Assert.True(textResult.Snapshot is not null, textResult.Error);
+        Assert.Equal(new[] { payload, "keep" }, Assert.IsType<string[]>(target.Properties["Text"].Value));
+
+        var watchdog = await RunAsync(session, "$global:psaCollectionCommandCalls", ct);
+        Assert.Equal(0, Assert.Single(watchdog.OutputObjects));
+    }
+
+    [Theory]
+    [InlineData("element")]
+    [InlineData("order")]
+    [InlineData("reference")]
+    [InlineData("slot")]
+    [InlineData("generation")]
+    [InlineData("idle watch")]
+    public async Task ApplyRejectsStaleDraftWithoutOverwritingTheCurrentSlot(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-stale");
+        var output = await RunAsync(session, SharedArrayScript, ct);
+        var target = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var sibling = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Samples(target);
+        var snapshot = await CaptureAsync(session, target, ct);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+
+        // Managed mutations isolate slot/reference/value checks from pipeline generation.
+        switch (change)
+        {
+            case "element": Samples(sibling)[1] = 70; break;
+            case "order": (original[0], original[1]) = (original[1], original[0]); break;
+            case "reference": target.Properties["Samples"].Value = original.ToArray(); break;
+            case "slot":
+                target.Properties.Remove("Samples");
+                target.Properties.Add(new PSNoteProperty("Samples", original));
+                break;
+            case "generation":
+                await RunAsync(session, "$null = 1", ct);
+                // Wait for the gate, not merely the completed event, without recapturing the selected target.
+                await CaptureAsync(session, sibling, ct);
+                break;
+            case "idle watch":
+                var watch = await session.ExecuteWatchExpressionAsync("6 * 7", ct);
+                Assert.Empty(watch.Errors);
+                Assert.Equal(42, UnwrapScalar(Assert.Single(watch.OutputObjects)));
+                break;
+        }
+
+        var current = Samples(target);
+        var expected = current.ToArray();
+        Assert.Equal(new[] { "4", "7", "9" }, draft.Items);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["4", "10", "7"], ct)).Snapshot);
+        Assert.Same(current, Samples(target));
+        Assert.Equal(expected, current);
+        Assert.Same(original, Samples(sibling));
+    }
+
+    [Fact]
+    public async Task BusyPipelineRejectsOpenAndApplyBeforeItIsReleased()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var barrier = new PipelineTestBarrier();
+        await using var session = new PowerShellSession("collection-edit-busy");
+        var target = Assert.IsType<PSObject>(Assert.Single((await RunAsync(session,
+            "[pscustomobject]@{ Samples = [int[]](4, 7, 9) }", ct)).OutputObjects));
+        var original = Samples(target);
+        var snapshot = await CaptureAsync(session, target, ct);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
+        var reader = await session.ExecuteAsync(new ExecutionRequest(barrier.WaitScript), ct);
+        try
+        {
+            await barrier.WaitUntilReachedAsync(ct);
+            Assert.Null(await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct)
+                .WaitAsync(TimeSpan.FromSeconds(3), ct));
+            var rejected = await session.ApplyInspectorCollectionEditAsync(draft, ["4", "10", "7"], ct)
+                .WaitAsync(TimeSpan.FromSeconds(3), ct);
+            Assert.Null(rejected.Snapshot);
+            Assert.Same(original, Samples(target));
+        }
+        finally
+        {
+            barrier.Release();
+        }
+
+        await foreach (var item in reader.ReadAllAsync(ct))
+        {
+            Assert.IsNotType<OutputReceivedEvent>(item);
+            if (item is ExecutionCompletedEvent completed)
+            {
+                Assert.Empty(completed.Summary.Errors);
+            }
+        }
+        await CaptureAsync(session, target, ct);
+        Assert.Same(original, Samples(target));
+        Assert.Equal(new[] { 4, 7, 9 }, original);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenWaitsBehindAnIdleQueryButNotAcrossScriptAdmission(bool admitScript)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var barrier = new PipelineTestBarrier();
+        await using var session = new PowerShellSession("collection-edit-open-queue");
+        var target = ArrayTarget(new[] { 4, 7, 9 });
+        var capture = await CaptureAsync(session, target, ct);
+        var query = session.ExecuteWatchExpressionAsync("& {\n" + barrier.WaitScript + "\n}", ct);
+        Task<InspectorCollectionEditDraft?> pendingOpen;
+        Task<ExecutionSummary>? script = null;
+        try
+        {
+            await barrier.WaitUntilReachedAsync(ct);
+            pendingOpen = session.OpenInspectorCollectionEditAsync(target, capture, "Samples", ct);
+            Assert.False(pendingOpen.IsCompleted);
+            if (admitScript)
+            {
+                script = RunAsync(session, "$null = 42", ct);
+            }
+        }
+        finally
+        {
+            barrier.Release();
+        }
+
+        Assert.Empty((await query).Errors);
+        var draft = await pendingOpen.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        if (script is not null)
+        {
+            Assert.Null(draft);
+            await script;
+        }
+        else
+        {
+            Assert.Equal(new[] { "4", "7", "9" }, Assert.IsType<InspectorCollectionEditDraft>(draft).Items);
+        }
+        Assert.Equal(new[] { 4, 7, 9 }, Samples(target));
+    }
+
+    private static object? UnwrapScalar(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+
+    private static int[] Samples(PSObject target) => Assert.IsType<int[]>(target.Properties["Samples"].Value);
+
+    private static PSObject ArrayTarget(Array array)
+    {
+        var target = new PSObject();
+        target.Properties.Add(new PSNoteProperty("Samples", array));
+        return target;
+    }
+
+    private static ObjectInspectionEntry Entry(ObjectInspectionSnapshot snapshot, string name) =>
+        Assert.Single(snapshot.SummaryEntries, entry => entry.Name == name);
+
+    private static ObjectInspectionNode Child(ObjectInspectionSnapshot snapshot, string name) =>
+        Assert.Single(Assert.Single(snapshot.Tree).Children, node => node.Name == name);
+
+    private static async Task<ObjectInspectionSnapshot> CaptureAsync(IPowerShellSession session, object target, CancellationToken ct) =>
+        Assert.IsType<ObjectInspectionSnapshot>(await session.InspectObjectAsync(target, false, null, 0, ct));
+
+    private static async Task<ExecutionSummary> RunAsync(IPowerShellSession session, string script, CancellationToken ct)
+    {
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script), ct);
+        ExecutionSummary? summary = null;
+        await foreach (var item in reader.ReadAllAsync(ct))
+        {
+            if (item is ExecutionCompletedEvent completed)
+            {
+                summary = completed.Summary;
+            }
+        }
+        Assert.NotNull(summary);
+        Assert.Empty(summary.Errors);
+        return summary;
+    }
+
+    public sealed class AdaptedArrayOwner
+    {
+        public int[] Samples { get; set; } = [4, 7];
+    }
+}

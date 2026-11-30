@@ -1254,6 +1254,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         try
         {
+            RetireInspectorCollectionDrafts();
             using var powerShell = System.Management.Automation.PowerShell.Create();
             powerShell.Runspace = _runspace;
             // Avoid command lookup, including module-qualified names. Preserve the old argument

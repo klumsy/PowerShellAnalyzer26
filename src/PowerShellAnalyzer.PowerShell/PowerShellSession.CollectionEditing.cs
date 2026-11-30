@@ -1,0 +1,369 @@
+using System.Globalization;
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public sealed partial class PowerShellSession
+{
+    private const int MaxEditableCollectionItems = 20;
+    private const int MaxEditableCollectionTextLength = 4096;
+    private const string CollectionChanged = "The collection, selection or runspace has changed. Reopen Edit Items from a fresh capture.";
+    private readonly ConditionalWeakTable<ObjectInspectionSnapshot, CollectionEditOwner> _collectionEditOwners = new();
+    private readonly ConditionalWeakTable<InspectorCollectionEditDraft, CollectionEditLease> _collectionEditLeases = new();
+    private long _collectionEditWriteVersion;
+
+    public async Task<InspectorCollectionEditDraft?> OpenInspectorCollectionEditAsync(object target,
+        ObjectInspectionSnapshot snapshot, string propertyName, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_collectionEditOwners.TryGetValue(snapshot, out var owner) || !ReferenceEquals(owner.Target, target) ||
+            owner.Slots.FirstOrDefault(slot => slot.Entry.Name == propertyName) is not { } captured)
+        {
+            return null;
+        }
+
+        Task reservation;
+        long executionVersion;
+        lock (_pipelineSync)
+        {
+            if (_disposed || _executionRequests != 0)
+            {
+                return null;
+            }
+            executionVersion = _executionRequestVersion;
+            reservation = _executionGate.WaitAsync(cancellationToken);
+        }
+
+        // A read-only Open may wait for background queries, but not cross a script admission.
+        await reservation.ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                lock (_pipelineSync)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (GetCollectionEditStamp() is not { } stamp || stamp.ExecutionVersion != executionVersion ||
+                        !IsCollectionRunspaceIdle() || !OwnsCollectionEdit(snapshot, owner) ||
+                        !MatchesCapturedSlot(target, captured))
+                    {
+                        return null;
+                    }
+                    var draft = new InspectorCollectionEditDraft(propertyName, captured.ElementType.Name,
+                        captured.ElementType == typeof(string),
+                        Array.AsReadOnly(captured.Values.Cast<object?>().Select(FormatCollectionItem).ToArray()));
+                    _collectionEditLeases.Add(draft, new(snapshot, owner, captured, stamp));
+                    return draft;
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
+    public async Task<InspectorCollectionEditResult> ApplyInspectorCollectionEditAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<string?> items, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_collectionEditLeases.TryGetValue(draft, out var lease))
+        {
+            return new(null, CollectionChanged);
+        }
+        if (!TryClaimCollectionEditGate())
+        {
+            return new(null, "Finish the running operation before applying collection changes.");
+        }
+
+        try
+        {
+            return await Task.Run(() => Apply(lease, draft, items, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
+    public void DiscardInspectorCollectionEdit(InspectorCollectionEditDraft draft)
+    {
+        lock (_pipelineSync)
+        {
+            _collectionEditLeases.Remove(draft);
+        }
+    }
+
+    private InspectorCollectionEditResult Apply(CollectionEditLease lease, InspectorCollectionEditDraft draft,
+        IReadOnlyList<string?> items, CancellationToken cancellationToken)
+    {
+        var (snapshot, owner, original, stamp) = lease;
+        if (items.Count != original.Values.Length)
+        {
+            return new(null, "This array has a fixed number of items.");
+        }
+
+        var replacement = Array.CreateInstance(original.ElementType, items.Count);
+        for (var index = 0; index < items.Count; index++)
+        {
+            if (!TryParseCollectionItem(items[index], original.ElementType, out var value))
+            {
+                return new(null, $"Item {index + 1} must be a valid {original.ElementType.Name} value.");
+            }
+            replacement.SetValue(value, index);
+        }
+        var updated = SameCollectionValues(replacement, original.Values) ? null :
+            ObjectInspectionService.ReplaceCapturedArray(snapshot, original.Entry, replacement);
+        var updatedSlots = updated is null ? null : AdvanceCollectionEditSlots(owner, original, updated, replacement);
+
+        // Linearize the last check and exact note assignment against new execution admission.
+        lock (_pipelineSync)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_collectionEditLeases.TryGetValue(draft, out var currentLease) || !ReferenceEquals(currentLease, lease) ||
+                GetCollectionEditStamp() != stamp || !IsCollectionRunspaceIdle() || !OwnsCollectionEdit(snapshot, owner) ||
+                !MatchesCapturedSlot(owner.Target, original))
+            {
+                _collectionEditLeases.Remove(draft);
+                return new(null, CollectionChanged);
+            }
+            _collectionEditLeases.Remove(draft);
+            if (updated is null || updatedSlots is null)
+            {
+                return new(snapshot, null);
+            }
+
+            original.Note.Value = replacement;
+            _collectionEditOwners.Remove(snapshot);
+            _collectionEditWriteVersion++;
+            _collectionEditOwners.Add(updated, owner with { Slots = updatedSlots });
+            if (_inspectorSnapshotOwners.TryGetValue(snapshot, out var inspectionOwner))
+            {
+                RememberInspectionOwner(updated, inspectionOwner);
+            }
+            return new(updated, null);
+        }
+    }
+
+    private static CollectionEditSlot[] AdvanceCollectionEditSlots(CollectionEditOwner owner, CollectionEditSlot original,
+        ObjectInspectionSnapshot updated, Array replacement)
+    {
+        var updatedEntry = updated.SummaryEntries.Single(entry => entry.Name == original.Entry.Name);
+        var updatedSlot = original with { Entry = updatedEntry, RawValue = replacement, Values = (Array)replacement.Clone() };
+        return owner.Slots.Select(slot => ReferenceEquals(slot, original) ? updatedSlot : slot).ToArray();
+    }
+
+    private bool TryClaimCollectionEditGate()
+    {
+        lock (_pipelineSync)
+        {
+            return !_disposed && _executionRequests == 0 && _executionGate.Wait(0);
+        }
+    }
+
+    private bool IsCollectionRunspaceIdle() => _runspace.RunspaceStateInfo.State == RunspaceState.Opened &&
+        _runspace.RunspaceAvailability == RunspaceAvailability.Available && !_runspace.Debugger.InBreakpoint;
+
+    private CollectionEditStamp? GetCollectionEditStamp()
+    {
+        lock (_pipelineSync)
+        {
+            return !_disposed && _executionRequests == 0 ? new(_executionRequestVersion, _collectionEditWriteVersion) : null;
+        }
+    }
+
+    private void RetireInspectorCollectionDrafts()
+    {
+        lock (_pipelineSync)
+        {
+            _collectionEditWriteVersion++;
+        }
+    }
+
+    private bool OwnsCollectionEdit(ObjectInspectionSnapshot snapshot, CollectionEditOwner owner) =>
+        _collectionEditOwners.TryGetValue(snapshot, out var current) && ReferenceEquals(owner, current);
+
+    private void TransferCollectionEdits(ObjectInspectionSnapshot before, ObjectInspectionSnapshot after)
+    {
+        if (_collectionEditOwners.TryGetValue(before, out var owner))
+        {
+            _collectionEditOwners.Remove(before);
+            _collectionEditOwners.Add(after, owner);
+        }
+    }
+
+    private ObjectInspectionSnapshot CaptureCollectionEdits(object target, ObjectInspectionSnapshot snapshot)
+    {
+        if (snapshot.IsPreview || target is not PSObject { BaseObject: PSCustomObject } || snapshot.Tree.Count != 1)
+        {
+            return snapshot;
+        }
+
+        var root = snapshot.Tree[0];
+        var entries = snapshot.SummaryEntries.ToArray();
+        var slots = new List<CollectionEditSlot>();
+        for (var index = 0; index < entries.Length; index++)
+        {
+            var entry = entries[index];
+            if (!entry.IsWritable || entry.IsError || entry.RawValue is not { } raw || UnwrapCollectionArray(raw) is not
+                { Length: > 0 and <= MaxEditableCollectionItems } array || !array.GetType().IsSZArray ||
+                array.GetType().GetElementType() is not { } elementType || !IsCollectionScalar(elementType))
+            {
+                continue;
+            }
+
+            var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
+            var branch = root.Children.FirstOrDefault(node => node.CapturedPath == path);
+            if (branch is not { HasCapturedCollectionItems: true, CollectionContinuation: null } ||
+                branch.Children.Count != array.Length || ReadCollectionNote(target, entry.Name) is not { } note ||
+                !ReferenceEquals(note.Value, raw))
+            {
+                continue;
+            }
+
+            var frozen = (Array)array.Clone();
+            if (!CapturedItemsMatch(path, branch, frozen))
+            {
+                continue;
+            }
+
+            var editable = entry with { CanEditCollection = true };
+            entries[index] = editable;
+            slots.Add(new(editable, note, raw, frozen, elementType));
+        }
+        if (slots.Count == 0)
+        {
+            return snapshot;
+        }
+
+        var captured = snapshot with { SummaryEntries = Array.AsReadOnly(entries) };
+        _collectionEditOwners.Add(captured, new(target, slots.ToArray()));
+        return captured;
+    }
+
+    private static bool CapturedItemsMatch(string path, ObjectInspectionNode branch, Array frozen)
+    {
+        for (var index = 0; index < frozen.Length; index++)
+        {
+            var value = frozen.GetValue(index);
+            var text = FormatCollectionItem(value);
+            var node = branch.Children[index];
+            if (value is float f && !float.IsFinite(f) || value is double d && !double.IsFinite(d) ||
+                text is { Length: > MaxEditableCollectionTextLength } ||
+                node.CapturedPath != CapturedPropertyPath.Index(path, index) || node.DisplayValue != (text ?? "<null>"))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static PSNoteProperty? ReadCollectionNote(object target, string propertyName) =>
+        target is PSObject { BaseObject: PSCustomObject } bag && bag.Members["PSExtended"] is PSMemberSet extended &&
+        extended.Members[propertyName] is PSNoteProperty { IsSettable: true, IsInstance: true } note &&
+        note.GetType() == typeof(PSNoteProperty) && note.Name == propertyName ? note : null;
+
+    private static Array? UnwrapCollectionArray(object value) => value switch
+    {
+        Array array => array,
+        PSObject { BaseObject: Array array } wrapper when
+            wrapper.TypeNames.SequenceEqual(new PSObject(array).TypeNames, StringComparer.Ordinal) &&
+            wrapper.Members["PSExtended"] is PSMemberSet extended && !extended.Members.Any(member => member.IsInstance) => array,
+        _ => null
+    };
+
+    private static bool MatchesCapturedSlot(object target, CollectionEditSlot captured)
+    {
+        if (!ReferenceEquals(ReadCollectionNote(target, captured.Entry.Name), captured.Note) ||
+            !ReferenceEquals(captured.Note.Value, captured.RawValue) ||
+            UnwrapCollectionArray(captured.RawValue) is not { } live)
+        {
+            return false;
+        }
+        return SameCollectionValues(live, captured.Values);
+    }
+
+    private static bool SameCollectionValues(Array leftArray, Array rightArray)
+    {
+        if (leftArray.Length != rightArray.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < leftArray.Length; index++)
+        {
+            var item = leftArray.GetValue(index);
+            var expected = rightArray.GetValue(index);
+            var same = (item, expected) switch
+            {
+                (float left, float right) => BitConverter.SingleToInt32Bits(left) == BitConverter.SingleToInt32Bits(right),
+                (double left, double right) => BitConverter.DoubleToInt64Bits(left) == BitConverter.DoubleToInt64Bits(right),
+                _ => Equals(item, expected)
+            };
+            if (!same)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static string? FormatCollectionItem(object? item) =>
+        item is IFormattable formatted ? formatted.ToString(null, CultureInfo.InvariantCulture) : item?.ToString();
+
+    private static bool IsCollectionScalar(Type type) => !type.IsEnum && Type.GetTypeCode(type) is
+        TypeCode.String or TypeCode.Boolean or TypeCode.Char or TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or
+        TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64 or
+        TypeCode.Single or TypeCode.Double or TypeCode.Decimal;
+
+    private static bool TryParseCollectionItem(string? text, Type elementType, out object? value)
+    {
+        value = null;
+        if (text?.Length > MaxEditableCollectionTextLength)
+        {
+            return false;
+        }
+        if (elementType == typeof(string))
+        {
+            value = text;
+            return true;
+        }
+        if (text is null)
+        {
+            return false;
+        }
+        value = Type.GetTypeCode(elementType) switch
+        {
+            TypeCode.Boolean when bool.TryParse(text, out var boolean) => boolean,
+            TypeCode.Char when char.TryParse(text, out var character) => character,
+            TypeCode.Byte => Number<byte>(text),
+            TypeCode.SByte => Number<sbyte>(text),
+            TypeCode.Int16 => Number<short>(text),
+            TypeCode.UInt16 => Number<ushort>(text),
+            TypeCode.Int32 => Number<int>(text),
+            TypeCode.UInt32 => Number<uint>(text),
+            TypeCode.Int64 => Number<long>(text),
+            TypeCode.UInt64 => Number<ulong>(text),
+            TypeCode.Single => Number<float>(text, NumberStyles.Float) is float f && float.IsFinite(f) ? f : null,
+            TypeCode.Double => Number<double>(text, NumberStyles.Float) is double d && double.IsFinite(d) ? d : null,
+            TypeCode.Decimal => Number<decimal>(text, NumberStyles.Float),
+            _ => null
+        };
+        return value is not null;
+
+        static object? Number<T>(string text, NumberStyles styles = NumberStyles.Integer) where T : INumberBase<T> =>
+            T.TryParse(text, styles, CultureInfo.InvariantCulture, out var number) ? number : null;
+    }
+
+    private readonly record struct CollectionEditStamp(long ExecutionVersion, long WriteVersion);
+    private sealed record CollectionEditOwner(object Target, CollectionEditSlot[] Slots);
+    private sealed record CollectionEditSlot(ObjectInspectionEntry Entry, PSNoteProperty Note, object RawValue,
+        Array Values, Type ElementType);
+    private sealed record CollectionEditLease(ObjectInspectionSnapshot Snapshot, CollectionEditOwner Owner,
+        CollectionEditSlot Slot, CollectionEditStamp Stamp);
+}

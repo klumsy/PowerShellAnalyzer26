@@ -56,6 +56,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     public string? Category { get; init; }
     public bool HasCapturedCollectionItems { get; init; }
     public string BrowseItemsLabel => $"Browse captured items in {Name}";
+    public bool CanEditCollection { get; init; }
+    public string EditItemsLabel => $"Edit items in {Name}";
 
     public bool IsEditable { get; }
 
@@ -72,7 +74,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     public bool SupportsInlineEditor => IsTextEditor || IsEnumEditor;
 
-    public string EditHelp => HasCapturedCollectionItems ? "Press Enter to browse captured items in Details."
+    public string EditHelp => CanEditCollection ? "Enter browses captured items. Ctrl or Cmd+Enter opens Edit Items."
+        : HasCapturedCollectionItems ? "Press Enter to browse captured items in Details."
         : CanReadLive ? "Getter not read. Use Read Selected to evaluate it."
         : IsReadOnly ? "Read-only value" : IsBooleanEditor ? "Toggle with Space" : "Press Enter to edit";
 

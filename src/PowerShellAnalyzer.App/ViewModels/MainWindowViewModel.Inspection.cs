@@ -285,9 +285,10 @@ public sealed partial class MainWindowViewModel
     private sealed record InspectorSelection(InspectorSelectionOrigin Origin, string? SheetPath, string? TreePath);
 
     private void ApplyInspectorSnapshot(RunspaceTabViewModel runspace, ObjectInspectionSnapshot snapshot, InspectorSelection? selection,
-        PropertyEntryViewModel? confirmedEdit = null)
+        PropertyEntryViewModel? confirmedEdit = null, ObjectInspectionSnapshot? displaySnapshot = null)
     {
-        runspace.CurrentInspectorSnapshot = snapshot;
+        runspace.InspectorSessionSnapshot = snapshot;
+        runspace.CurrentInspectorSnapshot = displaySnapshot ?? snapshot;
         runspace.InspectorTypeName = snapshot.TypeName;
         runspace.InspectorPreviewText = snapshot.DetailsText;
         runspace.InspectorRawText = snapshot.RawText;

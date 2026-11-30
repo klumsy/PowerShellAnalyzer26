@@ -1331,12 +1331,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool HasInspectionStatus => !string.IsNullOrEmpty(InspectionStatus);
     public bool HasDeferredInspectionNotice => InspectionStatus == DeferredInspectionStatus;
     public bool HasDeferredInspectorReads => CurrentInspectorSnapshot?.HasDeferredReads == true;
+    internal ObjectInspectionSnapshot? InspectorSessionSnapshot { get; set; }
 
     public ObjectInspectionSnapshot? CurrentInspectorSnapshot
     {
         get => _currentInspectorSnapshot;
         set
         {
+            if (value is null)
+            {
+                InspectorSessionSnapshot = null;
+            }
             if (SetProperty(ref _currentInspectorSnapshot, value))
             {
                 OnPropertyChanged(nameof(HasDeferredInspectorReads));

@@ -15,9 +15,20 @@ public sealed partial class PowerShellSession
         ArgumentNullException.ThrowIfNull(target);
         cancellationToken.ThrowIfCancellationRequested();
 
-        ObjectInspectionSnapshot InspectOwnedObject() => RememberInspectionOwner(
-            RunPrivateInspectorOperation(() => _objectInspection.Inspect(target, cancellationToken: cancellationToken,
-                evaluateDeferred: evaluateDeferred)), new(target, debuggerStop, debuggerFrame));
+        ObjectInspectionSnapshot InspectOwnedObject()
+        {
+            if (evaluateDeferred && debuggerStop is null)
+            {
+                RetireInspectorCollectionDrafts();
+            }
+            var snapshot = RunPrivateInspectorOperation(() => _objectInspection.Inspect(target,
+                cancellationToken: cancellationToken, evaluateDeferred: evaluateDeferred));
+            if (debuggerStop is null)
+            {
+                snapshot = CaptureCollectionEdits(target, snapshot);
+            }
+            return RememberInspectionOwner(snapshot, new(target, debuggerStop, debuggerFrame));
+        }
 
         ObjectInspectionSnapshot InspectPreview() =>
             _objectInspection.Inspect(target, previewOnly: true, cancellationToken: cancellationToken);
@@ -73,8 +84,17 @@ public sealed partial class PowerShellSession
             RunPrivateInspectorOperation(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (debuggerStop is null)
+                {
+                    RetireInspectorCollectionDrafts();
+                }
                 var updated = _objectInspection.ReadDeferredProperty(target, snapshot, propertyName, cancellationToken);
-                return updated is null ? null : RememberInspectionOwner(updated, owner);
+                if (updated is null)
+                {
+                    return null;
+                }
+                TransferCollectionEdits(snapshot, updated);
+                return RememberInspectionOwner(updated, owner);
             });
 
         if (debuggerStop is not null)
@@ -183,6 +203,10 @@ public sealed partial class PowerShellSession
                 }
 
                 property.Value = value;
+                if (debuggerStop is null)
+                {
+                    RetireInspectorCollectionDrafts();
+                }
                 return true;
             });
         }

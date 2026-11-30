@@ -7,4 +7,5 @@ public sealed record ObjectInspectionEntry(
     internal bool IsDeferred { get; init; }
     internal Type? DeferredGetterType { get; init; }
     public bool CanReadLive => DeferredGetterType is not null;
+    public bool CanEditCollection { get; init; }
 }

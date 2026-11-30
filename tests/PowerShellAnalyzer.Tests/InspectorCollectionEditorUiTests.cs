@@ -1,0 +1,387 @@
+using System.Management.Automation;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Input.Raw;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class InspectorCollectionEditorUiTests
+{
+    private const string ArrayPath = "$.Samples";
+    private const string ItemPath = "$.Samples[1]";
+    private const string OtherItemsPath = "$.OtherItems";
+
+    [AvaloniaTheory]
+    [InlineData(RawInputModifiers.Control)]
+    [InlineData(RawInputModifiers.Meta)]
+    public async Task KeyboardEditStagesValueAndOrderButCancelKeepsBothObjectSlots(RawInputModifiers modifier)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var fixture = await SeedAsync(shell);
+        var snapshot = fixture.Snapshot;
+        var row = Assert.Single(fixture.EditButton.GetVisualAncestors().OfType<ListBoxItem>());
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            Click(row, new Point(25, row.Bounds.Height / 2));
+            Assert.Same(row, fixture.Window.FocusManager!.GetFocusedElement());
+            Press(fixture.Window, Key.Enter, PhysicalKey.Enter, modifier);
+        });
+
+        var dialog = await FindDialogAsync(fixture.Window);
+        await StageReplacementAsync(dialog);
+        fixture.AssertUnchanged();
+        Click(DialogControl<Button>(dialog, "CollectionCancel"));
+        await WaitForDismissalAsync(fixture.Window, dialog);
+
+        Assert.Same(snapshot, fixture.Snapshot);
+        fixture.AssertUnchanged();
+        await fixture.BrowseAndSelectItemAsync();
+        AssertCapturedItems(fixture, "4", "7", "9");
+        await fixture.AssertClipboardSelectionAsync("7");
+    }
+
+    [AvaloniaFact]
+    public async Task ApplyReplacesOnlyFirstObjectSlotAndPreservesCapturedBranchAndClipboardSelection()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var fixture = await SeedAsync(shell);
+        var pagedSibling = await fixture.PageOtherItemsAsync();
+        var snapshot = fixture.Snapshot;
+        await fixture.BrowseAndSelectItemAsync();
+        AssertCapturedItems(fixture, "4", "7", "9");
+        var siblingPaths = fixture.BranchSiblingPaths();
+        Assert.True(siblingPaths.Length > 1);
+        await fixture.AssertClipboardSelectionAsync("7");
+
+        Click(fixture.EditButton);
+        var dialog = await FindDialogAsync(fixture.Window);
+        await StageReplacementAsync(dialog);
+        fixture.AssertUnchanged();
+        Assert.Same(snapshot, fixture.Snapshot);
+        Assert.True(fixture.HasSelectedItem("7"));
+        await CaptureAsync(dialog, "inspector-edit-items-dialog.png", shell.ContentRoot);
+
+        Click(DialogControl<Button>(dialog, "CollectionApply"));
+        await WaitForDismissalAsync(fixture.Window, dialog);
+        await UiTestHost.WaitForAsync(() => fixture.HasSelectedItem("10"));
+        Assert.NotSame(snapshot, fixture.Snapshot);
+        fixture.AssertApplied();
+        Assert.Equal(siblingPaths, fixture.BranchSiblingPaths());
+        AssertCapturedItems(fixture, "4", "10", "7");
+        Assert.Equal(pagedSibling, fixture.CapturedItems(OtherItemsPath));
+        await fixture.AssertClipboardSelectionAsync("10");
+        await CaptureAsync(fixture.Window, "inspector-edit-items-applied-220.png", shell.ContentRoot);
+    }
+
+    [AvaloniaFact]
+    public async Task SwitchingRunspacesAndBackInOneDispatchClosesAndCancelsOpenDraft()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var fixture = await SeedAsync(shell);
+        var vm = shell.ViewModel;
+        var originalRunspace = Assert.IsType<RunspaceTabViewModel>(vm.SelectedRunspace);
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var otherRunspace = Assert.Single(vm.Runspaces, item => !ReferenceEquals(item, originalRunspace));
+        vm.SelectedRunspace = originalRunspace;
+        await UiTestHost.WaitForAsync(() => fixture.RowAction("InspectorEditCollectionButton") is not null);
+
+        Click(fixture.EditButton);
+        var dialog = await FindDialogAsync(fixture.Window);
+        await StageReplacementAsync(dialog);
+        fixture.AssertUnchanged();
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            vm.SelectedRunspace = otherRunspace;
+            vm.SelectedRunspace = originalRunspace;
+        });
+        await WaitForDismissalAsync(fixture.Window, dialog);
+        Assert.Same(originalRunspace, vm.SelectedRunspace);
+        fixture.AssertUnchanged();
+        await UiTestHost.WaitForAsync(() => fixture.RowAction("InspectorEditCollectionButton") is not null);
+        await fixture.BrowseAndSelectItemAsync();
+        AssertCapturedItems(fixture, "4", "7", "9");
+    }
+
+    private static async Task<InspectorCollectionEditorWindow> FindDialogAsync(Window owner)
+    {
+        InspectorCollectionEditorWindow? dialog = null;
+        await UiTestHost.WaitForAsync(() => (dialog = owner.OwnedWindows.OfType<InspectorCollectionEditorWindow>()
+            .SingleOrDefault()) is { IsVisible: true });
+        Assert.NotNull(dialog);
+        Assert.Equal("InspectorCollectionEditorWindow", AutomationProperties.GetAutomationId(dialog));
+        Assert.Equal("Edit collection items", AutomationProperties.GetName(dialog));
+        Assert.Equal("Edit Collection Items", dialog.Title);
+        Assert.Equal("Samples", DialogControl<TextBlock>(dialog, "CollectionPropertyName").Text);
+        Assert.Equal("Element type: Int32", DialogControl<TextBlock>(dialog, "CollectionElementType").Text);
+        Assert.Equal("3 slots / Fixed size", DialogControl<TextBlock>(dialog, "CollectionSlotCount").Text);
+        return dialog;
+    }
+
+    private static async Task StageReplacementAsync(InspectorCollectionEditorWindow dialog)
+    {
+        var slots = DialogControl<ListBox>(dialog, "CollectionSlots");
+        var editor = DialogControl<TextBox>(dialog, "CollectionValue");
+        await UiTestHost.WaitForAsync(() => Slot(2) is { IsEffectivelyVisible: true, Bounds.Height: > 0 });
+        AssertSlots((0, "4"), (1, "7"), (2, "9"));
+        Click(Assert.IsType<ListBoxItem>(Slot(2)));
+        await UiTestHost.WaitForAsync(() => slots.SelectedIndex == 2 && editor.Text == "9");
+
+        Click(editor);
+        Assert.True(editor.IsFocused);
+        Press(dialog, Key.A, PhysicalKey.A, RawInputModifiers.Control, "a");
+        dialog.KeyTextInput("10");
+        await UiTestHost.WaitForAsync(() => editor.Text == "10");
+        AssertSlots((0, "4"), (1, "7"), (2, "10"));
+        Click(DialogControl<Button>(dialog, "CollectionMoveUp"));
+        await UiTestHost.WaitForAsync(() => slots.SelectedIndex == 1 &&
+            Slot(1) is { } moved && AutomationProperties.GetAutomationId(moved) == "CollectionSourceSlot2");
+        AssertSlots((0, "4"), (2, "10"), (1, "7"));
+        Assert.Equal("Slot [1] / Source [2]", DialogControl<TextBlock>(dialog, "CollectionSelectedIdentity").Text);
+
+        ListBoxItem? Slot(int index) => slots.ContainerFromIndex(index) as ListBoxItem;
+
+        void AssertSlots(params (int Source, string Value)[] expected)
+        {
+            Assert.Equal(expected.Length, slots.ItemCount);
+            for (var i = 0; i < expected.Length; i++)
+            {
+                var (source, value) = expected[i];
+                var slot = Assert.IsType<ListBoxItem>(Slot(i));
+                Assert.Equal($"CollectionSourceSlot{source}", AutomationProperties.GetAutomationId(slot));
+                Assert.Equal($"Slot [{i}], source [{source}]: {value}", AutomationProperties.GetName(slot));
+            }
+        }
+    }
+
+    private static T DialogControl<T>(Window dialog, string name) where T : Control =>
+        Assert.IsType<T>(dialog.FindControl<T>(name));
+
+    private static Task WaitForDismissalAsync(Window owner, Window dialog) =>
+        UiTestHost.WaitForAsync(() => !dialog.IsVisible && !owner.OwnedWindows.Contains(dialog));
+
+    private static void AssertCapturedItems(Fixture fixture, string first, string second, string third) =>
+        Assert.Equal(new (string?, string)[] { ("$.Samples[0]", first), (ItemPath, second), ("$.Samples[2]", third) },
+            fixture.CapturedItems());
+
+    private static async Task CaptureAsync(TopLevel window, string fileName, string contentRoot)
+    {
+        var path = await UiTestHost.CaptureAsync(window, fileName, contentRoot);
+        Assert.True(new FileInfo(path).Length > 0);
+    }
+
+    private static async Task<Fixture> SeedAsync(UiShellHandle shell)
+    {
+        var window = shell.Window;
+        window.Width = 700;
+        window.Height = 760;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.CommandText = """
+            Update-TypeData -TypeName PSA.InspectorCollectionEditorUi -DefaultDisplayPropertySet Name -Force
+            $shared = [int[]](4, 7, 9)
+            $first = [pscustomobject]@{
+                PSTypeName = 'PSA.InspectorCollectionEditorUi'; Name = 'First'; Samples = $shared; GetterReads = 0
+                OtherItems = [int[]](100..132)
+            }
+            $second = [pscustomobject]@{
+                PSTypeName = 'PSA.InspectorCollectionEditorUi'; Name = 'Second'; Samples = $shared; GetterReads = 0
+            }
+            $first, $second | Add-Member ScriptProperty Deferred {
+                $this.GetterReads = $this.GetterReads + 1
+                return 'evaluated'
+            }
+            $first
+            $second
+            """;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 2 &&
+            runspace.InspectorTargets.Count == 2);
+        var rows = runspace.ResultRows.Select(PSObject.AsPSObject).ToArray();
+        var (first, second) = (rows[0], rows[1]);
+        Assert.NotSame(first, second);
+        Assert.Equal("First", Note(first, "Name").Value);
+        Assert.Equal("Second", Note(second, "Name").Value);
+        Assert.IsType<PSScriptProperty>(first.Properties["Deferred"]);
+        Assert.IsType<PSScriptProperty>(second.Properties["Deferred"]);
+
+        var target = Assert.Single(runspace.InspectorTargets, item => ReferenceEquals(item.RawValue, first));
+        runspace.SelectedInspectorTarget = target;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.InspectedTarget, target) &&
+            runspace.InspectionRequest is null && runspace.CurrentInspectorSnapshot is { IsPreview: false });
+        var fixture = new Fixture(shell, runspace, target, first, second);
+        await UiTestHost.WaitForAsync(() => fixture.RowAction("InspectorEditCollectionButton") is not null);
+        Assert.Equal(700d, window.ClientSize.Width);
+        Assert.Equal(220d, window.FindControl<Border>("InspectorPane")!.Bounds.Width);
+        var edit = fixture.EditButton;
+        Assert.Equal("Edit items in Samples", AutomationProperties.GetName(edit));
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(fixture.Sheet, "PART_ContentPresenter");
+        Assert.True(IsInViewport(edit, viewport), "The Edit Items action must fit in the 220-DIP property sheet.");
+        Assert.Same(fixture.Original, CapturedArray(fixture.Snapshot));
+        Assert.True(Assert.Single(fixture.Snapshot.SummaryEntries, entry => entry.Name == "Deferred").CanReadLive);
+        fixture.AssertUnchanged();
+        return fixture;
+    }
+
+    private sealed class Fixture(UiShellHandle shell, RunspaceTabViewModel runspace, InspectorTargetViewModel target,
+        PSObject first, PSObject second)
+    {
+        private readonly InspectorToolView _inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(shell.Window);
+
+        public MainWindow Window => shell.Window;
+        public ObjectInspectionSnapshot Snapshot => Assert.IsType<ObjectInspectionSnapshot>(runspace.CurrentInspectorSnapshot);
+        public int[] Original { get; } = ReadArray(first);
+        public ListBox Sheet => _inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        public TreeView Tree => _inspector.FindControl<TreeView>("InspectorDetailsTree")!;
+        public Button EditButton => Assert.IsType<Button>(RowAction("InspectorEditCollectionButton"));
+
+        public Button? RowAction(string name, string property = "Samples") => Sheet.GetVisualDescendants().OfType<Button>().SingleOrDefault(button =>
+            button.Name == name && button.DataContext is PropertyEntryViewModel entry && entry.Name == property &&
+            button is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true, Bounds.Height: > 0, Bounds.Width: > 0 });
+
+        public void AssertUnchanged()
+        {
+            Assert.Same(Original, ReadArray(first));
+            AssertSiblingAndGettersUnchanged();
+        }
+
+        public void AssertApplied()
+        {
+            var replacement = ReadArray(first);
+            Assert.NotSame(Original, replacement);
+            Assert.Equal(new[] { 4, 10, 7 }, replacement);
+            Assert.Same(replacement, CapturedArray(Snapshot));
+            Assert.Same(target, runspace.SelectedInspectorTarget);
+            Assert.Same(target, runspace.InspectedTarget);
+            AssertSiblingAndGettersUnchanged();
+        }
+
+        private void AssertSiblingAndGettersUnchanged()
+        {
+            Assert.Same(Original, ReadArray(second));
+            Assert.Equal(new[] { 4, 7, 9 }, Original);
+            Assert.Equal(0, Assert.IsType<int>(Note(first, "GetterReads").Value));
+            Assert.Equal(0, Assert.IsType<int>(Note(second, "GetterReads").Value));
+        }
+
+        public async Task BrowseAndSelectItemAsync()
+        {
+            await BrowseAsync("Samples", ArrayPath);
+            await UiTestHost.WaitForAsync(() => Header(ItemPath) is { Bounds.Height: > 0 });
+            Click(await BringIntoTreeViewportAsync(Assert.IsAssignableFrom<Control>(Header(ItemPath))));
+            await UiTestHost.WaitForAsync(() => HasSelectedItem("7"));
+        }
+
+        public async Task<(string? Path, string Value)[]> PageOtherItemsAsync()
+        {
+            await BrowseAsync("OtherItems", OtherItemsPath);
+            Assert.Equal(20, CapturedItems(OtherItemsPath).Length);
+            Button? page = null;
+            await UiTestHost.WaitForAsync(() => (page = Tree.GetVisualDescendants().OfType<Button>().SingleOrDefault(button =>
+                button.Name == "InspectorCollectionPageButton" && button.IsEffectivelyVisible)) is { Bounds.Height: > 0 });
+            Click(await BringIntoTreeViewportAsync(Assert.IsType<Button>(page)));
+            await UiTestHost.WaitForAsync(() => Row(OtherItemsPath + "[32]") is { Bounds.Height: > 0 });
+            var items = CapturedItems(OtherItemsPath);
+            Assert.Equal(Enumerable.Range(0, 33).Select(index => ((string?)$"{OtherItemsPath}[{index}]", $"{100 + index}")), items);
+            return items;
+        }
+
+        private async Task BrowseAsync(string property, string path)
+        {
+            Click(Assert.IsType<Button>(RowAction("InspectorBrowseItemsButton", property)));
+            var tabs = _inspector.FindControl<TabControl>("InspectorDetailsTabs")!;
+            await UiTestHost.WaitForAsync(() => tabs.SelectedIndex == 0 && Row(path) is { IsExpanded: true, IsFocused: true });
+        }
+
+        private async Task<Control> BringIntoTreeViewportAsync(Control control)
+        {
+            var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(Tree, "PART_ContentPresenter");
+            control.BringIntoView();
+            await UiTestHost.WaitForAsync(() => IsInViewport(control, viewport));
+            return control;
+        }
+
+        public bool HasSelectedItem(string value) => Row(ItemPath) is { DataContext: PropertyNodeViewModel node } &&
+            ReferenceEquals(Tree.SelectedItem, node) && runspace.SelectedPropertyPath == ItemPath &&
+            runspace.SelectedPropertyValue == value;
+
+        public (string? Path, string Value)[] CapturedItems(string path = ArrayPath)
+        {
+            var row = Assert.IsType<TreeViewItem>(Row(path));
+            Assert.True(row.IsExpanded);
+            return Assert.IsType<PropertyNodeViewModel>(row.DataContext).Children
+                .Where(node => !node.IsCollectionPage).Select(node => (node.CapturedPath, node.DisplayValue)).ToArray();
+        }
+
+        public string?[] BranchSiblingPaths()
+        {
+            var root = Assert.Single(runspace.PropertyTree);
+            var branch = Assert.Single(root.Children, node => node.CapturedPath == ArrayPath);
+            Assert.Same(branch, Row(ArrayPath)?.DataContext);
+            return root.Children.Select(node => node.CapturedPath).ToArray();
+        }
+
+        public async Task AssertClipboardSelectionAsync(string value)
+        {
+            Assert.True(HasSelectedItem(value));
+            var pathLabel = _inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
+            Assert.Equal(ItemPath, pathLabel.Text);
+            Assert.Equal(ItemPath, ToolTip.GetTip(pathLabel));
+            var clipboard = Window.Clipboard!;
+            await clipboard.SetTextAsync("clipboard sentinel");
+            Click(_inspector.FindControl<Button>("InspectorCopyPathButton")!);
+            Assert.Equal(ItemPath, await clipboard.TryGetTextAsync());
+            Click(_inspector.FindControl<Button>("InspectorCopyValueButton")!);
+            Assert.Equal(value, await clipboard.TryGetTextAsync());
+        }
+
+        private TreeViewItem? Row(string path) => Tree.GetVisualDescendants().OfType<TreeViewItem>().SingleOrDefault(row =>
+            row.IsEffectivelyVisible && row.DataContext is PropertyNodeViewModel node && node.CapturedPath == path);
+
+        private Control? Header(string path) => Row(path) is { } row ? row.GetVisualDescendants().OfType<Control>()
+            .SingleOrDefault(control => control.Name == "PART_Header" && ReferenceEquals(control.TemplatedParent, row)) : null;
+    }
+
+    private static PSNoteProperty Note(PSObject value, string name) => Assert.IsType<PSNoteProperty>(value.Properties[name]);
+
+    private static object? Unwrap(object? value) => value is PSObject wrapper ? wrapper.BaseObject : value;
+
+    private static int[] ReadArray(PSObject value)
+    {
+        var note = Note(value, "Samples");
+        Assert.True(note.IsSettable);
+        return Assert.IsType<int[]>(Unwrap(note.Value));
+    }
+
+    private static int[] CapturedArray(ObjectInspectionSnapshot snapshot) => Assert.IsType<int[]>(Unwrap(
+        Assert.Single(snapshot.SummaryEntries, entry => entry.Name == "Samples").RawValue));
+
+    private static bool IsInViewport(Control control, Control viewport) =>
+        control.TranslatePoint(default, viewport) is { } origin &&
+        new Rect(viewport.Bounds.Size).Inflate(0.5).Contains(new Rect(origin, control.Bounds.Size));
+
+    private static void Click(Control control, Point? offset = null)
+    {
+        var window = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(control));
+        var point = control.TranslatePoint(offset ?? new Rect(control.Bounds.Size).Center, window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+    }
+
+    private static void Press(TopLevel window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers, string? symbol = null)
+    {
+        window.KeyPress(key, modifiers, physicalKey, symbol);
+        window.KeyRelease(key, modifiers, physicalKey, symbol);
+    }
+}

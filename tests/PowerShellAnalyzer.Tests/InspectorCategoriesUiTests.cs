@@ -29,6 +29,8 @@ public sealed class InspectorCategoriesUiTests
             1..64 | ForEach-Object { $data[('Field{0:00}' -f $_)] = "Reading $_" }
             [pscustomobject]$data
             """, 64);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is { IsPreview: false } &&
+            runspace.InspectionRequest is null);
         if (categorized)
         {
             view.Click(view.Layout);

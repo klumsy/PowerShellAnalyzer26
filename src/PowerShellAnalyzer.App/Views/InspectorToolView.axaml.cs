@@ -44,6 +44,7 @@ public partial class InspectorToolView : UserControl
             CancelColumnResize();
             CancelDetailsResize();
             CancelActiveEdit();
+            _retireInspectorCollection?.Invoke();
         };
     }
 
@@ -260,6 +261,14 @@ public partial class InspectorToolView : UserControl
         {
             e.Handled = true;
             await CopyPropertyTextAsync(text);
+            return;
+        }
+
+        if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta &&
+            e.Source is ListBoxItem { DataContext: PropertyEntryViewModel { CanEditCollection: true } collection })
+        {
+            e.Handled = true;
+            await ShowInspectorCollectionEditorAsync(collection);
             return;
         }
 

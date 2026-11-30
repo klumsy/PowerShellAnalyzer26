@@ -95,6 +95,39 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         };
     }
 
+    // The session supplies the validated replacement and its already captured owning entry.
+    public static ObjectInspectionSnapshot ReplaceCapturedArray(ObjectInspectionSnapshot snapshot,
+        ObjectInspectionEntry original, Array replacement)
+    {
+        var updated = original with { RawValue = replacement, Value = DescribeValue(replacement, evaluate: false) };
+        var entries = snapshot.SummaryEntries.Select(entry => ReferenceEquals(entry, original) ? updated : entry).ToArray();
+        var details = DescribePropertyBag(entries.Take(4));
+        var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, original.Name);
+        var tree = snapshot.Tree.Select(root => root with
+        {
+            DisplayValue = details,
+            Children = root.Children.Select(node => node.CapturedPath == path
+                ? node with
+                {
+                    DisplayValue = updated.Value,
+                    Children = replacement.Cast<object?>().Select((item, index) =>
+                    {
+                        var itemPath = CapturedPropertyPath.Index(path, index);
+                        return new ObjectInspectionNode(itemPath[path.Length..], item?.GetType().Name ?? "null",
+                            DescribeValue(item, evaluate: false), [], itemPath);
+                    }).ToArray()
+                }
+                : node).ToArray()
+        }).ToArray();
+        return snapshot with
+        {
+            SummaryEntries = Array.AsReadOnly(entries),
+            DetailsText = details,
+            RawText = DescribePropertyBag(entries),
+            Tree = tree
+        };
+    }
+
     private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, bool evaluate, CancellationToken cancellationToken)
     {
         private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);

@@ -1,0 +1,112 @@
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    internal InspectorCollectionContext? CaptureInspectorCollectionContext(PropertyEntryViewModel entry)
+    {
+        if (!entry.CanEditCollection || SelectedRunspace is not
+            {
+                InspectedTarget: { DebuggerScope: null } target,
+                InspectorSessionSnapshot: { IsPreview: false } authority,
+                CurrentInspectorSnapshot: { IsPreview: false } projection
+            } runspace)
+        {
+            return null;
+        }
+
+        var context = new InspectorCollectionContext(runspace, target, entry, authority, projection);
+        return IsInspectorCollectionContextCurrent(context) ? context : null;
+    }
+
+    internal bool IsInspectorCollectionContextCurrent(InspectorCollectionContext context) =>
+        !_isDisposing && ReferenceEquals(SelectedRunspace, context.Runspace) &&
+        ReferenceEquals(context.Runspace.SelectedInspectorTarget, context.Target) &&
+        ReferenceEquals(context.Runspace.InspectedTarget, context.Target) &&
+        ReferenceEquals(context.Runspace.InspectorSessionSnapshot, context.Authority) &&
+        ReferenceEquals(context.Runspace.CurrentInspectorSnapshot, context.Projection) &&
+        context.Runspace.InspectionRequest is null && !context.Runspace.IsWatchResumePending &&
+        CanInspectTargetLive(context.Runspace, context.Target) && context.Runspace.InspectorEntries.Contains(context.Entry);
+
+    internal Task<InspectorCollectionEditDraft?> OpenInspectorCollectionAsync(InspectorCollectionContext context,
+        CancellationToken cancellationToken) => context.Runspace.Session.OpenInspectorCollectionEditAsync(
+            context.Target.RawValue, context.Authority, context.Entry.Name, cancellationToken);
+
+    internal static void DiscardInspectorCollection(InspectorCollectionContext context, InspectorCollectionEditDraft draft) =>
+        context.Runspace.Session.DiscardInspectorCollectionEdit(draft);
+
+    internal void RefreshUnavailableInspectorCollection(InspectorCollectionContext context)
+    {
+        if (IsInspectorCollectionContextCurrent(context))
+        {
+            UpdateInspectorFromTarget(context.Runspace, force: true, evaluateDeferred: false);
+        }
+    }
+
+    internal async Task<string?> ApplyInspectorCollectionAsync(InspectorCollectionContext context, InspectorCollectionEditDraft draft,
+        IReadOnlyList<string?> items, CancellationToken cancellationToken)
+    {
+        if (!IsInspectorCollectionContextCurrent(context))
+        {
+            return "The collection is no longer selected.";
+        }
+
+        var result = await context.Runspace.Session.ApplyInspectorCollectionEditAsync(draft, items, cancellationToken)
+            .ConfigureAwait(false);
+        if (result.Snapshot is not { } updated)
+        {
+            return result.Error ?? "Could not apply the collection changes.";
+        }
+        if (ReferenceEquals(updated, context.Authority))
+        {
+            return null;
+        }
+
+        await _uiDispatcher.InvokeAsync(() =>
+        {
+            if (!cancellationToken.IsCancellationRequested && IsInspectorCollectionContextCurrent(context))
+            {
+                var runspace = context.Runspace;
+                context.IsPublishing = true;
+                try
+                {
+                    ApplyInspectorSnapshot(runspace, updated, CaptureInspectorSelection(runspace),
+                        displaySnapshot: PreserveOtherPagedBranches(context, updated));
+                }
+                finally
+                {
+                    context.IsPublishing = false;
+                }
+            }
+        });
+        return null;
+    }
+
+    private static ObjectInspectionSnapshot? PreserveOtherPagedBranches(InspectorCollectionContext context,
+        ObjectInspectionSnapshot updated)
+    {
+        if (ReferenceEquals(context.Authority, context.Projection) || context.Projection.Tree.Count != 1 ||
+            updated.Tree.Count != 1)
+        {
+            return null;
+        }
+
+        var root = updated.Tree[0];
+        var path = context.Entry.CapturedPath;
+        var branch = root.Children.Single(child => child.CapturedPath == path);
+        return updated with
+        {
+            Tree = [root with
+            {
+                Children = context.Projection.Tree[0].Children.Select(child => child.CapturedPath == path ? branch : child).ToArray()
+            }]
+        };
+    }
+
+    internal sealed record InspectorCollectionContext(RunspaceTabViewModel Runspace, InspectorTargetViewModel Target,
+        PropertyEntryViewModel Entry, ObjectInspectionSnapshot Authority, ObjectInspectionSnapshot Projection)
+    {
+        internal bool IsPublishing { get; set; }
+    }
+}

@@ -234,6 +234,16 @@ public interface IPowerShellSession : IAsyncDisposable
         DebugStopInfo? debuggerStop, int debuggerFrame, CancellationToken cancellationToken = default) =>
         Task.FromResult<ObjectInspectionSnapshot?>(null);
 
+    Task<InspectorCollectionEditDraft?> OpenInspectorCollectionEditAsync(object target, ObjectInspectionSnapshot snapshot,
+        string propertyName, CancellationToken cancellationToken = default) =>
+        Task.FromResult<InspectorCollectionEditDraft?>(null);
+
+    Task<InspectorCollectionEditResult> ApplyInspectorCollectionEditAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<string?> items, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new InspectorCollectionEditResult(null, "This runspace cannot edit the collection."));
+
+    void DiscardInspectorCollectionEdit(InspectorCollectionEditDraft draft) { }
+
     Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
         CancellationToken cancellationToken = default, DebugStopInfo? debuggerStop = null, int debuggerFrame = 0);
 }
