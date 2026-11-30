@@ -144,7 +144,7 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
-                AutomationProperties.HelpText="Type a name to select a visible file or folder. Press Enter to open or expand it."
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Page Up and Page Down move through visible rows. Press Enter to open or expand the selected row."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">

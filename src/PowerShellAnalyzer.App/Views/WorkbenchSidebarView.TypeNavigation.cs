@@ -47,9 +47,7 @@ public partial class WorkbenchSidebarView
             return;
         }
 
-        var rows = SidebarExplorerTree.GetVisualDescendants().OfType<TreeViewItem>()
-            .Where(row => row.IsEffectivelyVisible && row.Bounds.Height > 0 &&
-                row.DataContext is FileExplorerItemViewModel { IsPlaceholder: false }).ToArray();
+        var rows = GetExplorerNavigationRows();
         if (rows.Length == 0) return;
 
         var focused = FindRow(TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement());
@@ -70,12 +68,10 @@ public partial class WorkbenchSidebarView
         _explorerTypeNavigation = null;
         e.Handled = true;
         if (next is not { DataContext: FileExplorerItemViewModel item } || owner.CaptureExplorerRow(item) is not { } witness ||
-            !next.Focus(NavigationMethod.Directional) || !witness.IsCurrent())
+            !TryFocusExplorerNavigationRow(next, item, witness.IsCurrent))
         {
             return;
         }
-        SidebarExplorerTree.SetCurrentValue(TreeView.SelectedItemProperty, item);
-        ((Control?)FindExplorerHeader(next) ?? next).BringIntoView();
         _explorerTypeNavigation = new(owner, item, witness.IsCurrent, prefix, now);
 
         TreeViewItem? Find(string match, bool includeCurrent)
@@ -89,6 +85,22 @@ public partial class WorkbenchSidebarView
             }
             return null;
         }
+    }
+
+    private TreeViewItem[] GetExplorerNavigationRows() =>
+        SidebarExplorerTree.GetVisualDescendants().OfType<TreeViewItem>()
+            .Where(row => row.IsEffectivelyVisible && row.Bounds.Height > 0 &&
+                row.DataContext is FileExplorerItemViewModel { IsPlaceholder: false }).ToArray();
+
+    private bool TryFocusExplorerNavigationRow(TreeViewItem row, FileExplorerItemViewModel item, Func<bool> isCurrent)
+    {
+        if (!row.Focus(NavigationMethod.Directional) || !isCurrent())
+        {
+            return false;
+        }
+        SidebarExplorerTree.SetCurrentValue(TreeView.SelectedItemProperty, item);
+        ((Control?)FindExplorerHeader(row) ?? row).BringIntoView();
+        return true;
     }
 
     private sealed record ExplorerTypeNavigation(MainWindowViewModel Owner, FileExplorerItemViewModel Item,

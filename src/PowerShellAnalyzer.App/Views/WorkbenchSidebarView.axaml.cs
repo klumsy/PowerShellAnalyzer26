@@ -158,6 +158,12 @@ public partial class WorkbenchSidebarView : UserControl
     private async void OnExplorerKeyDown(object? sender, KeyEventArgs e)
     {
         TrackExplorerTypeNavigationKey(e);
+        if (e.Key is Key.PageDown or Key.PageUp && e.KeyModifiers == KeyModifiers.None &&
+            TryPageExplorer(e.Key == Key.PageDown ? 1 : -1))
+        {
+            e.Handled = true;
+            return;
+        }
         if (FindRow(e.Source)?.DataContext is not FileExplorerItemViewModel { IsPlaceholder: false } item ||
             DataContext is not MainWindowViewModel viewModel)
         {
@@ -306,9 +312,7 @@ public partial class WorkbenchSidebarView : UserControl
             return;
         }
 
-        var rows = SidebarExplorerTree.GetVisualDescendants().OfType<TreeViewItem>()
-            .Where(row => row.IsEffectivelyVisible && row.Bounds.Height > 0 &&
-                row.DataContext is FileExplorerItemViewModel { IsPlaceholder: false }).ToArray();
+        var rows = GetExplorerNavigationRows();
         if (rows.Length == 0)
         {
             if (!(ExplorerNewRootScriptButton.IsEffectivelyVisible && ExplorerNewRootScriptButton.Focus()) &&
