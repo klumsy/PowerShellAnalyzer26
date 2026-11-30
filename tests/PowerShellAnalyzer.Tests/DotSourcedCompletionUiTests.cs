@@ -219,6 +219,8 @@ public sealed class DotSourcedCompletionUiTests
             return _inner.ReadAllTextAsync(path, token);
         }
         public Task WriteAllTextAsync(string path, string text, CancellationToken token) => _inner.WriteAllTextAsync(path, text, token);
+        public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string path, string expectedText, string text, CancellationToken token) =>
+            _inner.WriteExistingTextIfUnchangedAsync(path, expectedText, text, token);
         public Task CreateNewTextAsync(string path, string text, CancellationToken token) => _inner.CreateNewTextAsync(path, text, token);
     }
 

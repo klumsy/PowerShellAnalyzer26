@@ -10,5 +10,9 @@ public interface IWorkspaceFileService
 
     Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
 
+    // Compare decoded text at the write boundary; never create a missing original.
+    Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
+        CancellationToken cancellationToken = default);
+
     Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
 }

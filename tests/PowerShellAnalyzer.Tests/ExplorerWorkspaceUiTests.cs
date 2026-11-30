@@ -336,6 +336,9 @@ public sealed class ExplorerWorkspaceUiTests
         public Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _inner.WriteAllTextAsync(filePath, content, cancellationToken);
 
+        public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
+            CancellationToken cancellationToken = default) => _inner.WriteExistingTextIfUnchangedAsync(filePath, expectedText, content, cancellationToken);
+
         public Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _inner.CreateNewTextAsync(filePath, content, cancellationToken);
     }

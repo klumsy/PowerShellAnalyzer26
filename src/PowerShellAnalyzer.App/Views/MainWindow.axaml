@@ -105,7 +105,7 @@
                           Command="{Binding CloseOtherDocumentsCommand}" CommandParameter="{Binding SelectedDocument}"/>
                 <Separator/>
                 <MenuItem Header="Save" Click="OnSaveMenuItemClick" InputGesture="Ctrl+S"/>
-                <MenuItem Header="Save All" Click="OnSaveAllMenuItemClick"/>
+                <MenuItem x:Name="SaveAllMenuItem" Header="Save All" Click="OnSaveAllMenuItemClick"/>
                 <MenuItem Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
                 <MenuItem x:Name="RevertFileMenuItem" Header="Revert File" Command="{Binding RevertSelectedDocumentCommand}"/>
                 <Separator/>
@@ -344,7 +344,7 @@
         <!-- Status bar -->
         <Border x:Name="MainStatusBar" DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="6,3">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center"
+                <TextBlock x:Name="WorkbenchStatusText" Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusText}"/>
                 <TextBlock Grid.Column="1" Classes="chrome" Text="{Binding SelectedRunspace.DebuggerFooterStatus}" VerticalAlignment="Center" Opacity="0.72"
                            MaxWidth="300" TextTrimming="CharacterEllipsis"/>

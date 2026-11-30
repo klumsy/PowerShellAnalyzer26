@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public enum UnsavedDocumentChoice
@@ -319,6 +321,7 @@ public sealed partial class MainWindowViewModel
 
     private async Task<bool> SaveDocumentAsync(DocumentTabViewModel document, bool saveAs, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!IsOpenDocument(document))
         {
             return false;
@@ -336,6 +339,7 @@ public sealed partial class MainWindowViewModel
     private async Task<bool> SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath,
         CancellationToken cancellationToken, bool createNew = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!IsOpenDocument(document) || string.IsNullOrWhiteSpace(filePath))
         {
             return false;
@@ -350,7 +354,18 @@ public sealed partial class MainWindowViewModel
         var (savedText, sourcePath) = (document.Text, document.SourcePath);
         try
         {
-            if (createNew)
+            if (PathsEqual(sourcePath, filePath))
+            {
+                var result = await _workspaceFileService.WriteExistingTextIfUnchangedAsync(filePath, document.LastSavedText, savedText, cancellationToken);
+                if (result != WorkspaceFileWriteResult.Saved)
+                {
+                    StatusText = result == WorkspaceFileWriteResult.Missing
+                        ? $"Save conflict: {document.Title} is missing. Use Save As to keep your edits in a new file."
+                        : $"Save conflict: {document.Title} changed on disk. Save As to a new file, or use File > Revert File.";
+                    return false;
+                }
+            }
+            else if (createNew)
             {
                 await _workspaceFileService.CreateNewTextAsync(filePath, savedText, cancellationToken);
             }
@@ -370,9 +385,7 @@ public sealed partial class MainWindowViewModel
             return false;
         }
 
-        document.SourcePath = filePath;
-        document.Title = Path.GetFileName(filePath);
-        document.IsDirty = document.Text != savedText;
+        document.MarkSaved(savedText, filePath);
         StatusText = document.IsDirty
             ? $"Saved {document.Title}; newer edits are still unsaved."
             : $"Saved {document.Title}.";

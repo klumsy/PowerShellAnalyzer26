@@ -1,3 +1,4 @@
+using System.Text;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
@@ -55,7 +56,76 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
             Directory.CreateDirectory(directory);
         }
 
-        await File.WriteAllTextAsync(filePath, content, cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(filePath, content, GetWriteEncoding(content), cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => WriteExistingTextCoreAsync(filePath, expectedText, content, cancellationToken), cancellationToken);
+
+    private static async Task<WorkspaceFileWriteResult> WriteExistingTextCoreAsync(string filePath, string expectedText, string content,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = Path.GetFullPath(filePath);
+        var encoding = GetWriteEncoding(content);
+        encoding.GetByteCount(content); // Fail on invalid text before making any destructive write.
+        cancellationToken.ThrowIfCancellationRequested();
+        var commitStarted = false;
+        try
+        {
+            // Keep the comparison and write on one handle. Unix sharing is advisory, not a compare-and-swap.
+            await using (var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.Asynchronous))
+            {
+                if (!await TextMatchesAsync(stream, expectedText, cancellationToken).ConfigureAwait(false))
+                {
+                    return WorkspaceFileWriteResult.Changed;
+                }
+
+                stream.Position = 0;
+                cancellationToken.ThrowIfCancellationRequested();
+                commitStarted = true;
+                // Finish a started commit rather than cancel mid-write and leave a partial file.
+                await using (var writer = new StreamWriter(stream, encoding, leaveOpen: true))
+                {
+                    await writer.WriteAsync(content).ConfigureAwait(false);
+                }
+                stream.SetLength(stream.Position);
+            }
+
+            // A rename or unlink can detach an open handle. Verify the path before marking the draft saved.
+            await using var visible = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+            return await TextMatchesAsync(visible, content, CancellationToken.None).ConfigureAwait(false)
+                ? WorkspaceFileWriteResult.Saved
+                : WorkspaceFileWriteResult.Changed;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            if (!commitStarted)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            return WorkspaceFileWriteResult.Missing;
+        }
+    }
+
+    private static async Task<bool> TextMatchesAsync(Stream stream, string text, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var buffer = new char[4096];
+        var offset = 0;
+        while (offset < text.Length)
+        {
+            var count = await reader.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, text.Length - offset)), cancellationToken).ConfigureAwait(false);
+            if (count == 0 || !buffer.AsSpan(0, count).SequenceEqual(text.AsSpan(offset, count)))
+            {
+                return false;
+            }
+
+            offset += count;
+        }
+
+        return await reader.ReadAsync(buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) == 0;
     }
 
     public async Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default)
@@ -63,7 +133,10 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         cancellationToken.ThrowIfCancellationRequested();
         await using var stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
             bufferSize: 4096, useAsync: true);
-        await using var writer = new StreamWriter(stream);
+        await using var writer = new StreamWriter(stream, GetWriteEncoding(content));
         await writer.WriteAsync(content.AsMemory(), cancellationToken).ConfigureAwait(false);
     }
+
+    // A leading literal BOM character needs a separate encoding preamble to round-trip.
+    private static Encoding GetWriteEncoding(string text) => new UTF8Encoding(text.StartsWith('\uFEFF'), throwOnInvalidBytes: true);
 }

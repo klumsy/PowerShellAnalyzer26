@@ -469,6 +469,9 @@ public sealed class DebuggerFrameNavigationUiTests
         public Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _files.WriteAllTextAsync(filePath, content, cancellationToken);
 
+        public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
+            CancellationToken cancellationToken = default) => _files.WriteExistingTextIfUnchangedAsync(filePath, expectedText, content, cancellationToken);
+
         public Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _files.CreateNewTextAsync(filePath, content, cancellationToken);
     }

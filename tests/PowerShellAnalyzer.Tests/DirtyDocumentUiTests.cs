@@ -478,5 +478,16 @@ public sealed partial class DirtyDocumentUiTests
 
             await _inner.CreateNewTextAsync(filePath, content, cancellationToken);
         }
+
+        public async Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
+            CancellationToken cancellationToken = default)
+        {
+            if (BeforeWrite is { } beforeWrite)
+            {
+                await beforeWrite();
+            }
+
+            return await _inner.WriteExistingTextIfUnchangedAsync(filePath, expectedText, content, cancellationToken);
+        }
     }
 }

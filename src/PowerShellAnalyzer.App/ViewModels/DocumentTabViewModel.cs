@@ -12,6 +12,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     {
         _title = title;
         _text = text;
+        LastSavedText = text;
         _sourcePath = sourcePath;
         BreakpointLines.CollectionChanged += (_, _) =>
         {
@@ -43,7 +44,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public string? SourcePath
     {
         get => _sourcePath;
-        set => SetProperty(ref _sourcePath, value);
+        internal set => SetProperty(ref _sourcePath, value);
     }
 
     private string? _workingCopyPath;
@@ -58,6 +59,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     internal event Action<string, string, IReadOnlyList<SourceTextEdit>?>? SourceTextEdited;
     internal long TextRevision { get; private set; }
+    // Disk baseline, not the current buffer: an asynchronous save may commit an older revision.
+    internal string LastSavedText { get; private set; }
 
     public string Text
     {
@@ -314,6 +317,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     {
         var previous = _text;
         _text = text;
+        LastSavedText = text;
         _sourcePath = sourcePath ?? _sourcePath;
         _workingCopyPath = null;
         _isDirty = false;
@@ -328,6 +332,14 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(DisplayTitle));
         OnPropertyChanged(nameof(StateSummary));
+    }
+
+    internal void MarkSaved(string text, string path)
+    {
+        LastSavedText = text;
+        SourcePath = path;
+        Title = Path.GetFileName(path);
+        IsDirty = !string.Equals(Text, text, StringComparison.Ordinal);
     }
 }
 

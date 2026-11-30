@@ -200,6 +200,8 @@ public sealed class DotSourcedDefinitionUiTests
         }
         public Task WriteAllTextAsync(string path, string content, CancellationToken token) =>
             _files.WriteAllTextAsync(path, content, token);
+        public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string path, string expectedText, string content, CancellationToken token) =>
+            _files.WriteExistingTextIfUnchangedAsync(path, expectedText, content, token);
         public Task CreateNewTextAsync(string path, string content, CancellationToken token) =>
             _files.CreateNewTextAsync(path, content, token);
     }
