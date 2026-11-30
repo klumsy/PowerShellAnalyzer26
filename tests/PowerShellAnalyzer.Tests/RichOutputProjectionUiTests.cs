@@ -83,7 +83,7 @@ public sealed class RichOutputProjectionUiTests
         var grid = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
         var source = runspace.HierarchicalResultsTreeSource!;
         var starts = 0;
-        var root = new HierarchicalResultNodeViewModel("0", "Fixture", "[1 item]", "outer", () =>
+        var root = new HierarchicalResultNodeViewModel("0", "Fixture", "[1 item]", "outer", _ =>
         {
             Interlocked.Increment(ref starts);
             worker.Wait();

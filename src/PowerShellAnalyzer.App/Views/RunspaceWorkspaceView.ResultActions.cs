@@ -82,7 +82,10 @@ public partial class RunspaceWorkspaceView
         if (copy)
         {
             e.Handled = true;
-            await CopyResultRowAsync(ResultRowClipboardText.Format(target.Row.Model!, grid.Source!));
+            if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
+            {
+                await CopyResultRowAsync(ResultRowClipboardText.Format(target.Row.Model!, grid.Source!));
+            }
         }
         else if (menu)
         {
@@ -135,19 +138,22 @@ public partial class RunspaceWorkspaceView
             return;
         }
 
-        // Capture the row, not its container or the selection at invocation time.
-        var text = ResultRowClipboardText.Format(target.Row.Model!, grid.Source!);
-        var copy = new MenuItem
-        {
-            Header = "Copy Row",
-            InputGesture = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
-        };
-        copy.Click += async (_, _) => await CopyResultRowAsync(text);
         var menu = new ContextMenu
         {
             Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom,
-            Items = { copy }
         };
+        if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
+        {
+            // Capture the row, not its container or the selection at invocation time.
+            var text = ResultRowClipboardText.Format(target.Row.Model!, grid.Source!);
+            var copy = new MenuItem
+            {
+                Header = "Copy Row",
+                InputGesture = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+            };
+            copy.Click += async (_, _) => await CopyResultRowAsync(text);
+            menu.Items.Add(copy);
+        }
         if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
         {
             var drill = new MenuItem { Header = action.Label, InputGesture = new KeyGesture(Key.Enter) };
@@ -155,13 +161,21 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(drill);
         }
 
-        menu.Closed += (_, _) => target.Control.ClearValue(ContextMenuProperty);
-        target.Control.ContextMenu = menu;
-        menu.Open(target.Control);
+        if (menu.Items.Count > 0)
+        {
+            menu.Closed += (_, _) => target.Control.ClearValue(ContextMenuProperty);
+            target.Control.ContextMenu = menu;
+            menu.Open(target.Control);
+        }
     }
 
     private (string Label, Action Run)? GetResultRowDrillAction(TreeDataGrid grid, RunspaceTabViewModel runspace, IRow row)
     {
+        if (row is IModelIndexableRow page && row.Model is HierarchicalResultNodeViewModel { IsContinuation: true, IsLoadingPage: false } next)
+        {
+            return ("Load more", () => _ = LoadHierarchyPageAsync(grid, runspace, page.ModelIndexPath, next));
+        }
+
         if (row.Model is ResultTreeNodeViewModel { Row: { } result } &&
             runspace.HierarchicalResultsTreeSource is { } hierarchy &&
             hierarchy.TryGetModelAt(new IndexPath(result.OutputIndex), out var root))
@@ -186,6 +200,39 @@ public partial class RunspaceWorkspaceView
         }
 
         return null;
+    }
+
+    private async void OnHierarchyLoadMoreClick(object? sender, RoutedEventArgs e)
+    {
+        var grid = HierarchicalResultsTreeGrid;
+        if (_trackedRunspace is { } runspace && FindResultActionRow(grid, sender, allowGridSelection: false) is { Row: IModelIndexableRow page } target &&
+            target.Row.Model is HierarchicalResultNodeViewModel { IsContinuation: true } next)
+        {
+            e.Handled = true;
+            await LoadHierarchyPageAsync(grid, runspace, page.ModelIndexPath, next);
+        }
+    }
+
+    private async Task LoadHierarchyPageAsync(TreeDataGrid grid, RunspaceTabViewModel runspace, IndexPath path,
+        HierarchicalResultNodeViewModel next)
+    {
+        if (!IsActiveResultGrid(grid, runspace) || DataContext is not MainWindowViewModel viewModel || grid.Rows is not { } rows)
+        {
+            return;
+        }
+
+        var focus = TopLevel.GetTopLevel(grid)?.FocusManager;
+        var priorFocus = focus?.GetFocusedElement();
+        var focusedPage = priorFocus is Control origin && grid.TryGetRow(origin, out var priorRow) && ReferenceEquals(priorRow.Model, next);
+        var successor = await viewModel.LoadNextHierarchyPageAsync(runspace, path, next);
+        if (focusedPage && successor is not null && ReferenceEquals(grid.Rows, rows) && IsActiveResultGrid(grid, runspace) &&
+            ReferenceEquals(grid.RowSelection?.SelectedItem, successor) &&
+            (ReferenceEquals(focus?.GetFocusedElement(), priorFocus) || focus?.GetFocusedElement() is null or TopLevel) &&
+            rows.ModelIndexToRowIndex(path) is >= 0 and var index &&
+            grid.RowsPresenter?.BringIntoView(index) is TreeDataGridRow row && ReferenceEquals(row.Model, successor))
+        {
+            row.TryGetCell(0)?.Focus();
+        }
     }
 
     private void OpenResultInHierarchy(RunspaceTabViewModel runspace, IndexPath path, HierarchicalResultNodeViewModel expected)

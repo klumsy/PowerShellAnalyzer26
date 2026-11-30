@@ -8,8 +8,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 internal static class ResultHierarchyProjection
 {
-    private const int MaxDepth = 4;
-    private const int MaxChildren = 24;
+    private const int PageSize = 24;
     private static readonly ObjectDisplayTextService PassiveLabels = new();
 
     public static HierarchicalResultNodeViewModel Project(int outputIndex, object? value)
@@ -17,7 +16,7 @@ internal static class ResultHierarchyProjection
         var name = IndexName(outputIndex);
         try
         {
-            return ProjectNode(name, value, depth: 0, ancestors: null, ResultHierarchyRowShape.Sequence);
+            return ProjectNode(name, value, ancestors: null, ResultHierarchyRowShape.Sequence);
         }
         catch (Exception error)
         {
@@ -26,7 +25,7 @@ internal static class ResultHierarchyProjection
     }
 
     private static HierarchicalResultNodeViewModel ProjectNode(
-        string name, object? value, int depth, Ancestor? ancestors, ResultHierarchyRowShape rowShape)
+        string name, object? value, Ancestor? ancestors, ResultHierarchyRowShape rowShape)
     {
         if (value is null)
         {
@@ -46,48 +45,41 @@ internal static class ResultHierarchyProjection
 
         var branch = type.IsValueType ? ancestors : new Ancestor(identity, ancestors);
         HierarchicalResultNodeViewModel Child(string childName, object? childValue, ResultHierarchyRowShape shape) =>
-            ProjectNode(childName, childValue, depth + 1, branch, shape);
+            ProjectNode(childName, childValue, branch, shape);
 
-        var canExpand = depth < MaxDepth;
         if (shape is IDictionary dictionary)
         {
             var count = dictionary.Count;
             return new(name, type.Name, DescribeCount(count), value,
-                canExpand && count > 0 ? () => ReadChildren(DictionaryChildren(), ResultHierarchyRowShape.Dictionary) : null,
-                shape: rowShape);
-
-            IEnumerable<HierarchicalResultNodeViewModel> DictionaryChildren()
-            {
-                // IDictionary's enumerator yields DictionaryEntry even for generic Dictionary<TKey, TValue>.
-                foreach (DictionaryEntry entry in dictionary)
+                count > 0 ? new PageReader(dictionary.GetEnumerator, (item, _) =>
                 {
-                    yield return Child(entry.Key?.ToString() ?? "<key>", entry.Value, ResultHierarchyRowShape.Dictionary);
-                }
-            }
+                    var entry = (DictionaryEntry)item!;
+                    return Child(entry.Key?.ToString() ?? "<key>", entry.Value, ResultHierarchyRowShape.Dictionary);
+                }, ResultHierarchyRowShape.Dictionary, IsPageableCollection(type)).Read : null,
+                shape: rowShape);
         }
 
         if (shape is IEnumerable sequence and not string and not XmlNode)
         {
             var count = (shape as ICollection)?.Count;
             return new(name, type.Name, count is int size ? DescribeCount(size) : "[Collection]", value,
-                canExpand && count != 0
-                    ? () => ReadChildren(sequence.Cast<object?>().Select((item, index) =>
-                        Child(IndexName(index), item, ResultHierarchyRowShape.Sequence)), ResultHierarchyRowShape.Sequence)
+                count != 0
+                    ? new PageReader(sequence.GetEnumerator, (item, index) => Child(IndexName(index), item, ResultHierarchyRowShape.Sequence),
+                        ResultHierarchyRowShape.Sequence, IsPageableCollection(type)).Read
                     : null, shape: rowShape);
         }
 
         var contents = SafeDisplay(value);
-        if (!canExpand || IsLeaf(type))
+        if (IsLeaf(type))
         {
             return new(name, type.Name, contents, value, shape: rowShape);
         }
 
         var properties = PSObject.AsPSObject(value).Properties
-            .Where(static property => !ResultPropertyReadPolicy.IsContextFree(property) || property.IsGettable)
-            .Take(MaxChildren + 1)
-            .ToArray();
+            .Where(static property => !ResultPropertyReadPolicy.IsContextFree(property) || property.IsGettable);
         return new(name, type.Name, contents, value,
-            properties.Length > 0 ? () => ReadChildren(properties.Select(ReadProperty), ResultHierarchyRowShape.Properties) : null,
+            properties.Any() ? new PageReader(properties.GetEnumerator, (item, _) => ReadProperty((PSPropertyInfo)item!),
+                ResultHierarchyRowShape.Properties, resumable: true).Read : null,
             shape: rowShape);
 
         HierarchicalResultNodeViewModel ReadProperty(PSPropertyInfo property)
@@ -110,29 +102,78 @@ internal static class ResultHierarchyProjection
         }
     }
 
-    private static IReadOnlyList<HierarchicalResultNodeViewModel> ReadChildren(
-        IEnumerable<HierarchicalResultNodeViewModel> children, ResultHierarchyRowShape shape)
+    private static bool IsPageableCollection(Type type)
     {
-        var rows = new List<HierarchicalResultNodeViewModel>();
-        try
+        if (type.IsArray || type == typeof(ArrayList) || type == typeof(Hashtable) ||
+            type == typeof(System.Collections.Specialized.OrderedDictionary) || type == typeof(SortedList))
         {
-            foreach (var row in children)
+            return true;
+        }
+
+        return type.IsGenericType && type.GetGenericTypeDefinition() is var definition &&
+            (definition == typeof(List<>) || definition == typeof(Dictionary<,>) ||
+             definition == typeof(SortedDictionary<,>) || definition == typeof(SortedList<,>));
+    }
+
+    private sealed class PageReader(Func<IEnumerator> start, Func<object?, int, HierarchicalResultNodeViewModel> project,
+        ResultHierarchyRowShape shape, bool resumable)
+    {
+        private IEnumerator? _cursor;
+        private int _index;
+
+        public IReadOnlyList<HierarchicalResultNodeViewModel> Read(CancellationToken lifetime)
+        {
+            var rows = new List<HierarchicalResultNodeViewModel>(PageSize + 1);
+            var retain = false;
+            try
             {
-                if (rows.Count == MaxChildren)
+                lifetime.ThrowIfCancellationRequested();
+                var hasNext = true;
+                if (_cursor is null)
                 {
-                    rows.Add(new("...", string.Empty, "More items not shown", shape: shape));
-                    break;
+                    _cursor = start();
+                    hasNext = _cursor.MoveNext();
                 }
 
-                rows.Add(row);
-            }
-        }
-        catch (Exception exception)
-        {
-            rows.Add(new("...", string.Empty, $"<error: {exception.Message}>", shape: shape));
-        }
+                while (hasNext && rows.Count < PageSize)
+                {
+                    lifetime.ThrowIfCancellationRequested();
+                    rows.Add(project(_cursor.Current, _index++));
+                    lifetime.ThrowIfCancellationRequested();
+                    hasNext = _cursor.MoveNext();
+                }
 
-        return rows;
+                if (hasNext)
+                {
+                    // Look ahead by one without projecting its value. Only known managed
+                    // enumerators are retained; arbitrary enumerables get one bounded preview.
+                    retain = resumable;
+                    rows.Add(retain ? HierarchicalResultNodeViewModel.Continuation(shape, Read) :
+                        new("...", string.Empty, "Preview limited to 24 items for this enumerable", isPlaceholder: true, shape: shape));
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException || !lifetime.IsCancellationRequested)
+            {
+                if (resumable && error is InvalidOperationException)
+                {
+                    // A versioned collection can invalidate the saved cursor between pages.
+                    // Do not publish the previously looked-ahead item or a partial page.
+                    rows.Clear();
+                }
+                rows.Add(new("...", string.Empty, $"<error: {error.Message}>", isPlaceholder: true, shape: shape));
+            }
+            finally
+            {
+                if (!retain)
+                {
+                    var released = _cursor;
+                    _cursor = null;
+                    (released as IDisposable)?.Dispose();
+                }
+            }
+
+            return rows;
+        }
     }
 
     private static string IndexName(int index) => index.ToString(CultureInfo.InvariantCulture);

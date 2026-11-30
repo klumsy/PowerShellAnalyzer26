@@ -11,15 +11,17 @@ public enum ResultHierarchyRowShape
 
 public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 {
-    private Func<IReadOnlyList<HierarchicalResultNodeViewModel>>? _loadChildren;
+    private Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? _loadChildren;
+    private Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? _loadNextPage;
     private bool _hasChildren;
+    private bool _isLoadingPage;
 
     public HierarchicalResultNodeViewModel(
         string name,
         string typeName,
         string contents,
         object? rawValue = null,
-        Func<IReadOnlyList<HierarchicalResultNodeViewModel>>? loadChildren = null,
+        Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? loadChildren = null,
         bool isPlaceholder = false,
         ResultHierarchyRowShape shape = ResultHierarchyRowShape.Sequence)
     {
@@ -47,9 +49,27 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 
     public bool IsPlaceholder { get; }
 
+    public bool IsContinuation { get; private init; }
+
+    public bool IsLoadingPage
+    {
+        get => _isLoadingPage;
+        private set
+        {
+            if (SetProperty(ref _isLoadingPage, value))
+            {
+                OnPropertyChanged(nameof(PageActionText));
+            }
+        }
+    }
+
+    public string PageActionText => IsLoadingPage ? "Loading..." : "Load more";
+
     public ResultHierarchyRowShape Shape { get; }
 
     public bool UsesKeyValueLayout => Shape == ResultHierarchyRowShape.Dictionary;
+
+    public bool UsesSpanningLayout => UsesKeyValueLayout || IsContinuation;
 
     public bool StartsBranch { get; private set; }
 
@@ -72,7 +92,22 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 
     public AvaloniaList<HierarchicalResultNodeViewModel> Children { get; } = [];
 
-    internal Func<IReadOnlyList<HierarchicalResultNodeViewModel>>? TakeLoader()
+    internal static HierarchicalResultNodeViewModel Continuation(
+        ResultHierarchyRowShape shape, Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>> readNext) =>
+        new("...", string.Empty, string.Empty, shape: shape) { IsContinuation = true, _loadNextPage = readNext };
+
+    internal Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? TakeNextPage()
+    {
+        var loader = _loadNextPage;
+        if (loader is not null)
+        {
+            _loadNextPage = null;
+            IsLoadingPage = true;
+        }
+        return loader;
+    }
+
+    internal Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? TakeLoader()
     {
         var loader = _loadChildren;
         _loadChildren = null;
@@ -88,6 +123,20 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
         }
         Children.AddRange(children);
         Children.RemoveAt(0);
+        HasChildren = Children.Count > 0;
+    }
+
+    internal void AppendPage(HierarchicalResultNodeViewModel continuation, IReadOnlyList<HierarchicalResultNodeViewModel> page)
+    {
+        var at = Children.Count - 1;
+        if (at < 0 || !ReferenceEquals(Children[at], continuation))
+        {
+            return;
+        }
+
+        // Insert first so earlier index paths and the parent's disclosure remain stable.
+        Children.InsertRange(at, page);
+        Children.RemoveAt(at + page.Count);
         HasChildren = Children.Count > 0;
     }
 }

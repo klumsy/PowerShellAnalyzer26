@@ -106,3 +106,16 @@ $topFiles = Get-ChildItem . -File | Select-Object -First 3
     Generation = 42
 }
 #endregion
+
+#region @5 Browse A Large Branch
+# Expand this dictionary in Hierarchy and use Load more to browse past the first 24 keys.
+$services = [ordered]@{}
+foreach ($number in 1..58) {
+    $services[('node-{0:D2}' -f $number)] = [pscustomobject]@{
+        Region  = @('North', 'West', 'Central')[($number - 1) % 3]
+        Online  = $number % 7 -ne 0
+        Latency = 18 + ($number * 11) % 57
+    }
+}
+$services
+#endregion

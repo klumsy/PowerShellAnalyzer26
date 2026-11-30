@@ -3599,6 +3599,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (runspace.SelectedResultExplorerMode == ResultExplorerMode.Hierarchical)
         {
+            if (runspace.SelectedHierarchicalResultNode is { IsContinuation: true })
+            {
+                runspace.SelectedResultSummaryText = "Press Enter or choose Load more to extend this branch.";
+                return;
+            }
             if (runspace.SelectedHierarchicalResultNode?.RawValue is null)
             {
                 runspace.SelectedResultSummaryText = totalCount == 0

@@ -10,6 +10,7 @@ internal static class ResultRowClipboardText
         ResultTreeNodeViewModel { Row: { } row } => JoinCells(
             source.Columns.Select(column => row[column.Header as string ?? string.Empty])),
         ResultTreeNodeViewModel group => group.Label,
+        HierarchicalResultNodeViewModel { IsContinuation: true } => string.Empty,
         HierarchicalResultNodeViewModel { UsesKeyValueLayout: true } node => JoinCells([node.Name, node.Contents]),
         HierarchicalResultNodeViewModel node => JoinCells([node.Name, node.TypeName, node.Contents]),
         _ => string.Empty

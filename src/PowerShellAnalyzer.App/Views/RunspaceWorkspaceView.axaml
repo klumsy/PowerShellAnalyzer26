@@ -24,11 +24,16 @@
           <TextBlock x:Name="HierarchyMiddleHeading" Text="{Binding MiddleHeading}"/>
         </Border>
         <TextBlock Grid.Row="1" x:Name="HierarchyMiddleText" Classes="hierarchy-value"
-                   Text="{Binding MiddleText}" ToolTip.Tip="{Binding MiddleText}"/>
+                   IsVisible="{Binding !IsContinuation}" Text="{Binding MiddleText}" ToolTip.Tip="{Binding MiddleText}"/>
+        <Button Grid.Row="1" x:Name="HierarchyLoadMoreButton" Classes="workbench toolbar"
+                Margin="4,0" HorizontalAlignment="Left" VerticalAlignment="Center" Focusable="False"
+                AutomationProperties.Name="Load more items in this Results branch" ToolTip.Tip="Load the next page (Enter on this row)"
+                IsVisible="{Binding IsContinuation}" IsEnabled="{Binding !IsLoadingPage}"
+                Content="{Binding PageActionText}" Click="OnHierarchyLoadMoreClick"/>
       </Grid>
     </DataTemplate>
     <DataTemplate x:Key="ResultsHierarchyContentsCell" x:DataType="vm:HierarchicalResultNodeViewModel">
-      <Grid RowDefinitions="Auto,25" ClipToBounds="True" IsVisible="{Binding !UsesKeyValueLayout}">
+      <Grid RowDefinitions="Auto,25" ClipToBounds="True" IsVisible="{Binding !UsesSpanningLayout}">
         <Border Classes="hierarchy-heading" IsVisible="{Binding StartsBranch}">
           <TextBlock x:Name="HierarchyLastHeading" Text="Contents"/>
         </Border>

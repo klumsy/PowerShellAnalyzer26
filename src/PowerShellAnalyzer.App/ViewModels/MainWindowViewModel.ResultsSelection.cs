@@ -228,21 +228,8 @@ public sealed partial class MainWindowViewModel
 
         async Task LoadAsync()
         {
-            IReadOnlyList<HierarchicalResultNodeViewModel> children;
-            try
-            {
-                children = await Task.Run(readBranch, lifetime).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception error)
-            {
-                children = [new("Unavailable", string.Empty, error.Message, isPlaceholder: true)];
-            }
-
-            if (_isDisposing || lifetime.IsCancellationRequested)
+            var children = await ReadHierarchyPageAsync(readBranch, lifetime).ConfigureAwait(false);
+            if (_isDisposing || lifetime.IsCancellationRequested || children is null)
             {
                 return;
             }
@@ -254,6 +241,66 @@ public sealed partial class MainWindowViewModel
                     node.CompleteLoading(children);
                 }
             }, DispatcherPriority.Background);
+        }
+    }
+
+    internal async Task<HierarchicalResultNodeViewModel?> LoadNextHierarchyPageAsync(
+        RunspaceTabViewModel runspace, IndexPath path, HierarchicalResultNodeViewModel continuation)
+    {
+        if (_isDisposing || !ReferenceEquals(SelectedRunspace, runspace) || !runspace.ShowHierarchicalResults || path.Count < 2 ||
+            runspace.HierarchicalResultsTreeSource is not { } source ||
+            !source.TryGetModelAt(path[..^1], out var parent) ||
+            !ReferenceEquals(parent.Children.LastOrDefault(), continuation) || parent.Children.Count - 1 != path[^1] ||
+            continuation.TakeNextPage() is not { } read)
+        {
+            return null;
+        }
+
+        var lifetime = runspace.ResultHistory.Token;
+        var page = await ReadHierarchyPageAsync(read, lifetime).ConfigureAwait(false);
+        if (_isDisposing || lifetime.IsCancellationRequested || page is null)
+        {
+            return null;
+        }
+
+        HierarchicalResultNodeViewModel? successor = null;
+        await _uiDispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposing || lifetime.IsCancellationRequested || !ReferenceEquals(runspace.HierarchicalResultsTreeSource, source) ||
+                !source.TryGetModelAt(path[..^1], out var currentParent) || !ReferenceEquals(currentParent, parent) ||
+                !ReferenceEquals(parent.Children.LastOrDefault(), continuation))
+            {
+                return;
+            }
+
+            var selection = source.RowSelection!;
+            var reveal = ReferenceEquals(SelectedRunspace, runspace) && runspace.ShowHierarchicalResults &&
+                ReferenceEquals(selection.SelectedItem, continuation);
+            parent.AppendPage(continuation, page);
+            if (reveal && page.FirstOrDefault() is { IsPlaceholder: false, IsContinuation: false } first &&
+                source.Rows.ModelIndexToRowIndex(path) >= 0)
+            {
+                selection.SelectedIndex = path;
+                successor = first;
+            }
+        }, DispatcherPriority.Background);
+        return successor;
+    }
+
+    private static async Task<IReadOnlyList<HierarchicalResultNodeViewModel>?> ReadHierarchyPageAsync(
+        Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>> read, CancellationToken lifetime)
+    {
+        try
+        {
+            return await Task.Run(() => read(lifetime), lifetime).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception error)
+        {
+            return [new("Unavailable", string.Empty, error.Message, isPlaceholder: true)];
         }
     }
 
