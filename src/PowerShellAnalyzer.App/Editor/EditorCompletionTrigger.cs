@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.Editor;
 internal static class EditorCompletionTrigger
 {
     public static bool IsCandidate(char character) =>
-        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';';
+        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',';
 
     public static bool IsEligible(string text, int caret)
     {
@@ -16,10 +16,11 @@ internal static class EditorCompletionTrigger
             return false;
         }
 
-        var possibleLoopLabel = text[typedOffset] == ' ' &&
+        var typed = text[typedOffset];
+        var possibleLoopLabel = typed == ' ' &&
             FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
-        // This new passive trigger does not opt into module or assembly discovery.
-        var script = possibleLoopLabel
+        // These passive triggers do not opt into module or assembly discovery.
+        var script = possibleLoopLabel || typed == ','
             ? PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors)
             : PowerShellScriptParseService.ParseEditorCompletionTrigger(text, out tokens, out errors);
         if (script is null)
@@ -28,6 +29,11 @@ internal static class EditorCompletionTrigger
         }
 
         var tokenAtEdit = FindTokenAtOffset(tokens, typedOffset);
+        if (typed == ',')
+        {
+            return tokenAtEdit?.Kind == TokenKind.Comma && OpensCommandArraySlot(script, errors, caret);
+        }
+
         if (tokenAtEdit?.Kind == TokenKind.Comment)
         {
             var start = tokenAtEdit.Extent.StartOffset;
@@ -52,7 +58,7 @@ internal static class EditorCompletionTrigger
             return false;
         }
 
-        return text[typedOffset] switch
+        return typed switch
         {
             ' ' => tokenAtEdit is null && OpensSpaceSlot(script, typedOffset, possibleLoopLabel),
             '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset),
@@ -157,6 +163,42 @@ internal static class EditorCompletionTrigger
         script.Find(node => node is StringConstantExpressionAst or ExpandableStringExpressionAst &&
             node.Parent is CommandAst or CommandParameterAst && ContainsOffset(node.Extent, offset),
             searchNestedScriptBlocks: true) is not null;
+
+    private static bool OpensCommandArraySlot(ScriptBlockAst script, ParseError[] errors, int caret)
+    {
+        // A complete array (including an existing next item) has no recovery
+        // node. Require the SDK parser's zero-width gap at the typed comma.
+        return errors is [{ ErrorId: "MissingExpression" } missing] &&
+            missing.Extent.StartOffset == caret && missing.Extent.EndOffset == caret &&
+            script.Find(node => node is ErrorExpressionAst { NestedAst.Count: > 0 } argument &&
+                argument.Extent.EndOffset == caret && argument.NestedAst.All(item => item is ConstantExpressionAst) &&
+                IsLastLiteralCommandArgument(script, argument), searchNestedScriptBlocks: true) is not null;
+    }
+
+    private static bool IsLastLiteralCommandArgument(ScriptBlockAst script, ErrorExpressionAst argument)
+    {
+        var (command, element) = argument.Parent switch
+        {
+            CommandAst parent => (parent, (Ast)argument),
+            CommandParameterAst { Parent: CommandAst parent } parameter when ReferenceEquals(parameter.Argument, argument) =>
+                (parent, (Ast)parameter),
+            _ => (null, null)
+        };
+        if (command is not { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0 } ||
+            !ReferenceEquals(command.CommandElements[^1], element) ||
+            command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
+            name.Extent.Text != name.Value ||
+            command.CommandElements.Any(part => part is VariableExpressionAst { Splatted: true }))
+        {
+            return false;
+        }
+
+        // The SDK can bind to drafts anywhere in the buffer on its argument
+        // path. Don't add a new automatic request for draft parameter metadata.
+        return script.Find(node => node is FunctionDefinitionAst definition &&
+                definition.Name.AsSpan(definition.Name.LastIndexOf(':') + 1).Equals(name.Value, StringComparison.OrdinalIgnoreCase),
+            searchNestedScriptBlocks: true) is null;
+    }
 
     private static bool OpensHashtableKey(ScriptBlockAst script, ParseError[] errors, string text, int offset)
     {

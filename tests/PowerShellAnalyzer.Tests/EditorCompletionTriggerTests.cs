@@ -53,4 +53,36 @@ public sealed class EditorCompletionTriggerTests
         Assert.Equal(' ', marked[caret - 1]);
         Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
     }
+
+    [Theory]
+    [InlineData("Get-ChildItem | Select-Object -Property Name,^ | Out-String", true)]
+    [InlineData("Get-Command -CommandType Alias,^", true)]
+    [InlineData("Get-Command -CommandType:Alias,^", true)]
+    [InlineData("Select-Object 'Name',Id,^ # keep", true)]
+    [InlineData("function Outer { Select-Object -Property Name,^ }", true)]
+    [InlineData("Select-Object -Property Name,^Id", false)]
+    [InlineData("Select-Object -Property Name,^ -Unique", false)]
+    [InlineData("Select-Object -Property Name,^,", false)]
+    [InlineData("Select-Object -Property $names,^", false)]
+    [InlineData("Select-Object @splat -Property Name,^", false)]
+    [InlineData("Select-Object -Property (Get-Item .),^", false)]
+    [InlineData("Select-Object -Property @{ Name='Test' },^", false)]
+    [InlineData("Select-Object -Property 'Name,^Id'", false)]
+    [InlineData("Write-Output \"$(Select-Object -Property Name,^)\"", false)]
+    [InlineData("Select-Object # -Property Name,^", false)]
+    [InlineData("$names = 'Name',^", false)]
+    [InlineData("Write-Output @(1,^)", false)]
+    [InlineData("[System.ValueTuple[int,^int]]", false)]
+    [InlineData("& $command -Property Name,^", false)]
+    [InlineData("function Invoke-Draft { param([ValidateSet([PsaValueGenerator])][string[]]$Mode) }\nInvoke-Draft -Mode Alpha,^", false)]
+    [InlineData("Invoke-Draft -Mode Alpha,^; function script:Invoke-Draft { param([string[]]$Mode) }", false)]
+    [InlineData("using <# guard #> module './not-loaded.psm1'\nSelect-Object -Property Name,^", false)]
+    [InlineData("[System.Int32, PsaAbsentAssembly]\nSelect-Object -Property Name,^", false)]
+    [InlineData("#requires -Modules PsaAbsentModule\nSelect-Object -Property Name,^", false)]
+    public void TriggersCommaOnlyForAnEmptyLiteralCommandArraySlot(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.True(EditorCompletionTrigger.IsCandidate(','));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
 }

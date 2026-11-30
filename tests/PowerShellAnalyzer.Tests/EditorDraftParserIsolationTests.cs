@@ -64,13 +64,15 @@ public sealed class EditorDraftParserIsolationTests
         });
     }
 
-    [Fact]
-    public void LoopLabelTriggerDoesNotInheritAmbientKeywords()
+    [Theory]
+    [InlineData("PsaAuditKeyword {}\n:outer while (1) { break ^}")]
+    [InlineData("PsaAuditKeyword {}\nGet-Command -CommandType Alias,^")]
+    public void GuardedPunctuationTriggerDoesNotInheritAmbientKeywords(string marked)
     {
         WithKeyword((keyword, count) =>
         {
-            const string prefix = "PsaAuditKeyword {}\n:outer while (1) { break ";
-            Assert.True(EditorCompletionTrigger.IsEligible(prefix + "}", prefix.Length));
+            var caret = marked.IndexOf('^');
+            Assert.True(EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
             Assert.Equal(0, count());
             Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
         });
