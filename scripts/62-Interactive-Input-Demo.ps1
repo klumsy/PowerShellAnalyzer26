@@ -1,4 +1,4 @@
-# In PowerShell Analyzer, use Ctrl+1, Ctrl+2, or Ctrl+3 to run a single example.
+# In PowerShell Analyzer, use Ctrl+1 through Ctrl+4 to run a single example.
 # Use made-up input for this demo.
 
 #region @1 Label a report
@@ -30,5 +30,21 @@ try {
 }
 finally {
     $sample.Dispose()
+}
+#endregion
+
+#region @4 Build a sample credential locally
+$demoCredential = Get-Credential -Title 'Demo credential' -UserName 'demo-operator' `
+    -Message 'Use a made-up password. This example does not sign in anywhere.'
+try {
+    [pscustomobject]@{
+        CredentialType     = $demoCredential.GetType().Name
+        UserNameCharacters = $demoCredential.UserName.Length
+        PasswordCharacters = $demoCredential.Password.Length
+    }
+}
+finally {
+    $demoCredential.Password.Dispose()
+    Remove-Variable demoCredential
 }
 #endregion

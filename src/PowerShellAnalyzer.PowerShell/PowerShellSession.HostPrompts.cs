@@ -61,6 +61,8 @@ public sealed partial class PowerShellSession
                     {
                         return false;
                     }
+                case HostPromptResponse.Credential credential when pending.Request.Kind == HostPromptKind.Credential:
+                    return TryAcceptHostCredential(owner, pending, credential);
                 default:
                     return false;
             }
@@ -94,7 +96,7 @@ public sealed partial class PowerShellSession
     }
 
     private HostPromptResponse WaitForHostReply(HostPromptKind kind, string title, string message,
-        IReadOnlyList<HostPromptChoice>? choices = null, int? defaultChoice = null)
+        IReadOnlyList<HostPromptChoice>? choices = null, int? defaultChoice = null, HostPromptCredential? credential = null)
     {
         HostInteraction owner;
         PendingHostPrompt pending;
@@ -116,7 +118,7 @@ public sealed partial class PowerShellSession
 
             FlushPendingConsoleBuffer();
             var request = new HostPromptRequest(Guid.NewGuid(), kind, LimitHostText(title, 256), LimitHostText(message, 2048),
-                choices ?? [], defaultChoice);
+                choices ?? [], defaultChoice) { Credential = credential };
             pending = new PendingHostPrompt(request);
             owner.Pending = pending;
             WriteEvent(owner.Writer, new HostPromptRequestedEvent(request, DateTimeOffset.UtcNow));
@@ -128,9 +130,11 @@ public sealed partial class PowerShellSession
             var received = pending.Reply.Task.GetAwaiter().GetResult();
             lock (_pipelineSync)
             {
-                if (received is null || owner.Retired || owner.Cancellation.IsCancellationRequested)
+                if (received is null || owner.Retired || owner.Cancellation.IsCancellationRequested ||
+                    (received is HostPromptResponse.Credential && (_disposed || !ReferenceEquals(_hostInteraction, owner))))
                 {
                     (received as HostPromptResponse.Secret)?.Value.Dispose();
+                    (received as HostPromptResponse.Credential)?.Password.Dispose();
                     throw new PipelineStoppedException();
                 }
                 return received;

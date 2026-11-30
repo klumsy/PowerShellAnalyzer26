@@ -173,13 +173,14 @@ public sealed class HostPromptIntegrationTests
     }
 
     [Fact]
-    public async Task UnsupportedCredentialsFailWithoutSupplyingAFakeValue()
+    public async Task NoninteractiveCredentialsFailWithoutSupplyingAFakeValue()
     {
         using var timeout = Deadline();
         await using var session = new PowerShellSession("credential-declined");
-        var run = await StartAsync(session, "Get-Credential -UserName 'synthetic' -Message 'Test only'", timeout.Token);
+        const string script = "$credential = Get-Credential -UserName 'synthetic' -Message 'Test only'; if ($null -ne $credential) { $credential.Password.Length }";
+        var run = new PromptRun(await session.ExecuteAsync(new ExecutionRequest(script), timeout.Token), timeout.Token);
         var summary = await run.CompleteAsync();
-        Assert.Contains(summary.Errors, error => error.Contains("does not yet support credential prompts", StringComparison.Ordinal));
+        Assert.Contains(summary.Errors, error => error.Contains("Interactive input is only available", StringComparison.Ordinal));
         Assert.Empty(summary.OutputObjects);
         Assert.DoesNotContain(run.Events, value => value is HostPromptRequestedEvent);
     }

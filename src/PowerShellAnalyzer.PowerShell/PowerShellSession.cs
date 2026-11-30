@@ -3183,7 +3183,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             session.ReadHostChoice(caption, message, choices, defaultChoice);
 
         public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName) =>
-            throw new HostException("This host does not yet support credential prompts.");
+            PromptForCredential(caption, message, userName, targetName, PSCredentialTypes.Default, PSCredentialUIOptions.Default);
 
         public override PSCredential PromptForCredential(
             string caption,
@@ -3192,7 +3192,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             string targetName,
             PSCredentialTypes allowedCredentialTypes,
             PSCredentialUIOptions options) =>
-            throw new HostException("This host does not yet support credential prompts.");
+            session.ReadHostCredential(caption, message, userName, targetName, allowedCredentialTypes, options);
 
         public override string ReadLine() => session.ReadHostLine("PowerShell input", string.Empty);
 

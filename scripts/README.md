@@ -10,7 +10,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `50-Chart-Demo.ps1`: chart-friendly data for `Out-PSAchart`.
 - `60-Help-And-Html-Demo.ps1`: rich help HTML through `Get-HelpAsHtml`.
 - `61-Command-Hover-Demo.ps1`: press `Ctrl+1` to load a demo function with local help. Hover over its call in the second region to see its synopsis, press `F1` for the full help view, or press `Ctrl+2` to inspect its station records.
-- `62-Interactive-Input-Demo.ps1`: `Ctrl+1` names a report, `Ctrl+2` asks whether to mark it reviewed, and `Ctrl+3` collects masked input and reports only its length. Use made-up input.
+- `62-Interactive-Input-Demo.ps1`: `Ctrl+1` names a report, `Ctrl+2` asks whether to mark it reviewed, `Ctrl+3` collects masked input, and `Ctrl+4` demonstrates `Get-Credential`. Use made-up input. The last two regions report lengths only, not the values.
 - `70-Provider-And-Files-Demo.ps1`: filesystem/provider-focused objects.
 - `80-Results-Grouping-And-Hierarchy-Demo.ps1`: mixed and nested results. Run `Ctrl+4`, switch to Hierarchy, and expand the root, dictionary key `0`, and list index `0` to compare the Key/Value and Index/Class/Contents layouts. `Ctrl+5` demonstrates Load more in a 58-key dictionary.
 - `90-Fleet-Briefing-Demo.ps1`: one synthetic fleet dataset for the Results Explorer, property grid, XML viewer, native chart, and styled HTML briefing. Run `Ctrl+1` first, then `Ctrl+2` through `Ctrl+4`; select the corresponding output tab.

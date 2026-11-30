@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -22,6 +23,7 @@ public partial class HostPromptCard : UserControl
     {
         InitializeComponent();
         HostPromptInput.MaxLength = HostPromptRequest.MaximumInputLength;
+        HostCredentialUserName.MaxLength = HostPromptRequest.MaximumUserNameLength;
         AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         HostPromptChoices.SelectionChanged += (_, _) => UpdatePromptActions();
         AttachedToVisualTree += (_, _) => AttachEnterTracking();
@@ -36,7 +38,7 @@ public partial class HostPromptCard : UserControl
     {
         _shown = prompt;
         _submitted = false;
-        ClearInput();
+        ClearDraft();
         HostPromptChoices.IsDropDownOpen = false;
         HostPromptChoices.ItemsSource = prompt?.Choices;
         // A suggested default is not a selection.
@@ -45,18 +47,53 @@ public partial class HostPromptCard : UserControl
             ? $"Default: {prompt.Choices[suggested].Label}"
             : "Select an option";
         PromptTitle.Text = prompt?.Title;
-        PromptMessage.Text = prompt?.Message;
-        PromptMessage.IsVisible = !string.IsNullOrWhiteSpace(prompt?.Message);
         var choice = prompt?.Kind == HostPromptKind.Choice;
+        var credential = prompt?.Kind == HostPromptKind.Credential;
+        var credentialDetails = credential ? prompt?.Credential : null;
+        PromptMessage.Text = FormatPromptDetail(prompt?.Message, credentialDetails?.TargetName);
+        PromptMessage.IsVisible = !string.IsNullOrWhiteSpace(PromptMessage.Text);
         HostPromptChoices.IsVisible = choice;
         HostPromptInput.IsVisible = !choice;
-        HostPromptInput.PasswordChar = prompt?.Kind == HostPromptKind.SecureText ? '\u25CF' : default;
-        AutomationProperties.SetName(HostPromptInput, prompt?.Title ?? "PowerShell input");
+        HostPromptInput.PasswordChar = credential || prompt?.Kind == HostPromptKind.SecureText ? '\u25CF' : default;
+        AutomationProperties.SetName(HostPromptInput, credential ? "Password" : prompt?.Title ?? "PowerShell input");
+        HostCredentialUserName.IsVisible = CredentialUserNameLabel.IsVisible = CredentialPasswordLabel.IsVisible = credential;
+        HostCredentialUserName.IsReadOnly = credentialDetails?.IsUserNameReadOnly == true;
+        HostCredentialUserName.Text = credentialDetails?.UserName ?? string.Empty;
+
+        // Give both credential fields the same full-width input column, with actions below.
+        Grid.SetColumnSpan(PromptFields, credential ? 3 : 1);
+        Grid.SetRow(HostPromptSend, credential ? 1 : 0);
+        Grid.SetRow(HostPromptStop, credential ? 1 : 0);
+        PromptEntry.RowSpacing = credential ? 3 : 0;
         IsVisible = prompt is not null;
         UpdatePromptActions();
     }
 
-    internal void FocusInput() => (_shown?.Kind == HostPromptKind.Choice ? (Control)HostPromptChoices : HostPromptInput).Focus();
+    private static string? FormatPromptDetail(string? message, string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return message;
+        }
+
+        // Keep the untrusted target on the same logical line as its attribution.
+        var displayTarget = string.Concat(target.Select(character => char.IsControl(character) ||
+            char.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+            ? ' ' : character));
+        var context = $"Script-supplied target: {displayTarget}";
+        return string.IsNullOrWhiteSpace(message) ? context : $"{context}\n{message}";
+    }
+
+    internal void FocusInput()
+    {
+        Control input = _shown?.Kind switch
+        {
+            HostPromptKind.Choice => HostPromptChoices,
+            HostPromptKind.Credential when string.IsNullOrWhiteSpace(HostCredentialUserName.Text) => HostCredentialUserName,
+            _ => HostPromptInput
+        };
+        input.Focus();
+    }
 
     private void UpdatePromptActions()
     {
@@ -129,7 +166,19 @@ public partial class HostPromptCard : UserControl
             return;
         }
 
-        if (e.KeyModifiers == KeyModifiers.None && HostPromptSend.IsEnabled &&
+        if (e.KeyModifiers != KeyModifiers.None)
+        {
+            return;
+        }
+
+        if (_shown?.Kind == HostPromptKind.Credential && HostCredentialUserName.IsFocused)
+        {
+            e.Handled = true;
+            HostPromptInput.Focus();
+            return;
+        }
+
+        if (HostPromptSend.IsEnabled &&
             (HostPromptInput.IsFocused || HostPromptChoices.IsFocused && !HostPromptChoices.IsDropDownOpen))
         {
             e.Handled = true;
@@ -146,7 +195,7 @@ public partial class HostPromptCard : UserControl
             return;
         }
 
-        if (prompt.Kind == HostPromptKind.SecureText)
+        if (prompt.Kind is HostPromptKind.SecureText or HostPromptKind.Credential)
         {
             using var secret = new SecureString();
             foreach (var character in HostPromptInput.Text ?? string.Empty)
@@ -154,7 +203,23 @@ public partial class HostPromptCard : UserControl
                 secret.AppendChar(character);
             }
             ClearInput();
-            _submitted = SubmitPrompt?.Invoke(prompt, new HostPromptResponse.Secret(secret)) == true;
+            HostPromptResponse response = prompt.Kind == HostPromptKind.Credential
+                ? new HostPromptResponse.Credential(HostCredentialUserName.Text ?? string.Empty, secret)
+                : new HostPromptResponse.Secret(secret);
+            var submitted = SubmitPrompt?.Invoke(prompt, response) == true;
+            if (!ReferenceEquals(_shown, prompt))
+            {
+                return;
+            }
+            _submitted = submitted;
+            if (prompt.Kind == HostPromptKind.Credential)
+            {
+                CredentialError.IsVisible = !submitted;
+                if (submitted)
+                {
+                    ClearTextBox(HostCredentialUserName);
+                }
+            }
         }
         else if (prompt.Kind == HostPromptKind.Choice && HostPromptChoices.SelectedItem is HostPromptChoice choice)
         {
@@ -175,22 +240,44 @@ public partial class HostPromptCard : UserControl
     {
         if (_shown is { } prompt && !_submitted && StopPromptAsync is { } stop)
         {
-            ClearInput();
+            // Keep focus inside the card when its Cancel button is about to become disabled.
+            // The workspace can then restore the REPL unless the user moves focus elsewhere.
+            if (HostPromptStop.IsFocused)
+            {
+                FocusInput();
+            }
+            ClearDraft();
             _submitted = true;
             UpdatePromptActions();
             if (!await stop(prompt) && ReferenceEquals(_shown, prompt))
             {
+                if (prompt.Credential is { IsUserNameReadOnly: true } credential)
+                {
+                    HostCredentialUserName.Text = credential.UserName;
+                }
                 _submitted = false;
                 UpdatePromptActions();
             }
         }
     }
 
+    private void ClearDraft()
+    {
+        ClearInput();
+        ClearTextBox(HostCredentialUserName);
+        CredentialError.IsVisible = false;
+    }
+
     private void ClearInput()
     {
-        HostPromptInput.Text = string.Empty;
-        HostPromptInput.SelectionStart = HostPromptInput.SelectionEnd = 0;
-        HostPromptInput.CaretIndex = 0;
+        ClearTextBox(HostPromptInput);
         HostPromptInput.RevealPassword = false;
+    }
+
+    private static void ClearTextBox(TextBox textBox)
+    {
+        textBox.Text = string.Empty;
+        textBox.SelectionStart = textBox.SelectionEnd = 0;
+        textBox.CaretIndex = 0;
     }
 }
