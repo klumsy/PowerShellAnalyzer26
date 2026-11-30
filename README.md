@@ -2,6 +2,8 @@
 
 **Our PowerShell workbench, rebuilt twenty years on. Explore the object pipeline directly from the REPL.**
 
+[Download v1.0.0 for macOS, Windows, or Linux](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.0.0). See the [release guide](docs/releases/v1.0.0.md) for launch instructions, dependencies, and signing status.
+
 In 2006, when PowerShell was still known as Monad, our workbench took its cues from SQL Query Analyzer. PowerShell's pipeline carries rich objects with types, properties, and nested values, and Analyzer could bind those objects directly to a property grid. The same results could become grouped tables, expandable object trees, charts and graphs, or HTML reports. You could inspect a single value and then zoom back out to see patterns across the whole result set. It brought rich, mixed output to an interactive shell years before Jupyter notebooks made that style of working familiar to a wider audience. [Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/)
 
 The original design brought the object pipeline into the REPL (read, evaluate, print, loop). Run a small piece of code, inspect what it returned, and decide what to try next while the result is still in front of you. The numbered shortcuts borrowed an idea from real-time strategy games, where players assign groups of units to number keys and recall them instantly. In Analyzer, the groups are sections of a script. Assign a section with `#region @1` through `#region @9` and run it with the matching shortcut whenever you need fresh feedback.
@@ -42,9 +44,6 @@ All four screenshots use [the Fleet Briefing demo](scripts/90-Fleet-Briefing-Dem
 
 These screenshots show where the rewrite's layout and object-first REPL came from: a console above the script editor, a property grid alongside it, and dedicated views for the same pipeline output.
 
-<details>
-<summary>Compare with three screenshots from the original PowerShell Analyzer</summary>
-
 ![Original PowerShell Analyzer console, XML script, and property grid](docs/screenshots/original-console.png)
 
 *The original REPL: script below, console above, and the live XML object's properties on the right.*
@@ -56,8 +55,6 @@ These screenshots show where the rewrite's layout and object-first REPL came fro
 ![Original PowerShell Analyzer 3D stacked chart and property inspector](docs/screenshots/original-chart.png)
 
 *The original Chart tab, fed by piping process metrics to `Out-PSAchart`.*
-
-</details>
 
 ## How it is put together
 
@@ -91,6 +88,8 @@ dotnet test PowerShellAnalyzer26.sln -c Release
 ```
 
 The starter snippets and test fixtures are included in the clone. The app and tests may create local outputs such as screenshots, debug scripts, and chart exports under `Agentworking/`. Git ignores that directory, build outputs, and test results.
+
+To reproduce the binary ZIPs on macOS, install [`jq`](https://jqlang.org/download/), make sure the pinned .NET SDK is on `PATH`, and run `bash eng/package-release.sh`. It cross-publishes the three self-contained builds and writes the archives and SHA-256 checksums under `artifacts/releases/<version>/`. The macOS bundle is ad-hoc signed, not notarized.
 
 ### Avalonia and optional Developer Tools
 
