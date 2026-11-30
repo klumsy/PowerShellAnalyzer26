@@ -5,4 +5,7 @@ public sealed record ExecutionSummary(
     bool WasStopped,
     IReadOnlyList<object?> OutputObjects,
     IReadOnlyList<string> Errors,
-    DebugStopInfo? DebugStopInfo = null);
+    DebugStopInfo? DebugStopInfo = null)
+{
+    public DebugResumeActionKind? DebuggerResumeAction { get; init; }
+}

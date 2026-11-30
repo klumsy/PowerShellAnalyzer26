@@ -667,13 +667,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 frameIndex).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                ApplyDebuggerExecutionSummary(runspace, stop, summary, commandText);
+                if (summary.DebuggerResumeAction is null)
+                {
+                    ApplyDebuggerExecutionSummary(runspace, stop, summary, commandText);
+                }
+
                 if (runspace.CommandText == commandText)
                 {
                     runspace.CommandText = string.Empty;
                 }
             });
-            await RefreshPromptAsync(runspace).ConfigureAwait(false);
+            if (summary.DebuggerResumeAction is null)
+            {
+                await RefreshPromptAsync(runspace).ConfigureAwait(false);
+            }
+
             return;
         }
 
