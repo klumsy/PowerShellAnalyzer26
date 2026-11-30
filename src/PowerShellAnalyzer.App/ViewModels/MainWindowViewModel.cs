@@ -3830,11 +3830,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 new TextColumn<ResultTreeNodeViewModel, string>(
                     firstColumn,
                     node => node.GetCell(firstColumn, firstColumn),
-                    width: new GridLength(1.45, GridUnitType.Star),
+                    width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: false, 0),
                     options: new TextColumnOptions<ResultTreeNodeViewModel>
                     {
                         IsTextSearchEnabled = true,
-                        MinWidth = new GridLength(156)
+                        MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: false, 0))
                     }),
                 node => node.Children));
 
@@ -3844,11 +3844,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 new TextColumn<ResultTreeNodeViewModel, string>(
                     column,
                     node => node.GetCell(column, firstColumn),
-                    width: new GridLength(1, GridUnitType.Star),
+                    width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: false, 1),
                     options: new TextColumnOptions<ResultTreeNodeViewModel>
                     {
                         IsTextSearchEnabled = true,
-                        MinWidth = new GridLength(96)
+                        MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: false, 1))
                     }));
         }
 
@@ -3864,11 +3864,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 new TextColumn<HierarchicalResultNodeViewModel, string>(
                     "Index",
                     node => node.Name,
-                    width: new GridLength(0.8, GridUnitType.Star),
+                    width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: true, 0),
                     options: new TextColumnOptions<HierarchicalResultNodeViewModel>
                     {
                         IsTextSearchEnabled = true,
-                        MinWidth = new GridLength(84)
+                        MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: true, 0))
                     }),
                 node => node.Children,
                 node => node.HasChildren));
@@ -3876,21 +3876,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             new TextColumn<HierarchicalResultNodeViewModel, string>(
                 "Class",
                 node => node.TypeName,
-                width: new GridLength(1, GridUnitType.Star),
+                width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: true, 1),
                 options: new TextColumnOptions<HierarchicalResultNodeViewModel>
                 {
                     IsTextSearchEnabled = true,
-                    MinWidth = new GridLength(64)
+                    MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: true, 1))
                 }));
         source.Columns.Add(
             new TextColumn<HierarchicalResultNodeViewModel, string>(
                 "Contents",
                 node => node.Contents,
-                width: new GridLength(1.5, GridUnitType.Star),
+                width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: true, 2),
                 options: new TextColumnOptions<HierarchicalResultNodeViewModel>
                 {
                     IsTextSearchEnabled = true,
-                    MinWidth = new GridLength(86)
+                    MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: true, 2))
                 }));
         return source;
     }

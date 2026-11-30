@@ -49,6 +49,15 @@
         </MultiBinding>
       </Setter>
     </Style>
+    <Style Selector="TreeDataGrid.results-grid TreeDataGridColumnHeader">
+      <Setter Property="AutomationProperties.HelpText" Value="Drag the right edge to resize, or use Alt+Left/Right from this header or a cell. Alt+Home resets this column."/>
+    </Style>
+    <Style Selector="TreeDataGrid.results-grid TreeDataGridColumnHeader /template/ Thumb#PART_Resizer">
+      <Setter Property="Width" Value="7"/>
+      <Style Selector="^:pointerover">
+        <Setter Property="Background" Value="{DynamicResource ThemeBorderMidBrush}"/>
+      </Style>
+    </Style>
     <Style Selector="DataGrid.explorer-grid DataGridColumnHeader">
       <Setter Property="FontSize" Value="11.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
@@ -446,7 +455,7 @@
               <TreeDataGrid x:Name="ResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Grouped results"
-                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions."
+                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions. Alt+Left/Right resizes the focused column."
                             Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>
@@ -457,7 +466,7 @@
               <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Hierarchical results grid"
-                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions."
+                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions. Alt+Left/Right resizes the focused column."
                             Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>

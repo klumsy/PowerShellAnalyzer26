@@ -279,6 +279,7 @@ public sealed partial class MainWindowViewModel
         _resultPresentationSync.Add(runspace);
         try
         {
+            runspace.RememberGroupedResultColumnWidths();
             runspace.GroupedResultsTreeSource = null;
             runspace.HierarchicalResultRoots.Clear();
             runspace.RenderedResultGrouping = null;
@@ -320,7 +321,9 @@ public sealed partial class MainWindowViewModel
                 .Select(row => row.Model.GroupKey).ToHashSet(StringComparer.Ordinal)
             : null;
         var nodes = BuildResultTreeNodes(runspace, sortedRows).ToArray();
+        runspace.RememberGroupedResultColumnWidths();
         var source = CreateResultsTreeSource(runspace.VisibleResultColumns, nodes);
+        runspace.RestoreGroupedResultColumnWidths(source.Columns);
         var selectedPath = default(IndexPath);
 
         for (var i = 0; i < nodes.Length; i++)

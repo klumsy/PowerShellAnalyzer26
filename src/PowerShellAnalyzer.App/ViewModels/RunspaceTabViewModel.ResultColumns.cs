@@ -1,0 +1,72 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class RunspaceTabViewModel
+{
+    private const int MaxRememberedResultColumnWidths = 128;
+    private readonly Dictionary<string, GridLength> _groupedResultColumnWidths = new(StringComparer.Ordinal);
+
+    internal static GridLength DefaultResultColumnWidth(bool hierarchical, int index) =>
+        new(hierarchical ? index switch { 0 => 0.8, 2 => 1.5, _ => 1 } : index == 0 ? 1.45 : 1, GridUnitType.Star);
+
+    internal static double MinimumResultColumnWidth(bool hierarchical, int index) =>
+        hierarchical ? index switch { 0 => 84, 2 => 86, _ => 64 } : index == 0 ? 156 : 96;
+
+    internal void RememberGroupedResultColumnWidths()
+    {
+        if (GroupedResultsTreeSource is null || VisibleResultColumns.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var column in GroupedResultsTreeSource.Columns)
+        {
+            if (column.Header is not string name)
+            {
+                continue;
+            }
+            if (column.Width.IsStar)
+            {
+                _groupedResultColumnWidths.Remove(name);
+                continue;
+            }
+            if (_groupedResultColumnWidths.Count == MaxRememberedResultColumnWidths && !_groupedResultColumnWidths.ContainsKey(name))
+            {
+                _groupedResultColumnWidths.Remove(_groupedResultColumnWidths.Keys.First());
+            }
+            _groupedResultColumnWidths[name] = column.Width;
+        }
+    }
+
+    internal void RestoreGroupedResultColumnWidths(IColumns columns)
+    {
+        for (var index = 0; index < columns.Count; index++)
+        {
+            if (columns[index].Header is string name && _groupedResultColumnWidths.TryGetValue(name, out var width))
+            {
+                columns.SetColumnWidth(index, width);
+            }
+        }
+    }
+
+    internal void ResetResultColumnSizing()
+    {
+        _groupedResultColumnWidths.Clear();
+        Reset(GroupedResultsTreeSource?.Columns, hierarchical: false);
+        Reset(HierarchicalResultsTreeSource?.Columns, hierarchical: true);
+
+        static void Reset(IColumns? columns, bool hierarchical)
+        {
+            if (columns is null)
+            {
+                return;
+            }
+            for (var index = 0; index < columns.Count; index++)
+            {
+                columns.SetColumnWidth(index, DefaultResultColumnWidth(hierarchical, index));
+            }
+        }
+    }
+}
