@@ -69,7 +69,7 @@
                   <TextBlock Text="▶" Foreground="#22C55E" FontWeight="Bold" IsVisible="{Binding HasCurrentExecutionLine}"/>
                 </StackPanel>
                 <TextBlock Name="DocumentTabTitle" Text="{Binding Title}" FontSize="11.5"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
+                           VerticalAlignment="Center" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
               </DockPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <Ellipse Name="DocumentTabDirtyMark" Width="6" Height="6" Fill="#F5C171"
