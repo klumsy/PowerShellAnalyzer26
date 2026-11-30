@@ -1427,6 +1427,34 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
+        var imported = ownedInvocation?.NativeBreakpoints.FirstOrDefault(binding =>
+            eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point)));
+        if (ownedInvocation is not null && imported is { ActionSource: not null })
+        {
+            lock (_debugSync)
+            {
+                if (ownedInvocation.EvaluatingCondition is not null || imported.AdmittedHitCount != imported.Point.HitCount)
+                {
+                    // Guard failures do not need a locals snapshot. In particular, a condition may have
+                    // changed language mode so the SDK can no longer run debugger commands.
+                    if (_disposed || !OwnsBoundInvocation(ownedInvocation, pipeline) || ownedInvocation.Lease is not { Completion.IsCompleted: false })
+                    {
+                        eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                    }
+                    else if (ReferenceEquals(_pipelineStopRequested, pipeline) || entry?.TryApplyRequestedStop(eventArgs) == true)
+                    {
+                        eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+                        _wasStoppedInDebugger = true;
+                    }
+                    else
+                    {
+                        RejectOwnedBreakpoint(ownedInvocation, imported.Point.Line);
+                    }
+                    return;
+                }
+            }
+        }
+
         var cursor = _runToCursorBreakpoint;
         var requestedCursor = _armedRunToCursor;
         var reachedCursor = isLocal && cursor is not null && requestedCursor is not null &&
@@ -1492,21 +1520,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     return;
                 }
 
-                var imported = ownedInvocation.NativeBreakpoints.FirstOrDefault(binding =>
-                    eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point)));
                 if (imported is not null)
                 {
-                    if ((imported.HitFilter is not null && imported.AdmittedHitCount != imported.Point.HitCount) ||
-                        !IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported.Point))
+                    if (!IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported.Point))
                     {
                         // A native path match can be a different version loaded by this script.
                         // Fail this owned run explicitly rather than losing a concurrent Step or parking on stale text.
-                        var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {imported.Point.Line}.";
-                        ownedInvocation.SourceVerificationError = sourceError;
-                        eventArgs.ResumeAction = DebuggerResumeAction.Stop;
-                        _wasStoppedInDebugger = true;
-                        _debugVariableValues.Clear();
-                        WriteEvent(writer, new ErrorReceivedEvent(sourceError, DateTimeOffset.UtcNow));
+                        RejectOwnedBreakpoint(ownedInvocation, imported.Point.Line);
                         return;
                     }
                     imported.AdmittedHitCount = null;
@@ -1530,6 +1550,17 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _attachedCallbackExit = attachedCallbackExit;
             // Admission and publication are one decision; a running detach cannot slip between them.
             WriteEvent(writer, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
+        }
+
+        void RejectOwnedBreakpoint(OwnedDebugInvocation invocation, int line)
+        {
+            var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {line}.";
+            invocation.EvaluatingCondition = null;
+            invocation.SourceVerificationError = sourceError;
+            eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+            _wasStoppedInDebugger = true;
+            _debugVariableValues.Clear();
+            WriteEvent(writer, new ErrorReceivedEvent(sourceError, DateTimeOffset.UtcNow));
         }
 
         DebugResumeActionKind action;

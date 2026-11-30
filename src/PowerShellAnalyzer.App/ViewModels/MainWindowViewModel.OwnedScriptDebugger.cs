@@ -73,7 +73,7 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(SelectedRunspace, owner) && Runspaces.Contains(owner) && !ToggleBreakpointCommand.IsRunning &&
             !_documentFileOperationInProgress;
 
-        async Task<IReadOnlyList<OwnedScriptBreakpoint>?> CaptureBreakpointsAsync(CancellationToken token)
+        async Task<OwnedScriptDebuggerViewModel.BreakpointCapture?> CaptureBreakpointsAsync(bool includeConditions, CancellationToken token)
         {
             if (owner is null || !CanCaptureOwner() || owner.Session.CaptureBreakpointEditContext(null) is not { } context)
             {
@@ -81,23 +81,37 @@ public sealed partial class MainWindowViewModel
             }
 
             var hash = SavedSourceBreakpointWitness.Hash(savedText);
-            var witnesses = owner.SourceBreakpointAnchors.Where(entry => ReferenceEquals(entry.Value.Document, document) &&
-                    entry.Value.Witness is { } witness && witness.Line == entry.Value.Anchor.Line &&
-                    witness.TextHash == hash && PathsEqual(witness.Path, path))
-                .ToDictionary(entry => entry.Key, entry => entry.Value.Witness!.Line);
-            var snapshot = await owner.Session.TryCaptureIdleBreakpointSnapshotAsync(context, token);
-            if (snapshot is null || !CanLaunchSource() || !CanCaptureOwner())
+            var captured = await ReadEligibleAsync(token);
+            if (captured is null)
             {
                 return null;
             }
 
-            return snapshot.Where(point => point.Kind == BreakpointKind.Line && PathsEqual(point.Path, path))
-                .GroupBy(point => point.Line).Where(group => group.Count() == 1).Select(group => group.Single())
-                .Where(point => point is { IsWorkspaceOwned: true, Enabled: true, IsMuted: false, IsBindingSuppressed: false,
-                    Column: 0, HasCustomAction: false, Condition: null, Tracepoint: null } &&
-                    point.HitFilter is not { IsValid: false } &&
-                    witnesses.TryGetValue(point.Id, out var line) && point.Line == line)
-                .OrderBy(point => point.Line).Select(point => new OwnedScriptBreakpoint(point.Line, point.HitFilter)).ToArray();
+            var plan = Array.AsReadOnly(captured.Select(point => new OwnedScriptBreakpoint(point.Line, point.HitFilter, point.Condition)).ToArray());
+            return new(plan, async confirmToken => await ReadEligibleAsync(confirmToken) is { } current && captured.SequenceEqual(current));
+
+            async Task<BreakpointInfo[]?> ReadEligibleAsync(CancellationToken captureToken)
+            {
+                if (!CanLaunchSource() || !CanCaptureOwner())
+                {
+                    return null;
+                }
+                var snapshot = await owner.Session.TryCaptureIdleBreakpointSnapshotAsync(context, captureToken);
+                if (snapshot is null || !CanLaunchSource() || !CanCaptureOwner())
+                {
+                    return null;
+                }
+
+                return snapshot.Where(point => point.Kind == BreakpointKind.Line && PathsEqual(point.Path, path))
+                    .GroupBy(point => point.Line).Where(group => group.Count() == 1).Select(group => group.Single())
+                    .Where(point => point is { IsWorkspaceOwned: true, Enabled: true, IsMuted: false, IsBindingSuppressed: false,
+                        Column: 0, HasCustomAction: false, Tracepoint: null } && (includeConditions || point.Condition is null) &&
+                        point.HitFilter is not { IsValid: false } &&
+                        owner.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) && ReferenceEquals(tracked.Document, document) &&
+                        tracked.Witness is { } witness && witness.Line == point.Line && tracked.Anchor.Line == point.Line &&
+                        witness.TextHash == hash && PathsEqual(witness.Path, path))
+                    .OrderBy(point => point.Line).Select(point => point with { HitCount = 0 }).ToArray();
+            }
         }
     }
 }

@@ -106,6 +106,7 @@ public sealed partial class PowerShellSession
                 _activeOwnedDebugInvocation = null;
             }
             invocation.Pipeline = null;
+            invocation.EvaluatingCondition = null;
             invocation.Lease?.Retire(OwnedDebugLeaseEnd.InvocationRetired);
         }
     }
@@ -138,7 +139,7 @@ public sealed partial class PowerShellSession
     {
         lock (_debugSync)
         {
-            if (!OwnsRunningInvocation(lease))
+            if (!OwnsRunningInvocation(lease) || lease.Invocation.EvaluatingCondition is not null)
             {
                 return false;
             }
@@ -171,6 +172,7 @@ public sealed partial class PowerShellSession
         internal OwnedDebugLease? Lease { get; set; }
         internal bool EntryPublished { get; set; }
         internal bool StopChosen { get; set; }
+        internal (OwnedScriptBreakpointBinding Binding, int Count)? EvaluatingCondition { get; set; } // _debugSync
         internal string? SourceVerificationError { get; set; }
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.ToArray() ?? []);
         internal List<OwnedScriptBreakpointBinding> NativeBreakpoints { get; } = [];

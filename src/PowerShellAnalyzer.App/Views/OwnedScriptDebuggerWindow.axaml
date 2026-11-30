@@ -41,7 +41,7 @@
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="10" RowSpacing="8">
     <Border Classes="owned-section" Padding="10,8">
-      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
         <TextBlock Text="{Binding SourceName}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
         <Border Grid.Column="1" Background="#1A3146" CornerRadius="3" Padding="7,3">
           <TextBlock x:Name="OwnedDebugState" Text="{Binding Status}" Foreground="#C3E4FF" FontWeight="SemiBold"
@@ -52,11 +52,15 @@
         <CheckBox Grid.Row="2" Grid.ColumnSpan="2" x:Name="OwnedDebugCopyBreakpoints"
                   Content="Copy Workspace Breakpoints" MinHeight="22" Padding="4,0" FontSize="11.5"
                   IsVisible="{Binding CanLaunch}" IsChecked="{Binding CopyWorkspaceBreakpoints, Mode=TwoWay}"
-                  AutomationProperties.HelpText="Copy verified line breakpoints and hit rules from the original idle runspace. Conditions and tracepoints are not copied."
+                  AutomationProperties.HelpText="Copy verified line breakpoints and hit rules from the original idle runspace. Conditions require separate approval."
                   ToolTip.Tip="Clear to start without workspace breakpoints, even if the original runspace is busy."/>
+        <CheckBox Grid.Row="3" Grid.ColumnSpan="2" x:Name="OwnedDebugReviewConditions"
+                  Content="Review breakpoint conditions before running" MinHeight="22" Padding="4,0" FontSize="11.5"
+                  IsVisible="{Binding CanRequestConditionReview}" IsChecked="{Binding ReviewBreakpointConditions, Mode=TwoWay}"
+                  AutomationProperties.HelpText="Conditions can execute code. This option requires a second approval for the exact policy."/>
       </Grid>
     </Border>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5">
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5" IsVisible="{Binding !IsReviewingConditions}">
       <Button x:Name="OwnedDebugLaunch" Classes="workbench toolbar" Content="Start Saved Script"
               IsVisible="{Binding CanLaunch}" Click="OnLaunchClick"/>
       <Button x:Name="OwnedDebugContinue" Classes="workbench toolbar" Content="Continue"
@@ -72,7 +76,21 @@
       <Button x:Name="OwnedDebugDetach" Classes="workbench toolbar" Content="Detach"
               IsEnabled="{Binding CanDetach}" ToolTip.Tip="Let this script continue without debugger control" Click="OnDetachClick"/>
     </StackPanel>
-    <Grid Grid.Row="2" ColumnDefinitions="1.2*,*" ColumnSpacing="8">
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsReviewingConditions}">
+      <Button x:Name="OwnedDebugApproveConditions" Classes="workbench toolbar" Content="Approve Conditions and Start"
+              Click="OnApproveConditionsClick"/>
+      <Button x:Name="OwnedDebugCancelConditions" Classes="workbench toolbar" Content="Cancel Review"
+              Click="OnCancelConditionsClick"/>
+    </StackPanel>
+    <Border Grid.Row="2" Classes="owned-section" IsVisible="{Binding IsReviewingConditions}">
+      <Grid RowDefinitions="Auto,*">
+        <TextBlock Classes="owned-label" Margin="8,5" Text="Conditions for this saved script and this launch only"/>
+        <TextBox Grid.Row="1" Classes="owned-text" x:Name="OwnedDebugConditionPreview"
+                 Text="{Binding ConditionReviewText, Mode=OneWay}" AutomationProperties.Name="Exact breakpoint conditions for review"
+                 TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="2" ColumnDefinitions="1.2*,*" ColumnSpacing="8" IsVisible="{Binding !IsReviewingConditions}">
       <Grid RowDefinitions="*,1.3*" RowSpacing="8">
         <Border Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
