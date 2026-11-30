@@ -76,7 +76,7 @@ public sealed class LiveEditorDiagnosticsUiTests
         var vm = shell.ViewModel;
         var document = Assert.Single(vm.Documents);
         var editor = Find<TextEditor>(shell, "Editor");
-        const string text = "# diagnostic: same";
+        const string text = "# diagnostic: same\nif ($true) {\n    42\n}";
 
         editor.Text = text;
         Assert.Equal("Waiting to parse...", document.ParseSummary);
@@ -94,12 +94,14 @@ public sealed class LiveEditorDiagnosticsUiTests
 
         var latest = await parser.NextAsync();
         Assert.Equal(text, latest.Text);
-        latest.Complete("New revision");
+        var currentFold = new ScriptFold(text.IndexOf('{'), text.Length, ScriptFoldKind.Block, "current fold");
+        latest.Complete("New revision", [currentFold]);
         await UiTestHost.WaitForAsync(() => document.HasParseIssues);
 
         stale.Complete("Old revision");
         await staleTask;
         Assert.Equal("New revision", Assert.Single(document.ParseIssues).Message);
+        Assert.Equal(currentFold, Assert.Single(document.Outline!.Folds));
         Assert.False(parser.TryTake(out _));
     }
 
@@ -149,6 +151,7 @@ public sealed class LiveEditorDiagnosticsUiTests
         var editor = Find<TextEditor>(shell, "Editor");
         var toggle = Assert.IsType<MenuItem>(shell.Window.FindControl<MenuItem>("AutoParseMenuItem"));
         var runspace = Assert.Single(vm.Runspaces);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
         var status = runspace.StatusText;
 
         Assert.True(toggle.IsChecked);
@@ -204,11 +207,11 @@ public sealed class LiveEditorDiagnosticsUiTests
     {
         private readonly Channel<Request> _requests = Channel.CreateUnbounded<Request>();
 
-        public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken)
+        public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken)
         {
             if (!scriptText.StartsWith("# diagnostic:", StringComparison.Ordinal))
             {
-                return Task.FromResult<IReadOnlyList<ParseIssue>>([]);
+                return Task.FromResult(new ScriptParseResult([], [], false));
             }
 
             var request = new Request(scriptText, cancellationToken);
@@ -225,9 +228,10 @@ public sealed class LiveEditorDiagnosticsUiTests
     private sealed record Request(string Text, CancellationToken Token)
     {
         // Deliberately ignore cancellation so tests can deliver a result after the request is invalidated.
-        private readonly TaskCompletionSource<IReadOnlyList<ParseIssue>> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<IReadOnlyList<ParseIssue>> Result => _result.Task;
-        public void Complete(string? message = null) =>
-            _result.SetResult(message is null ? [] : [new ParseIssue(message, 1, 1, "#", 0, 1)]);
+        private readonly TaskCompletionSource<ScriptParseResult> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<ScriptParseResult> Result => _result.Task;
+        public void Complete(string? message = null, IReadOnlyList<ScriptFold>? folds = null) =>
+            _result.SetResult(new ScriptParseResult(message is null ? [] : [new ParseIssue(message, 1, 1, "#", 0, 1)],
+                folds ?? [], false));
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -70,6 +71,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        // Native parsing can resolve types and assemblies; do not run it for outlining alone.
         if (AutoParse)
         {
             _ = StartDocumentParse(document, automatic: true);
@@ -89,7 +91,7 @@ public sealed partial class MainWindowViewModel
     private Task StartDocumentParse(DocumentTabViewModel document, bool automatic)
     {
         CancelDocumentParse(document);
-        var request = new ParseRequest(document.Text, automatic);
+        var request = new ParseRequest(document.Text, document.TextRevision, automatic);
         _documentParses[document] = request;
         document.SetParseFeedback(automatic ? "Waiting to parse..." : "Parsing...", []);
         return RunDocumentParseAsync(document, request);
@@ -98,6 +100,7 @@ public sealed partial class MainWindowViewModel
     private async Task RunDocumentParseAsync(DocumentTabViewModel document, ParseRequest request)
     {
         var token = request.Cancellation.Token;
+        ScriptParseResult? result = null;
         ParseIssueViewModel[] issues = [];
         string? summary = null;
 
@@ -108,8 +111,9 @@ public sealed partial class MainWindowViewModel
                 await Task.Delay(AutoParseDelay, token).ConfigureAwait(false);
             }
 
-            var result = await _scriptParseService.ParseAsync(request.Text, token).ConfigureAwait(false);
-            issues = result.OrderBy(issue => issue.Line).ThenBy(issue => issue.Column)
+            token.ThrowIfCancellationRequested();
+            result = await _scriptParseService.ParseAsync(request.Text, token).ConfigureAwait(false);
+            issues = result.Issues.OrderBy(issue => issue.Line).ThenBy(issue => issue.Column)
                 .Select(issue => new ParseIssueViewModel(issue)).ToArray();
             summary = issues.Length switch
             {
@@ -133,9 +137,17 @@ public sealed partial class MainWindowViewModel
                 _documentParses.TryGetValue(document, out var current) && ReferenceEquals(current, request))
             {
                 _documentParses[document] = null;
-                if (summary is not null && document.Text == request.Text)
+                if (document.TextRevision == request.Revision)
                 {
-                    document.SetParseFeedback(summary, issues);
+                    if (result is not null)
+                    {
+                        document.SetOutline(result);
+                    }
+
+                    if (summary is not null)
+                    {
+                        document.SetParseFeedback(summary, issues);
+                    }
                 }
             }
 
@@ -164,9 +176,10 @@ public sealed partial class MainWindowViewModel
         _documentParses.Clear();
     }
 
-    private sealed class ParseRequest(string text, bool automatic)
+    private sealed class ParseRequest(string text, long revision, bool automatic)
     {
         public string Text { get; } = text;
+        public long Revision { get; } = revision;
         public bool Automatic { get; } = automatic;
         public CancellationTokenSource Cancellation { get; } = new();
     }

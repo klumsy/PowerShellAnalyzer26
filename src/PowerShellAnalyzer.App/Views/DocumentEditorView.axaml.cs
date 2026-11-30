@@ -12,7 +12,6 @@ using Avalonia;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
-using AvaloniaEdit.Folding;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Editing;
@@ -41,8 +40,6 @@ public partial class DocumentEditorView : UserControl
     private bool _completionIsExplicit;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
     private readonly DocumentMarkerMargin _markerMargin = new();
-    private readonly PowerShellRegionFoldingStrategy _foldingStrategy = new();
-    private FoldingManager? _foldingManager;
     private bool _syncingFromEditor;
     private bool _syncingFromViewModel;
     private DocumentTabViewModel? _attachedDocument;
@@ -68,6 +65,7 @@ public partial class DocumentEditorView : UserControl
         DismissDataTip();
         AttachToDocument(DataContext as DocumentTabViewModel);
         SyncFromViewModel();
+        ApplyOutline();
         UpdateActiveParseIssueFromCaret();
     }
 
@@ -111,7 +109,7 @@ public partial class DocumentEditorView : UserControl
 
         _markerMargin.ToggleBreakpointRequested = ToggleBreakpointAtLineAsync;
 
-        _foldingManager ??= FoldingManager.Install(Editor.TextArea);
+        InstallOutlining();
         Editor.TextChanged += OnEditorTextChanged;
         Editor.Document.Changing += OnEditorDocumentChanging;
         Editor.TextArea.Caret.PositionChanged += OnCaretPositionChanged;
@@ -135,6 +133,7 @@ public partial class DocumentEditorView : UserControl
         {
             if (!string.Equals(Editor.Text, document.Text, StringComparison.Ordinal))
             {
+                ResetOutline();
                 Editor.Text = document.Text;
             }
 
@@ -147,8 +146,6 @@ public partial class DocumentEditorView : UserControl
         {
             _syncingFromViewModel = false;
         }
-
-        RefreshFoldings();
     }
 
     private void AttachToDocument(DocumentTabViewModel? document)
@@ -161,10 +158,12 @@ public partial class DocumentEditorView : UserControl
         if (_attachedDocument is not null)
         {
             _attachedDocument.PropertyChanged -= OnAttachedDocumentPropertyChanged;
+            _attachedDocument.DebuggerCaretRevealRequested -= RevealDebuggerCaret;
             _attachedDocument.BreakpointLines.CollectionChanged -= OnMarkerCollectionChanged;
             _attachedDocument.BookmarkLines.CollectionChanged -= OnMarkerCollectionChanged;
         }
 
+        ResetOutline();
         _attachedDocument = document;
         _markerColorizer.Document = document;
         _markerMargin.MarkerDocument = document;
@@ -172,6 +171,7 @@ public partial class DocumentEditorView : UserControl
         if (_attachedDocument is not null)
         {
             _attachedDocument.PropertyChanged += OnAttachedDocumentPropertyChanged;
+            _attachedDocument.DebuggerCaretRevealRequested += RevealDebuggerCaret;
             _attachedDocument.BreakpointLines.CollectionChanged += OnMarkerCollectionChanged;
             _attachedDocument.BookmarkLines.CollectionChanged += OnMarkerCollectionChanged;
         }
@@ -181,6 +181,12 @@ public partial class DocumentEditorView : UserControl
 
     private void OnAttachedDocumentPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(DocumentTabViewModel.Outline))
+        {
+            ApplyOutline();
+            return;
+        }
+
         if (e.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath))
         {
             DismissDataTip();
@@ -431,16 +437,6 @@ public partial class DocumentEditorView : UserControl
 
     internal ContextHelpSource GetHelpSource() => new(Editor.Text, Editor.CaretOffset, Editor.SelectedText);
 
-    private void RefreshFoldings()
-    {
-        if (_foldingManager is null || Editor.Document is null)
-        {
-            return;
-        }
-
-        _foldingStrategy.UpdateFoldings(_foldingManager, Editor.Document);
-    }
-
     private readonly List<SourceTextEdit> _sourceEdits = [];
 
     private void OnEditorDocumentChanging(object? sender, DocumentChangeEventArgs edit)
@@ -476,7 +472,6 @@ public partial class DocumentEditorView : UserControl
             _syncingFromEditor = false;
         }
 
-        RefreshFoldings();
         UpdateActiveParseIssueFromCaret();
     }
 
@@ -909,9 +904,7 @@ public partial class DocumentEditorView : UserControl
         }
 
         var offset = Math.Clamp(issue.StartOffset, 0, source.TextLength);
-        var location = source.GetLocation(offset);
-        Editor.CaretOffset = offset;
-        Editor.ScrollTo(location.Line, location.Column);
+        RevealOffset(offset);
         document.ActiveParseIssue = issue;
         ToolTip.SetTip(Editor, issue.DisplayText);
 
@@ -1403,50 +1396,6 @@ public partial class DocumentEditorView : UserControl
             {
                 await ToggleBreakpointRequested(documentLine.LineNumber).ConfigureAwait(true);
             }
-        }
-    }
-
-    private sealed class PowerShellRegionFoldingStrategy
-    {
-        public void UpdateFoldings(FoldingManager foldingManager, TextDocument document)
-        {
-            var newFoldings = CreateRegionFoldings(document);
-            foldingManager.UpdateFoldings(newFoldings, -1);
-        }
-
-        private static IEnumerable<NewFolding> CreateRegionFoldings(TextDocument document)
-        {
-            var foldings = new List<NewFolding>();
-            var regions = new Stack<(int StartOffset, string Name)>();
-
-            foreach (var line in document.Lines)
-            {
-                var text = document.GetText(line);
-                var trimmed = text.Trim();
-
-                if (trimmed.StartsWith("#region", StringComparison.OrdinalIgnoreCase))
-                {
-                    var name = trimmed.Length > "#region".Length
-                        ? trimmed["#region".Length..].Trim()
-                        : string.Empty;
-                    regions.Push((line.Offset, name));
-                    continue;
-                }
-
-                if (trimmed.StartsWith("#endregion", StringComparison.OrdinalIgnoreCase) && regions.Count > 0)
-                {
-                    var region = regions.Pop();
-                    if (line.EndOffset > region.StartOffset)
-                    {
-                        foldings.Add(new NewFolding(region.StartOffset, line.EndOffset)
-                        {
-                            Name = string.IsNullOrWhiteSpace(region.Name) ? "#region" : $"#region {region.Name}"
-                        });
-                    }
-                }
-            }
-
-            return foldings.OrderBy(static folding => folding.StartOffset);
         }
     }
 }

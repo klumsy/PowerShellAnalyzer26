@@ -357,12 +357,8 @@ public sealed partial class MainWindowViewModel
             {
                 return;
             }
-            var previousOffset = document.CaretOffset;
             MoveCaretToLine(document, source.Line, source.Column);
-            if (document.CaretOffset == previousOffset)
-            {
-                document.RevealDebuggerCaret();
-            }
+            document.RevealDebuggerCaret();
         }
     }
 }

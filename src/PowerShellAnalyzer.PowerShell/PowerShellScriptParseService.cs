@@ -6,8 +6,14 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed class PowerShellScriptParseService : IScriptParseService
 {
-    public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
-        ParseOnWorkerAsync(scriptText, cancellationToken);
+    public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
+        Task.Run(() =>
+        {
+            Parser.ParseInput(scriptText, out var tokens, out var errors);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ScriptParseResult(ProjectIssues(errors), FindFolds(scriptText, tokens, cancellationToken),
+                errors.Any(error => error.IncompleteInput));
+        }, cancellationToken);
 
     internal static Task<IReadOnlyList<ParseIssue>> ParseOnWorkerAsync(string scriptText, CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<ParseIssue>>(() =>
@@ -15,12 +21,79 @@ public sealed class PowerShellScriptParseService : IScriptParseService
             Parser.ParseInput(scriptText, out _, out var errors);
             cancellationToken.ThrowIfCancellationRequested();
 
-            return errors.Select(error => new ParseIssue(
-                error.Message,
-                error.Extent.StartLineNumber,
-                error.Extent.StartColumnNumber,
-                error.Extent.Text,
-                error.Extent.StartOffset,
-                error.Extent.EndOffset)).ToArray();
+            return ProjectIssues(errors);
         }, cancellationToken);
+
+    private static ParseIssue[] ProjectIssues(ParseError[] errors) => errors.Select(error => new ParseIssue(
+        error.Message,
+        error.Extent.StartLineNumber,
+        error.Extent.StartColumnNumber,
+        error.Extent.Text,
+        error.Extent.StartOffset,
+        error.Extent.EndOffset)).ToArray();
+
+    private static ScriptFold[] FindFolds(string text, Token[] tokens, CancellationToken cancellationToken)
+    {
+        var folds = new List<ScriptFold>();
+        var braces = new Stack<Token>();
+        var regions = new Stack<(Token Open, string Title)>();
+
+        // Pair real delimiters from the parser, not recovered AST extents (which may end at EOF).
+        // Don't descend into expandable-string tokens: their interpolation is part of the literal here.
+        foreach (var token in tokens)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            switch (token.Kind)
+            {
+                case TokenKind.LCurly or TokenKind.AtCurly:
+                    braces.Push(token);
+                    break;
+                case TokenKind.RCurly when braces.TryPop(out var open):
+                    var hashtable = open.Kind == TokenKind.AtCurly;
+                    AddFold(open, token, hashtable ? ScriptFoldKind.Hashtable : ScriptFoldKind.Block,
+                        hashtable ? "@{...}" : "{...}");
+                    break;
+                case TokenKind.Comment:
+                    var extent = token.Extent;
+                    var comment = text.AsSpan(extent.StartOffset, extent.EndOffset - extent.StartOffset).TrimEnd();
+                    var startsRegion = IsDirective(comment, "#region");
+                    if (!startsRegion && !IsDirective(comment, "#endregion"))
+                    {
+                        break;
+                    }
+
+                    // A region directive must be a standalone line comment, optionally indented.
+                    var prefixLength = extent.StartColumnNumber - 1;
+                    if (!text.AsSpan(extent.StartOffset - prefixLength, prefixLength).IsWhiteSpace())
+                    {
+                        break;
+                    }
+
+                    if (startsRegion)
+                    {
+                        var name = comment["#region".Length..].Trim();
+                        regions.Push((token, name.IsEmpty ? "#region" : $"#region {name}"));
+                    }
+                    else if (regions.TryPop(out var region))
+                    {
+                        AddFold(region.Open, token, ScriptFoldKind.Region, region.Title);
+                    }
+                    break;
+            }
+        }
+
+        return folds.OrderBy(fold => fold.StartOffset).ToArray();
+
+        void AddFold(Token open, Token close, ScriptFoldKind kind, string title)
+        {
+            if (open.Extent.StartLineNumber < close.Extent.StartLineNumber)
+            {
+                folds.Add(new ScriptFold(open.Extent.StartOffset, close.Extent.EndOffset, kind, title));
+            }
+        }
+
+        static bool IsDirective(ReadOnlySpan<char> comment, ReadOnlySpan<char> directive) =>
+            comment.StartsWith(directive, StringComparison.OrdinalIgnoreCase) &&
+            (comment.Length == directive.Length || char.IsWhiteSpace(comment[directive.Length]));
+    }
 }

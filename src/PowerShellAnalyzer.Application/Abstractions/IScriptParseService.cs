@@ -4,5 +4,5 @@ namespace PowerShellAnalyzer.Application.Abstractions;
 
 public interface IScriptParseService
 {
-    Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default);
+    Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default);
 }

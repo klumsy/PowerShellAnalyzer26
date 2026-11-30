@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -56,6 +57,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public string DisplayTitle => IsDirty ? $"{Title}*" : Title;
 
     internal event Action<string, string, IReadOnlyList<SourceTextEdit>?>? SourceTextEdited;
+    internal long TextRevision { get; private set; }
 
     public string Text
     {
@@ -69,6 +71,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         {
             var previous = _text;
             _text = value;
+            TextRevision++;
             if (!IsDirty)
             {
                 IsDirty = true;
@@ -103,6 +106,13 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public IReadOnlyList<ParseIssueViewModel> ParseIssues => _parseIssues;
 
     public bool HasParseIssues => ParseIssues.Count > 0;
+
+    private DocumentOutline? _outline;
+
+    internal DocumentOutline? Outline => _outline;
+
+    internal void SetOutline(ScriptParseResult result) => SetProperty(ref _outline,
+        new DocumentOutline(TextRevision, result.Folds, result.HasIncompleteInput), nameof(Outline));
 
     internal void SetParseFeedback(string summary, IReadOnlyList<ParseIssueViewModel> issues)
     {
@@ -192,7 +202,9 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public bool ShowDebuggerBanner => ExecutionSourceMismatch || HasCurrentExecutionLine;
 
-    internal void RevealDebuggerCaret() => OnPropertyChanged(nameof(CaretOffset));
+    internal event Action? DebuggerCaretRevealRequested;
+
+    internal void RevealDebuggerCaret() => DebuggerCaretRevealRequested?.Invoke();
 
     public string DebugLocationSummary =>
         ExecutionSourceMismatch
@@ -307,6 +319,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         _isDirty = false;
         if (!string.Equals(previous, text, StringComparison.Ordinal))
         {
+            TextRevision++;
             SourceTextEdited?.Invoke(previous, text, null);
         }
         OnPropertyChanged(nameof(Text));
@@ -317,3 +330,5 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         OnPropertyChanged(nameof(StateSummary));
     }
 }
+
+internal sealed record DocumentOutline(long Revision, IReadOnlyList<ScriptFold> Folds, bool HasIncompleteInput);
