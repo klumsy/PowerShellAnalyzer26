@@ -2099,7 +2099,7 @@ public sealed class MainWindowUiTests
             runspace.SelectedWatchEntry = runspace.WatchEntries.First(entry => string.Equals(entry.Expression, "$outerValue", StringComparison.Ordinal));
         });
 
-        await UiTestHost.WaitForAsync(() => string.Equals(runspace.WatchExpressionInput, "$outerValue", StringComparison.Ordinal));
+        Assert.Empty(runspace.WatchExpressionInput);
     }
 
     [AvaloniaFact]

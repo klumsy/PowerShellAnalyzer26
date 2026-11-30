@@ -11,6 +11,24 @@ public partial class DocumentEditorView
 {
     private MainWindowViewModel? _dataTipOwner;
 
+    internal string? GetQuickWatchExpression()
+    {
+        if (!string.IsNullOrWhiteSpace(Editor.SelectedText))
+        {
+            return Editor.SelectedText;
+        }
+
+        if (DataContext is not DocumentTabViewModel document ||
+            _dataTipOwner?.GetDebuggerDataTips(document) is not { } snapshot)
+        {
+            return null;
+        }
+
+        var caret = Editor.CaretOffset;
+        return (snapshot.FindAtOffset(caret) ??
+            snapshot.Tips.FirstOrDefault(tip => tip.EndOffset == caret))?.Expression;
+    }
+
     private void WireDataTips()
     {
         var textView = Editor.TextArea.TextView;

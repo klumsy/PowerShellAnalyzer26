@@ -354,12 +354,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _debugLocation, value);
     }
 
-    private string _watchExpressionInput = "$greeting";
+    private string _watchExpressionInput = string.Empty;
 
     public string WatchExpressionInput
     {
         get => _watchExpressionInput;
-        set => SetProperty(ref _watchExpressionInput, value);
+        set => SetProperty(ref _watchExpressionInput, value ?? string.Empty);
     }
 
     public string CommandInputWatermark =>

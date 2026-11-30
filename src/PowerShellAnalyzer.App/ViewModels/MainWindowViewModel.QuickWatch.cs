@@ -1,0 +1,68 @@
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private QuickWatchViewModel? _quickWatch;
+
+    public QuickWatchViewModel? QuickWatch
+    {
+        get => _quickWatch;
+        private set => SetProperty(ref _quickWatch, value);
+    }
+
+    public bool CanOpenQuickWatch =>
+        SelectedRunspace is { IsDebuggerStopped: true, IsWatchResumePending: false, CurrentDebuggerStop: not null };
+
+    internal QuickWatchViewModel? OpenQuickWatch(string? expression)
+    {
+        if (!CanOpenQuickWatch || SelectedRunspace is not { } runspace)
+        {
+            return null;
+        }
+
+        return QuickWatch ??= new QuickWatchViewModel(runspace, WatchContext.Capture(runspace), expression, PinQuickWatch);
+    }
+
+    internal void DismissQuickWatch(QuickWatchViewModel quickWatch)
+    {
+        if (ReferenceEquals(QuickWatch, quickWatch))
+        {
+            quickWatch.Dismiss();
+            QuickWatch = null;
+        }
+    }
+
+    private void PinQuickWatch(QuickWatchViewModel quickWatch, DebuggerWatchResult evaluated)
+    {
+        var runspace = quickWatch.Runspace;
+        if (!ReferenceEquals(QuickWatch, quickWatch) || !ReferenceEquals(SelectedRunspace, runspace) ||
+            !CanOpenQuickWatch || !quickWatch.Context.IsCurrent(runspace) || quickWatch.Result is not { } result)
+        {
+            return;
+        }
+
+        var entry = runspace.WatchEntries.FirstOrDefault(item => string.Equals(item.Expression, result.Expression, StringComparison.Ordinal));
+        if (entry is null)
+        {
+            entry = result;
+            runspace.WatchEntries.Add(entry);
+        }
+        else
+        {
+            // Preserve row identity and ordering, but supersede any older persistent evaluation.
+            entry.WatchRequestVersion++;
+            ApplyWatchResult(runspace, entry, evaluated, quickWatch.Context);
+        }
+
+        if (!entry.IsPinned)
+        {
+            MarkWatchPinned(runspace, entry);
+            SyncPinnedWatchEntries(runspace);
+        }
+
+        SetWatchStatus(runspace, $"Pinned watch: {entry.Expression}");
+        DismissQuickWatch(quickWatch);
+    }
+}

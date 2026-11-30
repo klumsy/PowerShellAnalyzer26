@@ -5,7 +5,9 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    private readonly record struct WatchContext(
+    internal event Action<RunspaceTabViewModel, DebuggerWatchEntryViewModel>? WatchEditRequested;
+
+    internal readonly record struct WatchContext(
         long Version, DebuggerWatchEvaluationSource Source, int FrameIndex, string FrameDisplay)
     {
         public static WatchContext Capture(RunspaceTabViewModel runspace) => runspace.IsDebuggerStopped
@@ -26,9 +28,14 @@ public sealed partial class MainWindowViewModel
             Version == Entry.WatchRequestVersion && runspace.WatchEntries.Contains(Entry);
     }
 
-    private static void InvalidateWatchContext(RunspaceTabViewModel runspace)
+    private void InvalidateWatchContext(RunspaceTabViewModel runspace)
     {
         runspace.WatchContextVersion++;
+        if (QuickWatch is { } quickWatch && ReferenceEquals(quickWatch.Runspace, runspace))
+        {
+            DismissQuickWatch(quickWatch);
+        }
+
         foreach (var entry in runspace.WatchEntries)
         {
             if (entry.EvaluationState == DebuggerWatchEvaluationState.Evaluating)
@@ -60,6 +67,7 @@ public sealed partial class MainWindowViewModel
             runspace.IsWatchResumePending = true;
             InvalidateDebuggerDataTips(runspace);
             InvalidateWatchContext(runspace);
+            OnPropertyChanged(nameof(CanOpenQuickWatch));
             return runspace.WatchContextVersion;
         });
 
@@ -74,6 +82,7 @@ public sealed partial class MainWindowViewModel
                 if (runspace.WatchContextVersion == version)
                 {
                     runspace.IsWatchResumePending = false;
+                    OnPropertyChanged(nameof(CanOpenQuickWatch));
                 }
             });
             throw;
@@ -94,15 +103,16 @@ public sealed partial class MainWindowViewModel
             return Task.CompletedTask;
         }
 
-        var expression = !string.IsNullOrWhiteSpace(runspace.WatchExpressionInput)
-            ? runspace.WatchExpressionInput.Trim()
-            : evaluateLive ? runspace.SelectedWatchEntry?.Expression : null;
+        var expression = runspace.WatchExpressionInput.Trim();
         if (string.IsNullOrWhiteSpace(expression))
         {
-            return Task.CompletedTask;
+            return evaluateLive && runspace.EditingWatchEntry is null && runspace.SelectedWatchEntry is { } selected
+                ? RefreshWatchEntryAsync(selected)
+                : Task.CompletedTask;
         }
 
         var entry = ResolveWatchEntryForInput(runspace, expression);
+        ClearWatchDraft(runspace);
         if (!runspace.IsDebuggerStopped && !evaluateLive)
         {
             ApplyDeferredWatchState(runspace, entry, expression);
@@ -117,7 +127,6 @@ public sealed partial class MainWindowViewModel
             runspace.WatchEntries.Add(entry);
         }
 
-        runspace.EditingWatchEntry = null;
         SyncPinnedWatchEntries(runspace);
         var status = runspace.IsDebuggerStopped ? "Watch evaluated in frame" : "Watch evaluated in runspace";
         return EvaluateWatchRequestAsync(runspace, context, WatchRequest.Claim(entry), DebuggerWatchEvaluationMode.Explicit, status);
@@ -235,5 +244,23 @@ public sealed partial class MainWindowViewModel
         {
             StatusText = status;
         }
+    }
+
+    internal bool CancelWatchEdit()
+    {
+        if (SelectedRunspace is not { EditingWatchEntry: { } entry } runspace)
+        {
+            return false;
+        }
+
+        ClearWatchDraft(runspace);
+        SetWatchStatus(runspace, $"Canceled editing watch: {entry.Expression}");
+        return true;
+    }
+
+    private static void ClearWatchDraft(RunspaceTabViewModel runspace)
+    {
+        runspace.EditingWatchEntry = null;
+        runspace.WatchExpressionInput = string.Empty;
     }
 }

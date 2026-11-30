@@ -1,8 +1,10 @@
 using System.ComponentModel;
-using System.Windows.Input;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -10,10 +12,44 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class DebuggerToolView : UserControl
 {
     private const double WideWatchGridWidth = 560;
+    private MainWindowViewModel? _watchOwner;
 
     public DebuggerToolView()
     {
         InitializeComponent();
+        DataContextChanged += (_, _) =>
+        {
+            if (this.IsAttachedToVisualTree())
+            {
+                TrackWatchOwner(DataContext as MainWindowViewModel);
+            }
+        };
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        TrackWatchOwner(DataContext as MainWindowViewModel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        TrackWatchOwner(null);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void TrackWatchOwner(MainWindowViewModel? owner)
+    {
+        if (_watchOwner is not null)
+        {
+            _watchOwner.WatchEditRequested -= OnWatchEditRequested;
+        }
+
+        _watchOwner = owner;
+        if (_watchOwner is not null)
+        {
+            _watchOwner.WatchEditRequested += OnWatchEditRequested;
+        }
     }
 
     private void OnWatchListSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -54,7 +90,6 @@ public partial class DebuggerToolView : UserControl
             return;
         }
 
-        flyout.Items.Clear();
         if (flyout.Target?.DataContext is not DebuggerWatchEntryViewModel entry ||
             DataContext is not MainWindowViewModel viewModel)
         {
@@ -66,26 +101,59 @@ public partial class DebuggerToolView : UserControl
             return;
         }
 
-        flyout.Items.Add(WatchAction($"{entry.PinButtonText} Watch", viewModel.TogglePinWatchEntryCommand, entry));
-        flyout.Items.Add(WatchAction("Refresh Watch", viewModel.RefreshWatchEntryCommand, entry));
-        flyout.Items.Add(WatchAction("Edit Watch", viewModel.EditWatchEntryCommand, entry));
-        flyout.Items.Add(WatchAction("Remove Watch", viewModel.RemoveWatchEntryCommand, entry));
+        // The presenter can already exist when Opening fires. Keep its items and bind the recycled row's commands.
+        foreach (var item in flyout.Items.OfType<MenuItem>())
+        {
+            item.CommandParameter = entry;
+            item.Command = item.Name switch
+            {
+                "PinWatchAction" => viewModel.TogglePinWatchEntryCommand,
+                "RefreshWatchAction" => viewModel.RefreshWatchEntryCommand,
+                "EditWatchAction" => viewModel.EditWatchEntryCommand,
+                "RemoveWatchAction" => viewModel.RemoveWatchEntryCommand,
+                _ => null
+            };
+            if (item.Name == "PinWatchAction")
+            {
+                item.Header = $"{entry.PinButtonText} Watch";
+            }
+        }
     }
 
-    private static MenuItem WatchAction(string label, ICommand command, DebuggerWatchEntryViewModel entry) =>
-        new() { Header = label, Command = command, CommandParameter = entry };
+    private void OnWatchEditRequested(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry)
+    {
+        // Wait for the bindings and the flyout's return-focus behavior.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(runspace.EditingWatchEntry, entry) &&
+                ReferenceEquals(_watchOwner?.SelectedRunspace, runspace) &&
+                WatchExpressionInputBox.IsEffectivelyVisible)
+            {
+                WatchExpressionInputBox.BringIntoView();
+                WatchExpressionInputBox.Focus();
+                WatchExpressionInputBox.SelectAll();
+            }
+        }, DispatcherPriority.Background);
+    }
 
     private async void OnWatchExpressionInputKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || DataContext is not MainWindowViewModel viewModel)
+        if (DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
-        e.Handled = true;
-        if (viewModel.EvaluateWatchExpressionCommand.CanExecute(null))
+        if (e.Key == Key.Escape)
         {
-            await viewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+            e.Handled = viewModel.CancelWatchEdit();
+        }
+        else if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            if (viewModel.EvaluateWatchExpressionCommand.CanExecute(null))
+            {
+                await viewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+            }
         }
     }
 }

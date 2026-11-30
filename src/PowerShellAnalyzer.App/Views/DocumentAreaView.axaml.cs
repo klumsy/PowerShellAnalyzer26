@@ -59,6 +59,12 @@ public partial class DocumentAreaView : UserControl
 
     internal ContextHelpSource? GetActiveEditorHelpSource() => GetActiveEditorView()?.GetHelpSource();
 
+    internal string? GetActiveQuickWatchExpression() =>
+        DataContext is MainWindowViewModel { SelectedDocument: { } document } &&
+        GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document)
+            ? editor.GetQuickWatchExpression()
+            : null;
+
     private DocumentEditorView? GetActiveEditorView()
     {
         var selectedDocument = (DataContext as MainWindowViewModel)?.SelectedDocument;

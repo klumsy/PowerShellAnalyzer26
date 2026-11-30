@@ -182,12 +182,16 @@
               </Grid>
             </Border>
             <StackPanel Margin="8,0" Spacing="4">
+              <TextBlock Classes="debugger-detail debugger-cell"
+                         IsVisible="{Binding SelectedRunspace.EditingWatchEntry, Converter={x:Static ObjectConverters.IsNotNull}}"
+                         Text="{Binding SelectedRunspace.EditingWatchEntry.Expression, StringFormat='Editing: {0}'}"
+                         ToolTip.Tip="{Binding SelectedRunspace.EditingWatchEntry.Expression}"/>
               <TextBox x:Name="WatchExpressionInputBox"
                        Classes="workbench-input"
                        Text="{Binding SelectedRunspace.WatchExpressionInput}"
                        PlaceholderText="PowerShell expression"
                        AutomationProperties.Name="Watch expression"
-                       AutomationProperties.HelpText="Press Enter to add or update the watch."
+                       AutomationProperties.HelpText="Enter adds or updates the watch. Escape cancels an edit."
                        KeyDown="OnWatchExpressionInputKeyDown"/>
               <WrapPanel x:Name="WatchActionBar" ItemSpacing="4" LineSpacing="4">
                 <Button Classes="workbench toolbar debugger-action"
@@ -279,7 +283,12 @@
                               AutomationProperties.Name="{Binding Expression, StringFormat='Actions for {0}'}"
                               ToolTip.Tip="Watch actions">
                         <Button.Flyout>
-                          <MenuFlyout Placement="BottomEdgeAlignedRight"/>
+                          <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuItem Name="PinWatchAction" Header="Pin Watch"/>
+                            <MenuItem Name="RefreshWatchAction" Header="Refresh Watch"/>
+                            <MenuItem Name="EditWatchAction" Header="Edit Watch"/>
+                            <MenuItem Name="RemoveWatchAction" Header="Remove Watch"/>
+                          </MenuFlyout>
                         </Button.Flyout>
                       </Button>
                     </DataTemplate>

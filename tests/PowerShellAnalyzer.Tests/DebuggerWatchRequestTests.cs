@@ -1,8 +1,11 @@
 using System.Threading.Channels;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -12,6 +15,131 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerWatchRequestTests
 {
+    [AvaloniaTheory]
+    [InlineData("frame")]
+    [InlineData("stop")]
+    [InlineData("resume")]
+    [InlineData("runspace")]
+    [InlineData("dismiss")]
+    [InlineData("expression")]
+    public async Task QuickWatchDiscardsLateRepliesAndCannotPinThem(string change)
+    {
+        var session = new ControlledSession();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(
+            configureServices: services => services.AddSingleton<IPowerShellSessionManager>(session));
+        var vm = shell.ViewModel;
+        var runspace = vm.SelectedRunspace!;
+        await StartExecutionAsync(vm);
+        session.StopAt(10);
+        await UiTestHost.WaitForAsync(() => vm.CanOpenQuickWatch);
+
+        OpenQuickWatch();
+        var quickWatch = Assert.IsType<QuickWatchViewModel>(vm.QuickWatch);
+        quickWatch.Expression = "$candidate";
+        Assert.False(session.HasUnreadRequests);
+        Assert.False(quickWatch.PinCommand.CanExecute(null));
+        var task = quickWatch.EvaluateCommand.ExecuteAsync(null);
+        var old = await session.NextRequestAsync("$candidate", 0, DebuggerWatchEvaluationMode.Explicit);
+
+        switch (change)
+        {
+            case "frame":
+                var frame = runspace.SelectedCallStackFrame;
+                runspace.SelectedCallStackFrame = runspace.CallStackFrames[1];
+                runspace.SelectedCallStackFrame = frame;
+                break;
+            case "stop":
+                session.StopAt(20);
+                await UiTestHost.WaitForAsync(() => vm.QuickWatch is null);
+                break;
+            case "resume":
+                await vm.ContinueDebugCommand.ExecuteAsync(null);
+                Assert.True(runspace.IsDebuggerStopped); // The engine has not published its resumed event.
+                Assert.False(vm.CanOpenQuickWatch);
+                break;
+            case "runspace":
+                await vm.NewRunspaceCommand.ExecuteAsync(null);
+                Assert.NotSame(runspace, vm.SelectedRunspace);
+                vm.SelectedRunspace = runspace;
+                break;
+            case "dismiss":
+                var window = Assert.Single(shell.Window.OwnedWindows.OfType<QuickWatchWindow>());
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                break;
+            case "expression":
+                quickWatch.Expression = "$replacement";
+                quickWatch.Expression = "$candidate";
+                break;
+        }
+
+        QuickWatchViewModel? replacement = null;
+        if (change != "expression")
+        {
+            Assert.Null(vm.QuickWatch);
+            Assert.Empty(shell.Window.OwnedWindows.OfType<QuickWatchWindow>());
+            if (change != "resume")
+            {
+                OpenQuickWatch();
+                replacement = Assert.IsType<QuickWatchViewModel>(vm.QuickWatch);
+                Assert.NotSame(quickWatch, replacement);
+            }
+        }
+
+        await old.ReplyAsync(42);
+        await task;
+        Assert.Null(quickWatch.Result);
+        Assert.False(quickWatch.PinCommand.CanExecute(null));
+        Assert.Null(replacement?.Result);
+        Assert.Empty(runspace.WatchEntries);
+        Assert.False(session.HasUnreadRequests);
+
+        void OpenQuickWatch()
+        {
+            shell.Window.Focus();
+            shell.Window.KeyPress(Key.F9, RawInputModifiers.Shift, PhysicalKey.F9, null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task QuickWatchPinUpdatesExistingRowWithoutReevaluatingOrReplacingDraft()
+    {
+        var session = new ControlledSession();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(
+            configureServices: services => services.AddSingleton<IPowerShellSessionManager>(session));
+        var vm = shell.ViewModel;
+        var runspace = vm.SelectedRunspace!;
+        await StartExecutionAsync(vm);
+        session.StopAt(10);
+        await UiTestHost.WaitForAsync(() => vm.CanOpenQuickWatch);
+        var entry = AddWatch(runspace, "$existing");
+        var olderRefresh = vm.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        var old = await session.NextRequestAsync(entry.Expression, 0, DebuggerWatchEvaluationMode.Explicit);
+        vm.EditWatchEntryCommand.Execute(entry);
+        runspace.WatchExpressionInput = "$draft";
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.Shift, PhysicalKey.F9, null);
+        var quickWatch = Assert.IsType<QuickWatchViewModel>(vm.QuickWatch);
+        quickWatch.Expression = entry.Expression;
+        var evaluate = quickWatch.EvaluateCommand.ExecuteAsync(null);
+        await (await session.NextRequestAsync(entry.Expression, 0, DebuggerWatchEvaluationMode.Explicit)).ReplyAsync(42);
+        await evaluate;
+        Assert.Same(entry, Assert.Single(runspace.WatchEntries));
+        Assert.Empty(runspace.PinnedWatchEntries);
+
+        Assert.True(quickWatch.PinCommand.CanExecute(null));
+        quickWatch.PinCommand.Execute(null);
+        await old.ReplyAsync(99);
+        await olderRefresh;
+        Assert.Same(entry, Assert.Single(runspace.WatchEntries));
+        Assert.Same(entry, Assert.Single(runspace.PinnedWatchEntries));
+        AssertFrameResult(entry, 42, runspace.SelectedCallStackFrame!.Summary, 0);
+        Assert.Same(entry, runspace.EditingWatchEntry);
+        Assert.Equal("$draft", runspace.WatchExpressionInput);
+        Assert.Null(vm.QuickWatch);
+        Assert.False(session.HasUnreadRequests);
+    }
+
     [AvaloniaFact]
     public async Task ReturningToSameFrameDoesNotRevalidateAnOldBatch()
     {

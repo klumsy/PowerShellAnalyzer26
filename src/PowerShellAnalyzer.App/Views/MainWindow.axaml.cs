@@ -84,6 +84,7 @@ public partial class MainWindow : Window
         _trackedViewModel = DataContext as MainWindowViewModel;
         SubscribeToViewModel(_trackedViewModel);
         TrackSnippetCollection(_trackedViewModel?.Snippets);
+        CloseInvalidatedQuickWatch();
         SyncSidePaneLayout();
         RebuildSnippetMenu();
     }
@@ -130,6 +131,11 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.QuickWatch))
+        {
+            CloseInvalidatedQuickWatch();
+        }
+
         if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible) &&
             sender is MainWindowViewModel { IsPropertyPaneVisible: false })
         {
@@ -215,6 +221,13 @@ public partial class MainWindow : Window
     {
         if (DataContext is not MainWindowViewModel viewModel)
         {
+            return;
+        }
+
+        if (e.Key == Key.F9 && e.KeyModifiers == KeyModifiers.Shift)
+        {
+            e.Handled = true;
+            ShowQuickWatch(DocumentArea.ActiveEditorHasFocus());
             return;
         }
 
