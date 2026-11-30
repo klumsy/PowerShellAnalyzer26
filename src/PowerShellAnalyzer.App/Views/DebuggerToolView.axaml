@@ -29,6 +29,9 @@
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="Foreground" Value="{StaticResource DebuggerDetailBrush}"/>
     </Style>
+    <Style Selector="TextBlock.debugger-detail.watch-stale">
+      <Setter Property="Foreground" Value="#E9BD82"/>
+    </Style>
     <Style Selector="TextBlock.debugger-cell">
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
@@ -255,6 +258,7 @@
                         <StackPanel Classes="watch-inline-detail" Spacing="1">
                           <TextBlock Text="{Binding SourceText}"
                                      Classes="debugger-detail debugger-cell"
+                                     Classes.watch-stale="{Binding IsStale}"
                                      ToolTip.Tip="{Binding SourceText}"/>
                           <TextBlock Text="{Binding TypeName}"
                                      Classes="debugger-detail debugger-cell"
@@ -314,7 +318,7 @@
               </Grid>
             </Border>
             <TextBlock Margin="8,0"
-                       Text="Pinned watches stay visible across stops and resumes for this runspace."
+                       Text="Pinned watches keep their last captured value until reevaluated in this runspace."
                        Classes="debugger-detail"
                        TextWrapping="Wrap"/>
             <ListBox x:Name="PinnedWatchList"
@@ -338,6 +342,7 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                       <TextBlock Text="{Binding SourceText}"
                                  Classes="debugger-detail debugger-cell"
+                                 Classes.watch-stale="{Binding IsStale}"
                                  ToolTip.Tip="{Binding SourceText}"/>
                       <TextBlock Grid.Column="1"
                                  Text="{Binding StateText}"

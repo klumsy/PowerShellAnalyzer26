@@ -1387,11 +1387,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         WatchContext context)
     {
         watchEntry.EvaluationState = DebuggerWatchEvaluationState.Evaluating;
-        watchEntry.EvaluationSource = context.Source;
-        watchEntry.FrameDisplay = context.FrameDisplay;
-        watchEntry.IsStale = false;
+        if (!watchEntry.RestorePinnedCapture())
+        {
+            watchEntry.EvaluationSource = context.Source;
+            watchEntry.FrameDisplay = context.FrameDisplay;
+            watchEntry.IsStale = false;
+            watchEntry.DisplayValue = "<evaluating...>";
+        }
         watchEntry.Status = "Evaluating";
-        watchEntry.DisplayValue = "<evaluating...>";
         watchEntry.CanEvaluateInDebugger = runspace.IsDebuggerStopped;
         watchEntry.CanEvaluateInRunspace = !runspace.IsDebuggerStopped;
     }
@@ -1407,13 +1410,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (result.RequiresExplicitEvaluation)
         {
             existing.EvaluationState = DebuggerWatchEvaluationState.ManualOnly;
-            existing.EvaluationSource = DebuggerWatchEvaluationSource.None;
             existing.Status = "Manual only";
-            existing.RawValue = null;
-            existing.TypeName = string.Empty;
-            existing.DisplayValue = "<use Refresh to evaluate>";
-            existing.LastUpdatedFrame = string.Empty;
-            existing.LastUpdatedFrameIndex = -1;
+            if (!existing.RestorePinnedCapture())
+            {
+                existing.EvaluationSource = DebuggerWatchEvaluationSource.None;
+                existing.IsStale = false;
+                existing.RawValue = null;
+                existing.TypeName = string.Empty;
+                existing.DisplayValue = "<use Refresh to evaluate>";
+                existing.LastUpdatedFrame = string.Empty;
+                existing.LastUpdatedFrameIndex = -1;
+            }
             return;
         }
 
@@ -1435,6 +1442,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         existing.FrameDisplay = context.FrameDisplay;
         existing.LastUpdatedFrame = context.FrameDisplay;
         existing.LastUpdatedFrameIndex = context.FrameIndex;
+        if (result.Errors.Count == 0)
+        {
+            existing.RememberCapture();
+        }
     }
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null)
@@ -1747,6 +1758,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             watchEntry.CanEvaluateInRunspace = !canEvaluate;
             if (!canEvaluate && watchEntry.EvaluationSource == DebuggerWatchEvaluationSource.DebuggerFrame)
             {
+                watchEntry.RestorePinnedCapture();
                 watchEntry.IsStale = true;
             }
         }

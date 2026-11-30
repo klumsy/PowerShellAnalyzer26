@@ -45,7 +45,15 @@ public sealed partial class MainWindowViewModel
         {
             if (entry.EvaluationState == DebuggerWatchEvaluationState.Evaluating)
             {
-                SetDeferredWatchValue(runspace, entry);
+                if (entry.RestorePinnedCapture())
+                {
+                    entry.EvaluationState = DebuggerWatchEvaluationState.Deferred;
+                    entry.Status = "Deferred";
+                }
+                else
+                {
+                    SetDeferredWatchValue(runspace, entry);
+                }
             }
         }
     }

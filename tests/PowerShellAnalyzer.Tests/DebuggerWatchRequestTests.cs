@@ -375,6 +375,44 @@ public sealed class DebuggerWatchRequestTests
     }
 
     [AvaloniaFact]
+    public async Task PinnedManualWatchKeepsItsCapturedFrameUntilAnExplicitRefresh()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var entry = AddWatch(runspace, "Invoke-PinnedWork");
+        await StartExecutionAsync(viewModel);
+        session.StopAt(10);
+        await (await session.NextRequestAsync(entry.Expression, 0)).ReplyManualOnlyAsync();
+
+        var refresh = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        await (await session.NextRequestAsync(entry.Expression, 0, DebuggerWatchEvaluationMode.Explicit)).ReplyAsync(42);
+        await refresh;
+        var oldFrame = runspace.SelectedCallStackFrame!.Summary;
+        viewModel.TogglePinWatchEntryCommand.Execute(entry);
+        Assert.Same(entry, Assert.Single(runspace.PinnedWatchEntries));
+
+        runspace.SelectedCallStackFrame = runspace.CallStackFrames[1];
+        var automatic = await session.NextRequestAsync(entry.Expression, 1);
+        Assert.Equal("42", entry.DisplayValue);
+        Assert.Equal(oldFrame, entry.LastUpdatedFrame);
+        Assert.True(entry.IsStale);
+        await automatic.ReplyManualOnlyAsync();
+        Assert.Equal(DebuggerWatchEvaluationState.ManualOnly, entry.EvaluationState);
+        Assert.Equal("42", entry.DisplayValue);
+        Assert.Equal($"Last frame value • {oldFrame}", entry.SourceText);
+        Assert.Null(entry.RawValue);
+        Assert.Equal(0, entry.LastUpdatedFrameIndex);
+
+        var next = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        await (await session.NextRequestAsync(entry.Expression, 1, DebuggerWatchEvaluationMode.Explicit)).ReplyAsync(43);
+        await next;
+        AssertFrameResult(entry, 43, runspace.SelectedCallStackFrame.Summary, 1);
+        Assert.False(entry.IsStale);
+        Assert.False(session.HasUnreadRequests);
+    }
+
+    [AvaloniaFact]
     public async Task ExplicitRefreshWinsOverAutomaticPolicyReplyAndFrameChangesReapplyPolicy()
     {
         var session = new ControlledSession();

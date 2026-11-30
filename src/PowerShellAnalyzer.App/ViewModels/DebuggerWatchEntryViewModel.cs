@@ -20,12 +20,39 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
             }
 
             WatchRequestVersion++;
+            _lastCapture = null;
             SetProperty(ref _expression, value);
             OnPropertyChanged(nameof(Summary));
         }
     }
 
     internal long WatchRequestVersion { get; set; }
+
+    private WatchCapture? _lastCapture;
+
+    internal void RememberCapture() =>
+        _lastCapture = new(DisplayValue, TypeName, EvaluationSource, FrameDisplay, LastUpdatedFrameIndex);
+
+    internal bool RestorePinnedCapture()
+    {
+        if (!IsPinned || _lastCapture is not { } capture)
+        {
+            return false;
+        }
+
+        DisplayValue = capture.Value;
+        TypeName = capture.TypeName;
+        EvaluationSource = capture.Source;
+        FrameDisplay = capture.Frame;
+        LastUpdatedFrame = capture.Frame;
+        LastUpdatedFrameIndex = capture.FrameIndex;
+        // A captured description is stable; an earlier live object can change after a step.
+        RawValue = null;
+        IsStale = true;
+        return true;
+    }
+
+    private sealed record WatchCapture(string Value, string TypeName, DebuggerWatchEvaluationSource Source, string Frame, int FrameIndex);
 
     private string _status = "Pending";
 
@@ -174,6 +201,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         {
             DebuggerWatchEvaluationSource.DebuggerFrame when IsStale => $"Last frame value • {FrameDisplay}",
             DebuggerWatchEvaluationSource.DebuggerFrame => $"Debugger frame • {FrameDisplay}",
+            DebuggerWatchEvaluationSource.LiveRunspace when IsStale => "Last live value",
             DebuggerWatchEvaluationSource.LiveRunspace => "Live runspace",
             _ => "Awaiting evaluation"
         };
