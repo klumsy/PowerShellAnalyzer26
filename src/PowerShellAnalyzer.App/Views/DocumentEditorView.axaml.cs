@@ -200,6 +200,7 @@ public partial class DocumentEditorView : UserControl
 
         if (e.PropertyName == nameof(DocumentTabViewModel.ParseIssues))
         {
+            DismissDataTip();
             InvalidateEditorMarkers();
             UpdateActiveParseIssueFromCaret();
             return;
@@ -959,7 +960,6 @@ public partial class DocumentEditorView : UserControl
         var offset = Math.Clamp(issue.StartOffset, 0, source.TextLength);
         RevealOffset(offset);
         document.ActiveParseIssue = issue;
-        ToolTip.SetTip(Editor, issue.DisplayText);
 
         if (focusEditor)
         {
@@ -971,13 +971,10 @@ public partial class DocumentEditorView : UserControl
     {
         if (DataContext is not DocumentTabViewModel document || Editor.Document is null)
         {
-            ToolTip.SetTip(Editor, null);
             return;
         }
 
-        var issue = Editor.Text == document.Text ? FindIssueAtCaret(document) : null;
-        document.ActiveParseIssue = issue;
-        ToolTip.SetTip(Editor, issue?.DisplayText);
+        document.ActiveParseIssue = Editor.Text == document.Text ? FindIssueAtCaret(document) : null;
     }
 
     private void ToggleCommentSelection()
@@ -1283,16 +1280,12 @@ public partial class DocumentEditorView : UserControl
 
             foreach (var issue in document.ParseIssues)
             {
-                var startOffset = Math.Max(line.Offset, issue.StartOffset);
-                var endOffset = Math.Min(line.EndOffset, issue.EndOffset);
-                if (issue.StartOffset == issue.EndOffset && issue.Line == line.LineNumber && line.Length > 0)
+                if (GetDiagnosticSpan(line, issue) is not { } span)
                 {
-                    // Point errors at end of line underline the preceding character.
-                    startOffset = Math.Clamp(startOffset, line.Offset, line.EndOffset - 1);
-                    endOffset = startOffset + 1;
+                    continue;
                 }
 
-                ColorizeRange(startOffset, endOffset, static properties =>
+                ColorizeRange(span.Offset, span.EndOffset, static properties =>
                 {
                     properties.SetBackgroundBrush(ParseIssueBrush);
                     properties.SetForegroundBrush(ParseIssueForeground);

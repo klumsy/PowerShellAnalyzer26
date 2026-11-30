@@ -1,11 +1,15 @@
 using System.Threading.Channels;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
+using AvaloniaEdit.Folding;
+using AvaloniaEdit.Rendering;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Abstractions;
@@ -15,6 +19,110 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class LiveEditorDiagnosticsUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiagnosticHoverTracksTheRenderedSpanRatherThanTheCaret(bool wrap)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 900;
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editor = Find<TextEditor>(shell, "Editor");
+        var view = editor.TextArea.TextView;
+        editor.WordWrap = wrap;
+        editor.Text = "# A different line from both diagnostics.\n$padding = '" + new string('a', 128) +
+            "'; Write-Output @; Write-Output @\n# End";
+        await UiTestHost.WaitForAsync(() => document.ParseIssues.Count == 2);
+        var first = document.ParseIssues[0];
+        var second = document.ParseIssues[1];
+        Assert.True(editor.TextArea.Focus());
+        editor.CaretOffset = second.StartOffset;
+        if (!wrap)
+        {
+            var scroller = editor.FindDescendantOfType<ScrollViewer>()!;
+            await UiTestHost.WaitForAsync(() => scroller.Extent.Width > scroller.Viewport.Width);
+            scroller.Offset = new Vector(scroller.Extent.Width - scroller.Viewport.Width, scroller.Offset.Y);
+        }
+
+        await UiTestHost.WaitForAsync(() =>
+        {
+            view.EnsureVisualLines();
+            var line = view.GetVisualLine(first.Line);
+            return line is not null && (wrap ? line.TextLines.Count > 1 : view.HorizontalOffset > 0) &&
+                new Rect(view.Bounds.Size).Contains(At(first.StartOffset));
+        });
+
+        Move(first.StartOffset);
+        await UiTestHost.WaitForAsync(() => VisibleTip()?.Text == first.DisplayText);
+        Assert.Same(second, document.ActiveParseIssue);
+        Assert.Equal(second.StartOffset, editor.CaretOffset);
+        Assert.Null(ToolTip.GetTip(editor));
+        if (wrap)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(250), token);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "editor-diagnostic-hover-wrapped.png", shell.ContentRoot)));
+        }
+
+        Move(first.StartOffset - 2);
+        await Task.Delay(TimeSpan.FromMilliseconds(750), token);
+        Assert.Null(VisibleTip());
+        Assert.False(ToolTip.GetIsOpen(view));
+        Assert.Same(second, document.ActiveParseIssue);
+
+        Move(second.StartOffset);
+        await UiTestHost.WaitForAsync(() => VisibleTip()?.Text == second.DisplayText);
+        editor.Text = "Write-Output 'fixed'";
+        Assert.False(ToolTip.GetIsOpen(view));
+        Assert.Null(ToolTip.GetTip(view));
+
+        Point At(int offset) => view.GetVisualPosition(new TextViewPosition(editor.Document.GetLocation(offset)), VisualYPosition.TextMiddle)
+            - view.ScrollOffset + new Vector(2, 0);
+
+        void Move(int offset) => window.MouseMove(view.TranslatePoint(At(offset), window)!.Value);
+
+        TextBlock? VisibleTip() => window.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(text =>
+            text.Name == "EditorDiagnosticTipText" && text.IsEffectivelyVisible && text.Bounds.Width > 0);
+    }
+
+    [AvaloniaFact]
+    public async Task FoldingHidesADiagnosticTipUntilTheActualTextIsVisibleAgain()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editor = Find<TextEditor>(shell, "Editor");
+        var view = editor.TextArea.TextView;
+        var margin = Assert.Single(editor.TextArea.LeftMargins.OfType<FoldingMargin>());
+        editor.Text = "#region Sample\nWrite-Output @\n#endregion\n# Tail";
+        await UiTestHost.WaitForAsync(() => document.HasParseIssues && margin.FoldingManager.AllFoldings.Any());
+        var issue = Assert.Single(document.ParseIssues);
+        var fold = Assert.Single(margin.FoldingManager.AllFoldings);
+
+        Move(issue.StartOffset);
+        await UiTestHost.WaitForAsync(() => ToolTip.GetTip(view) is TextBlock { Name: "EditorDiagnosticTipText" });
+        fold.IsFolded = true;
+        await UiTestHost.WaitForAsync(() => !ToolTip.GetIsOpen(view));
+        Move(fold.StartOffset);
+        await Task.Delay(TimeSpan.FromMilliseconds(750), token);
+        Assert.False(ToolTip.GetIsOpen(view));
+
+        fold.IsFolded = false;
+        Move(issue.StartOffset);
+        await UiTestHost.WaitForAsync(() => ToolTip.GetTip(view) is TextBlock { Name: "EditorDiagnosticTipText" });
+        Assert.Equal(0, editor.CaretOffset);
+
+        void Move(int offset)
+        {
+            view.EnsureVisualLines();
+            var point = view.GetVisualPosition(new TextViewPosition(editor.Document.GetLocation(offset)), VisualYPosition.TextMiddle)
+                - view.ScrollOffset + new Vector(2, 0);
+            shell.Window.MouseMove(view.TranslatePoint(point, shell.Window)!.Value);
+        }
+    }
+
     [AvaloniaFact]
     public async Task AutoParseShowsSameLineIssuesAndNavigatesByColumnInBothDirections()
     {

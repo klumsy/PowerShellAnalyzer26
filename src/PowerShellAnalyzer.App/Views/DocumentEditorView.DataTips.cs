@@ -38,6 +38,13 @@ public partial class DocumentEditorView
         textView.PointerExited += (_, _) => DismissDataTip();
         textView.PointerPressed += (_, _) => DismissDataTip();
         textView.ScrollOffsetChanged += (_, _) => DismissDataTip();
+        textView.VisualLinesChanged += (_, _) =>
+        {
+            if (_diagnosticHoverLine?.IsDisposed == true)
+            {
+                DismissDataTip();
+            }
+        };
         Editor.DocumentChanged += (_, _) => DismissDataTip();
     }
 
@@ -65,7 +72,7 @@ public partial class DocumentEditorView
 
     private void OnEditorHover(object? sender, PointerEventArgs e)
     {
-        if (!TryShowDataTip(e))
+        if (!TryShowDiagnosticHover(e) && !TryShowDataTip(e))
         {
             _ = ShowCommandHoverAsync(e);
         }
@@ -122,7 +129,8 @@ public partial class DocumentEditorView
 
     private void DismissDataTip()
     {
-        // The text view has one tooltip slot shared by both kinds of hover.
+        // The text view has one tooltip slot shared by editor hovers.
+        _diagnosticHoverLine = null;
         CancelCommandHover();
         var textView = Editor.TextArea.TextView;
         if (ToolTip.GetTip(textView) is not null)
