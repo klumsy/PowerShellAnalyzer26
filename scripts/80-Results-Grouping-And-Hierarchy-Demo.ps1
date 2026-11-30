@@ -24,7 +24,7 @@ $topFiles = Get-ChildItem . -File | Select-Object -First 3
         Count = 5
         Tags = @('api')
         Meta = [ordered]@{
-            Owner = 'Karl'
+            Owner = 'Avery'
             Priority = 2
         }
     }
@@ -39,7 +39,7 @@ $topFiles = Get-ChildItem . -File | Select-Object -First 3
         Ports = @(80, 443, 8080)
         Meta = [ordered]@{
             Owner = [pscustomobject]@{
-                Name = 'Karl'
+                Name = 'Avery'
                 Team = 'Platform'
             }
             Roles = @('Web', 'Api')

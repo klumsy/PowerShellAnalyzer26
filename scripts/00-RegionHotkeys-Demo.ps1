@@ -19,7 +19,7 @@ $services | Sort-Object Team, Name
     Name = "Release-2026.03"
     Owner = [pscustomobject]@{
         Team = "Platform"
-        Lead = "Karl"
+        Lead = "Avery"
         Slack = "#release-room"
     }
     Windows = @(

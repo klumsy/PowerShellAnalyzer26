@@ -7,7 +7,7 @@
     <feature name="ChartWorkspace" status="Ready" />
   </module>
   <owners>
-    <owner team="Platform" lead="Karl" />
+    <owner team="Platform" lead="Avery" />
     <owner team="UX" lead="Design" />
   </owners>
 </catalog>
