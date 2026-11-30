@@ -55,7 +55,14 @@ public partial class InspectorToolView
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
                 return await owner.ApplyInspectorCollectionAsync(context, draft, items, linked.Token);
             });
-            await dialog.ShowDialog(parent);
+            var requestActivation = parent.IsActive && dialog.ShowActivated;
+            var dismissed = dialog.ShowDialog(parent);
+            // Some window managers map an owned modal without activating it.
+            if (requestActivation && dialog.IsVisible && !dialog.IsActive)
+            {
+                dialog.Activate();
+            }
+            await dismissed;
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
