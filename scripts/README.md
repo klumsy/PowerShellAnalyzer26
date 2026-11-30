@@ -11,6 +11,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `60-Help-And-Html-Demo.ps1`: rich help HTML through `Get-HelpAsHtml`.
 - `70-Provider-And-Files-Demo.ps1`: filesystem/provider-focused objects.
 - `80-Results-Grouping-And-Hierarchy-Demo.ps1`: mixed and nested result objects for the grouped and hierarchical grids.
+- `90-Fleet-Briefing-Demo.ps1`: one synthetic fleet dataset for the Results Explorer, property grid, XML viewer, native chart, and styled HTML briefing. Run `Ctrl+1` first, then `Ctrl+2` through `Ctrl+4`; select the corresponding output tab.
 
 Recommended first file:
 
