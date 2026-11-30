@@ -15,8 +15,10 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class QuickWatchUiTests
 {
-    [AvaloniaFact]
-    public async Task MenuAndShortcutEvaluateOnlyOnRequestAndPinTheCallerResultWithoutRerunning()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MenuAndShortcutEvaluateOnlyOnRequestAndPinTheCallerResultWithoutRerunning(bool useKeyboard)
     {
         using var fixture = new QuickWatchFixture();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.DirectoryPath);
@@ -32,11 +34,7 @@ public sealed class QuickWatchUiTests
         Assert.Null(vm.QuickWatch);
         Assert.Empty(document.BreakpointLines);
 
-        editor.CaretOffset = document.Text.IndexOf("Write-Output $innerValue", StringComparison.Ordinal);
-        Press(shell.Window, Key.F9, PhysicalKey.F9);
-        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(8));
-        Press(shell.Window, Key.F5, PhysicalKey.F5);
-        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 8);
+        await PauseInInnerAsync(shell.Window, runspace, document, editor);
         Assert.True(menu.IsEnabled);
 
         editor.CaretOffset = document.Text.IndexOf("Output $innerValue", StringComparison.Ordinal) + "Output $innerValue".Length;
@@ -77,7 +75,8 @@ public sealed class QuickWatchUiTests
         Assert.Null(vm.QuickWatch);
 
         const string candidate = """$($global:psaQuickWatchCalls++; $Host.UI.WriteLine('quick-private-host'); Write-Warning 'quick-private-warning'; "$callerValue/$global:psaQuickWatchCalls")""";
-        editor.TextArea.Focus();
+        Click(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+        Assert.True(editor.TextArea.Focus());
         editor.Select(document.Text.IndexOf(candidate, StringComparison.Ordinal), candidate.Length);
         Press(shell.Window, Key.F9, PhysicalKey.F9, RawInputModifiers.Shift);
         var fromSelection = GetQuickWatchWindow(shell);
@@ -92,10 +91,24 @@ public sealed class QuickWatchUiTests
         Assert.Empty(runspace.WatchEntries);
         Assert.Equal(transcript, runspace.ConsoleTranscript);
         Assert.Equal(results, runspace.ResultRows.ToArray());
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(fromSelection, "debugger-quick-watch.png", shell.ContentRoot)));
+        Assert.False(editor.TextArea.IsFocused);
+        if (useKeyboard)
+        {
+            for (var i = 0; i < 5 && !pin.IsFocused; i++)
+            {
+                Press(fromSelection, Key.Tab, PhysicalKey.Tab);
+            }
 
-        Click(fromSelection, pin);
-        await UiTestHost.WaitForAsync(() => !fromSelection.IsVisible);
+            Assert.True(pin.IsFocused);
+            Press(fromSelection, Key.Enter, PhysicalKey.Enter);
+        }
+        else
+        {
+            Click(fromSelection, pin);
+        }
+
+        Assert.False(fromSelection.IsVisible);
+        await UiTestHost.WaitForAsync(() => editor.TextArea.IsFocused);
         var pinned = Assert.Single(runspace.PinnedWatchEntries);
         Assert.Same(pinned, Assert.Single(runspace.WatchEntries));
         Assert.Equal(candidate, pinned.Expression);
@@ -105,11 +118,87 @@ public sealed class QuickWatchUiTests
         Assert.Equal(results, runspace.ResultRows.ToArray());
         Assert.Null(vm.QuickWatch);
 
+        if (useKeyboard)
+        {
+            var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+            var pinnedList = debugger.FindControl<ListBox>("PinnedWatchList")!;
+            var scroll = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
+            pinnedList.BringIntoView();
+            await UiTestHost.WaitForAsync(() => IsInViewport(pinnedList, scroll));
+            Assert.True(editor.TextArea.IsFocused);
+            var path = Path.Combine(shell.ContentRoot, "artifacts", "quick-watch", "after-pin.png");
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, path)));
+        }
+
         await vm.ContinueDebugCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
         Assert.Contains("calls=1", runspace.ResultRows);
         Assert.DoesNotContain("quick-private", runspace.ConsoleTranscript, StringComparison.Ordinal);
         Assert.False(menu.IsEnabled);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("stop")]
+    [InlineData("runspace")]
+    [InlineData("document")]
+    public async Task PinDoesNotStealFocusWhenTheContextChangesBeforeRestoration(string change)
+    {
+        using var fixture = new QuickWatchFixture();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.DirectoryPath);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var otherDocument = Assert.Single(vm.Documents);
+        RunspaceTabViewModel? otherRunspace = null;
+        if (change == "runspace")
+        {
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            otherRunspace = vm.SelectedRunspace;
+            vm.SelectedRunspace = runspace;
+        }
+
+        await vm.OpenDocumentFromPathAsync(fixture.ScriptPath, TestContext.Current.CancellationToken);
+        var document = vm.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+        Assert.True(editor.TextArea.Focus());
+        await PauseInInnerAsync(shell.Window, runspace, document, editor);
+
+        editor.CaretOffset += "Write-Output ".Length;
+        Press(shell.Window, Key.F9, PhysicalKey.F9, RawInputModifiers.Shift);
+        var window = GetQuickWatchWindow(shell);
+        await GetFocusedInputAsync(window, "$innerValue");
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        var pin = window.FindControl<Button>("PinQuickWatchButton")!;
+        await UiTestHost.WaitForAsync(() => pin.IsEffectivelyEnabled);
+
+        Task? stop = null;
+        var commandBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        window.Closed += (_, _) =>
+        {
+            // Change context after Quick Watch posts the restore, but before the dispatcher runs it.
+            switch (change)
+            {
+                case "stop":
+                    stop = vm.StopCommand.ExecuteAsync(null);
+                    break;
+                case "runspace":
+                    vm.SelectedRunspace = otherRunspace;
+                    break;
+                case "document":
+                    vm.SelectedDocument = otherDocument;
+                    break;
+            }
+
+            Assert.True(commandBox.Focus());
+        };
+        Click(window, pin);
+        Assert.False(window.IsVisible);
+        Assert.Single(runspace.PinnedWatchEntries);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.True(commandBox.IsFocused);
+
+        vm.SelectedRunspace = runspace;
+        await (stop ?? vm.ContinueDebugCommand.ExecuteAsync(null));
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
     }
 
     [AvaloniaFact]
@@ -182,6 +271,16 @@ public sealed class QuickWatchUiTests
 
     private static QuickWatchWindow GetQuickWatchWindow(UiShellHandle shell) =>
         Assert.Single(shell.Window.OwnedWindows.OfType<QuickWatchWindow>());
+
+    private static async Task PauseInInnerAsync(
+        MainWindow window, RunspaceTabViewModel runspace, DocumentTabViewModel document, TextEditor editor)
+    {
+        editor.CaretOffset = document.Text.IndexOf("Write-Output $innerValue", StringComparison.Ordinal);
+        Press(window, Key.F9, PhysicalKey.F9);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(8));
+        Press(window, Key.F5, PhysicalKey.F5);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 8);
+    }
 
     private static async Task<TextBox> GetFocusedInputAsync(QuickWatchWindow window, string expected)
     {

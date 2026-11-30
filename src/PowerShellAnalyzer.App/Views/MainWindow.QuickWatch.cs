@@ -23,7 +23,7 @@ public partial class MainWindow
             return;
         }
 
-        var restoreEditorFocus = DocumentArea.ActiveEditorHasFocus();
+        var originDocument = DocumentArea.ActiveEditorHasFocus() ? viewModel.SelectedDocument : null;
         var expression = useEditorContext ? DocumentArea.GetActiveQuickWatchExpression() : null;
         if (viewModel.OpenQuickWatch(expression) is not { } quickWatch)
         {
@@ -35,14 +35,17 @@ public partial class MainWindow
         window.Closed += (_, _) =>
         {
             _quickWatchWindow = null;
-            var closedByUser = ReferenceEquals(viewModel.QuickWatch, quickWatch);
+            // Pin dismisses the view model before its owned window closes.
+            var closedByUser = quickWatch.WasPinned || ReferenceEquals(viewModel.QuickWatch, quickWatch);
             viewModel.DismissQuickWatch(quickWatch);
-            if (closedByUser && restoreEditorFocus)
+            if (closedByUser && originDocument is not null)
             {
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (IsVisible && _quickWatchWindow is null && ReferenceEquals(DataContext, viewModel) &&
-                        ReferenceEquals(viewModel.SelectedRunspace, quickWatch.Runspace))
+                        ReferenceEquals(viewModel.SelectedDocument, originDocument) &&
+                        ReferenceEquals(viewModel.SelectedRunspace, quickWatch.Runspace) &&
+                        viewModel.CanOpenQuickWatch && quickWatch.Context.IsCurrent(quickWatch.Runspace))
                     {
                         DocumentArea.FocusActiveEditor();
                     }

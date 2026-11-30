@@ -25,11 +25,11 @@ public sealed partial class MainWindowViewModel
         return QuickWatch ??= new QuickWatchViewModel(runspace, WatchContext.Capture(runspace), expression, PinQuickWatch);
     }
 
-    internal void DismissQuickWatch(QuickWatchViewModel quickWatch)
+    internal void DismissQuickWatch(QuickWatchViewModel quickWatch, bool wasPinned = false)
     {
         if (ReferenceEquals(QuickWatch, quickWatch))
         {
-            quickWatch.Dismiss();
+            quickWatch.Dismiss(wasPinned);
             QuickWatch = null;
         }
     }
@@ -63,6 +63,6 @@ public sealed partial class MainWindowViewModel
         }
 
         SetWatchStatus(runspace, $"Pinned watch: {entry.Expression}");
-        DismissQuickWatch(quickWatch);
+        DismissQuickWatch(quickWatch, wasPinned: true);
     }
 }
