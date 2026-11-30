@@ -1,0 +1,90 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class WorkspaceTextSearchWindow : Window
+{
+    private readonly CancellationTokenSource _lifetime = new();
+
+    public WorkspaceTextSearchWindow()
+    {
+        InitializeComponent();
+        AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
+        Opened += (_, _) => WorkspaceSearchQuery.Focus();
+        Closed += (_, _) =>
+        {
+            _lifetime.Cancel();
+            _lifetime.Dispose();
+        };
+    }
+
+    private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None || DataContext is not WorkspaceTextSearchViewModel viewModel) return;
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Close();
+            return;
+        }
+
+        if (!WorkspaceSearchQuery.IsKeyboardFocusWithin && !WorkspaceSearchResults.IsKeyboardFocusWithin) return;
+        if (e.Key is Key.Up or Key.Down)
+        {
+            e.Handled = true;
+            if (WorkspaceSearchResults.ItemCount > 0)
+            {
+                var delta = e.Key == Key.Down ? 1 : -1;
+                var index = Math.Clamp(WorkspaceSearchResults.SelectedIndex + delta, 0, WorkspaceSearchResults.ItemCount - 1);
+                WorkspaceSearchResults.SelectedIndex = index;
+                WorkspaceSearchResults.ScrollIntoView(index);
+            }
+        }
+        else if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            if (viewModel.HasSearched && viewModel.CanOpen)
+            {
+                await OpenSelectionAsync();
+            }
+            else if (WorkspaceSearchQuery.IsKeyboardFocusWithin)
+            {
+                await viewModel.SearchAsync(_lifetime.Token);
+            }
+        }
+    }
+
+    private async void OnSearchClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is WorkspaceTextSearchViewModel viewModel) await viewModel.SearchAsync(_lifetime.Token);
+    }
+
+    private async void OnResultDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.Source is Control control && (control as ListBoxItem ?? control.FindAncestorOfType<ListBoxItem>()) is
+            { DataContext: WorkspaceTextMatch match } && DataContext is WorkspaceTextSearchViewModel viewModel)
+        {
+            viewModel.SelectedMatch = match;
+            await OpenSelectionAsync();
+        }
+    }
+
+    private async void OnOpenClick(object? sender, RoutedEventArgs e) => await OpenSelectionAsync();
+
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    private async Task OpenSelectionAsync()
+    {
+        if (DataContext is WorkspaceTextSearchViewModel viewModel)
+        {
+            var token = _lifetime.Token;
+            var match = await viewModel.OpenSelectedAsync(token);
+            if (!token.IsCancellationRequested && (match is not null || !viewModel.IsCurrent)) Close(match);
+        }
+    }
+}

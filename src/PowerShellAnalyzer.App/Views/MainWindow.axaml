@@ -165,6 +165,8 @@
             </MenuItem>
             <MenuItem Header="_Search">
                 <MenuItem Header="Find" Click="OnFindMenuItemClick" InputGesture="Ctrl+F"/>
+                <MenuItem x:Name="FindInFilesMenuItem" Header="Find in Files..." Click="OnFindInFilesClick"
+                          IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+F"/>
                 <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
             </MenuItem>

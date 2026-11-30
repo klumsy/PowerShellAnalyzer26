@@ -456,6 +456,18 @@ public partial class DocumentEditorView : UserControl
 
     internal ContextHelpSource GetHelpSource() => new(Editor.Text, Editor.CaretOffset, Editor.SelectedText);
 
+    internal void FocusSearchMatch(int offset, int length)
+    {
+        if (offset < 0 || length <= 0 || offset > Editor.Document.TextLength - length)
+        {
+            return;
+        }
+
+        RevealOffset(offset);
+        Editor.Select(offset, length);
+        FocusEditor();
+    }
+
     private readonly List<SourceTextEdit> _sourceEdits = [];
 
     private void OnEditorDocumentChanging(object? sender, DocumentChangeEventArgs edit)

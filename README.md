@@ -15,6 +15,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 ## What you can do with it
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, [linked-field snippets](docs/snippets.md), and a file explorer. Fold multiline blocks, hashtables, and numbered regions.
+- Use **Search > Find in Files** (`Cmd/Ctrl+Shift+F`) to search the open workspace, including unsaved changes to open files. Preview matches and jump to their exact line and column.
 - Use **Edit > Insert Function Help** (`Cmd/Ctrl+Shift+D` in the editor) to start [native comment-based help](docs/function-help-authoring.md) for the function at the caret.
 - Use [live editor parse diagnostics](docs/screenshots/live-editor-diagnostics.png) to jump to syntax issues by line and column. Press `F8` to parse the current buffer without running it.
 - Hover over a loaded command to see its synopsis when local help is available. Use `F1` to open the full PowerShell help view. Try the [command hover demo](scripts/61-Command-Hover-Demo.ps1).

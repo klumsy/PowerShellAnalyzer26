@@ -76,6 +76,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
+        CloseWorkspaceTextSearch();
         if (_propertiesDockRunspace is not null)
         {
             _propertiesDockRunspace.PropertyChanged -= OnPropertiesDockRunspaceChanged;
@@ -99,6 +100,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
             RetireOwnedScriptDebugger(_trackedViewModel);
         }
         CloseWorkspaceQuickOpen();
+        CloseWorkspaceTextSearch();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         _localRunspacesWindow?.Close();
@@ -120,6 +122,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.FileExplorerRevealRequested += WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceQuickOpen;
+        viewModel.WorkspaceFolderCommitted += CloseWorkspaceTextSearch;
         viewModel.DocumentFileInteraction = this;
     }
 
@@ -133,6 +136,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         viewModel.FileExplorerRevealRequested -= WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceQuickOpen;
+        viewModel.WorkspaceFolderCommitted -= CloseWorkspaceTextSearch;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
             viewModel.DocumentFileInteraction = null;
@@ -290,6 +294,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         {
             e.Handled = true;
             _ = ShowWorkspaceQuickOpenAsync();
+            return;
+        }
+
+        if (e.Key == Key.F && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            _ = ShowWorkspaceTextSearchAsync();
             return;
         }
 

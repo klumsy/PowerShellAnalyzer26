@@ -1,0 +1,58 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
+        x:Class="PowerShellAnalyzer.App.Views.WorkspaceTextSearchWindow"
+        x:DataType="vm:WorkspaceTextSearchViewModel"
+        Title="Find in Files" Width="620" Height="390" MinWidth="430" MinHeight="280"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+      <TextBlock Text="Search workspace contents" FontSize="14" FontWeight="SemiBold"/>
+      <TextBlock Grid.Column="1" Text="{Binding WorkspaceName}" VerticalAlignment="Center"
+                 TextAlignment="Right" Foreground="#AEBBCD" FontSize="11"
+                 TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"/>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBox x:Name="WorkspaceSearchQuery" Classes="workbench-input" MaxLength="256"
+               Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Find literal text..."
+               AutomationProperties.Name="Text to find in files"/>
+      <CheckBox Grid.Column="1" Content="Match case" IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
+      <Button x:Name="WorkspaceSearchButton" Grid.Column="2" Classes="workbench toolbar" Content="Search"
+              IsEnabled="{Binding CanSearch}" Click="OnSearchClick"/>
+    </Grid>
+    <ListBox x:Name="WorkspaceSearchResults" Grid.Row="2" ItemsSource="{Binding Matches}"
+             SelectedItem="{Binding SelectedMatch, Mode=TwoWay}" DoubleTapped="OnResultDoubleTapped"
+             Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Workspace text matches">
+      <ListBox.Styles>
+        <Style Selector="ListBoxItem">
+          <Setter Property="Padding" Value="8,4"/>
+          <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding AccessibleName}"/>
+        </Style>
+      </ListBox.Styles>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="models:WorkspaceTextMatch">
+          <Grid RowDefinitions="Auto,Auto" RowSpacing="3" ClipToBounds="True" ToolTip.Tip="{Binding Location}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <TextBlock Text="{Binding Location}" FontSize="11" FontWeight="SemiBold"
+                         Foreground="#A9C7E7" TextTrimming="LeadingCharacterEllipsis"/>
+              <TextBlock Grid.Column="1" Text="OPEN DRAFT" IsVisible="{Binding FromDraft}"
+                         Foreground="#EDC17C" FontSize="10" FontWeight="SemiBold"/>
+            </Grid>
+            <TextBlock Grid.Row="1" FontFamily="Consolas, Menlo, Monaco, monospace" FontSize="11"
+                       Foreground="#E2E8F0" TextTrimming="CharacterEllipsis"><Run Text="{Binding Before}"/><Run Text="{Binding MatchedText}" Foreground="#F6CD88" FontWeight="Bold"/><Run Text="{Binding After}"/></TextBlock>
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock x:Name="WorkspaceSearchStatus" Text="{Binding Status}" VerticalAlignment="Center"
+                 FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                 ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="WorkspaceSearchOpenButton" Grid.Column="1" Classes="workbench toolbar" Content="Go to Match"
+              IsEnabled="{Binding CanOpen}" Click="OnOpenClick"/>
+      <Button Grid.Column="2" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

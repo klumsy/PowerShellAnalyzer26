@@ -15,7 +15,8 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
     public Task<bool> CanOpenAsync(string root, string filePath, CancellationToken cancellationToken) =>
         Task.Run(() => CanOpen(Path.GetFullPath(root), filePath, cancellationToken), cancellationToken);
 
-    private static WorkspaceFileSnapshot Scan(string root, CancellationToken cancellationToken)
+    internal static WorkspaceFileSnapshot Scan(string root, CancellationToken cancellationToken,
+        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null)
     {
         var files = new List<WorkspaceFileMatch>();
         var pending = new Queue<DirectoryInfo>();
@@ -35,7 +36,7 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
                 {
                     if (ReferenceEquals(folder, rootFolder))
                     {
-                        throw new IOException("Quick Open does not scan linked workspace folders.");
+                        throw new IOException("Workspace search does not scan linked workspace folders.");
                     }
 
                     continue;
@@ -56,7 +57,8 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
 
                     if (entry is DirectoryInfo subfolder)
                     {
-                        if (string.Equals(subfolder.Name, ".git", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(subfolder.Name, ".git", StringComparison.OrdinalIgnoreCase) ||
+                            includeDirectory?.Invoke(subfolder.Name) == false)
                         {
                             continue;
                         }
@@ -71,7 +73,7 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
                             limitReached = true;
                         }
                     }
-                    else
+                    else if (includeFile?.Invoke(entry.Name) != false)
                     {
                         var relative = Path.GetRelativePath(root, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
                         files.Add(new WorkspaceFileMatch(entry.FullName, relative));
@@ -87,7 +89,7 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
         return new WorkspaceFileSnapshot(files, limitReached, unreadableFolders);
     }
 
-    private static bool CanOpen(string root, string filePath, CancellationToken cancellationToken)
+    internal static bool CanOpen(string root, string filePath, CancellationToken cancellationToken)
     {
         root = Path.TrimEndingDirectorySeparator(root);
         var relative = Path.GetRelativePath(root, filePath);

@@ -154,6 +154,14 @@ public partial class DocumentAreaView : UserControl
 
     public bool ActiveEditorHasFocus() => GetActiveEditorView()?.IsEditorFocused == true;
 
+    internal void FocusActiveSearchMatch(DocumentTabViewModel document, int length)
+    {
+        if (GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
+        {
+            editor.FocusSearchMatch(document.CaretOffset, length);
+        }
+    }
+
     internal void RevealDefinition(DocumentTabViewModel document, int offset, Func<bool> isCurrent)
     {
         Dispatcher.UIThread.Post(() =>

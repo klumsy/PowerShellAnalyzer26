@@ -44,6 +44,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly ISnippetCatalog _snippetCatalog;
     private readonly IWorkspaceFileService _workspaceFileService;
     private readonly IWorkspaceFileDiscovery _workspaceFileDiscovery;
+    private readonly IWorkspaceTextSearch _workspaceTextSearch;
     private readonly IXmlPresentationService _xmlPresentationService;
     private bool _initialized;
     private int _untitledDocumentCounter = 1;
@@ -60,6 +61,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ISnippetCatalog snippetCatalog,
         IWorkspaceFileService workspaceFileService,
         IWorkspaceFileDiscovery workspaceFileDiscovery,
+        IWorkspaceTextSearch workspaceTextSearch,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
@@ -80,6 +82,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _snippetCatalog = snippetCatalog;
         _workspaceFileService = workspaceFileService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
+        _workspaceTextSearch = workspaceTextSearch;
         _xmlPresentationService = xmlPresentationService;
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;
@@ -556,22 +559,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public Task OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken = default) =>
         OpenDocumentFromPathAsync(filePath, cancellationToken, isCurrent: null);
 
-    private async Task<bool> OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken, Func<bool>? isCurrent)
+    private async Task<bool> OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken, Func<bool>? isCurrent,
+        Func<string, bool>? acceptsText = null, Action<DocumentTabViewModel>? onSelected = null,
+        Func<CancellationToken, Task<string?>>? readSource = null)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
             return false;
         }
 
-        var beforeRead = await _uiDispatcher.InvokeAsync(() => CanApply()
-            ? (Current: true, AlreadyOpen: TrySelectOpenDocument())
-            : (Current: false, AlreadyOpen: false));
-        if (!beforeRead.Current || beforeRead.AlreadyOpen)
+        var beforeRead = await _uiDispatcher.InvokeAsync(() => CanApply() ? TrySelectOpenDocument() : false);
+        if (beforeRead is { } selected)
         {
-            return beforeRead.AlreadyOpen;
+            return selected;
         }
 
-        var text = await _workspaceFileService.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false);
+        var text = readSource is null
+            ? await _workspaceFileService.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false)
+            : await readSource(cancellationToken).ConfigureAwait(false);
         return await _uiDispatcher.InvokeAsync(() =>
         {
             if (!CanApply())
@@ -579,28 +584,38 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 return false;
             }
 
-            if (TrySelectOpenDocument())
+            if (TrySelectOpenDocument() is { } selectedAfterRead)
             {
-                return true;
+                return selectedAfterRead;
+            }
+            if (text is null || acceptsText?.Invoke(text) == false)
+            {
+                return false;
             }
             var document = CreateDocumentTab(Path.GetFileName(filePath), text, filePath);
             document.IsDirty = false;
             Documents.Add(document);
             SelectedDocument = document;
+            onSelected?.Invoke(document);
             StatusText = $"Opened {document.Title}";
             return true;
         });
 
         bool CanApply() => !_isDisposing && !cancellationToken.IsCancellationRequested && isCurrent?.Invoke() != false;
 
-        bool TrySelectOpenDocument()
+        bool? TrySelectOpenDocument()
         {
             if (Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath)) is not { } existing)
+            {
+                return null;
+            }
+            if (acceptsText?.Invoke(existing.Text) == false)
             {
                 return false;
             }
 
             SelectedDocument = existing;
+            onSelected?.Invoke(existing);
             return true;
         }
     }
