@@ -41,6 +41,7 @@ public partial class DocumentEditorView : UserControl
     private CancellationTokenSource? _completionRefresh;
     private MainWindowViewModel? _completionOwner;
     private RunspaceTabViewModel? _completionRunspace;
+    private Action? _retireCompletionInsertion;
     private bool _completionIsExplicit;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
     private readonly DocumentMarkerMargin _markerMargin = new() { Name = "EditorMarkerGutter" };
@@ -787,9 +788,12 @@ public partial class DocumentEditorView : UserControl
         // PowerShell has already filtered and ranked these matches for the current snapshot.
         var list = window.CompletionList;
         list.IsFiltering = false;
+        var retired = false;
+        void RetireInsertion() => retired = true;
+        Func<bool> canAccept = () => !retired && canInsert();
         foreach (var completion in completions)
         {
-            list.CompletionData.Add(new EditorCompletionData(completion, canInsert));
+            list.CompletionData.Add(new EditorCompletionData(completion, canAccept));
         }
 
         var details = new CompletionCandidateDetails();
@@ -810,12 +814,17 @@ public partial class DocumentEditorView : UserControl
         }
 
         _completionWindow = window;
+        _retireCompletionInsertion = RetireInsertion;
         window.Closed += (_, _) =>
         {
             list.SelectionChanged -= OnSelectionChanged;
             if (ReferenceEquals(_completionWindow, window))
             {
+                _completionWindow = null;
+                _retireCompletionInsertion = null;
                 DismissCompletion();
+                // The toolkit closes before invoking its chosen candidate, in the same input callback.
+                Dispatcher.UIThread.Post(RetireInsertion, DispatcherPriority.Input);
             }
         };
         window.Show();
@@ -830,6 +839,8 @@ public partial class DocumentEditorView : UserControl
 
     private void DismissCompletion(bool deferHide)
     {
+        _retireCompletionInsertion?.Invoke();
+        _retireCompletionInsertion = null;
         _completionIsExplicit = false;
         _workspaceCompletion?.Dispose();
         _workspaceCompletion = null;

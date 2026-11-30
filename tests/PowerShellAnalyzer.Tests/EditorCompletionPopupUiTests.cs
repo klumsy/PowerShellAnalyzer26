@@ -81,6 +81,40 @@ public sealed class EditorCompletionPopupUiTests
     }
 
     [AvaloniaFact]
+    public async Task ReturningToAnIdenticalDraftDoesNotReviveItsRetiredCompletion()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        var first = Assert.Single(vm.Runspaces);
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var second = vm.SelectedRunspace;
+        Assert.NotSame(first, second);
+        vm.SelectedRunspace = first;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window);
+        var document = Assert.Single(vm.Documents);
+        const string draft = "[string]::IsNullOr | Out-String";
+        document.Text = draft;
+        document.CaretOffset = "[string]::IsNullOr".Length;
+        Assert.True(view.FocusEditor());
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems.Count == 2);
+        var completion = UiTestHost.FindRequiredDescendant<CompletionList>(window);
+        var candidate = completion.SelectedItem;
+        var replace = new AnchorSegment(editor.Document, "[string]::".Length, "IsNullOr".Length);
+
+        vm.SelectedRunspace = second;
+        vm.SelectedRunspace = first;
+        Assert.False(view.IsCompletionWindowOpen);
+        Assert.Equal("[string]::IsNullOr".Length, editor.CaretOffset);
+        candidate.Complete(editor.TextArea, replace, EventArgs.Empty);
+
+        Assert.Equal(draft, document.Text);
+        Assert.Equal(draft, editor.Text);
+    }
+
+    [AvaloniaFact]
     public async Task SelectedEditorCandidateShowsDetailsAndInsertsNativeTextAtTheCaret()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
