@@ -512,7 +512,7 @@ public sealed class OwnedScriptDebuggerViewModel(
         SetPhase(action == DebugResumeActionKind.Stop ? Phase.Stopping : Phase.Running,
             action == DebugResumeActionKind.Stop ? "Stopping" : _pausePending ? "Pause pending" : "Running",
             action == DebugResumeActionKind.Stop ? "Waiting for PowerShell to stop." :
-                _pausePending ? "Waiting for the next PowerShell statement. Pause does not interrupt a blocked native call." :
+                _pausePending ? "Waiting for a PowerShell step. Pause does not interrupt a blocked native call." :
                 "Detach lets the invocation continue without its debugger.");
 
     private void ClearStop()

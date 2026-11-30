@@ -68,7 +68,7 @@
       <Button x:Name="OwnedDebugContinue" Classes="workbench toolbar" Content="Continue"
               IsEnabled="{Binding CanResume}" Click="OnContinueClick"/>
       <Button x:Name="OwnedDebugPause" Classes="workbench toolbar" Content="Pause"
-              IsEnabled="{Binding CanPause}" ToolTip.Tip="Pause at the next PowerShell statement" Click="OnPauseClick"/>
+              IsEnabled="{Binding CanPause}" ToolTip.Tip="Request a pause at a PowerShell step" Click="OnPauseClick"/>
       <Button x:Name="OwnedDebugStepInto" Classes="workbench toolbar" Content="Into"
               IsEnabled="{Binding CanResume}" AutomationProperties.Name="Step into" Click="OnStepIntoClick"/>
       <Button x:Name="OwnedDebugStepOver" Classes="workbench toolbar" Content="Over"
