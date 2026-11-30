@@ -4,6 +4,7 @@ using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -38,7 +39,12 @@ internal sealed class EditorCompletionData : ICompletionData
         }
 
         var offset = completionSegment.Offset;
-        textArea.Document.Replace(offset, completionSegment.Length, Text);
-        textArea.Caret.Offset = offset + Text.Length;
+        var length = completionSegment.Length;
+        var end = offset + length;
+        var document = textArea.Document;
+        var insertion = CompletionInsertion.Plan(Candidate.Item, offset, length,
+            end < document.TextLength ? document.GetCharAt(end) : null);
+        document.Replace(offset, length, insertion.Text);
+        textArea.Caret.Offset = insertion.CaretIndex;
     }
 }
