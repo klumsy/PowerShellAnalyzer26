@@ -316,6 +316,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         set => SetProperty(ref _statusText, value);
     }
 
+    private bool _autoExpandAliases;
+
+    public bool AutoExpandAliases
+    {
+        get => _autoExpandAliases;
+        set => SetProperty(ref _autoExpandAliases, value);
+    }
+
     private bool _isPropertyPaneVisible = true;
 
     public bool IsPropertyPaneVisible

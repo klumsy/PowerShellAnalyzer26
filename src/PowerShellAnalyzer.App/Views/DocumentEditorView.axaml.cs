@@ -38,6 +38,7 @@ public partial class DocumentEditorView : UserControl
     private CompletionWindow? _completionWindow;
     private CancellationTokenSource? _completionRefresh;
     private MainWindowViewModel? _completionOwner;
+    private bool _completionIsExplicit;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
     private readonly DocumentMarkerMargin _markerMargin = new();
     private readonly PowerShellRegionFoldingStrategy _foldingStrategy = new();
@@ -84,6 +85,7 @@ public partial class DocumentEditorView : UserControl
         Editor.Document.Changing -= OnEditorDocumentChanging;
         Editor.TextArea.Caret.PositionChanged -= OnCaretPositionChanged;
         Editor.TextArea.SelectionChanged -= OnEditorSelectionChanged;
+        Editor.TextArea.TextEntering -= OnAliasTextEntering;
         Editor.TextArea.TextEntered -= OnTextEntered;
         Editor.TextArea.LostFocus -= OnEditorLostFocus;
         Editor.TextArea.KeyDown -= OnEditorKeyDown;
@@ -113,6 +115,7 @@ public partial class DocumentEditorView : UserControl
         Editor.Document.Changing += OnEditorDocumentChanging;
         Editor.TextArea.Caret.PositionChanged += OnCaretPositionChanged;
         Editor.TextArea.SelectionChanged += OnEditorSelectionChanged;
+        Editor.TextArea.TextEntering += OnAliasTextEntering;
         Editor.TextArea.TextEntered += OnTextEntered;
         Editor.TextArea.LostFocus += OnEditorLostFocus;
         Editor.TextArea.KeyDown += OnEditorKeyDown;
@@ -498,12 +501,21 @@ public partial class DocumentEditorView : UserControl
 
     private async void OnTextEntered(object? sender, TextInputEventArgs e)
     {
+        var aliasInput = _aliasSpaceInput;
+        _aliasSpaceInput = null;
         if (e.Text is not { Length: 1 } || !EditorCompletionTrigger.IsCandidate(e.Text[0]))
         {
             return;
         }
 
-        await ShowCompletionAsync(automatic: true);
+        if (aliasInput is not null && ReferenceEquals(aliasInput.Event, e) && MatchesTypedSpace(aliasInput))
+        {
+            await ExpandAliasAsync(aliasInput);
+        }
+        else
+        {
+            await ShowCompletionAsync(automatic: true);
+        }
     }
 
     private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
@@ -599,6 +611,11 @@ public partial class DocumentEditorView : UserControl
 
     private async Task ShowCompletionAsync(bool automatic = false)
     {
+        if (!automatic)
+        {
+            CancelAliasExpansion();
+        }
+
         DismissCompletion();
         DismissSignatureHelp();
         if (!Editor.TextArea.IsFocused || DataContext is not DocumentTabViewModel document)
@@ -615,6 +632,7 @@ public partial class DocumentEditorView : UserControl
         using var refresh = new CancellationTokenSource();
         _completionRefresh = refresh;
         _completionOwner = owner;
+        _completionIsExplicit = !automatic;
         owner.PropertyChanged += OnCompletionOwnerPropertyChanged;
         var text = Editor.Text;
         var caret = Editor.CaretOffset;
@@ -715,6 +733,7 @@ public partial class DocumentEditorView : UserControl
 
     private void DismissCompletion()
     {
+        _completionIsExplicit = false;
         if (_completionOwner is not null)
         {
             _completionOwner.PropertyChanged -= OnCompletionOwnerPropertyChanged;

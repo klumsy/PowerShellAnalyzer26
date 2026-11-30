@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using AvaloniaEdit;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +18,160 @@ public sealed class AliasExpansionUiTests
 {
     private const string Alias = "psa-edit";
     private const string NotExpanded = "Alias not expanded. Use a bare command in the selected idle runspace.";
+
+    [AvaloniaFact]
+    public async Task CheckedEditMenuEnablesSpaceExpansionWithExactCaretAndIndependentUndo()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1160;
+        shell.Window.Height = 780;
+        await RunSetupAsync(shell, "Set-Alias psa-edit Write-Output");
+        var vm = shell.ViewModel;
+        var document = vm.SelectedDocument!;
+        var toggle = shell.Window.FindControl<MenuItem>("AutoExpandAliasesMenuItem")!;
+        var menu = Assert.IsType<MenuItem>(toggle.Parent);
+        Assert.False(vm.AutoExpandAliases);
+        Assert.False(toggle.IsChecked);
+
+        Click(menu);
+        await UiTestHost.WaitForAsync(() => menu.IsSubMenuOpen && toggle.Bounds.Height > 0);
+        Click(toggle);
+        Assert.True(vm.AutoExpandAliases);
+        Assert.True(toggle.IsChecked);
+
+        const string prefix = "# Preserve this comment and the argument below\r\nWrite-Output 'report' | ";
+        const string suffix = " -InputObject 'kept' # retained\r\n";
+        var editor = SetDraft(shell, prefix + "PSA-EDI", suffix);
+        shell.Window.KeyTextInput("T");
+        shell.Window.KeyTextInput(" ");
+        const string expanded = prefix + "Write-Output " + suffix;
+        await UiTestHost.WaitForAsync(() => document.Text == expanded);
+        Assert.Equal(expanded, editor.Text);
+        Assert.Equal(prefix.Length + "Write-Output ".Length, editor.CaretOffset);
+        Assert.Equal(editor.CaretOffset, document.CaretOffset);
+        Assert.Equal(0, editor.SelectionLength);
+        Assert.True(editor.TextArea.IsFocused);
+        Assert.True(document.IsDirty);
+        Assert.Equal("Expanded PSA-EDIT to Write-Output.", vm.StatusText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-auto-expand-aliases.png", shell.ContentRoot)));
+
+        shell.Window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+        Assert.Equal(prefix + "PSA-EDIT " + suffix, document.Text);
+        Assert.Equal(prefix.Length + "PSA-EDIT ".Length, editor.CaretOffset);
+        shell.Window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, null);
+        Assert.Equal(expanded, document.Text);
+        Assert.Equal(prefix.Length + "Write-Output ".Length, editor.CaretOffset);
+
+        Click(menu);
+        await UiTestHost.WaitForAsync(() => menu.IsSubMenuOpen && toggle.Bounds.Height > 0);
+        var menuRoot = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(toggle));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(menuRoot, "editor-auto-expand-aliases-menu.png", shell.ContentRoot)));
+        Click(toggle);
+        Assert.False(vm.AutoExpandAliases);
+        editor = SetDraft(shell, Alias, "");
+        shell.Window.KeyTextInput(" ");
+        Assert.False(GetEditorView(shell).IsAliasExpansionPending);
+        Assert.Equal(Alias + " ", editor.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task TypedSpaceUsesOnlyTheSelectedRunspacesLiveAliasesAndDoesNotRunTheTarget()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        vm.AutoExpandAliases = true;
+        var first = vm.SelectedRunspace!;
+        await RunSetupAsync(shell, """
+            $global:aliasAutoCalls = 0
+            function Test-PsaAliasAutoTarget { $global:aliasAutoCalls++ }
+            Set-Alias psa-chain Test-PsaAliasAutoTarget
+            Set-Alias psa-edit psa-chain
+            """);
+        await AssertSpaceAsync("Test-PsaAliasAutoTarget");
+        await RunSetupAsync(shell, "if ($global:aliasAutoCalls -ne 0) { throw 'Alias target executed' }");
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        Assert.NotSame(first, vm.SelectedRunspace);
+        await AssertSpaceAsync(Alias);
+        await RunSetupAsync(shell, "Set-Alias psa-edit Write-Output");
+        await AssertSpaceAsync("Write-Output");
+        await RunSetupAsync(shell, "Set-Alias psa-edit Out-String");
+        await AssertSpaceAsync("Out-String");
+        await RunSetupAsync(shell, "Remove-Item Alias:psa-edit");
+        await AssertSpaceAsync(Alias);
+        vm.SelectedRunspace = first;
+        await AssertSpaceAsync("Test-PsaAliasAutoTarget");
+
+        async Task AssertSpaceAsync(string expected)
+        {
+            var editor = SetDraft(shell, Alias, "");
+            var view = GetEditorView(shell);
+            shell.Window.KeyTextInput(" ");
+            await UiTestHost.WaitForAsync(() => !view.IsAliasExpansionPending);
+            Assert.Equal(expected + " ", editor.Text);
+            Assert.Equal(expected.Length + 1, editor.CaretOffset);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AutoExpansionDoesNotTouchOtherContextsOrGestures()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.ViewModel.AutoExpandAliases = true;
+        await RunSetupAsync(shell, "Set-Alias psa-edit Write-Output; Set-Alias a Write-Output");
+        foreach (var (before, after) in new[]
+        {
+            ("Write-Output psa-edit", ""), ("Write-Output -InputObject psa-edit", ""),
+            ("# psa-edit", "\r\n"), ("<# psa-edit", " #>"), ("'psa-edit", "'"),
+            ("\"psa-edit", "\""), ("@'\npsa-edit", "\n'@"), ("\"$(psa-edit", ")\""),
+            ("./psa-edit", ""), ("Directory\\psa-edit", ""), ("psa-edit", ".ps1"),
+            ("psa-edit", "Longer"), ("& psa-edit", ""), (". psa-edit", ""),
+            ("function Test-PsaScope { psa-edit", " }"), ("if ($true) { psa-edit", " }"),
+            ("a", ""), ("Write-Output 1 | FoReAcH", " { $_ }")
+        })
+        {
+            var editor = SetDraft(shell, before, after);
+            var view = GetEditorView(shell);
+            shell.Window.KeyTextInput(" ");
+            await UiTestHost.WaitForAsync(() => !view.IsAliasExpansionPending);
+            Assert.Equal(before + " " + after, editor.Text);
+            Assert.Equal(before.Length + 1, editor.CaretOffset);
+        }
+
+        var draft = SetDraft(shell, Alias, "x");
+        draft.Select(Alias.Length, 1);
+        shell.Window.KeyTextInput(" ");
+        Assert.False(GetEditorView(shell).IsAliasExpansionPending);
+        Assert.Equal(Alias + " ", draft.Text);
+
+        draft = SetDraft(shell, Alias, "");
+        shell.Window.KeyTextInput(";");
+        Assert.Equal(Alias + ";", draft.Text);
+        draft = SetDraft(shell, Alias, "");
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.Equal(Alias + Environment.NewLine, draft.Text);
+        draft = SetDraft(shell, Alias, "");
+        await shell.Window.Clipboard!.SetTextAsync(" ");
+        await GetEditorView(shell).PasteAsync();
+        Assert.Equal(Alias + " ", draft.Text);
+        Assert.False(GetEditorView(shell).IsAliasExpansionPending);
+        draft = SetDraft(shell, "", "");
+        shell.Window.KeyTextInput(Alias + " ");
+        Assert.Equal(Alias + " ", draft.Text);
+        Assert.False(GetEditorView(shell).IsAliasExpansionPending);
+
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var command = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        foreach (var stopped in new[] { false, true })
+        {
+            runspace.IsDebuggerStopped = stopped;
+            Assert.True(command.Focus());
+            command.Text = Alias;
+            command.CaretIndex = Alias.Length;
+            shell.Window.KeyTextInput(" ");
+            Assert.Equal(Alias + " ", command.Text);
+            Assert.False(GetEditorView(shell).IsAliasExpansionPending);
+        }
+    }
 
     [AvaloniaFact]
     public async Task ExplicitExpansionPreservesTheDraftAndIsOneUndoStep()
@@ -87,15 +242,6 @@ public sealed class AliasExpansionUiTests
         SetDraft(shell, Alias, " 'argument'");
         ExpandWithKeyboard(shell);
         await UiTestHost.WaitForAsync(() => document.Text == "Get-Item 'argument'");
-
-        void Click(Control control)
-        {
-            var root = TopLevel.GetTopLevel(control)!;
-            var center = new Point(control.Bounds.Width / 2, control.Bounds.Height / 2);
-            var point = control.TranslatePoint(center, root)!.Value;
-            root.MouseDown(point, MouseButton.Left);
-            root.MouseUp(point, MouseButton.Left);
-        }
     }
 
     [AvaloniaFact]
@@ -191,6 +337,127 @@ public sealed class AliasExpansionUiTests
         await UiTestHost.WaitForAsync(() => document.Text == "Write-Output");
     }
 
+    [AvaloniaFact]
+    public async Task AutoExpansionCannotRewriteAfterItsContextChangesAndReturns()
+    {
+        var session = new DelayedAliasSession();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(
+            configureServices: services => services.AddSingleton<IPowerShellSessionManager>(session));
+        var owner = shell.ViewModel;
+        owner.AutoExpandAliases = true;
+        var document = owner.SelectedDocument!;
+        var runspace = owner.SelectedRunspace!;
+        owner.NewDocumentCommand.Execute(null);
+        var otherDocument = owner.SelectedDocument!;
+        await owner.NewRunspaceCommand.ExecuteAsync(null);
+        var otherRunspace = owner.SelectedRunspace!;
+        owner.SelectedDocument = document;
+        owner.SelectedRunspace = runspace;
+        var commandBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        var editor = SetDraft(shell, Alias, "");
+
+        foreach (var invalidate in new Action[]
+        {
+            () => { editor.Document.Insert(0, "#"); editor.Document.Remove(0, 1); },
+            () => { editor.CaretOffset--; editor.CaretOffset++; },
+            () => { editor.Select(0, 1); editor.TextArea.ClearSelection(); },
+            () => { Assert.True(commandBox.Focus()); Assert.True(GetEditorView(shell).FocusEditor()); },
+            () => { owner.SelectedDocument = otherDocument; owner.SelectedDocument = document; },
+            () => { owner.SelectedRunspace = otherRunspace; owner.SelectedRunspace = runspace; },
+            () => { runspace.IsBusy = true; runspace.IsBusy = false; },
+            () => { runspace.IsDebuggerStopped = true; runspace.IsDebuggerStopped = false; },
+            () => { owner.AutoExpandAliases = false; owner.AutoExpandAliases = true; },
+            () => shell.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null)
+        })
+        {
+            editor = SetDraft(shell, Alias, "");
+            var view = GetEditorView(shell);
+            shell.Window.KeyTextInput(" ");
+            var pending = Assert.IsType<AliasRequest>(session.Pending);
+            Assert.Equal(Alias, pending.Text);
+            Assert.Equal(Alias.Length, pending.Caret);
+            Assert.False(pending.CancellationToken.IsCancellationRequested);
+            Assert.Equal(Alias + " ", document.Text);
+
+            invalidate();
+            Assert.True(pending.CancellationToken.IsCancellationRequested);
+            Assert.Equal(Alias + " ", document.Text);
+            editor = SetDraft(shell, Alias + " ", "");
+            pending.Reply.SetResult(new AliasExpansion(0, Alias.Length, "Write-Output"));
+            session.Pending = null;
+            await UiTestHost.WaitForAsync(() => !view.IsAliasExpansionPending);
+            Assert.Equal(Alias + " ", editor.Text);
+            Assert.Equal(Alias.Length + 1, editor.CaretOffset);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ExplicitIntelliSenseWinsAndNormalSpaceCompletionUsesTheCurrentDraft()
+    {
+        var session = new DelayedAliasSession();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(
+            configureServices: services => services.AddSingleton<IPowerShellSessionManager>(session));
+        shell.ViewModel.AutoExpandAliases = true;
+        var view = GetEditorView(shell);
+        foreach (var modifiers in new[] { RawInputModifiers.Control, RawInputModifiers.Control | RawInputModifiers.Shift })
+        {
+            var editor = SetDraft(shell, Alias, "");
+            shell.Window.KeyTextInput(" ");
+            var pending = Assert.IsType<AliasRequest>(session.Pending);
+            shell.Window.KeyPress(Key.Space, modifiers, PhysicalKey.Space, null);
+            var signature = modifiers.HasFlag(RawInputModifiers.Shift);
+            await UiTestHost.WaitForAsync(() => signature ? FindSignature() is not null : view.IsCompletionWindowOpen);
+            Assert.True(pending.CancellationToken.IsCancellationRequested);
+            session.Pending = null;
+            pending.Reply.SetResult(new AliasExpansion(0, Alias.Length, "Write-Output"));
+            await UiTestHost.WaitForAsync(() => !view.IsAliasExpansionPending);
+            Assert.Equal(Alias + " ", editor.Text);
+            Assert.Equal(Alias.Length + 1, editor.CaretOffset);
+            Assert.Equal(signature, FindSignature() is not null);
+            Assert.Equal(!signature, view.IsCompletionWindowOpen);
+            shell.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+
+            editor = SetDraft(shell, Alias, "");
+            shell.Window.KeyPress(Key.Space, modifiers, PhysicalKey.Space, null);
+            await UiTestHost.WaitForAsync(() => signature ? FindSignature() is not null : view.IsCompletionWindowOpen);
+            shell.Window.KeyTextInput(" ");
+            Assert.Null(session.Pending);
+            Assert.Equal(Alias + " ", editor.Text);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && session.CompletionText == Alias + " ");
+            shell.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        }
+
+        foreach (var expands in new[] { true, false })
+        {
+            session.CompletionText = null;
+            var editor = SetDraft(shell, Alias[..^1], "");
+            shell.Window.KeyTextInput(Alias[^1..]);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && session.CompletionText == Alias);
+            shell.Window.KeyTextInput(" ");
+            var pending = Assert.IsType<AliasRequest>(session.Pending);
+            session.Pending = null;
+            pending.Reply.SetResult(expands ? new AliasExpansion(0, Alias.Length, "Write-Output") : null);
+            var expected = expands ? "Write-Output " : Alias + " ";
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && session.CompletionText == expected);
+            Assert.Equal(expected, editor.Text);
+            Assert.Equal(expected.Length, editor.CaretOffset);
+            shell.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.False(view.IsCompletionWindowOpen);
+        }
+
+        CommandSignatureCard? FindSignature() => view.FindControl<Canvas>("SignatureHelpOverlay")!
+            .Children.OfType<CommandSignatureCard>().SingleOrDefault();
+    }
+
+    private static void Click(Control control)
+    {
+        var root = TopLevel.GetTopLevel(control)!;
+        var center = new Point(control.Bounds.Width / 2, control.Bounds.Height / 2);
+        var point = control.TranslatePoint(center, root)!.Value;
+        root.MouseDown(point, MouseButton.Left);
+        root.MouseUp(point, MouseButton.Left);
+    }
+
     private static DocumentEditorView GetEditorView(UiShellHandle shell) =>
         UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
 
@@ -232,7 +499,7 @@ public sealed class AliasExpansionUiTests
         Assert.Equal("Completed with 0 outputs and 0 errors.", runspace.StatusText);
     }
 
-    private sealed record AliasRequest(CancellationToken CancellationToken)
+    private sealed record AliasRequest(string Text, int Caret, CancellationToken CancellationToken)
     {
         // A deliberately noncooperative lookup: cancellation does not complete this task.
         public TaskCompletionSource<AliasExpansion?> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -241,10 +508,23 @@ public sealed class AliasExpansionUiTests
     private sealed class DelayedAliasSession : IPowerShellSession, IPowerShellSessionManager
     {
         public AliasRequest? Pending { get; set; }
+        public string? CompletionText { get; set; }
         public string Name => "delayed-aliases";
 
         public Task<AliasExpansion?> GetAliasExpansionAsync(string scriptText, int caretOffset, CancellationToken cancellationToken) =>
-            (Pending = new AliasRequest(cancellationToken)).Reply.Task;
+            (Pending = new AliasRequest(scriptText, caretOffset, cancellationToken)).Reply.Task;
+
+        public Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
+            string scriptText, int cursorIndex, CancellationToken cancellationToken) =>
+            Task.FromResult<CommandSignatureHelp?>(new(Alias, "Write-Output", "Fixture",
+                [new("Default", "Write-Output [-InputObject] <Object[]>", true, null, [])]));
+
+        public Task<IReadOnlyList<CompletionItem>> CompleteEditorAsync(
+            string scriptText, int cursorIndex, CancellationToken cancellationToken)
+        {
+            CompletionText = scriptText;
+            return Task.FromResult<IReadOnlyList<CompletionItem>>([new("candidate", "candidate", "Fixture", cursorIndex, 0)]);
+        }
 
         public Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken) => Task.FromResult<IPowerShellSession>(this);
         public IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot() => [];
