@@ -40,6 +40,7 @@ public partial class InspectorToolView : UserControl
         InspectorPropertyFilter.AddHandler(KeyDownEvent, OnInspectorFilterKeyDown, RoutingStrategies.Tunnel);
         DetachedFromVisualTree += (_, _) =>
         {
+            CancelInspectorMatchReveal();
             CancelColumnResize();
             CancelDetailsResize();
             CancelActiveEdit();
@@ -77,12 +78,6 @@ public partial class InspectorToolView : UserControl
         {
             InspectorPropertySheetList.ScrollIntoView(selected);
         }
-    }
-
-    private void OnInspectorShowMatchingTreeClick(object? sender, RoutedEventArgs e)
-    {
-        InspectorDetailsTabs.SelectedIndex = 0;
-        InspectorDetailsToggle.IsChecked = true;
     }
 
     private void OnInspectorFilterKeyDown(object? sender, KeyEventArgs e)

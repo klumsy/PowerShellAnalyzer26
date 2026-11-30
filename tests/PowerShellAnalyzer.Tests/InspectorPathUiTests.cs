@@ -30,7 +30,7 @@ public sealed class InspectorPathUiTests
         var details = inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
         var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
         var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
-        var showTree = inspector.FindControl<Button>("InspectorShowMatchingTree")!;
+        var goToMatch = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
         var noMatches = inspector.FindControl<TextBlock>("InspectorTreeNoMatches")!;
         var path = inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
 
@@ -58,13 +58,12 @@ public sealed class InspectorPathUiTests
         Assert.True(filter.Focus());
         window.KeyTextInput("edge-north");
         const string address = "$.Network.Gateway.Address";
-        await UiTestHost.WaitForAsync(() => showTree.IsEffectivelyVisible && showTree.Bounds.Width > 0);
-        Click(window, showTree);
-        await UiTestHost.WaitForAsync(() => Row(address) is { Bounds.Height: > 0 } && Row("$.Storage") is null);
-        Assert.True(Row("$")!.IsExpanded && Row("$.Network")!.IsExpanded && Row("$.Network.Gateway")!.IsExpanded);
+        await UiTestHost.WaitForAsync(() => goToMatch.IsEffectivelyVisible && goToMatch.Bounds.Width > 0);
         Assert.Null(runspace.SelectedPropertyPath);
-        SelectTreeRow(Row(address)!);
-        await UiTestHost.WaitForAsync(() => path.Text == address);
+        Click(window, goToMatch);
+        await UiTestHost.WaitForAsync(() => Row(address) is { Bounds.Height: > 0, IsFocused: true } &&
+            Row("$.Storage") is null && path.Text == address);
+        Assert.True(Row("$")!.IsExpanded && Row("$.Network")!.IsExpanded && Row("$.Network.Gateway")!.IsExpanded);
         Assert.Equal("edge-north", runspace.SelectedPropertyValue);
         var preview = Assert.Single(Row(address)!.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "edge-north");
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-search-matching-path-220.png", shell.ContentRoot)));
@@ -72,6 +71,11 @@ public sealed class InspectorPathUiTests
 
         // Collapsing a search result does not overwrite the unfiltered expansion choices.
         var root = Row("$")!;
+        Assert.True(root.Focus());
+        window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
+        await UiTestHost.WaitForAsync(() => !root.IsExpanded);
+        Click(window, goToMatch);
+        await UiTestHost.WaitForAsync(() => root.IsExpanded && Row(address) is { IsFocused: true });
         Assert.True(root.Focus());
         window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
         await UiTestHost.WaitForAsync(() => !root.IsExpanded);

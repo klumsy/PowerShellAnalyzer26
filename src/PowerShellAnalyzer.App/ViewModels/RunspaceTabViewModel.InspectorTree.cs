@@ -78,6 +78,31 @@ public sealed partial class RunspaceTabViewModel
         }
     }
 
+    internal IReadOnlyList<PropertyNodeViewModel> FindInspectorTreeMatchPath()
+    {
+        var filter = InspectorSearchText.Trim();
+        var path = new List<PropertyNodeViewModel>();
+        if (filter.Length > 0)
+        {
+            FindMatch(PropertyTree);
+        }
+        return path;
+
+        bool FindMatch(IEnumerable<PropertyNodeViewModel> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                path.Add(node);
+                if (MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue) || FindMatch(node.Children))
+                {
+                    return true;
+                }
+                path.RemoveAt(path.Count - 1);
+            }
+            return false;
+        }
+    }
+
     internal static bool MatchesInspectorFilter(string filter, params string?[] values) =>
         filter.Length == 0 || values.Any(value => value?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true);
 }

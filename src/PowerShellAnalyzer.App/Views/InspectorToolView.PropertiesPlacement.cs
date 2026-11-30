@@ -9,6 +9,7 @@ public partial class InspectorToolView
     internal bool PrepareForLayoutChange()
     {
         var hadFocus = IsKeyboardFocusWithin || InspectorTargetPicker.IsDropDownOpen;
+        CancelInspectorMatchReveal();
         CancelColumnResize();
         CancelDetailsResize();
         CancelActiveEdit();

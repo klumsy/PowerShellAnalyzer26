@@ -329,10 +329,12 @@
                      IsVisible="{Binding !SelectedRunspace.HasInspectorTreeSearchMatches}"/>
           <Grid x:Name="InspectorTreeMatchPrompt" ColumnDefinitions="*,Auto" ColumnSpacing="6"
                 IsVisible="{Binding SelectedRunspace.HasInspectorTreeSearchMatches}">
-            <TextBlock Text="Matches in Details" TextWrapping="Wrap" Opacity="0.82" VerticalAlignment="Center"
+            <TextBlock x:Name="InspectorTreeMatchText" Text="Matches in Details" TextTrimming="CharacterEllipsis"
+                       Opacity="0.82" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"
                        FontSize="{DynamicResource WorkbenchFontSize}"/>
-            <Button Grid.Column="1" x:Name="InspectorShowMatchingTree" Content="Show Tree" Classes="workbench compact"
-                    VerticalAlignment="Center" Click="OnInspectorShowMatchingTreeClick"/>
+            <Button Grid.Column="1" x:Name="InspectorGoToTreeMatch" Content="Go to Match" Classes="workbench compact"
+                    ToolTip.Tip="Select the first matching captured property in the Details tree"
+                    VerticalAlignment="Center" Click="OnInspectorGoToTreeMatchClick"/>
           </Grid>
         </Grid>
         <Border Grid.Row="3" x:Name="InspectorEditErrorBar"
@@ -418,7 +420,7 @@
             Background="{DynamicResource ThemeControlLowBrush}"
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
             BorderThickness="0,1,0,0"
-            Padding="6,1,6,4"
+            Padding="6,0,6,1"
             ClipToBounds="True"
             IsVisible="False">
       <TabControl x:Name="InspectorDetailsTabs" Classes="tool-tabs inspector-secondary-tabs"

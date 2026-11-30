@@ -19,6 +19,7 @@ public partial class InspectorToolView
     private double? _preferredDetailsHeight;
     private double? _previewDetailsHeight;
     private DetailsResize? _detailsResize;
+    private bool ShowsInspectorTreeMatch => InspectorSheetEmptyState.IsVisible && InspectorTreeMatchPrompt.IsVisible;
 
     private void ConfigureDetailsSizing()
     {
@@ -35,7 +36,8 @@ public partial class InspectorToolView
 
     private void OnDetailsBudgetChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (InspectorDetailsToggle.IsChecked == true && (e.Property == IsVisibleProperty || e.Property == TextBlock.TextProperty))
+        if ((InspectorDetailsToggle.IsChecked == true || ShowsInspectorTreeMatch) &&
+            (e.Property == IsVisibleProperty || e.Property == TextBlock.TextProperty))
         {
             InvalidateMeasure();
         }
@@ -60,7 +62,8 @@ public partial class InspectorToolView
     protected override Size MeasureOverride(Size availableSize)
     {
         var requested = InspectorDetailsToggle.IsChecked == true;
-        if (requested)
+        var treeMatchAvailable = ShowsInspectorTreeMatch;
+        if (requested || treeMatchAvailable)
         {
             // Budget for the actual chrome and status/error text before giving space to the shelf.
             var unboundedHeight = new Size(availableSize.Width, double.PositiveInfinity);
@@ -74,7 +77,14 @@ public partial class InspectorToolView
             _maximumDetailsHeight = Math.Max(0, Math.Floor(availableSize.Height - reserved));
         }
 
-        var show = requested && _maximumDetailsHeight >= MinimumDetailsHeight;
+        var fits = _maximumDetailsHeight >= MinimumDetailsHeight;
+        if (treeMatchAvailable)
+        {
+            InspectorGoToTreeMatch.IsEnabled = fits;
+            InspectorTreeMatchText.Text = fits ? "Matches in Details" : "Resize for Details";
+        }
+
+        var show = requested && fits;
         if (!show && InspectorDetailsPanel.IsVisible)
         {
             CancelDetailsResize();
