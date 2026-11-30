@@ -28,6 +28,8 @@ public partial class InspectorToolView
         InspectorReadLiveButton.PropertyChanged += OnDetailsBudgetChanged;
         InspectorEditErrorBar.PropertyChanged += OnDetailsBudgetChanged;
         InspectorEditError.PropertyChanged += OnDetailsBudgetChanged;
+        InspectorSheetEmptyState.PropertyChanged += OnDetailsBudgetChanged;
+        InspectorTreeMatchPrompt.PropertyChanged += OnDetailsBudgetChanged;
         InspectorPropertySheetList.SizeChanged += OnDetailsViewportChanged;
     }
 
@@ -62,12 +64,13 @@ public partial class InspectorToolView
         {
             // Budget for the actual chrome and status/error text before giving space to the shelf.
             var unboundedHeight = new Size(availableSize.Width, double.PositiveInfinity);
+            var sheetReserve = Math.Max(EditableRowReserve, MeasureHeight(InspectorSheetEmptyState, unboundedHeight));
             var reserved = MeasureHeight(InspectorTargetBar, unboundedHeight)
                 + MeasureHeight(InspectorActionBar, unboundedHeight)
                 + MeasureHeight(InspectorColumnHeader, unboundedHeight)
                 + MeasureHeight(InspectorStatusBar, unboundedHeight)
                 + MeasureHeight(InspectorEditErrorBar, unboundedHeight)
-                + EditableRowReserve + InspectorDetailsGrip.Height;
+                + sheetReserve + InspectorDetailsGrip.Height;
             _maximumDetailsHeight = Math.Max(0, Math.Floor(availableSize.Height - reserved));
         }
 

@@ -2,6 +2,7 @@ using System.Management.Automation;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -166,6 +167,70 @@ public sealed class InspectorDetailsSizingUiTests
             await PressAsync(window, Key.Enter, PhysicalKey.Enter);
             await UiTestHost.WaitForAsync(() => Equals(target.Properties["Capacity"].Value, nextValue) && !error.IsEffectivelyVisible);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task TreeOnlyMatchActionFitsInShortDockAndRestoresTheShelfHeight()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1040;
+        window.Height = 700;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.PreferredOutputPropertiesWidth = 220;
+        runspace.CommandText = "[pscustomobject]@{ Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-north' } } }";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.PropertyTree.Count == 1);
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var dock = workspace.FindControl<Border>("OutputPropertiesPane")!;
+        await ClickAsync(window, workspace.FindControl<ToggleButton>("DockPropertiesButton")!);
+        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && Near(dock.Bounds.Width, 220));
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(dock);
+        var grip = inspector.FindControl<Border>("InspectorDetailsGrip")!;
+        var shelf = inspector.FindControl<Border>("InspectorDetailsPanel")!;
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var tabs = inspector.FindControl<TabControl>("InspectorDetailsTabs")!;
+        var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+        var showTree = inspector.FindControl<Button>("InspectorShowMatchingTree")!;
+        await ClickAsync(window, inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!);
+        await UiTestHost.WaitForAsync(() => grip.IsEffectivelyVisible && shelf.Bounds.Height > 30);
+        await ClickAsync(window, tabs.Items.OfType<TabItem>().Single(tab => Equals(tab.Header, "Raw")));
+        Assert.Equal(2, tabs.SelectedIndex);
+        await DragAsync(window, grip, new Vector(0, -300));
+        await UiTestHost.WaitForAsync(() => list.Bounds.Height <= 30);
+        var preferredHeight = shelf.Bounds.Height;
+
+        Assert.True(filter.Focus());
+        window.KeyTextInput("edge-north");
+        await UiTestHost.WaitForAsync(() => showTree.IsEffectivelyVisible && showTree.Bounds.Height > 0);
+        Assert.True(BoundsIn(list, inspector).Contains(BoundsIn(showTree, inspector)),
+            $"Show Tree {BoundsIn(showTree, inspector)} must fit within the property viewport {BoundsIn(list, inspector)}.");
+        Assert.True(shelf.IsEffectivelyVisible);
+        Assert.InRange(shelf.Bounds.Height, 48, preferredHeight + 1);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-tree-match-short-dock.png", shell.ContentRoot)));
+        await ClickAsync(window, showTree);
+        var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
+        await UiTestHost.WaitForAsync(() => tabs.SelectedIndex == 0 && tree.IsEffectivelyVisible && MatchingNode() is not null);
+        var match = MatchingNode()!;
+        var address = Assert.Single(match.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "Address");
+        var treeViewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(tree);
+        window.MouseWheel(BoundsIn(treeViewport, window).Center, new Vector(0, -6));
+        await UiTestHost.WaitForAsync(() => BoundsIn(treeViewport, inspector).Contains(BoundsIn(address, inspector).Center));
+        await ClickAsync(window, address);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedPropertyPath == "$.Network.Gateway.Address");
+        Assert.Equal("edge-north", runspace.SelectedPropertyValue);
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+
+        Assert.True(filter.Focus());
+        await PressAsync(window, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => !showTree.IsEffectivelyVisible && Near(shelf.Bounds.Height, preferredHeight));
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+
+        TreeViewItem? MatchingNode() => tree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(row =>
+            row is { IsEffectivelyVisible: true, Bounds.Height: > 0,
+                DataContext: PropertyNodeViewModel { CapturedPath: "$.Network.Gateway.Address" } });
     }
 
     private static async Task<InspectorToolView> LoadInspectorAsync(UiShellHandle shell)

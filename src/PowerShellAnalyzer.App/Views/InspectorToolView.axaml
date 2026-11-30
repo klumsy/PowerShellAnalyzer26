@@ -292,18 +292,19 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <Grid Grid.Row="2" Margin="7,5" VerticalAlignment="Top"
+        <Grid Grid.Row="2" x:Name="InspectorSheetEmptyState" Margin="7,2" VerticalAlignment="Top"
               IsVisible="{Binding SelectedRunspace.HasNoMatchingInspectorEntries}">
           <TextBlock x:Name="InspectorNoMatchingProperties" FontSize="{DynamicResource WorkbenchFontSize}"
                      Opacity="0.82" TextWrapping="Wrap" IsHitTestVisible="False"
                      Text="No matches in the property sheet."
                      IsVisible="{Binding !SelectedRunspace.HasInspectorTreeSearchMatches}"/>
-          <StackPanel Spacing="4" IsVisible="{Binding SelectedRunspace.HasInspectorTreeSearchMatches}">
-            <TextBlock Text="Matches in the Details tree." TextWrapping="Wrap" Opacity="0.82"
+          <Grid x:Name="InspectorTreeMatchPrompt" ColumnDefinitions="*,Auto" ColumnSpacing="6"
+                IsVisible="{Binding SelectedRunspace.HasInspectorTreeSearchMatches}">
+            <TextBlock Text="Matches in Details" TextWrapping="Wrap" Opacity="0.82" VerticalAlignment="Center"
                        FontSize="{DynamicResource WorkbenchFontSize}"/>
-            <Button x:Name="InspectorShowMatchingTree" Content="Show Tree" Classes="workbench compact"
-                    HorizontalAlignment="Left" Click="OnInspectorShowMatchingTreeClick"/>
-          </StackPanel>
+            <Button Grid.Column="1" x:Name="InspectorShowMatchingTree" Content="Show Tree" Classes="workbench compact"
+                    VerticalAlignment="Center" Click="OnInspectorShowMatchingTreeClick"/>
+          </Grid>
         </Grid>
         <Border Grid.Row="3" x:Name="InspectorEditErrorBar"
                 IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.HasError, FallbackValue=False}"
