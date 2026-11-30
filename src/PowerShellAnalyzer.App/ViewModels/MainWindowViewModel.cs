@@ -950,6 +950,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        var stop = runspace.CurrentDebuggerStop;
+        var expectedStopId = stop?.StopId;
         var line = Math.Max(document.CaretLine, 1);
         try
         {
@@ -957,9 +959,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ReferenceEquals(entry.Value.Document, document) && entry.Value.Anchor.Line == line);
             if (tracked.Value is not null)
             {
-                var removed = await runspace.Session.RemoveBreakpointAsync(tracked.Key).ConfigureAwait(false);
+                var removed = await runspace.Session.TryRemoveEditorLineBreakpointAsync(tracked.Key, expectedStopId).ConfigureAwait(false);
                 await PublishBreakpointChangeAsync(runspace, removed
-                    ? $"Breakpoint removed from line {line}." : "That breakpoint no longer exists.").ConfigureAwait(false);
+                    ? $"Breakpoint removed from line {line}." : "Breakpoint not removed. The debugger state or breakpoint changed.").ConfigureAwait(false);
                 return;
             }
 
@@ -970,9 +972,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 return;
             }
 
-            var stop = runspace.CurrentDebuggerStop;
             var matchesStop = stop is not null && IsBreakpointForDocument(document, stop.ScriptPath);
-            if (runspace.IsDebuggerStopped &&
+            if (stop is not null &&
                 ((document.IsDirty && document.SourcePath is not null) ||
                  (matchesStop && !stop!.CallStack.Any(frame => IsBreakpointForDocument(document, frame.ScriptPath) &&
                      frame.DataTips?.SourceText == text))))
@@ -989,8 +990,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 await PublishBreakpointChangeAsync(runspace, "Use Breakpoint Manager to change this existing breakpoint.").ConfigureAwait(false);
                 return;
             }
-            var breakpoint = await runspace.Session.AddLineBreakpointAsync(sourcePath, line,
+            var breakpoint = await runspace.Session.TryAddEditorLineBreakpointAsync(sourcePath, line, expectedStopId,
                 deferBinding: document.IsDirty && document.SourcePath is not null).ConfigureAwait(false);
+            if (breakpoint is null)
+            {
+                await PublishBreakpointChangeAsync(runspace, "Breakpoint not set. Wait for an idle runspace or a local debugger stop.")
+                    .ConfigureAwait(false);
+                return;
+            }
             await _uiDispatcher.InvokeAsync(() =>
             {
                 if (text != document.Text)

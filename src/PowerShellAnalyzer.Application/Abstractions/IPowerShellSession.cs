@@ -80,6 +80,14 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<BreakpointInfo> AddLineBreakpointAsync(
         string sourcePath, int line, CancellationToken cancellationToken = default, bool deferBinding = false);
 
+    // Editor toggles address either idle (null) or one exact local debugger stop.
+    // Sessions without exact admission must not fall back to the general breakpoint APIs.
+    Task<BreakpointInfo?> TryAddEditorLineBreakpointAsync(string sourcePath, int line, long? expectedStopId,
+        bool deferBinding = false, CancellationToken cancellationToken = default) => Task.FromResult<BreakpointInfo?>(null);
+
+    Task<bool> TryRemoveEditorLineBreakpointAsync(int breakpointId, long? expectedStopId,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     Task<BreakpointInfo> AddNamedBreakpointAsync(
         BreakpointKind kind,
         string target,

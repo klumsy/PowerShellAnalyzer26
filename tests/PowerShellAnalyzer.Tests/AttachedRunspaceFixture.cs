@@ -34,6 +34,7 @@ internal sealed class AttachedRunspaceFixture : IDisposable
     public PSDataCollection<PSObject> Output { get; } = new();
     public Task Invocation { get; }
     public bool IsAttached => _child.IsRemoteDebuggerAttached;
+    public int NativeBreakpointCount => _child.Debugger.GetBreakpoints().Count;
     public RunspaceAvailability Availability => _child.RunspaceAvailability;
 
     public async Task WaitForAttachAsync(CancellationToken token)

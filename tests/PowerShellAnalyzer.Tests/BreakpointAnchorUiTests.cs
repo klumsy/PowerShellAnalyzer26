@@ -15,6 +15,52 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class BreakpointAnchorUiTests
 {
     [AvaloniaFact]
+    public async Task F9CanRemoveAndAddBreakpointsAtTheCurrentLocalStop()
+    {
+        var directory = Directory.CreateTempSubdirectory("psa-anchor-paused-toggle-");
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            var path = Path.Combine(directory.FullName, "paused-toggle.ps1");
+            const string source = "'first'\n'second'\n'after'";
+            await File.WriteAllTextAsync(path, source, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(directory.FullName);
+            var vm = shell.ViewModel;
+            var runspace = vm.SelectedRunspace!;
+            await vm.OpenDocumentFromPathAsync(path, token);
+            var document = vm.SelectedDocument!;
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+            await UiTestHost.WaitForAsync(() => editor.Text == source);
+            Assert.True(editor.TextArea.Focus());
+            editor.CaretOffset = 0;
+            Press(shell.Window, Key.F9, PhysicalKey.F9);
+            await UiTestHost.WaitForAsync(() => document.BreakpointLines.SequenceEqual([1]));
+
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 1);
+            var firstStopId = runspace.CurrentDebuggerStop!.StopId;
+            Assert.True(editor.TextArea.Focus());
+            editor.CaretOffset = 0;
+            Press(shell.Window, Key.F9, PhysicalKey.F9);
+            await UiTestHost.WaitForAsync(() => document.BreakpointLines.Count == 0 && !vm.ToggleBreakpointCommand.IsRunning);
+            editor.CaretOffset = editor.Document.GetLineByNumber(2).Offset;
+            Press(shell.Window, Key.F9, PhysicalKey.F9);
+            await UiTestHost.WaitForAsync(() => document.BreakpointLines.SequenceEqual([2]));
+            Assert.Equal(firstStopId, runspace.CurrentDebuggerStop!.StopId);
+
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 2);
+            Assert.True(runspace.CurrentDebuggerStop!.StopId > firstStopId);
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Contains("after"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ExternalChangeRejectsF5AndReloadRequiresExplicitRebindForAnUnmatchedBreakpoint()
     {
         var directory = Directory.CreateTempSubdirectory("psa-anchor-reload-");

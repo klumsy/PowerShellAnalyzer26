@@ -49,6 +49,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private DebugStopInfo? _currentDebugStopInfo;
     private DebugStopInfo? _completionDebugStop;
     private volatile System.Management.Automation.PowerShell? _activePowerShell;
+    private int _executionRequests;
+    private long _executionRequestVersion;
     private System.Management.Automation.PowerShell? _pipelineStopRequested;
     private ChannelWriter<SessionEvent>? _activeEventWriter;
     private readonly DebuggerLocalChangeTracker _debuggerLocalChanges = new();
@@ -113,11 +115,31 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        Task reservation;
+        lock (_pipelineSync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            reservation = _executionGate.WaitAsync(cancellationToken);
+            _executionRequests++;
+            _executionRequestVersion++;
+        }
+        try
+        {
+            await reservation.ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_pipelineSync)
+            {
+                _executionRequests--;
+            }
+            throw;
+        }
         lock (_pipelineSync)
         {
             if (_disposed)
             {
+                _executionRequests--;
                 _executionGate.Release();
                 throw new ObjectDisposedException(nameof(PowerShellSession));
             }
@@ -315,6 +337,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     // Retire the invocation before resetting stepping so a delayed pause worker
                     // cannot re-arm it between here and the next execution.
                     _activePowerShell = null;
+                    _executionRequests--;
                 }
                 debuggerEntry?.ReleaseSourceLease();
                 ClearRunToCursorBreakpoint();

@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using AvaloniaEdit;
 using PowerShellAnalyzer.App.Views;
 
 namespace PowerShellAnalyzer.Tests;
@@ -42,6 +43,14 @@ public sealed class AttachedRunspaceUiTests
             Assert.Equal("Invoke-AttachChildProbe", runspace.SelectedCallStackFrame!.FrameInfo.FunctionName);
             Assert.Contains(runspace.DebuggerLocals, row => row.Name == "childValue" && row.DisplayValue == "41");
             Assert.False(shell.ViewModel.CanOpenQuickWatch);
+            Assert.False(shell.ViewModel.ToggleBreakpointCommand.CanExecute(null));
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+            Assert.True(editor.TextArea.Focus());
+            editor.CaretOffset = editor.Document.GetLineByNumber(7).Offset;
+            shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+            shell.Window.KeyRelease(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+            Assert.Empty(runspace.Session.GetBreakpointSnapshot());
+            Assert.Equal(0, child.NativeBreakpointCount);
             command.Focus();
             command.Text = "Get-";
             command.CaretIndex = command.Text.Length;

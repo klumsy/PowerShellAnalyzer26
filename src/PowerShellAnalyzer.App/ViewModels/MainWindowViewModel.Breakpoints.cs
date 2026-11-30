@@ -14,7 +14,10 @@ public sealed partial class MainWindowViewModel
 
     private bool CanToggleLineBreakpoint() =>
         !_documentFileOperationInProgress && SelectedDocument is not null &&
-        SelectedRunspace is { CanManageBreakpoints: true, IsUpdatingReloadedBreakpoints: false };
+        SelectedRunspace is { IsUpdatingReloadedBreakpoints: false, IsWatchResumePending: false } runspace &&
+        (runspace.IsDebuggerStopped
+            ? runspace.CurrentDebuggerStop is { StopId: > 0, IsAttachedRunspace: false }
+            : !runspace.IsBusy && runspace.CurrentDebuggerStop is null);
 
     private bool CanToggleWorkspaceBreakpointMute() => !_isDisposing &&
         SelectedRunspace is { IsBusy: false, IsDebuggerStopped: false, IsUpdatingReloadedBreakpoints: false };
