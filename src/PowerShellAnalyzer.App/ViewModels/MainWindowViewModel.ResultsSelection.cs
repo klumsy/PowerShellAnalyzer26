@@ -1,13 +1,75 @@
+using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Threading;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    private static readonly TimeSpan RichOutputCadence = TimeSpan.FromMilliseconds(90);
+
+    private void QueueRichOutputPresentation(RunspaceTabViewModel runspace)
+    {
+        runspace.ResultsPresentationDirty = true;
+        runspace.ChartPresentationDirty = true;
+
+        if (runspace.RichOutputRefreshTimer is not null || _isDisposing)
+        {
+            return;
+        }
+
+        var remaining = runspace.LastRichOutputPresentationAt == 0
+            ? TimeSpan.Zero
+            : RichOutputCadence - Stopwatch.GetElapsedTime(runspace.LastRichOutputPresentationAt);
+        if (remaining <= TimeSpan.Zero)
+        {
+            PublishRichOutputPresentation(runspace);
+        }
+        else
+        {
+            // Unlike the console/progress stream, these views consume the accumulated result history.
+            runspace.RichOutputRefreshTimer = DispatcherTimer.RunOnce(
+                () => PublishRichOutputPresentation(runspace), remaining, DispatcherPriority.Background);
+        }
+    }
+
+    private void PublishRichOutputPresentation(RunspaceTabViewModel runspace, bool forceChart = false)
+    {
+        CancelRichOutputTimer(runspace);
+        if (_isDisposing)
+        {
+            return;
+        }
+
+        if (runspace.ResultsPresentationDirty)
+        {
+            RefreshVisibleResultRows(runspace);
+            runspace.LastRichOutputPresentationAt = Stopwatch.GetTimestamp();
+        }
+
+        if (runspace.ChartPresentationDirty &&
+            (forceChart || (ReferenceEquals(SelectedRunspace, runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)))
+        {
+            runspace.ChartPresentationDirty = false;
+            RefreshChartProjection(runspace);
+        }
+    }
+
+    private static void CancelRichOutputTimer(RunspaceTabViewModel runspace)
+    {
+        runspace.RichOutputRefreshTimer?.Dispose();
+        runspace.RichOutputRefreshTimer = null;
+    }
+
     private void ClearResultPresentation(RunspaceTabViewModel runspace)
     {
+        CancelRichOutputTimer(runspace);
+        runspace.ResultsPresentationDirty = false;
+        runspace.ChartPresentationDirty = false;
+        runspace.CachedResultProjection = null;
+        runspace.LastRichOutputPresentationAt = 0;
         _resultPresentationSync.Add(runspace);
         try
         {
@@ -98,10 +160,11 @@ public sealed partial class MainWindowViewModel
     {
         // Grouping and sorting don't affect the hierarchy. Keep its real rows and expansion while output streams in.
         var roots = runspace.HierarchicalResultRoots;
-        for (var i = roots.Count; i < runspace.ResultRows.Count; i++)
+        if (roots.Count < runspace.ResultRows.Count)
         {
-            roots.Add(BuildHierarchicalResultTreeNode(i.ToString(), runspace.ResultRows[i], depth: 0, maxDepth: 4,
-                maxChildren: 24, new HashSet<object>(ReferenceEqualityComparer.Instance)));
+            roots.AddRange(Enumerable.Range(roots.Count, runspace.ResultRows.Count - roots.Count)
+                .Select(i => BuildHierarchicalResultTreeNode(i.ToString(), runspace.ResultRows[i], depth: 0, maxDepth: 4,
+                    maxChildren: 24, new HashSet<object>(ReferenceEqualityComparer.Instance))));
         }
     }
 

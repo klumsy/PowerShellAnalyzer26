@@ -1,0 +1,185 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
+{
+    [AvaloniaFact]
+    public async Task BackgroundOutputAndCompletionDoNotReplaceForegroundStatus()
+    {
+        using var barrier = new PipelineTestBarrier();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var first = Assert.Single(shell.ViewModel.Runspaces);
+        first.CommandText = $$"""
+            Write-Progress -Id 1 -Activity 'Background' -Status 'Working' -PercentComplete 20
+            'first'
+            {{barrier.WaitScript}}
+            'second'
+            """;
+
+        try
+        {
+            await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => barrier.IsReached && first.ResultRows.Count == 1);
+            await shell.ViewModel.NewRunspaceCommand.ExecuteAsync(null);
+            var second = Assert.IsType<RunspaceTabViewModel>(shell.ViewModel.SelectedRunspace);
+            Assert.NotSame(first, second);
+            second.CommandText = "'foreground'";
+            await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !second.IsBusy && second.ResultRows.Count == 1);
+            var foregroundStatus = shell.ViewModel.StatusText;
+            Assert.Contains("Completed with 1 output", foregroundStatus, StringComparison.Ordinal);
+
+            barrier.Release();
+            await UiTestHost.WaitForAsync(() => !first.IsBusy && first.ResultRows.Count == 2);
+            Assert.Contains("Completed with 2 outputs", first.StatusText, StringComparison.Ordinal);
+            Assert.Equal(foregroundStatus, shell.ViewModel.StatusText);
+        }
+        finally
+        {
+            if (!barrier.IsReleased)
+            {
+                barrier.Release();
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ProcessesTenThousandOccurrencesWithoutReprojectingRowsAndServicesInputMidBurst()
+    {
+        const int total = 10_000;
+        using var barrier = new PipelineTestBarrier();
+        var projector = new CountingProjection();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IResultTableProjectionService>(projector));
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(shell.Window);
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var direction = workspace.FindControl<ToggleSwitch>("ResultSortDirectionToggle")!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+
+        runspace.CommandText = $$"""
+            [pscustomobject]@{ Name = 'row-00000'; Count = 0; Group = 'start' }
+            {{barrier.WaitScript}}
+            for ($i = 1; $i -lt {{total}}; $i++) {
+                if ($i % 500 -eq 0) {
+                    Write-Progress -Id 4 -Activity 'Streaming rows' -Status "Row $i" -PercentComplete ($i / 100)
+                    Write-Warning "Reached $i"
+                }
+                [pscustomobject]@{ Name = 'row-{0:D5}' -f $i; Count = $i; Group = "group-$($i % 4)" }
+            }
+            Write-Progress -Id 4 -Activity 'Streaming rows' -Completed
+            """;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var latency = new List<double>();
+        var changedSortDuringBurst = false;
+        var burstStarted = Stopwatch.GetTimestamp();
+        try
+        {
+            await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => barrier.IsReached && runspace.VisibleResultRows.Count == 1);
+            runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+            runspace.SelectedResultSortColumn = "Name";
+            await UiTestHost.WaitForAsync(() => FindFirstRow(grid) is not null);
+            var row = FindFirstRow(grid)!;
+            var point = row.TranslatePoint(new Point(64, row.Bounds.Height / 2), shell.Window)!.Value;
+            shell.Window.MouseDown(point, MouseButton.Left);
+            shell.Window.MouseUp(point, MouseButton.Left);
+            await UiTestHost.WaitForAsync(() => runspace.SelectedResultRow?.OutputIndex == 0);
+
+            burstStarted = Stopwatch.GetTimestamp();
+            barrier.Release();
+            await Task.Run(async () =>
+            {
+                while (true)
+                {
+                    var posted = Stopwatch.GetTimestamp();
+                    var busy = await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (runspace.IsBusy && runspace.ResultRows.Count is >= 2 and < total)
+                        {
+                            latency.Add(Stopwatch.GetElapsedTime(posted).TotalMilliseconds);
+                            if (!changedSortDuringBurst && runspace.ResultRows.Count >= 128)
+                            {
+                                if (direction.Focus())
+                                {
+                                    shell.Window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                                    shell.Window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                                    changedSortDuringBurst = runspace.IsResultSortDescending;
+                                }
+                            }
+                        }
+                        return runspace.IsBusy;
+                    }, DispatcherPriority.Input).GetTask().WaitAsync(timeout.Token);
+                    if (!busy)
+                    {
+                        break;
+                    }
+                    await Task.Delay(10, timeout.Token);
+                }
+            }, timeout.Token);
+        }
+        finally
+        {
+            if (!barrier.IsReleased)
+            {
+                barrier.Release();
+            }
+        }
+
+        var rows = runspace.VisibleResultRows.OrderBy(item => item.OutputIndex).ToArray();
+        Assert.Equal(total, runspace.ResultRows.Count);
+        Assert.Equal(total, rows.Length);
+        Assert.Equal(total, projector.ProjectedRows);
+        Assert.True(changedSortDuringBurst);
+        Assert.Equal(0, runspace.SelectedResultRow?.OutputIndex);
+        Assert.Same(rows[0].Source, runspace.CurrentInspectorRawValue);
+        for (var index = 0; index < rows.Length; index++)
+        {
+            Assert.Equal(index, rows[index].OutputIndex);
+            Assert.Equal($"row-{index:D5}", rows[index]["Name"]);
+        }
+
+        Assert.NotEmpty(latency);
+        latency.Sort();
+        var p95 = latency[(int)Math.Ceiling(latency.Count * 0.95) - 1];
+        output.WriteLine($"10k live rows: {Stopwatch.GetElapsedTime(burstStarted).TotalSeconds:F2}s; " +
+            $"{latency.Count} mid-burst input-priority probes, p95 {p95:F1}ms, max {latency[^1]:F1}ms.");
+    }
+
+    private static TreeDataGridRow? FindFirstRow(TreeDataGrid grid) =>
+        grid.GetVisualDescendants().OfType<TreeDataGridRow>()
+            .FirstOrDefault(row => row.IsEffectivelyVisible && row.Model is ResultTreeNodeViewModel { Row.OutputIndex: 0 });
+
+    private sealed class CountingProjection : IResultTableProjectionService
+    {
+        private readonly ResultTableProjectionService _inner = new();
+        public int ProjectedRows { get; private set; }
+
+        public ResultTableProjection Project(IEnumerable<object?> values) => Append(null, values);
+
+        public ResultTableProjection Append(ResultTableProjection? previous, IEnumerable<object?> values)
+        {
+            var projection = _inner.Append(previous, values);
+            ProjectedRows += projection.Rows.Count - (previous?.Rows.Count ?? 0);
+            return projection;
+        }
+    }
+}

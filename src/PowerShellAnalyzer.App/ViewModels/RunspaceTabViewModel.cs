@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Linq;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using LiveChartsCore;
 using LiveChartsCore.Kernel.Sketches;
@@ -20,6 +22,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         Session = session;
         ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
         HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
+        InspectorTargets.CollectionChanged += OnInspectorTargetsChanged;
         CallStackFrames.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(DebuggerFrameSummary));
@@ -67,6 +70,37 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ObservableCollection<PropertyEntryViewModel> InspectorEntries { get; } = [];
 
     public ObservableCollection<InspectorTargetViewModel> InspectorTargets { get; } = [];
+    private readonly Dictionary<object, InspectorTargetViewModel> _inspectorTargetsByValue = new(ReferenceEqualityComparer.Instance);
+
+    internal InspectorTargetViewModel? FindInspectorTarget(object value) => _inspectorTargetsByValue.GetValueOrDefault(value);
+
+    private void OnInspectorTargetsChanged(object? sender, NotifyCollectionChangedEventArgs args)
+    {
+        if (args.Action == NotifyCollectionChangedAction.Reset)
+        {
+            _inspectorTargetsByValue.Clear();
+            foreach (var target in InspectorTargets)
+            {
+                _inspectorTargetsByValue.TryAdd(target.RawValue, target);
+            }
+            return;
+        }
+
+        if (args.OldItems is not null)
+        {
+            foreach (InspectorTargetViewModel target in args.OldItems)
+            {
+                _inspectorTargetsByValue.Remove(target.RawValue);
+            }
+        }
+        if (args.NewItems is not null)
+        {
+            foreach (InspectorTargetViewModel target in args.NewItems)
+            {
+                _inspectorTargetsByValue.TryAdd(target.RawValue, target);
+            }
+        }
+    }
 
     public ObservableCollection<PropertyNodeViewModel> PropertyTree { get; } = [];
 
@@ -98,8 +132,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<ResultGroupViewModel> ResultGroups { get; } = [];
 
-    internal ObservableCollection<HierarchicalResultNodeViewModel> HierarchicalResultRoots { get; } = [];
+    internal AvaloniaList<HierarchicalResultNodeViewModel> HierarchicalResultRoots { get; } = [];
     internal string? RenderedResultGrouping { get; set; }
+    internal ResultTableProjection? CachedResultProjection { get; set; }
+    internal bool ResultsPresentationDirty { get; set; }
+    internal bool ChartPresentationDirty { get; set; }
+    internal long LastRichOutputPresentationAt { get; set; }
+    internal IDisposable? RichOutputRefreshTimer { get; set; }
 
     public ObservableCollection<string> ResultGroupingOptions { get; } = [];
 

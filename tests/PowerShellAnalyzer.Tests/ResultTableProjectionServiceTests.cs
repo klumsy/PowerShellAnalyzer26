@@ -5,6 +5,35 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ResultTableProjectionServiceTests
 {
     [Fact]
+    public void AppendPreservesPreviousRowsAndDiscoversLateColumns()
+    {
+        var service = new ResultTableProjectionService();
+        var first = new CountedProperty();
+        var projection = service.Append(service.Project([]), [first]);
+        var expanded = service.Append(projection, [new { Status = "ready" }, "scalar"]);
+
+        Assert.Equal(1, first.GetReadCount());
+        Assert.Equal(new[] { "Type", "Name" }, projection.Columns);
+        Assert.Equal(new[] { "Type", "Name", "Status", "Value" }, expanded.Columns);
+        Assert.Same(Assert.Single(projection.Rows), expanded.Rows[0]);
+        Assert.Equal(new[] { 0, 1, 2 }, expanded.Rows.Select(row => row.OutputIndex));
+    }
+
+    private sealed class CountedProperty
+    {
+        private int _readCount;
+        public int GetReadCount() => _readCount;
+        public string Name
+        {
+            get
+            {
+                _readCount++;
+                return "first";
+            }
+        }
+    }
+
+    [Fact]
     public void ProjectsScalarValuesIntoValueColumn()
     {
         var service = new ResultTableProjectionService();

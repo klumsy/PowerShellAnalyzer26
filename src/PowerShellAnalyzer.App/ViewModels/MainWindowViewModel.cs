@@ -25,6 +25,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 {
     private static readonly TimeSpan EventBatchInterval = TimeSpan.FromMilliseconds(33);
     private const int EventBatchSize = 32;
+    private volatile bool _isDisposing;
     private readonly IChartProjectionService _chartProjectionService;
     private readonly string _artifactRoot;
     private CancellationTokenSource? _commandCompletionRefresh;
@@ -256,8 +257,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 if (value is not null)
                 {
+                    StatusText = value.StatusText;
                     RefreshBreakpointDisplay(value);
                     QueueCompletionRefresh(value);
+                    if (value.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)
+                    {
+                        PublishRichOutputPresentation(value, forceChart: true);
+                    }
                 }
                 else
                 {
@@ -384,7 +390,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async ValueTask DisposeAsync()
     {
+        _isDisposing = true;
         _commandCompletionRefresh?.Cancel();
+        foreach (var runspace in Runspaces)
+        {
+            CancelRichOutputTimer(runspace);
+        }
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -694,6 +705,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultExplorerMode))
             {
                 ApplyActiveResultSelection(runspace, inspect: true);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
+                runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart && ReferenceEquals(SelectedRunspace, runspace))
+            {
+                PublishRichOutputPresentation(runspace, forceChart: true);
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.SelectedResultGrouping)
                 or nameof(RunspaceTabViewModel.SelectedResultSortColumn)
@@ -1525,7 +1541,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var pending = batch.ToArray();
         batch.Clear();
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ApplyEventBatch(runspace, pending));
+        var priority = pending.Any(item => item is ExecutionStartedEvent or ExecutionCompletedEvent or
+            DebuggerStoppedEvent or DebuggerResumedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent)
+            ? Avalonia.Threading.DispatcherPriority.Default
+            : Avalonia.Threading.DispatcherPriority.Background;
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ApplyEventBatch(runspace, pending), priority);
     }
 
     private void ApplyEventBatch(RunspaceTabViewModel runspace, IReadOnlyList<SessionEvent> sessionEvents)
@@ -1563,8 +1583,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 TrackInspectorTarget(runspace, output.Value);
             }
 
-            RefreshVisibleResultRows(runspace);
-            RefreshChartProjection(runspace);
+            QueueRichOutputPresentation(runspace);
             pendingOutputs.Clear();
         }
 
@@ -1637,7 +1656,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ConsoleTranscript += transcriptBuilder.ToString();
         }
 
-        StatusText = runspace.StatusText;
+        if (ReferenceEquals(SelectedRunspace, runspace))
+        {
+            StatusText = runspace.StatusText;
+        }
         UpdateCommandStates();
     }
 
@@ -1704,6 +1726,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                PublishRichOutputPresentation(runspace, forceChart: true);
                 ClearDebuggerSourceStop(runspace);
                 runspace.IsBusy = false;
                 runspace.IsDebuggerStopped = false;
@@ -2038,22 +2061,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        EnsureInspectorTarget(runspace, rawValue, "Output", _objectDisplayTextService.DescribeIdentity(rawValue));
+        EnsureInspectorTarget(runspace, rawValue, "Output", detailText: null);
     }
 
     private void EnsureInspectorTarget(
-        RunspaceTabViewModel runspace, object rawValue, string sourceKind, string detailText, bool select = false)
+        RunspaceTabViewModel runspace, object rawValue, string sourceKind, string? detailText, bool select = false)
     {
-        var existing = runspace.InspectorTargets.FirstOrDefault(target => ReferenceEquals(target.RawValue, rawValue));
+        var existing = runspace.FindInspectorTarget(rawValue);
         if (existing is null)
         {
-            var displayName = $"({runspace.InspectorTargets.Count + 1}) {sourceKind}: {_objectDisplayTextService.DescribeIdentity(rawValue)}";
+            var identity = _objectDisplayTextService.DescribeIdentity(rawValue);
+            var displayName = $"({runspace.InspectorTargets.Count + 1}) {sourceKind}: {identity}";
             existing = new InspectorTargetViewModel(
                 displayName,
                 rawValue,
                 sourceKind,
                 DescribeObjectType(rawValue),
-                detailText);
+                detailText ?? identity);
             runspace.InspectorTargets.Add(existing);
         }
 
@@ -2234,6 +2258,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     try
                     {
                         UpdateInspectorFromValue(runspace, rawValue);
+                        runspace.CachedResultProjection = null;
                     }
                     catch (Exception exception)
                     {
@@ -3303,7 +3328,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)
     {
-        var projection = _resultTableProjectionService.Project(runspace.ResultRows);
+        var projection = runspace.CachedResultProjection;
+        var knownRows = projection?.Rows.Count ?? 0;
+        if (projection is null || knownRows != runspace.ResultRows.Count)
+        {
+            projection = _resultTableProjectionService.Append(projection, runspace.ResultRows.Skip(knownRows));
+            runspace.CachedResultProjection = projection;
+        }
+        runspace.ResultsPresentationDirty = false;
         EnsureResultPresentationOptions(runspace, projection);
         RebuildResultGroups(runspace, projection.Rows);
 

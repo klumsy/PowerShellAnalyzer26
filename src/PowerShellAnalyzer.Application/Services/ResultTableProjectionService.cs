@@ -10,12 +10,14 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
     private const int MaxColumns = 24;
     private const int MaxPropertiesPerRow = 20;
 
-    public ResultTableProjection Project(IEnumerable<object?> values)
+    public ResultTableProjection Project(IEnumerable<object?> values) => Append(null, values);
+
+    public ResultTableProjection Append(ResultTableProjection? previous, IEnumerable<object?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
 
-        var rows = new List<ResultTableRow>();
-        var columns = new List<string> { "Type" };
+        var rows = previous is { Rows.Count: > 0 } ? new List<ResultTableRow>(previous.Rows) : [];
+        var columns = rows.Count > 0 ? new List<string>(previous!.Columns) : ["Type"];
 
         foreach (var value in values)
         {
