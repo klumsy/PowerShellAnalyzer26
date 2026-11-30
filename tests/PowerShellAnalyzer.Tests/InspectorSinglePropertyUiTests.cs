@@ -19,7 +19,11 @@ public sealed class InspectorSinglePropertyUiTests
 {
     private const string Seed = """
         Update-TypeData -TypeName PSA.SingleReadSensor -DefaultDisplayPropertySet Name -Force
-        $bag = [pscustomobject]@{ PSTypeName = 'PSA.SingleReadSensor'; Name = 'North Sensor' }
+        $bag = [pscustomobject]@{
+            PSTypeName = 'PSA.SingleReadSensor'
+            Name = 'North Sensor'
+            Network = [pscustomobject]@{ Address = 'edge-north' }
+        }
         $bag | Add-Member ScriptProperty Voltage { '42.5 V' }
         $bag | Add-Member ScriptProperty Temperature { '21 C' }
         $bag
@@ -209,6 +213,7 @@ public sealed class InspectorSinglePropertyUiTests
     [InlineData("row")]
     [InlineData("runspace")]
     [InlineData("target")]
+    [InlineData("tree")]
     public async Task LateSingleReadNeverAppliesAfterItsSelectionWasRetired(string change)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -241,6 +246,13 @@ public sealed class InspectorSinglePropertyUiTests
                     vm.SelectedRunspace = secondRunspace;
                     vm.SelectedRunspace = runspace;
                     break;
+                case "tree":
+                    var network = Assert.Single(Assert.Single(runspace.PropertyTree).Children, item => item.Name == "Network");
+                    runspace.SelectedPropertyNode = Assert.Single(network.Children, item => item.Name == "Address");
+                    Assert.Null(runspace.ActiveInspectorEntry);
+                    Assert.Same(pendingRow, runspace.SelectedInspectorEntry);
+                    Assert.False(await vm.ReadSelectedInspectorPropertyAsync());
+                    break;
                 default:
                     runspace.SelectedInspectorTarget = runspace.InspectorTargets.Single(item => !ReferenceEquals(item, target));
                     break;
@@ -266,6 +278,12 @@ public sealed class InspectorSinglePropertyUiTests
                 Assert.Same(original, runspace.CurrentInspectorSnapshot);
                 Assert.Same(pendingRow, Row(runspace, "Voltage"));
                 Assert.True(pendingRow.CanReadLive);
+                if (change == "tree")
+                {
+                    Assert.Equal("$.Network.Address", runspace.SelectedPropertyPath);
+                    Assert.Equal("edge-north", runspace.SelectedPropertyValue);
+                    Assert.False(UiTestHost.FindRequiredDescendant<Button>(shell.Window, "InspectorReadSelectedButton").IsVisible);
+                }
             }
             Assert.Empty(secondRunspace.InspectorEntries);
         }

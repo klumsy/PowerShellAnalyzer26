@@ -712,6 +712,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     UpdateSelectedPropertyDetails(runspace);
                 }
             }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedPropertyPath) && runspace.ActiveInspectorEntry is null)
+            {
+                CancelSelectedInspectorRead(runspace);
+            }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy))
             {
                 if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerStopped))
@@ -2319,7 +2323,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var filter = runspace.InspectorSearchText.Trim();
         var previousEntry = runspace.SelectedInspectorEntry;
         var previousTreePath = runspace.SelectedPropertyNode?.CapturedPath;
-        var previousEntryPath = previousEntry is null ? null : CapturedPropertyPath.Property(CapturedPropertyPath.Root, previousEntry.Name);
+        var previousEntryPath = previousEntry?.CapturedPath;
         var wasTreeSelection = previousTreePath is not null && previousTreePath != previousEntryPath;
         var matching = runspace.CapturedInspectorEntries.Where(entry =>
             RunspaceTabViewModel.MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName));
@@ -2588,7 +2592,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
+        var path = entry.CapturedPath;
         // Summary rows are root properties, not equally named nested properties or dictionary keys.
         var matchingNode = runspace.PropertyTree.SelectMany(static root => root.Children)
             .FirstOrDefault(node => node.CapturedPath == path);

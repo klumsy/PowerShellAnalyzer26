@@ -215,7 +215,7 @@
                       AutomationProperties.Name="{Binding SelectedRunspace.InspectionStatus}"
                       ToolTip.Tip="{Binding SelectedRunspace.InspectionStatus}"/>
             <Button x:Name="InspectorReadSelectedButton" Grid.Column="1" Classes="workbench compact"
-                    Content="Read Selected" IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.CanReadLive, FallbackValue=False}"
+                    Content="Read Selected" IsVisible="{Binding SelectedRunspace.ActiveInspectorEntry.CanReadLive, FallbackValue=False}"
                     AutomationProperties.Name="Read selected property live"
                     ToolTip.Tip="Evaluate only the selected getter. This can run code in the selected runspace."
                     Click="OnReadSelectedClick"/>
@@ -336,7 +336,7 @@
           </Grid>
         </Grid>
         <Border Grid.Row="3" x:Name="InspectorEditErrorBar"
-                IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.HasError, FallbackValue=False}"
+                IsVisible="{Binding SelectedRunspace.ActiveInspectorEntry.HasError, FallbackValue=False}"
                 BorderBrush="#6A4135" BorderThickness="0,1,0,0"
                 Background="#281C18" Padding="7,4">
           <TextBlock x:Name="InspectorEditError"
@@ -344,8 +344,8 @@
                      FontSize="{DynamicResource WorkbenchContentFontSize}"
                      Foreground="#FFC7AE" TextWrapping="Wrap" MaxLines="3"
                      TextTrimming="CharacterEllipsis"
-                     Text="{Binding SelectedRunspace.SelectedInspectorEntry.ErrorSummary}"
-                     ToolTip.Tip="{Binding SelectedRunspace.SelectedInspectorEntry.ErrorSummary}"/>
+                     Text="{Binding SelectedRunspace.ActiveInspectorEntry.ErrorSummary}"
+                     ToolTip.Tip="{Binding SelectedRunspace.ActiveInspectorEntry.ErrorSummary}"/>
         </Border>
       </Grid>
     </Border>
@@ -381,7 +381,7 @@
                   Content="Copy Name"
                   Padding="3,2"
                   Focusable="False"
-                  IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                  IsEnabled="{Binding SelectedRunspace.SelectedPropertyPath, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}"
                   ToolTip.Tip="Copy the selected property name"
                   Click="OnCopyPropertyNameClick"/>
           <Button Grid.Column="3"
@@ -390,8 +390,8 @@
                   Content="Copy Value"
                   Padding="3,2"
                   Focusable="False"
-                  IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
-                  ToolTip.Tip="Copy the selected property's captured value (Cmd/Ctrl+Shift+C in the property sheet)"
+                  IsEnabled="{Binding SelectedRunspace.SelectedPropertyPath, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}"
+                  ToolTip.Tip="Copy the selected property's captured value (Cmd/Ctrl+Shift+C in the sheet or tree)"
                   Click="OnCopyPropertyValueClick"/>
         </Grid>
       </Grid>

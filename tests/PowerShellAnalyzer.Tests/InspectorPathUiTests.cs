@@ -122,6 +122,8 @@ public sealed class InspectorPathUiTests
         var pathBar = inspector.FindControl<Grid>("InspectorPathBar")!;
         var path = inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
         var copy = inspector.FindControl<Button>("InspectorCopyPathButton")!;
+        var copyName = inspector.FindControl<Button>("InspectorCopyNameButton")!;
+        var copyValue = inspector.FindControl<Button>("InspectorCopyValueButton")!;
         var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
         var details = inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
         var tabs = inspector.FindControl<TabControl>("InspectorDetailsTabs")!;
@@ -156,9 +158,17 @@ public sealed class InspectorPathUiTests
         await SelectAsync(leaf);
         await AssertPathAsync(leaf, collapsed: true);
         Assert.Equal("Ready for rollout", runspace.SelectedPropertyValue);
+        Assert.Null(runspace.ActiveInspectorEntry);
         var focus = window.FocusManager!.GetFocusedElement();
         Click(window, copy);
         Assert.Equal(leaf, await clipboard.TryGetTextAsync());
+        Click(window, copyName);
+        Assert.Equal(runspace.SelectedPropertyNode!.Name, await clipboard.TryGetTextAsync());
+        Click(window, copyValue);
+        Assert.Equal("Ready for rollout", await clipboard.TryGetTextAsync());
+        await clipboard.SetTextAsync("sentinel");
+        Press(Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal("Ready for rollout", await clipboard.TryGetTextAsync());
         Assert.Same(focus, window.FocusManager.GetFocusedElement());
 
         // Reentering the already selected summary row selects its root property again.

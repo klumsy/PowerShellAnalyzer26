@@ -1,4 +1,5 @@
 using System.Globalization;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -28,6 +29,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         Func<CancellationToken, Task>? refreshAfterCommit = null)
     {
         Name = name;
+        CapturedPath = CapturedPropertyPath.Property(CapturedPropertyPath.Root, name);
         _displayValue = displayValue;
         _editableText = displayValue;
         TypeName = typeName;
@@ -47,6 +49,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     }
 
     public string Name { get; }
+    internal string CapturedPath { get; }
 
     public string TypeName { get; }
 

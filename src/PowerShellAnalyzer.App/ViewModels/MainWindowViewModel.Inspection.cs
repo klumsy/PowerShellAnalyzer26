@@ -17,7 +17,7 @@ public sealed partial class MainWindowViewModel
     {
         if (_isDisposing || SelectedRunspace is not { InspectionRequest: null, IsWatchResumePending: false,
                 InspectedTarget: { } target, CurrentInspectorSnapshot: { IsPreview: false } snapshot,
-                SelectedInspectorEntry: { CanReadLive: true } entry } runspace ||
+                ActiveInspectorEntry: { CanReadLive: true } entry } runspace ||
             !ReferenceEquals(runspace.SelectedInspectorTarget, target) || !CanInspectTargetLive(runspace, target) ||
             !runspace.InspectorEntries.Contains(entry))
         {
@@ -70,7 +70,7 @@ public sealed partial class MainWindowViewModel
             if (!ReferenceEquals(SelectedRunspace, runspace) || !ReferenceEquals(runspace.CurrentDebuggerStop, stop) ||
                 GetSelectedDebuggerFrameIndex(runspace) != frame || runspace.IsWatchResumePending ||
                 !ReferenceEquals(runspace.SelectedInspectorTarget, target) || !CanInspectTargetLive(runspace, target) ||
-                !ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshot) || !ReferenceEquals(runspace.SelectedInspectorEntry, entry))
+                !ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshot) || !ReferenceEquals(runspace.ActiveInspectorEntry, entry))
             {
                 return;
             }

@@ -36,6 +36,7 @@ public partial class InspectorToolView : UserControl
         ConfigureDetailsSizing();
         ConfigureInspectorSelection();
         InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
+        InspectorDetailsTree.AddHandler(KeyDownEvent, OnInspectorTreeCopyKeyDown, RoutingStrategies.Tunnel);
         InspectorPropertyFilter.AddHandler(KeyDownEvent, OnInspectorFilterKeyDown, RoutingStrategies.Tunnel);
         DetachedFromVisualTree += (_, _) =>
         {
@@ -130,9 +131,9 @@ public partial class InspectorToolView : UserControl
 
     private async void OnCopyPropertyNameClick(object? sender, RoutedEventArgs e)
     {
-        if (InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { SelectedPropertyPath: not null } runspace })
         {
-            await CopyPropertyTextAsync(entry.Name);
+            await CopyPropertyTextAsync(runspace.ActiveInspectorEntry?.Name ?? runspace.SelectedPropertyName);
         }
     }
 
@@ -146,9 +147,26 @@ public partial class InspectorToolView : UserControl
 
     private async void OnCopyPropertyValueClick(object? sender, RoutedEventArgs e)
     {
-        if (InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)
+        if (GetSelectedCapturedValue() is { } value)
         {
-            await CopyPropertyTextAsync(entry.DisplayValue);
+            await CopyPropertyTextAsync(value);
+        }
+    }
+
+    private string? GetSelectedCapturedValue() =>
+        DataContext is MainWindowViewModel { SelectedRunspace: { SelectedPropertyPath: not null } runspace }
+            ? runspace.ActiveInspectorEntry?.DisplayValue ?? runspace.SelectedPropertyValue
+            : null;
+
+    private static bool IsCapturedCopyGesture(KeyEventArgs e) =>
+        e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift);
+
+    private async void OnInspectorTreeCopyKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (IsCapturedCopyGesture(e) && GetSelectedCapturedValue() is { } value)
+        {
+            e.Handled = true;
+            await CopyPropertyTextAsync(value);
         }
     }
 
@@ -234,12 +252,10 @@ public partial class InspectorToolView : UserControl
     private async void OnPropertySheetKeyDown(object? sender, KeyEventArgs e)
     {
         // Leave ordinary Copy to the inline editor; this chord copies the captured display text.
-        var copyCapturedValue = e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift)
-                                                                or (KeyModifiers.Meta | KeyModifiers.Shift);
-        if (copyCapturedValue && InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)
+        if (IsCapturedCopyGesture(e) && GetSelectedCapturedValue() is { } capturedValue)
         {
             e.Handled = true;
-            await CopyPropertyTextAsync(entry.DisplayValue);
+            await CopyPropertyTextAsync(capturedValue);
             return;
         }
 

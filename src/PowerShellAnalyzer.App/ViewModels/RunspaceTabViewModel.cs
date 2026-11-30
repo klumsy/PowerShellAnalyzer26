@@ -1238,8 +1238,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public PropertyEntryViewModel? SelectedInspectorEntry
     {
         get => _selectedInspectorEntry;
-        set => SetProperty(ref _selectedInspectorEntry, value);
+        set
+        {
+            if (SetProperty(ref _selectedInspectorEntry, value))
+            {
+                OnPropertyChanged(nameof(ActiveInspectorEntry));
+            }
+        }
     }
+
+    public PropertyEntryViewModel? ActiveInspectorEntry =>
+        SelectedInspectorEntry is { } entry && entry.CapturedPath == SelectedPropertyPath ? entry : null;
 
     private PropertyNodeViewModel? _selectedPropertyNode;
 
@@ -1278,7 +1287,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string? SelectedPropertyPath
     {
         get => _selectedPropertyPath;
-        internal set => SetProperty(ref _selectedPropertyPath, value);
+        internal set
+        {
+            if (SetProperty(ref _selectedPropertyPath, value))
+            {
+                OnPropertyChanged(nameof(ActiveInspectorEntry));
+            }
+        }
     }
 
     private ObjectInspectionSnapshot? _currentInspectorSnapshot;
