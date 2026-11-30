@@ -14,7 +14,7 @@ internal static class DotSourcedCompletion
             EditorDraftCompletion.FindSlot(request.Caller.Text, request.CaretOffset, site.Script, site.Tokens) is not
                 { Kind: EditorDraftCompletion.SlotKind.CommandName or EditorDraftCompletion.SlotKind.ParameterName } slot ||
             !ReferenceEquals(slot.Command, site.Command) ||
-            slot.Kind == EditorDraftCompletion.SlotKind.ParameterName && EditorDraftCompletion.HasUncertainParameters(site.Command) ||
+            slot.Kind == EditorDraftCompletion.SlotKind.ParameterName && EditorDraftScope.HasUncertainParameters(site.Command) ||
             !EditorDraftCompletion.HasCompatibleSpan(slot, baseline) ||
             DotSourcedDefinitionResolver.ReadSibling(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } sibling)
         {

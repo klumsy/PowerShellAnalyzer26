@@ -7,6 +7,8 @@ namespace PowerShellAnalyzer.PowerShell;
 internal sealed record CommandSignatureContext(string InvocationName, CommandAst Command, int Caret,
     int? PendingArrayEnd, FunctionDefinitionAst? DraftFunction)
 {
+    internal bool HasNestedDraft => IsNestedDraft(DraftFunction);
+
     // The public parser can inspect modules/assemblies or load DSC keywords. This is
     // intentionally conservative: it also rejects these spellings in comments/strings.
     // Using directives can separate the keywords with block comments or continuations.
@@ -175,35 +177,26 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     private static FunctionDefinitionAst? FindDraftFunction(
         ScriptBlockAst script, CommandAst command, string name, Token[] tokens, ParseError[] errors)
     {
-        if (!IsRootInvocation(script, command))
+        var scopeNodes = EditorDraftScope.FindScopeNodes(script);
+        if (EditorDraftScope.Find(script, command, scopeNodes, tokens, errors) is not { } scope)
         {
             return null;
         }
 
-        var commandStart = command.Extent.StartOffset;
-        var matches = script.FindAll(node => node is FunctionDefinitionAst function &&
-            function.Extent.StartOffset < commandStart &&
-            string.Equals(UnqualifiedName(function), name, StringComparison.OrdinalIgnoreCase),
-            searchNestedScriptBlocks: true).Take(2).ToArray();
+        var matches = scopeNodes.OfType<FunctionDefinitionAst>().Where(function =>
+            string.Equals(UnqualifiedName(function), name, StringComparison.OrdinalIgnoreCase) &&
+            scope.MayPrecede(function)).Take(2).ToArray();
         return matches is [FunctionDefinitionAst definition] &&
-            IsRootDeclaration(script, definition, GetFunctionNameToken(definition, tokens), tokens, errors, commandStart)
+            scope.IsVerifiedDeclaration(definition, GetFunctionNameToken(definition, tokens)) &&
+            (!IsNestedDraft(definition) || !EditorDraftScope.HasUncertainParameters(command))
             ? definition : null;
     }
 
+    private static bool IsNestedDraft(FunctionDefinitionAst? definition) =>
+        definition?.Parent?.Parent is ScriptBlockAst { Parent: FunctionDefinitionAst };
+
     internal static string UnqualifiedName(FunctionDefinitionAst definition) =>
         definition.Name[(definition.Name.LastIndexOf(':') + 1)..];
-
-    internal static bool IsRootInvocation(ScriptBlockAst script, CommandAst command)
-    {
-        // A nested script block can have its own command shadowing rules.
-        var scope = command.Parent;
-        while (scope is not null and not ScriptBlockAst)
-        {
-            scope = scope.Parent;
-        }
-
-        return script.EndBlock is { Unnamed: true } && ReferenceEquals(scope, script);
-    }
 
     internal static bool IsRootDeclaration(ScriptBlockAst script, FunctionDefinitionAst definition,
         Token? nameToken, Token[] tokens, ParseError[] errors, int commandStart) =>
@@ -266,6 +259,9 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         return IsSimpleName(name.AsSpan(0, separator), allowDots: true) &&
             IsSimpleName(name.AsSpan(separator + 1), allowDots: false);
     }
+
+    internal static bool IsBareName(ReadOnlySpan<char> name) =>
+        IsSimpleName(name, allowDots: false) && name[0] is not ('?' or '%');
 
     private static bool IsSimpleName(ReadOnlySpan<char> name, bool allowDots)
     {

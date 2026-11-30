@@ -189,10 +189,11 @@ public sealed partial class PowerShellSession
                 return null;
             }
 
-            // An unresolved or cyclic live alias still masks a same-name draft declaration.
+            // Nested draft help follows editor completion's live precedence.
+            // Top-level help still describes a fresh edit of a loaded function.
             var command = ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
-                cancellationToken, out var isAlias);
-            var help = !isAlias && context.DraftFunction is { } draft &&
+                cancellationToken, out var blocksDraft, preferLive: context.HasNestedDraft);
+            var help = !blocksDraft && context.DraftFunction is { } draft &&
                 DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
                 ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
                 : command is null ? null : StaticCommandSignatures.Project(command, context, cancellationToken);
@@ -215,27 +216,30 @@ public sealed partial class PowerShellSession
     }
 
     private static CommandInfo? ResolveLoadedCommand(CommandInvocationIntrinsics commands, string name,
-        CancellationToken cancellationToken, out bool isAlias)
+        CancellationToken cancellationToken, out bool blocksDraft, bool preferLive = false)
     {
-        isAlias = false;
+        blocksDraft = false;
         const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter |
             CommandTypes.Cmdlet | CommandTypes.Configuration;
+        var lookupKinds = preferLive ? kinds | CommandTypes.Application | CommandTypes.ExternalScript : kinds;
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         while (CommandSignatureContext.IsCommandName(name) && visited.Add(name))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // Exact, loaded-only lookup, including for aliases. ReferencedCommand can fall
-            // back to the full discovery path (including hooks and module autoload).
-            var command = commands.GetCommands(name, kinds, nameIsPattern: false)
+            // Exact enumeration avoids lookup hooks and module autoload. Applications
+            // and external scripts can block a draft without reading their metadata.
+            var command = commands.GetCommands(name, lookupKinds, nameIsPattern: false)
                 .FirstOrDefault(static candidate => candidate.Visibility == SessionStateEntryVisibility.Public);
             if (command is AliasInfo alias)
             {
-                isAlias = true;
+                // Even an unresolved or cyclic alias masks a draft.
+                blocksDraft = true;
                 name = alias.Definition;
             }
             else
             {
+                blocksDraft |= preferLive && command is not null;
                 return command is CmdletInfo or FunctionInfo && command.CommandType != CommandTypes.Configuration
                     ? command
                     : null;

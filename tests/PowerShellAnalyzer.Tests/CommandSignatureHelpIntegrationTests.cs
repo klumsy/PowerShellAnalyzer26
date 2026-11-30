@@ -75,6 +75,106 @@ public sealed class CommandSignatureHelpIntegrationTests
     }
 
     [Fact]
+    public async Task EditorProjectsOnlyThePrecedingSameBodyDraftAndDoesNotRunOrLoadIt()
+    {
+        await using var session = new PowerShellSession("nested-draft-signature");
+        await RunAsync(session, "$global:psaNestedSignatureEffects = 0");
+        const string source = """
+            function Get-PsaNestedSignature { param($RootName) }
+            function Outer {
+                function Get-PsaNestedSignature { param($OuterName) }
+                function Sibling { function Get-PsaNestedSignature { param($SiblingName) } }
+                function Middle {
+                    function Get-PsaNestedSignature {
+                        param([Alias('Label')][string]$LocalName, [int]$Count)
+                        ++$global:psaNestedSignatureEffects
+                    }
+                    Get-PsaNestedSignature -Lab ^$(++$global:psaNestedSignatureEffects) | Out-Null
+                    function Get-PsaNestedSignature { param($LaterName) }
+                }
+            }
+            """;
+        Assert.Null(await RequestAsync(session, source));
+        var help = Assert.IsType<CommandSignatureHelp>(await RequestAsync(session, source, editor: true));
+        Assert.Equal(CommandSignatureSource.EditorDraft, help.Source);
+        var set = Assert.Single(help.Signatures);
+        Assert.Equal("LocalName", set.ActiveParameter);
+        Assert.Equal(["LocalName", "Count"], set.Parameters.Select(parameter => parameter.Name));
+        Assert.Equal("String", set.Parameters[0].TypeName);
+
+        var edited = Assert.IsType<CommandSignatureHelp>(
+            await RequestAsync(session, source.Replace("LocalName", "EditedName", StringComparison.Ordinal), editor: true));
+        Assert.Equal("EditedName", Assert.Single(edited.Signatures).ActiveParameter);
+        await RunAsync(session, """
+            if ($global:psaNestedSignatureEffects -ne 0 -or (Get-Command Get-PsaNestedSignature,Outer -ListImported -ErrorAction Ignore)) {
+                throw 'Signature help ran or loaded the buffer'
+            }
+            """);
+    }
+
+    [Theory]
+    [InlineData("function Get-PsaNestedSignature {}; function Outer { Get-PsaNestedSignature ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; function Middle { Get-PsaNestedSignature ^ } }")]
+    [InlineData("function Outer { function Other { function Get-PsaNestedSignature {} }; Get-PsaNestedSignature ^ }")]
+    [InlineData("function Outer { Get-PsaNestedSignature ^; function Get-PsaNestedSignature {} }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; function GET-PSANESTEDSIGNATURE {}; Get-PsaNestedSignature ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; function Get-PsaNestedSignature; Get-PsaNestedSignature ^ }")]
+    [InlineData("function Outer { if ($true) { function Get-PsaNestedSignature {} }; Get-PsaNestedSignature ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; function Other { function script:Get-PsaNestedSignature {} }; Get-PsaNestedSignature ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; . Other; Get-PsaNestedSignature ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; & { Get-PsaNestedSignature ^ } }")]
+    [InlineData("function Outer { & { function Get-PsaNestedSignature {}; Get-PsaNestedSignature ^ } }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; & 'Get-PsaNestedSignature' ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; Get-PsaNestedSignature ^")]
+    [InlineData("function Outer { process { function Get-PsaNestedSignature {}; Get-PsaNestedSignature ^ } }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; trap { Get-PsaNestedSignature ^ } }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; function Middle($Name = $(Get-PsaNestedSignature ^)) {} }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; Get-PsaNestedSignature @args ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature {}; Get-PsaNestedSignature -- ^ }")]
+    [InlineData("function Outer { function Get-PsaNestedSignature { param($Name) dynamicparam { throw 'must not run' } }; Get-PsaNestedSignature ^ }")]
+    public async Task EditorDeclinesNestedDraftsWithoutProvenScopeOrStaticArguments(string source)
+    {
+        await using var session = new PowerShellSession("nested-signature-boundaries");
+        Assert.Null(await RequestAsync(session, source, editor: true));
+    }
+
+    [Fact]
+    public async Task NestedDraftDoesNotOverrideLiveCmdletsFunctionsOrAliasesAndDoesNotCallLookupHooks()
+    {
+        await using var session = new PowerShellSession("nested-signature-precedence");
+        await RunAsync(session, """
+            Import-Module Microsoft.PowerShell.Management
+            function Get-PsaNestedLive { param([string]$LiveName) }
+            Set-Alias Get-PsaNestedAlias Get-PsaNestedLive
+            Set-Alias Get-PsaNestedMissing Get-PsaNestedAbsent
+            """);
+        var commands = session.NativeRunspace.SessionStateProxy.InvokeCommand;
+        var hookCalls = 0;
+        commands.PreCommandLookupAction = (_, _) => hookCalls++;
+        commands.PostCommandLookupAction = (_, _) => hookCalls++;
+        commands.CommandNotFoundAction = (_, _) => hookCalls++;
+
+        foreach (var (name, parameter) in new[]
+        {
+            ("Get-Item", "Path"), ("Get-PsaNestedLive", "LiveName"), ("Get-PsaNestedAlias", "LiveName")
+        })
+        {
+            var source = $"function Outer {{ function {name} {{ param($DraftOnly) }}; {name} -{parameter} ^ }}";
+            var live = Assert.IsType<CommandSignatureHelp>(await RequestAsync(session, source));
+            var editor = Assert.IsType<CommandSignatureHelp>(await RequestAsync(session, source, editor: true));
+            Assert.Equal(CommandSignatureSource.Runspace, editor.Source);
+            Assert.Equal(live.CommandName, editor.CommandName);
+            Assert.Equal(live.Signatures.Select(set => set.Syntax), editor.Signatures.Select(set => set.Syntax));
+            Assert.Equal(parameter, editor.Signatures[editor.SelectedIndex].ActiveParameter);
+        }
+
+        Assert.Null(await RequestAsync(session, """
+            function Outer { function Get-PsaNestedMissing {}; Get-PsaNestedMissing ^ }
+            """, editor: true));
+        Assert.Equal(0, hookCalls);
+    }
+
+    [Fact]
     public async Task EditorProjectsCompatibleAdvancedSetsAndTracksTheArgumentAtTheCaret()
     {
         await using var session = new PowerShellSession("draft-signature-advanced");
@@ -320,8 +420,10 @@ public sealed class CommandSignatureHelpIntegrationTests
         Assert.Equal("First", Assert.Single(help!.Signatures).ActiveParameter);
     }
 
-    [Fact]
-    public async Task EditorDoesNotImportAnExistingModuleDuringParserDiscovery()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EditorDoesNotImportAnExistingModuleDuringParserDiscovery(bool nested)
     {
         var token = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("psa-draft-signature-");
@@ -333,7 +435,8 @@ public sealed class CommandSignatureHelpIntegrationTests
             await File.WriteAllTextAsync(module, $"[System.IO.File]::WriteAllText({Quote(marker)}, 'imported')", token);
 
             await using var session = new PowerShellSession("draft-signature-parser-discovery");
-            var draft = $"using <# separator #> module {Quote(module)}\nfunction Get-PsaDraft {{}}; Get-PsaDraft ^";
+            var source = "function Get-PsaDraft {}; Get-PsaDraft ^";
+            var draft = $"using <# separator #> module {Quote(module)}\n" + (nested ? "function Outer { " + source + " }" : source);
             Assert.Null(await RequestAsync(session, draft, editor: true));
             Assert.False(File.Exists(marker));
             await RunAsync(session, "if (Get-Module PsaDraftDiscovery) { throw 'The draft imported a module' }");

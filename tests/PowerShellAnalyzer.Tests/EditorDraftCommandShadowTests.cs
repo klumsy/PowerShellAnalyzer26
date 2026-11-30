@@ -73,6 +73,15 @@ public sealed class EditorDraftCommandShadowTests
                 Assert.DoesNotContain(editor, item => item.CompletionText == "-DraftOnly");
                 Assert.Equal(native, editor);
             }
+            var hooks = session.NativeRunspace.SessionStateProxy.InvokeCommand;
+            var signatureLookupCalls = 0;
+            hooks.PreCommandLookupAction = (_, _) => signatureLookupCalls++;
+            hooks.PostCommandLookupAction = (_, _) => signatureLookupCalls++;
+            hooks.CommandNotFoundAction = (_, _) => signatureLookupCalls++;
+            var prefix = "function Outer { " + draft + name + " -DraftOnly ";
+            Assert.Null(await session.GetEditorCommandSignatureHelpAsync(prefix + "\n}", prefix.Length,
+                TestContext.Current.CancellationToken));
+            Assert.Equal(0, signatureLookupCalls);
             Assert.False(File.Exists(marker));
         }
         finally

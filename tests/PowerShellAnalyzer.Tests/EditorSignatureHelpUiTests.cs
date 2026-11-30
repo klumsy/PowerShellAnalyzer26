@@ -73,6 +73,51 @@ public sealed class EditorSignatureHelpUiTests
     }
 
     [AvaloniaFact]
+    public async Task ShortcutShowsTheSignatureOfTheDraftInTheCurrentFunctionBody()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1080;
+        shell.Window.Height = 780;
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        const string beforeCaret = """
+            function Get-PsaScopedWidget { param($RootPath) }
+
+            function Invoke-Outer {
+                function Invoke-Inner {
+                    function Get-PsaScopedWidget {
+                        param([string]$LocalPath, [switch]$Force)
+                        throw 'Do not run the draft'
+                    }
+
+                    Get-PsaScopedWidget -LocalPath 'sample'
+            """;
+        const string draft = beforeCaret + " | Out-Null\n    }\n}";
+        var document = shell.ViewModel.SelectedDocument!;
+        document.Text = draft;
+        document.CaretOffset = beforeCaret.Length;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(view.FocusEditor());
+
+        Press(shell, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard(shell) is { Bounds.Height: > 0 });
+        var card = FindCard(shell)!;
+        Assert.Equal("Get-PsaScopedWidget", card.FindControl<TextBlock>("SignatureCommandName")!.Text);
+        Assert.Equal("Editor draft", card.FindControl<TextBlock>("SignatureOrigin")!.Text);
+        Assert.Equal("-LocalPath", card.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
+        var syntax = card.FindControl<TextBlock>("SignatureSyntax")!.Text;
+        Assert.Contains("[-Force]", syntax);
+        Assert.DoesNotContain("RootPath", syntax);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "nested-draft-signature-help.png", shell.ContentRoot)));
+
+        Press(shell, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => FindCard(shell) is not { Bounds.Height: > 0 });
+        Assert.Equal(draft, document.Text);
+        Assert.Equal(beforeCaret.Length, document.CaretOffset);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task RealPowerShellMetadataUsesTheCommandInTheCurrentPipelineStage()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
