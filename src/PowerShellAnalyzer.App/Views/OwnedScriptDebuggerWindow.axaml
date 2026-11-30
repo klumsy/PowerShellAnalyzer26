@@ -41,7 +41,7 @@
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="10" RowSpacing="8">
     <Border Classes="owned-section" Padding="10,8">
-      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="4">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
         <TextBlock Text="{Binding SourceName}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
         <Border Grid.Column="1" Background="#1A3146" CornerRadius="3" Padding="7,3">
           <TextBlock x:Name="OwnedDebugState" Text="{Binding Status}" Foreground="#C3E4FF" FontWeight="SemiBold"
@@ -49,6 +49,11 @@
         </Border>
         <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding SourcePath}" Foreground="#A2B5CC"
                    TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding SourcePath}"/>
+        <CheckBox Grid.Row="2" Grid.ColumnSpan="2" x:Name="OwnedDebugCopyBreakpoints"
+                  Content="Copy Workspace Breakpoints" MinHeight="22" Padding="4,0" FontSize="11.5"
+                  IsVisible="{Binding CanLaunch}" IsChecked="{Binding CopyWorkspaceBreakpoints, Mode=TwoWay}"
+                  AutomationProperties.HelpText="Copy only verified plain line breakpoints from the original idle runspace."
+                  ToolTip.Tip="Clear to start without workspace breakpoints, even if the original runspace is busy."/>
       </Grid>
     </Border>
     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5">

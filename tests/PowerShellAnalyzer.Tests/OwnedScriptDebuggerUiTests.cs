@@ -143,6 +143,48 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Contains("eligible if unmuted", debugger.Output);
     }
 
+    [AvaloniaFact]
+    public async Task BusyWorkbenchCanStartPrivateDebuggingOnlyAfterExplicitlySkippingBreakpointCopy()
+    {
+        using var files = new ScriptFile("'entry'\n'workspace breakpoint'\n'tail'\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var owner = Assert.Single(shell.ViewModel.Runspaces);
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(shell.ViewModel, 2);
+        var (window, debugger) = OpenOwned(shell.Window);
+        var checkbox = window.FindControl<CheckBox>("OwnedDebugCopyBreakpoints")!;
+        Assert.True(checkbox.IsChecked);
+
+        owner.CommandText = $"while (-not (Test-Path -LiteralPath '{files.ReleasePath.Replace("'", "''", StringComparison.Ordinal)}')) {{ Start-Sleep -Milliseconds 20 }}";
+        var running = shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        try
+        {
+            await UiTestHost.WaitForAsync(() => owner.IsBusy);
+            Click(window, Button(window, "OwnedDebugLaunch"));
+            await UiTestHost.WaitForAsync(() => debugger.Status == "Workspace changed" && checkbox.IsEffectivelyVisible);
+            Assert.Null(debugger.StopId);
+            Assert.Empty(debugger.Output);
+
+            Click(window, checkbox);
+            Assert.False(debugger.CopyWorkspaceBreakpoints);
+            Click(window, Button(window, "OwnedDebugLaunch"));
+            await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Location.Contains(":1:", StringComparison.Ordinal));
+            Assert.True(owner.IsBusy);
+            Assert.False(checkbox.IsEffectivelyVisible);
+            Click(window, Button(window, "OwnedDebugContinue"));
+            await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+            Assert.Contains("workspace breakpoint", debugger.Output);
+            Assert.Contains("tail", debugger.Output);
+            Assert.True(owner.IsBusy);
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(files.ReleasePath, string.Empty, token);
+            await running.WaitAsync(token);
+        }
+    }
+
     private static Task ToggleLineAsync(MainWindowViewModel vm, int line)
     {
         vm.SelectedDocument!.CaretLine = line;
@@ -372,7 +414,7 @@ public sealed class OwnedScriptDebuggerUiTests
 
     private static Button Button(Window window, string name) => window.FindControl<Button>(name)!;
 
-    private static void Click(Window window, Button button)
+    private static void Click(Window window, Control button)
     {
         var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
         window.MouseDown(point, MouseButton.Left);

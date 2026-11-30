@@ -20,6 +20,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     private Phase _phase;
     private bool _verifiedEntry;
     private bool _actionPending;
+    private bool _copyWorkspaceBreakpoints = true;
     private volatile bool _closing;
 
     public string SourcePath { get; } = sourcePath;
@@ -32,6 +33,11 @@ public sealed class OwnedScriptDebuggerViewModel(
     public IReadOnlyList<Frame> Frames { get; private set; } = [];
     public IReadOnlyList<Local> Locals { get; private set; } = [];
     public long? StopId { get; private set; }
+    public bool CopyWorkspaceBreakpoints
+    {
+        get => _copyWorkspaceBreakpoints;
+        set => SetProperty(ref _copyWorkspaceBreakpoints, value);
+    }
     public bool CanLaunch => !_closing && _phase == Phase.Ready;
     public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
     public bool CanDetach => !_closing && !_actionPending && (CanResume || _phase == Phase.Running && _verifiedEntry);
@@ -52,23 +58,32 @@ public sealed class OwnedScriptDebuggerViewModel(
             return;
         }
 
+        var copyBreakpoints = CopyWorkspaceBreakpoints;
         SetPhase(Phase.Starting, "Starting", "Waiting for the first verified script stop.");
-        _execution = StartAsync(_shutdown.Token);
+        _execution = StartAsync(copyBreakpoints, _shutdown.Token);
         Publish();
     }
 
-    private async Task StartAsync(CancellationToken token)
+    private async Task StartAsync(bool copyBreakpoints, CancellationToken token)
     {
         try
         {
-            var lines = await captureBreakpoints(token);
+            var lines = copyBreakpoints ? await captureBreakpoints(token) : Array.Empty<int>();
             if (_closing)
             {
                 return;
             }
             if (lines is null)
             {
-                SetPhase(Phase.Finished, "Workspace changed", "Reopen the debugger with the saved script and its original runspace idle.");
+                if (!canLaunchSource())
+                {
+                    SetPhase(Phase.Finished, "Script changed", "Reopen the debugger with the current saved script.");
+                }
+                else
+                {
+                    SetPhase(Phase.Ready, "Workspace changed",
+                        "The original runspace must be selected and idle to copy breakpoints. Clear Copy Workspace Breakpoints to start without them.");
+                }
                 Publish();
                 return;
             }
