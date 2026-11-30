@@ -58,6 +58,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IObjectDisplayTextService objectDisplayTextService,
         IResultTableProjectionService resultTableProjectionService,
         IRegionExecutionService regionExecutionService,
+        IParagraphExecutionService paragraphExecutionService,
         ISnippetCatalog snippetCatalog,
         IWorkspaceFileService workspaceFileService,
         IWorkspaceFileDiscovery workspaceFileDiscovery,
@@ -79,6 +80,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _objectDisplayTextService = objectDisplayTextService;
         _resultTableProjectionService = resultTableProjectionService;
         _regionExecutionService = regionExecutionService;
+        _paragraphExecutionService = paragraphExecutionService;
         _snippetCatalog = snippetCatalog;
         _workspaceFileService = workspaceFileService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
@@ -294,7 +296,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var previousRunspace = _selectedRunspace;
             if (SetProperty(ref _selectedRunspace, value))
             {
-                Interlocked.Increment(ref _regionIntent);
+                Interlocked.Increment(ref _sourceRunIntent);
                 if (QuickWatch is { } quickWatch)
                 {
                     DismissQuickWatch(quickWatch);
@@ -338,7 +340,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             if (SetProperty(ref _selectedDocument, value))
             {
-                Interlocked.Increment(ref _regionIntent);
+                Interlocked.Increment(ref _sourceRunIntent);
                 _fileExplorerRevealRevision++;
                 OnDebuggerDocumentChanged();
                 if (_selectedRunspace is not null)
@@ -879,31 +881,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 AddToHistory: true)).ConfigureAwait(false);
     }
 
-    private async Task RunParagraphAsync()
-    {
-        var runspace = SelectedRunspace;
-        var document = SelectedDocument;
-        if (runspace is null || document is null)
-        {
-            return;
-        }
-
-        var paragraph = GetCurrentParagraph(document);
-        if (string.IsNullOrWhiteSpace(paragraph))
-        {
-            return;
-        }
-
-        await RunAgainstRunspaceAsync(
-            runspace,
-            new ExecutionRequest(
-                paragraph,
-                ExecutionKind.Paragraph,
-                $"Paragraph {document.CaretLine}",
-                document.SourcePath,
-                AddToHistory: true)).ConfigureAwait(false);
-    }
-
     private async Task RunSingleLineAsync()
     {
         var runspace = SelectedRunspace;
@@ -1234,46 +1211,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private AsyncRelayCommand CreateRegionCommand(int hotkeyNumber) =>
         new(() => RunRegionAsync(hotkeyNumber), CanExecuteAgainstDocument);
 
-    private long _regionIntent;
-
-    private async Task RunRegionAsync(int hotkeyNumber)
-    {
-        var runspace = SelectedRunspace;
-        var document = SelectedDocument;
-        if (runspace is null || document is null || _isDisposing || runspace.IsBusy || runspace.IsDebuggerStopped)
-        {
-            return;
-        }
-
-        var intent = Interlocked.Increment(ref _regionIntent);
-        var revision = document.TextRevision;
-        var sourcePath = document.SourcePath;
-        var folds = document.Outline is { } outline && outline.Revision == revision ? outline.Folds : null;
-        var resolution = await _regionExecutionService.ResolveAsync(document.Text, hotkeyNumber, folds).ConfigureAwait(false);
-        Task execution = Task.CompletedTask;
-        await _uiDispatcher.InvokeAsync(() =>
-        {
-            if (_isDisposing || Interlocked.Read(ref _regionIntent) != intent || !ReferenceEquals(SelectedDocument, document) ||
-                !ReferenceEquals(SelectedRunspace, runspace) || document.TextRevision != revision || document.SourcePath != sourcePath ||
-                runspace.IsBusy || runspace.IsDebuggerStopped)
-            {
-                return;
-            }
-
-            if (resolution.Match is not { } region)
-            {
-                StatusText = resolution.NeedsParse
-                    ? $"Parse {document.DisplayTitle} with F8 before running #region @{hotkeyNumber}."
-                    : $"No complete #region @{hotkeyNumber} found in {document.DisplayTitle}.";
-                return;
-            }
-
-            execution = RunAgainstRunspaceAsync(runspace,
-                new ExecutionRequest(region.ScriptText, ExecutionKind.Selection, $"Region @{hotkeyNumber}", sourcePath, AddToHistory: true));
-        });
-        await execution.ConfigureAwait(false);
-    }
-
     private Task ResumeDebuggerAsync(DebugResumeActionKind action) =>
         SelectedRunspace is { IsDebuggerStopped: true, CurrentDebuggerStop: { } stop } runspace
             ? LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop)
@@ -1572,7 +1509,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null)
     {
-        Interlocked.Increment(ref _regionIntent);
+        Interlocked.Increment(ref _sourceRunIntent);
         if (runspace.IsUpdatingReloadedBreakpoints)
         {
             await ReportArtifactStatusAsync(runspace, "Wait for source breakpoints to finish updating.").ConfigureAwait(false);
@@ -2904,31 +2841,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var lineIndex = Math.Clamp(document.CaretLine - 1, 0, lines.Count - 1);
         return lines[lineIndex];
-    }
-
-    private static string GetCurrentParagraph(DocumentTabViewModel document)
-    {
-        var lines = NormalizeLines(document.Text);
-        if (lines.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var lineIndex = Math.Clamp(document.CaretLine - 1, 0, lines.Count - 1);
-        var start = lineIndex;
-        var end = lineIndex;
-
-        while (start > 0 && !string.IsNullOrWhiteSpace(lines[start - 1]))
-        {
-            start--;
-        }
-
-        while (end < lines.Count - 1 && !string.IsNullOrWhiteSpace(lines[end + 1]))
-        {
-            end++;
-        }
-
-        return string.Join(Environment.NewLine, lines.Skip(start).Take(end - start + 1));
     }
 
     private static IReadOnlyList<string> NormalizeLines(string text) =>

@@ -40,10 +40,13 @@ public sealed class PowerShellScriptParseService : IScriptParseService
     public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
         Task.Run(() =>
         {
-            Parser.ParseInput(scriptText, out var tokens, out var errors);
+            var script = Parser.ParseInput(scriptText, out var tokens, out var errors);
             cancellationToken.ThrowIfCancellationRequested();
             return new ScriptParseResult(ProjectIssues(errors), FindFolds(scriptText, tokens, cancellationToken),
-                errors.Any(error => error.IncompleteInput));
+                errors.Any(error => error.IncompleteInput))
+            {
+                ParagraphLayout = ParagraphExecutionService.ProjectLayout(script, tokens, errors)
+            };
         }, cancellationToken);
 
     internal static Task<IReadOnlyList<ParseIssue>> ParseOnWorkerAsync(string scriptText, CancellationToken cancellationToken) =>

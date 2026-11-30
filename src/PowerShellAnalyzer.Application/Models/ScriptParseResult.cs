@@ -3,7 +3,10 @@ namespace PowerShellAnalyzer.Application.Models;
 public sealed record ScriptParseResult(
     IReadOnlyList<ParseIssue> Issues,
     IReadOnlyList<ScriptFold> Folds,
-    bool HasIncompleteInput);
+    bool HasIncompleteInput)
+{
+    public ScriptParagraphLayout? ParagraphLayout { get; init; }
+}
 
 public enum ScriptFoldKind { Region, Block, Hashtable }
 
