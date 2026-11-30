@@ -30,8 +30,10 @@ public sealed record CompletionItem(
     public bool ReuseExistingInvocationOperator { get; init; }
     public string? VerifiedParameterValueInsertion { get; init; }
     public bool JoinsExistingArrayValue { get; init; }
+    public bool SeparateFollowingArgument { get; init; }
+    public bool BlocksNamedArgumentInsertion { get; init; }
 
-    public bool IsBlockedAtCaret(int caret) => ReplacementIndex > caret || JoinsExistingArrayValue;
+    public bool IsBlockedAtCaret(int caret) => ReplacementIndex > caret || JoinsExistingArrayValue || BlocksNamedArgumentInsertion;
 }
 
 public sealed record CommandTextEditResult(string Text, int CaretIndex);

@@ -593,7 +593,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             _pausedSignatureRevision++;
-            request = new(() => IsCompletionStopCurrent(stop) ? CompleteInDebugger(scriptText, cursorIndex) : [],
+            request = new(() => IsCompletionStopCurrent(stop) ? CompleteInDebugger(scriptText, cursorIndex, cancellationToken) : [],
                 cancellationToken);
             _debugCommandQueue.Enqueue(request);
         }
@@ -622,7 +622,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private bool IsCompletionStopCurrentLocked(DebugStopInfo stop) =>
         _activeOwnedDebugInvocation is null && ReferenceEquals(_completionDebugStop, stop) && _debugResumeSource?.Task.IsCompleted == false;
 
-    private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex)
+    private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex, CancellationToken cancellationToken)
     {
         if (_attachedStopDebugger is not null)
         {
@@ -638,9 +638,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
         try
         {
             RunWithoutBreakpoints(() => _runspace.Debugger.ProcessCommand(command, output));
-            return output.Count == 1 && output[0].BaseObject is CommandCompletion completion
-                ? ProjectCompletions(completion)
-                : [];
+            if (output.Count != 1 || output[0].BaseObject is not CommandCompletion completion)
+            {
+                return [];
+            }
+
+            var items = ProjectCompletions(completion);
+            MarkArgumentCompletionBoundaries(scriptText, cursorIndex, items, cancellationToken);
+            return items;
         }
         catch (RuntimeException)
         {
@@ -1332,7 +1337,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
             LiteralParameterValueCompletion.MarkVerifiedValues(scriptText, items, FindLiveFunction, cancellationToken);
-            ArrayValueCompletionBoundary.MarkOccupiedInsertions(scriptText, cursorIndex, items, cancellationToken);
+            MarkArgumentCompletionBoundaries(scriptText, cursorIndex, items, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return items;
 
@@ -1369,6 +1374,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
         commands.GetCommands(name, CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter | CommandTypes.Cmdlet |
                 CommandTypes.Configuration | CommandTypes.Application | CommandTypes.ExternalScript, nameIsPattern: false)
             .Any(static command => command.Visibility == SessionStateEntryVisibility.Public);
+
+    private static void MarkArgumentCompletionBoundaries(string scriptText, int cursorIndex, CompletionItem[] items,
+        CancellationToken cancellationToken)
+    {
+        ArrayValueCompletionBoundary.MarkOccupiedInsertions(scriptText, cursorIndex, items, cancellationToken);
+        NamedArgumentCompletionBoundary.MarkInsertions(scriptText, cursorIndex, items, cancellationToken);
+    }
 
     private static CompletionItem[] ProjectCompletions(CommandCompletion completion) =>
         completion.CompletionMatches.Select(item => new CompletionItem(

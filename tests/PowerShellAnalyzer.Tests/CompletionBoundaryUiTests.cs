@@ -15,6 +15,57 @@ public sealed class CompletionBoundaryUiTests
     private const string ModuleCommand = "Get-PsaBoundaryTarget -Target";
 
     [AvaloniaFact]
+    public async Task ManualCompletionKeepsAnAdjacentNamedParameterOnBothSurfaces()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1000;
+        shell.Window.Height = 700;
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        const string prefix = "Get-Command -CommandType ";
+        const string suffix = "-Name Get-Item";
+        const string draft = prefix + suffix;
+        const string result = prefix + "Cmdlet " + suffix;
+        var native = await runspace.Session.CompleteAsync(draft, prefix.Length, TestContext.Current.CancellationToken);
+        var ordered = native.Select(item => item.CompletionText).ToArray();
+        var choice = Array.IndexOf(ordered, "Cmdlet");
+        Assert.True(choice >= 0);
+
+        SetEditorDraft(shell, editorView, draft, prefix.Length);
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Assert.Equal(ordered, editorView.VisibleCompletionItems);
+        Assert.Equal(draft, document.Text);
+        MoveToCmdlet();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-completion-adjacent-parameter.png", shell.ContentRoot)));
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(result, document.Text);
+        Assert.Equal((prefix + "Cmdlet").Length, editor.CaretOffset);
+
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        SetCommandDraft(commandBox, draft, prefix.Length);
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal(native, runspace.CommandSuggestions.Select(item => item.Item));
+        MoveToCmdlet();
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal(result, commandBox.Text);
+        Assert.Equal((prefix + "Cmdlet").Length, commandBox.CaretIndex);
+        Assert.False(popup.IsOpen);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        void MoveToCmdlet()
+        {
+            for (var index = 0; index < choice; index++)
+            {
+                Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+            }
+        }
+    }
+
+    [AvaloniaFact]
     public async Task TypingSpaceBeforeAnotherParameterOpensNativeValuesOnBothSurfaces()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

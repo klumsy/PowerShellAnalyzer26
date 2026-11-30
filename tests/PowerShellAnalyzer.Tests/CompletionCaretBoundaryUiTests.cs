@@ -116,7 +116,9 @@ public sealed class CompletionCaretBoundaryUiTests
     [InlineData("Get-Command -CommandType Alias,^Function | Out-String", "Cmdlet", true)]
     [InlineData("Get-Command -CommandType:Alias, ^'Function' | Out-String", "Cmdlet", false)]
     [InlineData("Get-ChildItem | Select-Object -Property Name,^FullName | Out-String", "Extension", true)]
-    public async Task TabDoesNotGlueAZeroWidthSuggestionToAnExistingArrayValue(string marked, string offered, bool inEditor)
+    [InlineData("Get-Command -CommandType ^Function | Out-String", "Cmdlet", true)]
+    [InlineData("Get-Command -CommandType:^'Function' | Out-String", "Cmdlet", false)]
+    public async Task TabDoesNotGlueAZeroWidthSuggestionToAnExistingValue(string marked, string offered, bool inEditor)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);

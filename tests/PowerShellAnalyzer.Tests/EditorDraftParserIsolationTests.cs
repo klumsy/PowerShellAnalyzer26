@@ -130,6 +130,22 @@ public sealed class EditorDraftParserIsolationTests
         });
     }
 
+    [Fact]
+    public void NamedBoundaryProofDoesNotInvokeAmbientKeywordCallbacks()
+    {
+        WithKeyword((keyword, count) =>
+        {
+            const string source = "PsaAuditKeyword {}\nGet-Command -CommandType -Name Get-Item";
+            var caret = source.IndexOf("-Name", StringComparison.Ordinal);
+            var native = new CompletionItem("Cmdlet", "Cmdlet", "Cmdlet", caret, 0, CompletionKind.ParameterValue);
+            CompletionItem[] rows = [native];
+            NamedArgumentCompletionBoundary.MarkInsertions(source, caret, rows, TestContext.Current.CancellationToken);
+            Assert.Equal(native with { SeparateFollowingArgument = true }, Assert.Single(rows));
+            Assert.Equal(0, count());
+            Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+        });
+    }
+
     [Theory]
     [InlineData("using <# separator #> module './not-loaded.psm1'\nGet-Command -CommandType Alias,Function")]
     [InlineData("[System.Int32, PsaAbsentAssembly]\nGet-Command -CommandType Alias,Function")]

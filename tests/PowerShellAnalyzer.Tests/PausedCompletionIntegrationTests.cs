@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
@@ -25,6 +26,19 @@ public sealed class PausedCompletionIntegrationTests
         Assert.Equal(CompletionKind.Property, item.Kind);
         Assert.Equal("$psaPausedValue.".Length, item.ReplacementIndex);
         Assert.Equal(2, item.ReplacementLength);
+
+        const string named = "Get-Command -CommandType ";
+        const string adjacent = named + "-Name Get-Item";
+        var namedItem = Assert.Single(await session.CompletePausedDebuggerAsync(first, adjacent, named.Length, token),
+            candidate => candidate.CompletionText == "Cmdlet");
+        Assert.Equal(named.Length, namedItem.ReplacementIndex);
+        Assert.Equal(0, namedItem.ReplacementLength);
+        Assert.False(namedItem.IsBlockedAtCaret(named.Length));
+        Assert.Equal(named + "Cmdlet -Name Get-Item",
+            new CommandTextEditService().ApplyCompletion(adjacent, namedItem, named.Length).Text);
+        var occupiedItem = Assert.Single(await session.CompletePausedDebuggerAsync(first, named + "Function", named.Length, token),
+            candidate => candidate.CompletionText == "Cmdlet");
+        Assert.True(occupiedItem.IsBlockedAtCaret(named.Length));
 
         var variables = await session.CompletePausedDebuggerAsync(first, "$psaPausedLoc", "$psaPausedLoc".Length, token);
         Assert.Contains(variables, candidate => candidate.CompletionText == "$psaPausedLocalMarker" &&
