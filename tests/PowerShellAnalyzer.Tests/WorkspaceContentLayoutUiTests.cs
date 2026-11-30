@@ -89,16 +89,19 @@ public sealed class WorkspaceContentLayoutUiTests
             TopLevel.GetTopLevel(console) == window && console.IsEffectivelyVisible);
         AssertAligned(InCenter(surface), InCenter(console));
 
-        var entry = transcript.GetVisualDescendants().OfType<Border>().Last(border => border.Name == "TranscriptBlockSurface");
-        var disclosure = UiTestHost.FindRequiredDescendant<Button>(entry, "TranscriptDisclosureButton");
-        var input = UiTestHost.FindRequiredDescendant<TextBlock>(entry, "TranscriptInputText");
-        var disclosurePoint = disclosure.TranslatePoint(new Point(11, 11), window)!.Value;
+        // The asynchronous startup prompt can follow the execution in the transcript.
+        var commandBlock = Assert.Single(runspace.TranscriptBlocks, block => block.CommandText.StartsWith("Get-Date ", StringComparison.Ordinal));
+        transcript.ScrollIntoView(commandBlock);
+        Border? entry = null;
+        await UiTestHost.WaitForAsync(() => (entry = transcript.GetVisualDescendants().OfType<Border>()
+            .SingleOrDefault(border => border.Name == "TranscriptBlockSurface" && ReferenceEquals(border.DataContext, commandBlock)))
+            is { IsEffectivelyVisible: true, Bounds.Height: > 0 });
+        var disclosure = UiTestHost.FindRequiredDescendant<Button>(entry!, "TranscriptDisclosureButton");
+        var input = UiTestHost.FindRequiredDescendant<TextBlock>(entry!, "TranscriptInputText");
         Assert.True(input.IsEffectivelyVisible);
-        window.MouseDown(disclosurePoint, MouseButton.Left);
-        window.MouseUp(disclosurePoint, MouseButton.Left);
+        await ClickDisclosureAsync();
         await UiTestHost.WaitForAsync(() => !input.IsEffectivelyVisible);
-        window.MouseDown(disclosurePoint, MouseButton.Left);
-        window.MouseUp(disclosurePoint, MouseButton.Left);
+        await ClickDisclosureAsync();
         await UiTestHost.WaitForAsync(() => input.IsEffectivelyVisible);
 
         var tabHeader = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
@@ -121,6 +124,23 @@ public sealed class WorkspaceContentLayoutUiTests
 
         T Find<T>(string name) where T : Control => UiTestHost.FindRequiredDescendant<T>(window, name);
         Rect InCenter(Control control) => new(control.TranslatePoint(default, center)!.Value, control.Bounds.Size);
+        async Task ClickDisclosureAsync()
+        {
+            Point point = default;
+            await UiTestHost.WaitForAsync(() =>
+            {
+                if (disclosure.TranslatePoint(new Point(disclosure.Bounds.Width / 2, disclosure.Bounds.Height / 2), window) is not { } centerPoint)
+                {
+                    return false;
+                }
+                point = centerPoint;
+                var hit = window.InputHitTest(point) as Control;
+                return ReferenceEquals(disclosure, hit) || ReferenceEquals(disclosure, hit?.FindAncestorOfType<Button>());
+            });
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+        }
+
         void AssertTabToCode(TabItem header)
         {
             var strip = InCenter(tabStrip);
