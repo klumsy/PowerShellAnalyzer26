@@ -1,0 +1,128 @@
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.Infrastructure;
+
+public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
+{
+    private const int MaxFolders = 512;
+    private const int MaxEntries = 20_000;
+    private const int MaxFiles = 4_000;
+
+    public Task<WorkspaceFileSnapshot> ScanAsync(string root, CancellationToken cancellationToken) =>
+        Task.Run(() => Scan(Path.GetFullPath(root), cancellationToken), cancellationToken);
+
+    public Task<bool> CanOpenAsync(string root, string filePath, CancellationToken cancellationToken) =>
+        Task.Run(() => CanOpen(Path.GetFullPath(root), filePath, cancellationToken), cancellationToken);
+
+    private static WorkspaceFileSnapshot Scan(string root, CancellationToken cancellationToken)
+    {
+        var files = new List<WorkspaceFileMatch>();
+        var pending = new Queue<DirectoryInfo>();
+        var rootFolder = new DirectoryInfo(Path.TrimEndingDirectorySeparator(root));
+        pending.Enqueue(rootFolder);
+        var unreadableFolders = 0;
+        var queuedFolders = 1;
+        var inspectedEntries = 0;
+        var limitReached = false;
+        while (pending.TryDequeue(out var folder))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                // Recheck queued folders before enumerating; a directory may have changed since it was found.
+                if (IsLink(File.GetAttributes(folder.FullName)))
+                {
+                    if (ReferenceEquals(folder, rootFolder))
+                    {
+                        throw new IOException("Quick Open does not scan linked workspace folders.");
+                    }
+
+                    continue;
+                }
+
+                foreach (var entry in folder.EnumerateFileSystemInfos())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (++inspectedEntries > MaxEntries || files.Count == MaxFiles)
+                    {
+                        return new WorkspaceFileSnapshot(files, true, unreadableFolders);
+                    }
+
+                    if (IsLink(entry.Attributes))
+                    {
+                        continue;
+                    }
+
+                    if (entry is DirectoryInfo subfolder)
+                    {
+                        if (string.Equals(subfolder.Name, ".git", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        if (queuedFolders < MaxFolders)
+                        {
+                            pending.Enqueue(subfolder);
+                            queuedFolders++;
+                        }
+                        else
+                        {
+                            limitReached = true;
+                        }
+                    }
+                    else
+                    {
+                        var relative = Path.GetRelativePath(root, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                        files.Add(new WorkspaceFileMatch(entry.FullName, relative));
+                    }
+                }
+            }
+            catch (Exception error) when (!ReferenceEquals(folder, rootFolder) && error is IOException or UnauthorizedAccessException)
+            {
+                unreadableFolders++;
+            }
+        }
+
+        return new WorkspaceFileSnapshot(files, limitReached, unreadableFolders);
+    }
+
+    private static bool CanOpen(string root, string filePath, CancellationToken cancellationToken)
+    {
+        root = Path.TrimEndingDirectorySeparator(root);
+        var relative = Path.GetRelativePath(root, filePath);
+        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        if (Path.IsPathRooted(relative) || segments.Length == 0 || segments[0] is "." or "..")
+        {
+            return false;
+        }
+
+        try
+        {
+            var current = root;
+            for (var index = 0; index <= segments.Length; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var attributes = File.GetAttributes(current);
+                var shouldBeDirectory = index < segments.Length;
+                if (IsLink(attributes) || attributes.HasFlag(FileAttributes.Directory) != shouldBeDirectory)
+                {
+                    return false;
+                }
+
+                if (shouldBeDirectory)
+                {
+                    current = Path.Combine(current, segments[index]);
+                }
+            }
+
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsLink(FileAttributes attributes) => (attributes & FileAttributes.ReparsePoint) != 0;
+}

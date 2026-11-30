@@ -15,6 +15,7 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class WorkbenchSidebarView : UserControl
 {
     public event EventHandler<RoutedEventArgs>? OpenFolderRequested;
+    public event EventHandler<RoutedEventArgs>? QuickOpenRequested;
 
     public static IValueConverter PathOrNull { get; } = new FuncValueConverter<string, string?>(GetPathOrNull);
 
@@ -33,9 +34,11 @@ public partial class WorkbenchSidebarView : UserControl
 
     private void OnOpenFolderClick(object? sender, RoutedEventArgs e) => OpenFolderRequested?.Invoke(this, e);
 
-    private void OnRefreshGettingFocus(object? sender, FocusChangingEventArgs e)
+    private void OnQuickOpenClick(object? sender, RoutedEventArgs e) => QuickOpenRequested?.Invoke(this, e);
+
+    private void OnExplorerActionGettingFocus(object? sender, FocusChangingEventArgs e)
     {
-        // A mouse click refreshes in place; keyboard navigation can still focus the button.
+        // Toolbar clicks keep the editor as the focus origin; Tab can still focus the buttons.
         if (e.NavigationMethod == NavigationMethod.Pointer && e.OldFocusedElement is not null)
         {
             e.TryCancel();

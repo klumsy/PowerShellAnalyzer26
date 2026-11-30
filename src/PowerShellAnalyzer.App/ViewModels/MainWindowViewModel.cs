@@ -42,6 +42,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IPowerShellSessionManager _sessionManager;
     private readonly ISnippetCatalog _snippetCatalog;
     private readonly IWorkspaceFileService _workspaceFileService;
+    private readonly IWorkspaceFileDiscovery _workspaceFileDiscovery;
     private readonly IXmlPresentationService _xmlPresentationService;
     private bool _initialized;
     private int _untitledDocumentCounter = 1;
@@ -57,6 +58,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IRegionExecutionService regionExecutionService,
         ISnippetCatalog snippetCatalog,
         IWorkspaceFileService workspaceFileService,
+        IWorkspaceFileDiscovery workspaceFileDiscovery,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
@@ -75,6 +77,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _regionExecutionService = regionExecutionService;
         _snippetCatalog = snippetCatalog;
         _workspaceFileService = workspaceFileService;
+        _workspaceFileDiscovery = workspaceFileDiscovery;
         _xmlPresentationService = xmlPresentationService;
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;
@@ -367,6 +370,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             if (SetProperty(ref _workspaceFolderPath, value))
             {
                 RefreshFileExplorerCommand.NotifyCanExecuteChanged();
+                OnPropertyChanged(nameof(CanOpenWorkspaceQuickOpen));
             }
         }
     }
@@ -528,39 +532,60 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 FileExplorerItems.Add(CreateFileExplorerItem(entry));
             }
             StatusText = $"Opened folder {folderPath}.";
+            WorkspaceFolderCommitted?.Invoke();
         });
     }
 
-    public async Task OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken = default)
+    public Task OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken = default) =>
+        OpenDocumentFromPathAsync(filePath, cancellationToken, isCurrent: null);
+
+    private async Task<bool> OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken, Func<bool>? isCurrent)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
-            return;
+            return false;
         }
 
-        var existing = Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath));
-        if (existing is not null)
+        var beforeRead = await _uiDispatcher.InvokeAsync(() => CanApply()
+            ? (Current: true, AlreadyOpen: TrySelectOpenDocument())
+            : (Current: false, AlreadyOpen: false));
+        if (!beforeRead.Current || beforeRead.AlreadyOpen)
         {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => SelectedDocument = existing);
-            return;
+            return beforeRead.AlreadyOpen;
         }
 
         var text = await _workspaceFileService.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false);
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        return await _uiDispatcher.InvokeAsync(() =>
         {
-            var alreadyOpened = Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath));
-            if (alreadyOpened is not null)
+            if (!CanApply())
             {
-                SelectedDocument = alreadyOpened;
-                return;
+                return false;
             }
 
+            if (TrySelectOpenDocument())
+            {
+                return true;
+            }
             var document = CreateDocumentTab(Path.GetFileName(filePath), text, filePath);
             document.IsDirty = false;
             Documents.Add(document);
             SelectedDocument = document;
             StatusText = $"Opened {document.Title}";
+            return true;
         });
+
+        bool CanApply() => !_isDisposing && !cancellationToken.IsCancellationRequested && isCurrent?.Invoke() != false;
+
+        bool TrySelectOpenDocument()
+        {
+            if (Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath)) is not { } existing)
+            {
+                return false;
+            }
+
+            SelectedDocument = existing;
+            return true;
+        }
     }
 
     public async Task OpenContainingFolderForSelectedDocumentAsync(CancellationToken cancellationToken = default)

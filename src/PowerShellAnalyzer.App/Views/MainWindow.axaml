@@ -92,6 +92,8 @@
             <MenuItem x:Name="FileMenu" Header="_File">
                 <MenuItem Header="New File" Command="{Binding NewDocumentCommand}" InputGesture="Ctrl+N"/>
                 <MenuItem Header="Open File..." Click="OnOpenFileMenuItemClick" InputGesture="Ctrl+O"/>
+                <MenuItem x:Name="WorkspaceQuickOpenMenuItem" Header="Quick Open..." Click="OnWorkspaceQuickOpenClick"
+                          IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+T"/>
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
                 <MenuItem x:Name="RevealActiveFileMenuItem" Header="Reveal Active File in Explorer"
                           Command="{Binding RevealActiveFileInExplorerCommand}" InputGesture="Ctrl+Shift+R"/>

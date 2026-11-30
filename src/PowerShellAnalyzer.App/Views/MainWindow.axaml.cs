@@ -50,6 +50,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
         WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
+        WorkbenchSidebar.QuickOpenRequested += OnWorkspaceQuickOpenClick;
         RunspaceWorkspace.PropertiesPointerLayoutChange += (_, _) => InspectorPropertiesView.PrepareForLayoutChange();
         SizeChanged += (_, args) =>
         {
@@ -73,6 +74,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        CloseWorkspaceQuickOpen();
         if (_propertiesDockRunspace is not null)
         {
             _propertiesDockRunspace.PropertyChanged -= OnPropertiesDockRunspaceChanged;
@@ -89,6 +91,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CloseWorkspaceQuickOpen();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         _localRunspacesWindow?.Close();
@@ -109,6 +112,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.FileExplorerRevealRequested += WorkbenchSidebar.BringRevealedFileIntoView;
+        viewModel.WorkspaceFolderCommitted += CloseWorkspaceQuickOpen;
         viewModel.DocumentFileInteraction = this;
     }
 
@@ -121,6 +125,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
         viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         viewModel.FileExplorerRevealRequested -= WorkbenchSidebar.BringRevealedFileIntoView;
+        viewModel.WorkspaceFolderCommitted -= CloseWorkspaceQuickOpen;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
             viewModel.DocumentFileInteraction = null;
@@ -269,6 +274,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         {
             e.Handled = true;
             _ = OpenContextHelpAsync(viewModel);
+            return;
+        }
+
+        if (e.Key == Key.T && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+        {
+            e.Handled = true;
+            _ = ShowWorkspaceQuickOpenAsync();
             return;
         }
 
