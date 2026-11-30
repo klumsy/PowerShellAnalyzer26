@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
@@ -145,6 +146,53 @@ public sealed class RunspaceAttachIntegrationTests
 
             Assert.False(child.IsAttached);
             Assert.Equal(RunspaceAvailability.Available, child.Availability);
+        }
+        finally
+        {
+            child.ReleaseGates();
+            await controller.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task StopIdSurvivesRefreshButCannotResumeTheNextNativeStop()
+    {
+        using var deadline = CreateDeadline();
+        var token = deadline.Token;
+        using var child = new AttachedRunspaceFixture();
+        await using var controller = new PowerShellSession("attach-stop-identity");
+        IPowerShellSession session = controller;
+        try
+        {
+            var events = await StartAttachAsync(controller, child, token);
+            child.AttachGate.Release();
+
+            var first = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
+            Assert.True(first.IsAttachedRunspace);
+            Assert.Equal(6, first.Line);
+            Assert.True(first.StopId > 0);
+            var command = await session.ExecuteDebuggerCommandAsync("$childValue", first.ActiveFrameIndex, token);
+            Assert.Empty(command.Errors);
+            var refreshed = Assert.IsType<DebugStopInfo>(command.DebugStopInfo);
+            Assert.NotSame(first, refreshed);
+            Assert.Equal(first.StopId, refreshed.StopId);
+
+            Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.StepOver, refreshed.StopId, token));
+            var second = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
+            Assert.Equal(7, second.Line);
+            Assert.True(second.StopId > first.StopId);
+
+            Assert.False(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, first.StopId, token));
+            Assert.False(await session.TryResumeDebuggerAsync(DebugResumeActionKind.StepOver, first.StopId, token));
+            Assert.False(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, 0, token));
+            Assert.False(child.TailGate.HasEntered);
+
+            Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, second.StopId, token));
+            Assert.Equal(DebugResumeActionKind.Continue, (await ReadUntilAsync<DebuggerResumedEvent>(events, token)).Action);
+            await child.TailGate.WaitForEntryAsync(token);
+            child.TailGate.Release();
+            await child.Invocation.WaitAsync(token);
+            Assert.Equal("child-tail", Assert.Single(child.Output).BaseObject);
         }
         finally
         {

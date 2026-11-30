@@ -42,6 +42,8 @@ public sealed class DebuggerEntryUiTests
 
             shell.Window.KeyPress(Key.F11, RawInputModifiers.None, PhysicalKey.F11, null);
             await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 3, timeoutMs: 12000);
+            var firstStopId = runspace.CurrentDebuggerStop!.StopId;
+            Assert.True(firstStopId > 0);
 
             var sourcePath = sourceKind == "untitled" ? Assert.IsType<string>(document.WorkingCopyPath) : savedPath;
             Assert.Same(document, viewModel.SelectedDocument);
@@ -52,6 +54,7 @@ public sealed class DebuggerEntryUiTests
 
             shell.Window.KeyPress(Key.F11, RawInputModifiers.None, PhysicalKey.F11, null);
             await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 4, timeoutMs: 12000);
+            Assert.True(runspace.CurrentDebuggerStop!.StopId > firstStopId);
 
             shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
             await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Contains("ran-user-source"));

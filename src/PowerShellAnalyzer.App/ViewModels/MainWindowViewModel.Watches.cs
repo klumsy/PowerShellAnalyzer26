@@ -67,12 +67,25 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private async Task LeaveWatchDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume)
+    private Task LeaveWatchDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume) =>
+        LeaveWatchDebuggerStopAsync(runspace, async () =>
+        {
+            await resume().ConfigureAwait(false);
+            return true;
+        }, expectedStop: null);
+
+    private async Task LeaveWatchDebuggerStopAsync(
+        RunspaceTabViewModel runspace, Func<Task<bool>> resume, DebugStopInfo? expectedStop)
     {
+        bool MatchesExpectedStop() => expectedStop is null ||
+            (expectedStop.StopId != 0
+                ? runspace.CurrentDebuggerStop?.StopId == expectedStop.StopId
+                : ReferenceEquals(runspace.CurrentDebuggerStop, expectedStop));
+
         // The session can still return a queued reply before its Resumed event reaches the UI.
         var version = await Dispatcher.UIThread.InvokeAsync<long?>(() =>
         {
-            if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending)
+            if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending || !MatchesExpectedStop())
             {
                 return null;
             }
@@ -80,26 +93,38 @@ public sealed partial class MainWindowViewModel
             runspace.IsWatchResumePending = true;
             InvalidateDebuggerDataTips(runspace);
             InvalidateWatchContext(runspace);
+            if (expectedStop is not null)
+            {
+                InvalidateCommandSuggestions(runspace);
+            }
             OnPropertyChanged(nameof(CanOpenQuickWatch));
             return runspace.WatchContextVersion;
         });
 
+        if (expectedStop is not null && version is null)
+        {
+            return;
+        }
+
+        var resumed = false;
         try
         {
-            await resume().ConfigureAwait(false);
+            resumed = await resume().ConfigureAwait(false);
         }
-        catch
+        finally
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            if (!resumed && version is { } pendingVersion)
             {
-                if (runspace.WatchContextVersion == version)
+                await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    runspace.IsWatchResumePending = false;
-                    UpdateInspectorFromTarget(runspace);
-                    OnPropertyChanged(nameof(CanOpenQuickWatch));
-                }
-            });
-            throw;
+                    if (runspace.WatchContextVersion == pendingVersion && MatchesExpectedStop())
+                    {
+                        runspace.IsWatchResumePending = false;
+                        UpdateInspectorFromTarget(runspace);
+                        OnPropertyChanged(nameof(CanOpenQuickWatch));
+                    }
+                });
+            }
         }
     }
 

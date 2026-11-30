@@ -334,6 +334,73 @@ public sealed class DebuggerWatchRequestTests
     }
 
     [AvaloniaFact]
+    public async Task RejectedResumeDoesNotClearTheNextStopsPendingRequest()
+    {
+        var rejectFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rejectSecond = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new ResumeControlledSession((_, stopId) => stopId == 17 ? rejectFirst.Task : rejectSecond.Task);
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10, stopId: 17);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.StopId == 17);
+        var first = viewModel.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsWatchResumePending);
+
+        session.StopAt(20, stopId: 18);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.StopId == 18);
+        var second = viewModel.StepOverCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsWatchResumePending);
+
+        rejectFirst.SetResult(false);
+        await first;
+        Assert.Equal(18, runspace.CurrentDebuggerStop!.StopId);
+        Assert.True(runspace.IsWatchResumePending);
+
+        runspace.CurrentDebuggerStop = runspace.CurrentDebuggerStop with { InvocationName = "Refreshed" };
+        rejectSecond.SetResult(false);
+        await second;
+        Assert.False(runspace.IsWatchResumePending);
+        Assert.True(runspace.IsDebuggerStopped);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(17, 17, true)]
+    [InlineData(17, 18, false)]
+    [InlineData(0, 0, false)]
+    public async Task ResumeMatchesStopIdentityAfterSnapshotReplacement(long originalId, long replacementId, bool matches)
+    {
+        var requests = new List<(DebugResumeActionKind, long)>();
+        var session = new ResumeControlledSession((action, id) =>
+        {
+            requests.Add((action, id));
+            return Task.FromResult(false);
+        });
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10, stopId: originalId);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped);
+        var original = runspace.CurrentDebuggerStop!;
+        var resume = viewModel.StepOverCommand.ExecuteAsync(null);
+        Assert.False(runspace.IsWatchResumePending);
+        runspace.CurrentDebuggerStop = original with { StopId = replacementId };
+        await resume;
+
+        if (matches)
+        {
+            Assert.Equal((DebugResumeActionKind.StepOver, originalId), Assert.Single(requests));
+        }
+        else
+        {
+            Assert.Empty(requests);
+        }
+        Assert.False(runspace.IsWatchResumePending);
+    }
+
+    [AvaloniaFact]
     public async Task LiveReplyCannotOverwriteNewerSameExpressionRequestsOrDeferredEdits()
     {
         var session = new ControlledSession();
@@ -521,7 +588,15 @@ public sealed class DebuggerWatchRequestTests
         }
     }
 
-    private sealed class ControlledSession : IPowerShellSession, IPowerShellSessionManager
+    private sealed class ResumeControlledSession(Func<DebugResumeActionKind, long, Task<bool>> resume)
+        : ControlledSession, IPowerShellSession
+    {
+        public Task<bool> TryResumeDebuggerAsync(
+            DebugResumeActionKind action, long expectedStopId, CancellationToken cancellationToken = default) =>
+            resume(action, expectedStopId);
+    }
+
+    private class ControlledSession : IPowerShellSession, IPowerShellSessionManager
     {
         private readonly Channel<SessionEvent> _events = Channel.CreateUnbounded<SessionEvent>();
         private readonly Channel<PendingRequest> _requests = Channel.CreateUnbounded<PendingRequest>();
@@ -543,13 +618,16 @@ public sealed class DebuggerWatchRequestTests
 
         public void Publish(SessionEvent sessionEvent) => Assert.True(_events.Writer.TryWrite(sessionEvent));
 
-        public void StopAt(int line, bool hasFrames = true)
+        public void StopAt(int line, bool hasFrames = true, long stopId = 0)
         {
             DebugCallStackFrameInfo Frame(int index) =>
                 new(index, $"Frame{index}", "test.ps1", line + index, 1, string.Empty, []);
 
             Publish(new DebuggerStoppedEvent(
-                new DebugStopInfo("test.ps1", line, 1, "Frame0", "Test", 0, [], hasFrames ? [Frame(0), Frame(1)] : [], []),
+                new DebugStopInfo("test.ps1", line, 1, "Frame0", "Test", 0, [], hasFrames ? [Frame(0), Frame(1)] : [], [])
+                {
+                    StopId = stopId
+                },
                 DateTimeOffset.UtcNow));
         }
 

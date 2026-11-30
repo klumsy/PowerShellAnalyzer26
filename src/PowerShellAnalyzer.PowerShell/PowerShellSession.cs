@@ -29,6 +29,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         PropertyNameCaseInsensitive = true
     };
+    private static long s_nextDebugStopId;
     private readonly SemaphoreSlim _executionGate = new(1, 1);
     private readonly object _pipelineSync = new();
     private readonly object _debugSync = new();
@@ -922,6 +923,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return Task.CompletedTask;
     }
 
+    public Task<bool> TryResumeDebuggerAsync(
+        DebugResumeActionKind action, long expectedStopId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(TryResumeDebugger(action, expectedStopId));
+    }
+
     public Task<ExecutionSummary> ExecuteDebuggerCommandAsync(
         string commandText,
         int frameIndex = 0,
@@ -1212,7 +1220,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return;
             }
 
-            stopInfo = stopInfo with { WasPauseRequested = _debuggerPauseRequested };
+            stopInfo = stopInfo with
+            {
+                StopId = Interlocked.Increment(ref s_nextDebugStopId),
+                WasPauseRequested = _debuggerPauseRequested
+            };
             _debuggerPauseRequested = false;
             _debugResumeSource = resumeSource;
             _isDebuggerStopped = true;
@@ -1515,10 +1527,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return frames.Count > 0 ? frames.Count - 1 : 0;
     }
 
-    private bool TryResumeDebugger(DebugResumeActionKind action)
+    private bool TryResumeDebugger(DebugResumeActionKind action, long? expectedStopId = null)
     {
         lock (_debugSync)
         {
+            if (expectedStopId is { } stopId && (_disposed || _completionDebugStop?.StopId != stopId))
+            {
+                return false;
+            }
+
             return _debugResumeSource?.TrySetResult(action) == true;
         }
     }
@@ -2104,7 +2121,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var stopInfo = BuildDebugStopInfo(stopArgs, _attachedStopDebugger, newStop: false);
         lock (_debugSync)
         {
-            stopInfo = stopInfo with { WasPauseRequested = _currentDebugStopInfo?.WasPauseRequested == true };
+            if (_completionDebugStop is not { } originalStop)
+            {
+                return null;
+            }
+
+            stopInfo = stopInfo with { StopId = originalStop.StopId, WasPauseRequested = originalStop.WasPauseRequested };
             _currentDebugStopInfo = stopInfo;
         }
 

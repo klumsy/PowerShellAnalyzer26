@@ -11,6 +11,8 @@ public sealed record DebugStopInfo(
     IReadOnlyList<DebugCallStackFrameInfo> CallStack,
     IReadOnlyList<DebugVariableInfo> Locals)
 {
+    // Zero is reserved for sessions that do not issue native stop IDs.
+    public long StopId { get; init; }
     public bool IsAttachedRunspace { get; init; }
     public bool WasPauseRequested { get; init; }
 }

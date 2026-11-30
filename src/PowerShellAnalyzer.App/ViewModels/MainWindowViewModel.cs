@@ -1128,13 +1128,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 AddToHistory: true)).ConfigureAwait(false);
     }
 
-    private async Task ResumeDebuggerAsync(DebugResumeActionKind action)
-    {
-        if (SelectedRunspace is { } runspace)
-        {
-            await LeaveDebuggerStopAsync(runspace, () => runspace.Session.ResumeDebuggerAsync(action)).ConfigureAwait(false);
-        }
-    }
+    private Task ResumeDebuggerAsync(DebugResumeActionKind action) =>
+        SelectedRunspace is { IsDebuggerStopped: true, CurrentDebuggerStop: { } stop } runspace
+            ? LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop)
+            : Task.CompletedTask;
 
     private Task LeaveDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume) =>
         LeaveWatchDebuggerStopAsync(runspace, async () =>
