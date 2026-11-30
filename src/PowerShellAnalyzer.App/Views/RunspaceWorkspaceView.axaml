@@ -575,6 +575,7 @@
                           Padding="5,1,0,1"
                           VerticalAlignment="Center"
                           AutomationProperties.Name="Group results by"
+                          TextSearch.TextBinding="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"
                           AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Group by: {0}'}"
                           ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Group by: {0}'}"
                           ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
@@ -606,6 +607,7 @@
                           Padding="5,1,0,1"
                           VerticalAlignment="Center"
                           AutomationProperties.Name="Sort results by"
+                          TextSearch.TextBinding="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"
                           AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultSortColumn, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Sort by: {0}'}"
                           ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Sort by: {0}'}"
                           ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
@@ -678,6 +680,7 @@
                           <ComboBox x:Name="ResultThenByComboBox" Classes="workbench-input result-key-options" MinWidth="0"
                                     MaxDropDownHeight="160" PlaceholderText="Then by"
                                     AutomationProperties.Name="Then by"
+                                    TextSearch.TextBinding="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"
                                     SelectionChanged="OnResultSortSelectionChanged">
                             <ComboBox.ItemTemplate>
                               <DataTemplate x:DataType="x:String">
@@ -730,6 +733,7 @@
                           <ComboBox x:Name="ResultThenGroupByComboBox" Classes="workbench-input result-key-options" MinWidth="0"
                                     MaxDropDownHeight="160" PlaceholderText="Then group by"
                                     AutomationProperties.Name="Then group by"
+                                    TextSearch.TextBinding="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"
                                     SelectionChanged="OnResultGroupSelectionChanged">
                             <ComboBox.ItemTemplate>
                               <DataTemplate x:DataType="x:String">

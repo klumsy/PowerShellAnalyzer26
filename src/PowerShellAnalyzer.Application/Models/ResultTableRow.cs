@@ -35,7 +35,7 @@ public sealed class ResultTableRow
 
     internal ResultSortKey GetSortKey(string columnName) =>
         columnName == ResultTableColumn.OutputClassKey && _cells.TryGetValue(columnName, out var outputClass)
-            ? ResultSortKey.Display(outputClass, OutputClass)
+            ? ResultSortKey.OutputClass(outputClass, OutputClass)
             : _typedSortKeys?.TryGetValue(columnName, out var typed) == true ? typed
             : _cells.TryGetValue(columnName, out var display) ? ResultSortKey.Display(display)
             : ResultSortKey.Missing;

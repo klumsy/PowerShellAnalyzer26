@@ -4,7 +4,7 @@ namespace PowerShellAnalyzer.Application.Models;
 
 internal readonly struct ResultSortKey
 {
-    private enum Kind { Number, Date, Display, Missing, Deferred, ReadError }
+    private enum Kind { Number, Date, Display, OutputClass, Missing, Deferred, ReadError }
 
     private readonly Kind _kind;
     private readonly ResultNumberSortKey _number;
@@ -27,8 +27,9 @@ internal readonly struct ResultSortKey
     public static ResultSortKey ReadError => new(Kind.ReadError);
     private bool IsUnavailable => _kind is Kind.Missing or Kind.Deferred or Kind.ReadError;
 
-    public static ResultSortKey Display(string text, Type? groupingType = null) =>
-        new(Kind.Display, display: text, groupingType: groupingType);
+    public static ResultSortKey Display(string text) => new(Kind.Display, display: text);
+    public static ResultSortKey OutputClass(string text, Type? type) =>
+        new(Kind.OutputClass, display: text, groupingType: type);
 
     public static ResultSortKey? CaptureTyped(object? value, string display)
     {
@@ -66,7 +67,7 @@ internal readonly struct ResultSortKey
         Kind.Date => new(ResultGroupingKind.Date, ticks: _ticks),
         Kind.Deferred => new(ResultGroupingKind.Deferred),
         Kind.ReadError => new(ResultGroupingKind.ReadError),
-        Kind.Display when !string.IsNullOrWhiteSpace(_display) || _groupingType is not null =>
+        Kind.Display or Kind.OutputClass when !string.IsNullOrWhiteSpace(_display) || _groupingType is not null =>
             new(ResultGroupingKind.Display, text: _display, displayType: _groupingType),
         _ => default
     };
@@ -75,6 +76,19 @@ internal readonly struct ResultSortKey
     {
         Kind.Number => _number.CompareTo(other._number),
         Kind.Date => _ticks.CompareTo(other._ticks),
+        Kind.OutputClass => CompareOutputClass(other),
         _ => StringComparer.OrdinalIgnoreCase.Compare(_display, other._display)
     };
+
+    private int CompareOutputClass(ResultSortKey other)
+    {
+        var comparison = StringComparer.OrdinalIgnoreCase.Compare(_display, other._display);
+        if (comparison != 0)
+        {
+            return comparison;
+        }
+        comparison = StringComparer.Ordinal.Compare(_groupingType?.FullName, other._groupingType?.FullName);
+        return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(
+            _groupingType?.AssemblyQualifiedName, other._groupingType?.AssemblyQualifiedName);
+    }
 }

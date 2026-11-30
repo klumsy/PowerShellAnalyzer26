@@ -34,6 +34,75 @@ public sealed class ResultsGroupingFollowUpUiTests
         [int]42
         """;
 
+    [AvaloniaTheory]
+    [InlineData("ResultGroupingComboBox", null, "out", "Output class")]
+    [InlineData("ResultGroupingComboBox", null, "prop", "Property: Output class")]
+    [InlineData("ResultSortComboBox", null, "out", "Output class")]
+    [InlineData("ResultSortComboBox", null, "ty", "Type")]
+    [InlineData("ResultThenGroupByComboBox", "ResultGroupKeysButton", "out", "Output class")]
+    [InlineData("ResultThenGroupByComboBox", "ResultGroupKeysButton", "prop", "Property: Output class")]
+    [InlineData("ResultThenByComboBox", "ResultSortKeysButton", "out", "Output class")]
+    [InlineData("ResultThenByComboBox", "ResultSortKeysButton", "prop", "Property: Output class")]
+    public async Task ResultSelectorsTypeSearchByDisplayedLabel(string pickerName, string? keysButtonName, string prefix, string label)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var ui = new Surface(shell);
+        await ui.RunAsync("[pscustomobject]@{ Name='Backup'; Type='Critical'; 'Output class'='user field' }", 1);
+        ui.Runspace.SelectedResultGrouping = "Name";
+        ui.Runspace.SelectedResultSortColumn = "Name";
+        Assert.Equal(new Size(700, 560), ui.Window.ClientSize);
+
+        var container = (Control)ui.View;
+        if (keysButtonName is not null)
+        {
+            var button = ui.View.FindControl<Button>(keysButtonName)!;
+            Assert.True(button.Focus());
+            ui.Press(Key.Space, PhysicalKey.Space);
+            var flyout = Assert.IsType<Flyout>(button.Flyout);
+            await UiTestHost.WaitForAsync(() => flyout.IsOpen && ((Control)flyout.Content!).IsKeyboardFocusWithin);
+            container = (Control)flyout.Content!;
+        }
+
+        var picker = UiTestHost.FindRequiredDescendant<ComboBox>(container, pickerName);
+        var expectedKey = label switch
+        {
+            "Type" => ResultTableColumn.PropertyKey("Type"),
+            "Output class" when pickerName.Contains("Group", StringComparison.Ordinal) => RunspaceTabViewModel.TypeResultGrouping,
+            "Output class" => ResultTableColumn.OutputClassKey,
+            _ => ResultTableColumn.PropertyKey("Output class")
+        };
+        Assert.Contains(expectedKey, picker.Items);
+        Assert.True(picker.Focus());
+        Assert.NotEqual(expectedKey, picker.SelectedItem);
+        ui.Window.KeyTextInput(prefix);
+        Assert.Equal(expectedKey, picker.SelectedItem);
+        Assert.True(picker.IsFocused);
+    }
+
+    [AvaloniaFact]
+    public async Task SameShortNameOutputClassesSortByQualifiedTypeInBothDirections()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var ui = new Surface(shell);
+        await ui.RunAsync("""
+            $timers = [System.Timers.Timer]::new()
+            $threading = [System.Threading.Timer]::new([System.Threading.TimerCallback]{}, $null, -1, -1)
+            try { $timers; $threading; $timers } finally { $timers.Dispose(); $threading.Dispose() }
+            """, 3);
+
+        Assert.Equal(new[] { "Timer (System.Threading.Timer)", "Timer (System.Timers.Timer)" },
+            ui.Source.Items.Select(group => group.GroupKey));
+        Assert.Equal(new[] { 1, 0, 2 }, ui.Runspace.VisibleResultRows.Select(row => row.OutputIndex));
+
+        var direction = ui.View.FindControl<ToggleButton>("ResultSortDirectionToggle")!;
+        Assert.True(direction.Focus());
+        ui.Press(Key.Space, PhysicalKey.Space);
+        Assert.True(ui.Runspace.IsResultSortDescending);
+        Assert.Equal(new[] { "Timer (System.Timers.Timer)", "Timer (System.Threading.Timer)" },
+            ui.Source.Items.Select(group => group.GroupKey));
+        Assert.Equal(new[] { 0, 2, 1 }, ui.Runspace.VisibleResultRows.Select(row => row.OutputIndex));
+    }
+
     [AvaloniaFact]
     public async Task OutputClassAndTypePropertyAreIndependentInCompactResults()
     {
