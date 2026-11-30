@@ -20,8 +20,11 @@ public sealed class ProviderChildrenGridUiTests
         var root = Directory.CreateTempSubdirectory("psa-provider-navigation-");
         try
         {
+            var token = TestContext.Current.CancellationToken;
             var nested = root.CreateSubdirectory("Nested");
-            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "child.ps1"), "# nested child", TestContext.Current.CancellationToken);
+            var siblingFolder = root.CreateSubdirectory("Sibling");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "child.ps1"), "# nested child", token);
+            await File.WriteAllTextAsync(Path.Combine(siblingFolder.FullName, "sibling.ps1"), "# sibling child", token);
             await using var shell = await UiTestHost.LaunchMainWindowAsync();
             var window = shell.Window;
             var vm = shell.ViewModel;
@@ -42,7 +45,8 @@ public sealed class ProviderChildrenGridUiTests
             Click(TreeLabel(drive)!);
             workspace.FindControl<TabControl>("ProviderDetailsTabs")!.SelectedIndex = 1;
             await UiTestHost.WaitForAsync(() => childGrid.IsEffectivelyVisible && ChildLabel("Nested") is not null);
-            var child = Assert.Single(runspace.ProviderChildren);
+            var child = Assert.Single(runspace.ProviderChildren, item => item.Name == "Nested");
+            var sibling = Assert.Single(runspace.ProviderChildren, item => item.Name == "Sibling");
             Assert.Same(drive, runspace.SelectedProvider);
             Assert.Same(drive, source.RowSelection!.SelectedItem);
             Assert.False(drive.IsExpanded);
@@ -79,8 +83,43 @@ public sealed class ProviderChildrenGridUiTests
             await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, drive) &&
                 ReferenceEquals(source.RowSelection.SelectedItem, drive) && ChildLabel("Nested") is not null);
 
+            Click(ChildLabel("Nested")!);
+            Assert.Same(child, runspace.SelectedProviderChild);
+            var inspection = runspace.SelectedInspectorTarget;
+            var currentDetails = runspace.ProviderSelectionDetailText;
+            Assert.False(sibling.HasLoadedChildren);
+            await UiTestHost.WaitForAsync(() => Chevron(sibling) is not null);
+            Click(Chevron(sibling)!);
+            await UiTestHost.WaitForAsync(() => sibling.IsExpanded && sibling.HasLoadedChildren);
+            Assert.Equal("sibling.ps1", Assert.Single(sibling.Children).Name);
+            Assert.Same(drive, source.RowSelection.SelectedItem);
+            Assert.Same(drive, runspace.SelectedProvider);
+            Assert.Same(child, runspace.SelectedProviderChild);
+            Assert.Same(inspection, runspace.SelectedInspectorTarget);
+            Assert.Equal(currentDetails, runspace.ProviderSelectionDetailText);
+            Assert.Equal(2, runspace.ProviderChildren.Count);
+            Assert.Contains(child, runspace.ProviderChildren);
+            Assert.Contains(sibling, runspace.ProviderChildren);
+            Click(Chevron(sibling)!);
+            Assert.False(sibling.IsExpanded);
+            Assert.Same(drive, runspace.SelectedProvider);
+
+            var drivePath = source.RowSelection.SelectedIndex;
+            source.Collapse(drivePath);
+            Assert.False(drive.IsExpanded);
+            source.Expand(drivePath);
+            await UiTestHost.WaitForAsync(() => drive.IsExpanded);
+            Assert.Same(drive, source.RowSelection.SelectedItem);
+            Assert.Same(drive, runspace.SelectedProvider);
+            Assert.Same(child, runspace.SelectedProviderChild);
+            Assert.Same(inspection, runspace.SelectedInspectorTarget);
+
             TreeDataGridRow? TreeRow(ProviderItemViewModel model) => tree.GetVisualDescendants().OfType<TreeDataGridRow>()
                 .FirstOrDefault(row => ReferenceEquals(row.Model, model) && row.IsEffectivelyVisible && row.Bounds.Height > 0);
+
+            ToggleButton? Chevron(ProviderItemViewModel model) => TreeRow(model)?.GetVisualDescendants()
+                .OfType<TreeDataGridExpanderCell>().SelectMany(cell => cell.GetVisualDescendants().OfType<ToggleButton>())
+                .SingleOrDefault(button => button.IsEffectivelyVisible && button.Bounds.Width > 0);
 
             TextBlock? TreeLabel(ProviderItemViewModel model) => TreeRow(model)?.GetVisualDescendants().OfType<TextBlock>()
                 .FirstOrDefault(label => label.Text == model.Name && label.IsEffectivelyVisible && label.Bounds.Width > 0);

@@ -9,8 +9,6 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
-    private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _expandingProviderNavigationSource;
-
     private async void OnProviderChildKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None ||
@@ -63,26 +61,17 @@ public partial class RunspaceWorkspaceView
         }
 
         var childPath = parentPath.Append(childIndex);
-        var priorSource = _expandingProviderNavigationSource;
-        _expandingProviderNavigationSource = source;
-        try
+        // Reveal the already-known ancestors before selecting the child.
+        IndexPath ancestorPath = default;
+        foreach (var index in parentPath)
         {
-            // Reveal only the already-known ancestors. Their expansion events must not navigate the detail pane.
-            IndexPath ancestorPath = default;
-            foreach (var index in parentPath)
+            if (!CanNavigate())
             {
-                if (!CanNavigate())
-                {
-                    return;
-                }
-
-                ancestorPath = ancestorPath.Append(index);
-                source.Expand(ancestorPath);
+                return;
             }
-        }
-        finally
-        {
-            _expandingProviderNavigationSource = priorSource;
+
+            ancestorPath = ancestorPath.Append(index);
+            source.Expand(ancestorPath);
         }
 
         if (!CanNavigate())

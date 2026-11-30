@@ -2868,7 +2868,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         };
         item.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(ProviderItemViewModel.IsExpanded) && item.IsExpanded)
+            // A cached disclosure needs no reload or rebuild of the active Children selection.
+            if (args.PropertyName == nameof(ProviderItemViewModel.IsExpanded) && item.IsExpanded &&
+                (!item.HasLoadedChildren || item.LoadState == ProviderLoadState.Error))
             {
                 _ = LoadProviderChildrenAsync(owningRunspace, item);
             }

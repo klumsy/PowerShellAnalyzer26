@@ -2,7 +2,6 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Selection;
 using Avalonia.Input;
@@ -253,63 +252,21 @@ public partial class RunspaceWorkspaceView : UserControl
             _trackedProviderSource.RowSelection.SelectionChanged -= OnProviderSelectionChanged;
         }
 
-        if (_trackedProviderSource is not null)
-        {
-            _trackedProviderSource.RowExpanded -= OnProviderRowExpanded;
-            _trackedProviderSource.RowCollapsed -= OnProviderRowCollapsed;
-        }
-
         _trackedProviderSource = source;
 
         if (_trackedProviderSource?.RowSelection is not null)
         {
             _trackedProviderSource.RowSelection.SelectionChanged += OnProviderSelectionChanged;
         }
-
-        if (_trackedProviderSource is not null)
-        {
-            _trackedProviderSource.RowExpanded += OnProviderRowExpanded;
-            _trackedProviderSource.RowCollapsed += OnProviderRowCollapsed;
-        }
     }
 
     private void OnProviderSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ProviderItemViewModel> e)
     {
-        if (_trackedRunspace is null || ReferenceEquals(_trackedProviderSource, _expandingProviderNavigationSource) ||
-            _trackedProviderSource?.RowSelection?.SelectedItem is not ProviderItemViewModel item || item.IsPlaceholder)
-        {
-            return;
-        }
-
-        _trackedRunspace.SelectedProvider = item;
-    }
-
-    private void OnProviderRowExpanded(object? sender, RowEventArgs<HierarchicalRow<ProviderItemViewModel>> e)
-    {
-        if (_trackedRunspace is not { } runspace || !ReferenceEquals(sender, _trackedProviderSource))
-        {
-            return;
-        }
-
-        var item = e.Row.Model;
-        if (item.IsPlaceholder)
-        {
-            return;
-        }
-
-        item.IsExpanded = true;
-        if (!ReferenceEquals(sender, _expandingProviderNavigationSource) &&
-            ReferenceEquals(_trackedRunspace, runspace) && ReferenceEquals(sender, _trackedProviderSource))
+        if (_trackedRunspace is { } runspace &&
+            _trackedProviderSource?.RowSelection is { SelectedItem: ProviderItemViewModel { IsPlaceholder: false } item } selection &&
+            ReferenceEquals(sender, selection))
         {
             runspace.SelectedProvider = item;
-        }
-    }
-
-    private static void OnProviderRowCollapsed(object? sender, RowEventArgs<HierarchicalRow<ProviderItemViewModel>> e)
-    {
-        if (!e.Row.Model.IsPlaceholder)
-        {
-            e.Row.Model.IsExpanded = false;
         }
     }
 
