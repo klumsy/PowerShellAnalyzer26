@@ -2133,7 +2133,7 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
-    public async Task DebuggerPinnedCommandWatchRequiresRefreshAfterFrameChanges()
+    public async Task DebuggerPinnedCommandWatchRetainsItsFrameValueUntilRefresh()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var document = Assert.Single(shell.ViewModel.Documents);
@@ -2179,6 +2179,7 @@ public sealed class MainWindowUiTests
 
         var watchEntry = runspace.WatchEntries.Single(entry =>
             string.Equals(entry.Expression, "Get-Variable outerValue -Scope 0 -ValueOnly -ErrorAction SilentlyContinue", StringComparison.Ordinal));
+        var capturedFrame = watchEntry.LastUpdatedFrame;
 
         await Dispatcher.UIThread.InvokeAsync(() =>
             shell.ViewModel.TogglePinWatchEntryCommand.Execute(watchEntry));
@@ -2193,7 +2194,11 @@ public sealed class MainWindowUiTests
 
         await UiTestHost.WaitForAsync(() =>
             watchEntry.EvaluationState == DebuggerWatchEvaluationState.ManualOnly &&
-            watchEntry.DisplayValue.Contains("Refresh", StringComparison.Ordinal));
+            watchEntry.IsStale &&
+            watchEntry.DisplayValue.Contains("outer-value", StringComparison.Ordinal));
+        Assert.Equal(capturedFrame, watchEntry.LastUpdatedFrame);
+        Assert.Equal($"Last frame value • {capturedFrame}", watchEntry.SourceText);
+        Assert.Null(watchEntry.RawValue);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
             runspace.SelectedCallStackFrame = runspace.CallStackFrames.First(frame =>
@@ -2202,6 +2207,7 @@ public sealed class MainWindowUiTests
         await shell.ViewModel.RefreshWatchEntryCommand.ExecuteAsync(watchEntry);
         await UiTestHost.WaitForAsync(() =>
             string.Equals(watchEntry.Status, "Ready", StringComparison.Ordinal) &&
+            !watchEntry.IsStale &&
             watchEntry.DisplayValue.Contains("outer-value", StringComparison.Ordinal) &&
             runspace.PinnedWatchEntries.Count == 1);
 
