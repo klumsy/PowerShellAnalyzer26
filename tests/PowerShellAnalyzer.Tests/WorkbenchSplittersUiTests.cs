@@ -1,17 +1,149 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using SkiaSharp;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkbenchSplittersUiTests
 {
+    [AvaloniaFact]
+    public async Task WorkbenchAndProviderGripsAreRenderedInsideExistingTracks()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var provider = await ShowProviderSplitterAsync(shell);
+        var splitters = new[]
+        {
+            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "SidebarSplitter"), 4d, "Resize sidebar"),
+            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "InspectorSplitter"), 4d, "Resize inspector"),
+            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "EditorSplitter"), 4d, "Resize runspace and editor"),
+            (provider, 6d, "Resize provider tree and details")
+        };
+        var path = await UiTestHost.CaptureAsync(window, "workbench-splitter-grips.png", shell.ContentRoot);
+        using var image = SKBitmap.Decode(path);
+        Assert.NotNull(image);
+
+        foreach (var (splitter, thickness, label) in splitters)
+        {
+            var track = Track(splitter);
+            var grip = Grip(splitter);
+            var horizontal = splitter.ResizeDirection == GridResizeDirection.Rows;
+            Assert.Equal(label, AutomationProperties.GetName(splitter));
+            Assert.Equal(thickness, horizontal ? splitter.Bounds.Height : splitter.Bounds.Width);
+            Assert.Equal(splitter.Bounds.Size, track.Bounds.Size);
+            Assert.Equal(horizontal ? new Size(26, 2) : new Size(2, 26), grip.Bounds.Size);
+            Assert.True(Near(grip.Bounds.Center.X, track.Bounds.Width / 2));
+            Assert.True(Near(grip.Bounds.Center.Y, track.Bounds.Height / 2));
+            Assert.False(grip.IsHitTestVisible);
+
+            var center = CenterInWindow(track, window);
+            var offGrip = center + (horizontal ? new Vector(22, 0) : new Vector(0, 22));
+            var gripColor = BrushColor(grip.Background);
+            Assert.Equal(gripColor, PixelAt(image, center));
+            Assert.NotEqual(gripColor, PixelAt(image, offGrip));
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task HoverFocusAndCapturedDragGiveDistinctFeedbackWithoutResizingTheTrack()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var splitter = UiTestHost.FindRequiredDescendant<GridSplitter>(window, "EditorSplitter");
+        var track = Track(splitter);
+        var grip = Grip(splitter);
+        var size = track.Bounds.Size;
+        var idle = ReadColors();
+        var point = CenterInWindow(track, window);
+        var away = point + new Vector(0, 80);
+
+        window.MouseMove(point);
+        Assert.True(splitter.IsPointerOver);
+        var hover = ReadColors();
+        Assert.NotEqual(idle, hover);
+        window.MouseMove(away);
+        Assert.False(splitter.IsPointerOver);
+        Assert.Equal(idle, ReadColors());
+
+        Assert.True(splitter.Focus(NavigationMethod.Tab));
+        var focus = ReadColors();
+        Assert.DoesNotContain(focus, new[] { idle, hover });
+        var runspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(window);
+        var before = runspace.Bounds.Height;
+        window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        await UiTestHost.WaitForAsync(() => Near(runspace.Bounds.Height, before + splitter.KeyboardIncrement));
+
+        // Start off-center to exercise the track as well as the visible grip's hit area.
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+        point = CenterInWindow(track, window) + new Vector(40, 0);
+        window.MouseMove(point);
+        Assert.True(splitter.IsPointerOver, $"Point {point}; hit {window.InputHitTest(point)}.");
+        window.MouseDown(point, MouseButton.Left);
+        var drag = ReadColors();
+        Assert.DoesNotContain(drag, new[] { idle, hover, focus });
+        var to = new Point(100, point.Y + 25); // End over the sidebar, outside the horizontal splitter.
+        window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+        await UiTestHost.WaitForAsync(() => Near(runspace.Bounds.Height, before + splitter.KeyboardIncrement + 25));
+        Assert.Equal(drag, ReadColors());
+        Assert.Equal(size, track.Bounds.Size);
+        var path = await UiTestHost.CaptureAsync(window, "workbench-splitter-drag.png", shell.ContentRoot);
+        using var image = SKBitmap.Decode(path);
+        Assert.NotNull(image);
+        var dragCenter = CenterInWindow(track, window);
+        Assert.Equal(drag.Grip, PixelAt(image, dragCenter));
+        Assert.Equal(drag.Track, PixelAt(image, dragCenter + new Vector(22, 0)));
+        window.MouseUp(to, MouseButton.Left);
+        window.MouseMove(away);
+        Assert.Equal(focus, ReadColors());
+        Assert.True(UiTestHost.FindRequiredDescendant<Button>(window, "ResetLayoutToolbarButton").Focus());
+        Assert.Equal(idle, ReadColors());
+
+        (SKColor Track, SKColor Grip) ReadColors() => (BrushColor(track.Background), BrushColor(grip.Background));
+    }
+
+    [AvaloniaFact]
+    public async Task ProviderGripResizesBothPanesAndKeepsTheirExistingMinima()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 800;
+        var splitter = await ShowProviderSplitterAsync(shell);
+        var pane = UiTestHost.FindRequiredDescendant<Grid>(window, "ProviderExplorerPane");
+        var tree = UiTestHost.FindRequiredDescendant<TreeDataGrid>(pane, "ProviderTreeGrid");
+        var details = UiTestHost.FindRequiredDescendant<Grid>(pane, "ProviderDetailsPane");
+        var before = tree.Bounds.Width;
+        var beforeDetails = details.Bounds.Width;
+
+        await DragAsync(window, splitter, new Vector(15, 0));
+        await UiTestHost.WaitForAsync(() => Near(tree.Bounds.Width, before + 15) &&
+            Near(details.Bounds.Width, beforeDetails - 15));
+
+        await DragAsync(window, splitter, new Vector(-600, 0));
+        await UiTestHost.WaitForAsync(() => Near(tree.Bounds.Width, 100));
+        Assert.True(splitter.Focus());
+        window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+        window.KeyRelease(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+        await UiTestHost.WaitForAsync(() => Near(tree.Bounds.Width, 100 + splitter.KeyboardIncrement));
+
+        await DragAsync(window, splitter, new Vector(600, 0));
+        await UiTestHost.WaitForAsync(() => Near(pane.ColumnDefinitions[2].ActualWidth, 120));
+        Assert.Equal(6, splitter.Bounds.Width);
+        Assert.True(Near(tree.Bounds.Right, splitter.Bounds.Left));
+        Assert.True(Near(splitter.Bounds.Right + details.Margin.Left, details.Bounds.Left));
+        Assert.True(Near(details.Bounds.Right, pane.Bounds.Width));
+    }
+
     [AvaloniaFact]
     public async Task PointerResizeFitsBothPanesAndRestoresTheirWidthsAfterWindowAndVisibilityChanges()
     {
@@ -115,14 +247,39 @@ public sealed class WorkbenchSplittersUiTests
     private static Task DragAsync(Window window, GridSplitter splitter, Vector delta) =>
         Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var center = new Point(splitter.Bounds.Width / 2, splitter.Bounds.Height / 2);
-            var from = splitter.TranslatePoint(center, window)!.Value;
+            var from = CenterInWindow(splitter, window);
             var to = from + delta;
             window.MouseDown(from, MouseButton.Left);
             window.MouseMove(from + delta / 2, RawInputModifiers.LeftMouseButton);
             window.MouseMove(to, RawInputModifiers.LeftMouseButton);
             window.MouseUp(to, MouseButton.Left);
         }).GetTask();
+
+    private static async Task<GridSplitter> ShowProviderSplitterAsync(UiShellHandle shell)
+    {
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0 &&
+            shell.Window.GetVisualDescendants().OfType<GridSplitter>()
+                .Any(splitter => splitter is { Name: "ProviderExplorerSplitter", IsEffectivelyVisible: true } &&
+                    splitter.Bounds.Height > 0));
+        return UiTestHost.FindRequiredDescendant<GridSplitter>(shell.Window, "ProviderExplorerSplitter");
+    }
+
+    private static Grid Track(GridSplitter splitter) => UiTestHost.FindRequiredDescendant<Grid>(splitter, "SplitterTrack");
+
+    private static Border Grip(GridSplitter splitter) => UiTestHost.FindRequiredDescendant<Border>(splitter, "SplitterGrip");
+
+    private static Point CenterInWindow(Control control, Window window) =>
+        control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
+
+    private static SKColor BrushColor(IBrush? brush)
+    {
+        var color = Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
+        return new SKColor(color.R, color.G, color.B, color.A);
+    }
+
+    private static SKColor PixelAt(SKBitmap image, Point point) => image.GetPixel((int)point.X, (int)point.Y);
 
     private static bool Near(double actual, double expected) => Math.Abs(actual - expected) <= 1d;
 

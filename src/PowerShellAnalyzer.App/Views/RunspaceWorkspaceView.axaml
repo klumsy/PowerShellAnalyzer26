@@ -391,6 +391,8 @@
                           ShowColumnHeaders="True"/>
 
             <GridSplitter x:Name="ProviderExplorerSplitter"
+                          Classes="workbench-splitter"
+                          AutomationProperties.Name="Resize provider tree and details"
                           Grid.Column="1"
                           Width="6"
                           HorizontalAlignment="Stretch"

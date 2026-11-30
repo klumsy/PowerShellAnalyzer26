@@ -1,0 +1,44 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style Selector="GridSplitter.workbench-splitter">
+        <!-- The focus colors below keep the focus indicator inside the thin track. -->
+        <Setter Property="FocusAdorner" Value="{x:Null}"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid x:Name="SplitterTrack" Background="{TemplateBinding Background}" ClipToBounds="True">
+                    <Border x:Name="SplitterGrip" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            CornerRadius="1" IsHitTestVisible="False"/>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="GridSplitter.workbench-splitter /template/ Border#SplitterGrip">
+        <Setter Property="Width" Value="2"/>
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="Background" Value="#70879C"/>
+    </Style>
+    <Style Selector="GridSplitter.workbench-splitter.horizontal /template/ Border#SplitterGrip">
+        <Setter Property="Width" Value="26"/>
+        <Setter Property="Height" Value="2"/>
+    </Style>
+
+    <Style Selector="GridSplitter.workbench-splitter:pointerover /template/ Grid#SplitterTrack">
+        <Setter Property="Background" Value="#334B60"/>
+    </Style>
+    <Style Selector="GridSplitter.workbench-splitter:pointerover /template/ Border#SplitterGrip">
+        <Setter Property="Background" Value="#A6C4DD"/>
+    </Style>
+    <Style Selector="GridSplitter.workbench-splitter:focus /template/ Grid#SplitterTrack">
+        <Setter Property="Background" Value="#29527B"/>
+    </Style>
+    <Style Selector="GridSplitter.workbench-splitter:focus /template/ Border#SplitterGrip">
+        <Setter Property="Background" Value="#BADCF9"/>
+    </Style>
+    <Style Selector="GridSplitter.workbench-splitter:pressed /template/ Grid#SplitterTrack">
+        <Setter Property="Background" Value="#387FC2"/>
+    </Style>
+    <Style Selector="GridSplitter.workbench-splitter:pressed /template/ Border#SplitterGrip">
+        <Setter Property="Background" Value="#E2F1FF"/>
+    </Style>
+</Styles>
