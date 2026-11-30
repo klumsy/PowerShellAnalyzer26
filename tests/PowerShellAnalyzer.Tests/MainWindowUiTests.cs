@@ -240,7 +240,8 @@ public sealed class MainWindowUiTests
             """;
 
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count >= 2);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count >= 2 &&
+            runspace.VisibleResultRows.Count >= 2 && runspace.ChartBars.Count >= 2);
 
         Assert.Contains("alpha", runspace.ConsoleTranscript, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Name", runspace.VisibleResultColumns);
