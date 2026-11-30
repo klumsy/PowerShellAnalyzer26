@@ -497,9 +497,8 @@ public partial class RunspaceWorkspaceView : UserControl
 
         if (CommandSuggestionPopup.IsOpen)
         {
-            if (e.Key is Key.Up or Key.Down)
+            if (TryMoveCommandSuggestionSelection(e.Key))
             {
-                MoveCommandSuggestionSelection(e.Key == Key.Up ? -1 : 1);
                 e.Handled = true;
                 return;
             }
@@ -560,16 +559,42 @@ public partial class RunspaceWorkspaceView : UserControl
         CommandSuggestionPopup.IsOpen = CommandSuggestionPopup.Width > 0 && CommandSuggestionPopup.MaxHeight >= 28;
     }
 
-    private void MoveCommandSuggestionSelection(int direction)
+    private bool TryMoveCommandSuggestionSelection(Key key)
     {
-        if (SuggestionList.ItemCount == 0)
+        var count = SuggestionList.ItemCount;
+        if (count == 0)
         {
-            return;
+            return false;
         }
 
+        var current = Math.Max(0, SuggestionList.SelectedIndex);
+        var next = key switch
+        {
+            Key.Up => current - 1,
+            Key.Down => current + 1,
+            Key.PageUp => current - GetCommandSuggestionPageSize(count),
+            Key.PageDown => current + GetCommandSuggestionPageSize(count),
+            Key.Home => 0,
+            Key.End => count - 1,
+            _ => (int?)null
+        };
+        if (next is not { } index)
+        {
+            return false;
+        }
         _commandSuggestionExplicitlySelected = true;
-        SuggestionList.SelectedIndex = Math.Clamp(SuggestionList.SelectedIndex + direction, 0, SuggestionList.ItemCount - 1);
+        SuggestionList.SelectedIndex = Math.Clamp(index, 0, count - 1);
         SuggestionList.ScrollIntoView(SuggestionList.SelectedIndex);
+        return true;
+    }
+
+    private int GetCommandSuggestionPageSize(int count)
+    {
+        // The selected details can change the available list height. Read the current viewport.
+        return SuggestionList.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is
+            { Viewport.Height: > 0, Extent.Height: > 0 } scroll
+            ? Math.Clamp((int)Math.Ceiling(count * Math.Min(1, scroll.Viewport.Height / scroll.Extent.Height)), 1, count)
+            : 1;
     }
 
     private void OnSuggestionListPointerPressed(object? sender, PointerPressedEventArgs e)

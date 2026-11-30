@@ -11,6 +11,44 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class PausedCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task PageAndEdgeKeysPreviewExactPausedCandidatesWithoutEvaluatingTheDraft()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await StartWithBreakpointAsync(vm, runspace);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        const string text = "[string]::";
+        const string tail = " | Out-String; $global:psaPausedDraftRan = $true";
+        var draft = text + tail;
+        Assert.True(commandBox.Focus());
+        commandBox.Text = draft;
+        commandBox.CaretIndex = text.Length;
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Count > 10);
+        var list = UiTestHost.FindRequiredDescendant<ListBox>(popup.Child!, "SuggestionList");
+        await UiTestHost.WaitForAsync(() => list.ContainerFromIndex(0)?.Bounds.Height > 0);
+        var initial = runspace.SelectedCommandSuggestion;
+        var stop = runspace.CurrentDebuggerStop;
+        Press(window, Key.PageDown, PhysicalKey.PageDown);
+        Assert.NotSame(initial, runspace.SelectedCommandSuggestion);
+        Press(window, Key.End, PhysicalKey.End);
+        var last = runspace.CommandSuggestions[^1];
+        Assert.Same(last, runspace.SelectedCommandSuggestion);
+        Assert.Equal(draft, commandBox.Text);
+        Assert.Equal(text.Length, commandBox.CaretIndex);
+        Assert.True(commandBox.IsFocused);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        var expected = draft[..last.ReplacementIndex] + last.CompletionText + draft[(last.ReplacementIndex + last.ReplacementLength)..];
+        Assert.Equal(expected, commandBox.Text);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.CommandText == draft || block.CommandText == expected);
+    }
+
+    [AvaloniaFact]
     public async Task ManualKeysCompleteStoppedMembersWithoutExecutionAndCallerSelectionIsDistinct()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

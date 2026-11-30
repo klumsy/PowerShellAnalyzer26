@@ -1362,7 +1362,7 @@
               <ListBox x:Name="SuggestionList"
                        Classes="compact-list"
                        AutomationProperties.Name="Command completions"
-                       AutomationProperties.HelpText="Up or Down selects, Tab accepts, Enter accepts after selection, Escape dismisses."
+                       AutomationProperties.HelpText="Use Up, Down, Page Up, Page Down, Home, or End to select. Tab accepts, Enter accepts after selection, and Escape dismisses."
                        ItemsSource="{Binding SelectedRunspace.CommandSuggestions}"
                        SelectedItem="{Binding SelectedRunspace.SelectedCommandSuggestion, Mode=TwoWay}"
                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -118,6 +119,67 @@ public sealed class CommandCompletionPopupUiTests
         Press(shell.Window, Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() =>
             !runspace.IsBusy && runspace.TranscriptBlocks.Any(block => block.CommandText == "'newer'"));
+    }
+
+    [AvaloniaFact]
+    public async Task PageAndEdgeKeysNavigateTheVisibleCandidatesWithoutMovingTheDraftCaret()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup) = GetCommandControls(window);
+        const string prefix = "[string]::";
+        const string suffix = " | Out-String";
+        const string draft = prefix + suffix;
+        SetDraft(commandBox, draft, prefix.Length);
+        RequestCompletion(window);
+        var list = UiTestHost.FindRequiredDescendant<ListBox>(popup.Child!, "SuggestionList");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && list.ItemCount > 10 && list.ContainerFromIndex(0)?.Bounds.Height > 0);
+        var pane = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+        var viewport = pane.GetVisualDescendants().OfType<ScrollContentPresenter>().First();
+        Assert.InRange(pane.Viewport.Height, 20, 150);
+        var pageSize = (int)Math.Ceiling(list.ItemCount * pane.Viewport.Height / pane.Extent.Height);
+        Assert.InRange(pageSize, 2, list.ItemCount - 2);
+        var originalOrder = runspace.CommandSuggestions.ToArray();
+
+        Press(window, Key.PageDown, PhysicalKey.PageDown);
+        Assert.Equal(pageSize, list.SelectedIndex);
+        Assert.Same(originalOrder[pageSize], list.SelectedItem);
+        Assert.Equal(draft, commandBox.Text);
+        Assert.Equal(prefix.Length, commandBox.CaretIndex);
+        Assert.True(commandBox.IsFocused);
+        await UiTestHost.WaitForAsync(() => IsFullyVisible(pageSize));
+        var returnSize = (int)Math.Ceiling(list.ItemCount * pane.Viewport.Height / pane.Extent.Height);
+        Press(window, Key.PageUp, PhysicalKey.PageUp);
+        Assert.Equal(Math.Max(0, pageSize - returnSize), list.SelectedIndex);
+        Press(window, Key.End, PhysicalKey.End);
+        Assert.Same(originalOrder[^1], list.SelectedItem);
+        Assert.Equal(prefix.Length, commandBox.CaretIndex);
+        Press(window, Key.Home, PhysicalKey.Home);
+        Assert.Same(originalOrder[0], list.SelectedItem);
+        Assert.Equal(prefix.Length, commandBox.CaretIndex);
+        Press(window, Key.End, PhysicalKey.End);
+        await UiTestHost.WaitForAsync(() => IsFullyVisible(list.ItemCount - 1) && pane.Offset.Y > 0);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "command-completion-keyboard-page-700.png", shell.ContentRoot)));
+        Assert.Equal(originalOrder, runspace.CommandSuggestions);
+
+        var selected = originalOrder[^1];
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        var expected = draft[..selected.ReplacementIndex] + selected.CompletionText + draft[(selected.ReplacementIndex + selected.ReplacementLength)..];
+        Assert.Equal(expected, commandBox.Text);
+        Assert.Equal(selected.ReplacementIndex + selected.CompletionText.Length, commandBox.CaretIndex);
+        Assert.False(popup.IsOpen);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        Press(window, Key.Home, PhysicalKey.Home);
+        Assert.Equal(0, commandBox.CaretIndex);
+        Press(window, Key.End, PhysicalKey.End);
+        Assert.Equal(expected.Length, commandBox.CaretIndex);
+
+        bool IsFullyVisible(int index) => list.ContainerFromIndex(index) is { IsEffectivelyVisible: true, Bounds.Height: > 0 } row &&
+            row.TranslatePoint(default, viewport) is { Y: var top } && top >= -0.5 && top + row.Bounds.Height <= viewport.Bounds.Height + 0.5;
     }
 
     [AvaloniaFact]
