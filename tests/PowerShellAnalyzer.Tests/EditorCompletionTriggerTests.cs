@@ -11,12 +11,45 @@ public sealed class EditorCompletionTriggerTests
     [InlineData("Get-Item -Path './first.txt','./files/^already.txt'", false)]
     [InlineData("Get-Item -Path './first.txt',\"$HOME/files/^\"", false)]
     [InlineData("$paths = 'first.txt','./files/^'", false)]
-    [InlineData("Get-Item -Path @('first.txt','./files/^')", false)]
     [InlineData("Get-Item -Path first.txt, ./files/^,", false)]
     [InlineData("& $command -Path first.txt, ./files/^", false)]
     [InlineData("Get-Item @splat -Path first.txt, ./files/^", false)]
     [InlineData("using <# skip #> module './absent.psm1'\nGet-Item -Path first.txt, ./files/^", false)]
     public void TriggersSlashAtTheEndOfALiteralCommandArrayItem(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.True(EditorCompletionTrigger.IsCandidate(marked[caret - 1]));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
+
+    [Theory]
+    [InlineData("Get-Item -Path @('./files/^')", true)]
+    [InlineData("Get-Item -Path:@(\".\\files\\^\")", true)]
+    [InlineData("Get-Item -Path @('first.txt',\"./files/^\",'last.txt') | Out-Null", true)]
+    [InlineData("Get-Item -Path:@('.\\files\\^','last.txt') # keep", true)]
+    [InlineData("Get-Item -Path @('first.txt','./files/^')", true)]
+    [InlineData("Get-Item -Path @('./files/^already.txt')", false)]
+    [InlineData("Get-Item -Path:@('first.txt',\".\\files\\^already.txt\")", false)]
+    [InlineData("Get-Item -Path @(\"$HOME/files/^\")", false)]
+    [InlineData("Get-Item -Path @($other,'./files/^')", false)]
+    [InlineData("Get-Item -Path:@('./files/^',\"$HOME/other.txt\")", false)]
+    [InlineData("Get-Item -Path @('./files/^',42)", false)]
+    [InlineData("$paths = @('./files/^')", false)]
+    [InlineData("Get-Item -Path @($paths = './files/^')", false)]
+    [InlineData("Get-Item -Path @('./files/^'; 'last.txt')", false)]
+    [InlineData("Get-Item -Path @('./files/^' | Out-String)", false)]
+    [InlineData("Get-Item -Path @('./files/^' + 'last.txt')", false)]
+    [InlineData("Get-Item -Path @(('./files/^'))", false)]
+    [InlineData("Get-Item -Path @(@('./files/^'))", false)]
+    [InlineData("Get-Item -Path @('./files/^', @('last.txt'))", false)]
+    [InlineData("Get-Item -Path @('./files/^',)", false)]
+    [InlineData("& $command -Path @('./files/^')", false)]
+    [InlineData("Get-Item @splat -Path:@('./files/^')", false)]
+    [InlineData("using <# guard #> module './not-loaded.psm1'\nGet-Item -Path @('./files/^')", false)]
+    [InlineData("using assembly './not-loaded.dll'\nGet-Item -Path @('./files/^')", false)]
+    [InlineData("[System.Int32, PsaAbsentAssembly]\nGet-Item -Path @('./files/^')", false)]
+    [InlineData("#requires -Modules PsaAbsentModule\nGet-Item -Path @('./files/^')", false)]
+    public void TriggersSlashOnlyForALiteralPathInADirectCommandArrayExpression(string marked, bool expected)
     {
         var caret = marked.IndexOf('^');
         Assert.True(EditorCompletionTrigger.IsCandidate(marked[caret - 1]));

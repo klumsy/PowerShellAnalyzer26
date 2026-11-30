@@ -229,16 +229,27 @@ internal static class EditorCompletionTrigger
 
     private static bool IsLiteralCommandArrayPath(ScriptBlockAst script, ParseError[] errors, string text, int caret, Token? token) =>
         errors.Length == 0 && IsPathToken(token) &&
-        script.Find(node => node is StringConstantExpressionAst { Parent: ArrayLiteralAst array } path &&
-            IsAtLiteralPathEnd(path, token!, text, caret) && IsDirectCommandArray(array),
+        script.Find(node => node is StringConstantExpressionAst path && IsAtLiteralPathEnd(path, token!, text, caret) &&
+            (path.Parent is ArrayLiteralAst array && IsDirectCommandArgument(array) || IsWrappedLiteralCommandPath(path)),
             searchNestedScriptBlocks: true) is not null;
 
-    private static bool IsDirectCommandArray(ArrayLiteralAst array)
+    private static bool IsWrappedLiteralCommandPath(StringConstantExpressionAst path)
     {
-        var command = array.Parent switch
+        var expression = path.Parent is ArrayLiteralAst array ? (ExpressionAst)array : path;
+        // @() can run statements. Admit only one literal expression, never a command or a compound body.
+        return (expression is not ArrayLiteralAst literal || literal.Elements.All(item => item is StringConstantExpressionAst)) &&
+            expression.Parent is CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
+                { Background: false, PipelineElements.Count: 1, Parent: StatementBlockAst block } } &&
+            block.Statements.Count == 1 && block.Traps is not { Count: > 0 } &&
+            block.Parent is ArrayExpressionAst wrapped && IsDirectCommandArgument(wrapped);
+    }
+
+    private static bool IsDirectCommandArgument(ExpressionAst argument)
+    {
+        var command = argument.Parent switch
         {
             CommandAst direct => direct,
-            CommandParameterAst { Parent: CommandAst parent } parameter when ReferenceEquals(parameter.Argument, array) => parent,
+            CommandParameterAst { Parent: CommandAst parent } parameter when ReferenceEquals(parameter.Argument, argument) => parent,
             _ => null
         };
         return command is { InvocationOperator: TokenKind.Unknown } &&
