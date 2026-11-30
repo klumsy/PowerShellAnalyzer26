@@ -249,6 +249,7 @@
           </Grid>
         </Border>
 
+        <!-- A category may own keyboard focus while a different row still owns the property actions. -->
         <ListBox Grid.Row="2"
                  x:Name="InspectorPropertySheetList"
                  AutomationProperties.Name="Properties"
@@ -257,6 +258,7 @@
                  Padding="0"
                  HorizontalAlignment="Stretch"
                  GotFocus="OnPropertySheetGotFocus"
+                 AutoScrollToSelectedItem="{Binding !SelectedRunspace.IsInspectorCategorized}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ItemsSource="{Binding SelectedRunspace.InspectorSheetItems}"
                  SelectedItem="{Binding SelectedRunspace.SelectedInspectorEntry, Mode=OneWay}"

@@ -1,11 +1,14 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -131,26 +134,35 @@ public sealed class InspectorCategoriesUiTests
         var view = new CategoryWorkbench(shell);
         var runspace = await view.RunAsync("""
             Update-TypeData -TypeName PSA.CategoryRead -DefaultDisplayPropertySet Name -Force
-            $item = [pscustomobject]@{ PSTypeName = 'PSA.CategoryRead'; Name = 'North' }
+            $item = [pscustomobject]@{ PSTypeName = 'PSA.CategoryRead' }
             $item | Add-Member ScriptProperty Reading { '42.5 V' }
+            $item | Add-Member NoteProperty Name 'North'
             $item | Add-Member ScriptProperty Unread { throw 'Should stay deferred' }
             $item
             """, 3);
         var before = runspace.CurrentInspectorSnapshot;
-        await view.WaitForRowsAsync("Name", "Reading", "Unread");
+        await view.WaitForRowsAsync("Reading", "Name", "Unread");
         view.Click(view.Layout);
         await view.WaitForMenuAsync();
         view.Click(view.Choice("Categorized"));
-        await view.WaitForRowsAsync("#Misc", "Name", "Reading", "Unread");
+        await view.WaitForRowsAsync("#Misc", "Reading", "Name", "Unread");
         Assert.Same(before, runspace.CurrentInspectorSnapshot);
 
         view.Click(view.Row("Reading"));
         var read = view.Inspector.FindControl<Button>("InspectorReadSelectedButton")!;
         await UiTestHost.WaitForAsync(() => read.IsEffectivelyVisible && read.Bounds.Width > 0);
+        var owner = runspace.SelectedInspectorTarget;
+        var deferred = runspace.ActiveInspectorEntry;
+        view.Press(Key.Up, PhysicalKey.ArrowUp);
+        await UiTestHost.WaitForAsync(() => view.Row("#Misc").IsFocused && view.Row("Reading").IsSelected);
+        Assert.Same(owner, runspace.SelectedInspectorTarget);
+        Assert.Same(before, runspace.CurrentInspectorSnapshot);
+        Assert.Same(deferred, runspace.ActiveInspectorEntry);
+        Assert.True(read.IsEffectivelyVisible && read.IsEffectivelyEnabled);
         Assert.True(read.Focus(NavigationMethod.Tab));
         view.Press(Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() => runspace.ActiveInspectorEntry is { Name: "Reading", DisplayValue: "42.5 V" });
-        await view.WaitForRowsAsync("#Misc", "Name", "Reading", "Unread");
+        await view.WaitForRowsAsync("#Misc", "Reading", "Name", "Unread");
         Assert.Equal("$.Reading", runspace.SelectedPropertyPath);
         Assert.True(Assert.Single(runspace.InspectorEntries, entry => entry.Name == "Unread").CanReadLive);
         Assert.True(view.Row("Reading").Focus(NavigationMethod.Tab));
@@ -163,6 +175,104 @@ public sealed class InspectorCategoriesUiTests
         Assert.Null(runspace.SelectedPropertyPath);
         Assert.False(read.IsEffectivelyVisible);
         Assert.False(view.Inspector.FindControl<Button>("InspectorCopyValueButton")!.IsEffectivelyEnabled);
+    }
+
+    [AvaloniaFact]
+    public async Task DockedCategoryKeepsTheFocusedDisclosureInTheViewportWithoutRetargeting()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = new CategoryWorkbench(shell);
+        var window = view.Window;
+        window.Width = 1040;
+        window.Height = 780;
+        var runspace = await view.RunAsync("""
+            Add-Type -TypeDefinition @'
+            using System.ComponentModel;
+            public sealed class DockedCategoryFixture {
+                [Category("Telemetry")] public int Rate => 42;
+                [Category("Identity")] public string Station => "North";
+            }
+            '@
+            $item = [DockedCategoryFixture]::new()
+            $item | Add-Member NoteProperty Operator 'North Desk'
+            $item
+            """, 3);
+        runspace.PreferredOutputPropertiesWidth = 220;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var dock = workspace.FindControl<Border>("OutputPropertiesPane")!;
+        var dockButton = workspace.FindControl<ToggleButton>("DockPropertiesButton")!;
+        view.Click(dockButton);
+        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == 220 && dock.IsVisualAncestorOf(view.Inspector));
+
+        view.Click(view.Layout);
+        await view.WaitForMenuAsync();
+        view.Click(view.Choice("Categorized"));
+        await UiTestHost.WaitForAsync(() => runspace.IsInspectorCategorized);
+        var details = view.Inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
+        var grip = view.Inspector.FindControl<Border>("InspectorDetailsGrip")!;
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(view.List, "PART_ContentPresenter");
+        view.Click(details);
+        await UiTestHost.WaitForAsync(() => grip.IsEffectivelyVisible && grip.Bounds.Height > 0);
+        var start = view.Bounds(grip).Center;
+        var end = start.WithY(start.Y - 240);
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(start.WithY(start.Y - 120), RawInputModifiers.LeftMouseButton);
+        await SettleAsync();
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        window.MouseUp(end, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => viewport.Bounds.Height is >= 20 and <= 30);
+
+        var rate = Assert.Single(runspace.InspectorEntries, entry => entry.Name == "Rate");
+        var target = runspace.SelectedInspectorTarget;
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        var readSelected = view.Inspector.FindControl<Button>("InspectorReadSelectedButton")!;
+        view.List.ScrollIntoView(rate);
+        await UiTestHost.WaitForAsync(() => Fits(view.TryRow("Rate")));
+        view.Click(view.Row("Rate"));
+        AssertOwner();
+        Assert.False(Fits(view.TryRow("#Misc")));
+
+        view.Press(Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => view.TryRow("#Misc") is { IsFocused: true } && view.TryRow("Rate") is { IsSelected: true });
+        await SettleAsync();
+        AssertVisibleDisclosure();
+        AssertOwner();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-categorized-docked-focus-780.png", shell.ContentRoot)));
+
+        view.Press(Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => view.TryRow("#Misc") is
+            { IsFocused: true, DataContext: InspectorCategoryHeader { IsExpanded: false } });
+        await SettleAsync();
+        AssertVisibleDisclosure();
+        AssertOwner();
+
+        // Use the visible disclosure immediately; no extra scrolling or intermediate click.
+        view.Click(view.Disclosure("Misc"));
+        await UiTestHost.WaitForAsync(() => runspace.InspectorSheetItems.OfType<InspectorCategoryHeader>()
+            .Single(header => header.Name == "Misc").IsExpanded);
+        AssertOwner();
+
+        bool Fits(Control? control) => control is { Bounds.Height: > 0 } && view.Bounds(viewport).Contains(view.Bounds(control));
+
+        void AssertVisibleDisclosure()
+        {
+            var row = view.Row("#Misc");
+            Assert.True(row.IsFocused);
+            Assert.True(Fits(row),
+                $"Focused category {view.Bounds(row)} must fit in the actual scroll viewport {view.Bounds(viewport)}.");
+            Assert.True(Fits(view.Disclosure("Misc")));
+        }
+
+        void AssertOwner()
+        {
+            Assert.Same(target, runspace.SelectedInspectorTarget);
+            Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+            Assert.Same(rate, runspace.ActiveInspectorEntry);
+            Assert.Equal("$.Rate", runspace.SelectedPropertyPath);
+            Assert.False(readSelected.IsEffectivelyVisible); // CLR getter is not eligible for isolated Read Selected.
+        }
+
+        static Task SettleAsync() => Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background).GetTask();
     }
 
     private sealed class CategoryWorkbench
@@ -211,6 +321,7 @@ public sealed class InspectorCategoriesUiTests
         };
 
         public ListBoxItem Row(string name) => Assert.Single(Rows(), row => ItemName(row) == name);
+        public ListBoxItem? TryRow(string name) => Rows().SingleOrDefault(row => ItemName(row) == name);
         public Button Disclosure(string name) => Row("#" + name).GetVisualDescendants().OfType<Button>()
             .Single(button => button.Name == "InspectorCategoryDisclosure");
         public MenuItem Choice(string name) => Assert.Single(((MenuFlyout)Layout.Flyout!).Items.OfType<MenuItem>(),
