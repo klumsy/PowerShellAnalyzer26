@@ -488,7 +488,7 @@ public partial class DocumentEditorView : UserControl
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
-        DismissSignatureHelp();
+        OnSignatureInputChanged();
         DismissDataTip();
         if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
         {
@@ -518,7 +518,7 @@ public partial class DocumentEditorView : UserControl
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
-        DismissSignatureHelp();
+        OnSignatureInputChanged();
         if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
         {
             return;
@@ -669,11 +669,18 @@ public partial class DocumentEditorView : UserControl
     {
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
-        DismissSignatureHelp();
+        if (_trackedSignature is null || !Editor.TextArea.Selection.IsEmpty)
+        {
+            DismissSignatureHelp();
+        }
     }
 
     private async Task ShowCompletionAsync(bool automatic = false)
     {
+        if (automatic && _trackedSignature is not null)
+        {
+            return;
+        }
         if (!automatic)
         {
             CancelAliasExpansion();

@@ -62,7 +62,10 @@ internal static class StaticCommandSignatures
         var selected = compatible.FindIndex(static set => set.IsDefault);
         return new CommandSignatureHelp(command.Name, context.InvocationName,
             string.IsNullOrEmpty(command.ModuleName) ? null : command.ModuleName,
-            compatible.AsReadOnly(), Math.Max(0, selected));
+            compatible.AsReadOnly(), Math.Max(0, selected))
+        {
+            InvocationStartOffset = context.Command.Extent.StartOffset
+        };
     }
 
     public static CommandSignatureHelp? ProjectDraft(
@@ -98,7 +101,10 @@ internal static class StaticCommandSignatures
         }
 
         return compatible.Count == 0 ? null : new(name, context.InvocationName, moduleName, compatible.AsReadOnly(),
-            Math.Max(0, compatible.FindIndex(static set => set.IsDefault)), source);
+            Math.Max(0, compatible.FindIndex(static set => set.IsDefault)), source)
+        {
+            InvocationStartOffset = context.Command.Extent.StartOffset
+        };
     }
 
     private static BindingParameter ToBindingParameter(CommandParameterInfo parameter) =>

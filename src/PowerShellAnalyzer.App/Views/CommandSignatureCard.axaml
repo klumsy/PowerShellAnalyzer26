@@ -50,8 +50,15 @@
                      FontFamily="Cascadia Code, Menlo, Monaco, Consolas" AutomationProperties.Name="Command syntax"/>
         </StackPanel>
       </ScrollViewer>
-      <Border Grid.Row="2" IsVisible="{Binding HasActiveParameter}" Background="#193236"
-              CornerRadius="3" Padding="6,4" Margin="9,0,9,3">
+      <TextBlock Grid.Row="2" x:Name="SignatureRefreshStatus" Classes="signature-meta"
+                 IsVisible="{Binding IsRefreshing}" Text="Updating signature..." Margin="9,4,9,7"/>
+      <Border Grid.Row="2" Background="#193236" CornerRadius="3" Padding="6,4" Margin="9,0,9,3">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+            <Binding Path="HasActiveParameter"/>
+            <Binding Path="!IsRefreshing"/>
+          </MultiBinding>
+        </Border.IsVisible>
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7">
           <TextBlock x:Name="SignatureActiveParameter" Text="{Binding ActiveParameterLabel}" Foreground="#A9E2DD"
                      FontSize="11.5" FontWeight="SemiBold"/>

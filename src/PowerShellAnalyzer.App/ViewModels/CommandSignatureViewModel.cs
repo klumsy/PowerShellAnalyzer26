@@ -8,6 +8,8 @@ public sealed class CommandSignatureViewModel : ViewModelBase
 {
     private readonly CommandSignatureHelp _help;
     private int _selectedIndex;
+    private string? _preferredSetName;
+    private bool _isRefreshing;
 
     public CommandSignatureViewModel(CommandSignatureHelp help)
     {
@@ -19,11 +21,24 @@ public sealed class CommandSignatureViewModel : ViewModelBase
 
         _help = help;
         _selectedIndex = Math.Clamp(help.SelectedIndex, 0, help.Signatures.Count - 1);
-        PreviousSetCommand = new RelayCommand(() => ShiftSelection(-1), () => SelectedIndex > 0);
-        NextSetCommand = new RelayCommand(() => ShiftSelection(1), () => SelectedIndex + 1 < _help.Signatures.Count);
+        PreviousSetCommand = new RelayCommand(() => ShiftSelection(-1), () => !IsRefreshing && SelectedIndex > 0);
+        NextSetCommand = new RelayCommand(() => ShiftSelection(1), () => !IsRefreshing && SelectedIndex + 1 < _help.Signatures.Count);
     }
 
     public string CommandName => _help.CommandName;
+
+    public bool IsRefreshing
+    {
+        get => _isRefreshing;
+        internal set
+        {
+            if (SetProperty(ref _isRefreshing, value))
+            {
+                PreviousSetCommand.NotifyCanExecuteChanged();
+                NextSetCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
 
     public string Origin
     {
@@ -87,6 +102,25 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     public IRelayCommand PreviousSetCommand { get; }
     public IRelayCommand NextSetCommand { get; }
 
+    internal CommandSignatureViewModel WithRefreshedHelp(CommandSignatureHelp help)
+    {
+        var refreshed = new CommandSignatureViewModel(help);
+        if (_preferredSetName is not null)
+        {
+            for (var index = 0; index < help.Signatures.Count; index++)
+            {
+                if (string.Equals(help.Signatures[index].Name, _preferredSetName, StringComparison.OrdinalIgnoreCase))
+                {
+                    refreshed._selectedIndex = index;
+                    refreshed._preferredSetName = _preferredSetName;
+                    break;
+                }
+            }
+        }
+
+        return refreshed;
+    }
+
     public void ShiftSelection(int delta)
     {
         if (!SetProperty(ref _selectedIndex, Math.Clamp(_selectedIndex + delta, 0, _help.Signatures.Count - 1),
@@ -95,6 +129,7 @@ public sealed class CommandSignatureViewModel : ViewModelBase
             return;
         }
 
+        _preferredSetName = SelectedSignature.Name;
         OnPropertyChanged(nameof(SelectedSignature));
         OnPropertyChanged(nameof(Syntax));
         OnPropertyChanged(nameof(SetCounter));
