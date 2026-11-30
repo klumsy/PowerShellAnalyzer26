@@ -95,6 +95,7 @@ public sealed partial class MainWindowViewModel
         SetWatchStatus(runspace, $"Watch {(enabled ? "enabled" : "disabled")}: {entry.Expression}");
         EvaluateWatchNowCommand.NotifyCanExecuteChanged();
         RefreshWatchEntryCommand.NotifyCanExecuteChanged();
+        InvalidateDebuggerDataTips(runspace);
     }
 
     private void OnWatchFrameChanged(RunspaceTabViewModel runspace)
@@ -120,7 +121,6 @@ public sealed partial class MainWindowViewModel
             }
 
             runspace.IsWatchResumePending = true;
-            InvalidateDebuggerDataTips(runspace);
             InvalidateWatchContext(runspace);
             InvalidateCommandSuggestions(runspace);
             OnPropertyChanged(nameof(CanOpenQuickWatch));

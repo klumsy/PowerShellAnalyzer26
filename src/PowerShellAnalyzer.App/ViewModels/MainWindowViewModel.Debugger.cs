@@ -182,11 +182,11 @@ public sealed partial class MainWindowViewModel
 
     private void ApplyDebuggerStop(RunspaceTabViewModel runspace, DebugStopInfo stop)
     {
-        InvalidateDebuggerDataTips(runspace);
-        runspace.CurrentDebuggerStop = stop;
         runspace.IsApplyingDebuggerStop = true;
         try
         {
+            InvalidateDebuggerDataTips(runspace);
+            runspace.CurrentDebuggerStop = stop;
             runspace.IsWatchResumePending = false;
             if (runspace.IsDebuggerStopped)
             {
@@ -224,6 +224,8 @@ public sealed partial class MainWindowViewModel
             runspace.IsApplyingDebuggerStop = false;
         }
 
+        InvalidateDebuggerDataTips(runspace);
+
         if (ReferenceEquals(SelectedRunspace, runspace))
         {
             RefreshDebuggerExecutionMarker();
@@ -243,7 +245,6 @@ public sealed partial class MainWindowViewModel
 
         if (summary.DebugStopInfo is { } refreshedStop)
         {
-            InvalidateDebuggerDataTips(runspace);
             // Console commands refresh scope data, not the stop, selection, or editor location.
             var refreshedFrames = refreshedStop.CallStack.ToDictionary(frame => frame.Index);
             foreach (var frame in runspace.CallStackFrames)
@@ -256,6 +257,7 @@ public sealed partial class MainWindowViewModel
 
             InvalidateWatchContext(runspace);
             PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? refreshedStop.Locals);
+            InvalidateDebuggerDataTips(runspace);
             _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
         }
 
@@ -305,12 +307,12 @@ public sealed partial class MainWindowViewModel
 
     private void ClearDebuggerSourceStop(RunspaceTabViewModel runspace)
     {
-        InvalidateDebuggerDataTips(runspace);
         if (runspace.CurrentDebuggerStop is not null)
         {
             InvalidateInspectorSnapshot(runspace);
         }
         runspace.CurrentDebuggerStop = null;
+        InvalidateDebuggerDataTips(runspace);
         RetireDebuggerInspectorTargets(runspace);
         runspace.DebuggerStopReason = string.Empty;
         if (ReferenceEquals(SelectedRunspace, runspace))

@@ -57,6 +57,7 @@ public partial class DocumentEditorView : UserControl
         WireEditor();
         WireEditorMenu();
         WireDataTips();
+        WireEditorWatchPins();
         WireSignatureHelp();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
@@ -78,6 +79,7 @@ public partial class DocumentEditorView : UserControl
         GotoLinePanel.IsVisible = false;
         AttachToDocument(DataContext as DocumentTabViewModel);
         SyncFromViewModel();
+        InvalidateEditorWatchPins();
         ApplyOutline();
         UpdateActiveParseIssueFromCaret();
     }
@@ -217,6 +219,7 @@ public partial class DocumentEditorView : UserControl
         if (e.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath))
         {
             DismissDataTip();
+            InvalidateEditorWatchPins();
             if (_pausedCompletionWindowOwner is not null)
             {
                 DismissCompletion();

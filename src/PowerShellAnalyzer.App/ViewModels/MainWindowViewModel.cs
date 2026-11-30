@@ -347,8 +347,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         get => _selectedDocument;
         set
         {
+            var previousDocument = _selectedDocument;
             if (SetProperty(ref _selectedDocument, value))
             {
+                if (previousDocument is not null)
+                {
+                    previousDocument.PropertyChanged -= OnEditorWatchDocumentChanged;
+                }
+                if (value is not null && !_isDisposing)
+                {
+                    value.PropertyChanged += OnEditorWatchDocumentChanged;
+                }
                 Interlocked.Increment(ref _sourceRunIntent);
                 _fileExplorerRevealRevision++;
                 RefreshSourceNavigationState();
@@ -506,6 +515,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         void StopWorkspaceWork()
         {
             _pendingDebugRestart?.Cancellation.Cancel();
+            if (SelectedDocument is { } document)
+            {
+                document.PropertyChanged -= OnEditorWatchDocumentChanged;
+            }
             Documents.CollectionChanged -= OnRestartDocumentsChanged;
             ownedCleanup = StopOwnedScriptDebuggerAsync();
             _commandCompletionRefresh?.Cancel();
@@ -779,6 +792,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else if (args.PropertyName is nameof(RunspaceTabViewModel.IsWatchResumePending) or
                 nameof(RunspaceTabViewModel.PendingDebuggerCommand))
             {
+                InvalidateDebuggerDataTips(runspace);
                 ShowNextStatementCommand.NotifyCanExecuteChanged();
                 AddLocalToWatchCommand.NotifyCanExecuteChanged();
             }
@@ -1408,6 +1422,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         runspace.NotifyDebuggerWatchStateChanged();
+        RemoveInvalidEditorWatchPins(runspace);
     }
 
     private static void MarkWatchPinned(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry)

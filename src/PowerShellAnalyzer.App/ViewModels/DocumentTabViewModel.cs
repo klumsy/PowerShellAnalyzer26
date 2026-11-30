@@ -64,7 +64,15 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public string? WorkingCopyPath
     {
         get => _workingCopyPath;
-        set => SetProperty(ref _workingCopyPath, value);
+        set
+        {
+            if (_workingCopyPath == value)
+            {
+                return;
+            }
+            SourcePathRevision++;
+            SetProperty(ref _workingCopyPath, value);
+        }
     }
 
     public string DisplayTitle => IsDirty ? $"{Title}*" : Title;
@@ -361,6 +369,10 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         var previous = _text;
         _text = text;
         LastSavedText = text;
+        if ((sourcePath is not null && sourcePath != _sourcePath) || _workingCopyPath is not null)
+        {
+            SourcePathRevision++;
+        }
         _sourcePath = sourcePath ?? _sourcePath;
         _workingCopyPath = null;
         _isDirty = false;

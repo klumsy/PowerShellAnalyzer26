@@ -109,6 +109,7 @@ public partial class DebuggerToolView : UserControl
             _watchRunspace.PropertyChanged += OnWatchRunspacePropertyChanged;
         }
         Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(RestoreCallStackSelection, DispatcherPriority.Loaded);
     }
 
     private void OnPinnedWatchEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -193,6 +194,29 @@ public partial class DebuggerToolView : UserControl
             PinnedWatchList.SelectedItem is DebuggerWatchEntryViewModel entry && runspace.PinnedWatchEntries.Contains(entry))
         {
             runspace.SelectedWatchEntry = entry;
+        }
+    }
+
+    private void RestoreCallStackSelection()
+    {
+        if (_owner?.SelectedRunspace is { } runspace &&
+            ReferenceEquals(CallStackList.ItemsSource, runspace.VisibleCallStackFrames))
+        {
+            var frame = runspace.SelectedCallStackFrame;
+            CallStackList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty,
+                frame is not null && runspace.VisibleCallStackFrames.Contains(frame) ? frame : null);
+        }
+    }
+
+    private void OnCallStackSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        // A list reset during runspace rebinding is not a request to clear its stopped frame.
+        if (ReferenceEquals(e.Source, CallStackList) &&
+            _owner?.SelectedRunspace is { IsDebuggerStopped: true, IsApplyingDebuggerStop: false, IsWatchResumePending: false } runspace &&
+            ReferenceEquals(CallStackList.ItemsSource, runspace.VisibleCallStackFrames) &&
+            CallStackList.SelectedItem is DebuggerCallStackFrameViewModel frame && runspace.VisibleCallStackFrames.Contains(frame))
+        {
+            runspace.SelectedCallStackFrame = frame;
         }
     }
 

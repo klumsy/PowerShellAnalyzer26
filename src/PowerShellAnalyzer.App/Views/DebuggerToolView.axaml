@@ -186,7 +186,8 @@
                      AutomationProperties.HelpText="Select a frame to view its source and locals. Press Ctrl/Cmd+C here to copy frame details."
                      ToolTip.Tip="Ctrl/Cmd+C copies the selected frame's details."
                      ItemsSource="{Binding SelectedRunspace.VisibleCallStackFrames}"
-                     SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame}"
+                     SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame, Mode=OneWay}"
+                     SelectionChanged="OnCallStackSelectionChanged"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      MaxHeight="136">
               <ListBox.ItemTemplate>

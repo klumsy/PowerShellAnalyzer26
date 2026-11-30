@@ -117,6 +117,7 @@
                                    FontSize="13"
                                    Background="#0B1020"
                                    Foreground="#E2E8F0" />
+          <Canvas x:Name="EditorWatchPinOverlay" ClipToBounds="True" IsHitTestVisible="False"/>
           <Canvas x:Name="SignatureHelpOverlay" ClipToBounds="True"/>
         </Grid>
       </Border>

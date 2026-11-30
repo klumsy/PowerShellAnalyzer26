@@ -55,12 +55,14 @@ public partial class DocumentEditorView
         if (_dataTipOwner is not null)
         {
             _dataTipOwner.DebuggerDataTipsInvalidated += OnDataTipsInvalidated;
+            InvalidateEditorWatchPins();
         }
     }
 
     private void DetachDataTips()
     {
         DismissDataTip();
+        EditorWatchPinOverlay.Children.Clear();
         if (_dataTipOwner is not null)
         {
             _dataTipOwner.DebuggerDataTipsInvalidated -= OnDataTipsInvalidated;
@@ -68,7 +70,11 @@ public partial class DocumentEditorView
         }
     }
 
-    private void OnDataTipsInvalidated(object? sender, EventArgs e) => DismissDataTip();
+    private void OnDataTipsInvalidated(object? sender, EventArgs e)
+    {
+        DismissDataTip();
+        InvalidateEditorWatchPins();
+    }
 
     private void OnEditorHover(object? sender, PointerEventArgs e)
     {

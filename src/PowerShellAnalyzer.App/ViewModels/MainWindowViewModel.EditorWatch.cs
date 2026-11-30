@@ -5,7 +5,11 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     internal sealed record EditorWatchTarget(DocumentTabViewModel Document, RunspaceTabViewModel Runspace,
-        DebuggerCallStackFrameViewModel Frame, WatchContext Context, string Expression, DebugDataTip? Tip);
+        DebuggerCallStackFrameViewModel Frame, WatchContext Context, string Expression, DebugDataTip? Tip)
+    {
+        internal long TextRevision { get; } = Document.TextRevision;
+        internal long SourcePathRevision { get; } = Document.SourcePathRevision;
+    }
 
     private RunspaceTabViewModel? EditorWatchRunspace => !_isDisposing && SelectedRunspace is
         { IsDebuggerStopped: true, IsApplyingDebuggerStop: false, IsWatchResumePending: false, PendingDebuggerCommand: null,
@@ -32,8 +36,12 @@ public sealed partial class MainWindowViewModel
 
     internal bool IsCurrentEditorWatch(EditorWatchTarget target) =>
         ReferenceEquals(SelectedDocument, target.Document) && ReferenceEquals(EditorWatchRunspace, target.Runspace) &&
+        target.Document.TextRevision == target.TextRevision && target.Document.SourcePathRevision == target.SourcePathRevision &&
         ReferenceEquals(target.Runspace.SelectedCallStackFrame, target.Frame) && target.Context.IsCurrent(target.Runspace) &&
         (target.Tip is null || ReferenceEquals(GetDebuggerDataTips(target.Document)?.FindAtOffset(target.Tip.StartOffset), target.Tip));
+
+    private static DebuggerWatchEntryViewModel? FindEditorWatchEntry(EditorWatchTarget target) =>
+        target.Runspace.WatchEntries.FirstOrDefault(row => string.Equals(row.Expression, target.Expression, StringComparison.Ordinal));
 
     internal DebuggerWatchEntryViewModel? AddEditorWatch(EditorWatchTarget target)
     {
@@ -43,7 +51,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var runspace = target.Runspace;
-        var entry = runspace.WatchEntries.FirstOrDefault(row => string.Equals(row.Expression, target.Expression, StringComparison.Ordinal));
+        var entry = FindEditorWatchEntry(target);
         if (entry is null)
         {
             if (target.Tip is { } tip)

@@ -109,6 +109,22 @@ public partial class DocumentEditorView
                     }
                 };
                 menu.Items.Add(addWatch);
+                MenuItem? editorPin = null;
+                if (owner.CanPinEditorWatch(watch))
+                {
+                    editorPin = new MenuItem
+                    {
+                        Header = owner.IsEditorWatchPinned(watch) ? "Remove Editor Pin" : "Pin Watch in Editor"
+                    };
+                    editorPin.Click += (_, _) =>
+                    {
+                        if (editorPin.IsEnabled && CanAddWatch(watch))
+                        {
+                            owner.ToggleEditorWatchPin(watch);
+                        }
+                    };
+                    menu.Items.Add(editorPin);
+                }
                 owner.DebuggerDataTipsInvalidated += DisableWatch;
                 Editor.TextChanged += DisableWatch;
                 menu.Closed += (_, _) =>
@@ -117,7 +133,14 @@ public partial class DocumentEditorView
                     Editor.TextChanged -= DisableWatch;
                 };
 
-                void DisableWatch(object? sender, EventArgs args) => addWatch.IsEnabled = false;
+                void DisableWatch(object? sender, EventArgs args)
+                {
+                    addWatch.IsEnabled = false;
+                    if (editorPin is not null)
+                    {
+                        editorPin.IsEnabled = false;
+                    }
+                }
             }
             if (target is not null)
             {
