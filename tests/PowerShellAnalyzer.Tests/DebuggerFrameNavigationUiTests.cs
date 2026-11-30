@@ -1,6 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -28,6 +31,11 @@ public sealed class DebuggerFrameNavigationUiTests
         await using var shell = await LaunchAsync(sessions);
         var vm = shell.ViewModel;
         var runspace = Assert.Single(vm.Runspaces);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.Window.Width = 1024;
+            shell.Window.Height = 720;
+        });
         var entry = await OpenEntryWithBreakpointsAsync(vm, sessions[runspace], 2);
 
         await vm.DebugDocumentCommand.ExecuteAsync(null);
@@ -42,14 +50,18 @@ public sealed class DebuggerFrameNavigationUiTests
         Assert.DoesNotContain(vm.Documents, document => document.SourcePath == CallerPath);
 
         var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
-        shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var debuggerToggle = shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!;
+        await ClickAsync(shell.Window, debuggerToggle);
         var stack = debugger.FindControl<ListBox>("CallStackList")!;
         var activeFrame = runspace.SelectedCallStackFrame;
         var callerFrame = Assert.Single(runspace.CallStackFrames, frame => frame.FrameInfo.ScriptPath == CallerPath);
         Assert.True(callerFrame.Index > activeFrame.Index);
         Assert.Equal(3, callerFrame.FrameInfo.Line);
 
-        stack.SelectedItem = callerFrame;
+        ListBoxItem? FindCallerRow() => stack.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault(row =>
+            ReferenceEquals(row.DataContext, callerFrame) && row.IsEffectivelyVisible && row.Bounds.Height > 0);
+        await UiTestHost.WaitForAsync(() => FindCallerRow() is not null);
+        await ClickAsync(shell.Window, FindCallerRow()!);
         await UiTestHost.WaitForAsync(() => vm.SelectedDocument is { CaretLine: 3 } document && document.SourcePath == CallerPath);
         var caller = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
         await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants().OfType<TextEditor>()
@@ -58,7 +70,9 @@ public sealed class DebuggerFrameNavigationUiTests
         Assert.Equal(2, leaf.CurrentExecutionLine);
         Assert.Equal(stoppedLocation, runspace.DebugLocation);
         Assert.Same(callerFrame, runspace.SelectedCallStackFrame);
+        Assert.True(stack.IsKeyboardFocusWithin);
         Assert.Contains(runspace.DebuggerLocals, local => local.Name == "callerValue");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-caller-source.png", shell.ContentRoot)));
 
         var savedText = caller.Text;
         caller.Text += "\n# Unsaved edit";
@@ -90,6 +104,13 @@ public sealed class DebuggerFrameNavigationUiTests
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && leaf.CurrentExecutionLine is null);
         Assert.Equal(savedText, await File.ReadAllTextAsync(CallerPath, TestContext.Current.CancellationToken));
     }
+
+    private static Task ClickAsync(Window window, Control control) => Dispatcher.UIThread.InvokeAsync(() =>
+    {
+        var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+    }).GetTask();
 
     [AvaloniaFact]
     public async Task MissingCallerSourceRemainsSelectableAndReportsUnavailableSource()
