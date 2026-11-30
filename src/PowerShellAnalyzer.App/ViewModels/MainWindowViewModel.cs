@@ -14,6 +14,7 @@ using LiveChartsCore.Defaults;
 using LiveChartsCore.Measure;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
@@ -3276,6 +3277,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
+    internal bool IsCommandCompletionRefreshPending => _commandCompletionRefresh is not null;
+
     public Task ForceRefreshCommandSuggestionsAsync(CancellationToken cancellationToken = default)
     {
         return SelectedRunspace is { } runspace
@@ -3330,6 +3333,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             if (debounce)
             {
                 await Task.Delay(150, refresh.Token);
+                // The SDK can offer a zero-width ::Member insertion before an existing ::Member.
+                if (stop is null && !runspace.IsBusy && cursor > 0 && cursor < text.Length && text[cursor - 1] == ']' &&
+                    await Task.Run(() => EditorCompletionTrigger.IsOccupiedStaticMemberSlot(text, cursor), refresh.Token))
+                {
+                    return;
+                }
             }
 
             if (stop is not null)

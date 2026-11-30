@@ -86,13 +86,23 @@ internal static class EditorCompletionTrigger
         };
     }
 
+    public static bool IsOccupiedStaticMemberSlot(string text, int caret)
+    {
+        var next = SkipHorizontalWhitespace(text, caret);
+        if (!text.AsSpan(next).StartsWith("::", StringComparison.Ordinal) ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(text, out _, out _) is not { } script)
+        {
+            return false;
+        }
+
+        // The SDK inserts at the receiver end even if whitespace makes the suffix a separate token.
+        return script.Find(node => node is TypeExpressionAst type && type.Extent.EndOffset == caret &&
+            (next > caret || GetMemberAccess(type) is { Static: true }), searchNestedScriptBlocks: true) is not null;
+    }
+
     private static bool OpensStaticMemberSlot(ScriptBlockAst script, string text, int caret)
     {
-        var next = caret;
-        while (next < text.Length && text[next] is ' ' or '\t')
-        {
-            next++;
-        }
+        var next = SkipHorizontalWhitespace(text, caret);
 
         // Don't insert before an existing member, cast operand or adjacent comment.
         if (next < text.Length && text[next] is not ('\r' or '\n' or '|' or ';' or ',' or ')' or '}' or ']') &&
@@ -102,9 +112,21 @@ internal static class EditorCompletionTrigger
         }
 
         // Type constraints, inner generic/array brackets and subscripts aren't receivers.
-        return script.Find(node => node is TypeExpressionAst type && type.Extent.EndOffset == caret &&
-            !(type.Parent is MemberExpressionAst member && ReferenceEquals(member.Expression, type)),
+        return script.Find(node => node is TypeExpressionAst type && type.Extent.EndOffset == caret && GetMemberAccess(type) is null,
             searchNestedScriptBlocks: true) is not null;
+    }
+
+    private static MemberExpressionAst? GetMemberAccess(TypeExpressionAst type) =>
+        type.Parent is MemberExpressionAst member && ReferenceEquals(member.Expression, type) ? member : null;
+
+    private static int SkipHorizontalWhitespace(string text, int offset)
+    {
+        while (offset < text.Length && text[offset] is ' ' or '\t')
+        {
+            offset++;
+        }
+
+        return offset;
     }
 
     private static bool IsBlockCommentHelpPosition(string text, int commentStart, int caret)

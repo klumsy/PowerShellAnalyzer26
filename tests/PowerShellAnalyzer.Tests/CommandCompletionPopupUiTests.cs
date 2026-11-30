@@ -14,6 +14,64 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class CommandCompletionPopupUiTests
 {
+    [AvaloniaTheory]
+    [InlineData("::Now", false)]
+    [InlineData(" ::Now", false)]
+    [InlineData(" \t::Now", false)]
+    [InlineData(" | Get-Member # keep", true)]
+    public async Task TypingClosingTypeBracketOnlyOffersStaticMembersAtAnEmptySlot(string suffix, bool emptySlot)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        const string receiver = "[datetime]";
+        var caret = receiver.Length;
+        var draft = receiver + suffix;
+        var native = await runspace.Session.CompleteAsync(draft, caret, TestContext.Current.CancellationToken);
+        var now = Assert.Single(native, item => item.CompletionText == "::Now");
+        Assert.Equal(caret, now.ReplacementIndex);
+        Assert.Equal(0, now.ReplacementLength);
+
+        // Wait for the actual debounced refresh to settle, including the no-publication case.
+        SetDraft(commandBox, receiver[..^1] + suffix, caret - 1);
+        await UiTestHost.WaitForAsync(() => !vm.IsCommandCompletionRefreshPending);
+        Assert.True(commandBox.IsFocused);
+        shell.Window.KeyTextInput("]");
+        Assert.Equal(draft, commandBox.Text);
+        Assert.Equal(caret, commandBox.CaretIndex);
+        Assert.Equal((draft, caret), (runspace.CommandText, runspace.CommandCaretIndex));
+        Assert.True(vm.IsCommandCompletionRefreshPending);
+        await UiTestHost.WaitForAsync(() => !vm.IsCommandCompletionRefreshPending);
+
+        if (emptySlot)
+        {
+            await UiTestHost.WaitForAsync(() => popup.IsOpen);
+            Assert.Equal(native.Select(item => item.CompletionText), runspace.CommandSuggestions.Select(item => item.CompletionText));
+            for (var index = 0; native[index] != now; index++)
+            {
+                Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+            }
+            Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+            Assert.Equal(receiver + now.CompletionText + suffix, commandBox.Text);
+            Assert.Equal(caret + now.CompletionText.Length, commandBox.CaretIndex);
+            Assert.False(popup.IsOpen);
+        }
+        else
+        {
+            Assert.False(popup.IsOpen);
+            Assert.Empty(runspace.CommandSuggestions);
+            Assert.Equal(draft, commandBox.Text);
+            Assert.Equal(caret, commandBox.CaretIndex);
+
+            RequestCompletion(shell.Window);
+            await UiTestHost.WaitForAsync(() => popup.IsOpen);
+            Assert.Contains(runspace.CommandSuggestions, item => item.CompletionText == now.CompletionText);
+        }
+
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
     [AvaloniaFact]
     public async Task PopupAnchorsAtCaretWithoutMovingTranscriptAndFitsNarrowWindow()
     {
