@@ -939,7 +939,7 @@
                                            Series="{Binding SelectedRunspace.ChartCartesianSeries}"
                                            XAxes="{Binding SelectedRunspace.ChartXAxes}"
                                            YAxes="{Binding SelectedRunspace.ChartYAxes}"
-                                           LegendPosition="Right"/>
+                                           LegendPosition="Top" LegendTextSize="11"/>
                         <lc:PieChart IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
                                      Series="{Binding SelectedRunspace.ChartPieSeries}"
                                      LegendPosition="Right"/>

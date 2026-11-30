@@ -3666,15 +3666,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (selectedKind == ChartKind.Scatter && projection.UsesScatterCoordinates)
         {
-            runspace.ChartXAxes = [new Axis { Name = "X" }];
+            runspace.ChartXAxes = [new Axis { Name = "X", TextSize = 11, NameTextSize = 12 }];
         }
         else
         {
             var labels = projection.Series.FirstOrDefault()?.Points.Select(static point => point.Label).ToArray() ?? [];
-            runspace.ChartXAxes = [new Axis { Labels = labels }];
+            runspace.ChartXAxes =
+            [
+                new Axis { Labels = labels, TextSize = 11, Padding = new(2), LabelsDensity = 1.15f, MinSeparators = 1 }
+            ];
         }
 
-        runspace.ChartYAxes = [new Axis { Name = "Value" }];
+        runspace.ChartYAxes = [new Axis { Name = "Value", TextSize = 11, NameTextSize = 12 }];
     }
 
     private static ISeries[] BuildColumnSeries(ChartProjection projection) =>

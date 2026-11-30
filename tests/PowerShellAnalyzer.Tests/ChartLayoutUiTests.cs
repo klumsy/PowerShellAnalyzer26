@@ -7,6 +7,8 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
+using LiveChartsCore.Drawing;
+using LiveChartsCore.Measure;
 using LiveChartsCore.SkiaSharpView.Avalonia;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
@@ -65,6 +67,7 @@ public sealed class ChartLayoutUiTests
 
             var originalHeight = header.Bounds.Height;
             var plot = views.GetVisualDescendants().OfType<CartesianChart>().Single();
+            Assert.Equal(LegendPosition.Top, plot.LegendPosition);
             foreach (var width in new[] { 800, 1440 })
             {
                 window.Width = width;
@@ -87,6 +90,13 @@ public sealed class ChartLayoutUiTests
                         Math.Abs(plot.CoreChart.ControlSize.Width - plot.Bounds.Width) <= 1 &&
                         plot.CoreCanvas.IsValid && plot.CoreCanvas.DrawablesCount > 0;
                 });
+                var axis = Assert.Single(plot.XAxes);
+                Assert.Equal(new[] { "North, A", "South", "West" }, axis.Labels);
+                var tickSpacing = Math.Abs(plot.ScaleDataToPixels(new LvcPointD(1, 0)).X -
+                    plot.ScaleDataToPixels(new LvcPointD(0, 0)).X);
+                var labelWidth = axis.GetPossibleSize(plot.CoreChart).Width;
+                Assert.True(labelWidth > 0 && tickSpacing >= labelWidth + 2,
+                    $"At {width}px, {axis.TextSize:F1}px labels measure {labelWidth:F1}px with {tickSpacing:F1}px between ticks.");
                 Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"chart-populated-{width}.png", shell.ContentRoot)));
             }
 
