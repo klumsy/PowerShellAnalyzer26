@@ -18,6 +18,8 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession : IPowerShellSession
 {
+    private const string UnverifiedCallerScope = "PowerShell could not verify the selected caller's scope. Select the stopped frame to evaluate code.";
+
     private static readonly Regex AnsiSequenceRegex = new(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
     private static readonly ObjectDisplayTextService CapturedOutputLabels = new();
     // These whole-line commands must reach the debugger without the caller-scope wrapper.
@@ -1059,9 +1061,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             if (mode == DebuggerWatchEvaluationMode.Explicit)
             {
-                return _attachedStopDebugger is null
-                    ? EvaluatePausedWatchWhileStopped(expression, frameIndex)
-                    : new DebuggerWatchResult([], ["Use the Debug Console to evaluate code in the attached runspace."]);
+                if (_attachedStopDebugger is not null)
+                {
+                    return new DebuggerWatchResult([], ["Use the Debug Console to evaluate code in the attached runspace."]);
+                }
+
+                return IsUnverifiedCallerScope(frameIndex)
+                    ? new DebuggerWatchResult([], [UnverifiedCallerScope])
+                    : EvaluatePausedWatchWhileStopped(expression, frameIndex);
             }
 
             DebuggerWatchResult ReadStored() => AutomaticWatchExpression.Read(parsed,
@@ -2070,10 +2077,6 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         var isResume = isDetach || NativeDebuggerResumeCommands.Contains(trimmedCommand);
         var attachedCallerFrame = _attachedStopDebugger is not null && frameIndex != _currentDebugStopInfo?.ActiveFrameIndex;
-        var commandTextToRun = isResume
-            ? trimmedCommand
-            : _attachedStopDebugger is not null || frameIndex <= 0 ? commandText : BuildFrameScopedDebuggerScript(commandText, frameIndex + 1);
-        var command = new PSCommand().AddScript(commandTextToRun, useLocalScope: true);
         var outputObjects = new List<object?>();
         var errors = new List<string>();
         DebugStopInfo? updatedStopInfo = null;
@@ -2082,10 +2085,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         try
         {
-            if (attachedCallerFrame && !isResume)
+            if (!isResume)
             {
-                throw new InvalidOperationException("Select the stopped frame to evaluate a command in the attached runspace.");
+                if (attachedCallerFrame)
+                {
+                    throw new InvalidOperationException("Select the stopped frame to evaluate a command in the attached runspace.");
+                }
+                if (_attachedStopDebugger is null && IsUnverifiedCallerScope(frameIndex))
+                {
+                    throw new InvalidOperationException(UnverifiedCallerScope);
+                }
             }
+
+            var commandTextToRun = isResume
+                ? trimmedCommand
+                : _attachedStopDebugger is not null || frameIndex <= 0 ? commandText : BuildFrameScopedDebuggerScript(commandText, frameIndex + 1);
+            var command = new PSCommand().AddScript(commandTextToRun, useLocalScope: true);
             resumeAction = _runspace.Debugger.ProcessCommand(command, output).ResumeAction switch
             {
                 DebuggerResumeAction.Continue => DebugResumeActionKind.Continue,
@@ -2311,6 +2326,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
             .GroupBy(static local => local.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(static group => group.Key, static group => group.Last().RawValue, StringComparer.OrdinalIgnoreCase);
     }
+
+    // The stopped frame uses native evaluation directly. Caller evaluation copies a
+    // numbered scope, which is only safe after verifying its invocation at this stop.
+    private bool IsUnverifiedCallerScope(int frameIndex) => frameIndex > 0 &&
+        _currentDebugStopInfo?.CallStack.Any(frame => frame.Index == frameIndex && frame.HasVerifiedLocalScope) != true;
 
     private static string BuildFrameScopedDebuggerScript(string commandText, int scopeIndex) =>
         $$"""
