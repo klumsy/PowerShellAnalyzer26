@@ -1,0 +1,9 @@
+# Editor completion guard
+
+The editor uses the selected runspace's native SDK completion. A separate editor-only path can add suggestions for supported function declarations above the caret in the current document. It does not index other documents or change the command bar.
+
+Before any extra draft parse, a lexical check can rule out declaration words in ordinary ASCII comments and complete single-quoted or non-interpolated double-quoted strings at whitespace boundaries. It can also distinguish commas in a complete, flat generic type such as `[System.ValueTuple[int,int]]` from assembly qualification. In this form the generic arguments are unbracketed names, whose commas are separators in the [PowerShell parser](https://github.com/PowerShell/PowerShell/blob/v7.7.0/src/System.Management.Automation/engine/parser/Parser.cs#L1258-L1343). The guard does not resolve types.
+
+This is a conservative subset, not a tokenizer. Here-strings, interpolation, continuation backticks, smart quotes, unfinished quotes, `#requires` directives, and more complex bracket syntax can keep a buffer on the older conservative path. In particular, the generic exemption does not apply to nested or individually bracketed generic arguments, or to a buffer with another comma within brackets. The checks for possible `using module`, `using assembly`, and DSC `configuration` remain unchanged for potentially drafted buffers, even when those spellings are in inert text.
+
+If a declaration spelling is proven inert but the text still fails the discovery check, automatic completion and comment-help probing do not parse it. An explicit completion request can still go straight to the native SDK, as it would without the inert spelling. Extra draft and trigger parses isolate inherited dynamic keyword callbacks. Native SDK completion is not a sandbox and may run registered completers or perform native discovery.

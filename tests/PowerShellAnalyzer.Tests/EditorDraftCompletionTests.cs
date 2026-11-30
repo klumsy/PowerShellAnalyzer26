@@ -8,6 +8,45 @@ public sealed class EditorDraftCompletionTests
     private const string Definition = "function Get-PsaDraftWidget { param([string]$Destination, [string]$Detail) }\r\n";
 
     [Theory]
+    [InlineData("# function mention only")]
+    [InlineData("<#\nfunction in a block comment\n#>")]
+    [InlineData("'function isn''t a declaration'")]
+    [InlineData("$label = \"function in ordinary quoted text\"")]
+    public async Task InertDeclarationWordsPreserveNativeGenericMemberResults(string preface)
+    {
+        await using var session = new PowerShellSession("editor-native-generic");
+        const string query = "[System.ValueTuple[int,int]]::new(1,2).Ite";
+        var text = preface + "\r\n" + query;
+        var native = await session.CompleteAsync(text + " | Out-Null", text.Length, Token);
+
+        Assert.Equal(["Item1", "Item2"], native.Select(item => item.CompletionText));
+        Assert.All(native, item =>
+        {
+            Assert.Equal(text.Length - 3, item.ReplacementIndex);
+            Assert.Equal(3, item.ReplacementLength);
+        });
+        Assert.Equal(native, await EditorAsync(session, text + "^ | Out-Null"));
+    }
+
+    [Theory]
+    [InlineData("Get-PsaDr^", "Get-PsaDraftWidget")]
+    [InlineData("Get-PsaDraftWidget -Des^", "-Destination")]
+    public async Task ARealDraftCanContainAPlainGenericType(string query, string expected)
+    {
+        await using var session = new PowerShellSession("editor-draft-generic");
+        const string source = """
+            function Get-PsaDraftWidget {
+                param([string]$Destination)
+                [System.ValueTuple[int, System.Int32]]::new(1, 2)
+            }
+            """;
+
+        var item = Assert.Single(await EditorAsync(session, source + "\n" + query));
+        Assert.Equal(expected, item.CompletionText);
+        Assert.Contains("draft function", item.ToolTip, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData("Get-PsaDr^Typo | Out-Null", "Get-PsaDrTypo", CompletionKind.Command, "Get-PsaDraftWidget")]
     [InlineData("'unused' | Get-PsaD^ | Out-Null", "Get-PsaD", CompletionKind.Command, "Get-PsaDraftWidget")]
     [InlineData("Get-PsaDraftWidget -Des^Typo | Out-Null", "-DesTypo", CompletionKind.ParameterName, "-Destination")]

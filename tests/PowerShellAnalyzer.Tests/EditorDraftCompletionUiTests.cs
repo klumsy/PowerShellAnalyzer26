@@ -20,6 +20,32 @@ public sealed class EditorDraftCompletionUiTests
         """;
     private const string Suffix = " | Out-Null # keep this";
 
+    [AvaloniaFact]
+    public async Task CommentMentionDoesNotHideNativeGenericMembersWhenTyping()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1080;
+        shell.Window.Height = 780;
+        var document = shell.ViewModel.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        const string before = "# A function mention is not a declaration\n[System.ValueTuple[int,int]]::new(1,2).";
+        document.Text = before + "It" + Suffix;
+        document.CaretOffset = before.Length + 2;
+        Assert.True(view.FocusEditor());
+
+        shell.Window.KeyTextInput("e");
+        await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants()
+            .OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        Assert.Equal(["Item1", "Item2"], view.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-native-generic-completion.png", shell.ContentRoot)));
+
+        shell.Window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Assert.Equal(before + "Item2" + Suffix, document.Text);
+        Assert.Equal(before.Length + "Item2".Length, document.CaretOffset);
+        Assert.False(view.IsCompletionWindowOpen);
+    }
+
     [AvaloniaTheory]
     [InlineData("$value = Get-PsaDraftWidget\n$value", ".")]
     [InlineData("Get-PsaDraftWidget | Select-Object -Property", " ")]

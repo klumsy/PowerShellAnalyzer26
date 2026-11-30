@@ -80,7 +80,9 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     }
 
     internal static bool CanParseWithoutDiscovery(string source) =>
-        !DiscoveryKeyword.IsMatch(source) && !MayProbeAssembly(source);
+        !MayDiscoverFromKeyword(source) && !MayProbeAssembly(source);
+
+    internal static bool MayDiscoverFromKeyword(string source) => DiscoveryKeyword.IsMatch(source);
 
     internal static ScriptBlockAst? ParseWithoutDiscovery(string source) =>
         ParseWithoutDiscovery(source, out _, out _);

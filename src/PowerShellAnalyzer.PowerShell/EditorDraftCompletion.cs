@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Models;
 
@@ -7,23 +6,20 @@ namespace PowerShellAnalyzer.PowerShell;
 internal static class EditorDraftCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
-    private static readonly Regex DeclarationKeyword = new(
-        @"(?:^|[^\p{L}\p{Nd}_-])(?:function|filter|workflow)(?:$|[^\p{L}\p{Nd}_-])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-
-    internal static bool MayContainDeclaration(string source) => DeclarationKeyword.IsMatch(source);
-
     public static CompletionItem[] Complete(string source, int caret, Func<string, int, CompletionItem[]> complete,
         Func<string, bool> hasLiveCommand, CancellationToken cancellationToken)
     {
-        // Avoid a second parse on native-only inputs (including DSC and using completion).
-        if (!MayContainDeclaration(source))
+        switch (EditorCompletionGuard.Classify(source))
         {
-            return LineCommentHelpCompletion.Complete(source, caret, complete) ?? complete(source, caret);
+            case EditorCompletionGuard.Route.Native:
+                return LineCommentHelpCompletion.Complete(source, caret, complete) ?? complete(source, caret);
+            case EditorCompletionGuard.Route.NativeWithoutExtraParsing:
+                return complete(source, caret);
+            case EditorCompletionGuard.Route.Decline:
+                return [];
         }
 
-        // The native parser can perform discovery, too. Don't hand it a guarded draft.
-        if (CommandSignatureContext.ParseWithoutDiscovery(source, out var tokens, out var errors) is not { } script)
+        if (CommandSignatureContext.ParseWithIsolatedDynamicKeywords(source, out var tokens, out var errors) is not { } script)
         {
             return [];
         }

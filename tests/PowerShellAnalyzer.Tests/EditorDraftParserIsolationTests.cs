@@ -10,6 +10,8 @@ public sealed class EditorDraftParserIsolationTests
     [Theory]
     [InlineData("function Get-PsaDraft {}\nPsaAuditKeyword {}\nGet-PsaDr", true)]
     [InlineData("function Get-PsaDraft {}\nPsaAuditKeyword {}\n$value.", false)]
+    [InlineData("function Get-PsaDraft { [System.ValueTuple[int,int]]::new(1,2) }\nPsaAuditKeyword {}\nGet-PsaDr", true)]
+    [InlineData("\"$($(function Get-PsaDraft {}; PsaAuditKeyword {}))\"\n$value.", false)]
     public void GuardedSdkPassClearsAmbientKeywordsWithBothProjectedAndOriginalSource(string source, bool projected)
     {
         WithKeyword((keyword, count) =>
@@ -62,12 +64,14 @@ public sealed class EditorDraftParserIsolationTests
         });
     }
 
-    [Fact]
-    public void NativeOnlySdkPassKeepsTheOriginalParserEnvironment()
+    [Theory]
+    [InlineData("PsaAuditKeyword {}\nusing ")]
+    [InlineData("# function mention only\nPsaAuditKeyword {}\n[System.ValueTuple[int,int]]::new(1,2).Ite")]
+    [InlineData("'just a function mention'\nPsaAuditKeyword {}\n[System.ValueTuple[int,int]]::new(1,2).Ite")]
+    public void NativeOnlySdkPassKeepsTheOriginalParserEnvironment(string source)
     {
         WithKeyword((keyword, count) =>
         {
-            const string source = "PsaAuditKeyword {}\nusing ";
             var calls = 0;
             EditorDraftCompletion.Complete(source, source.Length, (text, caret) =>
             {
@@ -89,6 +93,12 @@ public sealed class EditorDraftParserIsolationTests
     [InlineData("using assembly './not-loaded.dll'")]
     [InlineData("configuration PsaExample {}")]
     [InlineData("[System.Int32, PsaAbsentAssembly]")]
+    [InlineData("[System.ValueTuple[int,int], PsaAbsentAssembly]")]
+    [InlineData("[System.ValueTuple[[System.Int32, PsaAbsentAssembly],int]]")]
+    [InlineData("[System.ValueTuple[int,int]]; [System.Int32, PsaAbsentAssembly]")]
+    [InlineData("\"$($( [System.Int32, PsaAbsentAssembly] ))\"; [System.ValueTuple[int,int]]")]
+    [InlineData("using `\n<# separator #> assembly './not-loaded.dll'; [System.ValueTuple[int,int]]")]
+    [InlineData("#requires -Modules ([System.Int32, PsaAbsentAssembly])\n[System.ValueTuple[int,int]]")]
     public void PossibleDraftDiscoveryDeclinesBeforeSdkOrTriggerParsing(string discovery)
     {
         var source = discovery + "\nfunction Get-PsaDraft {}\nGet-PsaDr";
@@ -96,6 +106,42 @@ public sealed class EditorDraftParserIsolationTests
             static (_, _) => throw new InvalidOperationException("Guarded source reached the SDK"),
             static _ => false, TestContext.Current.CancellationToken));
         Assert.False(EditorCompletionTrigger.IsEligible(source, source.Length));
+    }
+
+    [Theory]
+    [InlineData("\"$($(function Get-PsaDraft {}; [System.Int32, PsaAbsentAssembly]))\"")]
+    [InlineData("\"$($(function Get-PsaDraft {}; configuration PsaExample {}))\"")]
+    [InlineData("\"$($(function Get-PsaDraft {}; using module './not-loaded.psm1'))\"")]
+    [InlineData("@\"\n$($(function Get-PsaDraft {}; [System.Int32, PsaAbsentAssembly]))\n\"@")]
+    public void InterpolationCannotProveThatDeclarationOrDiscoverySyntaxIsInert(string preface)
+    {
+        var source = preface + "\nGet-PsaDr";
+        Assert.Equal(EditorCompletionGuard.Route.Decline, EditorCompletionGuard.Classify(source));
+        Assert.Empty(EditorDraftCompletion.Complete(source, source.Length,
+            static (_, _) => throw new InvalidOperationException("Uncertain source reached the SDK"),
+            static _ => false, TestContext.Current.CancellationToken));
+        Assert.False(EditorCompletionTrigger.IsEligible(source, source.Length));
+    }
+
+    [Theory]
+    [InlineData("using module './not-loaded.psm1'")]
+    [InlineData("using assembly './not-loaded.dll'")]
+    [InlineData("configuration PsaExample {}")]
+    [InlineData("[System.Int32, PsaAbsentAssembly]")]
+    public void ProvenFalseDeclarationAllowsOneNativeRequestButNoExtraParse(string preface)
+    {
+        var source = "# function mention only\n" + preface + "\n# .SYN";
+        Assert.Equal(EditorCompletionGuard.Route.NativeWithoutExtraParsing, EditorCompletionGuard.Classify(source));
+        Assert.False(EditorCompletionTrigger.IsEligible(source, source.Length));
+        var calls = 0;
+        EditorDraftCompletion.Complete(source, source.Length, (text, caret) =>
+        {
+            calls++;
+            Assert.Equal(source, text);
+            Assert.Equal(source.Length, caret);
+            return [];
+        }, static _ => false, TestContext.Current.CancellationToken);
+        Assert.Equal(1, calls);
     }
 
     private static void WithKeyword(Action<DynamicKeyword, Func<int>> test)

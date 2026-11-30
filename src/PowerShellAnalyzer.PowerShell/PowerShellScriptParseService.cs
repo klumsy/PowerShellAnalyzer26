@@ -8,10 +8,18 @@ public sealed class PowerShellScriptParseService : IScriptParseService
 {
     // The trigger's extra parse must not inherit callbacks from a previous parse
     // on the worker. Native-only buffers still use the normal parser for DSC/using.
-    public static ScriptBlockAst? ParseEditorCompletionTrigger(string scriptText, out Token[] tokens, out ParseError[] errors) =>
-        EditorDraftCompletion.MayContainDeclaration(scriptText)
-            ? CommandSignatureContext.ParseWithoutDiscovery(scriptText, out tokens, out errors)
-            : CommandSignatureContext.ParseWithIsolatedDynamicKeywords(scriptText, out tokens, out errors);
+    public static ScriptBlockAst? ParseEditorCompletionTrigger(string scriptText, out Token[] tokens, out ParseError[] errors)
+    {
+        if (EditorCompletionGuard.Classify(scriptText) is
+            EditorCompletionGuard.Route.Decline or EditorCompletionGuard.Route.NativeWithoutExtraParsing)
+        {
+            tokens = [];
+            errors = [];
+            return null;
+        }
+
+        return CommandSignatureContext.ParseWithIsolatedDynamicKeywords(scriptText, out tokens, out errors);
+    }
 
     public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
         Task.Run(() =>
