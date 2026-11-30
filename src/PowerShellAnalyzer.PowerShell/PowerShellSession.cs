@@ -138,11 +138,12 @@ public sealed class PowerShellSession : IPowerShellSession
             var record = powerShell.Streams.Progress[eventArgs.Index];
             WriteEvent(channel.Writer, new ProgressUpdatedEvent(
                 new ProgressUpdate(
-                    eventArgs.Index,
+                    record.ActivityId,
                     record.Activity,
                     record.StatusDescription,
                     record.PercentComplete,
-                    record.SecondsRemaining),
+                    record.SecondsRemaining,
+                    record.RecordType == ProgressRecordType.Completed),
                 DateTimeOffset.UtcNow));
         };
 

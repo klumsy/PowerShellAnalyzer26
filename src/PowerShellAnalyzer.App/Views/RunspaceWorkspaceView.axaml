@@ -116,11 +116,20 @@
                     Orientation="Horizontal"
                     Spacing="6"
                     VerticalAlignment="Center">
-          <TextBlock Text="{Binding SelectedRunspace.CurrentProgress}"
-                     FontSize="9"
-                     MaxWidth="120"
-                     Opacity="0.72"
-                     TextTrimming="CharacterEllipsis"/>
+          <Grid RowDefinitions="Auto,Auto" RowSpacing="2"
+                Width="112"
+                ClipToBounds="True"
+                IsVisible="{Binding SelectedRunspace.HasProgress}"
+                ToolTip.Tip="{Binding SelectedRunspace.ProgressText}">
+            <TextBlock Text="{Binding SelectedRunspace.ProgressText}"
+                       FontSize="9" Opacity="0.82" TextTrimming="CharacterEllipsis"/>
+            <ProgressBar x:Name="RunspaceProgressBar" Grid.Row="1"
+                         Height="4"
+                         MinWidth="0"
+                         AutomationProperties.Name="{Binding SelectedRunspace.ProgressText}"
+                         Value="{Binding SelectedRunspace.ProgressPercent}"
+                         IsIndeterminate="{Binding SelectedRunspace.IsProgressIndeterminate}"/>
+          </Grid>
           <Button Classes="compact" Content="New" Command="{Binding NewRunspaceCommand}"/>
         </StackPanel>
       </Grid>

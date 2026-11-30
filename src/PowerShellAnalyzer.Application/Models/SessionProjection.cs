@@ -8,6 +8,7 @@ public sealed class SessionProjection
     private readonly StringBuilder _consoleBuilder = new();
     private readonly List<string> _errors = [];
     private readonly List<object?> _outputObjects = [];
+    private readonly ProgressActivityTracker _progress = new();
 
     public ObservableCollection<SessionEvent> Events { get; } = [];
 
@@ -17,7 +18,7 @@ public sealed class SessionProjection
 
     public IReadOnlyList<object?> OutputObjects => _outputObjects;
 
-    public ProgressUpdate? LastProgress { get; private set; }
+    public ProgressUpdate? LastProgress => _progress.Current;
 
     public void Apply(SessionEvent sessionEvent)
     {
@@ -52,7 +53,10 @@ public sealed class SessionProjection
                 _consoleBuilder.AppendLine(information.Text);
                 break;
             case ProgressUpdatedEvent progress:
-                LastProgress = progress.Progress;
+                _progress.Apply(progress.Progress);
+                break;
+            case ExecutionStartedEvent or ExecutionCompletedEvent:
+                _progress.Clear();
                 break;
         }
     }

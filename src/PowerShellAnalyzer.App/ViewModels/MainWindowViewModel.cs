@@ -1622,7 +1622,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             case ExecutionStartedEvent started:
                 runspace.StatusText = $"Started {started.CommandText}.";
-                runspace.CurrentProgress = string.Empty;
+                runspace.ClearProgress();
                 ClearResultPresentation(runspace);
                 runspace.ClearChart();
                 runspace.InspectorTargets.Clear();
@@ -1653,8 +1653,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ProgressUpdatedEvent progress:
-                runspace.CurrentProgress = $"{progress.Progress.Activity}: {progress.Progress.StatusDescription} ({progress.Progress.PercentComplete}%)";
-                runspace.StatusText = runspace.CurrentProgress;
+                runspace.ApplyProgress(progress.Progress);
+                runspace.StatusText = runspace.HasProgress ? runspace.ProgressText : "Command running.";
                 break;
 
             case BreakpointChangedEvent:
@@ -1687,7 +1687,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.StatusText = completed.Summary.WasStopped
                     ? "Execution stopped."
                     : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.";
-                runspace.CurrentProgress = string.Empty;
+                runspace.ClearProgress();
                 runspace.DebuggerLocals.Clear();
                 runspace.CallStackFrames.Clear();
                 runspace.SelectedCallStackFrame = null;

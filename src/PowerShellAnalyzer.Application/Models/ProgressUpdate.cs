@@ -1,8 +1,9 @@
 namespace PowerShellAnalyzer.Application.Models;
 
 public sealed record ProgressUpdate(
-    long SourceId,
+    int ActivityId,
     string Activity,
     string StatusDescription,
     int PercentComplete,
-    int SecondsRemaining);
+    int SecondsRemaining,
+    bool IsCompleted = false);

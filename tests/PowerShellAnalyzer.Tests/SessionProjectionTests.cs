@@ -38,6 +38,14 @@ public sealed class SessionProjectionTests
         projection.Apply(new ProgressUpdatedEvent(second, DateTimeOffset.UtcNow));
 
         Assert.Equal(second, projection.LastProgress);
+
+        var child = new ProgressUpdate(2, "Child", "Waiting", -1, -1);
+        projection.Apply(new ProgressUpdatedEvent(child, DateTimeOffset.UtcNow));
+        Assert.Equal(child, projection.LastProgress);
+        projection.Apply(new ProgressUpdatedEvent(child with { IsCompleted = true }, DateTimeOffset.UtcNow));
+        Assert.Equal(second, projection.LastProgress);
+        projection.Apply(new ExecutionCompletedEvent(new ExecutionSummary("Build", false, [], []), DateTimeOffset.UtcNow));
+        Assert.Null(projection.LastProgress);
     }
 
     [Fact]

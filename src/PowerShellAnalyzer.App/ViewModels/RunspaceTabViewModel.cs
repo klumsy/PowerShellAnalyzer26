@@ -220,12 +220,43 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _detailsText, value);
     }
 
-    private string _currentProgress = string.Empty;
+    private readonly ProgressActivityTracker _activeProgress = new();
+    private ProgressUpdate? _currentProgress;
 
-    public string CurrentProgress
+    public ProgressUpdate? CurrentProgress
     {
         get => _currentProgress;
-        set => SetProperty(ref _currentProgress, value);
+        private set
+        {
+            if (SetProperty(ref _currentProgress, value))
+            {
+                OnPropertyChanged(nameof(HasProgress));
+                OnPropertyChanged(nameof(ProgressText));
+                OnPropertyChanged(nameof(ProgressPercent));
+                OnPropertyChanged(nameof(IsProgressIndeterminate));
+            }
+        }
+    }
+
+    public bool HasProgress => CurrentProgress is not null;
+    public bool IsProgressIndeterminate => CurrentProgress is { PercentComplete: < 0 };
+    public double ProgressPercent => Math.Clamp(CurrentProgress?.PercentComplete ?? 0, 0, 100);
+    public string ProgressText => CurrentProgress is not { } progress
+        ? string.Empty
+        : progress.PercentComplete < 0
+            ? $"{progress.Activity}: {progress.StatusDescription}"
+            : $"{progress.Activity}: {progress.StatusDescription} ({progress.PercentComplete}%)";
+
+    internal void ApplyProgress(ProgressUpdate progress)
+    {
+        _activeProgress.Apply(progress);
+        CurrentProgress = _activeProgress.Current;
+    }
+
+    internal void ClearProgress()
+    {
+        _activeProgress.Clear();
+        CurrentProgress = null;
     }
 
     private string _providerSummaryText = "Select a provider item to inspect it.";
