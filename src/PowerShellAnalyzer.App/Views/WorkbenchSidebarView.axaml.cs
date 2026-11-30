@@ -36,6 +36,63 @@ public partial class WorkbenchSidebarView : UserControl
 
     private void OnQuickOpenClick(object? sender, RoutedEventArgs e) => QuickOpenRequested?.Invoke(this, e);
 
+    private void OnCollapseAllFoldersClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        var selected = viewModel.SelectedFileExplorerItem;
+        var focused = SidebarExplorerTree.IsKeyboardFocusWithin
+            ? FindRow(TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement())?.DataContext as FileExplorerItemViewModel
+            : null;
+        var visibleSelection = selected;
+        var visibleFocus = focused;
+        var expanded = new List<FileExplorerItemViewModel>();
+        var pending = new Stack<(FileExplorerItemViewModel Item, FileExplorerItemViewModel Root)>(
+            viewModel.FileExplorerItems.Select(root => (root, root)));
+        while (pending.TryPop(out var entry))
+        {
+            var (item, root) = entry;
+            if (ReferenceEquals(item, selected))
+            {
+                visibleSelection = root;
+            }
+            if (ReferenceEquals(item, focused))
+            {
+                visibleFocus = root;
+            }
+            if (item.IsDirectory && item.IsExpanded)
+            {
+                expanded.Add(item);
+            }
+
+            // Work only with materialized children, including cached branches that are already hidden.
+            foreach (var child in item.Children)
+            {
+                pending.Push((child, root));
+            }
+        }
+
+        if (visibleFocus is not null && !ReferenceEquals(visibleFocus, focused))
+        {
+            (SidebarExplorerTree.ContainerFromItem(visibleFocus) ?? SidebarExplorerTree).Focus();
+        }
+        // Move selection before the old row is hidden so the tree never needs to choose another branch.
+        viewModel.SelectedFileExplorerItem = visibleSelection;
+        for (var i = expanded.Count - 1; i >= 0; i--)
+        {
+            expanded[i].IsExpanded = false;
+        }
+
+        if (visibleSelection is not null && !ReferenceEquals(visibleSelection, selected))
+        {
+            BringRevealedFileIntoView(visibleSelection, () => ReferenceEquals(DataContext, viewModel) &&
+                ReferenceEquals(viewModel.SelectedFileExplorerItem, visibleSelection));
+        }
+    }
+
     private void OnExplorerActionGettingFocus(object? sender, FocusChangingEventArgs e)
     {
         // Toolbar clicks keep the editor as the focus origin; Tab can still focus the buttons.

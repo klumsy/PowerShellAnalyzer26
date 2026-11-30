@@ -134,6 +134,115 @@ public sealed class ExplorerRefreshUiTests
     }
 
     [AvaloniaFact]
+    public async Task CollapseAllFoldersFitsAndKeepsDirtyEditorAndLoadedBranches()
+    {
+        using var paths = new WorkspacePaths();
+        var scripts = paths.Root.CreateSubdirectory("scripts");
+        var library = scripts.CreateSubdirectory("library");
+        var tests = paths.Root.CreateSubdirectory("tests");
+        var fixtures = tests.CreateSubdirectory("fixtures");
+        var unopened = paths.Root.CreateSubdirectory("unopened");
+        var keepPath = Write(library, "keep.ps1");
+        var fixturePath = Write(fixtures, "fixture.ps1");
+        Write(unopened, "unopened.ps1");
+
+        var files = new ControlledListings();
+        await using var shell = await LaunchAsync(files);
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var sidebar = Find<WorkbenchSidebarView>(window, "WorkbenchSidebar");
+        var tree = Find<TreeView>(sidebar, "SidebarExplorerTree");
+        var editor = Find<DocumentAreaView>(window, "DocumentArea");
+        var collapseAll = Find<Button>(sidebar, "ExplorerCollapseAllFoldersButton");
+        var quickOpen = Find<Button>(sidebar, "ExplorerQuickOpenButton");
+        var refresh = Find<Button>(sidebar, "ExplorerRefreshButton");
+        var hide = Find<Button>(sidebar, "ExplorerCollapseButton");
+
+        await vm.OpenFolderAsync(paths.Root.FullName);
+        await vm.OpenDocumentFromPathAsync(keepPath);
+        var document = vm.SelectedDocument!;
+        document.Text = "'unsaved Explorer draft'";
+        await vm.RevealActiveFileInExplorerCommand.ExecuteAsync(null);
+
+        var scriptsItem = Item(vm.FileExplorerItems, scripts.FullName);
+        var libraryItem = Item(scriptsItem.Children, library.FullName);
+        var keep = Item(libraryItem.Children, keepPath);
+        var testsItem = Item(vm.FileExplorerItems, tests.FullName);
+        var unopenedItem = Item(vm.FileExplorerItems, unopened.FullName);
+        await vm.ActivateFileExplorerItemAsync(testsItem);
+        await UiTestHost.WaitForAsync(() => testsItem.ChildrenLoaded);
+        var fixturesItem = Item(testsItem.Children, fixtures.FullName);
+        await vm.ActivateFileExplorerItemAsync(fixturesItem);
+        await UiTestHost.WaitForAsync(() => fixturesItem.ChildrenLoaded && ReferenceEquals(tree.SelectedItem, keep));
+        var fixture = Item(fixturesItem.Children, fixturePath);
+        var folders = new[] { scriptsItem, libraryItem, testsItem, fixturesItem };
+        Assert.All(folders, folder => Assert.True(folder.IsExpanded));
+        Assert.True(keep.IsDirty);
+
+        window.Width = 800;
+        window.Height = 700;
+        window.SetSidebarPaneWidth(180);
+        await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width == 180 && collapseAll.Bounds.Width > 0 &&
+            collapseAll.IsEffectivelyEnabled);
+        var header = refresh.GetVisualAncestors().OfType<Border>().First();
+        var priorRight = 0d;
+        foreach (var button in new[] { quickOpen, collapseAll, refresh, hide })
+        {
+            var bounds = Bounds(button, header);
+            Assert.True(button.IsEffectivelyVisible);
+            Assert.InRange(bounds.Width, 22, 28);
+            Assert.InRange(bounds.Left, priorRight, header.Bounds.Width);
+            Assert.InRange(bounds.Right, bounds.Left, header.Bounds.Width);
+            priorRight = bounds.Right;
+        }
+        Assert.Equal("Collapse all folders", AutomationProperties.GetName(collapseAll));
+
+        Assert.True(editor.FocusActiveEditor());
+        var editorFocus = window.FocusManager!.GetFocusedElement();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-collapse-all-expanded-180.png", shell.ContentRoot)));
+        files.Requests.Clear();
+        Click(window, collapseAll);
+        await AssertCollapsedAsync();
+        Assert.Same(editorFocus, window.FocusManager.GetFocusedElement());
+        Assert.True(editor.ActiveEditorHasFocus());
+
+        // Reopening uses the existing child objects and does not reopen their descendants automatically.
+        await vm.ActivateFileExplorerItemAsync(testsItem);
+        Assert.False(fixturesItem.IsExpanded);
+        await vm.ActivateFileExplorerItemAsync(fixturesItem);
+        await vm.RevealActiveFileInExplorerCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(tree.SelectedItem, keep) &&
+            folders.All(folder => folder.IsExpanded));
+        Assert.True(refresh.Focus());
+        Press(window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+        Assert.True(collapseAll.IsFocused);
+        Press(window, Key.Space, PhysicalKey.Space);
+        await AssertCollapsedAsync();
+        Assert.True(collapseAll.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-collapse-all-180.png", shell.ContentRoot)));
+
+        async Task AssertCollapsedAsync()
+        {
+            await UiTestHost.WaitForAsync(() => folders.All(folder => !folder.IsExpanded) &&
+                ReferenceEquals(tree.SelectedItem, scriptsItem) &&
+                tree.GetVisualDescendants().OfType<TreeViewItem>().Any(row => row.IsEffectivelyVisible &&
+                    row.IsSelected && ReferenceEquals(row.DataContext, scriptsItem)) &&
+                tree.GetVisualDescendants().OfType<TreeViewItem>().Where(row => row.IsEffectivelyVisible)
+                    .All(row => row.DataContext is FileExplorerItemViewModel item && vm.FileExplorerItems.Contains(item)));
+            Assert.True(vm.IsFileExplorerVisible && tree.IsEffectivelyVisible);
+            Assert.Same(scriptsItem, vm.SelectedFileExplorerItem);
+            Assert.Same(keep, Item(libraryItem.Children, keepPath));
+            Assert.Same(fixture, Item(fixturesItem.Children, fixturePath));
+            Assert.All(folders, folder => Assert.True(folder.ChildrenLoaded));
+            Assert.Equal(FileExplorerLoadState.NotLoaded, unopenedItem.LoadState);
+            Assert.Empty(files.Requests);
+            Assert.Same(document, vm.SelectedDocument);
+            Assert.True(document.IsDirty && keep.IsDirty);
+            Assert.Equal("'unsaved Explorer draft'", document.Text);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardAndMenusRefreshEmptyAndPopulatedWorkspacesAndClearDeletedSelection()
     {
         using var paths = new WorkspacePaths();

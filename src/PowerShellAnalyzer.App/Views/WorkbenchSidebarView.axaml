@@ -10,6 +10,7 @@
     <StreamGeometry x:Key="ExplorerFolderIcon">M1,3 H6 L7.5,5 H15 V13 H1 Z M2.5,4.5 V11.5 H13.5 V6.5 H6.7 L5.2,4.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerFileIcon">M3,1 H9 L13,5 V15 H3 Z M4.5,2.5 V13.5 H11.5 V6 H8 V2.5 Z M9.5,3.5 V4.5 H10.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerCollapseIcon">M2,3 H14 V13 H2 Z M3.5,4.5 V11.5 H6 V4.5 Z M7.5,4.5 V11.5 H12.5 V4.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerCollapseAllFoldersIcon">M1,4 H12 V14 H1 Z M2.5,5.5 V12.5 H10.5 V5.5 Z M4,8.25 H9 V9.75 H4 Z M5,1 H15 V11 H13.5 V2.5 H5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerRefreshIcon">M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5 L8.5,5 V6.5 H14 V1 H12.5 V4.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerQuickOpenIcon">M7,1 A6,6 0 1 0 10.5,11.9 L14,15 L15,14 L11.8,10.6 A6,6 0 0 0 7,1 Z M7,2.5 A4.5,4.5 0 1 1 7,11.5 A4.5,4.5 0 1 1 7,2.5 Z</StreamGeometry>
   </UserControl.Resources>
@@ -63,6 +64,13 @@
                     Click="OnQuickOpenClick" GettingFocus="OnExplorerActionGettingFocus"
                     ToolTip.Tip="Quick Open workspace file (Ctrl+T / Cmd+T)">
               <PathIcon Data="{StaticResource ExplorerQuickOpenIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+            </Button>
+            <Button x:Name="ExplorerCollapseAllFoldersButton" Classes="workbench icon"
+                    Background="Transparent" BorderBrush="Transparent"
+                    AutomationProperties.Name="Collapse all folders" IsEnabled="{Binding !!FileExplorerItems.Count}"
+                    Click="OnCollapseAllFoldersClick" GettingFocus="OnExplorerActionGettingFocus"
+                    ToolTip.Tip="Collapse all folders without hiding Explorer">
+              <PathIcon Data="{StaticResource ExplorerCollapseAllFoldersIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
             </Button>
             <Button x:Name="ExplorerRefreshButton" Classes="workbench icon"
                     Background="Transparent" BorderBrush="Transparent"
