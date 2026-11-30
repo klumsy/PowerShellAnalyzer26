@@ -478,6 +478,11 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
+        if (CommandSuggestionPopup.IsOpen && CommandSuggestionDetails.TryPageDetails(e))
+        {
+            return;
+        }
+
         if (e.Key == Key.Space && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
         {
             e.Handled = true;

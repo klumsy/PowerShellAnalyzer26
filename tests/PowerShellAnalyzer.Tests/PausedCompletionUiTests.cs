@@ -11,6 +11,42 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class PausedCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task PagingThePausedCandidateDetailsDoesNotChangeTheDraftSelectionOrStop()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await StartWithBreakpointAsync(vm, runspace);
+        var stop = runspace.CurrentDebuggerStop;
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        const string prefix = "[string]::Co";
+        const string draft = prefix + " | Out-String";
+        Assert.True(commandBox.Focus());
+        commandBox.Text = draft;
+        commandBox.CaretIndex = prefix.Length;
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && popup.Child!.Bounds.Height > 0);
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(popup.Child!);
+        var scroller = details.FindControl<ScrollViewer>("DetailsScroller")!;
+        await UiTestHost.WaitForAsync(() => scroller.Extent.Height - scroller.Viewport.Height > 1);
+        var selected = runspace.SelectedCommandSuggestion;
+
+        Press(shell.Window, Key.PageDown, PhysicalKey.PageDown, RawInputModifiers.Alt);
+        Assert.InRange(scroller.Offset.Y, 1, scroller.Extent.Height - scroller.Viewport.Height);
+        Assert.True(popup.IsOpen && commandBox.IsFocused);
+        Assert.Same(selected, runspace.SelectedCommandSuggestion);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(draft, commandBox.Text);
+        Assert.Equal(prefix.Length, commandBox.CaretIndex);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.CommandText == draft);
+        Press(shell.Window, Key.Escape, PhysicalKey.Escape);
+        Assert.False(popup.IsOpen);
+        Press(shell.Window, Key.PageDown, PhysicalKey.PageDown, RawInputModifiers.Alt);
+        Assert.False(popup.IsOpen);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+    }
+
+    [AvaloniaFact]
     public async Task PageAndEdgeKeysPreviewExactPausedCandidatesWithoutEvaluatingTheDraft()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

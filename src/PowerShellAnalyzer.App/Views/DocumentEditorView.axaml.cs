@@ -38,6 +38,7 @@ public partial class DocumentEditorView : UserControl
     private static readonly IPen EditorCurrentLineBorder = new Pen(new SolidColorBrush(Color.Parse("#2A3446")), 1);
     private static readonly TextDecorationCollection ParseIssueTextDecorations = TextDecorations.Underline;
     private CompletionWindow? _completionWindow;
+    private CompletionCandidateDetails? _completionDetails;
     private CancellationTokenSource? _completionRefresh;
     private MainWindowViewModel? _completionOwner;
     private RunspaceTabViewModel? _completionRunspace;
@@ -591,6 +592,10 @@ public partial class DocumentEditorView : UserControl
         {
             return;
         }
+        if (_completionDetails?.TryPageDetails(e) == true)
+        {
+            return;
+        }
         TrackCompletionBackspace(e);
         if (TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDotSourcedDefinitionKey(e) ||
             TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
@@ -828,6 +833,7 @@ public partial class DocumentEditorView : UserControl
         }
 
         _completionWindow = window;
+        _completionDetails = details;
         _retireCompletionInsertion = RetireInsertion;
         window.Closed += (_, _) =>
         {
@@ -874,6 +880,7 @@ public partial class DocumentEditorView : UserControl
         refresh?.Cancel();
         var window = _completionWindow;
         _completionWindow = null;
+        _completionDetails = null;
         if (window is not null)
         {
             if (deferHide)

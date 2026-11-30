@@ -82,9 +82,37 @@ public sealed class MinimumCompletionPopupUiTests
         var detailsBounds = BoundsInWindow(details);
         var caretTop = CaretInWindow(VisualYPosition.TextTop);
         var detailsScroll = scroller.Extent.Height > scroller.Viewport.Height;
+        var originalDetails = details.DataContext;
+        Assert.Equal(0, scroller.Offset.Y);
+        PageDetails(down: true);
+        Assert.True(inEditor ? editorView.IsCompletionWindowOpen : popup.IsOpen);
+        Assert.InRange(scroller.Offset.Y, 1, scroller.Extent.Height - scroller.Viewport.Height);
+        Assert.Same(originalDetails, details.DataContext);
+        Assert.Equal(leadingLines + draft, inEditor ? document.Text : command.Text);
+        Assert.Equal(leadingLines.Length + caret, inEditor ? editor.CaretOffset : command.CaretIndex);
+        Assert.True(inEditor ? editorView.IsEditorFocused : command.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            $"minimum-{(inEditor ? "editor" : "repl")}-completion-details-paged.png", shell.ContentRoot)));
+
+        var lastOffset = scroller.Extent.Height - scroller.Viewport.Height;
+        for (var i = 0; i < 12; i++)
+        {
+            PageDetails(down: true);
+        }
+        Assert.Equal(lastOffset, scroller.Offset.Y);
+        Assert.Same(originalDetails, details.DataContext);
+        Assert.Equal(listBounds, BoundsInWindow(list));
+        for (var i = 0; i < 12; i++)
+        {
+            PageDetails(down: false);
+        }
+        Assert.Equal(0, scroller.Offset.Y);
+        PageDetails(down: true);
+        Assert.True(scroller.Offset.Y > 0);
 
         window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
         Assert.Contains(native[1].ListItemText.TrimEnd('('), detailText.Text);
+        Assert.Equal(0, scroller.Offset.Y);
         Assert.True(inEditor ? editorView.IsEditorFocused : command.IsFocused);
         window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
         Assert.Equal(leadingLines + prefix + native[1].CompletionText + suffix, inEditor ? document.Text : command.Text);
@@ -101,6 +129,14 @@ public sealed class MinimumCompletionPopupUiTests
         {
             Assert.True(detailsBounds.Bottom <= caretTop.Y + 1,
                 $"Popup at {listBounds.Union(detailsBounds)} covers the caret line starting at {caretTop}.");
+        }
+
+        void PageDetails(bool down)
+        {
+            var key = down ? Key.PageDown : Key.PageUp;
+            var physicalKey = down ? PhysicalKey.PageDown : PhysicalKey.PageUp;
+            window.KeyPress(key, RawInputModifiers.Alt, physicalKey, null);
+            window.KeyRelease(key, RawInputModifiers.Alt, physicalKey, null);
         }
 
         Point CaretInWindow(VisualYPosition y = VisualYPosition.TextBottom)
