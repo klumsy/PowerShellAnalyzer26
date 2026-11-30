@@ -88,6 +88,10 @@ public sealed partial class MainWindowViewModel
             StatusText = bindingFailed ? $"Reloaded {document.Title}, but not all breakpoint bindings could be updated."
                 : unbound == 0 ? $"Reloaded {document.Title} and updated its source breakpoints."
                 : $"Reloaded {document.Title}. {unbound} breakpoint{(unbound == 1 ? " needs" : "s need")} rebind.";
+            if (SelectedRunspace is { } selected && owners.Any(owner => ReferenceEquals(owner.Runspace, selected)))
+            {
+                selected.StatusText = StatusText;
+            }
             return true;
         }
         finally

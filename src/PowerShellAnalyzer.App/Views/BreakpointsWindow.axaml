@@ -135,8 +135,7 @@
         </DataGridTemplateColumn>
       </DataGrid.Columns>
     </DataGrid>
-    <DockPanel Grid.Row="3" LastChildFill="True">
-      <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="6" Margin="0,0,10,0">
+    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
         <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
                 IsVisible="{Binding !#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanRebindSource, FallbackValue=True}"
                 IsEnabled="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanNavigate, FallbackValue=False}"/>
@@ -170,11 +169,11 @@
         <Button x:Name="RemoveBreakpointButton" Classes="workbench" Content="Remove"
                 Command="{Binding RemoveBreakpointCommand}"
                 CommandParameter="{Binding #BreakpointGrid.SelectedItem}"/>
-      </StackPanel>
-      <TextBlock Classes="breakpoint-secondary" Text="{Binding SelectedRunspace.StatusText}" VerticalAlignment="Center" HorizontalAlignment="Right"
-                 ToolTip.Tip="{Binding SelectedRunspace.StatusText}"/>
-    </DockPanel>
+    </StackPanel>
     <StackPanel Grid.Row="4" Spacing="4">
+      <TextBlock x:Name="BreakpointOperationStatus" FontSize="11" Foreground="#B8CDE1" TextWrapping="Wrap"
+                 AutomationProperties.LiveSetting="Polite" Text="{Binding SelectedRunspace.StatusText}"
+                 IsVisible="{Binding SelectedRunspace.StatusText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
       <TextBlock x:Name="TracepointActionHelp" FontSize="11" Foreground="#A5B4C9" TextWrapping="Wrap"
                  AutomationProperties.LiveSetting="Polite"
                  Text="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).TracepointActionHelp, FallbackValue='Select a line breakpoint to add or edit a tracepoint.'}"/>

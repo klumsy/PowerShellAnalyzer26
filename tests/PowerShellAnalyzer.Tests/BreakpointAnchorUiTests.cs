@@ -65,6 +65,9 @@ public sealed class BreakpointAnchorUiTests
             manager.FindControl<DataGrid>("BreakpointGrid")!.SelectedItem = replaced;
             var rebind = manager.FindControl<Button>("RebindSourceBreakpointButton")!;
             await UiTestHost.WaitForAsync(() => rebind.IsEffectivelyVisible && rebind.IsEffectivelyEnabled);
+            var feedback = manager.FindControl<TextBlock>("BreakpointOperationStatus")!;
+            Assert.True(feedback.IsEffectivelyVisible);
+            Assert.Contains("1 breakpoint needs rebind", feedback.Text!, StringComparison.Ordinal);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(manager, "debugger-unbound-rebind.png", shell.ContentRoot)));
             ((IInvokeProvider)new ButtonAutomationPeer(rebind)).Invoke();
             await UiTestHost.WaitForAsync(() => !replaced.IsUnbound && document.BreakpointLines.SequenceEqual([2, 4]));
