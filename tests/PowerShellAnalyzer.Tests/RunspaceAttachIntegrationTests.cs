@@ -8,6 +8,38 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class RunspaceAttachIntegrationTests
 {
+    [Fact]
+    public async Task CancelingControllerWhilePauseIsPendingDoesNotArmTheDetachedChild()
+    {
+        using var deadline = CreateDeadline();
+        var token = deadline.Token;
+        using var child = new AttachedRunspaceFixture();
+        await using var controller = new PowerShellSession("attach-pause-controller");
+        var childStops = 0;
+        child.ObserveDebuggerStops(() => Interlocked.Increment(ref childStops));
+        try
+        {
+            await child.AttachGate.WaitForEntryAsync(token);
+            var events = await controller.ExecuteAsync(new ExecutionRequest(child.CreateAttachCommand(breakAll: false)), token);
+            await child.WaitForAttachAsync(token);
+            Assert.True(await controller.RequestDebuggerPauseAsync(token));
+            await controller.StopAsync(token).WaitAsync(token);
+            var finished = await ReadUntilAsync<ExecutionCompletedEvent>(events, token, rejectDebuggerStop: true);
+            Assert.True(finished.Summary.WasStopped);
+            Assert.False(child.IsAttached);
+
+            child.ReleaseGates();
+            await child.Invocation.WaitAsync(token);
+            Assert.Equal("child-tail", Assert.Single(child.Output).BaseObject);
+            Assert.Equal(0, Volatile.Read(ref childStops));
+        }
+        finally
+        {
+            child.ReleaseGates();
+            await controller.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
     [Theory]
     [InlineData("detach")]
     [InlineData("d")]

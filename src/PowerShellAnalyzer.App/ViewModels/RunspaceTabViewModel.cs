@@ -403,8 +403,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string DebugLocation
     {
         get => _debugLocation;
-        set => SetProperty(ref _debugLocation, value);
+        set
+        {
+            if (SetProperty(ref _debugLocation, value))
+            {
+                OnPropertyChanged(nameof(DebuggerFooterStatus));
+            }
+        }
     }
+
+    public string DebuggerFooterStatus => IsDebuggerStopped ? DebugLocation : IsDebuggerPausePending ? "Pause pending"
+        : IsBusy ? "Running" : "Debugger idle.";
 
     private string _watchExpressionInput = string.Empty;
 
@@ -426,7 +435,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string DebuggerStateSummary =>
         IsDebuggerStopped
             ? $"Stopped with {CallStackFrames.Count} frame{(CallStackFrames.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned."
-            : "Debugger idle.";
+            : IsDebuggerPausePending ? "Pause requested. Waiting for a PowerShell statement."
+            : IsBusy ? "Running." : "Debugger idle.";
 
     public string DebuggerFrameSummary =>
         SelectedCallStackFrame is null
@@ -804,11 +814,31 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _isBusy, value))
             {
                 OnPropertyChanged(nameof(CanManageBreakpoints));
+                OnPropertyChanged(nameof(IsDebuggerRunning));
+                OnPropertyChanged(nameof(DebuggerStateSummary));
+                OnPropertyChanged(nameof(DebuggerFooterStatus));
             }
         }
     }
 
     public bool CanManageBreakpoints => !IsBusy || IsDebuggerStopped;
+
+    public bool IsDebuggerRunning => IsBusy && !IsDebuggerStopped;
+
+    private bool _isDebuggerPausePending;
+
+    public bool IsDebuggerPausePending
+    {
+        get => _isDebuggerPausePending;
+        internal set
+        {
+            if (SetProperty(ref _isDebuggerPausePending, value))
+            {
+                OnPropertyChanged(nameof(DebuggerStateSummary));
+                OnPropertyChanged(nameof(DebuggerFooterStatus));
+            }
+        }
+    }
 
     private bool _isDebuggerStopped;
 
@@ -820,10 +850,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _isDebuggerStopped, value))
             {
                 OnPropertyChanged(nameof(CanManageBreakpoints));
+                OnPropertyChanged(nameof(IsDebuggerRunning));
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));
                 OnPropertyChanged(nameof(CommandRunButtonText));
                 OnPropertyChanged(nameof(DebuggerStateSummary));
+                OnPropertyChanged(nameof(DebuggerFooterStatus));
                 OnPropertyChanged(nameof(WatchInteractionHint));
             }
         }

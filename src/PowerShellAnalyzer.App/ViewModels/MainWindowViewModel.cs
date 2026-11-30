@@ -121,6 +121,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunRegion8Command = CreateRegionCommand(8);
         RunRegion9Command = CreateRegionCommand(9);
         ContinueDebugCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.Continue), CanResumeDebugger);
+        PauseDebugCommand = new AsyncRelayCommand(PauseDebuggerAsync, CanPauseDebugger);
         StepIntoCommand = new AsyncRelayCommand(StepIntoAsync, CanStepInto);
         StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
         StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
@@ -218,6 +219,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand RunRegion9Command { get; }
 
     public IAsyncRelayCommand ContinueDebugCommand { get; }
+
+    public IAsyncRelayCommand PauseDebugCommand { get; }
 
     public IAsyncRelayCommand StepIntoCommand { get; }
 
@@ -637,6 +640,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
 
                 UpdateCommandStates();
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerPausePending))
+            {
+                PauseDebugCommand.NotifyCanExecuteChanged();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.WatchExpressionInput))
             {
@@ -1715,6 +1722,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 PublishRichOutputPresentation(runspace, forceChart: true);
                 ClearDebuggerSourceStop(runspace);
                 runspace.IsBusy = false;
+                runspace.IsDebuggerPausePending = false;
                 runspace.IsDebuggerStopped = false;
                 RefreshLiveInspectorPreview(runspace);
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
@@ -2511,6 +2519,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunRegion8Command.NotifyCanExecuteChanged();
         RunRegion9Command.NotifyCanExecuteChanged();
         ContinueDebugCommand.NotifyCanExecuteChanged();
+        PauseDebugCommand.NotifyCanExecuteChanged();
         StepIntoCommand.NotifyCanExecuteChanged();
         StepOverCommand.NotifyCanExecuteChanged();
         StepOutCommand.NotifyCanExecuteChanged();

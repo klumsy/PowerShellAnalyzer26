@@ -75,31 +75,45 @@
         <StackPanel Spacing="5">
           <TextBlock Classes="debugger-heading"
                      Text="{Binding SelectedRunspace.DebuggerStateSummary}"
+                     AutomationProperties.LiveSetting="Polite"
                      TextWrapping="Wrap"/>
           <TextBlock Classes="debugger-detail" Foreground="#F49AA2"
                      Text="{Binding SelectedRunspace.DebuggerStopReason}"
                      IsVisible="{Binding SelectedRunspace.DebuggerStopReason, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
                      TextWrapping="Wrap"/>
           <WrapPanel x:Name="DebugActionBar" ItemSpacing="4" LineSpacing="4">
+            <Button x:Name="PauseDebuggerButton" Classes="workbench toolbar debugger-action"
+                    AutomationProperties.Name="Pause" ToolTip.Tip="Pause at the next PowerShell statement"
+                    IsVisible="{Binding SelectedRunspace.IsDebuggerRunning}"
+                    Command="{Binding PauseDebugCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <PathIcon Width="10" Height="10" Data="M1,0 H4 V10 H1 Z M6,0 H9 V10 H6 Z"/>
+                <TextBlock Text="Pause"/>
+              </StackPanel>
+            </Button>
             <Button Classes="workbench toolbar debugger-action"
                     Content="Continue"
+                    IsVisible="{Binding !SelectedRunspace.IsDebuggerRunning}"
                     ToolTip.Tip="Continue (F5)"
                     AutomationProperties.AcceleratorKey="F5"
                     Command="{Binding ContinueDebugCommand}"/>
             <Button Classes="workbench toolbar debugger-action"
                     Content="Over"
+                    IsVisible="{Binding !SelectedRunspace.IsDebuggerRunning}"
                     ToolTip.Tip="Step Over (F10)"
                     AutomationProperties.Name="Step Over"
                     AutomationProperties.AcceleratorKey="F10"
                     Command="{Binding StepOverCommand}"/>
             <Button Classes="workbench toolbar debugger-action"
                     Content="Into"
+                    IsVisible="{Binding !SelectedRunspace.IsDebuggerRunning}"
                     ToolTip.Tip="Step Into (F11)"
                     AutomationProperties.Name="Step Into"
                     AutomationProperties.AcceleratorKey="F11"
                     Command="{Binding StepIntoCommand}"/>
             <Button Classes="workbench toolbar debugger-action"
                     Content="Out"
+                    IsVisible="{Binding !SelectedRunspace.IsDebuggerRunning}"
                     ToolTip.Tip="Step Out (Shift+F11)"
                     AutomationProperties.Name="Step Out"
                     AutomationProperties.AcceleratorKey="Shift+F11"

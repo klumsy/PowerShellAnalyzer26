@@ -12,4 +12,5 @@ public sealed record DebugStopInfo(
     IReadOnlyList<DebugVariableInfo> Locals)
 {
     public bool IsAttachedRunspace { get; init; }
+    public bool WasPauseRequested { get; init; }
 }

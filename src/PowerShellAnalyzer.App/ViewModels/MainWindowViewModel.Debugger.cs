@@ -10,6 +10,28 @@ public sealed partial class MainWindowViewModel
 
     internal event EventHandler? DebuggerDataTipsInvalidated;
 
+    private bool CanPauseDebugger() => SelectedRunspace is { IsDebuggerRunning: true, IsDebuggerPausePending: false };
+
+    private async Task PauseDebuggerAsync()
+    {
+        if (!CanPauseDebugger() || SelectedRunspace is not { } runspace)
+        {
+            return;
+        }
+
+        runspace.IsDebuggerPausePending = true;
+        StatusText = runspace.StatusText = "Pause requested. Waiting for a PowerShell statement.";
+        if (!await runspace.Session.RequestDebuggerPauseAsync() && runspace.IsDebuggerPausePending)
+        {
+            runspace.IsDebuggerPausePending = false;
+            runspace.StatusText = "The debugger could not pause this execution.";
+            if (ReferenceEquals(SelectedRunspace, runspace))
+            {
+                StatusText = runspace.StatusText;
+            }
+        }
+    }
+
     private bool CanDetachDebugger() => SelectedRunspace is
         { IsDebuggerStopped: true, IsWatchResumePending: false, CurrentDebuggerStop.IsAttachedRunspace: true };
 
@@ -76,6 +98,7 @@ public sealed partial class MainWindowViewModel
             }
 
             runspace.IsDebuggerStopped = true;
+            runspace.IsDebuggerPausePending = false;
             RetireDebuggerInspectorTargets(runspace);
             SetWatchEntriesEvaluable(runspace, canEvaluate: true);
             RefreshBreakpointDisplay(runspace);
@@ -85,7 +108,7 @@ public sealed partial class MainWindowViewModel
             var reason = stop.Breakpoints.Count > 0
                 ? BreakpointViewModel.DescribeStop(stop.Breakpoints[0]) +
                     (stop.Breakpoints.Count > 1 ? $" (+{stop.Breakpoints.Count - 1} more)" : string.Empty)
-                : string.Empty;
+                : stop.WasPauseRequested ? "Paused on request" : string.Empty;
             runspace.DebuggerStopReason = stop.IsAttachedRunspace
                 ? (reason.Length == 0 ? "Attached runspace" : $"Attached runspace: {reason}")
                 : reason;

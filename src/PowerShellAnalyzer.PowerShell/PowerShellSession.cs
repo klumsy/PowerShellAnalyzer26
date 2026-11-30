@@ -125,7 +125,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         powerShell.Runspace = _runspace;
         // Record the submitted source, not the wrapper used for formatting and debugging.
         powerShell.HistoryString = request.ScriptText;
-        powerShell.AddScript(BuildExecutionScript(request), useLocalScope: request.ExpectedSavedFileText is not null);
+        var wrapper = BuildExecutionScript(request);
+        powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null);
 
         void CaptureOutput(PSObject? item) =>
             WriteEvent(channel.Writer, new CapturedOutputEvent(item, DateTimeOffset.UtcNow));
@@ -183,12 +184,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         var lockDuringAuthorization = OperatingSystem.IsWindows() && expectedDebugPath is not null;
         var debuggerEntry = request.StepAtEntry || lockDuringAuthorization
-            ? new DebuggerEntry(powerShell.Commands.Commands.FirstOrDefault(static command => command.IsScript)?.CommandText,
+            ? new DebuggerEntry(wrapper.Script,
                 request.StepAtEntry, lockDuringAuthorization ? expectedDebugPath : null)
             : null;
         lock (_pipelineSync)
         {
             _activePowerShell = powerShell;
+            _activeExecutionWrapper = wrapper;
             _debuggerEntry = debuggerEntry;
             _wasStoppedInDebugger = false;
         }
@@ -282,8 +284,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
             finally
             {
+                lock (_pipelineSync)
+                {
+                    // Retire the invocation before resetting stepping so a delayed pause worker
+                    // cannot re-arm it between here and the next execution.
+                    _activePowerShell = null;
+                }
                 debuggerEntry?.ReleaseSourceLease();
-                _runspace.Debugger.SetDebuggerStepMode(false);
+                if (ResetDebuggerStepping() is { } resetError)
+                {
+                    var message = $"Could not reset debugger stepping: {resetError}";
+                    errors.Add(message);
+                    WriteEvent(channel.Writer, new ErrorReceivedEvent(message, DateTimeOffset.UtcNow));
+                }
 
                 if (previousBindings is not null)
                 {
@@ -311,8 +324,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         {
                             _pipelineStopRequested = null;
                         }
+                        _debuggerPauseRequested = false;
                     }
-                    _activePowerShell = null;
+                    _activeExecutionWrapper = null;
                     _debuggerEntry = null;
                 }
 
@@ -333,14 +347,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (TryStopDebuggerEntry())
-        {
-            return Task.CompletedTask;
-        }
-
         System.Management.Automation.PowerShell? activePipeline;
         lock (_pipelineSync)
         {
+            if (_debuggerEntry is { } entry)
+            {
+                entry.StopRequested = true;
+            }
             lock (_debugSync)
             {
                 if (_debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true)
@@ -363,6 +376,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 if (ReferenceEquals(_activePowerShell, activePipeline))
                 {
+                    DisarmPendingPauseBeforeStop();
                     stop = activePipeline.BeginStop(null, null);
                 }
             }
@@ -374,20 +388,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
         });
     }
 
-    private bool TryStopDebuggerEntry(DebuggerEntry? expectedEntry = null)
+    private bool TryStopDebuggerEntry(DebuggerEntry expectedEntry)
     {
         lock (_pipelineSync)
         {
             if (_debuggerEntry is not { } entry || _activePowerShell is not { } pipeline ||
-                (expectedEntry is not null && !ReferenceEquals(expectedEntry, entry)))
+                !ReferenceEquals(expectedEntry, entry))
             {
                 return false;
             }
 
             entry.StopRequested = true;
+            _pipelineStopRequested = pipeline;
             if (!TryResumeDebugger(DebugResumeActionKind.Stop) && pipeline.InvocationStateInfo.State == PSInvocationState.Running)
             {
                 // Do not wait here: a debugger stop may be entering the handler on the pipeline thread.
+                DisarmPendingPauseBeforeStop();
                 pipeline.BeginStop(null, null);
             }
 
@@ -1100,17 +1116,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         var entry = _debuggerEntry;
-        if (entry?.TryApplyRequestedStop(eventArgs) == true)
+        var attachedDebugger = FindAttachedStopDebugger(eventArgs);
+        if (attachedDebugger is null && entry?.TryApplyRequestedStop(eventArgs) == true)
         {
             _wasStoppedInDebugger = true;
             return;
         }
 
-        if (entry?.WrapperScript is { } wrapperScript)
+        if (TrySkipPauseInfrastructureStep(eventArgs, attachedDebugger))
+        {
+            return;
+        }
+
+        if (attachedDebugger is null && entry?.WrapperScript is { } wrapperScript)
         {
             // Verify the actual stopped frame, not just a missing file path or a wrapper somewhere in the stack.
-            if (eventArgs.Breakpoints.Count == 0 && string.IsNullOrEmpty(eventArgs.InvocationInfo.ScriptName) &&
-                _runspace.Debugger.GetCallStack().FirstOrDefault()?.Position?.StartScriptPosition.GetFullScript() == wrapperScript)
+            if (GetWrapperStepPosition(eventArgs, wrapperScript) is not null)
             {
                 eventArgs.ResumeAction = DebuggerResumeAction.StepInto;
                 return;
@@ -1120,14 +1141,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         if (entry?.LeasePath is { } leasePath && string.Equals(leasePath, eventArgs.InvocationInfo.ScriptName,
-                StringComparison.OrdinalIgnoreCase) && entry.ReleaseSourceLease() && !entry.StopAtEntry && eventArgs.Breakpoints.Count == 0)
+                StringComparison.OrdinalIgnoreCase) && entry.ReleaseSourceLease() && !entry.StopAtEntry &&
+                !_debuggerPauseRequested && eventArgs.Breakpoints.Count == 0)
         {
             // This first native stop was requested only to hold the file through authorization.
             eventArgs.ResumeAction = DebuggerResumeAction.Continue;
             return;
         }
 
-        var attachedDebugger = FindAttachedStopDebugger(eventArgs);
         var stopInfo = BuildDebugStopInfo(eventArgs, attachedDebugger);
         var resumeSource = new TaskCompletionSource<DebugResumeActionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
         var attachedCallbackExit = attachedDebugger is null ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1151,13 +1172,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return;
             }
 
-            if (entry?.TryApplyRequestedStop(eventArgs) == true)
+            if (attachedDebugger is null && entry?.TryApplyRequestedStop(eventArgs) == true)
             {
                 _wasStoppedInDebugger = true;
                 _debugVariableValues.Clear();
                 return;
             }
 
+            stopInfo = stopInfo with { WasPauseRequested = _debuggerPauseRequested };
+            _debuggerPauseRequested = false;
             _debugResumeSource = resumeSource;
             _isDebuggerStopped = true;
             _currentDebugStopInfo = stopInfo;
@@ -1393,7 +1416,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         using var output = new PSDataCollection<PSObject>();
         var command = new PSCommand().AddScript(
-            $@"Microsoft.PowerShell.Utility\Get-Variable -Scope {scopeIndex}", useLocalScope: true);
+            $@"Microsoft.PowerShell.Utility\Get-Variable -Scope {scopeIndex} -ErrorAction Ignore", useLocalScope: true);
         _runspace.Debugger.ProcessCommand(command, output);
 
         var variables = output.Select(static item => item.BaseObject).OfType<PSVariable>().ToArray();
@@ -1439,7 +1462,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         for (var index = 0; index < frames.Count; index++)
         {
             var frame = frames[index];
-            if (string.Equals(frame.ScriptPath, eventArgs.InvocationInfo.ScriptName, StringComparison.OrdinalIgnoreCase) &&
+            if (string.Equals(frame.ScriptPath ?? string.Empty, eventArgs.InvocationInfo.ScriptName ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
                 frame.Line == eventArgs.InvocationInfo.ScriptLineNumber)
             {
                 return index;
@@ -1512,15 +1535,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
         WriteEvent(_activeEventWriter, new ConsoleClearedEvent(DateTimeOffset.UtcNow));
     }
 
-    private static string BuildExecutionScript(ExecutionRequest request)
+    private static ExecutionWrapper BuildExecutionScript(ExecutionRequest request)
     {
         var hasCapturedSource = request.FileTextOverride is not null || request.ExpectedSavedFileText is not null;
-        return $$"""
-        {{(hasCapturedSource ? "param($__psaDebugScript)\n" : "")}}$PSStyle.OutputRendering = 'PlainText'
-        . {
-        {{(hasCapturedSource ? "& $__psaDebugScript" : request.ScriptText)}}
-        }
-        """;
+        var prefix = (hasCapturedSource ? "param($__psaDebugScript)\n" : "") + "$PSStyle.OutputRendering = 'PlainText'\n. {\n";
+        var body = hasCapturedSource ? "& $__psaDebugScript" : request.ScriptText;
+        return new ExecutionWrapper(prefix + body + "\n}", prefix.Length, prefix.Length + body.Length, request.Kind == ExecutionKind.File);
     }
 
     private sealed record CapturedOutputEvent(PSObject? Input, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
@@ -2050,6 +2070,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var stopInfo = BuildDebugStopInfo(stopArgs, _attachedStopDebugger, newStop: false);
         lock (_debugSync)
         {
+            stopInfo = stopInfo with { WasPauseRequested = _currentDebugStopInfo?.WasPauseRequested == true };
             _currentDebugStopInfo = stopInfo;
         }
 

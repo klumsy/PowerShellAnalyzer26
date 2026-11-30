@@ -136,7 +136,7 @@ public sealed class DebuggerLayoutUiTests
 
     private static void AssertToolbarFits(WrapPanel panel, int expectedButtons)
     {
-        var buttons = panel.Children.OfType<Button>().ToArray();
+        var buttons = panel.Children.OfType<Button>().Where(button => button.IsEffectivelyVisible).ToArray();
         Assert.Equal(expectedButtons, buttons.Length);
         for (var index = 0; index < buttons.Length; index++)
         {

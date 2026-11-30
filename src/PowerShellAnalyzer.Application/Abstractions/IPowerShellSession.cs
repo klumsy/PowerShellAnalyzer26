@@ -94,6 +94,8 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default);
 
+    Task<bool> RequestDebuggerPauseAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default);
 
     Task DetachDebuggerAsync(DebugStopInfo stop, CancellationToken cancellationToken = default) =>
