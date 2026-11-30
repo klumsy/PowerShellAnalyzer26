@@ -8,9 +8,12 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using AvaloniaEdit;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -119,6 +122,35 @@ public sealed class DebuggerRestartUiTests
         Assert.NotNull(watch);
         Assert.Empty(watch.Errors);
         Assert.Equal(17, Assert.IsType<int>(Assert.Single(watch.OutputObjects)));
+    }
+
+    [AvaloniaFact]
+    public async Task RestartRevalidatesTheEntryInTheEngineAfterThePreflightRead()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var fixture = new RestartFixture();
+        await fixture.WriteAsync(token);
+        var changed = fixture.EntrySource("changed;");
+        var files = new ChangeAfterReadFiles(fixture.Entry, changed);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.Root, configureServices:
+            services => services.AddSingleton<IWorkspaceFileService>(files));
+        var (runspace, entry) = await PrepareAsync(shell, fixture, token);
+        PressKey(shell, Key.F5, PhysicalKey.F5);
+        await WaitForLeafStopAsync(shell, runspace, fixture);
+        var previousDelivery = runspace.ExecutionDeliveryId;
+
+        files.Arm();
+        await RestartByGestureAsync(shell, shell.ViewModel.RestartDebugCommand, RawInputModifiers.Control, token);
+        await UiTestHost.WaitForAsync(() => runspace.ExecutionDeliveryId > previousDelivery && !runspace.IsBusy);
+        Assert.Equal(1, files.Changes);
+        Assert.Contains("Debug not started", runspace.StatusText, StringComparison.Ordinal);
+        Assert.Contains("changed on disk", runspace.StatusText, StringComparison.Ordinal);
+        Assert.Null(runspace.CurrentDebuggerStop);
+        Assert.False(runspace.IsDebuggerStopped);
+        Assert.Equal("entry;", await fixture.ReadMarkerAsync(token));
+        Assert.NotEqual(changed, entry.Text);
+        Assert.Equal(changed, await File.ReadAllTextAsync(fixture.Entry, token));
+        Assert.Equal(fixture.Draft, runspace.CommandText);
     }
 
     private static async Task<(RunspaceTabViewModel Runspace, DocumentTabViewModel Entry)> PrepareAsync(
@@ -247,5 +279,39 @@ public sealed class DebuggerRestartUiTests
         private string AppendMarker(string value) => $"[IO.File]::AppendAllText('{Marker.Replace("'", "''")}', '{value}')";
 
         public void Dispose() => _directory.Delete(recursive: true);
+    }
+
+    private sealed class ChangeAfterReadFiles(string path, string changed) : IWorkspaceFileService
+    {
+        private readonly WorkspaceFileService _files = new();
+        private int _armed;
+        private int _changes;
+
+        public int Changes => Volatile.Read(ref _changes);
+        public void Arm() => Volatile.Write(ref _armed, 1);
+
+        public async Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default)
+        {
+            var captured = await _files.ReadAllTextAsync(filePath, cancellationToken);
+            if (filePath == path && Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                await _files.WriteAllTextAsync(path, changed, cancellationToken);
+                Interlocked.Increment(ref _changes);
+            }
+            return captured;
+        }
+
+        public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default) =>
+            _files.GetEntriesAsync(directoryPath, cancellationToken);
+
+        public Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
+            _files.WriteAllTextAsync(filePath, content, cancellationToken);
+
+        public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText,
+            string content, CancellationToken cancellationToken = default) =>
+            _files.WriteExistingTextIfUnchangedAsync(filePath, expectedText, content, cancellationToken);
+
+        public Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
+            _files.CreateNewTextAsync(filePath, content, cancellationToken);
     }
 }
