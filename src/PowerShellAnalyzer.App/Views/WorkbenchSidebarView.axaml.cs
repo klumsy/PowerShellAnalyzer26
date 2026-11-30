@@ -224,6 +224,59 @@ public partial class WorkbenchSidebarView : UserControl
     private static TreeViewItem? FindRow(object? source) =>
         source as TreeViewItem ?? (source as Control)?.FindAncestorOfType<TreeViewItem>();
 
+    internal void FocusExplorer(MainWindowViewModel viewModel)
+    {
+        if (!ReferenceEquals(DataContext, viewModel) || !IsEffectivelyVisible)
+        {
+            return;
+        }
+
+        var rows = SidebarExplorerTree.GetVisualDescendants().OfType<TreeViewItem>()
+            .Where(row => row.IsEffectivelyVisible && row.Bounds.Height > 0 &&
+                row.DataContext is FileExplorerItemViewModel { IsPlaceholder: false }).ToArray();
+        if (rows.Length == 0)
+        {
+            if (!(ExplorerNewRootScriptButton.IsEffectivelyVisible && ExplorerNewRootScriptButton.Focus()) &&
+                !(ExplorerOpenFolderButton.IsEffectivelyVisible && ExplorerOpenFolderButton.Focus()))
+            {
+                SidebarExplorerTree.Focus();
+            }
+            return;
+        }
+
+        var selected = viewModel.SelectedFileExplorerItem;
+        var target = rows.FirstOrDefault(row => ReferenceEquals(row.DataContext, selected));
+        if (target is null && selected is not null && viewModel.GetRelativeExplorerPath(selected) is not null)
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            // A collapsed branch can still own the logical selection. Do not open it just to focus a row.
+            for (var parent = Path.GetDirectoryName(selected.FullPath); parent is not null; parent = Path.GetDirectoryName(parent))
+            {
+                target = rows.FirstOrDefault(row => row.DataContext is FileExplorerItemViewModel { IsDirectory: true } item &&
+                    string.Equals(item.FullPath, parent, comparison));
+                if (target is not null || string.Equals(parent, viewModel.WorkspaceFolderPath, comparison))
+                {
+                    break;
+                }
+            }
+        }
+
+        if (target is null && SidebarExplorerTree.FindDescendantOfType<ScrollContentPresenter>() is { } viewport)
+        {
+            target = rows.FirstOrDefault(row => row.TranslatePoint(default, viewport) is { Y: >= 0 } point &&
+                point.Y < viewport.Bounds.Height);
+        }
+
+        target ??= rows[0];
+        if (target.Focus(NavigationMethod.Tab))
+        {
+            SidebarExplorerTree.SelectedItem = target.DataContext;
+            var header = target.GetVisualDescendants().OfType<Grid>().FirstOrDefault(grid =>
+                grid.Name == "PART_Header" && ReferenceEquals(grid.TemplatedParent, target));
+            ((Control?)header ?? target).BringIntoView();
+        }
+    }
+
     internal void BringRevealedFileIntoView(FileExplorerItemViewModel item, Func<bool> isCurrent)
     {
         // Let the newly shown sidebar and expanded ancestors realize and arrange their rows.

@@ -97,6 +97,8 @@
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
                 <MenuItem x:Name="RevealActiveFileMenuItem" Header="Reveal Active File in Explorer"
                           Command="{Binding RevealActiveFileInExplorerCommand}" InputGesture="Ctrl+Shift+R"/>
+                <MenuItem x:Name="FocusExplorerMenuItem" Header="Focus Explorer" Click="OnFocusExplorerClick"
+                          InputGesture="{x:Static views:MainWindow.FocusExplorerGesture}"/>
                 <MenuItem x:Name="RefreshExplorerMenuItem" Header="Refresh Explorer"
                           Command="{Binding RefreshFileExplorerCommand}" InputGesture="Ctrl+R"/>
                 <MenuItem x:Name="OpenFolderMenuItem" Header="Open Folder..." Click="OnOpenFolderMenuItemClick" InputGesture="Ctrl+Shift+O"/>
@@ -386,8 +388,9 @@
                     BorderThickness="0,0,1,0">
                 <StackPanel Margin="2,6" Spacing="6">
                     <Button Classes="workbench icon"
-                            Command="{Binding ToggleFileExplorerCommand}"
-                            AutomationProperties.Name="Show Explorer" ToolTip.Tip="Show Explorer">
+                            Click="OnFocusExplorerClick"
+                            AutomationProperties.Name="Show and focus Explorer"
+                            ToolTip.Tip="Show and focus Explorer (Ctrl+Shift+E / Cmd+Shift+E)">
                         <PathIcon Classes="workbench-glyph" Data="{StaticResource ExplorerIcon}"/>
                     </Button>
                 </StackPanel>

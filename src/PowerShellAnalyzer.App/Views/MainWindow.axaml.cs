@@ -291,6 +291,14 @@ public partial class MainWindow : Window, IDocumentFileInteraction
             return;
         }
 
+        if (e.Key == Key.E && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or
+            (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            RequestExplorerFocus();
+            return;
+        }
+
         if (IsPrimaryModifierPressed(e.KeyModifiers))
         {
             var editorHasFocus = DocumentArea.ActiveEditorHasFocus();
