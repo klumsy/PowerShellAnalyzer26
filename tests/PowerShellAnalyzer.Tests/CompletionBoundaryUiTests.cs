@@ -14,6 +14,63 @@ public sealed class CompletionBoundaryUiTests
     private const string Suffix = " | Out-String";
     private const string ModuleCommand = "Get-PsaBoundaryTarget -Target";
 
+    [AvaloniaFact]
+    public async Task TypingSpaceBeforeAnotherParameterOpensNativeValuesOnBothSurfaces()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        const string prefix = "Get-Command -CommandType";
+        const string suffix = " -Name Get-Item | Out-String";
+        const string draft = prefix + suffix;
+        const string typed = prefix + " " + suffix;
+        const string result = prefix + " Cmdlet" + suffix;
+        var typedCaret = prefix.Length + 1;
+        var native = await runspace.Session.CompleteAsync(typed, typedCaret, TestContext.Current.CancellationToken);
+        Assert.All(native, item =>
+        {
+            Assert.Equal(CompletionKind.ParameterValue, item.Kind);
+            Assert.Equal(typedCaret, item.ReplacementIndex);
+            Assert.Equal(0, item.ReplacementLength);
+        });
+        var ordered = native.Select(item => item.CompletionText).ToArray();
+        var choice = Array.IndexOf(ordered, "Cmdlet");
+        Assert.True(choice >= 0);
+
+        SetEditorDraft(shell, editorView, draft, prefix.Length);
+        shell.Window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Assert.Equal(ordered, editorView.VisibleCompletionItems);
+        Assert.Equal(typed, document.Text);
+        MoveToCmdlet();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-completion-mid-command-parameter.png", shell.ContentRoot)));
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(result, document.Text);
+        Assert.Equal(typedCaret + "Cmdlet".Length, editor.CaretOffset);
+
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        SetCommandDraft(commandBox, draft, prefix.Length);
+        shell.Window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen &&
+            runspace.CommandSuggestions.Any(item => item.Item.ReplacementIndex == typedCaret));
+        Assert.Equal(ordered, runspace.CommandSuggestions.Select(item => item.CompletionText));
+        MoveToCmdlet();
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(result, commandBox.Text);
+        Assert.Equal(typedCaret + "Cmdlet".Length, commandBox.CaretIndex);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        void MoveToCmdlet()
+        {
+            for (var index = 0; index < choice; index++)
+            {
+                Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+            }
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("Get-PsaBoundaryMode -Mode")]
     [InlineData("Get-PsaBoundaryMode")]

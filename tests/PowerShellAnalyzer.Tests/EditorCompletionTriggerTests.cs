@@ -5,6 +5,23 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class EditorCompletionTriggerTests
 {
     [Theory]
+    [InlineData("Get-Command -CommandType ^ -Name Get-Item | Out-String", true)]
+    [InlineData("Get-Command -Name Get-Item -CommandType ^\t-Module:Example", true)]
+    [InlineData("Get-Command -CommandType ^-Name Get-Item", false)]
+    [InlineData("Get-Command -CommandType  ^ -Name Get-Item", false)]
+    [InlineData("Get-Command -CommandType ^ Cmdlet -Name Get-Item", false)]
+    [InlineData("Get-Command -CommandType: ^ -Name Get-Item", false)]
+    [InlineData("Get-Command -CommandType ^ <# keep #> -Name Get-Item", false)]
+    [InlineData("Get-Command -CommandType ^ `\n -Name Get-Item", false)]
+    [InlineData("Write-Output '-CommandType ^ -Name Get-Item'", false)]
+    public void OpensValuesOnlyAtAnEmptySlotBeforeASeparateNamedParameter(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.Equal(' ', marked[caret - 1]);
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
+
+    [Theory]
     [InlineData("# Select-Object @", '{', "}")]
     [InlineData("<# Select-Object @{Name='Label'", ';', "} #>")]
     [InlineData("Write-Output 'Select-Object @", '{', "}'")]

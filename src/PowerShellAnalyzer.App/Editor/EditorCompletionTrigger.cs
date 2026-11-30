@@ -60,7 +60,7 @@ internal static class EditorCompletionTrigger
 
         return typed switch
         {
-            ' ' => tokenAtEdit is null && OpensSpaceSlot(script, typedOffset, possibleLoopLabel),
+            ' ' => tokenAtEdit is null && OpensSpaceSlot(script, text, typedOffset, possibleLoopLabel),
             '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset),
             '{' => tokenAtEdit?.Kind == TokenKind.AtCurly,
             ';' => tokenAtEdit?.Kind == TokenKind.Semi && OpensHashtableKey(script, errors, text, typedOffset),
@@ -115,16 +115,40 @@ internal static class EditorCompletionTrigger
         return true;
     }
 
-    private static bool OpensSpaceSlot(ScriptBlockAst script, int offset, bool possibleLoopLabel) =>
-        // Only the first space opening a slot, not whitespace inside or before existing arguments.
+    private static bool OpensSpaceSlot(ScriptBlockAst script, string text, int offset, bool possibleLoopLabel) =>
+        // Only the first space opening a slot, not whitespace inside or before an existing value.
         script.Find(node => node switch
         {
-            CommandAst command => command.CommandElements[^1].Extent.EndOffset == offset &&
-                (command.CommandElements.Count == 1 || command.CommandElements[^1] is CommandParameterAst { Argument: null }),
+            CommandAst command => (command.CommandElements[^1].Extent.EndOffset == offset &&
+                (command.CommandElements.Count == 1 || command.CommandElements[^1] is CommandParameterAst { Argument: null })) ||
+                OpensMidCommandParameterSlot(command, text, offset),
             BreakStatementAst { Label: null } or ContinueStatementAst { Label: null } when possibleLoopLabel =>
                 node.Extent.EndOffset == offset && IsInLabeledLoopBody(node),
             _ => false
         }, searchNestedScriptBlocks: true) is not null;
+
+    private static bool OpensMidCommandParameterSlot(CommandAst command, string text, int offset)
+    {
+        if (!ContainsOffset(command.Extent, offset))
+        {
+            return false;
+        }
+
+        var elements = command.CommandElements;
+        for (var index = 1; index + 1 < elements.Count; index++)
+        {
+            if (elements[index] is CommandParameterAst { Argument: null } parameter &&
+                parameter.Extent.EndOffset == offset && parameter.Extent.Text == "-" + parameter.ParameterName &&
+                elements[index + 1] is CommandParameterAst next && next.Extent.StartOffset > offset + 1 &&
+                text.AsSpan(offset + 1, next.Extent.StartOffset - offset - 1).IndexOfAnyExcept(' ', '\t') < 0)
+            {
+                // Retain a separator on the right, so a zero-width completion cannot join the next parameter.
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool FollowsLoopControlKeyword(ReadOnlySpan<char> prefix) =>
         EndsWithKeyword(prefix, "break") || EndsWithKeyword(prefix, "continue");
