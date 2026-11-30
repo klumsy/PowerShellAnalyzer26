@@ -72,6 +72,10 @@ public partial class DocumentEditorView
 
     private void OnEditorHover(object? sender, PointerEventArgs e)
     {
+        if (!ToolTip.GetServiceEnabled(Editor.TextArea.TextView))
+        {
+            return;
+        }
         if (!TryShowDiagnosticHover(e) && !TryShowDataTip(e))
         {
             _ = ShowCommandHoverAsync(e);
@@ -115,6 +119,10 @@ public partial class DocumentEditorView
     private void ShowEditorHoverTip(string name, string text)
     {
         var textView = Editor.TextArea.TextView;
+        if (!ToolTip.GetServiceEnabled(textView))
+        {
+            return;
+        }
         ToolTip.SetTip(textView, new TextBlock
         {
             Name = name,

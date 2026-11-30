@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 using System;
@@ -45,6 +46,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
         Opened += OnOpened;
         Closed += OnClosed;
+        Activated += (_, _) => SetCurrentValue(ToolTip.ServiceEnabledProperty, true);
+        Deactivated += OnWorkbenchDeactivated;
         AddHandler(KeyDownEvent, OnSearchShortcutKeyDown, RoutingStrategies.Tunnel);
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
@@ -61,6 +64,18 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         TrackPaneSplitter(SidebarSplitter, WorkbenchSidebar, width => _preferredSidebarWidth = width);
         TrackPaneSplitter(InspectorSplitter, InspectorPane, width => _preferredInspectorWidth = width);
         SelectInspectorMode(0);
+    }
+
+    private void OnWorkbenchDeactivated(object? sender, EventArgs e)
+    {
+        // An X11 tooltip is its own popup and can float above the active debugger.
+        // Suspending hover does not dismiss a tip that is already open.
+        SetCurrentValue(ToolTip.ServiceEnabledProperty, false);
+        var openTips = this.GetVisualDescendants().OfType<Control>().Where(ToolTip.GetIsOpen).ToArray();
+        foreach (var control in openTips)
+        {
+            control.SetCurrentValue(ToolTip.IsOpenProperty, false);
+        }
     }
 
     private async void OnOpened(object? sender, EventArgs e)
