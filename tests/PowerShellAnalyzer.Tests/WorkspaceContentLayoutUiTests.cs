@@ -151,6 +151,9 @@ public sealed class WorkspaceContentLayoutUiTests
             Assert.InRange(InCenter(header).Bottom - divider.Bottom, -1, 1);
             Assert.Equal(strip.Bottom, InCenter(editor).Top, 1);
             Assert.Equal(strip.Bottom, InCenter(editor.TextArea.TextView).Top, 1);
+            var underline = UiTestHost.FindRequiredDescendant<Border>(header, "PART_SelectedPipe");
+            Assert.True(Math.Abs(strip.Bottom - InCenter(underline).Bottom) < 0.5,
+                $"Selected underline {InCenter(underline)} (margin {underline.Margin}) must meet the editor at {strip.Bottom}; tab {InCenter(header)}.");
         }
 
         void AssertCenterEdges()

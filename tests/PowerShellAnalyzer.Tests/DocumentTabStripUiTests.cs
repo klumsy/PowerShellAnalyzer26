@@ -69,7 +69,7 @@ public sealed class DocumentTabStripUiTests
             Assert.True(underline.IsEffectivelyVisible);
             var underlineBounds = RelativeTo(underline, tabs.Control);
             Assert.InRange(underlineBounds.Height, 1, 3);
-            Assert.InRange(editor.Top - underlineBounds.Bottom, 0, 2);
+            Assert.Equal(editor.Top, underlineBounds.Bottom, precision: 1);
         }
 
         Assert.True(tabs.Viewport.Offset.X > 0);
