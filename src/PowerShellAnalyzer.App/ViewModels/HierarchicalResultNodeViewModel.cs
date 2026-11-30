@@ -11,6 +11,8 @@ public enum ResultHierarchyRowShape
 
 public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 {
+    private string _contents;
+    private object? _rawValue;
     private Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? _loadChildren;
     private Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? _loadNextPage;
     private bool _hasChildren;
@@ -27,8 +29,8 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
     {
         Name = name;
         TypeName = typeName;
-        Contents = contents;
-        RawValue = rawValue;
+        _contents = contents;
+        _rawValue = rawValue;
         IsPlaceholder = isPlaceholder;
         Shape = shape;
         _loadChildren = loadChildren;
@@ -43,9 +45,11 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 
     public string TypeName { get; }
 
-    public string Contents { get; }
+    public string Contents => _contents;
 
-    public object? RawValue { get; }
+    public object? RawValue => _rawValue;
+
+    internal Type? CapturedScalarNoteType { get; set; }
 
     public bool IsPlaceholder { get; }
 
@@ -91,6 +95,22 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
     }
 
     public AvaloniaList<HierarchicalResultNodeViewModel> Children { get; } = [];
+
+    internal void RefreshCapturedScalarNote(object value, string contents)
+    {
+        var valueChanged = !ReferenceEquals(_rawValue, value);
+        var contentsChanged = _contents != contents;
+        _rawValue = value;
+        _contents = contents;
+        if (contentsChanged)
+        {
+            OnPropertyChanged(nameof(Contents));
+        }
+        if (valueChanged)
+        {
+            OnPropertyChanged(nameof(RawValue));
+        }
+    }
 
     internal static HierarchicalResultNodeViewModel Continuation(
         ResultHierarchyRowShape shape, Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>> readNext) =>

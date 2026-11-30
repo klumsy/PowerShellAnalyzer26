@@ -100,7 +100,12 @@ internal static class ResultHierarchyProjection
 
             try
             {
-                return Child(property.Name, property.Value, ResultHierarchyRowShape.Properties);
+                var child = Child(property.Name, property.Value, ResultHierarchyRowShape.Properties);
+                if (property.GetType() == typeof(PSNoteProperty))
+                {
+                    child.CapturedScalarNoteType = GetScalarType(child.RawValue);
+                }
+                return child;
             }
             catch (Exception exception)
             {
@@ -199,6 +204,12 @@ internal static class ResultHierarchyProjection
         {
             return $"<error: {exception.Message}>";
         }
+    }
+
+    internal static Type? GetScalarType(object? value)
+    {
+        var type = (value is PSObject wrapper ? wrapper.BaseObject : value)?.GetType();
+        return type is not null && IsLeaf(type) ? type : null;
     }
 
     private static bool IsLeaf(Type type) => type.IsPrimitive || type.IsEnum || type == typeof(string) ||

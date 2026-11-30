@@ -173,6 +173,7 @@ public sealed partial class MainWindowViewModel
         var stopAtRequest = runspace.CurrentDebuggerStop;
         var frameAtRequest = GetSelectedDebuggerFrameIndex(runspace);
         var snapshotAtRequest = runspace.CurrentInspectorSnapshot;
+        var resultHistoryAtRequest = committingEntry is not null && stopAtRequest is null ? runspace.ResultHistory : null;
         var previewOnly = !CanInspectTargetLive(runspace, target);
         if (stopAtRequest is not null && evaluateDeferred && !previewOnly)
         {
@@ -196,6 +197,11 @@ public sealed partial class MainWindowViewModel
                 {
                     return;
                 }
+                var confirmedEdit = resultHistoryAtRequest is not null && committingEntry is { Name: var name } &&
+                    snapshot is { IsPreview: false }
+                    ? snapshot.SummaryEntries.FirstOrDefault(entry => entry.Name == name &&
+                        entry is { IsWritable: true, IsError: false, RawValue: not null, CanReadLive: false })
+                    : null;
                 await _uiDispatcher.InvokeAsync(() =>
                 {
                     if (!IsCurrent())
@@ -221,6 +227,14 @@ public sealed partial class MainWindowViewModel
                         // The user may select another property while live getters are running.
                         var selection = sameTarget && snapshotAtRequest is not null ? CaptureInspectorSelection(runspace) : null;
                         ApplyInspectorSnapshot(runspace, snapshot, selection, committingEntry);
+                        if (confirmedEdit is not null && resultHistoryAtRequest is not null && !request.IsCancellationRequested &&
+                            ReferenceEquals(runspace.InspectionRequest, request) && !runspace.IsWatchResumePending &&
+                            ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshot) &&
+                            ReferenceEquals(runspace.InspectedTarget, target) &&
+                            ReferenceEquals(runspace.SelectedInspectorTarget, target) && CanInspectTargetLive(runspace, target))
+                        {
+                            RefreshLoadedHierarchyNote(runspace, resultHistoryAtRequest, value, confirmedEdit);
+                        }
                         applied = true;
                     }
                 });
