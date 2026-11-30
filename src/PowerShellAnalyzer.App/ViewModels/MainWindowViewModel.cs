@@ -769,8 +769,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var draft = runspace.CommandText;
-        var commandText = draft.Trim();
+        var commandText = runspace.CommandText;
         if (string.IsNullOrWhiteSpace(commandText))
         {
             return;
@@ -794,7 +793,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 ApplyDebuggerExecutionSummary(runspace, stop, summary, commandText);
-                if (runspace.CommandText == draft)
+                if (runspace.CommandText == commandText)
                 {
                     runspace.CommandText = string.Empty;
                 }
@@ -807,7 +806,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await RunAgainstRunspaceAsync(
             runspace,
             new ExecutionRequest(commandText, ExecutionKind.SingleLine, commandText, null, AddToHistory: true),
-            submittedDraft: draft).ConfigureAwait(false);
+            submittedDraft: commandText).ConfigureAwait(false);
     }
 
     private async Task RunDocumentAsync()

@@ -96,6 +96,8 @@ public sealed class PowerShellSession : IPowerShellSession
         var powerShell = System.Management.Automation.PowerShell.Create();
         _activeEventWriter = channel.Writer;
         powerShell.Runspace = _runspace;
+        // Record the submitted source, not the wrapper used for formatting and debugging.
+        powerShell.HistoryString = request.ScriptText;
         powerShell.AddScript(BuildExecutionScript(request), useLocalScope: false);
 
         void CaptureOutput(PSObject? item) =>
@@ -202,7 +204,8 @@ public sealed class PowerShellSession : IPowerShellSession
                         _runspace.Debugger.SetDebuggerStepMode(true);
                     }
 
-                    asyncResult = powerShell.BeginInvoke();
+                    asyncResult = powerShell.BeginInvoke<PSObject>(input: null,
+                        settings: new PSInvocationSettings { AddToHistory = request.AddToHistory }, callback: null, state: null);
                 }
 
                 powerShell.EndInvoke(asyncResult);
