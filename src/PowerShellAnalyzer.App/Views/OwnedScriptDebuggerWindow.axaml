@@ -9,6 +9,23 @@
         Title="Owned Script Debugger"
         Width="860" Height="640" MinWidth="640" MinHeight="480"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+  <Window.Resources>
+    <Flyout x:Key="OwnedDebugLocalValueFlyout" Placement="TopEdgeAlignedRight">
+      <StackPanel x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Width="320" Spacing="4">
+        <TextBlock Text="Captured Local Value" FontSize="14" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding Name, StringFormat='Name: {0}'}" FontSize="12"
+                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"/>
+        <TextBlock Text="{Binding Type, StringFormat='Type: {0}'}" FontSize="12" Foreground="#A2B5CC"
+                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Type}"/>
+        <TextBox x:Name="OwnedDebugCapturedValue" Classes="workbench-input"
+                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" Padding="8,6"
+                 Text="{Binding Value, Mode=OneWay}" AutomationProperties.Name="Captured local value"
+                 IsReadOnly="True" AcceptsReturn="True" Focusable="True" TextWrapping="Wrap"
+                 MinHeight="64" MaxHeight="160" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+      </StackPanel>
+    </Flyout>
+  </Window.Resources>
   <Window.Styles>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
     <Style Selector="DataGridCell">
@@ -224,14 +241,18 @@
         </Border>
         <Border Grid.Row="1" Classes="owned-section">
           <Grid RowDefinitions="Auto,Auto,*">
-            <Grid ColumnDefinitions="*,Auto,1.1*" ColumnSpacing="5" Margin="8,2,5,2">
-              <TextBlock x:Name="OwnedDebugLocalsHeading" Text="{Binding LocalsHeading}" Classes="owned-label" VerticalAlignment="Center"/>
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="4" Margin="6,2,4,2">
+              <TextBlock x:Name="OwnedDebugLocalsHeading" Text="{Binding LocalsHeading}" Classes="owned-label"
+                         FontSize="11.5" VerticalAlignment="Center"/>
               <TextBlock Grid.Column="1" x:Name="OwnedDebugLocalsCount" Text="{Binding LocalsCountLabel}"
                          IsVisible="{Binding HasCapturedStop}" Foreground="#A2B5CC" FontSize="10" VerticalAlignment="Center"/>
               <TextBox Grid.Column="2" x:Name="OwnedDebugLocalsFilter" Classes="workbench-input"
-                       Text="{Binding LocalsFilter, Mode=TwoWay}" PlaceholderText="Filter locals" FontSize="11"
+                       Text="{Binding LocalsFilter, Mode=TwoWay}" PlaceholderText="Filter" FontSize="11" Padding="6,2"
                        IsVisible="{Binding HasCapturedStop}" AutomationProperties.Name="Filter captured locals"
                        ToolTip.Tip="Filter captured locals by name or type. Escape clears the filter."/>
+              <Button Grid.Column="3" x:Name="OwnedDebugViewLocalButton" Classes="workbench toolbar" Content="View Value" Padding="4,2"
+                      IsVisible="{Binding HasCapturedStop}" IsEnabled="{Binding CanViewLocalValue}" Click="OnViewLocalValueClick"
+                      AutomationProperties.Name="View selected local value" ToolTip.Tip="Read the selected local's captured value."/>
             </Grid>
             <TextBlock Grid.Row="1" x:Name="OwnedDebugLocalsAvailability" Text="{Binding LocalsAvailability}"
                        IsVisible="{Binding LocalsAvailability, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
@@ -241,7 +262,7 @@
                       IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
                       SelectionChanged="OnLocalSelectionChanged" CanUserSortColumns="False"
                       AutomationProperties.Name="Captured selected-frame locals"
-                      AutomationProperties.HelpText="Press Ctrl or Command+C to copy the selected local and its captured frame.">
+                      AutomationProperties.HelpText="Press Enter to view the selected value, or Ctrl/Cmd+C to copy it with its frame details.">
               <DataGrid.Columns>
                 <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Header="Name" Width="*" Binding="{Binding Name}"/>
                 <DataGridTemplateColumn Header="Value" Width="1.3*">

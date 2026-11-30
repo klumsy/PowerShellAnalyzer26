@@ -20,6 +20,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     public IReadOnlyList<Local> VisibleLocals { get; private set; } = [];
     public Local? SelectedLocal => _selectedLocal;
+    public bool CanViewLocalValue => GetLocalCapture() is not null;
     public bool HasCapturedStop => StopId is not null;
     public string LocalsCountLabel => VisibleLocals.Count == Locals.Count ? $"{Locals.Count}" : $"{VisibleLocals.Count} of {Locals.Count}";
     public string? LocalsAvailability => !HasCapturedStop ? null : Locals.Count == 0 ? "No captured locals for this frame." :
@@ -50,6 +51,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
             if (rowsChanged || !ReferenceEquals(previousSelection, _selectedLocal))
             {
                 OnPropertyChanged(nameof(SelectedLocal));
+                OnPropertyChanged(nameof(CanViewLocalValue));
             }
             OnPropertyChanged(nameof(LocalsCountLabel));
             OnPropertyChanged(nameof(LocalsAvailability));
@@ -71,6 +73,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
         _selectedLocal = local;
         OnPropertyChanged(nameof(SelectedLocal));
+        OnPropertyChanged(nameof(CanViewLocalValue));
     }
 
     internal string? CopyFrameDetails(Frame frame) => CanResume && ReferenceEquals(SelectedFrame, frame) &&
@@ -78,16 +81,25 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     internal string? CopyLocalDetails(Local local)
     {
-        var frame = SelectedFrame ?? ActiveFrame;
-        if (!CanResume || _projectingLocals || frame is null || frame.StopId != StopId ||
-            !ReferenceEquals(SelectedLocal, local) || !VisibleLocals.Any(row => ReferenceEquals(row, local)) ||
-            !frame.Locals.Any(row => ReferenceEquals(row, local)))
+        if (!CanResume || _projectingLocals || GetLocalCapture() is not { } capture || !ReferenceEquals(capture.Local, local))
         {
             return null;
         }
 
         return string.Join(Environment.NewLine, $"Name: {local.Name}", $"Type: {local.Type}", $"Value: {local.Value}",
-            string.Empty, FormatFrameDetails(frame));
+            string.Empty, FormatFrameDetails(capture.Frame));
+    }
+
+    // Submitting a step does not retire a snapshot until its stop actually changes.
+    internal LocalCapture? GetLocalCapture() => !_closing && _phase == Phase.Paused && PendingHostPrompt is null &&
+        (SelectedFrame ?? ActiveFrame) is { } frame && frame.StopId == StopId &&
+        SelectedLocal is { } local && VisibleLocals.Any(row => ReferenceEquals(row, local)) &&
+        frame.Locals.Any(row => ReferenceEquals(row, local)) ? new(frame, local) : null;
+
+    internal readonly record struct LocalCapture(Frame Frame, Local Local)
+    {
+        public bool IsSameCapture(LocalCapture? other) => other is { } capture &&
+            ReferenceEquals(Frame, capture.Frame) && ReferenceEquals(Local, capture.Local);
     }
 
     private static string FormatFrameDetails(Frame frame)

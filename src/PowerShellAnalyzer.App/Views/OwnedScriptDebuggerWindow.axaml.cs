@@ -21,6 +21,7 @@ public partial class OwnedScriptDebuggerWindow : Window
     {
         InitializeComponent();
         ConfigureOwnedHostPrompt();
+        ConfigureOwnedLocalValue();
         DataContextChanged += (_, _) => SetDebuggerOwner(DataContext as OwnedScriptDebuggerViewModel);
         Closed += (_, _) => SetDebuggerOwner(null);
         Activated += (_, _) => RetryReviewFocus();
@@ -65,6 +66,7 @@ public partial class OwnedScriptDebuggerWindow : Window
             SyncOwnedHostPrompt();
         }
 
+        SyncOwnedLocalValue();
         if (_debuggerOwner is not { } debugger || debugger.IsReviewingConditions == _showingReview)
         {
             return;
