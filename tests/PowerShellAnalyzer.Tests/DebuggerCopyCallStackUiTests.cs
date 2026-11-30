@@ -38,8 +38,8 @@ public sealed class DebuggerCopyCallStackUiTests
         var stack = view.FindControl<ListBox>("CallStackList")!;
         var button = view.FindControl<Button>("CallStackActionsButton")!;
         var flyout = Assert.IsType<MenuFlyout>(button.Flyout);
-        var copy = Assert.IsType<MenuItem>(Assert.Single(flyout.Items));
-        Assert.Equal("Copy Call Stack", copy.Header);
+        var copy = Assert.Single(flyout.Items.OfType<MenuItem>(), item => Equals(item.Header, "Copy Call Stack"));
+        var copyFrame = Assert.Single(flyout.Items.OfType<MenuItem>(), item => Equals(item.Header, "Copy Frame Details"));
 
         var active = first.CallStackFrames[0];
         var caller = first.CallStackFrames[1];
@@ -54,6 +54,26 @@ public sealed class DebuggerCopyCallStackUiTests
         var originalTranscriptCount = first.TranscriptBlocks.Count;
         var clipboard = window.Clipboard!;
         await clipboard.SetTextAsync("clipboard before copy");
+        Assert.True(stack.IsKeyboardFocusWithin);
+        var focused = window.FocusManager!.GetFocusedElement();
+        window.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
+        var selectedDetails = Assert.IsType<string>(await clipboard.TryGetTextAsync());
+        Assert.Equal(string.Join(Environment.NewLine, $"Frame: #{caller.Index}", $"Function: {caller.FunctionName}",
+            $"Source: {path}", "Line: 9", $"Column: {caller.Source?.Column}"), selectedDetails);
+        Assert.Same(focused, window.FocusManager.GetFocusedElement());
+
+        await clipboard.SetTextAsync("before menu copy");
+        var framePopup = await OpenMenuAsync();
+        Assert.True(copyFrame.IsEffectivelyEnabled);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-copy-frame-details.png", shell.ContentRoot)));
+        if (!ReferenceEquals(framePopup, window))
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(framePopup, "debugger-copy-frame-menu.png", shell.ContentRoot)));
+        }
+        Click(framePopup, copyFrame);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen);
+        Assert.Equal(selectedDetails, await clipboard.TryGetTextAsync());
+
         var popup = await OpenMenuAsync();
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-copy-call-stack-inspector.png", shell.ContentRoot)));
         if (!ReferenceEquals(popup, window))
@@ -76,6 +96,12 @@ public sealed class DebuggerCopyCallStackUiTests
         Assert.Equal(3, document.CurrentExecutionLine);
         Assert.Equal(originalLocation, first.DebugLocation);
         Assert.Equal(originalTranscriptCount, first.TranscriptBlocks.Count);
+
+        var staleFrameMenu = await OpenMenuAsync();
+        first.SelectedCallStackFrame = active;
+        Click(staleFrameMenu, copyFrame);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen);
+        Assert.Equal(firstCopy, await clipboard.TryGetTextAsync());
 
         await StopAtAsync(second, 2);
         vm.SelectedRunspace = first;

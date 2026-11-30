@@ -16,11 +16,13 @@ public partial class DebuggerToolView : UserControl
     private const double FullLocalsGridWidth = 280;
     private const double WideWatchGridWidth = 560;
     private MainWindowViewModel? _owner;
-    private (RunspaceTabViewModel Runspace, DebugStopInfo Stop)? _callStackMenuSnapshot;
+    private (RunspaceTabViewModel Runspace, DebugStopInfo Stop, DebuggerCallStackFrameViewModel? Frame)? _callStackMenuSnapshot;
 
     public DebuggerToolView()
     {
         InitializeComponent();
+        CallStackList.AddHandler(KeyDownEvent, OnCopyDebuggerDetailsKeyDown, RoutingStrategies.Tunnel);
+        DebuggerLocalsList.AddHandler(KeyDownEvent, OnCopyDebuggerDetailsKeyDown, RoutingStrategies.Tunnel);
         ViewLocalValueButton.PropertyChanged += (_, change) =>
         {
             if (change.Property == IsVisibleProperty && !ViewLocalValueButton.IsVisible ||
@@ -90,7 +92,14 @@ public partial class DebuggerToolView : UserControl
 
     private void OnCallStackActionsOpening(object? sender, EventArgs e)
     {
-        _callStackMenuSnapshot = GetCopyableCallStack();
+        _callStackMenuSnapshot = GetCopyableCallStack() is { } current
+            ? (current.Runspace, current.Stop, GetSelectedCopyableFrame(current.Runspace, current.Stop))
+            : null;
+        if (sender is MenuFlyout flyout && flyout.Items.OfType<MenuItem>()
+                .FirstOrDefault(static item => item.Name == "CopyFrameDetailsAction") is { } copyFrame)
+        {
+            copyFrame.IsEnabled = _callStackMenuSnapshot?.Frame is not null;
+        }
         if (_callStackMenuSnapshot is null && e is CancelEventArgs cancelEvent)
         {
             cancelEvent.Cancel = true;
@@ -121,25 +130,19 @@ public partial class DebuggerToolView : UserControl
 
     private async void OnCopyCallStackClick(object? sender, RoutedEventArgs e)
     {
-        // A menu opened for one stop must never copy another stop, even in the same runspace.
-        if (_callStackMenuSnapshot is not { } opened || GetCopyableCallStack() is not { } current ||
-            !ReferenceEquals(opened.Runspace, current.Runspace) || !ReferenceEquals(opened.Stop, current.Stop) ||
+        if (!IsCurrentCallStackMenu() || _callStackMenuSnapshot is not { } opened ||
             TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
         {
             return;
         }
 
-        var stop = current.Stop;
+        var stop = opened.Stop;
         await clipboard.SetTextAsync(string.Join(Environment.NewLine, stop.CallStack.Select(frame => FormatFrame(stop, frame))));
     }
 
     private static string FormatFrame(DebugStopInfo stop, DebugCallStackFrameInfo frame)
     {
-        var activeSource = frame.Index == stop.ActiveFrameIndex ? DebuggerSourceLocation.FromStop(stop) : null;
-        var path = activeSource?.FilePath ?? frame.ScriptPath;
-        var line = activeSource?.Line ?? frame.Line;
-        var column = activeSource?.Column ?? frame.Column;
-        var function = string.IsNullOrWhiteSpace(frame.FunctionName) ? "<script>" : frame.FunctionName;
+        var (function, path, line, column) = GetFrameLocation(stop, frame);
         var location = string.IsNullOrEmpty(path) ? (line > 0 ? $"line {line}" : "source unavailable")
             : line <= 0 ? path
             : column <= 0 ? $"{path}:{line}" : $"{path}:{line}:{column}";

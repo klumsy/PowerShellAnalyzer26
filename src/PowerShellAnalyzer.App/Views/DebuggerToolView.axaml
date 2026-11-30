@@ -148,6 +148,7 @@
                         IsEnabled="{Binding !!SelectedRunspace.CallStackFrames.Count}">
                   <Button.Flyout>
                     <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnCallStackActionsOpening" Closed="OnCallStackActionsClosed">
+                      <MenuItem x:Name="CopyFrameDetailsAction" Header="Copy Frame Details" Click="OnCopyFrameDetailsClick"/>
                       <MenuItem Header="Copy Call Stack" Click="OnCopyCallStackClick"/>
                     </MenuFlyout>
                   </Button.Flyout>
@@ -168,7 +169,8 @@
                      Margin="6,0"
                      Classes="compact-list debugger-list"
                      AutomationProperties.Name="Call stack"
-                     AutomationProperties.HelpText="Select a frame to view its source and locals."
+                     AutomationProperties.HelpText="Select a frame to view its source and locals. Press Ctrl/Cmd+C here to copy frame details."
+                     ToolTip.Tip="Ctrl/Cmd+C copies the selected frame's details."
                      ItemsSource="{Binding SelectedRunspace.VisibleCallStackFrames}"
                      SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame}"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -207,7 +209,7 @@
                         Classes="workbench toolbar"
                         Content="View Value"
                         AutomationProperties.Name="View selected local value"
-                        ToolTip.Tip="Read or copy the selected local's captured value"
+                        ToolTip.Tip="Read the captured value, or press Ctrl/Cmd+C in Locals to copy the selected row's details."
                         IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"
                         IsEnabled="{Binding SelectedRunspace.SelectedDebuggerLocal, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <Button.Flyout>
@@ -271,6 +273,8 @@
                       Margin="6,0"
                       Classes="compact-grid"
                       AutomationProperties.Name="Debugger locals"
+                      AutomationProperties.HelpText="Press Ctrl/Cmd+C here to copy a selected local's captured details."
+                      ToolTip.Tip="Ctrl/Cmd+C copies the selected local and its frame details without evaluating it."
                       IsVisible="{Binding !SelectedRunspace.HasNoMatchingDebuggerLocals}"
                       ItemsSource="{Binding SelectedRunspace.DebuggerLocalRows}"
                       SelectedItem="{Binding SelectedRunspace.SelectedDebuggerLocal}"
