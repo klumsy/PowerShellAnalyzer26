@@ -80,7 +80,7 @@
       <Button x:Name="OwnedDebugApproveConditions" Classes="workbench toolbar" Content="Approve Conditions and Start"
               Click="OnApproveConditionsClick"/>
       <Button x:Name="OwnedDebugCancelConditions" Classes="workbench toolbar" Content="Cancel Review"
-              Click="OnCancelConditionsClick"/>
+              ToolTip.Tip="Cancel without running the script (Esc)" Click="OnCancelConditionsClick"/>
     </StackPanel>
     <Border Grid.Row="2" Classes="owned-section" IsVisible="{Binding IsReviewingConditions}">
       <Grid RowDefinitions="Auto,*">

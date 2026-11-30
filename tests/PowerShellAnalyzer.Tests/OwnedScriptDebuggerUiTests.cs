@@ -5,6 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
@@ -16,6 +17,97 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedScriptDebuggerUiTests
 {
+    [AvaloniaFact]
+    public async Task KeyboardReviewFocusesTheExpressionAndEscapeCancelsWithoutRunning()
+    {
+        using var files = new ScriptFile("'target'\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 1);
+        var point = Assert.Single(owner.Session.GetBreakpointSnapshot());
+        Assert.True(await owner.Session.SetLineBreakpointConditionAsync(point.Id, "$true", token));
+        var (window, debugger) = OpenOwned(shell.Window);
+        var optIn = window.FindControl<CheckBox>("OwnedDebugReviewConditions")!;
+        var launch = Button(window, "OwnedDebugLaunch");
+        var preview = window.FindControl<TextBox>("OwnedDebugConditionPreview")!;
+        await UiTestHost.WaitForAsync(() => optIn.Bounds.Width > 0);
+        Assert.True(optIn.Focus());
+        Press(Key.Space, PhysicalKey.Space);
+        Assert.True(optIn.IsChecked);
+        Assert.True(launch.Focus());
+        Press(Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions && preview.IsFocused);
+        Assert.Contains("$true", preview.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-condition-keyboard-review.png", shell.ContentRoot)));
+        Press(Key.Enter, PhysicalKey.Enter);
+        Assert.True(debugger.IsReviewingConditions);
+        Assert.Null(debugger.StopId);
+
+        Press(Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => debugger.CanLaunch && optIn.IsFocused);
+        Assert.False(optIn.IsChecked);
+        Press(Key.Space, PhysicalKey.Space);
+        Assert.True(launch.Focus());
+        Press(Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions && preview.IsFocused);
+        Assert.True(Button(window, "OwnedDebugCancelConditions").Focus());
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => debugger.CanLaunch && optIn.IsFocused);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.True(debugger.CanLaunch);
+        Assert.Empty(debugger.Output);
+        Assert.Null(debugger.StopId);
+        Assert.Equal(0, Assert.Single(owner.Session.GetBreakpointSnapshot()).HitCount);
+
+        void Press(Key key, PhysicalKey physical)
+        {
+            window.KeyPress(key, RawInputModifiers.None, physical, null);
+            window.KeyRelease(key, RawInputModifiers.None, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task PendingReviewFocusReturnsWhenTheOwnedWindowIsShownAgain()
+    {
+        using var files = new ScriptFile("'target'\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var launcher = new ControlledLauncher();
+        var capture = new TaskCompletionSource<OwnedScriptDebuggerViewModel.BreakpointCapture?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var debugger = new OwnedScriptDebuggerViewModel(launcher, files.Path, "'target'\n", () => true,
+            (_, cancellationToken) => capture.Task.WaitAsync(cancellationToken))
+        {
+            ReviewBreakpointConditions = true
+        };
+        var window = new OwnedScriptDebuggerWindow { DataContext = debugger };
+        try
+        {
+            window.Show(shell.Window);
+            var launch = Button(window, "OwnedDebugLaunch");
+            await UiTestHost.WaitForAsync(() => launch.Bounds.Width > 0);
+            Click(window, launch);
+            window.Hide();
+            capture.SetResult(new([new OwnedScriptBreakpoint(1, Condition: "$true")], _ => Task.FromResult(true)));
+            await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions && !window.IsVisible);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+            window.Show(shell.Window);
+            window.Activate();
+            var preview = window.FindControl<TextBox>("OwnedDebugConditionPreview")!;
+            await UiTestHost.WaitForAsync(() => preview.IsFocused && debugger.IsReviewingConditions);
+            Assert.Contains("$true", preview.Text);
+            Assert.False(launcher.Launched.Task.IsCompleted);
+        }
+        finally
+        {
+            window.ClosePermanently();
+        }
+    }
+
     [AvaloniaFact]
     public async Task ConditionsRunOnlyAfterSeparateReviewAndExplicitApproval()
     {

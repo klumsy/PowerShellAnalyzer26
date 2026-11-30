@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 
@@ -8,8 +11,95 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class OwnedScriptDebuggerWindow : Window
 {
     private bool _allowClose;
+    private OwnedScriptDebuggerViewModel? _reviewOwner;
+    private bool _showingReview;
+    private bool _reviewFocusPending;
+    private int _reviewFocusRevision;
 
-    public OwnedScriptDebuggerWindow() => InitializeComponent();
+    public OwnedScriptDebuggerWindow()
+    {
+        InitializeComponent();
+        DataContextChanged += (_, _) => SetReviewOwner(DataContext as OwnedScriptDebuggerViewModel);
+        Closed += (_, _) => SetReviewOwner(null);
+        Activated += (_, _) => RetryReviewFocus();
+        AddHandler(KeyDownEvent, OnReviewKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private void SetReviewOwner(OwnedScriptDebuggerViewModel? debugger)
+    {
+        if (_reviewOwner is not null)
+        {
+            _reviewOwner.PropertyChanged -= OnReviewStateChanged;
+        }
+        _reviewFocusRevision++;
+        _reviewOwner = debugger;
+        _showingReview = false;
+        _reviewFocusPending = false;
+        if (debugger is not null)
+        {
+            debugger.PropertyChanged += OnReviewStateChanged;
+            OnReviewStateChanged(debugger, new PropertyChangedEventArgs(string.Empty));
+        }
+    }
+
+    private void OnReviewStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_reviewOwner is not { } debugger || !ReferenceEquals(sender, debugger) ||
+            debugger.IsReviewingConditions == _showingReview)
+        {
+            return;
+        }
+
+        var reviewing = _showingReview = _reviewFocusPending = debugger.IsReviewingConditions;
+        QueueReviewFocus(debugger, reviewing);
+    }
+
+    private void RetryReviewFocus()
+    {
+        if (!_reviewFocusPending || _reviewOwner is not { IsReviewingConditions: true } debugger)
+        {
+            return;
+        }
+
+        if (FocusManager?.GetFocusedElement() is Control { IsEffectivelyVisible: true } focused &&
+            focused is not TopLevel && ReferenceEquals(TopLevel.GetTopLevel(focused), this))
+        {
+            _reviewFocusPending = false;
+            return;
+        }
+        QueueReviewFocus(debugger, reviewing: true);
+    }
+
+    private void QueueReviewFocus(OwnedScriptDebuggerViewModel debugger, bool reviewing)
+    {
+        var revision = ++_reviewFocusRevision;
+        var origin = FocusManager?.GetFocusedElement();
+        Control target = reviewing ? OwnedDebugConditionPreview : OwnedDebugReviewConditions;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (revision != _reviewFocusRevision || !IsVisible || !IsActive || !target.IsEffectivelyVisible ||
+                !ReferenceEquals(DataContext, debugger) || (reviewing ? !debugger.IsReviewingConditions : !debugger.CanLaunch))
+            {
+                return;
+            }
+
+            _reviewFocusPending = false;
+            var focused = FocusManager?.GetFocusedElement();
+            if (ReferenceEquals(focused, origin) || focused is null or TopLevel || focused is Control { IsEffectivelyVisible: false })
+            {
+                target.Focus(NavigationMethod.Tab);
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnReviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _reviewOwner is { IsReviewingConditions: true } debugger)
+        {
+            e.Handled = true;
+            debugger.DecideConditionReview(false);
+        }
+    }
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
