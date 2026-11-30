@@ -1,0 +1,90 @@
+# PowerShell Analyzer 2026
+
+**A 20th-anniversary rewrite of Karl Prosser's PowerShell workbench for exploring live pipeline objects.**
+
+In 2006, while PowerShell was still making the transition from its Monad name, Karl Prosser began building an interactive workbench in the spirit of SQL Query Analyzer. PowerShell's pipeline carries rich objects with types, properties, and nested values, and Analyzer could bind those objects directly to a property grid. The same results could become grouped tables, expandable object trees, charts and graphs, or HTML reports. You could inspect a single value and then zoom back out to see patterns across the whole result set. It brought rich, mixed output to an interactive shell years before Jupyter notebooks made that style of working familiar to a wider audience. [Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/)
+
+The original design shortened the REPL loop. Run a small piece of code, see what it returned, and decide what to try next while the result is still in front of you. The numbered shortcuts borrowed an idea from real-time strategy games, where players assign groups of units to number keys and recall them instantly. In Analyzer, the groups are sections of a script. Assign a section with `#region @1` through `#region @9` and run it with the matching shortcut whenever you need fresh feedback.
+
+PowerShell Analyzer was an early fixture in the community's discussion of what a PowerShell IDE could be. Scott Hanselman was writing about it by June 2006, PowerShell architect Jeffrey Snover highlighted Prosser's feature walkthrough in January 2007, and the PowerShell Team included Analyzer in its first-six-months ecosystem roundup. [Hanselman, June 2006](https://www.hanselman.com/blog/free-powershell-ide) · [PowerShell Team, January 2007](https://devblogs.microsoft.com/powershell/powershell-analyzer-the-video/) · [PowerShell's first six months](https://devblogs.microsoft.com/powershell/powershell-hits-a-million-downloads-in-the-first-six-months/)
+
+The original was a Windows Forms application from the .NET Framework 2.0 era. It hosted Windows PowerShell through `System.Management.Automation` and used commercial Actipro and Infragistics controls for editing and data views. The 2026 edition rebuilds that workflow on **.NET 11, PowerShell 7.7, and Avalonia 12**. It targets desktop Windows, macOS, and Linux. The current desktop smoke test was performed on Apple Silicon macOS.
+
+## What you can do with it
+
+- Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, snippets, and a file explorer.
+- Keep several runspaces open. Each has its own console transcript, provider browser, help view, and results.
+- Follow live pipeline, progress, and diagnostic output. Inspect the original objects in grouped or hierarchical grids and the property pane.
+- View XML, render HTML with `Out-PSAhtml`, and plot numeric output with `Out-PSAchart`.
+- Debug with breakpoints, stepping, call-stack frames, locals, and pinned watches. Use `F1` on a command to open native PowerShell help.
+
+Open [the region hotkey demo](scripts/00-RegionHotkeys-Demo.ps1) and try `Ctrl+1` for grouped results, then `Ctrl+3` for an HTML report built from those results. `Ctrl+4` produces XML and `Ctrl+5` produces chart data. [More demos](scripts/README.md)
+
+## How it is put together
+
+| Project | Responsibility |
+| --- | --- |
+| [App](src/PowerShellAnalyzer.App/) | Avalonia views and view models for the editor, debugger, inspector, and workbench. |
+| [Application](src/PowerShellAnalyzer.Application/) | Session contracts and models, object projections, command editing, and presentation services. |
+| [PowerShell](src/PowerShellAnalyzer.PowerShell/) | Embedded runspace host, execution and stream events, completion, help, providers, and debugging. |
+| [Infrastructure](src/PowerShellAnalyzer.Infrastructure/) | File workspace and snippet storage services. |
+| [Tests](tests/PowerShellAnalyzer.Tests/) | Unit tests, real-runspace integration tests, and headless Avalonia UI tests. |
+
+Runspace work happens away from the UI thread. The host streams events to the workbench and retains live PowerShell objects for the inspector, grids, and charts. Dependency injection connects the desktop app to the host and services. The legacy source is a reference for behavior and is excluded from this repository. [Project specification](PowerShell26Spec.md)
+
+## Build, run, and test
+
+Install the [**.NET 11 SDK**](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for your machine's architecture. [global.json](global.json) sets the SDK baseline to **11.0.100**. NuGet restores the PowerShell engine and Avalonia packages. The app runs with the embedded engine, so a separate PowerShell installation is needed only for the formatter and prompt comparison tests.
+
+```sh
+git clone https://github.com/klumsy/PowerShellAnalyzer26.git
+cd PowerShellAnalyzer26
+dotnet restore PowerShellAnalyzer26.sln
+dotnet build PowerShellAnalyzer26.sln --no-restore
+dotnet run --project src/PowerShellAnalyzer.App --no-build
+```
+
+For the full suite, install [PowerShell 7.7](https://github.com/PowerShell/PowerShell/releases/tag/v7.7.0), put `pwsh` on `PATH`, and run:
+
+```sh
+pwsh --version
+dotnet test PowerShellAnalyzer26.sln -c Release
+```
+
+The starter snippets and test fixtures are included in the clone. The app and tests may create local outputs such as screenshots, debug scripts, and chart exports under `Agentworking/`. Git ignores that directory, build outputs, and test results.
+
+### Avalonia and optional Developer Tools
+
+Avalonia supplies the desktop UI, themes, and native HTML viewer. Native HTML uses the system's WKWebView on macOS, WebView2 on Windows, or an available WebKit backend on Linux. The HTML tab has an inline fallback. See Avalonia's [supported platforms](https://docs.avaloniaui.net/docs/supported-platforms) and [native web prerequisites](https://docs.avaloniaui.net/docs/app-development/embedding-web-content#platform-prerequisites).
+
+The normal build and app launch require no Avalonia account, license key, or commercial controls. For optional live UI inspection, install DevTools matching the app's diagnostics bridge:
+
+```sh
+dotnet tool install --global AvaloniaUI.DeveloperTools --version 2.2.3
+```
+
+Make sure the global .NET tools directory is on `PATH` (`$HOME/.dotnet/tools` on macOS and Linux). Run the app and press `F12`, or start `avdt` first. Activate the DevTools window with your Avalonia Portal account and an eligible Community or paid license. The standalone tool and its MCP features have their own terms. [DevTools setup](https://docs.avaloniaui.net/tools/developer-tools/installation) · [Licensing FAQ](https://docs.avaloniaui.net/tools/faq) · [MCP licensing](https://docs.avaloniaui.net/tools/developer-tools/mcp)
+
+## Dependencies and licenses
+
+The **2026 rewrite** is licensed under the [MIT License](LICENSE). Third-party packages, the vendored grid, and the Avalonia template icon retain their own terms.
+
+| Direct dependency | Version | License / terms |
+| --- | --- | --- |
+| [Microsoft.PowerShell.SDK](https://www.nuget.org/packages/Microsoft.PowerShell.SDK/7.7.0) | 7.7.0 | MIT |
+| [Microsoft.Extensions.Hosting](https://www.nuget.org/packages/Microsoft.Extensions.Hosting/11.0.0) | 11.0.0 | MIT |
+| [Avalonia](https://www.nuget.org/packages/Avalonia/12.2.0), [Desktop](https://www.nuget.org/packages/Avalonia.Desktop/12.2.0), [Fluent theme](https://www.nuget.org/packages/Avalonia.Themes.Fluent/12.2.0), [Inter package](https://www.nuget.org/packages/Avalonia.Fonts.Inter/12.2.0) | 12.2.0 | MIT for the packages. Inter font is SIL OFL 1.1. |
+| [AvaloniaEdit](https://www.nuget.org/packages/Avalonia.AvaloniaEdit/12.0.0) | 12.0.0 | MIT |
+| [Avalonia DataGrid](https://www.nuget.org/packages/Avalonia.Controls.DataGrid/12.1.2), [Avalonia WebView](https://www.nuget.org/packages/Avalonia.Controls.WebView/12.1.2) | 12.1.2 | MIT |
+| [Vendored TreeDataGrid](vendor/Avalonia.Controls.TreeDataGrid/) | Source with local compatibility updates | [MIT notice](vendor/Avalonia.Controls.TreeDataGrid.LICENSE.md) |
+| [AvaloniaUI.DiagnosticsSupport](https://www.nuget.org/packages/AvaloniaUI.DiagnosticsSupport/2.2.3) | 2.2.3 | Avalonia's diagnostics bridge. See the [vendor terms and build-use FAQ](https://docs.avaloniaui.net/tools/faq#can-everybody-build-project-referencing-avaloniauidiagnosticssupport-even-without-a-license). |
+| [Avalonia PropertyGrid](https://www.nuget.org/packages/bodong.Avalonia.PropertyGrid/12.1.1.1) | 12.1.1.1 | MIT |
+| [CommunityToolkit.Mvvm](https://www.nuget.org/packages/CommunityToolkit.Mvvm/8.4.0) | 8.4.0 | MIT |
+| [LiveCharts2 for Avalonia](https://www.nuget.org/packages/LiveChartsCore.SkiaSharpView.Avalonia/2.2.0) | 2.2.0 | MIT |
+| [HtmlAgilityPack](https://www.nuget.org/packages/HtmlAgilityPack/1.11.71) | 1.11.71 | MIT |
+| [System.Reactive](https://www.nuget.org/packages/System.Reactive/5.0.0) | 5.0.0 | MIT |
+| [Avalonia.Headless.XUnit](https://www.nuget.org/packages/Avalonia.Headless.XUnit/12.2.0) | 12.2.0 | MIT |
+| [Microsoft.NET.Test.Sdk](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk/18.12.0), [Coverlet collector](https://www.nuget.org/packages/coverlet.collector/6.0.2) | 18.12.0, 6.0.2 | MIT |
+| [xUnit v3](https://www.nuget.org/packages/xunit.v3/3.2.2), [Visual Studio runner](https://www.nuget.org/packages/xunit.runner.visualstudio/3.1.5) | 3.2.2, 3.1.5 | Apache-2.0 |
+
+See the [third-party inventory](THIRD-PARTY-NOTICES.md) for the restored package graph, including transitive packages and links to version-specific license metadata. Follow the notices in the upstream packages when redistributing binaries, especially native graphics libraries and fonts.

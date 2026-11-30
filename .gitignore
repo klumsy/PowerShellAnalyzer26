@@ -1,14 +1,44 @@
-.DS_Store
-
-# Build outputs
+# .NET, IDE and packaging outputs
 bin/
 obj/
+artifacts/
+publish/
+.vs/
+.idea/
+*.user
+*.userosscache
+*.suo
+*.nupkg
+*.snupkg
+*.binlog
+
+# Test results, coverage and logs
+TestResults/
+BenchmarkDotNet.Artifacts/
+coverage/
+coverage.*.xml
+coverage.*.json
+coverage.*.lcov
+*.trx
+*.coverage
+*.coveragexml
+*.log
+*.dmp
+*.ips
 
 # Local working artifacts
-Agentworking/
-.repoql/
+/Agentworking/
+/.repoql/
+.env
+.env.*
+!.env.example
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
 
 # Visual and legacy reference inputs
-referencescreenshots/
-referencscreenshot*.jpg
-MSHAnalzyer/
+/referencescreenshots/
+/referencscreenshot*.jpg
+/MSHAnalzyer/

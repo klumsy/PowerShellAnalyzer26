@@ -1,0 +1,5 @@
+{
+  "Name": "GetProcessGrid",
+  "Description": "List processes with columns for the Results Explorer.",
+  "ScriptText": "Get-Process | Select-Object -First 10 Name, Id, CPU, WorkingSet"
+}

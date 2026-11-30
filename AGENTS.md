@@ -1,15 +1,15 @@
 # AGENTS.md
 
 ## Canonical Spec
-- [`PowerShell26Spec.md`](/Users/karlprosserpp/dev/PowerShellAnalyzer26/PowerShell26Spec.md) is the canonical project specification for this repository.
+- [`PowerShell26Spec.md`](PowerShell26Spec.md) is the canonical project specification for this repository.
 - Treat that file as the source of truth for scope, constraints, architecture goals, and parity requirements.
 - Re-read and refer back to it before making major implementation decisions, plans, or tradeoff calls.
 - If work in the repo appears to conflict with the spec, raise the conflict explicitly and resolve in favor of the spec unless the user says otherwise.
-- [`referencescreenshots`](/Users/karlprosserpp/dev/PowerShellAnalyzer26/referencescreenshots) is a supplementary visual reference for layout and screen relationships from the original product. Preserve the overall structure it shows, but modernize the look and feel for Avalonia.
+- If the local `referencescreenshots/` archive is available, use it as a supplementary visual reference for layout and screen relationships from the original product.
 
 ## Working Rules
-- Keep implementation aligned with the spec's rewrite goals: .NET 9, PowerShell 7.5.x, Avalonia, clean separation of UX and functionality, strong DI, and extensive testing.
-- Do not copy code from the legacy reference app in [`MSHAnalzyer`](/Users/karlprosserpp/dev/PowerShellAnalyzer26/MSHAnalzyer); use it only for feature behavior and general UI reference, as required by the spec.
+- Keep implementation aligned with the spec's runtime versions, separation of UX and functionality, dependency injection, and testing requirements.
+- The optional local `MSHAnalzyer/` archive is for feature behavior and general UI reference only. The rewrite builds without it.
 - Maintain an `/Agentworking` folder for working notes, plans, utilities, and tracking artifacts when doing substantial work, per the spec.
 - Keep a lessons-learned markdown file updated during the project, per the spec.
 - Keep runspace/runtime work separated from the UI thread: the Avalonia layer should consume services, projections, and events rather than directly owning or blocking on PowerShell operations.

@@ -222,7 +222,7 @@ public sealed class MainWindowUiTests
 
         var target = runspace.InspectorTargets[0];
         Assert.DoesNotContain(": DirectoryInfo", target.DisplayName, StringComparison.Ordinal);
-        Assert.Contains("PowerShellAnalyzer26", target.DisplayName, StringComparison.Ordinal);
+        Assert.Contains(new DirectoryInfo(shell.ContentRoot).Name, target.DisplayName, StringComparison.Ordinal);
         Assert.Contains("System.IO.DirectoryInfo", target.TypeName, StringComparison.Ordinal);
     }
 

@@ -1,0 +1,5 @@
+{
+  "Name": "XmlSample",
+  "Description": "Create a document for the XML result viewer.",
+  "ScriptText": "[xml]\"<root><item>alpha</item><item>beta</item></root>\""
+}

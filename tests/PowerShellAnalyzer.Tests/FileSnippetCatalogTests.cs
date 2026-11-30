@@ -8,7 +8,7 @@ public sealed class FileSnippetCatalogTests
     public async Task LoadsRepoSnippetFiles()
     {
         var repoRoot = TestPaths.FindRepoRoot();
-        var catalog = new FileSnippetCatalog(Path.Combine(repoRoot, "Agentworking", "Snippets"));
+        var catalog = new FileSnippetCatalog(Path.Combine(repoRoot, "snippets"));
 
         var snippets = await catalog.GetSnippetsAsync();
 

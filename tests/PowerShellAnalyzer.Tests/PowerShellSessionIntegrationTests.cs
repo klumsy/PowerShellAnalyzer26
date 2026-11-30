@@ -364,7 +364,7 @@ public sealed class PowerShellSessionIntegrationTests
     [Fact]
     public async Task ExecutesSnippetCatalogScriptAgainstRealRunspace()
     {
-        var snippetCatalog = new FileSnippetCatalog(Path.Combine(TestPaths.FindRepoRoot(), "Agentworking", "Snippets"));
+        var snippetCatalog = new FileSnippetCatalog(Path.Combine(TestPaths.FindRepoRoot(), "snippets"));
         var snippet = Assert.Single(
             await snippetCatalog.GetSnippetsAsync(),
             static item => item.Name == "GetProcessGrid");
@@ -809,7 +809,7 @@ public sealed class PowerShellSessionIntegrationTests
 
     private static async Task<string> RunPwshAndCaptureFormattedOutputAsync(string script)
     {
-        var tempScriptPath = Path.GetTempFileName() + ".ps1";
+        var tempScriptPath = Path.Combine(Path.GetTempPath(), $"psa-{Guid.NewGuid():N}.ps1");
         var wrappedScript = $$"""
             $PSStyle.OutputRendering = 'PlainText'
             $ProgressPreference = 'SilentlyContinue'
@@ -824,7 +824,7 @@ public sealed class PowerShellSessionIntegrationTests
         {
             var startInfo = new ProcessStartInfo
             {
-                FileName = "/opt/homebrew/bin/pwsh",
+                FileName = "pwsh",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false
@@ -851,7 +851,7 @@ public sealed class PowerShellSessionIntegrationTests
 
     private static async Task<string> RunPwshAndCapturePromptAsync(string script)
     {
-        var tempScriptPath = Path.GetTempFileName() + ".ps1";
+        var tempScriptPath = Path.Combine(Path.GetTempPath(), $"psa-{Guid.NewGuid():N}.ps1");
         var wrappedScript = $$"""
             $PSStyle.OutputRendering = 'PlainText'
             & {
@@ -869,7 +869,7 @@ public sealed class PowerShellSessionIntegrationTests
         {
             var startInfo = new ProcessStartInfo
             {
-                FileName = "/opt/homebrew/bin/pwsh",
+                FileName = "pwsh",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false

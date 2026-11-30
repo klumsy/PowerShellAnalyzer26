@@ -7,7 +7,9 @@ public static class InfrastructureServiceCollectionExtensions
 {
     public static IServiceCollection AddPowerShellAnalyzerInfrastructure(this IServiceCollection services, string contentRoot)
     {
-        services.AddSingleton<ISnippetCatalog>(_ => new FileSnippetCatalog(Path.Combine(contentRoot, "Agentworking", "Snippets")));
+        var snippetDirectory = Path.Combine(contentRoot, "snippets");
+        services.AddSingleton<ISnippetCatalog>(_ => new FileSnippetCatalog(
+            Directory.Exists(snippetDirectory) ? snippetDirectory : Path.Combine(AppContext.BaseDirectory, "snippets")));
         services.AddSingleton<IWorkspaceFileService, WorkspaceFileService>();
         return services;
     }
