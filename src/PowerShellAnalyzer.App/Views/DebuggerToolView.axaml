@@ -531,10 +531,14 @@
             </ListBox>
           </StackPanel>
 
-          <TextBlock Margin="8,0"
+          <TextBlock x:Name="DebuggerOperationStatus" Margin="8,0"
                      Text="{Binding SelectedRunspace.StatusText}"
-                     Classes="debugger-detail"
-                     TextWrapping="Wrap"/>
+                     Classes="debugger-detail" MaxLines="1" TextTrimming="CharacterEllipsis">
+            <ToolTip.Tip>
+              <TextBlock Text="{Binding #DebuggerOperationStatus.Text}" MaxWidth="440" MaxLines="8"
+                         TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
+            </ToolTip.Tip>
+          </TextBlock>
         </StackPanel>
       </ScrollViewer>
     </Grid>

@@ -401,12 +401,17 @@
         <Border x:Name="MainStatusBar" DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="6,3">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                 <TextBlock x:Name="WorkbenchStatusText" Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusText}"/>
+                           MaxLines="1" TextTrimming="CharacterEllipsis">
+                    <ToolTip.Tip>
+                        <TextBlock Text="{Binding #WorkbenchStatusText.Text}" MaxWidth="480" MaxLines="8"
+                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
+                    </ToolTip.Tip>
+                </TextBlock>
                 <Button Grid.Column="1" x:Name="ShowQuickWatchPinButton" Classes="workbench toolbar"
                         Content="Show Pinned Watch" IsVisible="False" Click="OnShowQuickWatchPinClick"
                         ToolTip.Tip="Show the captured row in Debugger without reevaluating it"/>
                 <TextBlock Grid.Column="2" Classes="chrome" Text="{Binding SelectedRunspace.DebuggerFooterStatus}" VerticalAlignment="Center" Opacity="0.72"
-                           MaxWidth="300" TextTrimming="CharacterEllipsis"/>
+                           MaxWidth="300" MaxLines="1" TextTrimming="CharacterEllipsis"/>
             </Grid>
         </Border>
 
