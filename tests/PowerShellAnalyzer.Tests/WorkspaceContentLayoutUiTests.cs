@@ -44,6 +44,7 @@ public sealed class WorkspaceContentLayoutUiTests
         var surface = Find<Border>("EditorSurface");
         var footer = Find<Grid>("EditorStatusBar");
         var editor = Find<TextEditor>("Editor");
+        var textView = editor.TextArea.TextView;
 
         foreach (var width in new[] { 1440, 800 })
         {
@@ -59,7 +60,7 @@ public sealed class WorkspaceContentLayoutUiTests
                 Assert.InRange(InCenter(tab).Left, editorBounds.Left, editorBounds.Right);
                 Assert.InRange(InCenter(tab).Right, editorBounds.Left, editorBounds.Right);
             });
-            AssertTabToCode(header);
+            await AssertTabToCodeAsync(header);
             Assert.InRange(InCenter(footer).Top - editorBounds.Bottom, 0, 2);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"workspace-compact-content-{width}.png", shell.ContentRoot)));
         }
@@ -70,7 +71,7 @@ public sealed class WorkspaceContentLayoutUiTests
             Math.Abs(window.Bounds.Height - window.MinHeight) <= 1);
         var compactHeader = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
         AssertCenterEdges();
-        AssertTabToCode(compactHeader);
+        await AssertTabToCodeAsync(compactHeader);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-compact-content-minimum.png", shell.ContentRoot)));
 
         window.Width = 800;
@@ -177,8 +178,9 @@ public sealed class WorkspaceContentLayoutUiTests
             window.MouseUp(point, MouseButton.Left);
         }
 
-        void AssertTabToCode(TabItem header)
+        async Task AssertTabToCodeAsync(TabItem header)
         {
+            await UiTestHost.WaitForAsync(() => textView.VisualLinesValid && textView.GetVisualLine(1) is not null);
             var strip = InCenter(tabStrip);
             var divider = InCenter(tabDivider);
             Assert.InRange(strip.Height, 20, 24);
@@ -186,10 +188,16 @@ public sealed class WorkspaceContentLayoutUiTests
             Assert.Equal(1, divider.Height);
             Assert.InRange(InCenter(header).Bottom - divider.Bottom, -1, 1);
             Assert.Equal(strip.Bottom, InCenter(editor).Top, 1);
-            Assert.Equal(strip.Bottom, InCenter(editor.TextArea.TextView).Top, 1);
+            Assert.Equal(strip.Bottom, InCenter(textView).Top, 1);
             var underline = UiTestHost.FindRequiredDescendant<Border>(header, "PART_SelectedPipe");
-            Assert.True(Math.Abs(strip.Bottom - InCenter(underline).Bottom) < 0.5,
+            var underlineBottom = InCenter(underline).Bottom;
+            Assert.True(Math.Abs(strip.Bottom - underlineBottom) < 0.5,
                 $"Selected underline {InCenter(underline)} (margin {underline.Margin}) must meet the editor at {strip.Bottom}; tab {InCenter(header)}.");
+            Assert.StartsWith("#region @1", editor.Document.GetText(editor.Document.GetLineByNumber(1)));
+            Assert.Equal(0, textView.VerticalOffset, 1);
+            var firstLine = textView.GetVisualLine(1)!;
+            var firstLineTop = InCenter(textView).Top + firstLine.VisualTop - textView.VerticalOffset;
+            Assert.InRange(firstLineTop - underlineBottom, 0, 2);
         }
 
         void AssertCenterEdges()
