@@ -24,6 +24,80 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ExplorerWorkspaceUiTests
 {
     [AvaloniaFact]
+    public async Task KeyboardMenuStaysNextToTheFolderHeaderAfterExpansion()
+    {
+        using var paths = new WorkspacePaths();
+        var folder = paths.Root.CreateSubdirectory("scripts");
+        for (var index = 0; index < 10; index++)
+        {
+            File.WriteAllText(Path.Combine(folder.FullName, $"file-{index:D2}.ps1"), "'on disk'");
+        }
+
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        window.SetSidebarPaneWidth(180);
+        var document = Assert.Single(vm.Documents);
+        document.Text = "# untouched draft";
+        await vm.OpenFolderAsync(paths.Root.FullName);
+        var folderItem = Assert.Single(vm.FileExplorerItems);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        Grid? header = null;
+        TreeViewItem? folderRow = null;
+        await UiTestHost.WaitForAsync(() => (folderRow = tree.GetRealizedContainers().OfType<TreeViewItem>()
+            .SingleOrDefault(row => ReferenceEquals(row.DataContext, folderItem))) is not null &&
+            (header = folderRow.GetVisualDescendants().OfType<Grid>().FirstOrDefault(grid =>
+                grid.Name == "PART_Header" && ReferenceEquals(grid.TemplatedParent, folderRow))) is { Bounds.Height: > 0 });
+        var measuredHeader = Assert.IsType<Grid>(header);
+        Assert.True(folderRow!.Focus(NavigationMethod.Directional));
+
+        var collapsed = await OpenMenuAsync();
+        var relativeY = MenuOffset(collapsed);
+        Press(TopLevel.GetTopLevel(collapsed)!, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => !collapsed.IsOpen && folderRow.IsFocused);
+
+        Press(window, Key.Right, PhysicalKey.ArrowRight);
+        await UiTestHost.WaitForAsync(() => folderItem.ChildrenLoaded && folderRow.Bounds.Height > 150);
+        Assert.True(folderRow.IsFocused);
+        var expanded = await OpenMenuAsync();
+        Assert.InRange(MenuOffset(expanded), relativeY - 2, relativeY + 2);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-folder-keyboard-menu-700.png", shell.ContentRoot)));
+
+        var menuHost = TopLevel.GetTopLevel(expanded)!;
+        var enabled = expanded.Items.OfType<MenuItem>().Where(item => item.IsEffectivelyEnabled).ToArray();
+        var copy = Assert.Single(enabled, item => Equals(item.Header, "Copy Relative Path"));
+        Press(menuHost, Key.Home, PhysicalKey.Home);
+        for (var index = 0; index < Array.IndexOf(enabled, copy); index++)
+        {
+            Press(menuHost, Key.Down, PhysicalKey.ArrowDown);
+        }
+        Assert.True(copy.IsFocused);
+        Press(menuHost, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !expanded.IsOpen && folderRow.IsFocused);
+        Assert.Equal("scripts", await window.Clipboard!.TryGetTextAsync());
+        Assert.Same(document, Assert.Single(vm.Documents));
+        Assert.Equal("# untouched draft", document.Text);
+
+        async Task<ContextMenu> OpenMenuAsync()
+        {
+            Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+            await UiTestHost.WaitForAsync(() => folderRow.ContextMenu is { IsOpen: true, Bounds.Height: > 0 });
+            return folderRow.ContextMenu!;
+        }
+
+        int MenuOffset(ContextMenu menu) =>
+            menu.PointToScreen(default).Y - measuredHeader.PointToScreen(new Point(0, measuredHeader.Bounds.Height)).Y;
+
+        static void Press(TopLevel root, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            root.KeyPress(key, modifiers, physical, null);
+            root.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardCopiesExactExplorerPathsWithoutOpeningAndRetiredRowsCannotCopyOrOpen()
     {
         using var paths = new WorkspacePaths();

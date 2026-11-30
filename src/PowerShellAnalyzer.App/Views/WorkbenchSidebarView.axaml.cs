@@ -211,6 +211,13 @@ public partial class WorkbenchSidebarView : UserControl
         }
 
         var menu = new ContextMenu { Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom };
+        if (!fromPointer && FindExplorerHeader(row) is { Bounds.Height: > 0 } header &&
+            header.TranslatePoint(default, row) is { } origin)
+        {
+            // An expanded TreeViewItem's bounds also include its children.
+            menu.PlacementRect = new Rect(origin, header.Bounds.Size);
+        }
+
         var open = new MenuItem
         {
             Header = item.IsDirectory ? item.IsExpanded ? "Collapse" : "Expand" : "Open",
@@ -336,11 +343,13 @@ public partial class WorkbenchSidebarView : UserControl
         if (target.Focus(NavigationMethod.Tab))
         {
             SidebarExplorerTree.SelectedItem = target.DataContext;
-            var header = target.GetVisualDescendants().OfType<Grid>().FirstOrDefault(grid =>
-                grid.Name == "PART_Header" && ReferenceEquals(grid.TemplatedParent, target));
-            ((Control?)header ?? target).BringIntoView();
+            ((Control?)FindExplorerHeader(target) ?? target).BringIntoView();
         }
     }
+
+    private static Grid? FindExplorerHeader(TreeViewItem row) =>
+        row.GetVisualDescendants().OfType<Grid>().FirstOrDefault(grid =>
+            grid.Name == "PART_Header" && ReferenceEquals(grid.TemplatedParent, row));
 
     internal void BringRevealedFileIntoView(FileExplorerItemViewModel item, Func<bool> isCurrent)
     {
