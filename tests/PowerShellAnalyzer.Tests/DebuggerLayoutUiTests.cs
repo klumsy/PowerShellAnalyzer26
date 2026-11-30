@@ -16,6 +16,44 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerLayoutUiTests
 {
     [AvaloniaFact]
+    public async Task F10StepsOverAndShiftF5ClearsTheStoppedEditor()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var path = TestPaths.GetFixturePath("step-debug-script.ps1");
+        await shell.ViewModel.OpenDocumentFromPathAsync(path);
+        var document = shell.ViewModel.SelectedDocument!;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var view = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        Assert.Equal(path, document.SourcePath);
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.Window.SetInspectorPaneWidth(220);
+            shell.Window.Width = 900;
+            shell.Window.Height = 700;
+            document.CaretLine = 7;
+            document.CaretColumn = 1;
+            document.CaretOffset = document.Text.LastIndexOf("Invoke-Inner", StringComparison.Ordinal);
+            shell.Window.Focus();
+        });
+
+        shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(7));
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 7);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+
+        shell.Window.KeyPress(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 8 && view.IsEffectivelyVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-step-over-220.png", shell.ContentRoot)));
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.Shift, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped && document.CurrentExecutionLine is null);
+    }
+
+    [AvaloniaFact]
     public async Task DebuggerActionsFitNarrowPaneAndWatchMetadataReflowsOnResize()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
