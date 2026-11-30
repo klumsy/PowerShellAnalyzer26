@@ -161,4 +161,32 @@ public sealed class EditorCompletionTriggerTests
         Assert.Equal(' ', marked[caret - 1]);
         Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
     }
+
+    [Theory]
+    [InlineData("[datetime]^", true)]
+    [InlineData("$value = [datetime]^ | Get-Member", true)]
+    [InlineData("Write-Output ([datetime]^)", true)]
+    [InlineData("[int[]]^ # keep", true)]
+    [InlineData("[System.Collections.Generic.List[int]]^", true)]
+    [InlineData("[int[]^]", false)]
+    [InlineData("[System.Collections.Generic.List[int]^]", false)]
+    [InlineData("[datetime]^::Now", false)]
+    [InlineData("[datetime]^  ::Now", false)]
+    [InlineData("[datetime]^.Name", false)]
+    [InlineData("[datetime]^# not separated", false)]
+    [InlineData("[datetime]^ $value", false)]
+    [InlineData("param([datetime]^ $value)", false)]
+    [InlineData("$values[1]^", false)]
+    [InlineData("Write-Output '[datetime]^'", false)]
+    [InlineData("Write-Output \"$([datetime]^) \"", false)]
+    [InlineData("# [datetime]^", false)]
+    [InlineData("using <# guard #> module './not-loaded.psm1'\n[datetime]^", false)]
+    [InlineData("[System.Int32, PsaAbsentAssembly]\n[datetime]^", false)]
+    [InlineData("#requires -Modules PsaAbsentModule\n[datetime]^", false)]
+    public void ClosingBracketTriggersOnlyForAnUnoccupiedTypeExpression(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.True(EditorCompletionTrigger.IsCandidate(']'));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
 }

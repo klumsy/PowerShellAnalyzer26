@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.Editor;
 internal static class EditorCompletionTrigger
 {
     public static bool IsCandidate(char character) =>
-        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>';
+        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>' or ']';
 
     public static bool IsEligible(string text, int caret)
     {
@@ -21,7 +21,7 @@ internal static class EditorCompletionTrigger
             FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
         var firstSpaceAfterComma = typed == ' ' && typedOffset > 0 && text[typedOffset - 1] == ',';
         // These passive triggers do not opt into module or assembly discovery.
-        var script = possibleLoopLabel || firstSpaceAfterComma || typed is ',' or '>'
+        var script = possibleLoopLabel || firstSpaceAfterComma || typed is ',' or '>' or ']'
             ? PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors)
             : PowerShellScriptParseService.ParseEditorCompletionTrigger(text, out tokens, out errors);
         if (script is null)
@@ -31,6 +31,10 @@ internal static class EditorCompletionTrigger
 
         var outerTokenAtEdit = FindTokenAtOffset(tokens, typedOffset);
         var tokenAtEdit = outerTokenAtEdit;
+        if (typed == ']')
+        {
+            return tokenAtEdit?.Kind == TokenKind.RBracket && OpensStaticMemberSlot(script, text, caret);
+        }
         if (typed == ',')
         {
             return tokenAtEdit?.Kind == TokenKind.Comma && OpensCommandArraySlot(script, errors, caret);
@@ -80,6 +84,27 @@ internal static class EditorCompletionTrigger
             ';' => tokenAtEdit?.Kind == TokenKind.Semi && OpensHashtableKey(script, errors, text, typedOffset),
             var character => IsCandidate(character)
         };
+    }
+
+    private static bool OpensStaticMemberSlot(ScriptBlockAst script, string text, int caret)
+    {
+        var next = caret;
+        while (next < text.Length && text[next] is ' ' or '\t')
+        {
+            next++;
+        }
+
+        // Don't insert before an existing member, cast operand or adjacent comment.
+        if (next < text.Length && text[next] is not ('\r' or '\n' or '|' or ';' or ',' or ')' or '}' or ']') &&
+            !(next > caret && text[next] == '#'))
+        {
+            return false;
+        }
+
+        // Type constraints, inner generic/array brackets and subscripts aren't receivers.
+        return script.Find(node => node is TypeExpressionAst type && type.Extent.EndOffset == caret &&
+            !(type.Parent is MemberExpressionAst member && ReferenceEquals(member.Expression, type)),
+            searchNestedScriptBlocks: true) is not null;
     }
 
     private static bool IsBlockCommentHelpPosition(string text, int commentStart, int caret)

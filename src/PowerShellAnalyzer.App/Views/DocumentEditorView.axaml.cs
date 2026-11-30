@@ -720,6 +720,12 @@ public partial class DocumentEditorView : UserControl
                 return;
             }
 
+            if (automatic && caret > 0 && text[caret - 1] == ']')
+            {
+                completions = completions.Where(item => item.Kind is CompletionKind.Method or CompletionKind.Property &&
+                    item.ReplacementIndex == caret && item.ReplacementLength == 0 &&
+                    item.CompletionText.StartsWith("::", StringComparison.Ordinal)).ToArray();
+            }
             if (completions.Any(item => item.IsBlockedAtCaret(caret)))
             {
                 completions = completions.Where(item => !item.IsBlockedAtCaret(caret)).ToArray();
