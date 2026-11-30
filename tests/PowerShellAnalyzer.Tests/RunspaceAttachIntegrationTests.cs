@@ -34,6 +34,8 @@ public sealed class RunspaceAttachIntegrationTests
             var firstValue = Assert.Single(initial.Locals, local => local.Name == "childValue");
             Assert.Equal(41, firstValue.RawValue);
             Assert.Null(firstValue.Change);
+            const string signatureText = "Write-Output -InputObject 1";
+            Assert.Null(await controller.GetPausedCommandSignatureHelpAsync(initial, signatureText, signatureText.Length, token));
             var passiveWatch = await controller.EvaluatePausedWatchAsync("$childValue", activeFrame.Index,
                 DebuggerWatchEvaluationMode.Automatic, token);
             Assert.Equal(41, Assert.Single(passiveWatch.OutputObjects));

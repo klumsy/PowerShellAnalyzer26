@@ -31,7 +31,7 @@ public sealed partial class PowerShellSession
                 return !previewOnly && _attachedStopDebugger is null && debuggerFrame == debuggerStop.ActiveFrameIndex
                     ? InspectOwnedObject()
                     : InspectPreview();
-            }, cancellationToken);
+            }, cancellationToken, invalidatesSignatures: !previewOnly && evaluateDeferred);
             return queued is null ? null : await queued.ConfigureAwait(false);
         }
 
@@ -138,7 +138,8 @@ public sealed partial class PowerShellSession
                     throw new InvalidOperationException("Properties are read-only in the attached runspace.");
                 }
                 return WriteProperty();
-            }, cancellationToken) ?? throw new InvalidOperationException("The selected debugger stop is no longer active.");
+            }, cancellationToken, invalidatesSignatures: true)
+                ?? throw new InvalidOperationException("The selected debugger stop is no longer active.");
             await debuggerWrite.ConfigureAwait(false);
             return;
         }

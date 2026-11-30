@@ -90,6 +90,7 @@ public sealed class QuickWatchViewModel : ViewModelBase
         DebuggerWatchResult evaluated;
         try
         {
+            Runspace.InvalidateDebuggerCommandContext();
             evaluated = await Runspace.Session.EvaluatePausedWatchAsync(
                 expression, Context.FrameIndex, DebuggerWatchEvaluationMode.Explicit, cancellationToken);
         }

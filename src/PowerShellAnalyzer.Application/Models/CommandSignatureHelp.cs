@@ -11,7 +11,8 @@ public sealed record CommandSignatureHelp(
 public enum CommandSignatureSource
 {
     Runspace,
-    EditorDraft
+    EditorDraft,
+    DebuggerFrame
 }
 
 public sealed record CommandSignatureSet(

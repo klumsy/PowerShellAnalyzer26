@@ -7,6 +7,8 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
+    private long _pausedSignatureRevision;
+
     public Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: false, cancellationToken);
@@ -14,6 +16,116 @@ public sealed partial class PowerShellSession
     public Task<CommandSignatureHelp?> GetEditorCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: true, cancellationToken);
+
+    public async Task<CommandSignatureHelp?> GetPausedCommandSignatureHelpAsync(
+        DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stop);
+        ArgumentNullException.ThrowIfNull(scriptText);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        long revision;
+        lock (_debugSync)
+        {
+            revision = _pausedSignatureRevision;
+            if (!IsCurrentLocked())
+            {
+                return null;
+            }
+        }
+
+        var context = await Task.Run(() => scriptText.Length <= 32_768 && !CommandSignatureContext.MayProbeAssembly(scriptText)
+            ? CommandSignatureContext.Find(scriptText, cursorIndex, includeDraft: false) : null, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (context is null)
+        {
+            return null;
+        }
+
+        DebuggerRequest<PausedSignatureCommand?> request;
+        lock (_debugSync)
+        {
+            if (!IsCurrentLocked())
+            {
+                return null;
+            }
+            request = new(() => IsCurrent() ? ReadPausedSignatureCommand(context, cancellationToken) : null, cancellationToken);
+            _debugCommandQueue.Enqueue(request);
+        }
+
+        try
+        {
+            var command = await request.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (command is null || !IsCurrent())
+            {
+                return null;
+            }
+            var help = await Task.Run(() => ProjectPausedSignature(command, context, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return IsCurrent() ? help : null;
+        }
+        catch (InvalidOperationException) when (!IsCurrent())
+        {
+            return null;
+        }
+
+        bool IsCurrentLocked() => !_disposed && IsCompletionStopCurrentLocked(stop) &&
+            _pausedSignatureRevision == revision && _attachedStopDebugger is null && stop.ActiveFrameIndex == 0 &&
+            _currentDebugStopInfo?.CallStack.FirstOrDefault() is { Index: 0, HasVerifiedLocalScope: true };
+
+        bool IsCurrent()
+        {
+            lock (_debugSync)
+            {
+                return IsCurrentLocked();
+            }
+        }
+    }
+
+    private PausedSignatureCommand? ReadPausedSignatureCommand(CommandSignatureContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Use the existing engine context. The runspace proxy rejects access during a pipeline.
+            var command = ResolveSignatureCommand(_watchSessionState.InvokeCommand, context.InvocationName,
+                cancellationToken, out _);
+            return command switch
+            {
+                CmdletInfo cmdlet when SignatureMetadataSafety.IsBuiltInCmdlet(cmdlet) =>
+                    new(cmdlet.Name, cmdlet.ModuleName, cmdlet.ImplementingType, null),
+                // Definition returns source without forcing lazy ScriptBlock.Ast parsing on the stop thread.
+                FunctionInfo function => new(function.Name, function.ModuleName, null, function.Definition),
+                _ => null
+            };
+        }
+        catch (RuntimeException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    private static CommandSignatureHelp? ProjectPausedSignature(PausedSignatureCommand command, CommandSignatureContext context,
+        CancellationToken cancellationToken)
+    {
+        if (command.CmdletType is { } type)
+        {
+            // Build static engine metadata from a detached descriptor, not from the debuggee.
+            var descriptor = new CmdletInfo(command.Name, type);
+            return StaticCommandSignatures.Project(descriptor, context, cancellationToken) is { } help
+                ? help with { Source = CommandSignatureSource.DebuggerFrame, ModuleName = command.ModuleName } : null;
+        }
+
+        // A loaded function's user attributes are never instantiated to describe it.
+        return command.Definition is { Length: <= 131_072 } definition &&
+            CommandSignatureContext.ParseStaticDeclaration(definition) is { } body &&
+            DraftFunctionSignature.Read(body, inlineParameters: null, cancellationToken) is { } declaration
+            ? StaticCommandSignatures.ProjectDeclaration(command.Name, declaration, context, command.ModuleName,
+                CommandSignatureSource.DebuggerFrame) : null;
+    }
+
+    private sealed record PausedSignatureCommand(string Name, string? ModuleName, Type? CmdletType, string? Definition);
 
     private Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken)
@@ -78,7 +190,8 @@ public sealed partial class PowerShellSession
             }
 
             // An unresolved or cyclic live alias still masks a same-name draft declaration.
-            var command = ResolveSignatureCommand(context.InvocationName, cancellationToken, out var isAlias);
+            var command = ResolveSignatureCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
+                cancellationToken, out var isAlias);
             var help = !isAlias && context.DraftFunction is { } draft &&
                 DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
                 ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
@@ -101,12 +214,12 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private CommandInfo? ResolveSignatureCommand(string name, CancellationToken cancellationToken, out bool isAlias)
+    private static CommandInfo? ResolveSignatureCommand(CommandInvocationIntrinsics commands, string name,
+        CancellationToken cancellationToken, out bool isAlias)
     {
         isAlias = false;
         const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter |
             CommandTypes.Cmdlet | CommandTypes.Configuration;
-        var commands = _runspace.SessionStateProxy.InvokeCommand;
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         while (CommandSignatureContext.IsCommandName(name) && visited.Add(name))

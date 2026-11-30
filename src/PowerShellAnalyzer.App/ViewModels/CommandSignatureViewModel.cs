@@ -37,7 +37,8 @@ public sealed class CommandSignatureViewModel : ViewModelBase
             var alias = string.IsNullOrWhiteSpace(_help.InvocationName) ||
                 string.Equals(_help.InvocationName, CommandName, StringComparison.OrdinalIgnoreCase)
                 ? null : $"Invoked as {_help.InvocationName}";
-            return string.Join(" | ", new[] { _help.ModuleName, alias }.Where(label => !string.IsNullOrEmpty(label)));
+            var source = _help.Source == CommandSignatureSource.DebuggerFrame ? "Stopped frame" : null;
+            return string.Join(" | ", new[] { source, _help.ModuleName, alias }.Where(label => !string.IsNullOrEmpty(label)));
         }
     }
 

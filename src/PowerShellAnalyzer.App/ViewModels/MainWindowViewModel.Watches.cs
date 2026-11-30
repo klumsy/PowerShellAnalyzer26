@@ -35,6 +35,7 @@ public sealed partial class MainWindowViewModel
             InvalidateInspectorSnapshot(runspace);
         }
         runspace.WatchContextVersion++;
+        runspace.InvalidateDebuggerCommandContext();
         if (QuickWatch is { } quickWatch && ReferenceEquals(quickWatch.Runspace, runspace))
         {
             DismissQuickWatch(quickWatch);
@@ -219,6 +220,10 @@ public sealed partial class MainWindowViewModel
         {
             if (inDebugger)
             {
+                if (mode == DebuggerWatchEvaluationMode.Explicit)
+                {
+                    runspace.InvalidateDebuggerCommandContext();
+                }
                 result = await runspace.Session.EvaluatePausedWatchAsync(request.Expression, context.FrameIndex, mode);
             }
             else

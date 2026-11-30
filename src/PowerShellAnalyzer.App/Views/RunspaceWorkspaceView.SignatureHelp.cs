@@ -15,21 +15,36 @@ public partial class RunspaceWorkspaceView
     {
         DismissCommandSignatureHelp();
         DismissCommandSuggestions();
-        if (_trackedRunspace is not { IsBusy: false, IsDebuggerStopped: false } runspace ||
+        if (_trackedRunspace is not { } runspace ||
             !CommandBox.IsFocused || CommandBox.Text is not { Length: > 0 } text)
         {
             return;
         }
 
+        var isPaused = runspace.IsDebuggerStopped;
+        var stop = MainWindowViewModel.GetPausedSignatureStop(runspace);
+        if (isPaused && stop is null)
+        {
+            viewModel.StatusText = "Signature help needs the active local debugger frame.";
+            return;
+        }
+        if (!isPaused && runspace.IsBusy)
+        {
+            return;
+        }
+
+        var revision = runspace.DebuggerCommandContextVersion;
         var caret = CommandBox.CaretIndex;
         using var request = new CancellationTokenSource();
         _commandSignatureRequest = request;
         try
         {
-            var help = await viewModel.GetSignatureHelpAsync(runspace, text, caret, request.Token);
+            var help = await viewModel.GetSignatureHelpAsync(runspace, text, caret, stop, request.Token);
             if (request.IsCancellationRequested || !ReferenceEquals(_commandSignatureRequest, request) ||
                 !ReferenceEquals(_viewModel, viewModel) || !ReferenceEquals(_trackedRunspace, runspace) ||
-                runspace.IsBusy || runspace.IsDebuggerStopped || !CommandBox.IsFocused ||
+                runspace.IsDebuggerStopped != isPaused || !CommandBox.IsFocused ||
+                (isPaused ? !ReferenceEquals(MainWindowViewModel.GetPausedSignatureStop(runspace), stop) ||
+                    revision != runspace.DebuggerCommandContextVersion : runspace.IsBusy) ||
                 caret != CommandBox.CaretIndex || !string.Equals(text, CommandBox.Text, StringComparison.Ordinal))
             {
                 return;
@@ -42,7 +57,8 @@ public partial class RunspaceWorkspaceView
             }
             else
             {
-                viewModel.StatusText = "No command signature is available at the caret.";
+                viewModel.StatusText = isPaused ? "No loaded static signature at the caret." :
+                    "No command signature is available at the caret.";
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)

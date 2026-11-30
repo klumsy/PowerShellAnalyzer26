@@ -63,6 +63,10 @@ public sealed partial class MainWindowViewModel
         var stopAtRequest = runspace.CurrentDebuggerStop;
         var frameAtRequest = GetSelectedDebuggerFrameIndex(runspace);
         var previewOnly = !CanInspectTargetLive(runspace, target);
+        if (stopAtRequest is not null && evaluateDeferred && !previewOnly)
+        {
+            runspace.InvalidateDebuggerCommandContext();
+        }
         var request = new CancellationTokenSource();
         runspace.InspectionRequest = request;
         _ = InspectAsync();

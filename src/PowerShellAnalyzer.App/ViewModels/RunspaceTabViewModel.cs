@@ -131,6 +131,16 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     internal long WatchContextVersion { get; set; }
 
+    private long _debuggerCommandContextVersion;
+
+    internal long DebuggerCommandContextVersion => _debuggerCommandContextVersion;
+
+    internal void InvalidateDebuggerCommandContext()
+    {
+        _debuggerCommandContextVersion++;
+        OnPropertyChanged(nameof(DebuggerCommandContextVersion));
+    }
+
     internal bool IsApplyingDebuggerStop { get; set; }
 
     internal bool IsWatchResumePending { get; set; }

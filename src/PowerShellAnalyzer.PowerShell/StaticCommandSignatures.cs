@@ -66,7 +66,11 @@ internal static class StaticCommandSignatures
     }
 
     public static CommandSignatureHelp? ProjectDraft(
-        string name, DraftFunctionSignature signature, CommandSignatureContext context)
+        string name, DraftFunctionSignature signature, CommandSignatureContext context) =>
+        ProjectDeclaration(name, signature, context, moduleName: null, CommandSignatureSource.EditorDraft);
+
+    public static CommandSignatureHelp? ProjectDeclaration(string name, DraftFunctionSignature signature,
+        CommandSignatureContext context, string? moduleName, CommandSignatureSource source)
     {
         BindingParameter Bind(CommandSignatureParameter parameter) => new(parameter.Name,
             parameter.TypeName == nameof(SwitchParameter), parameter.Position, signature.Aliases[parameter.Name]);
@@ -93,8 +97,8 @@ internal static class StaticCommandSignatures
             compatible.Add(new(set.Name, FormatSyntax(name, set.Parameters), set.IsDefault, active, set.Parameters));
         }
 
-        return compatible.Count == 0 ? null : new(name, context.InvocationName, null, compatible.AsReadOnly(),
-            Math.Max(0, compatible.FindIndex(static set => set.IsDefault)), CommandSignatureSource.EditorDraft);
+        return compatible.Count == 0 ? null : new(name, context.InvocationName, moduleName, compatible.AsReadOnly(),
+            Math.Max(0, compatible.FindIndex(static set => set.IsDefault)), source);
     }
 
     private static BindingParameter ToBindingParameter(CommandParameterInfo parameter) =>

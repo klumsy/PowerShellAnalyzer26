@@ -14,6 +14,41 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         @"(?:^|[^\p{L}\p{Nd}_])(?:configuration(?:$|[^\p{L}\p{Nd}_])|using(?:\s|<#[\s\S]*?#>|`(?:\r\n?|\n))+(?:module|assembly))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    // The public parser runs symbol resolution over the entire buffer, not just the caret expression.
+    // Be conservative about assembly-qualified type syntax; comments can split the tokens.
+    internal static bool MayProbeAssembly(string source)
+    {
+        if (!source.Contains(',') || !source.Contains('['))
+        {
+            return false;
+        }
+
+        var typeDepth = 0;
+        for (var index = 0; index < source.Length; index++)
+        {
+            switch (source[index])
+            {
+                case '[':
+                    typeDepth++;
+                    break;
+                case ']' when typeDepth > 0:
+                    typeDepth--;
+                    break;
+                case '(':
+                    // A parenthesis starts attribute arguments, not a type name. A
+                    // nested type literal within the arguments starts a new bracket.
+                    typeDepth = 0;
+                    break;
+                case ',' when typeDepth > 0:
+                    return true;
+                case '#' or '`' when typeDepth > 0:
+                    // Do not let comments or continuations disguise a separator.
+                    return source.AsSpan(index).Contains(',');
+            }
+        }
+        return false;
+    }
+
     public static CommandSignatureContext? Find(string source, int caret, bool includeDraft)
     {
         if ((uint)caret > (uint)source.Length || DiscoveryKeyword.IsMatch(source))
@@ -21,14 +56,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             return null;
         }
 
-        ScriptBlockAst script;
-        Token[] tokens;
-        ParseError[] errors;
-        try
-        {
-            script = Parser.ParseInput(source, out tokens, out errors);
-        }
-        catch (ParseException)
+        if (Parse(source, out var tokens, out var errors) is not { } script)
         {
             return null;
         }
@@ -38,6 +66,42 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             return null;
         }
 
+        return FindCommand(source, caret, includeDraft, script, tokens, errors);
+    }
+
+    internal static ScriptBlockAst? ParseStaticDeclaration(string source)
+    {
+        if (DiscoveryKeyword.IsMatch(source) || MayProbeAssembly(source))
+        {
+            return null;
+        }
+        var script = Parse(source, out _, out var errors);
+        return errors.Length == 0 ? script : null;
+    }
+
+    private static ScriptBlockAst? Parse(string source, out Token[] tokens, out ParseError[] errors)
+    {
+        // Dynamic keyword callbacks are thread-local. Don't inherit them on pooled workers.
+        DynamicKeyword.Push();
+        try
+        {
+            return Parser.ParseInput(source, out tokens, out errors);
+        }
+        catch (ParseException)
+        {
+            tokens = [];
+            errors = [];
+            return null;
+        }
+        finally
+        {
+            DynamicKeyword.Pop();
+        }
+    }
+
+    private static CommandSignatureContext? FindCommand(string source, int caret, bool includeDraft, ScriptBlockAst script,
+        Token[] tokens, ParseError[] errors)
+    {
         // The parser reports a zero-width MissingExpression after an unfinished comma.
         // Whitespace (including a newline) still belongs to that array argument.
         var pendingArray = errors.FirstOrDefault(error => error.ErrorId == "MissingExpression" &&

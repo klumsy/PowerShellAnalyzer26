@@ -25,12 +25,15 @@ internal sealed record DraftFunctionSignature(
         ["switch"] = nameof(SwitchParameter)
     };
 
-    public static DraftFunctionSignature? Read(FunctionDefinitionAst definition, CancellationToken cancellationToken)
+    public static DraftFunctionSignature? Read(FunctionDefinitionAst definition, CancellationToken cancellationToken) =>
+        Read(definition.Body, definition.Parameters, cancellationToken);
+
+    public static DraftFunctionSignature? Read(ScriptBlockAst body, IEnumerable<ParameterAst>? inlineParameters,
+        CancellationToken cancellationToken)
     {
-        var body = definition.Body;
         var paramBlock = body.ParamBlock;
         if (body.DynamicParamBlock is not null || body.Attributes.Count > 0 ||
-            paramBlock is not null && definition.Parameters is not null)
+            paramBlock is not null && inlineParameters is not null)
         {
             return null;
         }
@@ -66,7 +69,7 @@ internal sealed record DraftFunctionSignature(
 
         var parameters = new List<DeclaredParameter>();
         var spellings = new HashSet<string>(Names);
-        foreach (var ast in (paramBlock?.Parameters ?? definition.Parameters)?.AsEnumerable() ?? [])
+        foreach (var ast in (paramBlock?.Parameters ?? inlineParameters) ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
             var parameter = ReadParameter(ast);

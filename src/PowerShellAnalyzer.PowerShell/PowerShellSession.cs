@@ -431,6 +431,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return [];
             }
 
+            _pausedSignatureRevision++;
             request = new(() => IsCompletionStopCurrent(stop) ? CompleteInDebugger(scriptText, cursorIndex) : [],
                 cancellationToken);
             _debugCommandQueue.Enqueue(request);
@@ -876,7 +877,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         cancellationToken.ThrowIfCancellationRequested();
 
         return TryQueueDebuggerOperation(
-            () => ExecuteDebuggerCommandWhileStopped(commandText, frameIndex), cancellationToken)
+            () => ExecuteDebuggerCommandWhileStopped(commandText, frameIndex), cancellationToken, invalidatesSignatures: true)
             ?? Task.FromException<ExecutionSummary>(new InvalidOperationException("The debugger is not currently stopped."));
     }
 
@@ -921,13 +922,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return _attachedStopDebugger is null ? RunPrivateInspectorOperation(ReadStored) : ReadStored();
         }
 
-        var request = TryQueueDebuggerOperation(EvaluateAtStop, cancellationToken, stop);
+        var request = TryQueueDebuggerOperation(EvaluateAtStop, cancellationToken, stop,
+            invalidatesSignatures: mode == DebuggerWatchEvaluationMode.Explicit);
         return await (request ?? Task.FromException<DebuggerWatchResult>(
             new InvalidOperationException("The debugger is not currently stopped."))).ConfigureAwait(false);
     }
 
     private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken,
-        TaskCompletionSource<DebugResumeActionKind>? expectedStop = null)
+        TaskCompletionSource<DebugResumeActionKind>? expectedStop = null, bool invalidatesSignatures = false)
     {
         lock (_debugSync)
         {
@@ -937,6 +939,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return null;
             }
 
+            if (invalidatesSignatures)
+            {
+                _pausedSignatureRevision++;
+            }
             var request = new DebuggerRequest<T>(operation, cancellationToken);
             _debugCommandQueue.Enqueue(request);
             return request.Completion.Task.WaitAsync(cancellationToken);

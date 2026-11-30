@@ -27,10 +27,7 @@ internal static class SignatureMetadataSafety
             acceptsUnmappedArguments = typeof(IDynamicParameters).IsAssignableFrom(type);
             // The SDK materializes attributes during reflection. Inspect their types without
             // constructing them first, including on inherited public parameter members.
-            return type.Assembly == typeof(PSCmdlet).Assembly ||
-                type.Assembly == typeof(Microsoft.PowerShell.Commands.GetProcessCommand).Assembly ||
-                type.Assembly == typeof(Microsoft.PowerShell.Commands.WriteOutputCommand).Assembly ||
-                IsSafeCompiledMetadata(type);
+            return IsBuiltInCmdlet(cmdlet) || IsSafeCompiledMetadata(type);
         }
 
         if (command is not FunctionInfo function)
@@ -61,6 +58,14 @@ internal static class SignatureMetadataSafety
 
         acceptsUnmappedArguments = body.DynamicParamBlock is not null || !function.CmdletBinding;
         return true;
+    }
+
+    public static bool IsBuiltInCmdlet(CmdletInfo cmdlet)
+    {
+        var assembly = cmdlet.ImplementingType.Assembly;
+        return assembly == typeof(PSCmdlet).Assembly ||
+            assembly == typeof(Microsoft.PowerShell.Commands.GetProcessCommand).Assembly ||
+            assembly == typeof(Microsoft.PowerShell.Commands.WriteOutputCommand).Assembly;
     }
 
     private static bool IsSafeCompiledMetadata(Type type) =>

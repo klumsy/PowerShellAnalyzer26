@@ -193,7 +193,9 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (e.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped))
+        if (e.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped) or
+            nameof(RunspaceTabViewModel.DebuggerCommandContextVersion) or nameof(RunspaceTabViewModel.SelectedCallStackFrame) or
+            nameof(RunspaceTabViewModel.SelectedWorkspaceTab))
         {
             DismissCommandSignatureHelp();
         }

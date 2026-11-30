@@ -693,6 +693,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.AddCommandToHistory(commandText);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
+                runspace.InvalidateDebuggerCommandContext();
                 BeginTranscriptCommandBlock(runspace, commandText);
                 runspace.StatusText = $"Debugger command: {commandText}";
                 StatusText = runspace.StatusText;
@@ -2228,6 +2229,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         throw new InvalidOperationException("The selected property has changed.");
                     }
 
+                    if (stop is not null)
+                    {
+                        runspace.InvalidateDebuggerCommandContext();
+                    }
                     return runspace.Session.SetInspectablePropertyAsync(rawValue, propertyName, value, cancellationToken, stop, frame);
                 };
                 refresh = () =>
@@ -3038,6 +3043,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 await Task.Delay(150, refresh.Token);
             }
 
+            if (stop is not null)
+            {
+                runspace.InvalidateDebuggerCommandContext();
+            }
             var completions = stop is null
                 ? await runspace.Session.CompleteAsync(text, cursor, refresh.Token)
                 : await runspace.Session.CompletePausedDebuggerAsync(stop, text, cursor, refresh.Token);

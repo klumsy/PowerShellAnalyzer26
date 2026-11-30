@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -11,6 +12,76 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class CommandSignatureHelpUiTests
 {
+    [AvaloniaFact]
+    public async Task DebugConsoleShowsStaticLeafSignatureAndDismissesOnFrameOrStopChange()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1160;
+        window.Height = 810;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup, card, completion) = GetControls(window);
+        var path = PausedSignatureHelpIntegrationTests.ScriptPath;
+        await shell.ViewModel.OpenDocumentFromPathAsync(path);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(path, PausedSignatureHelpIntegrationTests.StopLine,
+            cancellationToken: TestContext.Current.CancellationToken));
+        window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.SelectedCallStackFrame?.Index == 0);
+        Click(window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var stack = debugger.FindControl<ListBox>("CallStackList")!;
+        var active = runspace.SelectedCallStackFrame!;
+        var caller = Assert.Single(runspace.CallStackFrames, frame => frame.FunctionName == "Invoke-PsaSignatureCaller");
+
+        const string draft = PausedSignatureHelpIntegrationTests.AliasDraft;
+        SetDraft(commandBox, draft);
+        Assert.False(popup.IsOpen);
+        Assert.False(completion.IsOpen);
+        var commandCount = runspace.TranscriptBlocks.Count;
+        RequestSignature(window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && card.Bounds.Height > 0);
+        var signature = Assert.IsType<CommandSignatureViewModel>(card.DataContext);
+        Assert.Equal("Get-PsaFrameSignature", signature.CommandName);
+        Assert.Equal("Stopped frame | Invoked as psa-frame-signature", signature.Origin);
+        Assert.Equal("ById", signature.SetName);
+        Assert.Equal("-LeafId", signature.ActiveParameterLabel);
+        Assert.True(commandBox.IsFocused);
+        Assert.Equal(commandCount, runspace.TranscriptBlocks.Count);
+        AssertPopupFits(card, window);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debug-console-signature-help.png", shell.ContentRoot)));
+
+        Click(stack.GetVisualDescendants().OfType<ListBoxItem>().Single(item => ReferenceEquals(item.DataContext, caller)));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedCallStackFrame, caller) && !popup.IsOpen);
+        Assert.True(commandBox.Focus());
+        RequestSignature(window);
+        Assert.Equal("Signature help needs the active local debugger frame.", shell.ViewModel.StatusText);
+        Assert.False(popup.IsOpen);
+        Assert.Null(card.DataContext);
+
+        Click(stack.GetVisualDescendants().OfType<ListBoxItem>().Single(item => ReferenceEquals(item.DataContext, active)));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedCallStackFrame, active));
+        SetDraft(commandBox, "psa-frame-signature ");
+        RequestSignature(window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal("ByName", Assert.IsType<CommandSignatureViewModel>(card.DataContext).SetName);
+        window.KeyPress(Key.PageDown, RawInputModifiers.None, PhysicalKey.PageDown, null);
+        Assert.Equal("ById", Assert.IsType<CommandSignatureViewModel>(card.DataContext).SetName);
+        var originalStop = runspace.CurrentDebuggerStop;
+        window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => !popup.IsOpen && runspace.CurrentDebuggerStop is not null &&
+            !ReferenceEquals(originalStop, runspace.CurrentDebuggerStop));
+        Assert.Null(card.DataContext);
+        Assert.Equal("psa-frame-signature ", commandBox.Text);
+        await shell.ViewModel.StopCommand.ExecuteAsync(null);
+
+        void Click(Control target)
+        {
+            var position = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(position, MouseButton.Left);
+            window.MouseUp(position, MouseButton.Left);
+        }
+    }
+
     [AvaloniaFact]
     public async Task ShowsParameterDetailsAtTheCaretWithoutExecutingTheDraft()
     {
