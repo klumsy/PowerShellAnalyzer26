@@ -58,7 +58,8 @@
           <DataTemplate x:DataType="vm:DocumentTabViewModel">
             <Grid ColumnDefinitions="*,Auto"
                   ColumnSpacing="5"
-                  Width="152"
+                  MinWidth="88"
+                  MaxWidth="152"
                   ToolTip.Tip="{Binding StateSummary}">
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">

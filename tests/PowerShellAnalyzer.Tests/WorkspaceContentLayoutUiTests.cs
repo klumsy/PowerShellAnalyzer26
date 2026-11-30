@@ -34,6 +34,7 @@ public sealed class WorkspaceContentLayoutUiTests
         var commandBar = Assert.IsType<Grid>(command.Parent);
         var transcript = Find<ListBox>("TranscriptHistoryList");
         var tabs = Find<TabControl>("DocumentTabs");
+        var tabOverflow = Find<Button>("DocumentTabOverflow");
         var surface = Find<Border>("EditorSurface");
         var footer = Find<Grid>("EditorStatusBar");
         var editor = Find<TextEditor>("Editor");
@@ -53,6 +54,12 @@ public sealed class WorkspaceContentLayoutUiTests
             Assert.InRange(center.Bounds.Width - editorBounds.Right, 0, 2);
             Assert.InRange(transcriptBounds.Left - consoleBounds.Left, 0, 1);
             Assert.InRange(consoleBounds.Right - transcriptBounds.Right, 0, 1);
+            Assert.False(tabOverflow.IsEffectivelyVisible);
+            Assert.All(tabs.GetVisualDescendants().OfType<TabItem>(), tab =>
+            {
+                Assert.InRange(InCenter(tab).Left, editorBounds.Left, editorBounds.Right);
+                Assert.InRange(InCenter(tab).Right, editorBounds.Left, editorBounds.Right);
+            });
             Assert.InRange(editorBounds.Top - InCenter(header).Bottom, 0, 2);
             Assert.InRange(InCenter(editor).Top - InCenter(header).Bottom, 0, 3);
             Assert.InRange(InCenter(footer).Top - editorBounds.Bottom, 0, 2);
