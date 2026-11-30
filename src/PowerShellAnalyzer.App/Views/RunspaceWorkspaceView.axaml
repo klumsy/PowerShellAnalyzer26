@@ -531,7 +531,8 @@
                 <TabItem Header="Properties">
                   <DataGrid x:Name="ProviderDetailsGrid"
                             Classes="compact-grid explorer-grid"
-                            ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
+                            ItemsSource="{Binding SelectedRunspace.ProviderProperties}"
+                            AutomationProperties.Name="Provider item properties"
                             AutoGenerateColumns="False"
                             IsReadOnly="True"
                             HeadersVisibility="Column"

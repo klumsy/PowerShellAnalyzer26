@@ -486,6 +486,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             foreach (var runspace in Runspaces)
             {
                 runspace.FinishPendingDebuggerCommand();
+                CancelProviderPropertiesRequest(runspace);
             }
         }
     }
@@ -1117,6 +1118,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            if (_isDisposing)
+            {
+                return;
+            }
+
+            runspace.SelectedProvider = null;
             runspace.ProviderItems.Clear();
             runspace.ProviderChildren.Clear();
             foreach (var drive in drives)
@@ -3382,6 +3389,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (runspace.IsDebuggerStopped || runspace.SelectedProvider is null)
         {
+            UpdateProviderProperties(runspace, ProviderActionTarget(runspace));
             return;
         }
 
@@ -3405,7 +3413,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void UpdateProviderInspectionTarget(RunspaceTabViewModel runspace)
     {
-        if (!runspace.IsDebuggerStopped && ProviderActionTarget(runspace) is { } target)
+        var target = ProviderActionTarget(runspace);
+        UpdateProviderProperties(runspace, target);
+        if (!runspace.IsDebuggerStopped && target is not null)
         {
             runspace.ProviderActionSummaryText = target.CanOpenInEditor
                 ? "Open the selected file in the editor."
