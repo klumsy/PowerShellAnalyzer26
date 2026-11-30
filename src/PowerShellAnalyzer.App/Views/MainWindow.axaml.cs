@@ -49,6 +49,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
         WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
+        RunspaceWorkspace.PropertiesPointerLayoutChange += (_, _) => InspectorPropertiesView.PrepareForLayoutChange();
         SizeChanged += (_, args) =>
         {
             if (args.WidthChanged)
@@ -71,6 +72,11 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        if (_propertiesDockRunspace is not null)
+        {
+            _propertiesDockRunspace.PropertyChanged -= OnPropertiesDockRunspaceChanged;
+            _propertiesDockRunspace = null;
+        }
         UnsubscribeFromViewModel(_trackedViewModel);
         _appHelpWindow = null;
 
@@ -85,6 +91,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         SubscribeToViewModel(_trackedViewModel);
+        TrackPropertiesDockRunspace(_trackedViewModel?.SelectedRunspace);
         TrackSnippetCollection(_trackedViewModel?.Snippets);
         CloseInvalidatedQuickWatch();
         SyncSidePaneLayout();
@@ -138,18 +145,27 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
+        {
+            TrackPropertiesDockRunspace(_trackedViewModel?.SelectedRunspace);
+        }
+
         if (e.PropertyName == nameof(MainWindowViewModel.QuickWatch))
         {
             CloseInvalidatedQuickWatch();
         }
 
-        if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible) &&
+        if (!_propertiesInOutput && e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible) &&
             sender is MainWindowViewModel { IsPropertyPaneVisible: false })
         {
             InspectorPropertiesView.CancelActiveEdit();
         }
 
-        if (e.PropertyName is nameof(MainWindowViewModel.IsFileExplorerVisible) or nameof(MainWindowViewModel.IsPropertyPaneVisible))
+        if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible))
+        {
+            SyncInspectorModePresentation();
+        }
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsFileExplorerVisible))
         {
             SyncSidePaneLayout();
         }
@@ -200,7 +216,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
         var columns = RootWorkbenchGrid.ColumnDefinitions;
         var sidebarVisible = viewModel.IsFileExplorerVisible;
-        var inspectorVisible = viewModel.IsPropertyPaneVisible;
+        var inspectorVisible = _propertiesInOutput ? IsOutputDockDebuggerVisible : viewModel.IsPropertyPaneVisible;
+        InspectorSplitter.IsVisible = InspectorPane.IsVisible = inspectorVisible;
+        InspectorRestoreRail.IsVisible = !inspectorVisible;
         var sidebarMinimum = sidebarVisible ? MinimumSidebarWidth : 0d;
         var inspectorMinimum = inspectorVisible ? MinimumInspectorWidth : 0d;
         var sidebarExtra = sidebarVisible ? _preferredSidebarWidth - sidebarMinimum : 0d;
@@ -213,7 +231,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         var chromeWidth = columns[0].Width.Value + columns[2].Width.Value + columns[4].Width.Value + columns[6].Width.Value;
         var clientWidth = ClientSize.Width > 0 ? ClientSize.Width : double.PositiveInfinity;
         var flexibleSpace = Math.Max(0, clientWidth - chromeWidth - sidebarMinimum - inspectorMinimum);
-        var centerMinimum = Math.Min(flexibleSpace, PreferredCenterMinimum);
+        // Reserve from the placement choice, not F4 visibility, so toggling the inner
+        // dock never redistributes width to the outer panes or editor.
+        var centerTarget = _propertiesInOutput && flexibleSpace >= RunspaceWorkspaceView.MinimumOutputDockSpan
+            ? RunspaceWorkspaceView.MinimumOutputDockSpan
+            : PreferredCenterMinimum;
+        var centerMinimum = Math.Min(flexibleSpace, centerTarget);
         var requestedExtra = sidebarExtra + inspectorExtra;
         var fraction = requestedExtra > 0 ? Math.Min(1, (flexibleSpace - centerMinimum) / requestedExtra) : 0d;
 
@@ -475,6 +498,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         viewModel.IsPropertyPaneVisible = true;
         _preferredSidebarWidth = DefaultSidebarWidth;
         _preferredInspectorWidth = DefaultInspectorWidth;
+        RunspaceWorkspace.ResetOutputPropertiesLayout();
         SyncSidePaneLayout();
         CenterWorkbenchGrid.RowDefinitions[0].Height = _defaultRunspaceHeight;
         CenterWorkbenchGrid.RowDefinitions[2].Height = _defaultEditorHeight;
@@ -630,6 +654,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction
             return;
         }
 
+        if (_propertiesInOutput)
+        {
+            _showOutputDockDebugger = true;
+            SyncInspectorModePresentation();
+            return;
+        }
+
         viewModel.IsPropertyPaneVisible = true;
         SelectInspectorMode(1);
     }
@@ -641,7 +672,17 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void OnInspectorDebuggerModeButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        SelectInspectorMode(1);
+        OnShowDebuggerPaneClick(sender, e);
+    }
+
+    private void OnHideDockedDebuggerPaneClick(object? sender, RoutedEventArgs e)
+    {
+        if (_propertiesInOutput)
+        {
+            _showOutputDockDebugger = false;
+            SyncInspectorModePresentation();
+            RestoreDebuggerPaneButton.Focus();
+        }
     }
 
     private void OnSnippetMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -656,15 +697,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void SelectInspectorMode(int index)
     {
-        var showDebugger = index == 1;
-        if (showDebugger)
+        _showDebugger = index == 1;
+        if (_showDebugger && !_propertiesInOutput)
         {
             InspectorPropertiesView.CancelActiveEdit();
         }
-        InspectorPropertiesModeButton.IsChecked = !showDebugger;
-        InspectorDebuggerModeButton.IsChecked = showDebugger;
-        InspectorPropertiesView.IsVisible = !showDebugger;
-        InspectorDebuggerView.IsVisible = showDebugger;
+        SyncInspectorModePresentation();
     }
 
     private async Task OpenFolderAsync()

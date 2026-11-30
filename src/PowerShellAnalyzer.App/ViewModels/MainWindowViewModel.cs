@@ -1001,6 +1001,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task TogglePropertyPaneAsync()
     {
+        if (SelectedRunspace is { IsPropertiesDockedInOutput: true } runspace)
+        {
+            runspace.IsOutputPropertiesVisible = !runspace.IsOutputPropertiesVisible;
+            StatusText = runspace.IsOutputPropertiesVisible ? "Output Properties enabled for this runspace." : "Output Properties hidden.";
+            return Task.CompletedTask;
+        }
+
         IsPropertyPaneVisible = !IsPropertyPaneVisible;
         StatusText = IsPropertyPaneVisible ? "Property pane shown." : "Property pane hidden.";
         return Task.CompletedTask;

@@ -3,6 +3,7 @@
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
              xmlns:views="using:PowerShellAnalyzer.App.Views"
              xmlns:models="using:PowerShellAnalyzer.Application.Models"
+             xmlns:converters="using:Avalonia.Data.Converters"
              xmlns:edit="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
              xmlns:lc="clr-namespace:LiveChartsCore.SkiaSharpView.Avalonia;assembly=LiveChartsCore.SkiaSharpView.Avalonia"
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView"
@@ -133,13 +134,19 @@
                          Value="{Binding SelectedRunspace.ProgressPercent}"
                          IsIndeterminate="{Binding SelectedRunspace.IsProgressIndeterminate}"/>
           </Grid>
+          <ToggleButton x:Name="DockPropertiesButton" Classes="compact" MinWidth="24" Padding="4,2"
+                        IsEnabled="{Binding SelectedRunspace, Converter={x:Static converters:ObjectConverters.IsNotNull}}"
+                        IsChecked="{Binding SelectedRunspace.IsPropertiesDockedInOutput, Mode=TwoWay}"
+                        AutomationProperties.Name="Dock Properties in Output"
+                        ToolTip.Tip="Dock Properties in Output">
+            <PathIcon Width="12" Height="12" Data="M0,0 H12 V10 H0 Z M1,1 V9 H7 V1 Z M8,1 V9 H11 V1 Z"/>
+          </ToggleButton>
           <Button Classes="compact" Content="New" Command="{Binding NewRunspaceCommand}"/>
         </StackPanel>
       </Grid>
     </Border>
 
-    <Grid Grid.Row="1"
-          ColumnDefinitions="*">
+    <Grid x:Name="OutputDockGrid" Grid.Row="1" ColumnDefinitions="*,0,0" ClipToBounds="True">
       <TabControl x:Name="ResultTabControl"
                   Classes="workbench-tabs"
                   Margin="4,3,3,3"
@@ -845,7 +852,29 @@
           </Grid>
         </TabItem>
       </TabControl>
-
+      <GridSplitter x:Name="OutputPropertiesSplitter" Grid.Column="1"
+                    Width="4" MinWidth="4" HorizontalAlignment="Stretch"
+                    ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                    AutomationProperties.Name="Resize output Properties"
+                    Background="{DynamicResource ThemeBorderMidBrush}" IsVisible="False"/>
+      <Border x:Name="OutputPropertiesPane" Grid.Column="2" Margin="0,4,0,4"
+              BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+              Background="#0D1117" CornerRadius="6" ClipToBounds="True" IsVisible="False">
+        <Grid RowDefinitions="Auto,*">
+          <Border Background="{DynamicResource ThemeControlLowBrush}" Padding="7,2,4,2"
+                  BorderBrush="{DynamicResource ThemeBorderLowBrush}" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <TextBlock Text="Properties" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <Button x:Name="HideOutputPropertiesButton" Grid.Column="1" Classes="workbench compact" Padding="5,2"
+                      Command="{Binding TogglePropertyPaneCommand}"
+                      AutomationProperties.Name="Hide output Properties" ToolTip.Tip="Hide output Properties (F4)">
+                <PathIcon Width="9" Height="9" Data="M1,5 H8 V6 H1 Z"/>
+              </Button>
+            </Grid>
+          </Border>
+          <Grid x:Name="OutputPropertiesHost" Grid.Row="1"/>
+        </Grid>
+      </Border>
     </Grid>
 
     <Border Grid.Row="2"

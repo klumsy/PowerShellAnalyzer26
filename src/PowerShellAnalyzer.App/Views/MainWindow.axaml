@@ -393,14 +393,12 @@
                           HorizontalAlignment="Stretch"
                           ResizeDirection="Columns"
                           ResizeBehavior="PreviousAndNext"
-                          Background="{DynamicResource ThemeBorderMidBrush}"
-                          IsVisible="{Binding IsPropertyPaneVisible}"/>
+                          Background="{DynamicResource ThemeBorderMidBrush}"/>
 
             <Border x:Name="InspectorPane"
                     Grid.Column="5"
                     Margin="0,4,0,4"
                     MinWidth="220"
-                    IsVisible="{Binding IsPropertyPaneVisible}"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     Background="#0D1117"
@@ -421,10 +419,13 @@
                                           Classes="workbench toolbar"
                                           Content="Debugger"
                                           Click="OnInspectorDebuggerModeButtonClick"/>
+                            <Button x:Name="HideDockedDebuggerPaneButton" Classes="workbench toolbar"
+                                    Content="Hide" AutomationProperties.Name="Hide debugger pane"
+                                    IsVisible="False" Click="OnHideDockedDebuggerPaneClick"/>
                         </StackPanel>
                     </Border>
 
-                    <Grid Grid.Row="1">
+                    <Grid x:Name="InspectorModeDetails" Grid.Row="1">
                         <views:InspectorToolView x:Name="InspectorPropertiesView"
                                                  HorizontalAlignment="Stretch"
                                                  VerticalAlignment="Stretch"/>
@@ -438,14 +439,13 @@
 
             <Border x:Name="InspectorRestoreRail"
                     Grid.Column="6"
-                    IsVisible="{Binding !IsPropertyPaneVisible}"
                     Margin="1,4,2,4"
                     Background="#0A0E14"
                     BorderBrush="{DynamicResource ThemeBorderMidBrush}"
                     BorderThickness="1"
                     CornerRadius="6">
                 <StackPanel Margin="1,6" Spacing="4">
-                    <Button Classes="workbench icon"
+                    <Button x:Name="RestorePropertiesPaneButton" Classes="workbench icon"
                             Padding="2"
                             MinWidth="20"
                             MinHeight="20"
@@ -453,7 +453,7 @@
                             AutomationProperties.Name="Show properties" ToolTip.Tip="Show properties">
                         <PathIcon Classes="workbench-glyph" Data="{StaticResource InspectorIcon}"/>
                     </Button>
-                    <Button Classes="workbench icon"
+                    <Button x:Name="RestoreDebuggerPaneButton" Classes="workbench icon"
                             Padding="2"
                             MinWidth="20"
                             MinHeight="20"

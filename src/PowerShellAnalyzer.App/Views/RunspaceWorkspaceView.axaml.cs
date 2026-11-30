@@ -28,6 +28,7 @@ public partial class RunspaceWorkspaceView : UserControl
     public RunspaceWorkspaceView()
     {
         InitializeComponent();
+        ConfigureOutputPropertiesDock();
         ConfigureXmlViewer();
         ConfigureResultRowActions(ResultsTreeGrid);
         ConfigureResultRowActions(HierarchicalResultsTreeGrid);
@@ -173,11 +174,18 @@ public partial class RunspaceWorkspaceView : UserControl
 
         SyncXmlSurface();
         SyncHtmlSurface();
+        SyncOutputPropertiesLayout();
         FollowConsoleOutputToBottom();
     }
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(RunspaceTabViewModel.IsPropertiesDockedInOutput) or nameof(RunspaceTabViewModel.IsOutputPropertiesVisible))
+        {
+            SyncOutputPropertiesLayout();
+            return;
+        }
+
         if (e.PropertyName == nameof(RunspaceTabViewModel.CommandText))
         {
             ResetCommandSuggestionPopup();
