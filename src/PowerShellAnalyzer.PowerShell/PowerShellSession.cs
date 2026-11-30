@@ -1380,6 +1380,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         ArrayValueCompletionBoundary.MarkOccupiedInsertions(scriptText, cursorIndex, items, cancellationToken);
         NamedArgumentCompletionBoundary.MarkInsertions(scriptText, cursorIndex, items, cancellationToken);
+        NamedArgumentCompletionBoundary.MarkReplacements(scriptText, cursorIndex, items, cancellationToken);
     }
 
     private static CompletionItem[] ProjectCompletions(CommandCompletion completion) =>

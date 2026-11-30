@@ -13,6 +13,7 @@ public sealed class PausedCompletionIntegrationTests
         using var timeout = CreateTimeout();
         var token = timeout.Token;
         await using var session = new PowerShellSession("paused-completion");
+        await NamedArgumentCompletionTests.InstallAdjacentReplacementCompleterAsync(session, token);
         var reader = await StartFixtureAsync(session, token);
         var first = await ReadStopAsync(reader, token);
         Assert.Equal("Invoke-PausedCompletionLeaf", first.CallStack[0].FunctionName);
@@ -39,6 +40,17 @@ public sealed class PausedCompletionIntegrationTests
         var occupiedItem = Assert.Single(await session.CompletePausedDebuggerAsync(first, named + "Function", named.Length, token),
             candidate => candidate.CompletionText == "Cmdlet");
         Assert.True(occupiedItem.IsBlockedAtCaret(named.Length));
+        const string replacementLead = "Get-PsaSpacing -Value ";
+        const string replacementDraft = replacementLead + "'Abc'-Name keep";
+        var replacementCaret = replacementLead.Length + 2;
+        var replacementChoices = await session.CompletePausedDebuggerAsync(first, replacementDraft, replacementCaret, token);
+        Assert.Equal(["Bare", "'quoted'"], replacementChoices.Where(item => !item.IsBlockedAtCaret(replacementCaret))
+            .Select(item => item.CompletionText));
+        var bare = replacementChoices[0];
+        Assert.Equal(replacementLead.Length, bare.ReplacementIndex);
+        Assert.Equal(5, bare.ReplacementLength);
+        Assert.Equal(replacementLead + "Bare -Name keep",
+            new CommandTextEditService().ApplyCompletion(replacementDraft, bare, replacementCaret).Text);
 
         var variables = await session.CompletePausedDebuggerAsync(first, "$psaPausedLoc", "$psaPausedLoc".Length, token);
         Assert.Contains(variables, candidate => candidate.CompletionText == "$psaPausedLocalMarker" &&

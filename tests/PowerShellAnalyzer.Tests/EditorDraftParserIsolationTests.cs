@@ -146,6 +146,24 @@ public sealed class EditorDraftParserIsolationTests
         });
     }
 
+    [Fact]
+    public void ReplacementBoundaryIsolatesOriginalDraftAndReplacementProbe()
+    {
+        WithKeyword((keyword, count) =>
+        {
+            const string source = "PsaAuditKeyword {}\nGet-Command -CommandType 'Function'-Name Get-Item";
+            var start = source.IndexOf("'Function'", StringComparison.Ordinal);
+            var raw = new CompletionItem("Cmdlet", "Cmdlet", "Cmdlet", start, "'Function'".Length, CompletionKind.ParameterValue);
+            var parsed = raw with { CompletionText = "$(PsaAuditKeyword {})" };
+            CompletionItem[] rows = [raw, parsed];
+            NamedArgumentCompletionBoundary.MarkReplacements(source, start + 2, rows, TestContext.Current.CancellationToken);
+            Assert.Equal(raw with { SeparateFollowingArgument = true }, rows[0]);
+            Assert.Same(parsed, rows[1]);
+            Assert.Equal(0, count());
+            Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+        });
+    }
+
     [Theory]
     [InlineData("using <# separator #> module './not-loaded.psm1'\nGet-Command -CommandType Alias,Function")]
     [InlineData("[System.Int32, PsaAbsentAssembly]\nGet-Command -CommandType Alias,Function")]

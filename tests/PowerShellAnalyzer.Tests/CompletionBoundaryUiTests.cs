@@ -15,6 +15,41 @@ public sealed class CompletionBoundaryUiTests
     private const string ModuleCommand = "Get-PsaBoundaryTarget -Target";
 
     [AvaloniaFact]
+    public async Task ReplacingAQuotedValuePreservesTheFollowingParameterInTheEditorAndCommandBar()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 900;
+        shell.Window.Height = 650;
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await NamedArgumentCompletionTests.InstallAdjacentReplacementCompleterAsync(runspace.Session, TestContext.Current.CancellationToken);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        const string lead = "Get-PsaSpacing -Value ";
+        const string draft = lead + "'Abc'-Name keep";
+        const string result = lead + "Bare -Name keep";
+        var caret = lead.Length + 2;
+        SetEditorDraft(shell, view, draft, caret);
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(["Bare", "'quoted'"], view.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-completion-adjacent-replacement.png", shell.ContentRoot)));
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(result, document.Text);
+        Assert.Equal(lead.Length + 4, editor.CaretOffset);
+
+        var (command, popup) = GetCommandControls(shell.Window);
+        SetCommandDraft(command, draft, caret);
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal(["Bare", "'quoted'"], runspace.CommandSuggestions.Select(row => row.CompletionText));
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(result, command.Text);
+        Assert.Equal(lead.Length + 4, command.CaretIndex);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task ManualCompletionKeepsAnAdjacentNamedParameterOnBothSurfaces()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

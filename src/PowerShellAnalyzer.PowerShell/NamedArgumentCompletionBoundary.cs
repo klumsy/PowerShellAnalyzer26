@@ -9,6 +9,7 @@ internal static class NamedArgumentCompletionBoundary
     private const int MaximumSourceChars = 32_768;
     private const int MaximumCandidateChars = 4_096;
     private const string ProbePrefix = "Write-Output -InputObject ";
+    private const string AttachedProbePrefix = "Write-Output -InputObject:";
     private const string ProbeParameter = "-PSAPreserved";
 
     public static void MarkInsertions(string source, int caret, CompletionItem[] rows, CancellationToken cancellationToken)
@@ -22,7 +23,7 @@ internal static class NamedArgumentCompletionBoundary
 
         cancellationToken.ThrowIfCancellationRequested();
         if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out var errors) is not { } script ||
-            tokens.FirstOrDefault(token => token.Extent.StartOffset == caret) is not { } nextToken)
+            FindTokenAt(tokens, caret) is not { } nextToken)
         {
             return;
         }
@@ -51,9 +52,150 @@ internal static class NamedArgumentCompletionBoundary
         }
 
         bool IsInsertion(CompletionItem row) =>
-            row.ReplacementIndex == caret && row.ReplacementLength == 0 &&
-            row.Kind is CompletionKind.ParameterValue or CompletionKind.Property or CompletionKind.ProviderItem or
-                CompletionKind.ProviderContainer;
+            row.ReplacementIndex == caret && row.ReplacementLength == 0 && IsValueCandidate(row);
+    }
+
+    public static void MarkReplacements(string source, int caret, CompletionItem[] rows, CancellationToken cancellationToken)
+    {
+        if (source.Length > MaximumSourceChars || !rows.Any(CouldTouchFollowingToken))
+        {
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out var errors) is not { } script)
+        {
+            return;
+        }
+
+        // Prove a full replacement of a command argument and a separate token at the far end
+        // of the SDK span. The caret can be anywhere inside the original value.
+        var groups = rows.Select((row, index) => (row, index)).Where(item => CouldTouchFollowingToken(item.row))
+            .GroupBy(item => (item.row.ReplacementIndex, item.row.ReplacementLength));
+        foreach (var group in groups)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (start, length) = group.Key;
+            var end = start + length;
+            var marker = FindTokenAt(tokens, end);
+            if (marker is null || !IsReplacementMarker(marker) || marker.Extent.EndOffset - end > MaximumCandidateChars ||
+                errors.Any(error => error.Extent.StartOffset <= end && error.Extent.EndOffset >= start) ||
+                script.Find(node => node is ExpressionAst value && value.Extent.StartOffset == start &&
+                    value.Extent.EndOffset == end && IsReplacementArgument(value, end, marker.Kind),
+                    searchNestedScriptBlocks: true) is not ExpressionAst original)
+            {
+                continue;
+            }
+
+            var attached = original.Parent is CommandParameterAst;
+            var markerText = marker.Extent.Text;
+            var tail = markerText + (marker.Kind switch
+            {
+                TokenKind.Parameter when markerText.EndsWith(':') => " 1",
+                TokenKind.Redirection when !markerText.Contains('&') => " 'psa'",
+                TokenKind.LineContinuation => ProbeParameter,
+                TokenKind.Generic => " -PSAPreserved",
+                _ => string.Empty
+            });
+
+            foreach (var (row, index) in group)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var raw = CompletionInsertion.Plan(row, start, length, source[end]).Text;
+                if (PreservesReplacementBoundary(raw, attached, tail, marker.Kind, markerText.Length))
+                {
+                    continue;
+                }
+
+                var spaced = row with { SeparateFollowingArgument = true };
+                var replacement = CompletionInsertion.Plan(spaced, start, length, source[end]).Text;
+                rows[index] = raw != replacement &&
+                    PreservesReplacementBoundary(replacement, attached, tail, marker.Kind, markerText.Length)
+                    ? spaced
+                    : row with { BlocksNamedArgumentInsertion = true };
+            }
+        }
+
+        bool CouldTouchFollowingToken(CompletionItem row) =>
+            row.ReplacementIndex >= 0 && row.ReplacementIndex <= caret &&
+            row.ReplacementLength > 0 && row.ReplacementLength < source.Length - row.ReplacementIndex &&
+            row.ReplacementIndex + row.ReplacementLength >= caret &&
+            source[row.ReplacementIndex + row.ReplacementLength] is '-' or '\u2013' or '\u2014' or '\u2015'
+                or '#' or '<' or '>' or '`' or '*' or >= '0' and <= '9' &&
+            IsValueCandidate(row);
+    }
+
+    private static bool IsValueCandidate(CompletionItem row) =>
+        row.Kind is CompletionKind.ParameterValue or CompletionKind.Property or CompletionKind.ProviderItem or
+            CompletionKind.ProviderContainer;
+
+    private static bool IsReplacementMarker(Token token) =>
+        token.Kind is TokenKind.Parameter or TokenKind.MinusMinus or TokenKind.Comment or TokenKind.Redirection or
+            TokenKind.LineContinuation || IsStopParsing(token);
+
+    private static bool IsStopParsing(Token token) => token.Kind == TokenKind.Generic && token.Extent.Text == "--%";
+
+    private static Token? FindTokenAt(IEnumerable<Token> tokens, int offset)
+    {
+        foreach (var token in tokens)
+        {
+            if (token.Extent.StartOffset == offset)
+            {
+                return token;
+            }
+            if (token.Extent.StartOffset < offset && offset < token.Extent.EndOffset &&
+                token is StringExpandableToken { NestedTokens: { } nested } && FindTokenAt(nested, offset) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsReplacementArgument(ExpressionAst argument, int end, TokenKind marker)
+    {
+        var element = argument.Parent is CommandParameterAst parameter && ReferenceEquals(parameter.Argument, argument)
+            ? (CommandElementAst)parameter : argument;
+        if (element.Parent is not CommandAst command)
+        {
+            return false;
+        }
+
+        var index = command.CommandElements.IndexOf(element);
+        var next = index + 1;
+        return index > 0 &&
+            (marker is not (TokenKind.Parameter or TokenKind.MinusMinus) ||
+                next < command.CommandElements.Count && command.CommandElements[next] is CommandParameterAst following &&
+                following.Extent.StartOffset == end);
+    }
+
+    private static bool PreservesReplacementBoundary(string replacement, bool attached, string tail, TokenKind marker,
+        int markerLength)
+    {
+        if (replacement.Length > MaximumCandidateChars)
+        {
+            return false;
+        }
+
+        replacement = MaskClosedSingleQuotedProbeLiteral(replacement);
+        var prefix = attached ? AttachedProbePrefix : ProbePrefix;
+        var markerStart = prefix.Length + replacement.Length;
+        if (PowerShellScriptParseService.ParseGuardedEditorSource(prefix + replacement + tail, out var tokens, out var errors)
+                is not { EndBlock.Statements: [PipelineAst { PipelineElements: [CommandAst command] }] } ||
+            errors.Length != 0 || !tokens.Any(token => token.Kind == marker && token.Extent.StartOffset == markerStart &&
+                token.Extent.EndOffset == markerStart + markerLength))
+        {
+            return false;
+        }
+
+        var before = command.CommandElements.TakeWhile(element => element.Extent.StartOffset < markerStart).ToArray();
+        var argument = attached
+            ? before is [_, CommandParameterAst { Argument: { } attachedValue }] ? attachedValue : null
+            : before is [_, CommandParameterAst, ExpressionAst separateValue] ? separateValue : null;
+        return argument is not null && argument.Extent.StartOffset >= prefix.Length && argument.Extent.EndOffset <= markerStart &&
+            replacement.AsSpan(0, argument.Extent.StartOffset - prefix.Length).IndexOfAnyExcept(' ', '\t') < 0 &&
+            replacement.AsSpan(argument.Extent.EndOffset - prefix.Length).IndexOfAnyExcept(' ', '\t') < 0;
     }
 
     private static Boundary FindBoundary(CommandParameterAst parameter, CommandAst command, string source, int caret,
@@ -96,7 +238,8 @@ internal static class NamedArgumentCompletionBoundary
         return nextElement?.Extent.StartOffset == caret
             ? nextElement switch
             {
-                CommandParameterAst when nextToken.Kind == TokenKind.Parameter => Boundary.Separate,
+                CommandParameterAst when nextToken.Kind is TokenKind.Parameter or TokenKind.MinusMinus => Boundary.Separate,
+                ExpressionAst when IsStopParsing(nextToken) => Boundary.Separate,
                 ExpressionAst => Boundary.Occupied,
                 _ => Boundary.None
             }
@@ -121,12 +264,40 @@ internal static class NamedArgumentCompletionBoundary
 
         // Custom completers can return arbitrary text. A separator is not enough after a comma,
         // open quote or escape. Parse only an inert stand-in with the effective insertion text.
+        insertion = MaskClosedSingleQuotedProbeLiteral(insertion);
         var probe = ProbePrefix + insertion + ProbeParameter;
         return PowerShellScriptParseService.ParseGuardedEditorSource(probe, out _, out var errors) is { } script &&
             errors.Length == 0 &&
             script.EndBlock?.Statements is [PipelineAst { PipelineElements: [CommandAst command] }] &&
             command.CommandElements is [_, CommandParameterAst, ExpressionAst, CommandParameterAst marker] &&
             marker.Extent.StartOffset == ProbePrefix.Length + insertion.Length;
+    }
+
+    private static string MaskClosedSingleQuotedProbeLiteral(string text)
+    {
+        // The guard rejects discovery keywords even in strings. Hide the contents only
+        // after proving one closed, non-expanding token; never relax the guard for a draft.
+        var trimmedStart = text.AsSpan().TrimStart(" \t");
+        var literal = trimmedStart.TrimEnd(" \t");
+        if (literal is not ['\'', .., '\''] || literal.Length < 2)
+        {
+            return text;
+        }
+
+        for (var i = 1; i < literal.Length - 1; i++)
+        {
+            if (literal[i] is '\0' or '\r' or '\n' or >= '\u2018' and <= '\u201b')
+            {
+                return text;
+            }
+            if (literal[i] == '\'' && (++i >= literal.Length - 1 || literal[i] != '\''))
+            {
+                return text;
+            }
+        }
+
+        var start = text.Length - trimmedStart.Length;
+        return string.Concat(text.AsSpan(0, start), "'psa'", text.AsSpan(start + literal.Length));
     }
 
     private static bool IsBareWord(ReadOnlySpan<char> word)
