@@ -10,6 +10,7 @@ internal static class NamedArgumentCompletionBoundary
     private const int MaximumCandidateChars = 4_096;
     private const string ProbePrefix = "Write-Output -InputObject ";
     private const string AttachedProbePrefix = "Write-Output -InputObject:";
+    private const string ProbeArrayHead = "'PsaHead'";
     private const string ProbeParameter = "-PSAPreserved";
 
     public static void MarkInsertions(string source, int caret, CompletionItem[] rows, CancellationToken cancellationToken)
@@ -68,8 +69,8 @@ internal static class NamedArgumentCompletionBoundary
             return;
         }
 
-        // Prove a full replacement of a command argument and a separate token at the far end
-        // of the SDK span. The caret can be anywhere inside the original value.
+        // Prove a whole command value (or final quoted array element) and a separate token
+        // at the far end of the SDK span. The caret can be anywhere inside the value.
         var groups = rows.Select((row, index) => (row, index)).Where(item => CouldTouchFollowingToken(item.row))
             .GroupBy(item => (item.row.ReplacementIndex, item.row.ReplacementLength));
         foreach (var group in groups)
@@ -81,13 +82,14 @@ internal static class NamedArgumentCompletionBoundary
             if (marker is null || !IsReplacementMarker(marker) || marker.Extent.EndOffset - end > MaximumCandidateChars ||
                 errors.Any(error => error.Extent.StartOffset <= end && error.Extent.EndOffset >= start) ||
                 script.Find(node => node is ExpressionAst value && value.Extent.StartOffset == start &&
-                    value.Extent.EndOffset == end && IsReplacementArgument(value, end, marker.Kind),
+                    value.Extent.EndOffset == end && IsReplacementArgument(value, source, tokens, errors, marker.Kind),
                     searchNestedScriptBlocks: true) is not ExpressionAst original)
             {
                 continue;
             }
 
-            var attached = original.Parent is CommandParameterAst;
+            var array = original.Parent as ArrayLiteralAst;
+            var attached = (array ?? original).Parent is CommandParameterAst;
             var markerText = marker.Extent.Text;
             var tail = markerText + (marker.Kind switch
             {
@@ -102,7 +104,7 @@ internal static class NamedArgumentCompletionBoundary
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var raw = CompletionInsertion.Plan(row, start, length, source[end]).Text;
-                if (PreservesReplacementBoundary(raw, attached, tail, marker.Kind, markerText.Length))
+                if (PreservesReplacementBoundary(raw, attached, array is not null, tail, marker.Kind, markerText.Length))
                 {
                     continue;
                 }
@@ -110,7 +112,7 @@ internal static class NamedArgumentCompletionBoundary
                 var spaced = row with { SeparateFollowingArgument = true };
                 var replacement = CompletionInsertion.Plan(spaced, start, length, source[end]).Text;
                 rows[index] = raw != replacement &&
-                    PreservesReplacementBoundary(replacement, attached, tail, marker.Kind, markerText.Length)
+                    PreservesReplacementBoundary(replacement, attached, array is not null, tail, marker.Kind, markerText.Length)
                     ? spaced
                     : row with { BlocksNamedArgumentInsertion = true };
             }
@@ -153,8 +155,20 @@ internal static class NamedArgumentCompletionBoundary
         return null;
     }
 
-    private static bool IsReplacementArgument(ExpressionAst argument, int end, TokenKind marker)
+    private static bool IsReplacementArgument(ExpressionAst value, string source, Token[] tokens, ParseError[] errors, TokenKind marker)
     {
+        var argument = value;
+        var end = value.Extent.EndOffset;
+        if (value.Parent is ArrayLiteralAst array)
+        {
+            if (!IsFinalQuotedElement(value, array, source, tokens) ||
+                errors.Any(error => error.Extent.StartOffset <= end && error.Extent.EndOffset >= array.Extent.StartOffset))
+            {
+                return false;
+            }
+            argument = array;
+        }
+
         var element = argument.Parent is CommandParameterAst parameter && ReferenceEquals(parameter.Argument, argument)
             ? (CommandElementAst)parameter : argument;
         if (element.Parent is not CommandAst command)
@@ -170,7 +184,28 @@ internal static class NamedArgumentCompletionBoundary
                 following.Extent.StartOffset == end);
     }
 
-    private static bool PreservesReplacementBoundary(string replacement, bool attached, string tail, TokenKind marker,
+    private static bool IsFinalQuotedElement(ExpressionAst value, ArrayLiteralAst array, string source, Token[] tokens)
+    {
+        if (value is not StringConstantExpressionAst { StringConstantType: StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted } ||
+            array.Elements.Count < 2 || !ReferenceEquals(array.Elements[^1], value) || array.Extent.EndOffset != value.Extent.EndOffset)
+        {
+            return false;
+        }
+
+        var start = value.Extent.StartOffset;
+        var previousEnd = array.Elements[^2].Extent.EndOffset;
+        if (previousEnd >= start)
+        {
+            return false;
+        }
+
+        // A real comma and horizontal trivia give the last element the same lexical
+        // boundary as the fixed probe; do not copy the earlier expressions into it.
+        var gap = source.AsSpan(previousEnd, start - previousEnd).TrimStart(" \t");
+        return gap.TrimEnd(" \t") is [','] && FindTokenAt(tokens, start - gap.Length) is { Kind: TokenKind.Comma };
+    }
+
+    private static bool PreservesReplacementBoundary(string replacement, bool attached, bool arrayElement, string tail, TokenKind marker,
         int markerLength)
     {
         if (replacement.Length > MaximumCandidateChars)
@@ -179,7 +214,8 @@ internal static class NamedArgumentCompletionBoundary
         }
 
         replacement = MaskClosedSingleQuotedProbeLiteral(replacement);
-        var prefix = attached ? AttachedProbePrefix : ProbePrefix;
+        var argumentPrefix = attached ? AttachedProbePrefix : ProbePrefix;
+        var prefix = arrayElement ? argumentPrefix + ProbeArrayHead + "," : argumentPrefix;
         var markerStart = prefix.Length + replacement.Length;
         if (PowerShellScriptParseService.ParseGuardedEditorSource(prefix + replacement + tail, out var tokens, out var errors)
                 is not { EndBlock.Statements: [PipelineAst { PipelineElements: [CommandAst command] }] } ||
@@ -193,6 +229,16 @@ internal static class NamedArgumentCompletionBoundary
         var argument = attached
             ? before is [_, CommandParameterAst { Argument: { } attachedValue }] ? attachedValue : null
             : before is [_, CommandParameterAst, ExpressionAst separateValue] ? separateValue : null;
+        if (arrayElement)
+        {
+            if (argument is not ArrayLiteralAst { Elements: [StringConstantExpressionAst head, var last] } ||
+                head.Extent.StartOffset != argumentPrefix.Length || head.Extent.EndOffset != prefix.Length - 1)
+            {
+                return false;
+            }
+            argument = last;
+        }
+
         return argument is not null && argument.Extent.StartOffset >= prefix.Length && argument.Extent.EndOffset <= markerStart &&
             replacement.AsSpan(0, argument.Extent.StartOffset - prefix.Length).IndexOfAnyExcept(' ', '\t') < 0 &&
             replacement.AsSpan(argument.Extent.EndOffset - prefix.Length).IndexOfAnyExcept(' ', '\t') < 0;

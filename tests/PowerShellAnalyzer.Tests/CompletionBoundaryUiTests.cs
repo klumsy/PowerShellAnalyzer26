@@ -15,6 +15,40 @@ public sealed class CompletionBoundaryUiTests
     private const string ModuleCommand = "Get-PsaBoundaryTarget -Target";
 
     [AvaloniaFact]
+    public async Task TabReplacesTheFinalQuotedArrayValueOnBothSurfaces()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1000;
+        shell.Window.Height = 650;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await NamedArgumentCompletionTests.InstallArrayReplacementTabExpansionAsync(runspace.Session, TestContext.Current.CancellationToken);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        const string editorLead = "Get-PsaArraySpacing -Value Known,";
+        SetEditorDraft(shell, view, editorLead + "'Abc'-Name keep", editorLead.Length + 2);
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(["Bare", "'quoted'", "2"], view.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-completion-array-replacement.png", shell.ContentRoot)));
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(editorLead + "Bare -Name keep", document.Text);
+        Assert.Equal(editorLead.Length + 4, editor.CaretOffset);
+
+        var (command, popup) = GetCommandControls(shell.Window);
+        const string commandLead = "Get-PsaArraySpacing -Value:Known,";
+        SetCommandDraft(command, commandLead + "'Abc'2>&1", commandLead.Length + 2);
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal(["Bare", "'quoted'", "2"], runspace.CommandSuggestions.Select(row => row.CompletionText));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "repl-completion-array-replacement.png", shell.ContentRoot)));
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(commandLead + "Bare 2>&1", command.Text);
+        Assert.Equal(commandLead.Length + 4, command.CaretIndex);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task ReplacingAQuotedValuePreservesTheFollowingParameterInTheEditorAndCommandBar()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

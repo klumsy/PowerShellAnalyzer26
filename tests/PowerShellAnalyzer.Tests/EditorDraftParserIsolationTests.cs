@@ -146,12 +146,16 @@ public sealed class EditorDraftParserIsolationTests
         });
     }
 
-    [Fact]
-    public void ReplacementBoundaryIsolatesOriginalDraftAndReplacementProbe()
+    [Theory]
+    [InlineData("Get-Command -CommandType 'Function'-Name Get-Item")]
+    [InlineData("Get-Command -CommandType Alias,'Function'-Name Get-Item")]
+    [InlineData("Get-Command -CommandType:Alias,'Function'-Name Get-Item")]
+    [InlineData("Write-Output \"$(Get-Command -CommandType Alias,'Function'-Name Get-Item)\"")]
+    public void ReplacementBoundaryIsolatesOriginalDraftAndReplacementProbe(string invocation)
     {
         WithKeyword((keyword, count) =>
         {
-            const string source = "PsaAuditKeyword {}\nGet-Command -CommandType 'Function'-Name Get-Item";
+            var source = "PsaAuditKeyword {}\n" + invocation;
             var start = source.IndexOf("'Function'", StringComparison.Ordinal);
             var raw = new CompletionItem("Cmdlet", "Cmdlet", "Cmdlet", start, "'Function'".Length, CompletionKind.ParameterValue);
             var parsed = raw with { CompletionText = "$(PsaAuditKeyword {})" };
@@ -162,6 +166,22 @@ public sealed class EditorDraftParserIsolationTests
             Assert.Equal(0, count());
             Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
         });
+    }
+
+    [Theory]
+    [InlineData("Get-Command -CommandType Alias,<# gap #>'Function'-Name Get-Item", "'Function'")]
+    [InlineData("Get-Command -CommandType Alias,'Function'-Name Get-Item", "Function")]
+    [InlineData("Get-Command -CommandType ('Alias','Function'# keep\n)", "'Function'")]
+    [InlineData("Get-Command -CommandType Alias,\"$Function\"-Name Get-Item", "\"$Function\"")]
+    [InlineData("$values = 'Alias','Function'# keep", "'Function'")]
+    [InlineData("using module './not-loaded.psm1'\nGet-Command -CommandType Alias,'Function'-Name Get-Item", "'Function'")]
+    public void ReplacementBoundaryDoesNotClaimUnprovenArrayElements(string source, string replaced)
+    {
+        var start = source.IndexOf(replaced, StringComparison.Ordinal);
+        var native = new CompletionItem("Cmdlet", "Cmdlet", "Cmdlet", start, replaced.Length, CompletionKind.ParameterValue);
+        CompletionItem[] rows = [native];
+        NamedArgumentCompletionBoundary.MarkReplacements(source, start + 2, rows, TestContext.Current.CancellationToken);
+        Assert.Same(native, Assert.Single(rows));
     }
 
     [Theory]

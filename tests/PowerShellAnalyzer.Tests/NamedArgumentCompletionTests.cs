@@ -1,3 +1,4 @@
+using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
@@ -7,6 +8,130 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class NamedArgumentCompletionTests
 {
+    [Theory]
+    [InlineData("Get-PsaArraySpacing -Value Known,'A^bc'-Name keep", true)]
+    [InlineData("Get-PsaArraySpacing -Value: Known, 'A^bc'-Name keep", true)]
+    [InlineData("Get-PsaArraySpacing Known,'A^bc'-Name keep", true)]
+    [InlineData("Get-PsaArraySpacing -Value Known,Other,'A^bc'<# keep #>-Name keep", true)]
+    [InlineData("Get-PsaArraySpacing -Value Known,'A^bc'# keep", true)]
+    [InlineData("Get-PsaArraySpacing -Value Known,'A^bc'>outfile", true)]
+    [InlineData("Get-PsaArraySpacing -Value:Known,'A^bc'2>&1", true)]
+    [InlineData("Get-PsaArraySpacing -Value Known,'A^bc' -Name keep", false)]
+    [InlineData("Get-PsaArraySpacing -Value Known,'A^bc'| Out-String", false)]
+    [InlineData("Get-PsaArraySpacing -Value Known,'A^bc','Tail'-Name keep", false)]
+    public async Task ReplacingTheFinalQuotedArrayValuePreservesTheAdjacentToken(string marked, bool protect)
+    {
+        await using var session = new PowerShellSession("array-replacement");
+        var token = TestContext.Current.CancellationToken;
+        await InstallArrayReplacementTabExpansionAsync(session, token);
+        var caret = marked.IndexOf('^');
+        var source = marked.Remove(caret, 1);
+        var start = source.IndexOf("'Abc'", StringComparison.Ordinal);
+        var rows = await session.CompleteAsync(source, caret, token);
+        Assert.Equal(rows, await session.CompleteEditorAsync(source, caret, token));
+
+        var sdk = ReadNativeRows(session, source, caret);
+        Assert.Equal(["Bare", "'quoted'", "Open,", "Escape`", "2"], sdk.Select(row => row.CompletionText));
+        Assert.All(sdk, row =>
+        {
+            Assert.Equal(start, row.ReplacementIndex);
+            Assert.Equal(5, row.ReplacementLength);
+        });
+        Assert.Equal(sdk,
+            rows.Select(row => row with { SeparateFollowingArgument = false, BlocksNamedArgumentInsertion = false }));
+
+        Token? marker = null;
+        if (protect)
+        {
+            Parser.ParseInput(source, out var originalTokens, out var errors);
+            Assert.Empty(errors);
+            marker = Assert.Single(originalTokens, item => item.Extent.StartOffset == start + 5);
+        }
+
+        var edit = new CommandTextEditService();
+        foreach (var row in rows)
+        {
+            var blocks = protect && row.CompletionText is "Open," or "Escape`";
+            Assert.Equal(blocks, row.IsBlockedAtCaret(caret));
+            var pads = protect && row.CompletionText is "Bare" or "2";
+            Assert.Equal(pads, row.SeparateFollowingArgument);
+            if (!blocks)
+            {
+                var text = row.CompletionText + (pads ? " " : "");
+                var accepted = edit.ApplyCompletion(source, row, caret);
+                Assert.Equal(new(source.Remove(start, 5).Insert(start, text), start + row.CompletionText.Length), accepted);
+                if (marker is not null)
+                {
+                    Parser.ParseInput(accepted.Text, out var tokens, out var errors);
+                    Assert.Empty(errors);
+                    var preserved = Assert.Single(tokens, item => item.Extent.StartOffset == start + text.Length);
+                    Assert.Equal(marker.Kind, preserved.Kind);
+                    Assert.Equal(marker.Text, preserved.Text);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task StockProviderRowsKeepTheirQuoteAndSpanInTheFinalArrayValue()
+    {
+        using var fixture = new QualifiedFileSystemCompletionFixture();
+        await using var session = new PowerShellSession("array-provider-replacement");
+        const string prefix = "Get-Item -LiteralPath:'unchanged',";
+        const string suffix = "-ErrorAction Stop";
+        var source = prefix + fixture.Token + suffix;
+        var caret = prefix.Length + fixture.Token.Length - 1;
+        var token = TestContext.Current.CancellationToken;
+        var stock = ReadNativeRows(session, source, caret);
+        Assert.Equal(2, stock.Length);
+        Assert.Contains(stock, row => row.CompletionText == fixture.QualifiedPath(QualifiedFileSystemCompletionFixture.FileName));
+        Assert.Contains(stock, row => row.CompletionText == fixture.QualifiedPath(QualifiedFileSystemCompletionFixture.FolderName));
+        Assert.Equal(stock, await session.CompleteAsync(source, caret, token));
+        Assert.Equal(stock, await session.CompleteEditorAsync(source, caret, token));
+        foreach (var row in stock)
+        {
+            Assert.Equal(prefix.Length, row.ReplacementIndex);
+            Assert.Equal(fixture.Token.Length, row.ReplacementLength);
+            Assert.Equal(prefix + row.CompletionText + suffix, new CommandTextEditService().ApplyCompletion(source, row, caret).Text);
+        }
+    }
+
+    private static CompletionItem[] ReadNativeRows(PowerShellSession session, string source, int caret)
+    {
+        using var engine = System.Management.Automation.PowerShell.Create();
+        engine.Runspace = session.NativeRunspace;
+        var sdk = System.Management.Automation.CommandCompletion.CompleteInput(source, caret, options: null, engine);
+        return sdk.CompletionMatches.Select(row => new CompletionItem(row.CompletionText, row.ListItemText, row.ToolTip,
+            sdk.ReplacementIndex, sdk.ReplacementLength, (CompletionKind)row.ResultType)).ToArray();
+    }
+
+    internal static async Task InstallArrayReplacementTabExpansionAsync(IPowerShellSession session, CancellationToken token)
+    {
+        var setup = await session.ExecuteAsync(new ExecutionRequest("""
+            function global:TabExpansion2 {
+                param([string]$InputScript, [int]$CursorColumn, [hashtable]$Options)
+                $start = $InputScript.IndexOf("'Abc'", [StringComparison]::Ordinal)
+                if ($InputScript.StartsWith('Get-PsaArraySpacing ', [StringComparison]::Ordinal) -and
+                    $start -ge 0 -and $CursorColumn -gt $start -and $CursorColumn -le ($start + 5)) {
+                    $rows = [Collections.ObjectModel.Collection[System.Management.Automation.CompletionResult]]::new()
+                    foreach ($value in 'Bare', "'quoted'", 'Open,', 'Escape`', '2') {
+                        $rows.Add([System.Management.Automation.CompletionResult]::new($value, $value, 'ParameterValue', $value))
+                    }
+                    return [System.Management.Automation.CommandCompletion]::new($rows, -1, $start, 5)
+                }
+                [System.Management.Automation.CommandCompletion]::CompleteInput($InputScript, $CursorColumn, $Options)
+            }
+            """), token);
+        await foreach (var item in setup.ReadAllAsync(token))
+        {
+            Assert.IsNotType<ErrorReceivedEvent>(item);
+            if (item is ExecutionCompletedEvent completed)
+            {
+                Assert.Empty(completed.Summary.Errors);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("Get-PsaSpacing -Value 'A^bc'-Name keep", true)]
     [InlineData("Get-PsaSpacing 'A^bc'-Name keep", true)]
