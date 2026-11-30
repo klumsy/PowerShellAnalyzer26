@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -19,7 +20,8 @@ internal static class UiTestHost
 {
     public static async Task<UiShellHandle> LaunchMainWindowAsync(
         string? artifactRoot = null, Action<IServiceCollection>? configureServices = null,
-        IWorkspacePathPicker? workspacePicker = null, IWorkspaceDocumentDialog? workspaceDocumentDialog = null)
+        IWorkspacePathPicker? workspacePicker = null, IWorkspaceDocumentDialog? workspaceDocumentDialog = null,
+        IClassicDesktopStyleApplicationLifetime? desktopLifetime = null)
     {
         var contentRoot = TestPaths.FindRepoRoot();
         var host = Host.CreateDefaultBuilder()
@@ -37,7 +39,7 @@ internal static class UiTestHost
         PowerShellAnalyzer.App.App.Services = host.Services;
         var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
             host.Services, artifactRoot ?? Path.Combine(contentRoot, "Agentworking"));
-        var window = new MainWindow(workspacePicker, workspaceDocumentDialog);
+        var window = new MainWindow(workspacePicker, workspaceDocumentDialog) { DesktopLifetime = desktopLifetime };
         window.Width = 1440;
         window.Height = 960;
         window.DataContext = viewModel;
@@ -121,6 +123,8 @@ internal sealed class UiShellHandle(
         {
             if (Window.IsVisible)
             {
+                // Test cleanup must not prompt for unrelated unsaved fixtures.
+                Window.DataContext = null;
                 Window.Close();
             }
         });

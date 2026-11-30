@@ -11,6 +11,7 @@
       <StackPanel Spacing="8">
         <TextBlock Text="App Help" FontWeight="Bold" FontSize="13"/>
         <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+Shift+O open folder, Ctrl+W close file, Ctrl+S save, File menu Save All/Revert/Open Containing Folder manage the shared document workspace." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Closing the workbench or quitting reviews each unsaved tab. Choose Save, Discard, or Cancel. No tab closes unless all changes are resolved. If saving an untitled draft while quitting, choose a new file name." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Close a tab with its X, Ctrl+W, the File menu, or the tab context menu. For unsaved changes, choose Save, Discard, or Cancel (Esc). Save opens Save As for a draft without a path; cancelling the picker keeps the draft open. Close Other Files checks each tab in order and stops on Cancel." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="File &gt; Revert File reloads a saved file from disk. If the tab has unsaved changes, confirm Revert or choose Cancel to keep editing. Edits made during a save or reload stay in the editor." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Run Script (Ctrl+F5) runs the active editor document. Command runs the command entry, as does Enter when you are not accepting a suggestion. Use F5 to start or continue debugging." TextWrapping="Wrap" FontSize="11"/>

@@ -19,6 +19,100 @@ public sealed partial class MainWindowViewModel
     private bool _documentFileOperationInProgress;
 
     internal IDocumentFileInteraction? DocumentFileInteraction { get; set; }
+    internal bool IsDocumentFileOperationInProgress => _documentFileOperationInProgress;
+
+    internal async Task<Func<bool>?> ReviewWindowCloseAsync()
+    {
+        Func<bool>? canClose = null;
+        await RunDocumentFileOperationAsync(async () =>
+        {
+            canClose = await ReviewDirtyDocumentsAsync();
+        });
+        return canClose;
+    }
+
+    private async Task<Func<bool>?> ReviewDirtyDocumentsAsync()
+    {
+        var pending = Documents.Where(document => document.IsDirty)
+            .ToDictionary(document => document, document => (document.Text, Path: document.SourcePath));
+        var saves = new List<DocumentTabViewModel>();
+        var interaction = DocumentFileInteraction;
+
+        // Collect all decisions before changing files or closing anything.
+        foreach (var (document, snapshot) in pending)
+        {
+            if (interaction is null || !CanDiscardSnapshot(document, snapshot.Text, snapshot.Path, "close"))
+            {
+                return null;
+            }
+
+            switch (await interaction.ConfirmCloseAsync(document.Title, snapshot.Path))
+            {
+                case UnsavedDocumentChoice.Save:
+                    saves.Add(document);
+                    break;
+                case UnsavedDocumentChoice.Discard:
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        if (!AllDirtyDocumentsReviewed())
+        {
+            return null;
+        }
+
+        foreach (var document in saves)
+        {
+            var snapshot = pending[document];
+            var createNew = string.IsNullOrWhiteSpace(snapshot.Path);
+            var destination = createNew ? await interaction!.PickSavePathAsync(document.Title) : snapshot.Path;
+            if (_isDisposing || !ReferenceEquals(interaction, DocumentFileInteraction) ||
+                string.IsNullOrWhiteSpace(destination) || !AllDirtyDocumentsReviewed() ||
+                !CanDiscardSnapshot(document, snapshot.Text, snapshot.Path, "close"))
+            {
+                return null;
+            }
+
+            try
+            {
+                if (!await SaveDocumentToPathAsync(document, destination, CancellationToken.None, createNew))
+                {
+                    return null;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                StatusText = $"Save canceled for {document.Title}.";
+                return null;
+            }
+
+            pending.Remove(document);
+            if (!AllDirtyDocumentsReviewed())
+            {
+                return null;
+            }
+        }
+
+        // Revalidate again at the actual closing callback, not just before the last await returns.
+        return AllDirtyDocumentsReviewed;
+
+        bool AllDirtyDocumentsReviewed()
+        {
+            foreach (var document in Documents.Where(document => document.IsDirty))
+            {
+                if (!pending.TryGetValue(document, out var snapshot) ||
+                    document.Text != snapshot.Text || document.SourcePath != snapshot.Path)
+                {
+                    StatusText = $"Did not close because {document.Title} has newer or unreviewed edits. Try closing again.";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
 
     public Task SaveSelectedDocumentAsync(CancellationToken cancellationToken = default) =>
         SelectedDocument is { } document
@@ -232,7 +326,8 @@ public sealed partial class MainWindowViewModel
         return !string.IsNullOrWhiteSpace(path) && await SaveDocumentToPathAsync(document, path, cancellationToken);
     }
 
-    private async Task<bool> SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken)
+    private async Task<bool> SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath,
+        CancellationToken cancellationToken, bool createNew = false)
     {
         if (!IsOpenDocument(document) || string.IsNullOrWhiteSpace(filePath))
         {
@@ -245,10 +340,17 @@ public sealed partial class MainWindowViewModel
             return false;
         }
 
-        var savedText = document.Text;
+        var (savedText, sourcePath) = (document.Text, document.SourcePath);
         try
         {
-            await _workspaceFileService.WriteAllTextAsync(filePath, savedText, cancellationToken);
+            if (createNew)
+            {
+                await _workspaceFileService.CreateNewTextAsync(filePath, savedText, cancellationToken);
+            }
+            else
+            {
+                await _workspaceFileService.WriteAllTextAsync(filePath, savedText, cancellationToken);
+            }
         }
         catch (Exception error) when (IsWorkspaceFileError(error))
         {
@@ -256,7 +358,7 @@ public sealed partial class MainWindowViewModel
             return false;
         }
 
-        if (!IsOpenDocument(document))
+        if (!IsOpenDocument(document) || document.SourcePath != sourcePath)
         {
             return false;
         }

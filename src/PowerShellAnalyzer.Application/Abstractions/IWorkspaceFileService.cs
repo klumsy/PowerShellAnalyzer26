@@ -9,4 +9,6 @@ public interface IWorkspaceFileService
     Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default);
 
     Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
+
+    Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
 }

@@ -37,6 +37,7 @@ public partial class App : Avalonia.Application
             desktop.MainWindow = new MainWindow
             {
                 DataContext = viewModel,
+                DesktopLifetime = desktop,
             };
         }
 

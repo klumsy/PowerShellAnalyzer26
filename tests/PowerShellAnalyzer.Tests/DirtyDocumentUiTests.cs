@@ -17,7 +17,7 @@ using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
-public sealed class DirtyDocumentUiTests
+public sealed partial class DirtyDocumentUiTests
 {
     [AvaloniaFact]
     public async Task ViewModelWithoutDialogCannotDiscardEdits()
@@ -424,6 +424,16 @@ public sealed class DirtyDocumentUiTests
             }
 
             await _inner.WriteAllTextAsync(filePath, content, cancellationToken);
+        }
+
+        public async Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default)
+        {
+            if (BeforeWrite is { } beforeWrite)
+            {
+                await beforeWrite();
+            }
+
+            await _inner.CreateNewTextAsync(filePath, content, cancellationToken);
         }
     }
 }

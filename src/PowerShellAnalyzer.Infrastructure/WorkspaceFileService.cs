@@ -57,4 +57,13 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
 
         await File.WriteAllTextAsync(filePath, content, cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            bufferSize: 4096, useAsync: true);
+        await using var writer = new StreamWriter(stream);
+        await writer.WriteAsync(content.AsMemory(), cancellationToken).ConfigureAwait(false);
+    }
 }
