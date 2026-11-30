@@ -1,11 +1,14 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -31,7 +34,7 @@ public sealed class OutputTabStripUiTests
         var normalHeight = tabs.Strip.Bounds.Height;
         AssertOneRow(tabs, normalHeight);
         Assert.False(tabs.Overflow.IsEffectivelyVisible);
-        Assert.All(tabs.Headers, header => Assert.True(tabs.FitsInViewport(header)));
+        Assert.All(tabs.Headers, header => Assert.True(tabs.FitsInViewport(header) && header.Clip is null && header.IsHitTestVisible));
         AssertConsoleAlignment();
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-tabs-1440.png", shell.ContentRoot)));
 
@@ -69,7 +72,7 @@ public sealed class OutputTabStripUiTests
         await UiTestHost.WaitForAsync(() => window.Bounds.Width == fitWidth && !tabs.Overflow.IsEffectivelyVisible && !menu.IsOpen);
         Assert.True(tabs.Headers[0].IsFocused);
         Assert.Equal(0, tabs.Viewport.Offset.X);
-        Assert.All(tabs.Headers, header => Assert.True(tabs.FitsInViewport(header)));
+        Assert.All(tabs.Headers, header => Assert.True(tabs.FitsInViewport(header) && header.Clip is null && header.IsHitTestVisible));
 
         void AssertConsoleAlignment()
         {
@@ -81,15 +84,17 @@ public sealed class OutputTabStripUiTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task PointerArrowKeysAndKeyboardMenuReachEveryOutputViewAtNarrowWidth()
+    [AvaloniaTheory]
+    [InlineData(700)]
+    [InlineData(800)]
+    public async Task PointerArrowKeysAndKeyboardMenuReachEveryOutputViewAtNarrowWidth(int width)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var tabs = new OutputTabs(window);
-        window.Width = 800;
-        await UiTestHost.WaitForAsync(() => tabs.Overflow.IsEffectivelyVisible && tabs.Reveals(RunspaceWorkspaceTab.Console));
+        window.Width = width;
+        await UiTestHost.WaitForAsync(() => window.Bounds.Width == width && tabs.Overflow.IsEffectivelyVisible && tabs.Reveals(RunspaceWorkspaceTab.Console));
 
         Click(window, tabs.Headers[(int)RunspaceWorkspaceTab.Xml]);
         Assert.Equal(RunspaceWorkspaceTab.Xml, runspace.SelectedWorkspaceTab);
@@ -129,6 +134,108 @@ public sealed class OutputTabStripUiTests
         Click(TopLevel.GetTopLevel(items[^1])!, items[^1]);
         await UiTestHost.WaitForAsync(() => !menu.IsOpen && tabs.Reveals(RunspaceWorkspaceTab.Chart));
         Assert.Equal(RunspaceWorkspaceTab.Chart, runspace.SelectedWorkspaceTab);
+    }
+
+    [AvaloniaFact]
+    public async Task EdgeFragmentsDoNotTakePointerInputAndStillSupportMoreAndAutomation()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var tabs = new OutputTabs(window);
+        await UiTestHost.WaitForAsync(() => tabs.Reveals(RunspaceWorkspaceTab.Console) &&
+            runspace.ProviderItems.Count > 0 && runspace.TranscriptBlocks.Count > 0);
+        Assert.All(tabs.Headers, tab => Assert.True(tabs.FitsInViewport(tab) && tab.Clip is null && tab.IsHitTestVisible));
+        var height = tabs.Strip.Bounds.Height;
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-whole-headers-1440.png", shell.ContentRoot)));
+
+        window.Width = 800;
+        await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800 && tabs.Overflow.IsEffectivelyVisible &&
+            tabs.Reveals(RunspaceWorkspaceTab.Console) && IsMasked(tabs.FindFragment(leftEdge: false)));
+        AssertOneRow(tabs, height);
+
+        var menu = Assert.IsType<MenuFlyout>(tabs.Overflow.Flyout);
+        var command = Find<TextBox>(window, "CommandBox");
+        Assert.True(command.Focus());
+        var right = tabs.FindFragment(leftEdge: false)!;
+        AssertFragmentInert(right, RunspaceWorkspaceTab.Console);
+        Assert.True(command.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-whole-headers-800-right.png", shell.ContentRoot)));
+
+        var moreBounds = Bounds(tabs.Overflow, window);
+        Click(window, new Point(moreBounds.Left + 2, moreBounds.Center.Y));
+        await OpenMenuAsync(tabs);
+        var last = menu.Items.Cast<MenuItem>().Last();
+        Assert.Equal("Chart", last.Header);
+        Click(TopLevel.GetTopLevel(last)!, last);
+        await UiTestHost.WaitForAsync(() => !menu.IsOpen && tabs.Reveals(RunspaceWorkspaceTab.Chart) &&
+            IsMasked(tabs.FindFragment(leftEdge: true)));
+        var left = tabs.FindFragment(leftEdge: true)!;
+        AssertFragmentInert(left, RunspaceWorkspaceTab.Chart);
+
+        var peer = ControlAutomationPeer.CreatePeerForElement(left)!;
+        Assert.NotNull(peer.GetParent());
+        Assert.True(peer.IsKeyboardFocusable());
+        Assert.IsAssignableFrom<ISelectionItemProvider>(peer).Select();
+        var target = (RunspaceWorkspaceTab)Array.IndexOf(tabs.Headers, left);
+        await UiTestHost.WaitForAsync(() => tabs.Reveals(target));
+        Assert.Equal(target, runspace.SelectedWorkspaceTab);
+
+        Assert.True(left.Focus(NavigationMethod.Tab));
+        var focusAdorner = Assert.Single(AdornerLayer.GetAdornerLayer(left)!.Children, child =>
+            AdornerLayer.GetAdornedElement(child) is { } adorned && (ReferenceEquals(adorned, left) || left.IsVisualAncestorOf(adorned)));
+        await UiTestHost.WaitForAsync(() => focusAdorner.Clip is { Bounds.Width: > 0 });
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Chart;
+        await UiTestHost.WaitForAsync(() => tabs.Reveals(RunspaceWorkspaceTab.Chart) && IsMasked(left) &&
+            focusAdorner.Clip is { Bounds.Width: 0 });
+        Assert.True(left.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-whole-headers-800-left.png", shell.ContentRoot)));
+
+        void AssertFragmentInert(TabItem tab, RunspaceWorkspaceTab selected)
+        {
+            Assert.True(IsMasked(tab));
+            Assert.True(tab.IsEffectivelyVisible && tab.Focusable);
+            var fragment = Bounds(tab, window).Intersect(Bounds(tabs.Viewport, window));
+            Assert.InRange(fragment.Width, 1, tab.Bounds.Width - 1);
+            Click(window, fragment.Center);
+            Click(window, fragment.Center, MouseButton.Right);
+            Assert.False(tab.IsPointerOver);
+            Assert.Equal(selected, runspace.SelectedWorkspaceTab);
+            Assert.False(menu.IsOpen);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task HorizontalWheelOverMaskedHeaderUpdatesTheEdgesWithoutRevealingOrMovingFocus()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var tabs = new OutputTabs(window);
+        window.Width = 800;
+        await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800 && tabs.Overflow.IsEffectivelyVisible &&
+            IsMasked(tabs.FindFragment(leftEdge: false)));
+        var initialFragment = tabs.FindFragment(leftEdge: false)!;
+        var active = tabs.Headers[(int)RunspaceWorkspaceTab.Console];
+        var command = Find<TextBox>(window, "CommandBox");
+        Assert.True(command.Focus());
+        var pointer = Bounds(initialFragment, window).Intersect(Bounds(tabs.Viewport, window)).Center;
+
+        window.MouseWheel(pointer, new Vector(-0.5, 0));
+        await UiTestHost.WaitForAsync(() => tabs.Viewport.Offset.X > 0 && ReferenceEquals(tabs.FindFragment(leftEdge: true), active));
+        Assert.Null(active.Clip);
+        Assert.True(active.IsHitTestVisible);
+        Assert.True(command.IsFocused);
+        var scrolled = tabs.Viewport.Offset.X;
+
+        window.MouseWheel(pointer, new Vector(-1, 0));
+        await UiTestHost.WaitForAsync(() => tabs.Viewport.Offset.X > scrolled && tabs.FitsInViewport(initialFragment) &&
+            initialFragment.Clip is null && initialFragment.IsHitTestVisible);
+        window.MouseWheel(pointer, new Vector(10, 0));
+        await UiTestHost.WaitForAsync(() => tabs.Viewport.Offset.X == 0 && tabs.Reveals(RunspaceWorkspaceTab.Console) &&
+            IsMasked(initialFragment));
+        Assert.Equal(RunspaceWorkspaceTab.Console, runspace.SelectedWorkspaceTab);
+        Assert.True(command.IsFocused);
     }
 
     [AvaloniaFact]
@@ -214,13 +321,19 @@ public sealed class OutputTabStripUiTests
 
     private static T Find<T>(Visual root, string name) where T : Control => UiTestHost.FindRequiredDescendant<T>(root, name);
 
+    private static bool IsMasked(TabItem? tab) => tab is { IsHitTestVisible: false, Clip.Bounds.Width: 0 };
+
     private static Rect Bounds(Control control, Visual root) => new(control.TranslatePoint(default, root)!.Value, control.Bounds.Size);
 
     private static void Click(TopLevel root, Control control)
     {
-        var point = Bounds(control, root).Center;
-        root.MouseDown(point, MouseButton.Left);
-        root.MouseUp(point, MouseButton.Left);
+        Click(root, Bounds(control, root).Center);
+    }
+
+    private static void Click(TopLevel root, Point point, MouseButton button = MouseButton.Left)
+    {
+        root.MouseDown(point, button);
+        root.MouseUp(point, button);
     }
 
     private static void Press(TopLevel root, Key key, PhysicalKey physicalKey)
@@ -237,13 +350,20 @@ public sealed class OutputTabStripUiTests
         public Button Overflow { get; } = Find<Button>(window, "OutputTabOverflow");
         public TabItem[] Headers => Control.Items.Cast<TabItem>().ToArray();
 
-        public bool Reveals(RunspaceWorkspaceTab tab) =>
-            Control.SelectedIndex == (int)tab && FitsInViewport(Headers[(int)tab]);
+        public bool Reveals(RunspaceWorkspaceTab tab) => Control.SelectedIndex == (int)tab &&
+            Headers[(int)tab] is { Clip: null, IsHitTestVisible: true } header && FitsInViewport(header);
 
         public bool FitsInViewport(TabItem header)
         {
             var bounds = Bounds(header, Viewport);
             return bounds.Width > 0 && bounds.Left >= -0.5 && bounds.Right <= Viewport.Viewport.Width + 0.5;
         }
+
+        public TabItem? FindFragment(bool leftEdge) => Headers.SingleOrDefault(tab =>
+        {
+            var bounds = Bounds(tab, Viewport);
+            var edge = leftEdge ? 0 : Viewport.Viewport.Width;
+            return bounds.Left < edge - 1 && bounds.Right > edge + 1;
+        });
     }
 }
