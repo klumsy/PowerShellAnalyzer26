@@ -29,7 +29,8 @@
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                   <TextBlock Text="!" Foreground="#F59E0B" FontWeight="Bold" IsVisible="{Binding HasParseIssues}"/>
-                  <TextBlock Text="●" Foreground="#EF4444" FontWeight="Bold" IsVisible="{Binding HasBreakpoints}"/>
+                  <TextBlock Text="●" Foreground="#EF4444" FontWeight="Bold" IsVisible="{Binding HasStoppingBreakpoints}"/>
+                  <TextBlock Text="◆" Foreground="#65C9C5" FontWeight="Bold" IsVisible="{Binding HasTracepoints}"/>
                   <TextBlock Text="◆" Foreground="#60A5FA" FontWeight="Bold" IsVisible="{Binding HasBookmarks}"/>
                   <TextBlock Text="▶" Foreground="#22C55E" FontWeight="Bold" IsVisible="{Binding HasCurrentExecutionLine}"/>
                 </StackPanel>

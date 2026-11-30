@@ -193,7 +193,8 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (e.PropertyName is nameof(DocumentTabViewModel.DisabledBreakpointLines) or nameof(DocumentTabViewModel.PendingBreakpointLines))
+        if (e.PropertyName is nameof(DocumentTabViewModel.DisabledBreakpointLines) or nameof(DocumentTabViewModel.PendingBreakpointLines)
+            or nameof(DocumentTabViewModel.TracepointLines))
         {
             InvalidateEditorMarkers();
             return;
@@ -1176,6 +1177,7 @@ public partial class DocumentEditorView : UserControl
     private sealed class DocumentMarkerColorizer : DocumentColorizingTransformer
     {
         private static readonly IBrush BreakpointBrush = new SolidColorBrush(Color.Parse("#33C94F4F"));
+        private static readonly IBrush TracepointBrush = new SolidColorBrush(Color.Parse("#2058BEB9"));
         private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#332B1B05"));
         private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#2247B36B"));
         private static readonly IBrush ParseIssueForeground = new SolidColorBrush(Color.Parse("#FDE68A"));
@@ -1193,7 +1195,8 @@ public partial class DocumentEditorView : UserControl
             if (document.BreakpointLines.Contains(line.LineNumber) && !document.DisabledBreakpointLines.Contains(line.LineNumber) &&
                 !document.PendingBreakpointLines.Contains(line.LineNumber))
             {
-                ColorizeRange(line.Offset, line.EndOffset, static properties => properties.SetBackgroundBrush(BreakpointBrush));
+                var brush = document.TracepointLines.Contains(line.LineNumber) ? TracepointBrush : BreakpointBrush;
+                ColorizeRange(line.Offset, line.EndOffset, properties => properties.SetBackgroundBrush(brush));
             }
 
             if (document.CurrentExecutionLine == line.LineNumber)
@@ -1249,6 +1252,9 @@ public partial class DocumentEditorView : UserControl
         private static readonly IPen BreakpointPen = new Pen(new SolidColorBrush(Color.Parse("#7D2020")), 1);
         private static readonly IPen DisabledBreakpointPen = new Pen(BreakpointBrush, 1.5);
         private static readonly IPen PendingBreakpointPen = new Pen(new SolidColorBrush(Color.Parse("#E9BD82")), 1.5);
+        private static readonly IBrush TracepointBrush = new SolidColorBrush(Color.Parse("#65C9C5"));
+        private static readonly IPen TracepointPen = new Pen(TracepointBrush, 1);
+        private static readonly Geometry TracepointDiamond = Geometry.Parse("M7,-5 L12,0 7,5 2,0 Z");
         private static readonly IPen ParseIssuePen = new Pen(new SolidColorBrush(Color.Parse("#7D5E00")), 1);
         private static readonly IPen BookmarkPen = new Pen(new SolidColorBrush(Color.Parse("#173E99")), 1);
         private static readonly IPen CurrentExecutionPen = new Pen(new SolidColorBrush(Color.Parse("#1E5A3C")), 1);
@@ -1287,9 +1293,18 @@ public partial class DocumentEditorView : UserControl
                 {
                     var disabled = MarkerDocument.DisabledBreakpointLines.Contains(lineNumber);
                     var pending = MarkerDocument.PendingBreakpointLines.Contains(lineNumber);
-                    drawingContext.DrawEllipse(disabled || pending ? null : BreakpointBrush,
-                        pending ? PendingBreakpointPen : disabled ? DisabledBreakpointPen : BreakpointPen,
-                        new Point(7, centerY), 4.5, 4.5);
+                    if (MarkerDocument.TracepointLines.Contains(lineNumber))
+                    {
+                        using var transform = drawingContext.PushTransform(Matrix.CreateTranslation(0, centerY));
+                        drawingContext.DrawGeometry(disabled || pending ? null : TracepointBrush,
+                            pending ? PendingBreakpointPen : TracepointPen, TracepointDiamond);
+                    }
+                    else
+                    {
+                        drawingContext.DrawEllipse(disabled || pending ? null : BreakpointBrush,
+                            pending ? PendingBreakpointPen : disabled ? DisabledBreakpointPen : BreakpointPen,
+                            new Point(7, centerY), 4.5, 4.5);
+                    }
                 }
 
                 if (MarkerDocument.BookmarkLines.Contains(lineNumber))

@@ -20,6 +20,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         BreakpointLines.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(HasBreakpoints));
+            OnPropertyChanged(nameof(HasStoppingBreakpoints));
             OnPropertyChanged(nameof(StateSummary));
         };
         BookmarkLines.CollectionChanged += (_, _) =>
@@ -129,7 +130,25 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         internal set => SetProperty(ref _pendingBreakpointLines, value);
     }
 
+    private IReadOnlyList<int> _tracepointLines = [];
+
+    public IReadOnlyList<int> TracepointLines
+    {
+        get => _tracepointLines;
+        internal set
+        {
+            if (SetProperty(ref _tracepointLines, value))
+            {
+                OnPropertyChanged(nameof(HasTracepoints));
+                OnPropertyChanged(nameof(HasStoppingBreakpoints));
+                OnPropertyChanged(nameof(StateSummary));
+            }
+        }
+    }
+
     public bool HasBreakpoints => BreakpointLines.Count > 0;
+    public bool HasTracepoints => TracepointLines.Count > 0;
+    public bool HasStoppingBreakpoints => BreakpointLines.Any(line => !TracepointLines.Contains(line));
 
     public ObservableCollection<int> BookmarkLines { get; } = [];
 
@@ -251,9 +270,15 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
                 states.Add($"{ParseIssues.Count} parse issue{(ParseIssues.Count == 1 ? string.Empty : "s")}");
             }
 
-            if (HasBreakpoints)
+            var stoppingBreakpoints = BreakpointLines.Count(line => !TracepointLines.Contains(line));
+            if (stoppingBreakpoints > 0)
             {
-                states.Add($"{BreakpointLines.Count} breakpoint{(BreakpointLines.Count == 1 ? string.Empty : "s")}");
+                states.Add($"{stoppingBreakpoints} breakpoint{(stoppingBreakpoints == 1 ? string.Empty : "s")}");
+            }
+
+            if (HasTracepoints)
+            {
+                states.Add($"{TracepointLines.Count} tracepoint{(TracepointLines.Count == 1 ? string.Empty : "s")}");
             }
 
             if (HasBookmarks)

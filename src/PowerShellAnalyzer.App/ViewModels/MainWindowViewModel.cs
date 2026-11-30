@@ -1569,6 +1569,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     AppendConsoleLine(transcriptBuilder, information.Text);
                     break;
 
+                case TracepointHitEvent trace:
+                    runspace.RecordTracepointHit(trace);
+                    break;
+
+                case TracepointLimitReachedEvent traceLimit:
+                    runspace.ReportTracepointLimit(traceLimit.Limit);
+                    break;
+
                 default:
                     FlushPendingOutputs();
                     ApplyEvent(runspace, sessionEvent, transcriptBuilder);
@@ -1598,6 +1606,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.StatusText = $"Started {started.CommandText}.";
                 runspace.ClearProgress();
                 ClearResultPresentation(runspace);
+                runspace.ClearTraceCaptures();
                 runspace.ClearChart();
                 CancelInspectorInspection(runspace);
                 runspace.InspectorTargets.Clear();

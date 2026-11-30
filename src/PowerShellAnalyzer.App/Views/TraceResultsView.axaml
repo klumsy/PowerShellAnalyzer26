@@ -1,0 +1,130 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             xmlns:models="using:PowerShellAnalyzer.Application.Models"
+             xmlns:views="using:PowerShellAnalyzer.App.Views"
+             x:Class="PowerShellAnalyzer.App.Views.TraceResultsView"
+             x:DataType="vm:RunspaceTabViewModel">
+  <UserControl.Resources>
+    <x:Double x:Key="DataGridSortIconMinWidth">12</x:Double>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="TextBlock.trace-meta">
+      <Setter Property="Foreground" Value="#9EADC1"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="TextBlock.trace-heading">
+      <Setter Property="Foreground" Value="#C5E3E2"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="DataGrid.trace-grid DataGridColumnHeader">
+      <Setter Property="Padding" Value="7,0,3,0"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="MinHeight" Value="22"/>
+    </Style>
+    <Style Selector="DataGrid.trace-grid TextBlock#CellTextBlock">
+      <Setter Property="Margin" Value="7,0,3,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,*" RowSpacing="3" ClipToBounds="True">
+    <Border IsVisible="{Binding HasTraceLimitNotice}" Background="#302619" BorderBrush="#7F6536"
+            BorderThickness="1" CornerRadius="4" Padding="8,5">
+      <TextBlock Text="{Binding TraceLimitNotice}" Foreground="#F3CB89" FontSize="11" TextWrapping="Wrap"/>
+    </Border>
+    <Border Grid.Row="1" IsVisible="{Binding !HasTraceCaptures}" Background="#101923"
+            BorderBrush="#263344" BorderThickness="1" CornerRadius="4" Padding="12">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="trace-heading" Text="No trace captures yet"/>
+        <TextBlock Foreground="#B0BED0" FontSize="12" TextWrapping="Wrap"
+                   Text="In Debug > Breakpoints, configure a tracepoint on a line, then run the script. Tracepoints record values without stopping."/>
+      </StackPanel>
+    </Border>
+    <Grid Grid.Row="1" x:Name="TraceCaptureLayout" IsVisible="{Binding HasTraceCaptures}"
+          RowDefinitions="*,6,*" ColumnDefinitions="*" SizeChanged="OnTraceLayoutSizeChanged">
+      <Border x:Name="TraceCaptureList" Background="#101923" BorderBrush="#263344"
+              BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+          <Border Padding="8,6" Background="#162731">
+            <TextBlock Classes="trace-heading" Text="Trace hits"/>
+          </Border>
+          <DataGrid Grid.Row="1" x:Name="TraceCaptureGrid" Classes="compact-grid trace-grid"
+                    ItemsSource="{Binding TraceCaptures}" SelectedItem="{Binding SelectedTraceCapture, Mode=OneWay}"
+                    SelectionChanged="OnTraceCaptureChanged"
+                    AutomationProperties.Name="Trace hits" HeadersVisibility="Column"
+                    IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single"
+                    CanUserSortColumns="False" RowHeight="35">
+            <DataGrid.Columns>
+              <DataGridTextColumn x:DataType="vm:TracepointHitViewModel" Header="#" Width="46" Binding="{Binding Number}"/>
+              <DataGridTemplateColumn Header="Capture" Width="1.25*" MinWidth="84">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:TracepointHitViewModel">
+                    <StackPanel Margin="7,2,3,2" VerticalAlignment="Center" ToolTip.Tip="{Binding Description}">
+                      <TextBlock Text="{Binding Description}" TextTrimming="CharacterEllipsis" FontSize="12" FontWeight="SemiBold"/>
+                      <TextBlock Text="{Binding Time}" Classes="trace-meta"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="Source" Width="*" MinWidth="78">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:TracepointHitViewModel">
+                    <TextBlock Text="{Binding Location}" Classes="trace-meta" ToolTip.Tip="{Binding Path}"
+                               Margin="7,0,3,0" VerticalAlignment="Center"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
+      </Border>
+      <GridSplitter Grid.Row="1" x:Name="TraceCaptureSplitter" ResizeDirection="Rows"
+                    Background="#263344" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    AutomationProperties.Name="Resize trace hits and captured values"
+                    Focusable="True" ShowsPreview="True"/>
+      <Border Grid.Row="2" x:Name="TraceCaptureDetails" Background="#101923" BorderBrush="#263344"
+              BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+          <Border Padding="8,6" Background="#162731">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <StackPanel Spacing="1">
+                <TextBlock Classes="trace-heading" Text="Captured values"/>
+                <TextBlock Classes="trace-meta" Text="{Binding SelectedTraceCapture.HitDetails}" />
+              </StackPanel>
+              <Button Grid.Column="1" x:Name="TraceGoToSource" Classes="workbench toolbar"
+                      Content="Go to Source" FontSize="11" VerticalAlignment="Center"
+                      IsEnabled="{Binding SelectedTraceCapture.CanNavigate, FallbackValue=False}"
+                      Click="OnTraceGoToSource"/>
+            </Grid>
+          </Border>
+          <DataGrid Grid.Row="1" x:Name="TraceValuesGrid" Classes="compact-grid trace-grid"
+                    IsVisible="{Binding SelectedTraceCapture.HasValues, FallbackValue=False}"
+                    ItemsSource="{Binding SelectedTraceCapture.Values}"
+                    AutomationProperties.Name="Captured variable values" HeadersVisibility="Column"
+                    IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False">
+            <DataGrid.Columns>
+              <DataGridTextColumn x:DataType="models:TracepointValue" Header="Variable" Width="*" MinWidth="64" Binding="{Binding Name}"/>
+              <DataGridTextColumn x:DataType="models:TracepointValue" Header="Value" Width="1.25*" MinWidth="70" Binding="{Binding DisplayValue}"/>
+              <DataGridTemplateColumn Header="Type" Width="*" MinWidth="58">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="models:TracepointValue">
+                    <TextBlock Classes="trace-meta" Margin="7,0,3,0" VerticalAlignment="Center"
+                               Text="{Binding TypeName, Converter={x:Static views:TraceResultsView.TraceTypeLabel}}"
+                               ToolTip.Tip="{Binding TypeName}"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+          <TextBlock Grid.Row="1" Classes="trace-meta" Margin="8,8" Text="No variable values were requested for this hit."
+                     IsVisible="{Binding !SelectedTraceCapture.HasValues, FallbackValue=True}"/>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

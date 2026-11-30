@@ -944,6 +944,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsGroupedResultsMode));
                 OnPropertyChanged(nameof(IsHierarchicalResultsMode));
+                OnPropertyChanged(nameof(ShowGroupedResults));
+                OnPropertyChanged(nameof(ShowHierarchicalResults));
                 OnPropertyChanged(nameof(SelectedResultExplorerModeIndex));
             }
         }

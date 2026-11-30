@@ -383,6 +383,13 @@ public sealed partial class MainWindowViewModel
                 document.PendingBreakpointLines = pending;
             }
 
+            var traces = lines.Where(static group => group.All(static bp => bp.IsTracepoint))
+                .Select(static group => group.Key).ToArray();
+            if (!document.TracepointLines.SequenceEqual(traces))
+            {
+                document.TracepointLines = traces;
+            }
+
             if (!document.BreakpointLines.SequenceEqual(lines.Select(static group => group.Key)))
             {
                 document.BreakpointLines.Clear();
