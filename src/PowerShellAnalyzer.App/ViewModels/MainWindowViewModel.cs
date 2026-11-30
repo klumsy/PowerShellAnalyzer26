@@ -3906,11 +3906,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return sortedRows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));
         }
 
-        return GroupSortedResultRows(runspace, sortedRows)
-            .Select(group => new ResultTreeNodeViewModel(
-                $"{runspace.SelectedResultGrouping.Trim('(', ')')} : {group.Key} ({group.Count()} item{(group.Count() == 1 ? string.Empty : "s")})",
+        var groupingLabel = runspace.SelectedResultGrouping.Trim('(', ')');
+        return GroupSortedResultRows(runspace, sortedRows).Select(group =>
+        {
+            var count = group.Count();
+            var displayLabel = $"{group.Key} ({count} item{(count == 1 ? string.Empty : "s")})";
+            return new ResultTreeNodeViewModel(
+                $"{groupingLabel} : {displayLabel}",
                 groupKey: group.Key,
-                children: group.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row))));
+                children: group.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row)),
+                displayLabel: displayLabel);
+        });
     }
 
     private static IEnumerable<IGrouping<string, ResultTableRow>> GroupSortedResultRows(

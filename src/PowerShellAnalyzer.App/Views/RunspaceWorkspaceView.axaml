@@ -42,7 +42,12 @@
       <Setter Property="BorderThickness" Value="0,0,0,1"/>
     </Style>
     <Style Selector="TreeDataGrid.results-grid TreeDataGridTextCell">
-      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Value, RelativeSource={RelativeSource Self}}"/>
+      <Setter Property="ToolTip.Tip">
+        <MultiBinding Converter="{x:Static views:RunspaceWorkspaceView.ResultCellToolTip}">
+          <ReflectionBinding Path="Value" RelativeSource="{RelativeSource Self}"/>
+          <ReflectionBinding/>
+        </MultiBinding>
+      </Setter>
     </Style>
     <Style Selector="DataGrid.explorer-grid DataGridColumnHeader">
       <Setter Property="FontSize" Value="11.5"/>

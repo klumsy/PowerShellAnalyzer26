@@ -9,9 +9,11 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
         string label,
         ResultTableRow? row = null,
         string? groupKey = null,
-        IEnumerable<ResultTreeNodeViewModel>? children = null)
+        IEnumerable<ResultTreeNodeViewModel>? children = null,
+        string? displayLabel = null)
     {
         Label = label;
+        DisplayLabel = displayLabel ?? label;
         Row = row;
         GroupKey = groupKey ?? label;
         IsGroup = row is null;
@@ -22,6 +24,8 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
     }
 
     public string Label { get; }
+
+    private string DisplayLabel { get; }
 
     public ResultTableRow? Row { get; }
 
@@ -36,7 +40,7 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
         if (Row is null)
         {
             return string.Equals(columnName, firstColumnName, StringComparison.Ordinal)
-                ? Label
+                ? DisplayLabel
                 : string.Empty;
         }
 

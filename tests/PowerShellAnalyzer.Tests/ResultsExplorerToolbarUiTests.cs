@@ -6,7 +6,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
+using Avalonia.Media.TextFormatting;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -65,6 +67,20 @@ public sealed class ResultsExplorerToolbarUiTests
         await UiTestHost.WaitForAsync(() =>
             (groupRow = grid.GetVisualDescendants().OfType<TreeDataGridRow>().FirstOrDefault(row =>
                 row.Bounds.Height > 0 && row.Model is ResultTreeNodeViewModel { IsGroup: true, GroupKey: GroupValue })) is not null);
+        if (paneWidth == 280)
+        {
+            await UiTestHost.WaitForAsync(() => FindGroupLabel("Testing (1 item)") is { Bounds.Width: > 0 } &&
+                FindGroupLabel($"{GroupValue} (2 items)") is { Bounds.Width: > 0 });
+            Assert.Null(grid.RowSelection!.SelectedItem);
+            var longLabel = FindGroupLabel($"{GroupValue} (2 items)")!;
+            var longLine = Assert.Single(longLabel.TextLayout.TextLines);
+            Assert.True(longLine.HasCollapsed);
+            var rendered = string.Concat(longLine.TextRuns.OfType<ShapedTextRun>().Select(run => run.Text.ToString()));
+            Assert.StartsWith("North America", rendered);
+            AssertLabelFits(grid, "Testing (1 item)");
+            Assert.Equal($"{GroupColumn} : {GroupValue} (2 items)",
+                ToolTip.GetTip(longLabel.FindAncestorOfType<TreeDataGridTextCell>()!));
+        }
         Click(Assert.IsType<TreeDataGridRow>(groupRow), 80);
         await UiTestHost.WaitForAsync(() => runspace.SelectedResultGroup?.Name == GroupValue);
 
@@ -93,6 +109,21 @@ public sealed class ResultsExplorerToolbarUiTests
         finally
         {
             ToolTip.SetIsOpen(summary, false);
+        }
+        if (paneWidth == 280)
+        {
+            Press(Key.Down, PhysicalKey.ArrowDown);
+            await UiTestHost.WaitForAsync(() => grid.RowSelection!.SelectedItem is ResultTreeNodeViewModel
+                { IsGroup: true, GroupKey: "Testing" });
+            Press(Key.C, PhysicalKey.C, modifiers: RawInputModifiers.Control);
+            Assert.Equal($"{GroupColumn} : Testing (1 item)", await shell.Window.Clipboard!.TryGetTextAsync());
+            Press(Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => grid.GetVisualDescendants().OfType<TreeDataGridRow>().Any(row =>
+                row.IsEffectivelyVisible && row.Model is ResultTreeNodeViewModel { Row.OutputIndex: 2 }));
+            Press(Key.Down, PhysicalKey.ArrowDown);
+            await UiTestHost.WaitForAsync(() => runspace.SelectedResultRow?.OutputIndex == 2 &&
+                ReferenceEquals(runspace.ResultRows[2], runspace.CurrentInspectorRawValue) &&
+                runspace.InspectorEntries.Any(entry => entry.Name == "Name" && entry.DisplayValue == "Gamma"));
         }
         Assert.Equal("Group results by", new ComboBoxAutomationPeer(group).GetName());
         Assert.Equal($"Group by: {GroupColumn}", new ComboBoxAutomationPeer(group).GetHelpText());
@@ -163,10 +194,13 @@ public sealed class ResultsExplorerToolbarUiTests
             topLevel.MouseUp(point, MouseButton.Left);
         }
 
-        void Press(Key key, PhysicalKey physicalKey, string? text = null)
+        TextBlock? FindGroupLabel(string text) => grid.GetVisualDescendants().OfType<TextBlock>()
+            .FirstOrDefault(label => label.IsEffectivelyVisible && label.Text == text);
+
+        void Press(Key key, PhysicalKey physicalKey, string? text = null, RawInputModifiers modifiers = RawInputModifiers.None)
         {
-            shell.Window.KeyPress(key, RawInputModifiers.None, physicalKey, text);
-            shell.Window.KeyRelease(key, RawInputModifiers.None, physicalKey, text);
+            shell.Window.KeyPress(key, modifiers, physicalKey, text);
+            shell.Window.KeyRelease(key, modifiers, physicalKey, text);
         }
 
         void Space() => Press(Key.Space, PhysicalKey.Space, " ");
