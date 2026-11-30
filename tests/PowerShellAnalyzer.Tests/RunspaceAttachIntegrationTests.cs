@@ -111,10 +111,14 @@ public sealed class RunspaceAttachIntegrationTests
             Assert.Equal(42, steppedValue.RawValue);
             Assert.Equal(new DebugVariableChange("System.Int32", "41"), steppedValue.Change);
             await Assert.ThrowsAsync<InvalidOperationException>(() => controller.DetachDebuggerAsync(initial, token));
+            Assert.False(await controller.TryDetachDebuggerAsync(initial, token));
+            Assert.False(await controller.TryExecuteDebuggerCommandAsync(
+                new(Guid.NewGuid(), initial.StopId, activeFrame.Index, "throw 'stale command must not run'"), token));
+            Assert.False(await controller.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, initial.StopId, token));
 
             if (exit == "stop")
             {
-                await controller.ResumeDebuggerAsync(DebugResumeActionKind.Stop, token);
+                Assert.True(await controller.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stepped.StopId, token));
                 await child.WaitForInvocationEndAsync(token);
                 Assert.False(child.TailGate.HasEntered);
                 Assert.DoesNotContain(child.Output, item => Equals(item.BaseObject, "child-tail"));
@@ -132,7 +136,8 @@ public sealed class RunspaceAttachIntegrationTests
                 }
                 else
                 {
-                    await controller.DetachDebuggerAsync(stepped, token);
+                    var refreshed = await controller.ExecuteDebuggerCommandAsync("$childValue", stepped.ActiveFrameIndex, token);
+                    Assert.True(await controller.TryDetachDebuggerAsync(Assert.IsType<DebugStopInfo>(refreshed.DebugStopInfo), token));
                 }
 
                 await ReadUntilAsync<ExecutionCompletedEvent>(events, token);
@@ -300,15 +305,82 @@ public sealed class RunspaceAttachIntegrationTests
             var stop = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
             var console = controller.ExecuteDebuggerCommandAsync("$ConsoleGate.Enter()", stop.ActiveFrameIndex, token);
             await child.ConsoleGate.WaitForEntryAsync(token);
-            var detach = controller.DetachDebuggerAsync(stop, token);
-            await controller.StopAsync(token);
+            var detach = controller.TryDetachDebuggerAsync(stop, token);
+            Assert.True(await controller.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token));
             child.ConsoleGate.Release();
             await console.WaitAsync(token);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => detach.WaitAsync(token));
+            Assert.False(await detach.WaitAsync(token));
             await child.WaitForInvocationEndAsync(token);
             Assert.False(child.TailGate.HasEntered);
             await controller.StopAsync(token).WaitAsync(token);
             await ReadUntilAsync<ExecutionCompletedEvent>(events, token);
+        }
+        finally
+        {
+            child.ReleaseGates();
+            await controller.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task RetiredConsoleAndLosingPausedStopCannotRunCommandsOrCancelTheController()
+    {
+        using var deadline = CreateDeadline();
+        var token = deadline.Token;
+        using var child = new AttachedRunspaceFixture();
+        await using var controller = new PowerShellSession("attach-retired-console");
+        try
+        {
+            var events = await StartAttachAsync(controller, child, token, append: "\n'controller-tail'");
+            child.AttachGate.Release();
+            var first = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
+            const string inFlightText = "$ConsoleGate.Enter(); 'debug-console-value'";
+            var request = new DebuggerConsoleRequest(Guid.NewGuid(), first.StopId, first.ActiveFrameIndex, inFlightText);
+            var inFlight = controller.TryExecuteDebuggerCommandAsync(request, token);
+            await child.ConsoleGate.WaitForEntryAsync(token);
+            var started = await ReadUntilAsync<DebuggerCommandStartedEvent>(events, token);
+            Assert.Equal(request, started.Request);
+
+            using var canceled = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var notStarted = controller.TryExecuteDebuggerCommandAsync(request with
+            {
+                SubmissionId = Guid.NewGuid(),
+                CommandText = "throw 'canceled must not run'"
+            }, canceled.Token);
+            await canceled.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => notStarted);
+            var retired = controller.TryExecuteDebuggerCommandAsync(request with
+            {
+                SubmissionId = Guid.NewGuid(),
+                CommandText = "throw 'retired must not run'"
+            }, token);
+            Assert.True(await controller.TryResumeDebuggerAsync(DebugResumeActionKind.StepOver, first.StopId, token));
+            Assert.False(await controller.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, first.StopId, token));
+            Assert.False(retired.IsCompleted);
+            child.ConsoleGate.Release();
+            Assert.True(await inFlight.WaitAsync(token));
+            Assert.False(await retired.WaitAsync(token));
+
+            var output = Assert.IsType<OutputReceivedEvent>(await events.ReadAsync(token));
+            Assert.Equal("debug-console-value", output.Text);
+            var finished = Assert.IsType<DebuggerCommandCompletedEvent>(await events.ReadAsync(token));
+            Assert.Equal(request.SubmissionId, finished.SubmissionId);
+            Assert.Equal(first.StopId, finished.StopId);
+            Assert.Equal(inFlightText, finished.Summary?.CommandText);
+            Assert.Equal(DebugResumeActionKind.StepOver, Assert.IsType<DebuggerResumedEvent>(await events.ReadAsync(token)).Action);
+            var second = Assert.IsType<DebuggerStoppedEvent>(await events.ReadAsync(token)).StopInfo;
+            Assert.Equal(7, second.Line);
+            Assert.True(second.StopId > first.StopId);
+            Assert.False(child.TailGate.HasEntered);
+
+            Assert.True(await controller.TryDetachDebuggerAsync(second, token));
+            var completed = await ReadUntilAsync<ExecutionCompletedEvent>(events, token);
+            Assert.False(completed.Summary.WasStopped);
+            Assert.Contains(completed.Summary.OutputObjects, value => value?.ToString() == "controller-tail");
+            await child.TailGate.WaitForEntryAsync(token);
+            child.TailGate.Release();
+            await child.Invocation.WaitAsync(token);
+            Assert.Equal("child-tail", Assert.Single(child.Output).BaseObject);
         }
         finally
         {

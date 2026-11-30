@@ -200,10 +200,34 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private string _commandText = string.Empty;
 
+    internal long CommandTextRevision { get; private set; }
+    internal PendingDebuggerConsoleCommand? PendingDebuggerCommand { get; set; }
+
+    internal void FinishPendingDebuggerCommand(Guid? submissionId = null)
+    {
+        if (PendingDebuggerCommand is { } pending && (submissionId is null || pending.SubmissionId == submissionId))
+        {
+            PendingDebuggerCommand = null;
+            pending.Applied.TrySetResult();
+        }
+    }
+
+    internal sealed record PendingDebuggerConsoleCommand(Guid SubmissionId, long TextRevision)
+    {
+        public TaskCompletionSource Applied { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     public string CommandText
     {
         get => _commandText;
-        set => SetProperty(ref _commandText, value);
+        set
+        {
+            if (_commandText != value)
+            {
+                CommandTextRevision++;
+                SetProperty(ref _commandText, value);
+            }
+        }
     }
 
     private int _commandCaretIndex;

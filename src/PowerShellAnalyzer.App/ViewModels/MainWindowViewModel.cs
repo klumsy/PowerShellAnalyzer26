@@ -443,11 +443,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _isDisposing = true;
         if (_uiDispatcher.CheckAccess())
         {
-            StopDocumentParsing();
+            StopDocumentAndConsoleWork();
         }
         else
         {
-            await _uiDispatcher.InvokeAsync(StopDocumentParsing);
+            await _uiDispatcher.InvokeAsync(StopDocumentAndConsoleWork);
         }
         _commandCompletionRefresh?.Cancel();
         foreach (var runspace in Runspaces)
@@ -459,6 +459,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite).ConfigureAwait(false);
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
+
+        void StopDocumentAndConsoleWork()
+        {
+            StopDocumentParsing();
+            foreach (var runspace in Runspaces)
+            {
+                runspace.FinishPendingDebuggerCommand();
+            }
+        }
     }
 
     public async Task OpenFolderAsync(string folderPath, CancellationToken cancellationToken = default)
@@ -711,35 +720,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (runspace.IsDebuggerStopped)
         {
-            var stop = runspace.CurrentDebuggerStop;
-            var frameIndex = GetSelectedDebuggerFrameIndex(runspace);
-            runspace.AddCommandToHistory(commandText);
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            if (runspace.CurrentDebuggerStop is { StopId: > 0 } stop && !runspace.IsWatchResumePending && runspace.PendingDebuggerCommand is null)
             {
-                runspace.InvalidateDebuggerCommandContext();
-                BeginTranscriptCommandBlock(runspace, commandText);
-                runspace.StatusText = $"Debugger command: {commandText}";
-                StatusText = runspace.StatusText;
-            });
-
-            var summary = await runspace.Session.ExecuteDebuggerCommandAsync(
-                commandText,
-                frameIndex).ConfigureAwait(false);
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (summary.DebuggerResumeAction is null)
-                {
-                    ApplyDebuggerExecutionSummary(runspace, stop, summary, commandText);
-                }
-
-                if (runspace.CommandText == commandText)
-                {
-                    runspace.CommandText = string.Empty;
-                }
-            });
-            if (summary.DebuggerResumeAction is null)
-            {
-                await RefreshPromptAsync(runspace).ConfigureAwait(false);
+                var frameIndex = GetSelectedDebuggerFrameIndex(runspace);
+                var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, frameIndex, commandText);
+                await SubmitDebuggerConsoleCommandAsync(runspace, request).ConfigureAwait(false);
             }
 
             return;
@@ -750,6 +735,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace,
             new ExecutionRequest(commandText, ExecutionKind.SingleLine, commandText, null, AddToHistory: true),
             submittedDraft: commandText).ConfigureAwait(false);
+    }
+
+    private async Task SubmitDebuggerConsoleCommandAsync(RunspaceTabViewModel runspace, DebuggerConsoleRequest request)
+    {
+        var pending = new RunspaceTabViewModel.PendingDebuggerConsoleCommand(request.SubmissionId, runspace.CommandTextRevision);
+        runspace.PendingDebuggerCommand = pending;
+        try
+        {
+            if (await runspace.Session.TryExecuteDebuggerCommandAsync(request).ConfigureAwait(false))
+            {
+                // The native result can arrive before its history and scope data reach the UI.
+                await pending.Applied.Task.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (!pending.Applied.Task.IsCompleted)
+            {
+                await _uiDispatcher.InvokeAsync(() => runspace.FinishPendingDebuggerCommand(request.SubmissionId));
+            }
+        }
     }
 
     private async Task RunDocumentAsync()
@@ -1008,7 +1014,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (SelectedRunspace is { } runspace)
         {
-            await LeaveDebuggerStopAsync(runspace, () => runspace.Session.StopAsync()).ConfigureAwait(false);
+            if (!runspace.IsDebuggerStopped)
+            {
+                await runspace.Session.StopAsync().ConfigureAwait(false);
+            }
+            else if (runspace.CurrentDebuggerStop is { } stop)
+            {
+                await LeaveWatchDebuggerStopAsync(runspace,
+                    () => runspace.Session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId), stop).ConfigureAwait(false);
+            }
         }
     }
 
@@ -1132,19 +1146,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SelectedRunspace is { IsDebuggerStopped: true, CurrentDebuggerStop: { } stop } runspace
             ? LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop)
             : Task.CompletedTask;
-
-    private Task LeaveDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume) =>
-        LeaveWatchDebuggerStopAsync(runspace, async () =>
-        {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (runspace.IsDebuggerStopped)
-                {
-                    InvalidateCommandSuggestions(runspace);
-                }
-            });
-            await resume().ConfigureAwait(false);
-        });
 
     private void RemoveSelectedWatchExpression()
     {
@@ -1483,8 +1484,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 batch.Add(sessionEvent);
                 if (batch.Count >= EventBatchSize ||
                     batchAge.Elapsed >= EventBatchInterval ||
-                    sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or
-                        DebuggerResumedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent)
+                    IsSessionEventBoundary(sessionEvent))
                 {
                     await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
                 }
@@ -1506,8 +1506,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var pending = batch.ToArray();
         batch.Clear();
-        var priority = pending.Any(item => item is ExecutionStartedEvent or ExecutionCompletedEvent or
-            DebuggerStoppedEvent or DebuggerResumedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent)
+        var priority = pending.Any(IsSessionEventBoundary)
             ? Avalonia.Threading.DispatcherPriority.Default
             : Avalonia.Threading.DispatcherPriority.Background;
         if (!_isDisposing)
@@ -1521,6 +1520,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }, priority);
         }
     }
+
+    private static bool IsSessionEventBoundary(SessionEvent sessionEvent) =>
+        sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent or
+            DebuggerCommandStartedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent;
 
     private void ApplyEventBatch(RunspaceTabViewModel runspace, IReadOnlyList<SessionEvent> sessionEvents)
     {
@@ -1696,6 +1699,34 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ApplyDebuggerStop(runspace, debugStop.StopInfo);
                 break;
 
+            case DebuggerCommandStartedEvent command:
+                var submission = command.Request;
+                var pending = runspace.PendingDebuggerCommand;
+                if (runspace.CurrentDebuggerStop?.StopId == submission.StopId)
+                {
+                    runspace.AddCommandToHistory(submission.CommandText);
+                    runspace.InvalidateDebuggerCommandContext();
+                    BeginTranscriptCommandBlock(runspace, submission.CommandText);
+                    runspace.StatusText = $"Debugger command: {submission.CommandText}";
+                    if (pending is { } owner && owner.SubmissionId == submission.SubmissionId && owner.TextRevision == runspace.CommandTextRevision)
+                    {
+                        runspace.CommandText = string.Empty;
+                    }
+                }
+                break;
+
+            case DebuggerCommandCompletedEvent { SubmissionId: { } id } command:
+                if (command.Summary is { DebuggerResumeAction: null } summary && runspace.CurrentDebuggerStop is { } stop &&
+                    stop.StopId == command.StopId && !runspace.IsWatchResumePending)
+                {
+                    ApplyDebuggerExecutionSummary(runspace, stop, summary, summary.CommandText);
+                    var prompt = string.IsNullOrWhiteSpace(runspace.CurrentPromptText) ? "PS> " : runspace.CurrentPromptText;
+                    AppendConsoleLine(transcriptBuilder, prompt);
+                    AppendPromptBlock(runspace, prompt);
+                }
+                runspace.FinishPendingDebuggerCommand(id);
+                break;
+
             case DebuggerResumedEvent debugResume:
                 InvalidateCommandSuggestions(runspace);
                 ClearDebuggerSourceStop(runspace);
@@ -1712,6 +1743,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                runspace.FinishPendingDebuggerCommand();
                 if (runspace.CurrentDebuggerStop is not null)
                 {
                     InvalidateCommandSuggestions(runspace);

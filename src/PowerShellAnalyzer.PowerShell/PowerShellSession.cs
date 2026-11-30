@@ -939,8 +939,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
         cancellationToken.ThrowIfCancellationRequested();
 
         return TryQueueDebuggerOperation(
-            () => ExecuteDebuggerCommandWhileStopped(commandText, frameIndex), cancellationToken, invalidatesSignatures: true)
+            () => ExecuteDebuggerCommandWhileStopped(commandText, frameIndex) ??
+                throw new InvalidOperationException("The debugger is already resuming."), cancellationToken, invalidatesSignatures: true)
             ?? Task.FromException<ExecutionSummary>(new InvalidOperationException("The debugger is not currently stopped."));
+    }
+
+    public Task<bool> TryExecuteDebuggerCommandAsync(DebuggerConsoleRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.CommandText);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return TryQueueDebuggerOperation(
+            () => ExecuteDebuggerCommandWhileStopped(request.CommandText, request.FrameIndex, request) is not null,
+            cancellationToken, invalidatesSignatures: true, expectedStopId: request.StopId, onRetired: static () => false)
+            ?? Task.FromResult(false);
     }
 
     public async Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
@@ -991,12 +1005,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
     }
 
     private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken,
-        TaskCompletionSource<DebugResumeActionKind>? expectedStop = null, bool invalidatesSignatures = false)
+        TaskCompletionSource<DebugResumeActionKind>? expectedStop = null, bool invalidatesSignatures = false,
+        long? expectedStopId = null, Func<T>? onRetired = null)
     {
         lock (_debugSync)
         {
             if (_disposed || _debugResumeSource?.Task.IsCompleted != false ||
-                (expectedStop is not null && !ReferenceEquals(_debugResumeSource, expectedStop)))
+                (expectedStop is not null && !ReferenceEquals(_debugResumeSource, expectedStop)) ||
+                (expectedStopId is { } stopId && _completionDebugStop?.StopId != stopId))
             {
                 return null;
             }
@@ -1005,7 +1021,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 _pausedSignatureRevision++;
             }
-            var request = new DebuggerRequest<T>(operation, cancellationToken);
+            var request = new DebuggerRequest<T>(operation, cancellationToken, onRetired);
             _debugCommandQueue.Enqueue(request);
             return request.Completion.Task.WaitAsync(cancellationToken);
         }
@@ -1244,19 +1260,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             while (true)
             {
-                if (resumeSource.Task.IsCompleted)
-                {
-                    action = resumeSource.Task.GetAwaiter().GetResult();
-                    break;
-                }
-
-                IDebuggerRequest? request = null;
+                IDebuggerRequest? request;
                 lock (_debugSync)
                 {
-                    if (_debugCommandQueue.Count > 0)
+                    if (resumeSource.Task.IsCompleted)
                     {
-                        request = _debugCommandQueue.Dequeue();
+                        action = resumeSource.Task.GetAwaiter().GetResult();
+                        break;
                     }
+
+                    _debugCommandQueue.TryDequeue(out request);
                 }
 
                 if (request is null)
@@ -1281,7 +1294,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 _debugVariableValues.Clear();
                 while (_debugCommandQueue.TryDequeue(out var request))
                 {
-                    request.Fail(new InvalidOperationException("The debugger resumed before the command could be executed."));
+                    request.Retire();
                 }
             }
         }
@@ -1901,13 +1914,24 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return true;
     }
 
-    private ExecutionSummary ExecuteDebuggerCommandWhileStopped(string commandText, int frameIndex)
+    private ExecutionSummary? ExecuteDebuggerCommandWhileStopped(string commandText, int frameIndex, DebuggerConsoleRequest? request = null)
     {
         using var output = new PSDataCollection<PSObject>();
         var trimmedCommand = commandText.Trim();
         var isDetach = _attachedStopDebugger is not null &&
             (string.Equals(trimmedCommand, "detach", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(trimmedCommand, "d", StringComparison.OrdinalIgnoreCase));
+        if (isDetach && !TryResumeDebugger(DebugResumeActionKind.Continue))
+        {
+            // Reserve release before asking the SDK to detach. Do not publish a command that lost this stop.
+            return null;
+        }
+
+        if (request is not null)
+        {
+            WriteEvent(_activeEventWriter, new DebuggerCommandStartedEvent(request, DateTimeOffset.UtcNow));
+        }
+
         var isResume = isDetach || NativeDebuggerResumeCommands.Contains(trimmedCommand);
         var attachedCallerFrame = _attachedStopDebugger is not null && frameIndex != _currentDebugStopInfo?.ActiveFrameIndex;
         var commandTextToRun = isResume
@@ -1926,13 +1950,6 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 throw new InvalidOperationException("Select the stopped frame to evaluate a command in the attached runspace.");
             }
-            if (isDetach && !TryResumeDebugger(DebugResumeActionKind.Continue))
-            {
-                // Claim release before asking the SDK to cancel attachment. The stop loop cannot
-                // leave the callback until this queued request returns.
-                throw new InvalidOperationException("The debugger is already resuming.");
-            }
-
             resumeAction = _runspace.Debugger.ProcessCommand(command, output).ResumeAction switch
             {
                 DebuggerResumeAction.Continue => DebugResumeActionKind.Continue,
@@ -1984,16 +2001,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
         }
 
-        WriteEvent(_activeEventWriter, new DebuggerCommandCompletedEvent(DateTimeOffset.UtcNow));
+        var summary = new ExecutionSummary(commandText, false, outputObjects.AsReadOnly(), errors.AsReadOnly(), updatedStopInfo)
+        {
+            DebuggerResumeAction = resumeAction
+        };
+        WriteEvent(_activeEventWriter, new DebuggerCommandCompletedEvent(DateTimeOffset.UtcNow)
+        {
+            SubmissionId = request?.SubmissionId,
+            StopId = request?.StopId ?? 0,
+            Summary = request is null ? null : summary
+        });
         if (resumeAction is { } action && !isDetach)
         {
             TryResumeDebugger(action);
         }
 
-        return new ExecutionSummary(commandText, false, outputObjects.AsReadOnly(), errors.AsReadOnly(), updatedStopInfo)
-        {
-            DebuggerResumeAction = resumeAction
-        };
+        return summary;
 
         void PublishValue(object? value, object? displaySource)
         {
@@ -2530,10 +2553,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         void Execute();
 
-        void Fail(Exception exception);
+        void Retire();
     }
 
-    private sealed class DebuggerRequest<T>(Func<T> operation, CancellationToken cancellationToken) : IDebuggerRequest
+    private sealed class DebuggerRequest<T>(Func<T> operation, CancellationToken cancellationToken, Func<T>? onRetired = null) : IDebuggerRequest
     {
         public TaskCompletionSource<T> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -2551,11 +2574,21 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
             catch (Exception exception)
             {
-                Fail(exception);
+                Completion.TrySetException(exception);
             }
         }
 
-        public void Fail(Exception exception) => Completion.TrySetException(exception);
+        public void Retire()
+        {
+            if (onRetired is not null)
+            {
+                Completion.TrySetResult(onRetired());
+            }
+            else
+            {
+                Completion.TrySetException(new InvalidOperationException("The debugger resumed before the command could be executed."));
+            }
+        }
     }
 
     private sealed class SessionPsHost : PSHost

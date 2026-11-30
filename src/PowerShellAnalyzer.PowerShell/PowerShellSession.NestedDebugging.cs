@@ -9,26 +9,33 @@ public sealed partial class PowerShellSession
     private Debugger? _attachedStopDebugger;
     private TaskCompletionSource? _attachedCallbackExit;
 
-    public Task DetachDebuggerAsync(DebugStopInfo stop, CancellationToken cancellationToken = default)
+    public async Task DetachDebuggerAsync(DebugStopInfo stop, CancellationToken cancellationToken = default)
+    {
+        if (!await TryDetachDebuggerAsync(stop, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("The attached debugger stop has changed or is already resuming.");
+        }
+    }
+
+    public Task<bool> TryDetachDebuggerAsync(DebugStopInfo stop, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stop);
         cancellationToken.ThrowIfCancellationRequested();
 
         return TryQueueDebuggerOperation(() =>
         {
-            if (_attachedStopDebugger is null || !ReferenceEquals(_completionDebugStop, stop))
+            if (_attachedStopDebugger is null || ExecuteDebuggerCommandWhileStopped("detach", stop.ActiveFrameIndex) is not { } result)
             {
-                throw new InvalidOperationException("The attached debugger stop has changed.");
+                return false;
             }
 
-            var result = ExecuteDebuggerCommandWhileStopped("detach", stop.ActiveFrameIndex);
             if (result.DebuggerResumeAction != DebugResumeActionKind.Continue)
             {
                 throw new InvalidOperationException(result.Errors.FirstOrDefault() ?? "PowerShell did not detach the debugger.");
             }
 
             return true;
-        }, cancellationToken) ?? Task.FromException(new InvalidOperationException("The debugger is not currently stopped."));
+        }, cancellationToken, expectedStopId: stop.StopId, onRetired: static () => false) ?? Task.FromResult(false);
     }
 
     private async Task StopForDisposalAsync()

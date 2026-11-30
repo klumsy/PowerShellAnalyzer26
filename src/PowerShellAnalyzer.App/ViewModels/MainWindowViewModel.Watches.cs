@@ -67,20 +67,10 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private Task LeaveWatchDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume) =>
-        LeaveWatchDebuggerStopAsync(runspace, async () =>
-        {
-            await resume().ConfigureAwait(false);
-            return true;
-        }, expectedStop: null);
-
     private async Task LeaveWatchDebuggerStopAsync(
-        RunspaceTabViewModel runspace, Func<Task<bool>> resume, DebugStopInfo? expectedStop)
+        RunspaceTabViewModel runspace, Func<Task<bool>> resume, DebugStopInfo expectedStop)
     {
-        bool MatchesExpectedStop() => expectedStop is null ||
-            (expectedStop.StopId != 0
-                ? runspace.CurrentDebuggerStop?.StopId == expectedStop.StopId
-                : ReferenceEquals(runspace.CurrentDebuggerStop, expectedStop));
+        bool MatchesExpectedStop() => MatchesDebuggerStop(runspace.CurrentDebuggerStop, expectedStop);
 
         // The session can still return a queued reply before its Resumed event reaches the UI.
         var version = await Dispatcher.UIThread.InvokeAsync<long?>(() =>
@@ -93,15 +83,12 @@ public sealed partial class MainWindowViewModel
             runspace.IsWatchResumePending = true;
             InvalidateDebuggerDataTips(runspace);
             InvalidateWatchContext(runspace);
-            if (expectedStop is not null)
-            {
-                InvalidateCommandSuggestions(runspace);
-            }
+            InvalidateCommandSuggestions(runspace);
             OnPropertyChanged(nameof(CanOpenQuickWatch));
             return runspace.WatchContextVersion;
         });
 
-        if (expectedStop is not null && version is null)
+        if (version is null)
         {
             return;
         }

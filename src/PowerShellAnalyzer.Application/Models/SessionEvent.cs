@@ -32,6 +32,13 @@ public sealed record DebuggerStoppedEvent(DebugStopInfo StopInfo, DateTimeOffset
 
 public sealed record DebuggerResumedEvent(DebugResumeActionKind Action, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
-public sealed record DebuggerCommandCompletedEvent(DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+public sealed record DebuggerCommandStartedEvent(DebuggerConsoleRequest Request, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+
+public sealed record DebuggerCommandCompletedEvent(DateTimeOffset Timestamp) : SessionEvent(Timestamp)
+{
+    public Guid? SubmissionId { get; init; }
+    public long StopId { get; init; }
+    public ExecutionSummary? Summary { get; init; }
+}
 
 public sealed record ExecutionCompletedEvent(ExecutionSummary Summary, DateTimeOffset Timestamp) : SessionEvent(Timestamp);

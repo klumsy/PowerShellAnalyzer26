@@ -365,6 +365,83 @@ public sealed class DebuggerWatchRequestTests
         Assert.True(runspace.IsDebuggerStopped);
     }
 
+    [AvaloniaFact]
+    public async Task PausedStopDoesNotFallThroughToPipelineCancellation()
+    {
+        var requests = new List<(DebugResumeActionKind Action, long StopId)>();
+        var session = new ResumeControlledSession((action, id) =>
+        {
+            requests.Add((action, id));
+            return Task.FromResult(false);
+        });
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        await StartExecutionAsync(viewModel);
+        session.StopAt(10, stopId: 42);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.StopId == 42);
+
+        await viewModel.StopCommand.ExecuteAsync(null);
+        Assert.Equal((DebugResumeActionKind.Stop, 42L), Assert.Single(requests));
+        Assert.True(runspace.IsDebuggerStopped);
+        Assert.False(runspace.IsWatchResumePending);
+    }
+
+    [AvaloniaFact]
+    public async Task RejectedConsolePreservesDraftAndAcceptedEventsOwnTheTranscript()
+    {
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new ConsoleControlledSession(_ => pending.Task);
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        await StartExecutionAsync(viewModel);
+        session.StopAt(10, stopId: 17);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.StopId == 17);
+        const string discarded = "throw 'not accepted'";
+        runspace.CommandText = discarded;
+        var submitting = viewModel.RunCommandCommand.ExecuteAsync(null);
+        var unwanted = Assert.Single(session.Submissions);
+        Assert.Equal((discarded, 0, 17L), (unwanted.CommandText, unwanted.FrameIndex, unwanted.StopId));
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.CommandText == discarded);
+        session.StopAt(20, stopId: 18);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.StopId == 18);
+        var status = runspace.StatusText;
+        pending.SetResult(false);
+        await submitting;
+        Assert.Equal(discarded, runspace.CommandText);
+        Assert.Equal(status, runspace.StatusText);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.CommandText == discarded);
+        runspace.TryMoveHistory(-1);
+        Assert.NotEqual(discarded, runspace.CommandText);
+
+        const string accepted = "'accepted'";
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.Submit = _ => completion.Task;
+        runspace.CommandText = accepted;
+        var valid = viewModel.RunCommandCommand.ExecuteAsync(null);
+        var current = session.Submissions[^1];
+        Assert.Equal((accepted, 0, 18L), (current.CommandText, current.FrameIndex, current.StopId));
+        runspace.CommandText = "newer draft";
+        runspace.CommandText = accepted;
+        completion.SetResult(true);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.False(valid.IsCompleted);
+        session.Publish(new DebuggerCommandStartedEvent(current, DateTimeOffset.UtcNow));
+        session.Publish(new ConsoleTextReceivedEvent("console line", DateTimeOffset.UtcNow));
+        session.Publish(new DebuggerCommandCompletedEvent(DateTimeOffset.UtcNow)
+        {
+            SubmissionId = current.SubmissionId,
+            StopId = 18,
+            Summary = new ExecutionSummary(accepted, false, ["console line"], [])
+        });
+        await valid;
+        await UiTestHost.WaitForAsync(() => runspace.StatusText == $"Debugger command completed: {accepted}");
+        var block = Assert.Single(runspace.TranscriptBlocks, item => item.CommandText == accepted);
+        Assert.Contains("console line", block.OutputTranscriptText, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(block.CompletionPromptText));
+        Assert.Equal(accepted, runspace.CommandText);
+        Assert.Null(runspace.PendingDebuggerCommand);
+    }
+
     [AvaloniaTheory]
     [InlineData(17, 17, true)]
     [InlineData(17, 18, false)]
@@ -594,6 +671,20 @@ public sealed class DebuggerWatchRequestTests
         public Task<bool> TryResumeDebuggerAsync(
             DebugResumeActionKind action, long expectedStopId, CancellationToken cancellationToken = default) =>
             resume(action, expectedStopId);
+    }
+
+    private sealed class ConsoleControlledSession(Func<DebuggerConsoleRequest, Task<bool>> submit)
+        : ControlledSession, IPowerShellSession
+    {
+        public Func<DebuggerConsoleRequest, Task<bool>> Submit { get; set; } = submit;
+        public List<DebuggerConsoleRequest> Submissions { get; } = [];
+
+        public Task<bool> TryExecuteDebuggerCommandAsync(DebuggerConsoleRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Submissions.Add(request);
+            return Submit(request);
+        }
     }
 
     private class ControlledSession : IPowerShellSession, IPowerShellSessionManager

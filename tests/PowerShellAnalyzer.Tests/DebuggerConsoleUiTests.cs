@@ -32,6 +32,17 @@ public sealed class DebuggerConsoleUiTests
         var stack = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!.FindControl<ListBox>("CallStackList")!;
         Assert.Equal("Debug Console", commandBox.PlaceholderText);
         await SelectCallerAsync();
+        var originalStop = runspace.CurrentDebuggerStop;
+        const string consoleCommand = "$Host.UI.WriteLine('Console output at this stop')";
+        Submit(consoleCommand);
+        await UiTestHost.WaitForAsync(() => string.IsNullOrEmpty(commandBox.Text) &&
+            runspace.TranscriptBlocks.Any(block => block.CommandText == consoleCommand &&
+                block.OutputTranscriptText.Contains("Console output at this stop", StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(block.CompletionPromptText)));
+        Assert.Same(originalStop, runspace.CurrentDebuggerStop);
+        Assert.Equal(7, document.CurrentExecutionLine);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debug-console-stop-bound-history.png", shell.ContentRoot)));
+
         Submit("s");
         await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 1 &&
             string.IsNullOrEmpty(commandBox.Text));

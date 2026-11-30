@@ -119,10 +119,25 @@ public interface IPowerShellSession : IAsyncDisposable
     Task DetachDebuggerAsync(DebugStopInfo stop, CancellationToken cancellationToken = default) =>
         Task.FromException(new NotSupportedException("This session does not support detaching a debugger."));
 
+    async Task<bool> TryDetachDebuggerAsync(DebugStopInfo stop, CancellationToken cancellationToken = default)
+    {
+        if (stop.StopId != 0)
+        {
+            return false;
+        }
+
+        await DetachDebuggerAsync(stop, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
     Task<ExecutionSummary> ExecuteDebuggerCommandAsync(
         string commandText,
         int frameIndex = 0,
         CancellationToken cancellationToken = default);
+
+    // A started command publishes its transcript boundaries on the execution event stream.
+    Task<bool> TryExecuteDebuggerCommandAsync(DebuggerConsoleRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 
     Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
         string expression,

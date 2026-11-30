@@ -44,13 +44,13 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            await LeaveDebuggerStopAsync(runspace, () => runspace.Session.DetachDebuggerAsync(stop)).ConfigureAwait(false);
+            await LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryDetachDebuggerAsync(stop), stop).ConfigureAwait(false);
         }
         catch (InvalidOperationException error)
         {
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (ReferenceEquals(runspace.CurrentDebuggerStop, stop))
+                if (MatchesDebuggerStop(runspace.CurrentDebuggerStop, stop))
                 {
                     runspace.StatusText = error.Message;
                     if (ReferenceEquals(SelectedRunspace, runspace))
@@ -61,6 +61,9 @@ public sealed partial class MainWindowViewModel
             });
         }
     }
+
+    private static bool MatchesDebuggerStop(DebugStopInfo? current, DebugStopInfo expected) =>
+        expected.StopId != 0 ? current?.StopId == expected.StopId : ReferenceEquals(current, expected);
 
     internal DebugDataTipSnapshot? GetDebuggerDataTips(DocumentTabViewModel document)
     {
@@ -140,7 +143,7 @@ public sealed partial class MainWindowViewModel
     private void ApplyDebuggerExecutionSummary(
         RunspaceTabViewModel runspace, DebugStopInfo? stop, ExecutionSummary summary, string commandText)
     {
-        if (stop is null || !ReferenceEquals(stop, runspace.CurrentDebuggerStop) || runspace.IsWatchResumePending)
+        if (stop is null || !MatchesDebuggerStop(runspace.CurrentDebuggerStop, stop) || runspace.IsWatchResumePending)
         {
             return;
         }
