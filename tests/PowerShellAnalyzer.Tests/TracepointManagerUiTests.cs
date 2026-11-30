@@ -36,7 +36,8 @@ public sealed class TracepointManagerUiTests
         Assert.True(condition.IsEffectivelyEnabled);
         Assert.Equal("Add Tracepoint...", edit.Content);
 
-        var (dialog, message, variables) = await OpenEditorAsync(manager, edit);
+        var (dialog, message, variables) = await OpenEditorAsync(manager, edit, useKeyboard: true);
+        Assert.Same(manager, dialog.Owner);
         var remove = dialog.FindControl<Button>("RemoveTracepointButton")!;
         var error = dialog.FindControl<TextBlock>("TracepointError")!;
         Assert.Equal("runspace1 / trace.ps1:12", dialog.FindControl<TextBlock>("TracepointLocation")!.Text);
@@ -85,7 +86,7 @@ public sealed class TracepointManagerUiTests
         await UiTestHost.WaitForAsync(() => breakpoint.State == "Enabled" && HasGridText("Enabled"));
         Assert.Same(tracepoint, breakpoint.Tracepoint);
 
-        (dialog, message, variables) = await OpenEditorAsync(manager, edit);
+        (dialog, message, variables) = await OpenEditorAsync(manager, edit, useKeyboard: true);
         Assert.Equal(literal, message.SelectedText);
         Assert.Equal("item, count", variables.Text);
         dialog.KeyTextInput("discard this edit");
@@ -188,9 +189,19 @@ public sealed class TracepointManagerUiTests
         return Assert.Single(shell.Window.OwnedWindows.OfType<BreakpointsWindow>());
     }
 
-    private static async Task<(TracepointWindow Dialog, TextBox Message, TextBox Variables)> OpenEditorAsync(BreakpointsWindow manager, Button edit)
+    private static async Task<(TracepointWindow Dialog, TextBox Message, TextBox Variables)> OpenEditorAsync(
+        BreakpointsWindow manager, Button edit, bool useKeyboard = false)
     {
-        Invoke(edit);
+        if (useKeyboard)
+        {
+            Assert.True(edit.Focus());
+            Press(manager, Key.Space, PhysicalKey.Space);
+            manager.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        }
+        else
+        {
+            Invoke(edit);
+        }
         await UiTestHost.WaitForAsync(() => manager.OwnedWindows.OfType<TracepointWindow>().Any());
         var dialog = Assert.Single(manager.OwnedWindows.OfType<TracepointWindow>());
         var message = dialog.FindControl<TextBox>("TracepointMessageInput")!;

@@ -126,7 +126,7 @@ public partial class BreakpointsWindow : Window
             }
             var dialog = new BreakpointConditionWindow(runspace, breakpoint,
                 (expression, hits) => viewModel.ApplyBreakpointPolicyAsync(runspace, breakpoint, expression, hits, context));
-            await dialog.ShowDialog(this);
+            await ShowBreakpointEditorAsync(dialog);
             if (IsVisible)
             {
                 EditBreakpointConditionButton.Focus();
@@ -147,12 +147,24 @@ public partial class BreakpointsWindow : Window
             }
             var dialog = new TracepointWindow(runspace, breakpoint,
                 tracepoint => viewModel.ApplyBreakpointTracepointAsync(runspace, breakpoint, tracepoint, context));
-            await dialog.ShowDialog(this);
+            await ShowBreakpointEditorAsync(dialog);
             if (IsVisible && !EditTracepointButton.Focus())
             {
                 BreakpointGrid.Focus();
             }
         }
+    }
+
+    private Task ShowBreakpointEditorAsync(Window editor)
+    {
+        var requestActivation = IsActive && editor.ShowActivated;
+        var result = editor.ShowDialog(this);
+        // Mapping the owned modal is not an activation request on every window manager.
+        if (requestActivation && editor.IsVisible && !editor.IsActive)
+        {
+            editor.Activate();
+        }
+        return result;
     }
 
     private async void OnGoToSourceClick(object? sender, RoutedEventArgs e)
