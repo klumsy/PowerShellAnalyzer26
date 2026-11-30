@@ -17,6 +17,10 @@
       <Setter Property="MinHeight" Value="22"/>
       <Setter Property="FontSize" Value="11"/>
     </Style>
+    <Style Selector="Button#OutputPropertiesVisibilityButton:focus /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="#9CBDE4"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
     <Style Selector=":is(TemplatedControl).explorer-grid">
       <Setter Property="FontSize" Value="11.5"/>
       <Setter Property="BorderBrush" Value="{DynamicResource TreeDataGridGridLinesBrush}"/>
@@ -66,7 +70,7 @@
   </UserControl.Styles>
   <Grid x:DataType="vm:MainWindowViewModel"
         RowDefinitions="Auto,*,Auto">
-    <Border Grid.Row="0"
+    <Border x:Name="RunspaceHeader" Grid.Row="0"
             Padding="4,2"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,0,0,1">
@@ -162,6 +166,34 @@
         </ListBox>
       </DockPanel>
     </Border>
+
+    <Popup x:Name="CompactOutputPropertiesPopup"
+           PlacementTarget="{Binding #RunspaceHeader}"
+           Placement="BottomEdgeAlignedRight"
+           PlacementConstraintAdjustment="SlideX,SlideY"
+           VerticalOffset="4"
+           IsLightDismissEnabled="True"
+           ShouldUseOverlayLayer="True"
+           Opened="OnCompactOutputPropertiesOpened"
+           Closed="OnCompactOutputPropertiesClosed">
+      <Border Width="320" Height="360" Padding="1"
+              Background="#111923" BorderBrush="#42546A" BorderThickness="1" CornerRadius="6"
+              BoxShadow="0 6 20 0 #99000000"
+              KeyboardNavigation.TabNavigation="Cycle"
+              KeyDown="OnCompactOutputPropertiesKeyDown">
+        <Grid RowDefinitions="Auto,*">
+          <Grid ColumnDefinitions="*,Auto" Margin="7,4,4,4">
+            <TextBlock Text="Properties" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <Button x:Name="CloseCompactOutputPropertiesButton" Grid.Column="1"
+                    Classes="compact" Content="Close"
+                    AutomationProperties.Name="Close compact Properties"
+                    ToolTip.Tip="Close compact Properties (Esc)"
+                    Click="OnCloseCompactOutputPropertiesClick"/>
+          </Grid>
+          <Grid x:Name="CompactOutputPropertiesHost" Grid.Row="1"/>
+        </Grid>
+      </Border>
+    </Popup>
 
     <Grid x:Name="OutputDockGrid" Grid.Row="1" ColumnDefinitions="*,0,0" ClipToBounds="True">
       <TabControl x:Name="ResultTabControl"
@@ -817,7 +849,8 @@
                     Background="{DynamicResource ThemeControlLowBrush}"
                     CornerRadius="6"
                     Padding="2">
-              <ContentControl x:Name="HtmlPaneHost"/>
+              <!-- A native view can paint above an in-window popup. Keep it mounted but hidden while Properties is open. -->
+              <ContentControl x:Name="HtmlPaneHost" IsVisible="{Binding !#CompactOutputPropertiesPopup.IsOpen}"/>
             </Border>
 
             <TabControl x:Name="InlineHtmlFallback"

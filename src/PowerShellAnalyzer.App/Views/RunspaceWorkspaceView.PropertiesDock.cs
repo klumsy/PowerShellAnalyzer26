@@ -17,24 +17,21 @@ public partial class RunspaceWorkspaceView
     private const double DefaultDockedPropertiesWidth = 240;
     private const double OutputPropertiesSplitterWidth = 4;
     internal const double MinimumOutputDockSpan = MinimumDockedOutputWidth + OutputPropertiesSplitterWidth + MinimumDockedPropertiesWidth;
-    private const string TuckedPropertiesHint = "Output Properties are tucked for space. Widen the window or make more room in Output. Properties will return automatically when they fit.";
+    private const string TuckedPropertiesHint = "Open compact Properties without resizing the workbench. The dock returns automatically when it fits.";
     private static readonly Geometry PropertiesShownIcon = Geometry.Parse("M0,6 Q6,-2 12,6 Q6,14 0,6 Z M2,6 Q6,11 10,6 Q6,1 2,6 Z M6,4.5 A1.5,1.5 0 1 0 6,7.5 A1.5,1.5 0 1 0 6,4.5 Z");
     private static readonly Geometry PropertiesHiddenIcon = Geometry.Parse("M0,6 Q6,-2 12,6 Q10,8.6 8,9.5 L7,8.5 Q8.5,7.8 10,6 Q6,1 2,6 Q3.3,7.7 5,8.5 L6.5,10 Q3.3,10.5 0,6 Z M1,0 L12,11 L11,12 L0,1 Z");
     private static readonly Geometry PropertiesTuckedIcon = Geometry.Parse("M0,1 H12 V11 H0 Z M1,2 V10 H11 V2 Z M9,2 H10 V10 H9 Z M3,5.5 H6 L4.5,4 L5.3,3.2 L8,6 L5.3,8.8 L4.5,8 L6,6.5 H3 Z");
     private long _outputDockLayoutRevision;
     private OutputPropertiesPresentation _outputPropertiesPresentation;
-    private readonly Flyout _outputPropertiesRestoreGuide = new()
-    {
-        Content = new TextBlock { Text = TuckedPropertiesHint, TextWrapping = TextWrapping.Wrap, MaxWidth = 240 }
-    };
-
-    private InspectorToolView? DockedPropertiesView => OutputPropertiesHost.Children.FirstOrDefault() as InspectorToolView;
+    private InspectorToolView? _dockedPropertiesView;
+    private RunspaceTabViewModel? _compactPropertiesRunspace;
 
     private void ConfigureOutputPropertiesDock()
     {
         DockPropertiesButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
         OutputPropertiesVisibilityButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
         HideOutputPropertiesButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
+        CloseCompactOutputPropertiesButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
         var column = OutputDockGrid.ColumnDefinitions[2];
         RunspaceTabViewModel? dragOwner = null;
         var dragRevision = 0L;
@@ -94,7 +91,9 @@ public partial class RunspaceWorkspaceView
 
     internal void SetDockedPropertiesView(InspectorToolView? properties)
     {
+        CompactOutputPropertiesPopup.IsOpen = false;
         OutputPropertiesHost.Children.Clear();
+        _dockedPropertiesView = properties;
         if (properties is not null)
         {
             OutputPropertiesHost.Children.Add(properties);
@@ -122,7 +121,7 @@ public partial class RunspaceWorkspaceView
         var requested = runspace is { IsPropertiesDockedInOutput: true, IsOutputPropertiesVisibilityRequested: true };
         var maxWidth = Math.Max(0, OutputDockGrid.Bounds.Width - MinimumDockedOutputWidth - OutputPropertiesSplitterWidth);
         var fits = maxWidth >= MinimumDockedPropertiesWidth;
-        var show = requested && fits && DockedPropertiesView is not null;
+        var show = requested && fits && _dockedPropertiesView is not null;
         var columns = OutputDockGrid.ColumnDefinitions;
 
         SyncOutputPropertiesControls(!docked ? OutputPropertiesPresentation.Undocked
@@ -130,9 +129,16 @@ public partial class RunspaceWorkspaceView
             : show ? OutputPropertiesPresentation.Shown
             : OutputPropertiesPresentation.Hidden);
 
+        if (CompactOutputPropertiesPopup.IsOpen &&
+            (_outputPropertiesPresentation != OutputPropertiesPresentation.Tucked ||
+             !ReferenceEquals(_compactPropertiesRunspace, runspace)))
+        {
+            CompactOutputPropertiesPopup.IsOpen = false;
+        }
+
         if (!show && OutputPropertiesPane.IsVisible)
         {
-            var inspectorHadFocus = DockedPropertiesView?.PrepareForLayoutChange() == true;
+            var inspectorHadFocus = _dockedPropertiesView?.PrepareForLayoutChange() == true;
             if (inspectorHadFocus || OutputPropertiesSplitter.IsFocused || HideOutputPropertiesButton.IsFocused)
             {
                 if (docked)
@@ -164,10 +170,6 @@ public partial class RunspaceWorkspaceView
         }
 
         _outputPropertiesPresentation = presentation;
-        _outputPropertiesRestoreGuide.Hide();
-        OutputPropertiesVisibilityButton.Flyout = presentation == OutputPropertiesPresentation.Tucked
-            ? _outputPropertiesRestoreGuide
-            : null;
         var docked = presentation != OutputPropertiesPresentation.Undocked;
         if (!docked && OutputPropertiesVisibilityButton.IsFocused)
         {
@@ -188,8 +190,8 @@ public partial class RunspaceWorkspaceView
         {
             OutputPropertiesPresentation.Shown => ("Properties shown", PropertiesShownIcon,
                 "Output Properties shown. Hide Properties", "Hide docked Properties (F4)."),
-            OutputPropertiesPresentation.Tucked => ("Properties tucked", PropertiesTuckedIcon,
-                "Output Properties tucked for space. Show restore guidance", TuckedPropertiesHint),
+            OutputPropertiesPresentation.Tucked => ("Open Properties", PropertiesTuckedIcon,
+                "Open compact Properties", TuckedPropertiesHint),
             _ => ("Properties hidden", PropertiesHiddenIcon,
                 "Output Properties hidden. Restore Properties", "Restore docked Properties when space allows (F4).")
         };
@@ -202,11 +204,71 @@ public partial class RunspaceWorkspaceView
 
     private void OnOutputPropertiesVisibilityClick(object? sender, RoutedEventArgs args)
     {
-        if (_outputPropertiesPresentation is OutputPropertiesPresentation.Shown or OutputPropertiesPresentation.Hidden)
+        if (_outputPropertiesPresentation == OutputPropertiesPresentation.Tucked)
+        {
+            if (!CompactOutputPropertiesPopup.IsOpen && _dockedPropertiesView is { } properties &&
+                _trackedRunspace is { } runspace && ReferenceEquals(runspace, _viewModel?.SelectedRunspace))
+            {
+                // Move the existing sheet; its selection, layout preferences and snapshot stay with it.
+                _compactPropertiesRunspace = runspace;
+                OutputPropertiesHost.Children.Remove(properties);
+                CompactOutputPropertiesHost.Children.Add(properties);
+                CompactOutputPropertiesPopup.IsOpen = true;
+            }
+        }
+        else if (_outputPropertiesPresentation is OutputPropertiesPresentation.Shown or OutputPropertiesPresentation.Hidden)
         {
             _viewModel?.TogglePropertyPaneCommand.Execute(null);
         }
     }
+
+    private void OnCompactOutputPropertiesOpened(object? sender, EventArgs args)
+    {
+        if (_dockedPropertiesView?.FocusInspectionTarget() != true)
+        {
+            CloseCompactOutputPropertiesButton.Focus(NavigationMethod.Tab);
+        }
+    }
+
+    private void OnCompactOutputPropertiesClosed(object? sender, EventArgs args)
+    {
+        _compactPropertiesRunspace = null;
+        if (_dockedPropertiesView is not { } properties || !CompactOutputPropertiesHost.Children.Contains(properties))
+        {
+            return;
+        }
+
+        properties.PrepareForLayoutChange();
+        CompactOutputPropertiesHost.Children.Remove(properties);
+        OutputPropertiesHost.Children.Add(properties);
+        var window = TopLevel.GetTopLevel(this);
+        if (window is null || window.FocusManager?.GetFocusedElement() is Control { IsEffectivelyVisible: true } focused &&
+            focused != window && focused != OutputPropertiesVisibilityButton && TopLevel.GetTopLevel(focused) == window)
+        {
+            return;
+        }
+
+        if (OutputPropertiesVisibilityButton.IsEffectivelyVisible)
+        {
+            OutputPropertiesVisibilityButton.Focus(NavigationMethod.Tab);
+        }
+        else
+        {
+            FocusPropertiesDockControl();
+        }
+    }
+
+    private void OnCompactOutputPropertiesKeyDown(object? sender, KeyEventArgs args)
+    {
+        if (args.Key == Key.Escape && args.KeyModifiers == KeyModifiers.None)
+        {
+            args.Handled = true;
+            CompactOutputPropertiesPopup.IsOpen = false;
+        }
+    }
+
+    private void OnCloseCompactOutputPropertiesClick(object? sender, RoutedEventArgs args) =>
+        CompactOutputPropertiesPopup.IsOpen = false;
 
     private enum OutputPropertiesPresentation
     {
