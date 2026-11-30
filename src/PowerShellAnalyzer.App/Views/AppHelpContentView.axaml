@@ -10,7 +10,8 @@
             CornerRadius="8">
       <StackPanel Spacing="8">
         <TextBlock Text="App Help" FontWeight="Bold" FontSize="13"/>
-        <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+W close file, Ctrl+S save, File menu Save All/Revert/Open Containing Folder manage the shared document workspace." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+Shift+O open folder, Ctrl+W close file, Ctrl+S save, File menu Save All/Revert/Open Containing Folder manage the shared document workspace." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Run Script (Ctrl+F5) runs the active editor document. Command runs the command entry, as does Enter when you are not accepting a suggestion. Use F5 to start or continue debugging." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="File Explorer: Up/Down select without opening, Left/Right collapse or expand, Enter opens a file or toggles a folder. Right-click a row for Open or Copy Path." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Results Explorer: select a row to inspect it in Properties. Grouped and Hierarchical each remember their own selection until a new command runs." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Properties: Enter or double-click edits a value. Enter saves, Esc discards, and leaving a valid draft saves without moving focus back. Switching targets discards the draft. Close an enum dropdown before saving or discarding the draft." TextWrapping="Wrap" FontSize="11"/>

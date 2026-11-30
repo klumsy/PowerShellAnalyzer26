@@ -13,6 +13,7 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ToolbarLayoutUiTests
 {
     [AvaloniaTheory]
+    [InlineData(700, 700)]
     [InlineData(800, 700)]
     [InlineData(1440, 960)]
     public async Task ToolbarAndInspectorRailFitTheirControls(int width, int height)
@@ -23,6 +24,7 @@ public sealed class ToolbarLayoutUiTests
         var actions = window.FindControl<ScrollViewer>("MainToolbarActions")!;
         var newRunspace = window.FindControl<Button>("NewRunspaceToolbarButton")!;
         var rail = window.FindControl<Border>("InspectorRestoreRail")!;
+        var explorerRail = window.FindControl<Border>("ExplorerRestoreRail")!;
         Assert.Equal(ThemeVariant.Dark, window.ActualThemeVariant);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -36,8 +38,9 @@ public sealed class ToolbarLayoutUiTests
         var buttons = actions.GetVisualDescendants().OfType<Button>()
             .Where(button => button.Classes.Contains("toolbar-action"))
             .ToArray();
-        Assert.Equal(13, buttons.Length);
-        Assert.True(actions.Extent.Width <= actions.Viewport.Width + 1);
+        Assert.Equal(14, buttons.Length);
+        Assert.True(actions.Extent.Width <= actions.Viewport.Width + 1,
+            $"Toolbar actions need {actions.Extent.Width}px but have {actions.Viewport.Width}px.");
         Assert.True(toolbar.Bounds.Height <= 36);
 
         var runspaceLeft = newRunspace.TranslatePoint(default, toolbar)!.Value.X;
@@ -50,6 +53,23 @@ public sealed class ToolbarLayoutUiTests
 
         AssertNamedIconButton(newRunspace);
         AssertInside(newRunspace, toolbar);
+        Assert.False(rail.IsEffectivelyVisible);
+        Assert.False(explorerRail.IsEffectivelyVisible);
+        var workbenchColumns = window.FindControl<Grid>("RootWorkbenchGrid")!.ColumnDefinitions;
+        Assert.Equal(0, workbenchColumns[0].ActualWidth);
+        Assert.Equal(0, workbenchColumns[6].ActualWidth);
+
+        var screenshot = await UiTestHost.CaptureAsync(window, $"workbench-toolbar-{width}.png", shell.ContentRoot);
+        Assert.True(File.Exists(screenshot));
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            shell.ViewModel.IsFileExplorerVisible = false;
+            shell.ViewModel.IsPropertyPaneVisible = false;
+        });
+        await UiTestHost.WaitForAsync(() => workbenchColumns[0].ActualWidth == 30 && workbenchColumns[6].ActualWidth == 28);
+        Assert.True(rail.IsEffectivelyVisible);
+        Assert.True(explorerRail.IsEffectivelyVisible);
         var railButtons = rail.GetVisualDescendants().OfType<Button>().ToArray();
         Assert.Equal(2, railButtons.Length);
         foreach (var button in railButtons)
@@ -57,9 +77,6 @@ public sealed class ToolbarLayoutUiTests
             AssertNamedIconButton(button);
             AssertInside(button, rail);
         }
-
-        var screenshot = await UiTestHost.CaptureAsync(window, $"workbench-toolbar-{width}.png", shell.ContentRoot);
-        Assert.True(File.Exists(screenshot));
     }
 
     [AvaloniaFact]

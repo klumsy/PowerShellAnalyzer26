@@ -14,6 +14,7 @@
 
     <Window.Resources>
         <StreamGeometry x:Key="RunIcon">M 4,2 L 13,8 4,14 Z</StreamGeometry>
+        <StreamGeometry x:Key="RunCommandIcon">M 2,3 L 8,8 2,13 1,11 5,8 1,5 Z M 8,11 H 15 V 13 H 8 Z</StreamGeometry>
         <StreamGeometry x:Key="DebugIcon">M 6,1 L 7.5,3 H 8.5 L 10,1 11,2 10.2,3.4 A 3,3 0 0 1 11.4,5 H 14 V 6.5 H 12 V 8 H 15 V 9.5 H 12 V 11 H 14 V 12.5 H 11.7 A 4,4 0 0 1 4.3,12.5 H 2 V 11 H 4 V 9.5 H 1 V 8 H 4 V 6.5 H 2 V 5 H 4.6 A 3,3 0 0 1 5.8,3.4 L 5,2 Z M 7.25,6 V 12 H 8.75 V 6 Z</StreamGeometry>
         <StreamGeometry x:Key="StopIcon">M 3,3 H 13 V 13 H 3 Z</StreamGeometry>
         <StreamGeometry x:Key="ParseIcon">M 2,2 H 11 V 7 H 9.5 V 3.5 H 3.5 V 12.5 H 6 V 14 H 2 Z M 7,10.5 L 9.4,12.8 13.6,8.4 14.7,9.5 9.4,15 5.9,11.6 Z</StreamGeometry>
@@ -52,6 +53,7 @@
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewDocumentCommand}" />
         <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseSelectedDocumentCommand}" />
         <KeyBinding Gesture="F5" Command="{Binding StartOrContinueDebugCommand}" />
+        <KeyBinding Gesture="Ctrl+F5" Command="{Binding RunDocumentCommand}" />
         <KeyBinding Gesture="F6" Command="{Binding RunParagraphCommand}" />
         <KeyBinding Gesture="F7" Command="{Binding RunSingleLineCommand}" />
         <KeyBinding Gesture="Shift+F5" Command="{Binding StopCommand}" />
@@ -82,11 +84,11 @@
     <DockPanel>
         <!-- Top Menu -->
         <Menu DockPanel.Dock="Top">
-            <MenuItem Header="_File">
+            <MenuItem x:Name="FileMenu" Header="_File">
                 <MenuItem Header="New File" Command="{Binding NewDocumentCommand}" InputGesture="Ctrl+N"/>
                 <MenuItem Header="Open File..." Click="OnOpenFileMenuItemClick" InputGesture="Ctrl+O"/>
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
-                <MenuItem Header="Open Folder..." Click="OnOpenFolderMenuItemClick"/>
+                <MenuItem x:Name="OpenFolderMenuItem" Header="Open Folder..." Click="OnOpenFolderMenuItemClick" InputGesture="Ctrl+Shift+O"/>
                 <MenuItem Header="Close File" Command="{Binding CloseSelectedDocumentCommand}" InputGesture="Ctrl+W"/>
                 <MenuItem Header="Close Other Files" Click="OnCloseOtherFilesMenuItemClick"/>
                 <Separator/>
@@ -104,7 +106,7 @@
             </MenuItem>
             <MenuItem Header="_Run">
                 <MenuItem Header="Run Command" Command="{Binding RunCommandCommand}"/>
-                <MenuItem Header="Run Document" Command="{Binding RunDocumentCommand}"/>
+                <MenuItem Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>
                 <MenuItem Header="Run Paragraph" Command="{Binding RunParagraphCommand}" InputGesture="F6"/>
                 <MenuItem Header="Run Single Line" Command="{Binding RunSingleLineCommand}" InputGesture="F7"/>
                 <MenuItem Header="Parse" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
@@ -234,12 +236,18 @@
                 <ScrollViewer x:Name="MainToolbarActions" HorizontalScrollBarVisibility="Auto"
                               VerticalScrollBarVisibility="Disabled">
                     <StackPanel Orientation="Horizontal" Spacing="2">
-                        <Button Classes="workbench toolbar toolbar-action" Command="{Binding RunCommandCommand}"
-                                AutomationProperties.Name="Run command" ToolTip.Tip="Run command">
+                        <Button x:Name="RunScriptToolbarButton" Classes="workbench toolbar toolbar-action"
+                                Command="{Binding RunDocumentCommand}"
+                                AutomationProperties.Name="Run script" ToolTip.Tip="Run the active script (Ctrl+F5)">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Classes="workbench-glyph" Data="{StaticResource RunIcon}" Foreground="#54B686"/>
-                                <TextBlock Text="Run" VerticalAlignment="Center"/>
+                                <TextBlock Text="Run Script" VerticalAlignment="Center"/>
                             </StackPanel>
+                        </Button>
+                        <Button x:Name="RunCommandToolbarButton" Classes="workbench toolbar toolbar-action"
+                                Command="{Binding RunCommandCommand}"
+                                AutomationProperties.Name="Run command" ToolTip.Tip="Run the command entry (Enter in the command box)">
+                            <PathIcon Classes="workbench-glyph" Data="{StaticResource RunCommandIcon}"/>
                         </Button>
                         <Button Classes="workbench toolbar toolbar-action" Command="{Binding StartOrContinueDebugCommand}"
                                 AutomationProperties.Name="Start or continue debugging" ToolTip.Tip="Start or continue debugging (F5)">
@@ -265,8 +273,8 @@
                                 AutomationProperties.Name="Open file" ToolTip.Tip="Open file (Ctrl+O)">
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource FileOpenIcon}"/>
                         </Button>
-                        <Button Classes="workbench toolbar toolbar-action" Click="OnOpenFolderToolbarButtonClick"
-                                AutomationProperties.Name="Open folder" ToolTip.Tip="Open folder">
+                        <Button x:Name="OpenFolderToolbarButton" Classes="workbench toolbar toolbar-action" Click="OnOpenFolderToolbarButtonClick"
+                                AutomationProperties.Name="Open folder" ToolTip.Tip="Open folder (Ctrl+Shift+O)">
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource FolderIcon}"/>
                         </Button>
                         <Button Classes="workbench toolbar toolbar-action" Click="OnSaveToolbarButtonClick"
@@ -320,29 +328,25 @@
         <!-- Central Content -->
         <Grid x:Name="RootWorkbenchGrid">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="30"/>
+                <ColumnDefinition Width="0"/>
                 <ColumnDefinition Width="236"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="240"/>
-                <ColumnDefinition Width="28"/>
+                <ColumnDefinition Width="0"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0"
+            <Border x:Name="ExplorerRestoreRail" Grid.Column="0"
+                    IsVisible="{Binding !IsFileExplorerVisible}"
                     Background="#0A0E14"
                     BorderBrush="{DynamicResource ThemeBorderMidBrush}"
                     BorderThickness="0,0,1,0">
                 <StackPanel Margin="2,6" Spacing="6">
                     <Button Classes="workbench icon"
                             Command="{Binding ToggleFileExplorerCommand}"
-                            AutomationProperties.Name="Toggle explorer" ToolTip.Tip="Toggle explorer">
+                            AutomationProperties.Name="Show Explorer" ToolTip.Tip="Show Explorer">
                         <PathIcon Classes="workbench-glyph" Data="{StaticResource ExplorerIcon}"/>
-                    </Button>
-                    <Button Classes="workbench icon"
-                            Command="{Binding TogglePropertyPaneCommand}"
-                            AutomationProperties.Name="Toggle inspector" ToolTip.Tip="Toggle inspector">
-                        <PathIcon Classes="workbench-glyph" Data="{StaticResource InspectorIcon}"/>
                     </Button>
                 </StackPanel>
             </Border>
@@ -426,6 +430,7 @@
 
             <Border x:Name="InspectorRestoreRail"
                     Grid.Column="6"
+                    IsVisible="{Binding !IsPropertyPaneVisible}"
                     Margin="1,4,2,4"
                     Background="#0A0E14"
                     BorderBrush="{DynamicResource ThemeBorderMidBrush}"

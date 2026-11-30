@@ -18,7 +18,7 @@ namespace PowerShellAnalyzer.Tests;
 internal static class UiTestHost
 {
     public static async Task<UiShellHandle> LaunchMainWindowAsync(
-        string? artifactRoot = null, Action<IServiceCollection>? configureServices = null)
+        string? artifactRoot = null, Action<IServiceCollection>? configureServices = null, IWorkspacePathPicker? workspacePicker = null)
     {
         var contentRoot = TestPaths.FindRepoRoot();
         var host = Host.CreateDefaultBuilder()
@@ -36,12 +36,10 @@ internal static class UiTestHost
         PowerShellAnalyzer.App.App.Services = host.Services;
         var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
             host.Services, artifactRoot ?? Path.Combine(contentRoot, "Agentworking"));
-        var window = new MainWindow
-        {
-            Width = 1440,
-            Height = 960,
-            DataContext = viewModel
-        };
+        var window = workspacePicker is null ? new MainWindow() : new MainWindow(workspacePicker);
+        window.Width = 1440;
+        window.Height = 960;
+        window.DataContext = viewModel;
 
         window.Show();
 

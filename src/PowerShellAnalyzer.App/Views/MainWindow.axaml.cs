@@ -2,7 +2,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Platform.Storage;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 using System;
@@ -20,6 +19,10 @@ public partial class MainWindow : Window
     private const double DefaultInspectorWidth = 240d;
     private const double PreferredCenterMinimum = 280d;
     private const double SplitterWidth = 4d;
+    private const double ExplorerRailWidth = 30d;
+    private const double InspectorRailWidth = 28d;
+    private readonly IWorkspacePathPicker _workspacePicker;
+    private bool _isWorkspacePickerOpen;
     private MainWindowViewModel? _trackedViewModel;
     private ObservableCollection<SnippetDefinition>? _trackedSnippets;
     private AppHelpWindow? _appHelpWindow;
@@ -29,8 +32,13 @@ public partial class MainWindow : Window
     private readonly GridLength _defaultRunspaceHeight;
     private readonly GridLength _defaultEditorHeight;
 
-    public MainWindow()
+    public MainWindow() : this(new WorkspacePathPicker())
     {
+    }
+
+    public MainWindow(IWorkspacePathPicker workspacePicker)
+    {
+        _workspacePicker = workspacePicker;
         InitializeComponent();
         _defaultRunspaceHeight = CenterWorkbenchGrid.RowDefinitions[0].Height;
         _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
@@ -38,6 +46,7 @@ public partial class MainWindow : Window
         Closed += OnClosed;
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
+        WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
         SizeChanged += (_, args) =>
         {
             if (args.WidthChanged)
@@ -184,6 +193,8 @@ public partial class MainWindow : Window
         var sidebarExtra = sidebarVisible ? _preferredSidebarWidth - sidebarMinimum : 0d;
         var inspectorExtra = inspectorVisible ? _preferredInspectorWidth - inspectorMinimum : 0d;
 
+        columns[0].Width = new GridLength(sidebarVisible ? 0d : ExplorerRailWidth);
+        columns[6].Width = new GridLength(inspectorVisible ? 0d : InspectorRailWidth);
         columns[2].Width = new GridLength(sidebarVisible ? SplitterWidth : 0d);
         columns[4].Width = new GridLength(inspectorVisible ? SplitterWidth : 0d);
         var chromeWidth = columns[0].Width.Value + columns[2].Width.Value + columns[4].Width.Value + columns[6].Width.Value;
@@ -241,7 +252,7 @@ public partial class MainWindow : Window
             if (e.Key == Key.O)
             {
                 e.Handled = true;
-                _ = OpenFileAsync();
+                _ = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? OpenFolderAsync() : OpenFileAsync();
                 return;
             }
 
@@ -654,51 +665,28 @@ public partial class MainWindow : Window
 
     private async Task OpenFolderAsync()
     {
-        if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null)
+        if (DataContext is MainWindowViewModel viewModel &&
+            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickFolderAsync(this)) is { } path)
         {
-            return;
+            await viewModel.OpenFolderAsync(path);
         }
-
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "Open Folder"
-        });
-
-        var folder = folders.FirstOrDefault();
-        if (folder is null)
-        {
-            return;
-        }
-
-        await viewModel.OpenFolderAsync(folder.Path.LocalPath);
     }
 
     private async Task OpenFileAsync()
     {
-        if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null)
-        {
-            return;
-        }
-
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Open File",
-            AllowMultiple = false
-        });
-
-        var file = files.FirstOrDefault();
-        if (file is null)
+        if (DataContext is not MainWindowViewModel viewModel ||
+            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickFileAsync(this)) is not { } path)
         {
             return;
         }
 
         try
         {
-            await viewModel.OpenDocumentFromPathAsync(file.Path.LocalPath);
+            await viewModel.OpenDocumentFromPathAsync(path);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            viewModel.StatusText = $"Could not open {file.Name}: {error.Message}";
+            viewModel.StatusText = $"Could not open {Path.GetFileName(path)}: {error.Message}";
         }
     }
 
@@ -715,28 +703,60 @@ public partial class MainWindow : Window
             return;
         }
 
-        await viewModel.SaveSelectedDocumentAsync();
+        try
+        {
+            await viewModel.SaveSelectedDocumentAsync();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            viewModel.StatusText = $"Could not save file: {error.Message}";
+        }
     }
 
     private async Task SaveSelectedDocumentAsAsync()
     {
-        if (DataContext is not MainWindowViewModel viewModel || StorageProvider is null || viewModel.SelectedDocument is null)
+        if (DataContext is not MainWindowViewModel { SelectedDocument: { } document } viewModel ||
+            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickSavePathAsync(this, document.Title)) is not { } path)
         {
             return;
         }
 
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        try
         {
-            Title = "Save Script As",
-            SuggestedFileName = viewModel.SelectedDocument.Title
-        });
+            await viewModel.SaveDocumentAsAsync(document, path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            viewModel.StatusText = $"Could not save {document.Title}: {error.Message}";
+        }
+    }
 
-        if (file is null)
+    private async Task<string?> PickWorkspacePathAsync(MainWindowViewModel viewModel, Func<Task<string?>> pick)
+    {
+        if (_isWorkspacePickerOpen)
         {
-            return;
+            return null;
         }
 
-        await viewModel.SaveSelectedDocumentAsAsync(file.Path.LocalPath);
+        _isWorkspacePickerOpen = true;
+        try
+        {
+            var path = await pick();
+            return ReferenceEquals(viewModel, DataContext) ? path : null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            viewModel.StatusText = $"File picker unavailable: {error.Message}";
+            return null;
+        }
+        finally
+        {
+            _isWorkspacePickerOpen = false;
+        }
     }
 
     private void RebuildSnippetMenu()

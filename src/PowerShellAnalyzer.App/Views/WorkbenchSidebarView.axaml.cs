@@ -10,6 +10,8 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class WorkbenchSidebarView : UserControl
 {
+    public event EventHandler<RoutedEventArgs>? OpenFolderRequested;
+
     public static IValueConverter PathOrNull { get; } = new FuncValueConverter<string, string?>(GetPathOrNull);
 
     public static IValueConverter EmptyTitle { get; } = new FuncValueConverter<string, string>(path =>
@@ -26,6 +28,8 @@ public partial class WorkbenchSidebarView : UserControl
 
     private static string? GetPathOrNull(string? path) =>
         string.IsNullOrWhiteSpace(path) || path == "No folder opened." ? null : path;
+
+    private void OnOpenFolderClick(object? sender, RoutedEventArgs e) => OpenFolderRequested?.Invoke(this, e);
 
     private async void OnExplorerRowTapped(object? sender, TappedEventArgs e)
     {

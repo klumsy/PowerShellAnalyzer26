@@ -131,14 +131,24 @@
                   Grid.Row="1"
                   Margin="8,13,8,0"
                   VerticalAlignment="Top"
-                  Spacing="4"
-                  IsHitTestVisible="False"
+                  Spacing="6"
                   IsVisible="{Binding !FileExplorerItems.Count}">
         <TextBlock Text="{Binding WorkspaceFolderPath, Converter={x:Static views:WorkbenchSidebarView.EmptyTitle}}"
                    FontSize="11.5" FontWeight="SemiBold" Foreground="#DBE5EF" TextWrapping="Wrap"/>
-        <TextBlock Text="Use File &gt; Open Folder to browse files here."
+        <TextBlock Text="Browse a workspace to open and edit scripts."
                    IsVisible="{Binding !#ExplorerWorkspacePath.IsVisible}"
                    FontSize="11" Foreground="#9AA9BA" TextWrapping="Wrap"/>
+        <Button x:Name="ExplorerOpenFolderButton"
+                Classes="workbench toolbar"
+                HorizontalAlignment="Left"
+                Click="OnOpenFolderClick"
+                AutomationProperties.Name="Open folder"
+                ToolTip.Tip="Open folder (Ctrl+Shift+O)">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <PathIcon Width="12" Height="12" Foreground="#CFB17C" Data="{StaticResource ExplorerFolderIcon}"/>
+            <TextBlock Text="Open Folder"/>
+          </StackPanel>
+        </Button>
       </StackPanel>
     </Grid>
   </Border>

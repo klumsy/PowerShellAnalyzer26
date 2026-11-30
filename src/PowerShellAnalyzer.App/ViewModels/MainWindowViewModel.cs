@@ -487,14 +487,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await SaveDocumentToPathAsync(document, document.SourcePath, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task SaveSelectedDocumentAsAsync(string filePath, CancellationToken cancellationToken = default)
+    public Task SaveSelectedDocumentAsAsync(string filePath, CancellationToken cancellationToken = default) =>
+        SelectedDocument is { } document ? SaveDocumentAsAsync(document, filePath, cancellationToken) : Task.CompletedTask;
+
+    internal async Task SaveDocumentAsAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken = default)
     {
-        if (SelectedDocument is null || string.IsNullOrWhiteSpace(filePath))
+        if (!Documents.Contains(document) || string.IsNullOrWhiteSpace(filePath))
         {
             return;
         }
 
-        await SaveDocumentToPathAsync(SelectedDocument, filePath, cancellationToken).ConfigureAwait(false);
+        await SaveDocumentToPathAsync(document, filePath, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task SaveAllDocumentsAsync(CancellationToken cancellationToken = default)
@@ -768,7 +771,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var commandText = runspace.CommandText.Trim();
+        var draft = runspace.CommandText;
+        var commandText = draft.Trim();
         if (string.IsNullOrWhiteSpace(commandText))
         {
             return;
@@ -792,7 +796,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 ApplyDebuggerExecutionSummary(runspace, stop, summary, commandText);
-                runspace.CommandText = string.Empty;
+                if (runspace.CommandText == draft)
+                {
+                    runspace.CommandText = string.Empty;
+                }
             });
             await RefreshPromptAsync(runspace).ConfigureAwait(false);
             return;
@@ -801,7 +808,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.AddCommandToHistory(commandText);
         await RunAgainstRunspaceAsync(
             runspace,
-            new ExecutionRequest(commandText, ExecutionKind.SingleLine, commandText, null, AddToHistory: true)).ConfigureAwait(false);
+            new ExecutionRequest(commandText, ExecutionKind.SingleLine, commandText, null, AddToHistory: true),
+            submittedDraft: draft).ConfigureAwait(false);
     }
 
     private async Task RunDocumentAsync()
@@ -1499,7 +1507,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         existing.LastUpdatedFrameIndex = context.FrameIndex;
     }
 
-    private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request)
+    private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null)
     {
         runspace.LastExecutionScriptText = request.ScriptText;
         var reader = await runspace.Session.ExecuteAsync(request).ConfigureAwait(false);
@@ -1510,7 +1518,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.IsBusy = true;
             runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
             StatusText = runspace.StatusText;
-            runspace.CommandText = string.Empty;
+            if (submittedDraft is not null && runspace.CommandText == submittedDraft)
+            {
+                runspace.CommandText = string.Empty;
+            }
         });
 
         _ = Task.Run(() => ConsumeEventsAsync(runspace, reader));
