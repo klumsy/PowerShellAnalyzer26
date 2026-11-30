@@ -23,6 +23,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
 
             WatchRequestVersion++;
             _lastCapture = null;
+            _retainedDisplayState = null;
             SetProperty(ref _expression, value);
             OnPropertyChanged(nameof(Summary));
         }
@@ -32,9 +33,17 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     internal DebugStopInfo? ValueDebuggerStop { get; set; }
 
     private WatchCapture? _lastCapture;
+    private DebuggerWatchEvaluationState? _retainedDisplayState;
 
     internal void RememberCapture() =>
-        _lastCapture = new(DisplayValue, TypeName, EvaluationSource, FrameDisplay, LastUpdatedFrameIndex);
+        _lastCapture = new(DisplayValue, TypeName, EvaluationSource, FrameDisplay, LastUpdatedFrameIndex, EvaluationState);
+
+    internal (string? Value, string? Error) GetCapturedCopyText() => (_retainedDisplayState ?? EvaluationState) switch
+    {
+        DebuggerWatchEvaluationState.Ready when EvaluationSource != DebuggerWatchEvaluationSource.None => (DisplayValue, null),
+        DebuggerWatchEvaluationState.Error => (null, DisplayValue),
+        _ => (null, null)
+    };
 
     internal bool RestorePinnedCapture()
     {
@@ -53,10 +62,12 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         RawValue = null;
         ValueDebuggerStop = null;
         IsStale = true;
+        _retainedDisplayState = capture.State;
         return true;
     }
 
-    private sealed record WatchCapture(string Value, string TypeName, DebuggerWatchEvaluationSource Source, string Frame, int FrameIndex);
+    private sealed record WatchCapture(string Value, string TypeName, DebuggerWatchEvaluationSource Source, string Frame, int FrameIndex,
+        DebuggerWatchEvaluationState State);
 
     private string _status = "Pending";
 
@@ -93,6 +104,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         {
             if (SetProperty(ref _displayValue, value))
             {
+                _retainedDisplayState = null;
                 OnPropertyChanged(nameof(Summary));
             }
         }
@@ -167,6 +179,10 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
         get => _isStale;
         set
         {
+            if (!value)
+            {
+                _retainedDisplayState = null;
+            }
             if (SetProperty(ref _isStale, value))
             {
                 OnPropertyChanged(nameof(SourceText));

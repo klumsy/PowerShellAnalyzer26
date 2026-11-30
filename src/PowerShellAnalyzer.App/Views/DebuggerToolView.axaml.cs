@@ -27,6 +27,8 @@ public partial class DebuggerToolView : UserControl
         InitializeComponent();
         CallStackList.AddHandler(KeyDownEvent, OnCopyDebuggerDetailsKeyDown, RoutingStrategies.Tunnel);
         DebuggerLocalsList.AddHandler(KeyDownEvent, OnCopyDebuggerDetailsKeyDown, RoutingStrategies.Tunnel);
+        WatchList.AddHandler(KeyDownEvent, OnCopyWatchKeyDown, RoutingStrategies.Tunnel);
+        PinnedWatchList.AddHandler(KeyDownEvent, OnCopyWatchKeyDown, RoutingStrategies.Tunnel);
         ViewLocalValueButton.PropertyChanged += (_, change) =>
         {
             if (change.Property == IsVisibleProperty && !ViewLocalValueButton.IsVisible ||
@@ -98,17 +100,27 @@ public partial class DebuggerToolView : UserControl
         if (_watchRunspace is not null)
         {
             _watchRunspace.PinnedWatchEntries.CollectionChanged -= OnPinnedWatchEntriesChanged;
+            _watchRunspace.PropertyChanged -= OnWatchRunspacePropertyChanged;
         }
         _watchRunspace = _owner?.SelectedRunspace;
         if (_watchRunspace is not null)
         {
             _watchRunspace.PinnedWatchEntries.CollectionChanged += OnPinnedWatchEntriesChanged;
+            _watchRunspace.PropertyChanged += OnWatchRunspacePropertyChanged;
         }
         Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
     }
 
     private void OnPinnedWatchEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
+
+    private void OnWatchRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (ReferenceEquals(sender, _watchRunspace) && e.PropertyName == nameof(RunspaceTabViewModel.WatchContextVersion))
+        {
+            _openWatchActions?.Hide();
+        }
+    }
 
     internal bool RevealPinnedWatch(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, Func<bool> canReveal)
     {
@@ -269,7 +281,7 @@ public partial class DebuggerToolView : UserControl
             return;
         }
 
-        if (flyout.Target?.DataContext is not DebuggerWatchEntryViewModel entry ||
+        if (flyout.Target is not Button { DataContext: DebuggerWatchEntryViewModel entry } button ||
             DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } viewModel ||
             !runspace.WatchEntries.Contains(entry))
         {
@@ -282,6 +294,8 @@ public partial class DebuggerToolView : UserControl
         }
 
         _openWatchActions = flyout;
+        var capture = WatchClipboardCapture.From(entry);
+        _watchMenuCopy = new(flyout, button, runspace, entry, runspace.WatchContextVersion, entry.WatchRequestVersion, capture);
         var pinnedIndex = runspace.PinnedWatchEntries.IndexOf(entry);
         // The presenter can already exist when Opening fires. Bind the recycled row's commands.
         foreach (var item in flyout.Items.OfType<MenuItem>())
@@ -301,11 +315,16 @@ public partial class DebuggerToolView : UserControl
             {
                 "MovePinnedWatchUpAction" => pinnedIndex > 0,
                 "MovePinnedWatchDownAction" => pinnedIndex >= 0 && pinnedIndex < runspace.PinnedWatchEntries.Count - 1,
+                "CopyWatchValueAction" => capture.Value is not null,
                 _ => true
             };
             if (item.Name == "PinWatchAction")
             {
                 item.Header = $"{entry.PinButtonText} Watch";
+            }
+            else if (item.Name == "CopyWatchValueAction")
+            {
+                item.Header = capture.IsStale && capture.Value is not null ? "Copy Last Value" : "Copy Value";
             }
         }
     }
@@ -315,6 +334,7 @@ public partial class DebuggerToolView : UserControl
         if (ReferenceEquals(sender, _openWatchActions))
         {
             _openWatchActions = null;
+            _watchMenuCopy = null;
         }
     }
 

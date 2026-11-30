@@ -363,11 +363,13 @@
                       Margin="6,0"
                       Classes="compact-grid"
                       AutomationProperties.Name="Watch expressions"
+                      AutomationProperties.HelpText="With a watch selected, press Ctrl/Cmd+C to copy its captured value, or Ctrl/Cmd+Shift+C for details."
                       ItemsSource="{Binding SelectedRunspace.WatchEntries}"
                       SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry, Mode=OneWay}"
                       SelectionChanged="OnWatchSelectionChanged"
                       AutoGenerateColumns="False"
                       IsReadOnly="True"
+                      ClipboardCopyMode="None"
                       HeadersVisibility="Column"
                       RowHeight="NaN"
                       MaxHeight="216"
@@ -436,6 +438,10 @@
                             <MenuItem Name="PinWatchAction" Header="Pin Watch"/>
                             <MenuItem Name="RefreshWatchAction" Header="Refresh Watch"/>
                             <MenuItem Name="EditWatchAction" Header="Edit Watch"/>
+                            <Separator/>
+                            <MenuItem Name="CopyWatchValueAction" Header="Copy Value" Click="OnCopyWatchMenuClick"/>
+                            <MenuItem Name="CopyWatchDetailsAction" Header="Copy Watch Details" Click="OnCopyWatchMenuClick"/>
+                            <Separator/>
                             <MenuItem Name="RemoveWatchAction" Header="Remove Watch"/>
                           </MenuFlyout>
                         </Button.Flyout>
@@ -467,7 +473,7 @@
                      Margin="6,0"
                      Classes="compact-list debugger-list"
                      AutomationProperties.Name="Pinned watches"
-                     AutomationProperties.HelpText="Pinned watches retain their last captured value. Use the row actions to refresh, edit, move, or unpin."
+                     AutomationProperties.HelpText="Pinned watches retain their last captured value. Use the row actions or press Ctrl/Cmd+C to copy a selected value. Add Shift for details."
                      ItemsSource="{Binding SelectedRunspace.PinnedWatchEntries}"
                      SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry, Mode=OneWay}"
                      SelectionChanged="OnPinnedWatchSelectionChanged"
@@ -498,6 +504,10 @@
                           <MenuItem Name="MovePinnedWatchUpAction" Header="Move Up"/>
                           <MenuItem Name="MovePinnedWatchDownAction" Header="Move Down"/>
                           <MenuItem Name="PinWatchAction" Header="Unpin Watch"/>
+                          <Separator/>
+                          <MenuItem Name="CopyWatchValueAction" Header="Copy Value" Click="OnCopyWatchMenuClick"/>
+                          <MenuItem Name="CopyWatchDetailsAction" Header="Copy Watch Details" Click="OnCopyWatchMenuClick"/>
+                          <Separator/>
                           <MenuItem Name="RemoveWatchAction" Header="Remove Watch"/>
                         </MenuFlyout>
                       </Button.Flyout>

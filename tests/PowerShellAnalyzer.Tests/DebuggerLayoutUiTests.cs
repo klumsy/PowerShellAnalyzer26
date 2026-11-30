@@ -128,9 +128,10 @@ public sealed class DebuggerLayoutUiTests
         await UiTestHost.WaitForAsync(() => flyout.IsOpen);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var items = flyout.Items.Cast<MenuItem>().ToArray();
-            Assert.Equal(new[] { "Unpin Watch", "Refresh Watch", "Edit Watch", "Remove Watch" },
+            var items = flyout.Items.OfType<MenuItem>().ToArray();
+            Assert.Equal(new[] { "Unpin Watch", "Refresh Watch", "Edit Watch", "Copy Value", "Copy Watch Details", "Remove Watch" },
                 items.Select(item => Assert.IsType<string>(item.Header)));
+            Assert.Equal(2, flyout.Items.OfType<Separator>().Count());
             Assert.All(items, item => Assert.Same(entry, item.CommandParameter));
             flyout.Hide();
         });
