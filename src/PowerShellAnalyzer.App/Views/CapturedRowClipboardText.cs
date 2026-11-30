@@ -11,7 +11,7 @@ internal static class CapturedRowClipboardText
     public static string Format(object model, ITreeDataGridSource source) => model switch
     {
         ResultTreeNodeViewModel { Row: { } row } => JoinCells(
-            source.Columns.Select(column => row[column.Header as string ?? string.Empty])),
+            source.Columns.Select(column => row[column.Tag as string ?? string.Empty])),
         ResultTreeNodeViewModel group => group.Label,
         HierarchicalResultNodeViewModel { IsContinuation: true } => string.Empty,
         HierarchicalResultNodeViewModel { UsesKeyValueLayout: true } node => JoinCells([node.Name, node.Contents]),

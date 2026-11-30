@@ -11,16 +11,18 @@ public sealed class ResultTableRow
     }
 
     internal ResultTableRow(object? source, IReadOnlyDictionary<string, string> cells, int outputIndex,
-        IReadOnlyDictionary<string, ResultSortKey>? typedSortKeys)
+        IReadOnlyDictionary<string, ResultSortKey>? typedSortKeys, Type? outputClass = null)
     {
         Source = source;
         _cells = cells;
         _typedSortKeys = typedSortKeys;
         OutputIndex = outputIndex;
+        OutputClass = outputClass;
     }
 
     public object? Source { get; }
     public int OutputIndex { get; }
+    public Type? OutputClass { get; }
 
     public string this[string columnName] =>
         _cells.TryGetValue(columnName, out var value)
@@ -32,7 +34,9 @@ public sealed class ResultTableRow
     public ResultGroupingKey GetGroupingKey(string columnName) => GetSortKey(columnName).ToGroupingKey();
 
     internal ResultSortKey GetSortKey(string columnName) =>
-        _typedSortKeys?.TryGetValue(columnName, out var typed) == true ? typed
+        columnName == ResultTableColumn.OutputClassKey && _cells.TryGetValue(columnName, out var outputClass)
+            ? ResultSortKey.Display(outputClass, OutputClass)
+            : _typedSortKeys?.TryGetValue(columnName, out var typed) == true ? typed
             : _cells.TryGetValue(columnName, out var display) ? ResultSortKey.Display(display)
             : ResultSortKey.Missing;
 }

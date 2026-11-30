@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Tests;
@@ -18,6 +19,41 @@ public sealed class ResultTableProjectionServiceTests
         Assert.Equal(new[] { "Type", "Name", "Status", "Value" }, expanded.Columns);
         Assert.Same(Assert.Single(projection.Rows), expanded.Rows[0]);
         Assert.Equal(new[] { 0, 1, 2 }, expanded.Rows.Select(row => row.OutputIndex));
+    }
+
+    [Fact]
+    public void CapturedClassUsesClrIdentityAndDoesNotConsumeReservedLookingProperties()
+    {
+        var wrapper = PSObject.AsPSObject(new FirstNamespace.Item());
+        wrapper.TypeNames.Insert(0, "Custom.Declared.Type");
+        var names = new[] { "Type", "(Type)", "(None)", "Output class", "Property: Output class" };
+        foreach (var name in names)
+        {
+            wrapper.Properties.Add(new PSNoteProperty(name, name));
+        }
+
+        var projection = new ResultTableProjectionService().Project([wrapper, new SecondNamespace.Item()]);
+        var (first, second) = (projection.Rows[0], projection.Rows[1]);
+        var classKey = ResultTableColumn.OutputClassKey;
+        Assert.Equal(typeof(FirstNamespace.Item), first.OutputClass);
+        Assert.Equal(typeof(SecondNamespace.Item), second.OutputClass);
+        Assert.Equal("Item", first[classKey]);
+        Assert.Equal(first[classKey], second[classKey]);
+        Assert.NotEqual(first.GetGroupingKey(classKey), second.GetGroupingKey(classKey));
+        var keys = names.Select(ResultTableColumn.PropertyKey).ToArray();
+        Assert.Equal(names, keys.Select(key => first[key]));
+        Assert.Equal(projection.Columns.Count, projection.Columns.Select(key => ResultTableColumn.Label(key)).Distinct().Count());
+        Assert.NotEqual(ResultTableColumn.PropertyKey("Type"), ResultTableColumn.PropertyKey("\0Type"));
+    }
+
+    private static class FirstNamespace
+    {
+        internal sealed class Item;
+    }
+
+    private static class SecondNamespace
+    {
+        internal sealed class Item;
     }
 
     private sealed class CountedProperty

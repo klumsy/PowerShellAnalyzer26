@@ -1,12 +1,15 @@
 using System.Management.Automation;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -25,6 +28,103 @@ public sealed class ResultsGroupingFollowUpUiTests
         [pscustomobject]@{ Team='A'; State='Ready'; Score=20 }
         [pscustomobject]@{ Team='B'; State='Ready'; Score=2 }
         """;
+    private const string MixedTypeProperty = """
+        [pscustomobject]@{ Type='Int32'; Name='Backup failed' }
+        [pscustomobject]@{ Type='Info'; Name='Backup completed' }
+        [int]42
+        """;
+
+    [AvaloniaFact]
+    public async Task OutputClassAndTypePropertyAreIndependentInCompactResults()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var ui = new Surface(shell);
+        await ui.RunAsync(MixedTypeProperty, 3);
+
+        Assert.Equal(new Size(700, 560), ui.Window.ClientSize);
+        var groups = ui.Source.Items.ToArray();
+        Assert.Equal(new[] { "Int32", "PSCustomObject" }, groups.Select(group => group.GroupKey));
+        Assert.Equal(2, Assert.Single(groups[0].Children).Row!.OutputIndex);
+        Assert.Equal(new[] { 0, 1 }, groups[1].Children.Select(leaf => leaf.Row!.OutputIndex));
+
+        await UiTestHost.WaitForAsync(() => ui.Row(groups[1])?.TryGetCell(0) is { Bounds.Height: > 0 });
+        ui.Click(ui.Row(groups[1])!.TryGetCell(0)!);
+        var failed = groups[1].Children[0];
+        ui.Press(Key.Right, PhysicalKey.ArrowRight);
+        ui.Press(Key.Right, PhysicalKey.ArrowRight);
+        var originalRow = failed.Row!;
+        Assert.Equal(originalRow.OutputIndex, ui.Runspace.SelectedResultRow?.OutputIndex);
+        Assert.Same(originalRow, ui.Runspace.SelectedResultRow);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(ui.Runspace.SelectedInspectorTarget?.RawValue, originalRow.Source));
+        var inspector = ui.Runspace.SelectedInspectorTarget;
+        ui.Press(Key.C, PhysicalKey.C, RawInputModifiers.Control);
+        Assert.Equal("PSCustomObject\tInt32\tBackup failed\t", await ui.Window.Clipboard!.TryGetTextAsync());
+        Assert.Equal("Output class", ui.Source.Columns[0].Header);
+        Assert.Equal("Type", ui.Source.Columns[1].Header);
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(
+            UiTestHost.FindRequiredDescendant<ScrollViewer>(ui.Grid, "PART_ScrollViewer"), "PART_ContentPresenter");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        var leafCell = ui.Row(failed)!.TryGetCell(1)!;
+        var leafPoint = leafCell.TranslatePoint(default, viewport)!.Value;
+        Assert.InRange(leafPoint.Y, 0, viewport.Bounds.Height - leafCell.Bounds.Height + 1);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(ui.Window, "results-output-class-700.png", shell.ContentRoot)));
+
+        var groupPicker = ui.View.FindControl<ComboBox>("ResultGroupingComboBox")!;
+        ui.Click(groupPicker);
+        await UiTestHost.WaitForAsync(() => groupPicker.IsDropDownOpen &&
+            groupPicker.ContainerFromIndex(2) is { Bounds.Height: > 0 });
+        var classOption = Assert.IsType<ComboBoxItem>(groupPicker.ContainerFromIndex(1));
+        var propertyOption = Assert.IsType<ComboBoxItem>(groupPicker.ContainerFromIndex(2));
+        Assert.Contains(classOption.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Output class");
+        Assert.Contains(propertyOption.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Type");
+        Assert.Equal("Output class", ControlAutomationPeer.CreatePeerForElement(classOption)!.GetName());
+        Assert.Equal("Type", ControlAutomationPeer.CreatePeerForElement(propertyOption)!.GetName());
+        ui.Click(propertyOption);
+        var propertyKey = ResultTableColumn.PropertyKey("Type");
+        Assert.Equal(propertyKey, ui.Runspace.SelectedResultGrouping);
+        Assert.Equal(new[] { "Info", "Int32", "(blank)" }, ui.Source.Items.Select(group => group.GroupKey));
+        Assert.Same(originalRow, ui.Runspace.SelectedResultRow);
+        Assert.Same(inspector, ui.Runspace.SelectedInspectorTarget);
+
+        ui.Runspace.SelectedResultGrouping = RunspaceTabViewModel.TypeResultGrouping;
+        var groupKeys = ui.View.FindControl<Button>("ResultGroupKeysButton")!;
+        ui.Click(groupKeys);
+        var groupContent = (Control)((Flyout)groupKeys.Flyout!).Content!;
+        var thenGroupBy = UiTestHost.FindRequiredDescendant<ComboBox>(groupContent, "ResultThenGroupByComboBox");
+        var keyList = UiTestHost.FindRequiredDescendant<ListBox>(groupContent, "ResultGroupKeyList");
+        await UiTestHost.WaitForAsync(() => keyList.IsKeyboardFocusWithin);
+        Assert.True(thenGroupBy.Focus());
+        ui.Press(Key.Down, PhysicalKey.ArrowDown);
+        Assert.Equal(propertyKey, thenGroupBy.SelectedItem);
+        ui.Press(Key.Tab, PhysicalKey.Tab);
+        Assert.True(UiTestHost.FindRequiredDescendant<Button>(groupContent, "ResultGroupKeyAdd").IsFocused);
+        ui.Press(Key.Space, PhysicalKey.Space);
+        Assert.Equal(new[] { "1. Output class", "2. Type" }, keyList.Items.Cast<string>());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(ui.Window, "results-output-class-keys-700.png", shell.ContentRoot)));
+        ui.Press(Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(ui.Grid.Source, ui.Source) &&
+            groupKeys.Flyout?.IsOpen == false &&
+            ui.Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>().Any(header => Equals(header.Header, "Type")));
+        var propertyHeader = ui.Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
+            .Single(header => Equals(header.Header, "Type"));
+        ui.Click(propertyHeader, modifiers: RawInputModifiers.Shift);
+        Assert.Equal(new ResultSortCriterion[] { new(ResultTableColumn.OutputClassKey), new(propertyKey) },
+            ui.Runspace.ActiveResultSort);
+        Assert.Equal(new[] { "Info", "Int32" }, ui.Source.Items.Single(group => group.GroupKey == "PSCustomObject")
+            .Children.Select(group => group.GroupKey));
+        Assert.Same(originalRow, ui.Runspace.SelectedResultRow);
+        Assert.Same(inspector, ui.Runspace.SelectedInspectorTarget);
+
+        await ui.RunAsync("[pscustomobject]@{ Name='No custom type' }; [int]42", 2);
+        Assert.Equal(RunspaceTabViewModel.TypeResultGrouping, Assert.Single(ui.Runspace.ActiveResultGroupKeys));
+        Assert.Equal(new ResultSortCriterion(ResultTableColumn.OutputClassKey), Assert.Single(ui.Runspace.ActiveResultSort));
+        Assert.Null(ui.Runspace.SelectedResultRow);
+        await ui.RunAsync(MixedTypeProperty, 3);
+        Assert.Equal(new[] { RunspaceTabViewModel.TypeResultGrouping, propertyKey }, ui.Runspace.ActiveResultGroupKeys);
+        Assert.Equal(new ResultSortCriterion[] { new(ResultTableColumn.OutputClassKey), new(propertyKey) },
+            ui.Runspace.ActiveResultSort);
+        Assert.Null(ui.Runspace.SelectedResultRow);
+    }
 
     [AvaloniaFact]
     public async Task DeferredBucketStaysDistinctFromBlankAndLiteralWithoutRunningGetter()
@@ -88,7 +188,8 @@ public sealed class ResultsGroupingFollowUpUiTests
         Assert.DoesNotContain(ui.Source.Rows, row => ReferenceEquals(row.Model, ready));
 
         var first = ui.Source;
-        var typeHeader = ui.Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>().Single(header => Equals(header.Header, "Type"));
+        var typeHeader = ui.Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
+            .Single(header => Equals(header.Header, "Output class"));
         ui.Click(typeHeader, MouseButton.Right);
         await UiTestHost.WaitForAsync(() => ui.Grid.ContextMenu?.IsOpen == true);
         var menu = ui.Grid.ContextMenu!;
@@ -173,17 +274,17 @@ public sealed class ResultsGroupingFollowUpUiTests
         public TreeDataGridRow? Row(ResultTreeNodeViewModel model) => Grid.GetVisualDescendants().OfType<TreeDataGridRow>()
             .FirstOrDefault(row => row.IsEffectivelyVisible && ReferenceEquals(row.Model, model));
 
-        public void Click(Control control, MouseButton button = MouseButton.Left)
+        public void Click(Control control, MouseButton button = MouseButton.Left, RawInputModifiers modifiers = RawInputModifiers.None)
         {
             var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, Window)!.Value;
-            Window.MouseDown(point, button);
-            Window.MouseUp(point, button);
+            Window.MouseDown(point, button, modifiers);
+            Window.MouseUp(point, button, modifiers);
         }
 
-        public void Press(Key key, PhysicalKey physical)
+        public void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
         {
-            Window.KeyPress(key, RawInputModifiers.None, physical, null);
-            Window.KeyRelease(key, RawInputModifiers.None, physical, null);
+            Window.KeyPress(key, modifiers, physical, null);
+            Window.KeyRelease(key, modifiers, physical, null);
         }
     }
 }

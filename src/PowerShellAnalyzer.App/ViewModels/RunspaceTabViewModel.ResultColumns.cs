@@ -66,7 +66,7 @@ public sealed partial class RunspaceTabViewModel
 
         foreach (var column in GroupedResultsTreeSource.Columns)
         {
-            if (column.Header is not string name)
+            if (column.Tag is not string name)
             {
                 continue;
             }
@@ -87,7 +87,7 @@ public sealed partial class RunspaceTabViewModel
     {
         for (var index = 0; index < columns.Count; index++)
         {
-            if (columns[index].Header is string name && _groupedResultColumnWidths.TryGetValue(name, out var width))
+            if (columns[index].Tag is string name && _groupedResultColumnWidths.TryGetValue(name, out var width))
             {
                 columns.SetColumnWidth(index, width);
             }

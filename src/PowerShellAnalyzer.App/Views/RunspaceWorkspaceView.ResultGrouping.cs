@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -62,7 +63,7 @@ public partial class RunspaceWorkspaceView
         _refreshingResultGroupFlyout = true;
         try
         {
-            var labels = keys.Select((key, index) => $"{index + 1}. {RunspaceTabViewModel.ResultGroupColumnLabel(key)}" +
+            var labels = keys.Select((key, index) => $"{index + 1}. {ResultTableColumn.Label(key)}" +
                 (owner.ResultGroupingOptions.Contains(key) ? "" : " (not in this output)")).ToArray();
             if (!ResultGroupKeyList.Items.Cast<string>().SequenceEqual(labels))
             {

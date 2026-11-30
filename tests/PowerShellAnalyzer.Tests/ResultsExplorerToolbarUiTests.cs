@@ -71,8 +71,8 @@ public sealed class ResultsExplorerToolbarUiTests
         if (compact)
         {
             Assert.Contains("compact-actions", toolbar.Classes);
-            AssertLabelFits(group, "Type");
-            AssertLabelFits(sort, "Type");
+            AssertLabelFits(group, "Class");
+            AssertLabelFits(sort, "Class");
             AssertIconFits(group);
             AssertIconFits(sort);
             AssertIconFits(hierarchy);
@@ -82,8 +82,8 @@ public sealed class ResultsExplorerToolbarUiTests
         {
             AssertLabelFits(group, "Group");
             AssertLabelFits(sort, "Sort");
-            AssertLabelFits(group, ": Type");
-            AssertLabelFits(sort, ": Type");
+            AssertLabelFits(group, ": Class");
+            AssertLabelFits(sort, ": Class");
         }
         runspace.SelectedResultGrouping = "Name";
         runspace.SelectedResultSortColumn = "Count";

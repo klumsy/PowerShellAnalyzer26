@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -21,10 +22,10 @@ public partial class RunspaceWorkspaceView
     private void OnResultsToolbarSizeChanged(object? sender, SizeChangedEventArgs e) =>
         ResultsExplorerToolbar.Classes.Set("compact-actions", e.NewSize.Width is > 0 and < CompactResultsActionsWidth);
 
-    public static IValueConverter ResultGroupingLabel { get; } = new FuncValueConverter<string, string>(grouping =>
-        grouping is RunspaceTabViewModel.TypeResultGrouping or RunspaceTabViewModel.NoResultGrouping
-            ? grouping[1..^1]
-            : grouping ?? string.Empty);
+    public static IValueConverter ResultColumnLabel { get; } = new FuncValueConverter<string, string>(
+        key => key is null ? string.Empty : ResultTableColumn.Label(key));
+    public static IValueConverter CompactResultColumnLabel { get; } = new FuncValueConverter<string, string>(
+        key => key is null ? string.Empty : ResultTableColumn.Label(key, compact: true));
 
     private void ConfigureResultRowActions(TreeDataGrid grid)
     {

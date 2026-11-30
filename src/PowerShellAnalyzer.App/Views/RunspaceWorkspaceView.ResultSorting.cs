@@ -47,13 +47,13 @@ public partial class RunspaceWorkspaceView
         if (e.Source is TreeDataGridColumnHeader
             {
                 PointerClickModifiers: KeyModifiers.Shift,
-                Header: string column,
+                Header: string label,
                 ColumnIndex: >= 0 and var index
             } header &&
             _trackedRunspace is { } runspace && IsActiveResultGrid(ResultsTreeGrid, runspace) &&
             runspace.GroupedResultsTreeSource is { Columns: { } columns } source &&
             ReferenceEquals(ResultsTreeGrid.Source, source) && index < columns.Count &&
-            Equals(columns[index].Header, column))
+            Equals(columns[index].Header, label) && columns[index].Tag is string column)
         {
             e.Handled = true;
             SortFromResultHeader(runspace, source, header, column, index);
@@ -104,7 +104,8 @@ public partial class RunspaceWorkspaceView
                     if (grid.ColumnHeadersPresenter is not { } presenter || !ReferenceEquals(presenter.Items, next.Columns) ||
                         presenter.TryGetElement(index) is not TreeDataGridColumnHeader { IsEffectivelyVisible: true,
                             Bounds.Width: > 0, Bounds.Height: > 0 } target ||
-                        target.ColumnIndex != index || !Equals(target.Header, column) ||
+                        target.ColumnIndex != index || index >= next.Columns.Count ||
+                        !Equals(next.Columns[index].Tag, column) || !Equals(target.Header, next.Columns[index].Header) ||
                         presenter.FindAncestorOfType<ScrollViewer>() is not { } viewer ||
                         target.TranslatePoint(default, viewer) is not { } point ||
                         point.X >= viewer.Viewport.Width || point.X + target.Bounds.Width <= 0)
@@ -167,7 +168,7 @@ public partial class RunspaceWorkspaceView
         _refreshingResultSortFlyout = true;
         try
         {
-            var labels = keys.Select((key, index) => $"{index + 1}. {key.Column}  ({Direction(key)})").ToArray();
+            var labels = keys.Select((key, index) => $"{index + 1}. {ResultTableColumn.Label(key.Column)}  ({Direction(key)})").ToArray();
             if (!ResultSortKeyList.Items.Cast<string>().SequenceEqual(labels))
             {
                 ResultSortKeyList.ItemsSource = labels;

@@ -220,6 +220,10 @@
       <Setter Property="Width" Value="8"/>
       <Setter Property="Margin" Value="0,0,3,0"/>
     </Style>
+    <Style Selector="ComboBox.result-key-options ComboBoxItem">
+      <Setter Property="AutomationProperties.Name"
+              Value="{ReflectionBinding Content, RelativeSource={RelativeSource Self}, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"/>
+    </Style>
     <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ToggleButton.results-mode">
       <Setter Property="MinWidth" Value="28"/>
       <Setter Property="Padding" Value="4,2"/>
@@ -566,15 +570,20 @@
                     MaxWidth="630" HorizontalAlignment="Left"
                     IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
                 <ComboBox x:Name="ResultGroupingComboBox"
-                          Classes="workbench-input result-field"
+                          Classes="workbench-input result-field result-key-options"
                           MinWidth="0"
                           Padding="5,1,0,1"
                           VerticalAlignment="Center"
                           AutomationProperties.Name="Group results by"
-                          AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group by: {0}'}"
-                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group by: {0}'}"
+                          AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Group by: {0}'}"
+                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Group by: {0}'}"
                           ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
                           SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"/>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
                   <ComboBox.SelectionBoxItemTemplate>
                     <DataTemplate x:DataType="x:String">
                       <DockPanel>
@@ -583,24 +592,29 @@
                                   Width="10" Height="10" Margin="0,0,1,0"/>
                         <Panel ClipToBounds="True">
                           <TextBlock Classes="results-wide-content" FontSize="10" TextTrimming="CharacterEllipsis"
-                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat=': {0}'}"/>
+                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.CompactResultColumnLabel}, StringFormat=': {0}'}"/>
                           <TextBlock Classes="results-compact-content" FontSize="10" TextTrimming="CharacterEllipsis"
-                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}}"/>
+                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.CompactResultColumnLabel}}"/>
                         </Panel>
                       </DockPanel>
                     </DataTemplate>
                   </ComboBox.SelectionBoxItemTemplate>
                 </ComboBox>
                 <ComboBox x:Name="ResultSortComboBox" Grid.Column="1"
-                          Classes="workbench-input result-field"
+                          Classes="workbench-input result-field result-key-options"
                           MinWidth="0"
                           Padding="5,1,0,1"
                           VerticalAlignment="Center"
                           AutomationProperties.Name="Sort results by"
-                          AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultSortColumn, StringFormat='Sort by: {0}'}"
-                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn, StringFormat='Sort by: {0}'}"
+                          AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultSortColumn, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Sort by: {0}'}"
+                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn, Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}, StringFormat='Sort by: {0}'}"
                           ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
                           SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"/>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
                   <ComboBox.SelectionBoxItemTemplate>
                     <DataTemplate x:DataType="x:String">
                       <DockPanel>
@@ -608,8 +622,10 @@
                         <PathIcon DockPanel.Dock="Left" Classes="results-compact-content" Data="{StaticResource ResultsSortGlyph}"
                                   Width="10" Height="10" Margin="0,0,1,0"/>
                         <Panel ClipToBounds="True">
-                          <TextBlock Classes="results-wide-content" FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding StringFormat=': {0}'}"/>
-                          <TextBlock Classes="results-compact-content" FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding}"/>
+                          <TextBlock Classes="results-wide-content" FontSize="10" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.CompactResultColumnLabel}, StringFormat=': {0}'}"/>
+                          <TextBlock Classes="results-compact-content" FontSize="10" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.CompactResultColumnLabel}}"/>
                         </Panel>
                       </DockPanel>
                     </DataTemplate>
@@ -659,14 +675,15 @@
                                   AutomationProperties.Name="Remove selected key" Click="OnResultSortRemoveClick"/>
                         </StackPanel>
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-                          <ComboBox x:Name="ResultThenByComboBox" Classes="workbench-input" MinWidth="0"
+                          <ComboBox x:Name="ResultThenByComboBox" Classes="workbench-input result-key-options" MinWidth="0"
                                     MaxDropDownHeight="160" PlaceholderText="Then by"
                                     AutomationProperties.Name="Then by"
                                     SelectionChanged="OnResultSortSelectionChanged">
                             <ComboBox.ItemTemplate>
                               <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{Binding}" MaxWidth="175" TextTrimming="CharacterEllipsis"
-                                           ToolTip.Tip="{Binding}"/>
+                                <TextBlock Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"
+                                           MaxWidth="175" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"/>
                               </DataTemplate>
                             </ComboBox.ItemTemplate>
                           </ComboBox>
@@ -710,14 +727,15 @@
                                   AutomationProperties.Name="Remove group key" Click="OnResultGroupRemoveClick"/>
                         </StackPanel>
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-                          <ComboBox x:Name="ResultThenGroupByComboBox" Classes="workbench-input" MinWidth="0"
+                          <ComboBox x:Name="ResultThenGroupByComboBox" Classes="workbench-input result-key-options" MinWidth="0"
                                     MaxDropDownHeight="160" PlaceholderText="Then group by"
                                     AutomationProperties.Name="Then group by"
                                     SelectionChanged="OnResultGroupSelectionChanged">
                             <ComboBox.ItemTemplate>
                               <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}}"
-                                           MaxWidth="175" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}"/>
+                                <TextBlock Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"
+                                           MaxWidth="175" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultColumnLabel}}"/>
                               </DataTemplate>
                             </ComboBox.ItemTemplate>
                           </ComboBox>

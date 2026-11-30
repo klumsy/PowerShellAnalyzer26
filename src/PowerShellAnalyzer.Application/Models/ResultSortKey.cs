@@ -27,7 +27,8 @@ internal readonly struct ResultSortKey
     public static ResultSortKey ReadError => new(Kind.ReadError);
     private bool IsUnavailable => _kind is Kind.Missing or Kind.Deferred or Kind.ReadError;
 
-    public static ResultSortKey Display(string text) => new(Kind.Display, display: text);
+    public static ResultSortKey Display(string text, Type? groupingType = null) =>
+        new(Kind.Display, display: text, groupingType: groupingType);
 
     public static ResultSortKey? CaptureTyped(object? value, string display)
     {

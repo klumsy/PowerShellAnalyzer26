@@ -13,8 +13,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class RunspaceTabViewModel : ViewModelBase
 {
-    public const string NoResultGrouping = "(None)";
-    public const string TypeResultGrouping = "(Type)";
+    public const string NoResultGrouping = ResultTableColumn.NoGrouping;
+    public const string TypeResultGrouping = ResultTableColumn.GroupByOutputClass;
     internal const string ChartEmptySummary = "Run a command that returns numbers or objects with numeric properties.";
 
     public RunspaceTabViewModel(string name, IPowerShellSession session)

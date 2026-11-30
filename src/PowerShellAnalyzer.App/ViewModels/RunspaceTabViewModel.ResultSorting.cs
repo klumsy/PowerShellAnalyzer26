@@ -4,7 +4,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class RunspaceTabViewModel
 {
-    private static readonly ResultSortCriterion DefaultResultSort = new("Type");
+    private static readonly ResultSortCriterion DefaultResultSort = new(ResultTableColumn.OutputClassKey);
     private ResultSortCriterion[] _preferredResultSort = [DefaultResultSort];
     private ResultSortCriterion[] _activeResultSort = [DefaultResultSort];
     private bool _updatingSortColumns;

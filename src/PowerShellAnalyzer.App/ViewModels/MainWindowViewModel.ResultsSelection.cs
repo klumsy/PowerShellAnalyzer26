@@ -393,7 +393,7 @@ public sealed partial class MainWindowViewModel
         var sortByColumn = runspace.ActiveResultSort.ToDictionary(key => key.Column, StringComparer.Ordinal);
         foreach (var column in source.Columns)
         {
-            if (column.Header is string name && sortByColumn.TryGetValue(name, out var key))
+            if (column.Tag is string name && sortByColumn.TryGetValue(name, out var key))
             {
                 column.SortDirection = key.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
             }

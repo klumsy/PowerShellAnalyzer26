@@ -276,7 +276,7 @@ public sealed class ResultsExplorerMultiSortUiTests
         await OpenAsync();
         Assert.Null(thenBy.SelectedItem);
         Assert.False(add.IsEnabled);
-        Assert.Equal("1. Type  (Asc)", Assert.Single(keys.Items));
+        Assert.Equal("1. Output class  (Asc)", Assert.Single(keys.Items));
 
         async Task OpenAsync()
         {

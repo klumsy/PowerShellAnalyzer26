@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -85,14 +86,15 @@ public partial class RunspaceWorkspaceView
         var choices = new List<(string Name, MenuItem Item)>();
         foreach (var name in names)
         {
+            var label = ResultTableColumn.Label(name);
             var item = new MenuItem
             {
-                Header = new TextBlock { Text = name, MaxWidth = 240, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis },
+                Header = new TextBlock { Text = label, MaxWidth = 240, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis },
                 ToggleType = MenuItemToggleType.CheckBox,
                 StaysOpenOnClick = true,
             };
-            AutomationProperties.SetName(item, name);
-            ToolTip.SetTip(item, name);
+            AutomationProperties.SetName(item, label);
+            ToolTip.SetTip(item, label);
             item.Click += (_, _) =>
             {
                 if (IsCurrent())

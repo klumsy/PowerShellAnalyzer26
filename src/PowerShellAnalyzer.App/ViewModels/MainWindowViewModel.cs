@@ -3662,7 +3662,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else
         {
-            var groupingLabel = $"Grouped by {string.Join(", then ", runspace.ActiveResultGroupKeys.Select(RunspaceTabViewModel.ResultGroupColumnLabel))}";
+            var groupingLabel = $"Grouped by {string.Join(", then ", runspace.ActiveResultGroupKeys.Select(key => ResultTableColumn.Label(key, compact: true)))}";
             var selectedGroupCount = runspace.SelectedResultGroup?.Count ?? 0;
             runspace.ResultSummaryText = string.IsNullOrWhiteSpace(groupLabel) || runspace.SelectedResultRow is not null
                 ? $"{totalCount} row{(totalCount == 1 ? string.Empty : "s")} across {groupCount} group{(groupCount == 1 ? string.Empty : "s")}. {groupingLabel}."
@@ -3949,28 +3949,28 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         source.Columns.Add(
             new HierarchicalExpanderColumn<ResultTreeNodeViewModel>(
                 new TextColumn<ResultTreeNodeViewModel, string>(
-                    firstColumn,
+                    ResultTableColumn.Label(firstColumn),
                     node => node.GetCell(firstColumn, firstColumn),
                     width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: false, 0),
                     options: new TextColumnOptions<ResultTreeNodeViewModel>
                     {
                         IsTextSearchEnabled = true,
                         MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: false, 0))
-                    }),
+                    }) { Tag = firstColumn },
                 node => node.Children));
 
         foreach (var column in columnNames.Skip(1))
         {
             source.Columns.Add(
                 new TextColumn<ResultTreeNodeViewModel, string>(
-                    column,
+                    ResultTableColumn.Label(column),
                     node => node.GetCell(column, firstColumn),
                     width: RunspaceTabViewModel.DefaultResultColumnWidth(hierarchical: false, 1),
                     options: new TextColumnOptions<ResultTreeNodeViewModel>
                     {
                         IsTextSearchEnabled = true,
                         MinWidth = new GridLength(RunspaceTabViewModel.MinimumResultColumnWidth(hierarchical: false, 1))
-                    }));
+                    }) { Tag = column });
         }
 
         return source;
@@ -4081,9 +4081,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 return rows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));
             }
 
-            var column = RunspaceTabViewModel.ResultGroupColumnLabel(runspace.ActiveResultGroupKeys[depth]);
+            var column = RunspaceTabViewModel.ResultGroupColumnKey(runspace.ActiveResultGroupKeys[depth]);
             var buckets = rows.GroupBy(row => row.GetGroupingKey(column))
-                .Select(group => (Rows: group, Caption: GroupCaption(group.Key, group.MinBy(row => row.OutputIndex)![column])))
+                .Select(group => (Rows: group, First: group.MinBy(row => row.OutputIndex)!))
+                .Select(bucket => (bucket.Rows, bucket.First, Caption: GroupCaption(bucket.Rows.Key, bucket.First[column])))
                 .ToArray();
             var repeatedCaptions = buckets.GroupBy(bucket => bucket.Caption, StringComparer.Ordinal)
                 .Where(captions => captions.Count() > 1).Select(captions => captions.Key).ToHashSet(StringComparer.Ordinal);
@@ -4108,7 +4109,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 var name = bucket.Caption;
                 if (repeatedCaptions.Contains(name))
                 {
-                    var qualified = $"{name} ({group.Key.KindLabel})";
+                    var qualifier = column == ResultTableColumn.OutputClassKey
+                        ? bucket.First.OutputClass?.FullName ?? group.Key.KindLabel : group.Key.KindLabel;
+                    var qualified = $"{name} ({qualifier})";
                     name = qualified;
                     for (var ordinal = 2; !usedCaptions.Add(name); ordinal++)
                     {
@@ -4117,7 +4120,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
                 var count = group.Count();
                 var label = $"{name} ({count} item{(count == 1 ? string.Empty : "s")})";
-                return new ResultTreeNodeViewModel($"{column} : {label}", groupKey: name,
+                return new ResultTreeNodeViewModel($"{ResultTableColumn.Label(column)} : {label}", groupKey: name,
                     children: BuildLevel(group, depth + 1, path), displayLabel: label)
                 {
                     GroupPath = path,

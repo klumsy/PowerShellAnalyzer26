@@ -18,18 +18,19 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         ArgumentNullException.ThrowIfNull(values);
 
         var rows = previous is { Rows.Count: > 0 } ? new List<ResultTableRow>(previous.Rows) : [];
-        var columns = rows.Count > 0 ? new List<string>(previous!.Columns) : ["Type"];
+        var columns = rows.Count > 0 ? new List<string>(previous!.Columns) : [ResultTableColumn.OutputClassKey];
 
         foreach (var value in values)
         {
+            var outputClass = value is PSObject wrapper ? wrapper.BaseObject?.GetType() ?? typeof(PSObject) : value?.GetType();
             RowCells cells;
             try
             {
-                cells = BuildCells(value);
+                cells = BuildCells(value, outputClass?.Name ?? "null");
             }
             catch (Exception error)
             {
-                cells = new RowCells(DescribeType(value));
+                cells = new RowCells(outputClass?.Name ?? "null");
                 cells.Set("Value", new($"<error: {error.Message}>", ResultSortKey.ReadError));
             }
             foreach (var key in cells.Display.Keys)
@@ -45,7 +46,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 }
             }
 
-            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys));
+            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys, outputClass));
         }
 
         if (columns.Count == 1)
@@ -56,9 +57,9 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         return new ResultTableProjection(columns, rows);
     }
 
-    private static RowCells BuildCells(object? value)
+    private static RowCells BuildCells(object? value, string outputClass)
     {
-        var cells = new RowCells(DescribeType(value));
+        var cells = new RowCells(outputClass);
 
         foreach (var property in DescribeProperties(value))
         {
@@ -67,7 +68,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 break;
             }
 
-            cells.Set(property.Key, property.Value);
+            cells.Set(ResultTableColumn.PropertyKey(property.Key), property.Value);
         }
 
         if (cells.Display.Count == 1)
@@ -136,9 +137,10 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 
     private readonly record struct ProjectedCell(string Display, ResultSortKey? SortKey);
 
-    private sealed class RowCells(string type)
+    private sealed class RowCells(string outputClass)
     {
-        public Dictionary<string, string> Display { get; } = new(StringComparer.Ordinal) { ["Type"] = type };
+        public Dictionary<string, string> Display { get; } =
+            new(StringComparer.Ordinal) { [ResultTableColumn.OutputClassKey] = outputClass };
         public Dictionary<string, ResultSortKey>? SortKeys { get; private set; }
 
         public void Set(string name, ProjectedCell cell)
@@ -213,18 +215,4 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         _ => value?.ToString() ?? "<null>"
     };
 
-    private static string DescribeType(object? value)
-    {
-        if (value is null)
-        {
-            return "null";
-        }
-
-        if (value is PSObject psObject)
-        {
-            return psObject.BaseObject?.GetType().Name ?? nameof(PSObject);
-        }
-
-        return value.GetType().Name;
-    }
 }

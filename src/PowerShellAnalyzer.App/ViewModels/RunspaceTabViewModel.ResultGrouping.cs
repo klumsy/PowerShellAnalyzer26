@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class RunspaceTabViewModel
@@ -26,7 +28,7 @@ public sealed partial class RunspaceTabViewModel
 
     public bool IsResultGroupingActive => _activeResultGroupKeys.Length > 0;
 
-    internal static string ResultGroupColumnLabel(string key) => key == TypeResultGrouping ? "Type" : key;
+    internal static string ResultGroupColumnKey(string key) => key == TypeResultGrouping ? ResultTableColumn.OutputClassKey : key;
 
     internal void SetResultGroupingKeys(IEnumerable<string> keys)
     {
@@ -46,7 +48,7 @@ public sealed partial class RunspaceTabViewModel
     internal void UpdateResultGroupingOptions(IReadOnlyList<string> columns)
     {
         string[] options = [NoResultGrouping, TypeResultGrouping, .. columns.Where(column =>
-            column is not ("Type" or NoResultGrouping or TypeResultGrouping))];
+            column != ResultTableColumn.OutputClassKey)];
         if (ResultGroupingOptions.SequenceEqual(options, StringComparer.Ordinal))
         {
             return;

@@ -37,7 +37,7 @@ public sealed class ResultsColumnVisibilityUiTests
         window.Height = window.MinHeight;
         var viewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(grid, "PART_ScrollViewer");
         await UiTestHost.WaitForAsync(() => viewer.Viewport.Width is > 240 and < 263);
-        var header = grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>().Single(item => Equals(item.Header, "Type"));
+        var header = grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>().Single(item => Equals(item.Header, "Output class"));
         Click(header);
         await UiTestHost.WaitForAsync(() => header.IsKeyboardFocusWithin);
         window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
@@ -50,7 +50,7 @@ public sealed class ResultsColumnVisibilityUiTests
         await UiTestHost.WaitForAsync(() => grid.Source?.Columns is { Count: 2 } columns &&
             columns.All(column => double.IsFinite(column.ActualWidth)));
         var displayed = grid.Source!.Columns;
-        Assert.Equal("Type", displayed[0].Header);
+        Assert.Equal("Output class", displayed[0].Header);
         Assert.Equal("Name", displayed[1].Header);
         var expectedWidth = Math.Max(252, viewer.Viewport.Width);
         Assert.InRange(displayed[0].ActualWidth + displayed[1].ActualWidth, expectedWidth - 1, expectedWidth + 1);
@@ -90,17 +90,17 @@ public sealed class ResultsColumnVisibilityUiTests
         var selected = first.SelectedResultRow;
         var inspector = first.SelectedInspectorTarget;
 
-        var typeHeader = await FindHeaderAsync("Type");
+        var typeHeader = await FindHeaderAsync("Output class");
         Assert.True(typeHeader.Focus());
         window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
         var menu = grid.ContextMenu!;
         Assert.All(menu.Items.OfType<MenuItem>().Where(item => item.ToggleType == MenuItemToggleType.CheckBox),
             item => Assert.True(item.IsChecked));
-        await ClickMenuItemAsync(ColumnChoice(menu, "Type"));
+        await ClickMenuItemAsync(ColumnChoice(menu, "Output class"));
         await UiTestHost.WaitForAsync(() => DisplayedColumns().FirstOrDefault() == "Name");
         Assert.True(menu.IsOpen);
-        Assert.False(ColumnChoice(menu, "Type").IsChecked);
+        Assert.False(ColumnChoice(menu, "Output class").IsChecked);
         Assert.Equal(RunspaceTabViewModel.TypeResultGrouping, first.SelectedResultGrouping);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-column-picker-280.png", shell.ContentRoot)));
 
@@ -122,7 +122,7 @@ public sealed class ResultsColumnVisibilityUiTests
         await vm.NewRunspaceCommand.ExecuteAsync(null);
         var second = Assert.IsType<RunspaceTabViewModel>(vm.SelectedRunspace);
         await LoadResultsAsync(second);
-        Assert.Equal(["Type", "Name", "Score"], DisplayedColumns());
+        Assert.Equal(["Output class", "Name", "Score"], DisplayedColumns());
         vm.SelectedRunspace = first;
         await LoadResultsAsync(first);
         Assert.Equal(["Name"], DisplayedColumns());
@@ -132,7 +132,7 @@ public sealed class ResultsColumnVisibilityUiTests
         await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
         var restore = Assert.Single(grid.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Show All Columns"));
         await ClickMenuItemAsync(restore);
-        await UiTestHost.WaitForAsync(() => DisplayedColumns().SequenceEqual(["Type", "Name", "Score"]));
+        await UiTestHost.WaitForAsync(() => DisplayedColumns().SequenceEqual(["Output class", "Name", "Score"]));
 
         async Task LoadResultsAsync(RunspaceTabViewModel runspace)
         {
