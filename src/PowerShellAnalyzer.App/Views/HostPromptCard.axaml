@@ -32,8 +32,18 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
         </Grid>
+        <ScrollViewer x:Name="HostPromptStructuredScroll" Grid.ColumnSpan="3" MaxHeight="128"
+                      IsVisible="False" Focusable="True" IsTabStop="False" AllowAutoHide="False"
+                      BringIntoViewOnFocusChange="True" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      AutomationProperties.AutomationId="HostPromptStructuredScroll" AutomationProperties.Name="PowerShell prompt fields"
+                      AutomationProperties.HelpText="Tab through the fields. To submit with the keyboard, focus Send and press Enter.">
+          <StackPanel x:Name="HostPromptStructuredFields" Spacing="5" Margin="0,0,3,1"/>
+        </ScrollViewer>
         <TextBlock x:Name="CredentialError" Grid.Row="1" Text="Credentials not accepted." FontSize="11"
                    Foreground="#FCA5A5" TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="False"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="HostPromptStructuredError" Grid.Row="1" Text="Input not accepted. Check the fields."
+                   FontSize="11" Foreground="#FCA5A5" TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="False"
                    AutomationProperties.LiveSetting="Polite"/>
         <Button x:Name="HostPromptSend" Grid.Column="1" Classes="workbench toolbar" Padding="7,2"
                 Content="Send" ToolTip.Tip="Send input to PowerShell" Click="OnSend"/>

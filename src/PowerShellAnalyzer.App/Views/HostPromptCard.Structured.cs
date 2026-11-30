@@ -1,0 +1,364 @@
+using System.Globalization;
+using System.Security;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class HostPromptCard
+{
+    private const string EnterValue = "Enter value";
+    private const string UseDefault = "Use default";
+    private const string OmitValue = "Omit";
+    private const string FalseValue = "False";
+    private const string TrueValue = "True";
+
+    private readonly List<StructuredRow> _structuredRows = [];
+
+    private Control FirstStructuredInput => _structuredRows.Count == 0
+        ? HostPromptStructuredScroll : _structuredRows[0].FirstControl;
+
+    private void SetStructuredFields(IReadOnlyList<HostPromptField> fields)
+    {
+        HostPromptStructuredFields.Children.Clear();
+        _structuredRows.Clear();
+        HostPromptStructuredScroll.IsVisible = _shown?.Kind == HostPromptKind.Structured;
+        HostPromptStructuredScroll.ScrollToHome();
+
+        for (var index = 0; index < fields.Count; index++)
+        {
+            AddStructuredField(fields[index], index);
+        }
+    }
+
+    private void AddStructuredField(HostPromptField field, int index)
+    {
+        var suffix = index.ToString(CultureInfo.InvariantCulture);
+        var label = string.IsNullOrWhiteSpace(field.Label) ? field.Name : field.Label;
+        var help = string.IsNullOrWhiteSpace(field.Help) ? null : field.Help;
+        var isBoolean = field.Kind == HostPromptFieldKind.Boolean;
+        var isSecret = field.Kind == HostPromptFieldKind.SecureText;
+        var row = new StackPanel { Spacing = 2 };
+        var heading = new TextBlock
+        {
+            Text = field.IsRequired ? $"{label} (required)" : label,
+            FontSize = 11, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        ToolTip.SetTip(heading, WrappedTip(heading.Text!));
+        row.Children.Add(heading);
+        if (help is not null)
+        {
+            var helpText = new TextBlock
+            {
+                Text = help, FontSize = 10.5, Opacity = 0.8, TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            ToolTip.SetTip(helpText, WrappedTip(help));
+            row.Children.Add(helpText);
+        }
+
+        ComboBox? choice = null;
+        if (isBoolean || field.HasDefault || !field.IsRequired)
+        {
+            List<string> options = isBoolean ? [FalseValue, TrueValue] : [EnterValue];
+            if (field.HasDefault)
+            {
+                options.Add(UseDefault);
+            }
+            else if (!field.IsRequired)
+            {
+                options.Add(OmitValue);
+            }
+
+            choice = new ComboBox
+            {
+                ItemsSource = options, SelectedIndex = isBoolean ? -1 : 0,
+                PlaceholderText = "Choose True or False", FontSize = 11,
+                Padding = new Thickness(4, 1), MinWidth = 0, MaxDropDownHeight = 136,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            choice.Classes.Add("workbench-input");
+            SetFieldAutomation(choice, $"HostPromptFieldChoice{suffix}", isBoolean ? label : $"{label} response mode",
+                help, field.IsRequired);
+            row.Children.Add(choice);
+        }
+
+        TextBox? input = null;
+        IntegerFeedback? integerFeedback = null;
+        if (!isBoolean)
+        {
+            var inputHint = field.Kind switch
+            {
+                HostPromptFieldKind.Int32 => "Enter a 32-bit whole number",
+                HostPromptFieldKind.SecureText => "Enter secure text",
+                _ => null
+            };
+            input = new TextBox
+            {
+                Text = string.Empty, MinWidth = 0, MaxLength = HostPromptRequest.MaximumInputLength,
+                IsUndoEnabled = false, PasswordChar = isSecret ? '\u25CF' : default, PlaceholderText = inputHint
+            };
+            input.Classes.Add("workbench-input");
+            var inputHelp = help ?? inputHint;
+            SetFieldAutomation(input, $"HostPromptFieldInput{suffix}", label, inputHelp, field.IsRequired);
+            if (field.Kind == HostPromptFieldKind.Int32)
+            {
+                integerFeedback = new IntegerFeedback(input, $"HostPromptFieldError{suffix}", inputHelp!);
+            }
+            row.Children.Add((Control?)integerFeedback?.Panel ?? input);
+        }
+
+        var structuredRow = new StructuredRow(choice, input, isSecret, integerFeedback);
+        _structuredRows.Add(structuredRow);
+        if (choice is not null)
+        {
+            choice.SelectionChanged += (_, _) =>
+            {
+                structuredRow.UpdateInputVisibility();
+                UpdatePromptActions();
+            };
+        }
+        HostPromptStructuredFields.Children.Add(row);
+    }
+
+    private static TextBlock WrappedTip(string text) => new()
+    {
+        Text = text, MaxWidth = 240, TextWrapping = TextWrapping.Wrap
+    };
+
+    private static void SetFieldAutomation(Control control, string id, string name, string? help, bool required)
+    {
+        control.Name = id;
+        AutomationProperties.SetAutomationId(control, id);
+        AutomationProperties.SetName(control, name);
+        AutomationProperties.SetIsRequiredForForm(control, required);
+        if (help is not null)
+        {
+            AutomationProperties.SetHelpText(control, help);
+        }
+    }
+
+    private bool AdvanceStructuredInput()
+    {
+        for (var index = 0; index < _structuredRows.Count; index++)
+        {
+            if (_structuredRows[index].Input is not { IsFocused: true })
+            {
+                continue;
+            }
+
+            var next = index + 1 < _structuredRows.Count ? _structuredRows[index + 1].FirstControl :
+                HostPromptSend.IsEnabled ? HostPromptSend : _structuredRows.FirstOrDefault(row => !row.HasAnswer)?.FirstControl;
+            next?.Focus(NavigationMethod.Tab);
+            return true;
+        }
+        return false;
+    }
+
+    private void SendStructuredPrompt(HostPromptRequest prompt)
+    {
+        HostPromptStructuredError.IsVisible = false;
+        IntegerFeedback? firstInvalid = null;
+        foreach (var row in _structuredRows)
+        {
+            if (row.Number is { } number && !number.Validate(row.UsesInput))
+            {
+                firstInvalid ??= number;
+            }
+        }
+        if (firstInvalid is not null)
+        {
+            firstInvalid.FocusError();
+            return;
+        }
+
+        var values = new HostPromptFieldValue[_structuredRows.Count];
+        try
+        {
+            for (var index = 0; index < _structuredRows.Count; index++)
+            {
+                var row = _structuredRows[index];
+                values[index] = row.ReadValue();
+                if (row.IsSecret && row.Input is { } input)
+                {
+                    ClearTextBox(input);
+                }
+            }
+
+            var submitted = SubmitPrompt?.Invoke(prompt, new HostPromptResponse.Fields(values)) == true;
+            if (!ReferenceEquals(_shown, prompt))
+            {
+                return;
+            }
+
+            _submitted = submitted;
+            if (submitted)
+            {
+                // Leave focus inside the card so the workspace can restore it on dismissal.
+                if (HostPromptSend.IsFocused)
+                {
+                    FocusInput();
+                }
+                ClearStructuredDraft();
+            }
+            else
+            {
+                HostPromptStructuredError.IsVisible = true;
+            }
+        }
+        finally
+        {
+            // The broker copies secure answers synchronously; the card owns these originals.
+            foreach (var value in values)
+            {
+                (value as HostPromptFieldValue.Secret)?.Value.Dispose();
+            }
+        }
+    }
+
+    private void ClearStructuredDraft()
+    {
+        HostPromptStructuredError.IsVisible = false;
+        foreach (var row in _structuredRows)
+        {
+            row.Reset();
+        }
+    }
+
+    private sealed record StructuredRow(ComboBox? Choice, TextBox? Input, bool IsSecret, IntegerFeedback? Number)
+    {
+        public Control FirstControl => (Control?)Choice ?? Input!;
+        public bool HasAnswer => Input is not null || Choice?.SelectedIndex >= 0;
+        public bool UsesInput => Choice?.SelectedItem is not (UseDefault or OmitValue);
+
+        public void UpdateInputVisibility()
+        {
+            if (Input is not { } input)
+            {
+                return;
+            }
+
+            input.IsVisible = UsesInput;
+            if (Number is { } number)
+            {
+                number.Panel.IsVisible = input.IsVisible;
+                number.ClearError();
+            }
+            if (IsSecret && !input.IsVisible)
+            {
+                ClearTextBox(input);
+            }
+        }
+
+        public HostPromptFieldValue ReadValue() => Choice?.SelectedItem switch
+        {
+            UseDefault => new HostPromptFieldValue.Default(),
+            OmitValue => new HostPromptFieldValue.Omit(),
+            FalseValue => new HostPromptFieldValue.Boolean(false),
+            TrueValue => new HostPromptFieldValue.Boolean(true),
+            _ when IsSecret => ReadSecret(),
+            _ => new HostPromptFieldValue.Text(Input?.Text ?? string.Empty)
+        };
+
+        public void Reset()
+        {
+            if (Choice is not null)
+            {
+                Choice.IsDropDownOpen = false;
+                Choice.SelectedIndex = Input is null ? -1 : 0;
+            }
+            if (Input is not null)
+            {
+                ClearTextBox(Input);
+            }
+            Number?.ClearError();
+        }
+
+        private HostPromptFieldValue.Secret ReadSecret()
+        {
+            var secret = new SecureString();
+            try
+            {
+                foreach (var character in Input?.Text ?? string.Empty)
+                {
+                    secret.AppendChar(character);
+                }
+                return new HostPromptFieldValue.Secret(secret);
+            }
+            catch
+            {
+                secret.Dispose();
+                throw;
+            }
+        }
+    }
+
+    private sealed class IntegerFeedback
+    {
+        private const string InvalidInteger = "Enter a whole number from -2147483648 to 2147483647.";
+        private readonly TextBox _input;
+        private readonly TextBlock _error;
+        private readonly string _help;
+
+        public IntegerFeedback(TextBox input, string id, string help)
+        {
+            _input = input;
+            _help = help;
+            _error = new TextBlock
+            {
+                Name = id, Text = InvalidInteger, FontSize = 10.5, TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(Color.FromRgb(252, 165, 165)), IsVisible = false
+            };
+            AutomationProperties.SetAutomationId(_error, id);
+            AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Polite);
+            Panel = new StackPanel { Spacing = 2, Children = { input, _error } };
+            _input.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == TextBox.TextProperty)
+                {
+                    ClearError();
+                }
+            };
+        }
+
+        public StackPanel Panel { get; }
+
+        public bool Validate(bool usesInput)
+        {
+            var valid = !usesInput || (_input.Text is { Length: <= HostPromptRequest.MaximumInputLength } text &&
+                !text.AsSpan().ContainsAny('\r', '\n', '\0') &&
+                int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _));
+            _error.IsVisible = !valid;
+            AutomationProperties.SetHelpText(_input, valid ? _help : $"{InvalidInteger} {_help}");
+            return valid;
+        }
+
+        public void ClearError()
+        {
+            if (_error.IsVisible)
+            {
+                _error.IsVisible = false;
+                AutomationProperties.SetHelpText(_input, _help);
+            }
+        }
+
+        public void FocusError()
+        {
+            _input.Focus(NavigationMethod.Tab);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_input.IsFocused && _error.IsEffectivelyVisible)
+                {
+                    Panel.BringIntoView();
+                }
+            }, DispatcherPriority.Loaded);
+        }
+    }
+}

@@ -63,6 +63,8 @@ public sealed partial class PowerShellSession
                     }
                 case HostPromptResponse.Credential credential when pending.Request.Kind == HostPromptKind.Credential:
                     return TryAcceptHostCredential(owner, pending, credential);
+                case HostPromptResponse.Fields fields when pending.Request.Kind == HostPromptKind.Structured:
+                    return TryAcceptHostFields(pending, fields);
                 default:
                     return false;
             }
@@ -96,7 +98,8 @@ public sealed partial class PowerShellSession
     }
 
     private HostPromptResponse WaitForHostReply(HostPromptKind kind, string title, string message,
-        IReadOnlyList<HostPromptChoice>? choices = null, int? defaultChoice = null, HostPromptCredential? credential = null)
+        IReadOnlyList<HostPromptChoice>? choices = null, int? defaultChoice = null, HostPromptCredential? credential = null,
+        IReadOnlyList<HostPromptField>? fields = null)
     {
         HostInteraction owner;
         PendingHostPrompt pending;
@@ -118,7 +121,7 @@ public sealed partial class PowerShellSession
 
             FlushPendingConsoleBuffer();
             var request = new HostPromptRequest(Guid.NewGuid(), kind, LimitHostText(title, 256), LimitHostText(message, 2048),
-                choices ?? [], defaultChoice) { Credential = credential };
+                choices ?? [], defaultChoice) { Credential = credential, Fields = fields ?? [] };
             pending = new PendingHostPrompt(request);
             owner.Pending = pending;
             WriteEvent(owner.Writer, new HostPromptRequestedEvent(request, DateTimeOffset.UtcNow));
@@ -131,10 +134,14 @@ public sealed partial class PowerShellSession
             lock (_pipelineSync)
             {
                 if (received is null || owner.Retired || owner.Cancellation.IsCancellationRequested ||
-                    (received is HostPromptResponse.Credential && (_disposed || !ReferenceEquals(_hostInteraction, owner))))
+                    _disposed || !ReferenceEquals(_hostInteraction, owner))
                 {
                     (received as HostPromptResponse.Secret)?.Value.Dispose();
                     (received as HostPromptResponse.Credential)?.Password.Dispose();
+                    if (received is HostPromptResponse.Fields structured)
+                    {
+                        DisposeHostFieldSecrets(structured.Values);
+                    }
                     throw new PipelineStoppedException();
                 }
                 return received;
@@ -172,20 +179,18 @@ public sealed partial class PowerShellSession
 
     private Dictionary<string, PSObject> ReadHostField(string caption, string message, IReadOnlyList<FieldDescription> fields)
     {
-        if (fields is not [{ DefaultValue: null, Attributes.Count: 0 } field])
+        if (fields is not [{ DefaultValue: null, Attributes.Count: 0, IsMandatory: true, HelpMessage.Length: 0 } field] ||
+            field.ParameterTypeFullName is not ("System.String" or "System.Security.SecureString"))
         {
-            throw new HostException("This host does not yet support structured input fields or field defaults.");
+            return ReadStructuredHostFields(caption, message, fields);
         }
 
         var label = string.IsNullOrWhiteSpace(field.Label) ? field.Name : field.Label;
         var title = string.IsNullOrWhiteSpace(caption) ? label : caption;
         var detail = string.IsNullOrWhiteSpace(caption) ? message : string.Join("\n", new[] { message, label }.Where(text => !string.IsNullOrWhiteSpace(text)));
-        object response = field.ParameterTypeFullName switch
-        {
-            "System.String" => ReadHostLine(title, detail),
-            "System.Security.SecureString" => ReadHostSecret(title, detail),
-            _ => throw new HostException("This host only supports a single text or secure text field.")
-        };
+        object response = field.ParameterTypeFullName == "System.Security.SecureString"
+            ? ReadHostSecret(title, detail)
+            : ReadHostLine(title, detail);
         return new Dictionary<string, PSObject>(StringComparer.OrdinalIgnoreCase) { [field.Name] = PSObject.AsPSObject(response) };
     }
 

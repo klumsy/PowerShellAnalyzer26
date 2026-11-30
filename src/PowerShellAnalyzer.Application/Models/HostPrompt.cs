@@ -2,7 +2,12 @@ using System.Security;
 
 namespace PowerShellAnalyzer.Application.Models;
 
-public enum HostPromptKind { Text, SecureText, Choice, Credential }
+public enum HostPromptKind { Text, SecureText, Choice, Credential, Structured }
+
+public enum HostPromptFieldKind { Text, Int32, Boolean, SecureText }
+
+public sealed record HostPromptField(string Name, string Label, string Help, HostPromptFieldKind Kind,
+    bool HasDefault, bool IsRequired);
 
 public sealed record HostPromptChoice(int Index, string Label, string Help);
 
@@ -16,6 +21,7 @@ public sealed record HostPromptRequest(Guid Id, HostPromptKind Kind, string Titl
     public const int MaximumUserNameLength = 256;
 
     public HostPromptCredential? Credential { get; init; }
+    public IReadOnlyList<HostPromptField> Fields { get; init; } = [];
 }
 
 public abstract record HostPromptResponse
@@ -27,4 +33,17 @@ public abstract record HostPromptResponse
     public sealed record Choice(int Index) : HostPromptResponse;
     // The caller retains ownership of Password; the broker copies it before accepting the reply.
     public sealed record Credential(string UserName, SecureString Password) : HostPromptResponse;
+    // Values are ordered like the request fields. The broker copies any submitted secure strings.
+    public sealed record Fields(IReadOnlyList<HostPromptFieldValue> Values) : HostPromptResponse;
+}
+
+public abstract record HostPromptFieldValue
+{
+    private HostPromptFieldValue() { }
+
+    public sealed record Text(string Value) : HostPromptFieldValue;
+    public sealed record Boolean(bool Value) : HostPromptFieldValue;
+    public sealed record Secret(SecureString Value) : HostPromptFieldValue;
+    public sealed record Default : HostPromptFieldValue;
+    public sealed record Omit : HostPromptFieldValue;
 }

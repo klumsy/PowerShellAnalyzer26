@@ -49,22 +49,26 @@ public partial class HostPromptCard : UserControl
         PromptTitle.Text = prompt?.Title;
         var choice = prompt?.Kind == HostPromptKind.Choice;
         var credential = prompt?.Kind == HostPromptKind.Credential;
+        var structured = prompt?.Kind == HostPromptKind.Structured;
         var credentialDetails = credential ? prompt?.Credential : null;
         PromptMessage.Text = FormatPromptDetail(prompt?.Message, credentialDetails?.TargetName);
         PromptMessage.IsVisible = !string.IsNullOrWhiteSpace(PromptMessage.Text);
         HostPromptChoices.IsVisible = choice;
-        HostPromptInput.IsVisible = !choice;
+        HostPromptInput.IsVisible = !choice && !structured;
         HostPromptInput.PasswordChar = credential || prompt?.Kind == HostPromptKind.SecureText ? '\u25CF' : default;
         AutomationProperties.SetName(HostPromptInput, credential ? "Password" : prompt?.Title ?? "PowerShell input");
         HostCredentialUserName.IsVisible = CredentialUserNameLabel.IsVisible = CredentialPasswordLabel.IsVisible = credential;
         HostCredentialUserName.IsReadOnly = credentialDetails?.IsUserNameReadOnly == true;
         HostCredentialUserName.Text = credentialDetails?.UserName ?? string.Empty;
 
-        // Give both credential fields the same full-width input column, with actions below.
+        SetStructuredFields(structured ? prompt!.Fields : []);
+        PromptFields.IsVisible = !structured;
+
+        // Keep actions below multi-field prompts, outside the structured field scroller.
         Grid.SetColumnSpan(PromptFields, credential ? 3 : 1);
-        Grid.SetRow(HostPromptSend, credential ? 1 : 0);
-        Grid.SetRow(HostPromptStop, credential ? 1 : 0);
-        PromptEntry.RowSpacing = credential ? 3 : 0;
+        Grid.SetRow(HostPromptSend, credential || structured ? 1 : 0);
+        Grid.SetRow(HostPromptStop, credential || structured ? 1 : 0);
+        PromptEntry.RowSpacing = credential || structured ? 3 : 0;
         IsVisible = prompt is not null;
         UpdatePromptActions();
     }
@@ -88,6 +92,7 @@ public partial class HostPromptCard : UserControl
     {
         Control input = _shown?.Kind switch
         {
+            HostPromptKind.Structured => FirstStructuredInput,
             HostPromptKind.Choice => HostPromptChoices,
             HostPromptKind.Credential when string.IsNullOrWhiteSpace(HostCredentialUserName.Text) => HostCredentialUserName,
             _ => HostPromptInput
@@ -97,8 +102,13 @@ public partial class HostPromptCard : UserControl
 
     private void UpdatePromptActions()
     {
-        HostPromptSend.IsEnabled = _shown is not null && !_submitted &&
-            (_shown.Kind != HostPromptKind.Choice || HostPromptChoices.SelectedItem is HostPromptChoice);
+        HostPromptSend.IsEnabled = !_submitted && (_shown?.Kind switch
+        {
+            HostPromptKind.Choice => HostPromptChoices.SelectedItem is HostPromptChoice,
+            HostPromptKind.Structured => _structuredRows.All(row => row.HasAnswer),
+            null => false,
+            _ => true
+        });
         HostPromptStop.IsEnabled = _shown is not null && !_submitted;
     }
 
@@ -171,6 +181,13 @@ public partial class HostPromptCard : UserControl
             return;
         }
 
+        if (_shown?.Kind == HostPromptKind.Structured)
+        {
+            // Selectors and focused action buttons keep their native Enter behavior.
+            e.Handled = AdvanceStructuredInput();
+            return;
+        }
+
         if (_shown?.Kind == HostPromptKind.Credential && HostCredentialUserName.IsFocused)
         {
             e.Handled = true;
@@ -195,7 +212,11 @@ public partial class HostPromptCard : UserControl
             return;
         }
 
-        if (prompt.Kind is HostPromptKind.SecureText or HostPromptKind.Credential)
+        if (prompt.Kind == HostPromptKind.Structured)
+        {
+            SendStructuredPrompt(prompt);
+        }
+        else if (prompt.Kind is HostPromptKind.SecureText or HostPromptKind.Credential)
         {
             using var secret = new SecureString();
             foreach (var character in HostPromptInput.Text ?? string.Empty)
@@ -266,6 +287,7 @@ public partial class HostPromptCard : UserControl
         ClearInput();
         ClearTextBox(HostCredentialUserName);
         CredentialError.IsVisible = false;
+        ClearStructuredDraft();
     }
 
     private void ClearInput()

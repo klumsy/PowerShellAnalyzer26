@@ -1,4 +1,4 @@
-# In PowerShell Analyzer, use Ctrl+1 through Ctrl+4 to run a single example.
+# In PowerShell Analyzer, use Ctrl+1 through Ctrl+6 to run a single example.
 # Use made-up input for this demo.
 
 #region @1 Label a report
@@ -46,5 +46,52 @@ try {
 finally {
     $demoCredential.Password.Dispose()
     Remove-Variable demoCredential
+}
+#endregion
+
+#region @5 Supply a command's mandatory parameters
+function New-HarborDispatch {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, HelpMessage = 'Station ID, for example HARBOR-04.')]
+        [ValidatePattern('^HARBOR-[0-9]{2}$')]
+        [string] $Station,
+
+        [Parameter(Mandatory, HelpMessage = 'Number of readings received, from 1 to 32.')]
+        [ValidateRange(1, 32)]
+        [int] $ReadingCount,
+
+        [Parameter(Mandatory, HelpMessage = 'Choose False to retain a draft.')]
+        [bool] $MarkReviewed
+    )
+
+    [pscustomobject]@{
+        Station   = $Station
+        Readings  = $ReadingCount
+        Status    = if ($MarkReviewed) { 'Reviewed' } else { 'Draft' }
+    }
+}
+New-HarborDispatch
+#endregion
+
+#region @6 Choose a default or skip an optional field
+$fields = [System.Collections.ObjectModel.Collection[System.Management.Automation.Host.FieldDescription]]::new()
+$interval = [System.Management.Automation.Host.FieldDescription]::new('Interval')
+$interval.Label = 'Interval (minutes)'
+$interval.HelpMessage = 'Choose Use default for 15 minutes, or enter a different interval.'
+$interval.SetParameterType([int])
+$interval.DefaultValue = [psobject] 15
+$fields.Add($interval)
+
+$note = [System.Management.Automation.Host.FieldDescription]::new('Note')
+$note.IsMandatory = $false
+$note.HelpMessage = 'Skip the note, or supply text. An explicit empty note is still a value.'
+$fields.Add($note)
+
+$answers = $Host.UI.Prompt('Schedule the next reading', 'Configure the synthetic harbor report.', $fields)
+[pscustomobject]@{
+    IntervalMinutes = $answers['Interval']
+    NoteSupplied    = $answers.ContainsKey('Note')
+    Note            = $answers['Note']
 }
 #endregion
