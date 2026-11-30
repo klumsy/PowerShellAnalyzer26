@@ -61,7 +61,40 @@
             Padding="4,2"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <DockPanel ClipToBounds="True">
+        <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0"
+                    Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button x:Name="OutputPropertiesVisibilityButton" Classes="compact" IsVisible="False"
+                  Click="OnOutputPropertiesVisibilityClick">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <PathIcon x:Name="OutputPropertiesVisibilityIcon" Width="12" Height="12"/>
+              <TextBlock x:Name="OutputPropertiesVisibilityLabel" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+          <ToggleButton x:Name="DockPropertiesButton" Classes="compact" MinWidth="24" Padding="4,2"
+                        IsEnabled="{Binding SelectedRunspace, Converter={x:Static converters:ObjectConverters.IsNotNull}}"
+                        IsChecked="{Binding SelectedRunspace.IsPropertiesDockedInOutput, Mode=TwoWay}"
+                        AutomationProperties.Name="Dock Properties in Output"
+                        AutomationProperties.HelpText="Dock Properties in Output"
+                        ToolTip.Tip="Dock Properties in Output">
+            <PathIcon Width="12" Height="12" Data="M0,0 H12 V10 H0 Z M1,1 V9 H7 V1 Z M8,1 V9 H11 V1 Z"/>
+          </ToggleButton>
+          <Button Classes="compact" Content="New" Command="{Binding NewRunspaceCommand}"/>
+        </StackPanel>
+        <Grid DockPanel.Dock="Right" RowDefinitions="Auto,Auto" RowSpacing="2"
+              MaxWidth="112" Margin="6,0,0,0" VerticalAlignment="Center"
+              ClipToBounds="True"
+              IsVisible="{Binding SelectedRunspace.HasProgress}"
+              ToolTip.Tip="{Binding SelectedRunspace.ProgressText}">
+          <TextBlock Text="{Binding SelectedRunspace.ProgressText}"
+                     FontSize="9" Opacity="0.82" TextTrimming="CharacterEllipsis"/>
+          <ProgressBar x:Name="RunspaceProgressBar" Grid.Row="1"
+                       Height="4"
+                       MinWidth="0"
+                       AutomationProperties.Name="{Binding SelectedRunspace.ProgressText}"
+                       Value="{Binding SelectedRunspace.ProgressPercent}"
+                       IsIndeterminate="{Binding SelectedRunspace.IsProgressIndeterminate}"/>
+        </Grid>
         <ListBox x:Name="RunspaceStrip"
                  ItemsSource="{Binding Runspaces}"
                  SelectedItem="{Binding SelectedRunspace}"
@@ -118,35 +151,7 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-
-        <StackPanel Grid.Column="1"
-                    Orientation="Horizontal"
-                    Spacing="6"
-                    VerticalAlignment="Center">
-          <Grid RowDefinitions="Auto,Auto" RowSpacing="2"
-                Width="112"
-                ClipToBounds="True"
-                IsVisible="{Binding SelectedRunspace.HasProgress}"
-                ToolTip.Tip="{Binding SelectedRunspace.ProgressText}">
-            <TextBlock Text="{Binding SelectedRunspace.ProgressText}"
-                       FontSize="9" Opacity="0.82" TextTrimming="CharacterEllipsis"/>
-            <ProgressBar x:Name="RunspaceProgressBar" Grid.Row="1"
-                         Height="4"
-                         MinWidth="0"
-                         AutomationProperties.Name="{Binding SelectedRunspace.ProgressText}"
-                         Value="{Binding SelectedRunspace.ProgressPercent}"
-                         IsIndeterminate="{Binding SelectedRunspace.IsProgressIndeterminate}"/>
-          </Grid>
-          <ToggleButton x:Name="DockPropertiesButton" Classes="compact" MinWidth="24" Padding="4,2"
-                        IsEnabled="{Binding SelectedRunspace, Converter={x:Static converters:ObjectConverters.IsNotNull}}"
-                        IsChecked="{Binding SelectedRunspace.IsPropertiesDockedInOutput, Mode=TwoWay}"
-                        AutomationProperties.Name="Dock Properties in Output"
-                        ToolTip.Tip="Dock Properties in Output">
-            <PathIcon Width="12" Height="12" Data="M0,0 H12 V10 H0 Z M1,1 V9 H7 V1 Z M8,1 V9 H11 V1 Z"/>
-          </ToggleButton>
-          <Button Classes="compact" Content="New" Command="{Binding NewRunspaceCommand}"/>
-        </StackPanel>
-      </Grid>
+      </DockPanel>
     </Border>
 
     <Grid x:Name="OutputDockGrid" Grid.Row="1" ColumnDefinitions="*,0,0" ClipToBounds="True">

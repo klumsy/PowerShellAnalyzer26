@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -28,6 +29,7 @@ public sealed class OutputPropertiesDockUiTests
         var host = workspace.FindControl<Grid>("OutputPropertiesHost")!;
         var splitter = workspace.FindControl<GridSplitter>("OutputPropertiesSplitter")!;
         var toggle = workspace.FindControl<ToggleButton>("DockPropertiesButton")!;
+        var visibility = workspace.FindControl<Button>("OutputPropertiesVisibilityButton")!;
         var outputs = workspace.FindControl<TabControl>("ResultTabControl")!;
         var editor = window.FindControl<DocumentAreaView>("DocumentArea")!;
         var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
@@ -67,10 +69,10 @@ public sealed class OutputPropertiesDockUiTests
         PressF4(window);
         await UiTestHost.WaitForAsync(() => !dock.IsEffectivelyVisible && outputs.Bounds.Width > fittedOutputWidth + 300);
         Assert.False(splitter.IsEffectivelyVisible);
-        Assert.True(toggle.IsFocused);
+        Assert.True(visibility.IsFocused);
         Assert.True(debugger.IsEffectivelyVisible);
         Assert.Equal(editorBounds, Bounds(window, editor));
-        Assert.False(first.IsOutputPropertiesVisible);
+        Assert.False(first.IsOutputPropertiesVisibilityRequested);
         PressF4(window);
         await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == preferredWidth);
         var resultTree = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
@@ -86,17 +88,6 @@ public sealed class OutputPropertiesDockUiTests
         Click(window, copy);
         Assert.Equal("North Beacon", await window.Clipboard!.TryGetTextAsync());
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-properties-docked.png", shell.ContentRoot)));
-
-        window.Width = 700;
-        await UiTestHost.WaitForAsync(() => !dock.IsEffectivelyVisible && window.ClientSize.Width == 700);
-        Assert.True(first.IsOutputPropertiesVisible);
-        Assert.True(first.IsPropertiesDockedInOutput);
-        Assert.True(debugger.IsEffectivelyVisible);
-        Assert.True(outputs.Bounds.Width >= 270);
-        Assert.Contains("Widen", ToolTip.GetTip(toggle) as string, StringComparison.Ordinal);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-properties-tucked.png", shell.ContentRoot)));
-        window.Width = 1200;
-        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == preferredWidth);
 
         await shell.ViewModel.NewRunspaceCommand.ExecuteAsync(null);
         var other = Assert.Single(shell.ViewModel.Runspaces, runspace => !ReferenceEquals(runspace, first));
@@ -114,7 +105,7 @@ public sealed class OutputPropertiesDockUiTests
         shell.ViewModel.SelectedRunspace = other;
         await UiTestHost.WaitForAsync(() => !dock.IsEffectivelyVisible);
         Assert.True(other.IsPropertiesDockedInOutput);
-        Assert.False(other.IsOutputPropertiesVisible);
+        Assert.False(other.IsOutputPropertiesVisibilityRequested);
         Click(window, window.FindControl<Button>("HideDockedDebuggerPaneButton")!);
         await UiTestHost.WaitForAsync(() => !global.IsEffectivelyVisible && !debugger.IsEffectivelyVisible);
         Assert.True(shell.ViewModel.IsPropertyPaneVisible);
@@ -127,6 +118,127 @@ public sealed class OutputPropertiesDockUiTests
             .FirstOrDefault(row => row.IsEffectivelyVisible && row.Bounds.Height > 0 && row.Model is ResultTreeNodeViewModel { IsGroup: true });
         TreeDataGridRow? ObjectRow() => resultTree.GetVisualDescendants().OfType<TreeDataGridRow>()
             .FirstOrDefault(row => row.IsEffectivelyVisible && row.Bounds.Height > 0 && row.Model is ResultTreeNodeViewModel { Row.OutputIndex: 0 });
+    }
+
+    [AvaloniaFact]
+    public async Task TuckedDockExplainsFitAndRestoresOnlyWhenVisibilityIsRequested()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1200;
+        window.Height = 780;
+        window.SetSidebarPaneWidth(180);
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<Grid>("OutputDockGrid")!;
+        var dock = workspace.FindControl<Border>("OutputPropertiesPane")!;
+        var splitter = workspace.FindControl<GridSplitter>("OutputPropertiesSplitter")!;
+        var outputs = workspace.FindControl<TabControl>("ResultTabControl")!;
+        var pin = workspace.FindControl<ToggleButton>("DockPropertiesButton")!;
+        var button = workspace.FindControl<Button>("OutputPropertiesVisibilityButton")!;
+        var label = workspace.FindControl<TextBlock>("OutputPropertiesVisibilityLabel")!;
+        var icon = workspace.FindControl<PathIcon>("OutputPropertiesVisibilityIcon")!;
+        var peer = ControlAutomationPeer.CreatePeerForElement(button)!;
+        var editor = window.FindControl<DocumentAreaView>("DocumentArea")!;
+        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+
+        await UiTestHost.WaitForAsync(() => window.ClientSize.Width == 1200 && Bounds(window, pin).Right <= 1200);
+        Assert.False(button.IsEffectivelyVisible);
+        Click(window, pin);
+        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == 240);
+        var rail = window.FindControl<Border>("InspectorRestoreRail")!;
+        Click(window, Assert.Single(rail.GetVisualDescendants().OfType<Button>(), candidate =>
+            AutomationProperties.GetName(candidate) == "Show debugger"));
+        await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && dock.Bounds.Width == 240);
+        CheckControl("Properties shown", "Output Properties shown. Hide Properties", "Hide docked Properties (F4).");
+        var shownIcon = icon.Data;
+        var headerHeight = grid.Bounds.Y;
+
+        Drag(window, splitter, -72);
+        await UiTestHost.WaitForAsync(() => dock.Bounds.Width == 312);
+        Assert.True(splitter.Focus());
+        var fitWindowWidth = window.ClientSize.Width - grid.Bounds.Width + RunspaceWorkspaceView.MinimumOutputDockSpan;
+        window.Width = fitWindowWidth;
+        await UiTestHost.WaitForAsync(() => grid.Bounds.Width == RunspaceWorkspaceView.MinimumOutputDockSpan && dock.Bounds.Width == 220);
+        Assert.True(dock.IsEffectivelyVisible && splitter.IsEffectivelyVisible);
+        Assert.Equal(248, outputs.Bounds.Width + outputs.Margin.Left + outputs.Margin.Right);
+        Assert.Equal(312, runspace.PreferredOutputPropertiesWidth);
+
+        window.Width = fitWindowWidth - 1;
+        await UiTestHost.WaitForAsync(() => grid.Bounds.Width == RunspaceWorkspaceView.MinimumOutputDockSpan - 1 && !dock.IsEffectivelyVisible);
+        CheckControl("Properties tucked", "Output Properties tucked for space. Show restore guidance", "Widen the window");
+        var tuckedIcon = icon.Data;
+        Assert.NotSame(shownIcon, tuckedIcon);
+        Assert.True(button.IsFocused);
+        Assert.True(runspace.IsOutputPropertiesVisibilityRequested);
+        Assert.All(grid.ColumnDefinitions.Skip(1), column => Assert.Equal(0, column.ActualWidth));
+        Assert.False(splitter.IsEffectivelyVisible);
+        Assert.Equal(grid.Bounds.Width, outputs.Bounds.Width + outputs.Margin.Left + outputs.Margin.Right);
+        Assert.Equal(headerHeight, grid.Bounds.Y);
+        var editorBounds = Bounds(window, editor);
+        var debuggerBounds = Bounds(window, debugger);
+
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        var guide = Assert.IsType<Flyout>(button.Flyout);
+        var guideText = Assert.IsType<TextBlock>(guide.Content);
+        await UiTestHost.WaitForAsync(() => guide.IsOpen && guideText.IsEffectivelyVisible);
+        Assert.Contains("return automatically", guideText.Text, StringComparison.Ordinal);
+        Assert.True(runspace.IsOutputPropertiesVisibilityRequested);
+        Assert.False(dock.IsEffectivelyVisible);
+        window.Width = fitWindowWidth;
+        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && !guide.IsOpen && dock.Bounds.Width == 220);
+        window.Width = fitWindowWidth - 1;
+        await UiTestHost.WaitForAsync(() => grid.Bounds.Width == RunspaceWorkspaceView.MinimumOutputDockSpan - 1 && !dock.IsEffectivelyVisible);
+
+        PressF4(window);
+        await UiTestHost.WaitForAsync(() => !runspace.IsOutputPropertiesVisibilityRequested);
+        CheckControl("Properties hidden", "Output Properties hidden. Restore Properties", "Restore docked Properties when space allows (F4).");
+        Assert.Null(button.Flyout);
+        Assert.NotSame(tuckedIcon, icon.Data);
+        Assert.NotSame(shownIcon, icon.Data);
+        Assert.Equal(editorBounds, Bounds(window, editor));
+        Assert.Equal(debuggerBounds, Bounds(window, debugger));
+
+        window.Width = 1200;
+        await UiTestHost.WaitForAsync(() => window.ClientSize.Width == 1200 && grid.Bounds.Width > RunspaceWorkspaceView.MinimumOutputDockSpan);
+        Assert.False(dock.IsEffectivelyVisible);
+        Click(window, button);
+        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == 312);
+        CheckControl("Properties shown", "Output Properties shown. Hide Properties", "Hide docked Properties (F4).");
+
+        window.Width = 700;
+        await UiTestHost.WaitForAsync(() => window.ClientSize.Width == 700 && !dock.IsEffectivelyVisible);
+        PressF4(window);
+        Assert.False(runspace.IsOutputPropertiesVisibilityRequested);
+        Click(window, button);
+        Assert.True(runspace.IsOutputPropertiesVisibilityRequested);
+        Assert.Equal("Output Properties set to show when space allows.", shell.ViewModel.StatusText);
+        Assert.False(dock.IsEffectivelyVisible);
+        CheckControl("Properties tucked", "Output Properties tucked for space. Show restore guidance", "Widen the window");
+        Assert.True(Bounds(window, button).Right < Bounds(window, pin).Left);
+        Assert.True(Bounds(window, button).Left >= Bounds(window, workspace).Left);
+        Assert.Equal(headerHeight, grid.Bounds.Y);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-properties-tucked.png", shell.ContentRoot)));
+
+        window.Width = 1200;
+        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == 312);
+        CheckControl("Properties shown", "Output Properties shown. Hide Properties", "Hide docked Properties (F4).");
+
+        void CheckControl(string expectedLabel, string expectedName, string expectedHint)
+        {
+            Assert.True(pin.IsChecked);
+            Assert.True(runspace.IsPropertiesDockedInOutput);
+            Assert.True(debugger.IsEffectivelyVisible);
+            Assert.True(button.IsEffectivelyVisible && button.IsEffectivelyEnabled);
+            Assert.Equal(expectedLabel, label.Text);
+            Assert.NotNull(icon.Data);
+            Assert.Equal(expectedName, peer.GetName());
+            var tip = Assert.IsType<string>(ToolTip.GetTip(button));
+            Assert.Contains(expectedHint, tip, StringComparison.Ordinal);
+            Assert.Equal(tip, peer.GetHelpText());
+            Assert.Equal("Undock Properties from Output", ToolTip.GetTip(pin));
+        }
     }
 
     [AvaloniaFact]

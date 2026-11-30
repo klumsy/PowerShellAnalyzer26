@@ -10,12 +10,12 @@ public sealed partial class RunspaceTabViewModel
         set => SetProperty(ref _isPropertiesDockedInOutput, value);
     }
 
-    private bool _isOutputPropertiesVisible = true;
+    private bool _isOutputPropertiesVisibilityRequested = true;
 
-    public bool IsOutputPropertiesVisible
+    public bool IsOutputPropertiesVisibilityRequested
     {
-        get => _isOutputPropertiesVisible;
-        internal set => SetProperty(ref _isOutputPropertiesVisible, value);
+        get => _isOutputPropertiesVisibilityRequested;
+        internal set => SetProperty(ref _isOutputPropertiesVisibilityRequested, value);
     }
 
     internal double? PreferredOutputPropertiesWidth { get; set; }

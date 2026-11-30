@@ -180,7 +180,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(RunspaceTabViewModel.IsPropertiesDockedInOutput) or nameof(RunspaceTabViewModel.IsOutputPropertiesVisible))
+        if (e.PropertyName is nameof(RunspaceTabViewModel.IsPropertiesDockedInOutput) or nameof(RunspaceTabViewModel.IsOutputPropertiesVisibilityRequested))
         {
             SyncOutputPropertiesLayout();
             return;

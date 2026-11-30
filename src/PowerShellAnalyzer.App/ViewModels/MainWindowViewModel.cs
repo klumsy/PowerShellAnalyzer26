@@ -1006,8 +1006,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (SelectedRunspace is { IsPropertiesDockedInOutput: true } runspace)
         {
-            runspace.IsOutputPropertiesVisible = !runspace.IsOutputPropertiesVisible;
-            StatusText = runspace.IsOutputPropertiesVisible ? "Output Properties enabled for this runspace." : "Output Properties hidden.";
+            runspace.IsOutputPropertiesVisibilityRequested = !runspace.IsOutputPropertiesVisibilityRequested;
+            StatusText = runspace.IsOutputPropertiesVisibilityRequested
+                ? "Output Properties set to show when space allows."
+                : "Output Properties hidden.";
             return Task.CompletedTask;
         }
 
