@@ -234,6 +234,29 @@ public partial class DocumentEditorView
         // AvaloniaEdit's ScrollTo can reset the horizontal offset for a distant column.
         Editor.TextArea.Caret.BringCaretToView();
     }
+
+    private int GetFoldedHeaderEndLine(int number)
+    {
+        if (_foldingManager is not { } manager || Editor.Document is not { } document || number < 1 || number > document.LineCount)
+        {
+            return number;
+        }
+
+        var line = document.GetLineByNumber(number);
+        var end = line.EndOffset;
+        foreach (var section in manager.AllFoldings)
+        {
+            if (section.StartOffset > end)
+            {
+                break;
+            }
+            if (section.IsFolded && section.StartOffset >= line.Offset)
+            {
+                end = Math.Max(end, section.EndOffset);
+            }
+        }
+        return document.GetLineByOffset(end).LineNumber;
+    }
 }
 
 internal enum EditorOutlineAction

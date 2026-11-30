@@ -5,6 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Editing;
 using AvaloniaEdit.Folding;
@@ -22,7 +23,8 @@ public sealed class EditorBreakpointGutterUiTests
         try
         {
             var path = Path.Combine(root.FullName, "station.ps1");
-            await File.WriteAllTextAsync(path, "#region Station\n$station = 'North'\nWrite-Output $station\nWrite-Output 'checked'\n#endregion\n'complete'\n", token);
+            await File.WriteAllTextAsync(path, "#region Station\n$station = 'North'\nWrite-Output $station\nWrite-Output 'checked'\n#endregion\n'complete'\n" +
+                string.Concat(Enumerable.Repeat("# Scroll padding\n", 40)), token);
             await using var shell = await UiTestHost.LaunchMainWindowAsync();
             var window = shell.Window;
             window.Width = window.MinWidth;
@@ -63,6 +65,10 @@ public sealed class EditorBreakpointGutterUiTests
             await UiTestHost.WaitForAsync(() => ToolTip.GetTip(gutter) is TextBlock tip && tip.Text == expanded);
             Assert.Equal(expanded, AutomationProperties.GetHelpText(gutter));
             Assert.Equal(expanded, AutomationProperties.GetHelpText(status));
+            await UiTestHost.WaitForAsync(() => ToolTip.GetIsOpen(gutter));
+            window.MouseMove(Location(4, 7));
+            await UiTestHost.WaitForAsync(() => ToolTip.GetIsOpen(gutter) &&
+                ToolTip.GetTip(gutter) is TextBlock { Text: "tracepoint at line 4; bookmark at line 4" });
             window.MouseMove(new Point(10, 40));
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "editor-gutter-colliding-markers-700.png", shell.ContentRoot)));
 
@@ -81,6 +87,13 @@ public sealed class EditorBreakpointGutterUiTests
             Assert.Equal(summary, AutomationProperties.GetHelpText(status));
             window.MouseMove(new Point(10, 40));
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "editor-gutter-folded-markers-700.png", shell.ContentRoot)));
+
+            var scrollViewer = Assert.IsType<ScrollViewer>(editor.FindDescendantOfType<ScrollViewer>());
+            scrollViewer.Offset = new Vector(0, scrollViewer.Extent.Height - scrollViewer.Viewport.Height);
+            await UiTestHost.WaitForAsync(() => view.VisualLinesValid && view.GetVisualLine(1) is null);
+            Assert.Equal(summary, AutomationProperties.GetHelpText(status));
+            scrollViewer.Offset = default;
+            await UiTestHost.WaitForAsync(() => view.VisualLinesValid && view.GetVisualLine(1) is not null);
 
             // The fold summary cannot toggle the hidden stop or reopen the fold.
             var header = Location(1, 7);

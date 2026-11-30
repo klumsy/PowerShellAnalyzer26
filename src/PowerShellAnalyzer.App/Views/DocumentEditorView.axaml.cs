@@ -260,8 +260,15 @@ public partial class DocumentEditorView : UserControl
         UpdateCaretMarkerDescription();
     }
 
-    private void UpdateCaretMarkerDescription() => AutomationProperties.SetHelpText(EditorCaretStatus,
-        _markerMargin.DescribeCaretLine(Editor.TextArea.Caret.Line));
+    private void UpdateCaretMarkerDescription()
+    {
+        var number = Editor.TextArea.Caret.Line;
+        var view = Editor.TextArea.TextView;
+        var description = view.VisualLinesValid && view.GetVisualLine(number) is { } visualLine
+            ? _markerMargin.DescribeLines(visualLine.FirstDocumentLine.LineNumber, visualLine.LastDocumentLine.LineNumber)
+            : _markerMargin.DescribeLines(number, GetFoldedHeaderEndLine(number));
+        AutomationProperties.SetHelpText(EditorCaretStatus, description);
+    }
 
     private void OnParseIssueDoubleTapped(object? sender, TappedEventArgs e)
     {
@@ -1430,11 +1437,22 @@ public partial class DocumentEditorView : UserControl
             {
                 return;
             }
-            ClearHover();
-            _hoveredLine = line;
-            if (line is not null && DescribeLine(line).Describe() is { } description)
+            if (line is null || DescribeLine(line).Describe() is not { } description)
             {
-                AutomationProperties.SetHelpText(this, description);
+                ClearHover();
+                _hoveredLine = line;
+                return;
+            }
+
+            _hoveredLine = line;
+            AutomationProperties.SetHelpText(this, description);
+            // Adjacent rows share this control, so preserve an already open tooltip.
+            if (ToolTip.GetTip(this) is TextBlock tip)
+            {
+                tip.Text = description;
+            }
+            else
+            {
                 ToolTip.SetTip(this, new TextBlock { Text = description, MaxWidth = 340, TextWrapping = TextWrapping.Wrap });
             }
         }
@@ -1489,7 +1507,6 @@ public partial class DocumentEditorView : UserControl
         private EditorGutterMarkers.Row DescribeLine(VisualLine line) =>
             _markers.ForVisualLine(line.FirstDocumentLine.LineNumber, line.LastDocumentLine.LineNumber);
 
-        public string? DescribeCaretLine(int line) => TextView is { VisualLinesValid: true } view &&
-            view.GetVisualLine(line) is { } visualLine ? DescribeLine(visualLine).Describe() : _markers.ForVisualLine(line, line).Describe();
+        public string? DescribeLines(int first, int last) => _markers.ForVisualLine(first, last).Describe();
     }
 }
