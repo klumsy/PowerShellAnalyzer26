@@ -12,9 +12,39 @@
       <Setter Property="MinHeight" Value="22"/>
       <Setter Property="FontSize" Value="11"/>
     </Style>
-    <Style Selector="TreeDataGrid.compact-grid">
+    <Style Selector=":is(TemplatedControl).explorer-grid">
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TreeDataGridGridLinesBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="TreeDataGrid.explorer-grid /template/ ScrollViewer#PART_HeaderScrollViewer">
+      <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"/>
+    </Style>
+    <Style Selector="TreeDataGrid.explorer-grid TreeDataGridColumnHeader">
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="6,2"/>
+      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Header, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <Style Selector="TreeDataGrid.explorer-grid TreeDataGridRow">
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TreeDataGridGridLinesBrush}"/>
+      <Setter Property="BorderThickness" Value="0,0,0,1"/>
+    </Style>
+    <Style Selector="DataGrid.explorer-grid DataGridColumnHeader">
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="6,2"/>
+    </Style>
+    <Style Selector="DataGrid.explorer-grid TextBlock#CellTextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-meta">
       <Setter Property="FontSize" Value="11"/>
-      <Setter Property="Margin" Value="0"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
     </Style>
   </UserControl.Styles>
   <Grid x:DataType="vm:MainWindowViewModel"
@@ -102,6 +132,11 @@
                   Margin="4,3,3,3"
                   FontSize="12"
                   SelectedIndex="{Binding SelectedRunspace.SelectedWorkspaceTabIndex, Mode=TwoWay}">
+        <TabControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <WrapPanel/>
+          </ItemsPanelTemplate>
+        </TabControl.ItemsPanel>
         <TabControl.Styles>
           <Style Selector="TabItem">
             <Setter Property="Padding" Value="6,2"/>
@@ -208,195 +243,181 @@
 
         <TabItem Header="Results Explorer">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="4,3,4,4">
-            <Grid ColumnDefinitions="Auto,108,Auto,108,Auto,Auto,Auto,*" ColumnSpacing="6">
-              <TextBlock Text="Group" VerticalAlignment="Center" FontSize="11"/>
-              <ComboBox x:Name="ResultGroupingComboBox"
-                        Classes="workbench-input"
-                        Grid.Column="1"
-                        ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
-                        SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}"/>
-              <TextBlock Grid.Column="2" Text="Sort" VerticalAlignment="Center" FontSize="11"/>
-              <ComboBox x:Name="ResultSortComboBox"
-                        Classes="workbench-input"
-                        Grid.Column="3"
-                        ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
-                        SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}"/>
+            <WrapPanel x:Name="ResultsExplorerToolbar" ItemSpacing="8" LineSpacing="3">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="Group" VerticalAlignment="Center" FontSize="11"/>
+                <ComboBox x:Name="ResultGroupingComboBox"
+                          Classes="workbench-input"
+                          Width="108"
+                          AutomationProperties.Name="Group results by"
+                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping}"
+                          ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
+                          SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="Sort" VerticalAlignment="Center" FontSize="11"/>
+                <ComboBox x:Name="ResultSortComboBox"
+                          Classes="workbench-input"
+                          Width="108"
+                          AutomationProperties.Name="Sort results by"
+                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn}"
+                          ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
+                          SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}"/>
+              </StackPanel>
               <ToggleSwitch x:Name="ResultSortDirectionToggle"
                             Classes="workbench-input"
-                            Grid.Column="4"
+                            VerticalAlignment="Center"
+                            FontSize="11"
                             OnContent="Desc"
                             OffContent="Asc"
+                            AutomationProperties.Name="Descending sort"
+                            ToolTip.Tip="Toggle ascending or descending sort"
                             IsChecked="{Binding SelectedRunspace.IsResultSortDescending}"/>
-              <TextBlock Grid.Column="5"
-                         Text="Hierarchical"
-                         VerticalAlignment="Center"
-                         FontSize="11"/>
-              <ToggleSwitch x:Name="ResultHierarchicalToggle"
-                            Classes="workbench-input"
-                            Grid.Column="6"
-                            OnContent=""
-                            OffContent=""
-                            IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}"/>
-              <TextBlock Grid.Column="7"
-                         Text="{Binding SelectedRunspace.StatusText}"
-                         VerticalAlignment="Center"
-                         HorizontalAlignment="Right"
-                         FontSize="9.5"
-                         Opacity="0.72"
-                         Foreground="{DynamicResource ThemeForegroundLowBrush}"
-                         TextTrimming="CharacterEllipsis"/>
-            </Grid>
-            <Border Grid.Row="1"
-                    Background="{DynamicResource ThemeControlLowBrush}"
-                    CornerRadius="6"
-                    Padding="6">
-              <StackPanel Spacing="3">
-                <TextBlock Text="{Binding SelectedRunspace.ResultSummaryText}"
-                           FontSize="10.5"
-                           TextWrapping="Wrap"/>
-                <TextBlock Text="{Binding SelectedRunspace.SelectedResultSummaryText}"
-                           FontSize="9.5"
-                           Opacity="0.74"
-                           TextWrapping="Wrap"/>
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="Hierarchical" VerticalAlignment="Center" FontSize="11"/>
+                <ToggleSwitch x:Name="ResultHierarchicalToggle"
+                              Classes="workbench-input"
+                              OnContent=""
+                              OffContent=""
+                              AutomationProperties.Name="Hierarchical results"
+                              ToolTip.Tip="Switch between grouped and hierarchical results"
+                              IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}"/>
               </StackPanel>
-            </Border>
+            </WrapPanel>
+            <Grid Grid.Row="1" ColumnDefinitions="1.8*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" Margin="2,0">
+              <TextBlock Classes="explorer-meta"
+                         Text="{Binding SelectedRunspace.ResultSummaryText}"
+                         FontWeight="SemiBold"/>
+              <TextBlock Grid.Column="1"
+                         Classes="explorer-meta"
+                         Text="{Binding SelectedRunspace.StatusText}"
+                         TextAlignment="Right"
+                         Opacity="0.8"/>
+              <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
+                         Classes="explorer-meta"
+                         Text="{Binding SelectedRunspace.SelectedResultSummaryText}"
+                         Opacity="0.8"/>
+            </Grid>
             <Border x:Name="ResultsTreeHost"
                     Grid.Row="2"
-                    Background="{DynamicResource ThemeControlLowBrush}"
-                    CornerRadius="6"
-                    Padding="1"
-                    Margin="0,0,0,0"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch"
                     IsVisible="{Binding SelectedRunspace.IsGroupedResultsMode}">
               <TreeDataGrid x:Name="ResultsTreeGrid"
-                            Classes="compact-grid"
+                            Classes="compact-grid explorer-grid"
                             Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
                             CanUserSortColumns="False"
-                            ShowColumnHeaders="True"
-                            HorizontalAlignment="Stretch"
-                            VerticalAlignment="Stretch"/>
+                            ShowColumnHeaders="True"/>
             </Border>
             <Border x:Name="HierarchicalResultsTreeHost"
                     Grid.Row="2"
-                    Background="{DynamicResource ThemeControlLowBrush}"
-                    CornerRadius="6"
-                    Padding="1"
-                    Margin="0,0,0,0"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch"
                     IsVisible="{Binding SelectedRunspace.IsHierarchicalResultsMode}">
               <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
-                            Classes="compact-grid"
+                            Classes="compact-grid explorer-grid"
                             Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
                             CanUserSortColumns="False"
-                            ShowColumnHeaders="True"
-                            HorizontalAlignment="Stretch"
-                            VerticalAlignment="Stretch"/>
+                            ShowColumnHeaders="True"/>
             </Border>
           </Grid>
         </TabItem>
 
         <TabItem Header="Provider Explorer">
-          <Grid ColumnDefinitions="0.44*,4,0.56*" Margin="6">
-            <Border Background="{DynamicResource ThemeControlLowBrush}"
-                    CornerRadius="6"
-                    Padding="2">
-              <TreeDataGrid x:Name="ProviderTreeGrid"
-                            Classes="compact-grid"
-                            Source="{Binding SelectedRunspace.ProviderTreeSource}"
-                            CanUserSortColumns="False"
-                            ShowColumnHeaders="True"
-                            HorizontalAlignment="Stretch"
-                            VerticalAlignment="Stretch"/>
-            </Border>
+          <Grid x:Name="ProviderExplorerPane" Margin="4,3,4,4" ClipToBounds="True">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="0.44*" MinWidth="100"/>
+              <ColumnDefinition Width="6"/>
+              <ColumnDefinition Width="0.56*" MinWidth="120"/>
+            </Grid.ColumnDefinitions>
+            <TreeDataGrid x:Name="ProviderTreeGrid"
+                          Classes="compact-grid explorer-grid"
+                          Source="{Binding SelectedRunspace.ProviderTreeSource}"
+                          CanUserSortColumns="False"
+                          ShowColumnHeaders="True"/>
 
-            <GridSplitter Grid.Column="1"
-                          Width="4"
+            <GridSplitter x:Name="ProviderExplorerSplitter"
+                          Grid.Column="1"
+                          Width="6"
                           HorizontalAlignment="Stretch"
-                          Background="{DynamicResource ThemeBorderMidBrush}"/>
+                          ResizeDirection="Columns"
+                          Background="{DynamicResource TreeDataGridGridLinesBrush}"/>
 
-            <Grid Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="6">
-              <Border Background="{DynamicResource ThemeControlLowBrush}"
-                      CornerRadius="6"
-                      Padding="6">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="Provider Details" FontWeight="SemiBold" FontSize="11.5"/>
-                    <TextBlock Text="{Binding SelectedRunspace.ProviderSummaryText}" FontSize="9.5" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding SelectedRunspace.ProviderSelectionDetailText}" FontSize="9.5" TextWrapping="Wrap" Opacity="0.78"/>
-                    <TextBlock Text="{Binding SelectedRunspace.ProviderChildrenStatusText}" FontSize="9" TextWrapping="Wrap" Opacity="0.72"/>
-                    <TextBlock Text="{Binding SelectedRunspace.ProviderActionSummaryText}" FontSize="9" TextWrapping="Wrap" Opacity="0.72"/>
-                    <TextBlock Text="{Binding SelectedRunspace.SelectedProvider.DisplayPath}" FontSize="9.5" TextWrapping="Wrap" Opacity="0.78"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1"
-                              Spacing="6"
-                              VerticalAlignment="Top">
-                    <Button Classes="compact"
-                            Content="Reload"
-                            Command="{Binding ReloadSelectedProviderCommand}"/>
-                    <Button Classes="compact"
-                            Content="Open In Editor"
-                            Command="{Binding OpenSelectedProviderItemCommand}"
-                            IsEnabled="{Binding SelectedRunspace.SelectedProvider.CanOpenInEditor}"/>
-                  </StackPanel>
-                </Grid>
-              </Border>
+            <Grid x:Name="ProviderDetailsPane" Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="4" Margin="4,0,0,0">
+              <StackPanel Spacing="2" Margin="2,0">
+                <TextBlock Text="Provider Details" FontWeight="SemiBold" FontSize="12"/>
+                <TextBlock Classes="explorer-meta"
+                           ToolTip.Tip="{Binding SelectedRunspace.ProviderSummaryText}"
+                           Text="{Binding SelectedRunspace.ProviderSelectionDetailText}"/>
+                <TextBlock Classes="explorer-meta"
+                           Text="{Binding SelectedRunspace.ProviderChildrenStatusText}"
+                           Opacity="0.8"/>
+                <WrapPanel x:Name="ProviderDetailsActions" ItemSpacing="4" LineSpacing="3" Margin="0,2,0,0">
+                  <Button Classes="workbench compact"
+                          Content="Reload"
+                          ToolTip.Tip="Refresh the selected provider item"
+                          Command="{Binding ReloadSelectedProviderCommand}"/>
+                  <Button Classes="workbench compact"
+                          Content="Open In Editor"
+                          ToolTip.Tip="{Binding SelectedRunspace.ProviderActionSummaryText}"
+                          ToolTip.ShowOnDisabled="True"
+                          Command="{Binding OpenSelectedProviderItemCommand}"
+                          IsEnabled="{Binding SelectedRunspace.SelectedProvider.CanOpenInEditor}"/>
+                </WrapPanel>
+              </StackPanel>
 
-              <TabControl Grid.Row="1" Classes="tool-tabs" FontSize="11">
+              <TabControl x:Name="ProviderDetailsTabs" Grid.Row="1" Classes="tool-tabs" FontSize="11">
+                <TabControl.Styles>
+                  <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+                  <Style Selector="TabControl#ProviderDetailsTabs /template/ ContentPresenter#PART_ContentPresenter">
+                    <Setter Property="Margin" Value="0,2,0,0"/>
+                  </Style>
+                </TabControl.Styles>
                 <TabItem Header="Properties">
-                  <Border Background="{DynamicResource ThemeControlLowBrush}"
-                          CornerRadius="6"
-                          Padding="3"
-                          Margin="0,2,0,0">
-                    <DataGrid x:Name="ProviderDetailsGrid"
-                              Classes="compact-grid"
-                              ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True">
-                      <DataGrid.Columns>
-                        <DataGridTextColumn Header="Property" Binding="{Binding Name}" Width="180"/>
-                        <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*"/>
-                      </DataGrid.Columns>
-                    </DataGrid>
-                  </Border>
+                  <DataGrid x:Name="ProviderDetailsGrid"
+                            Classes="compact-grid explorer-grid"
+                            ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
+                            AutoGenerateColumns="False"
+                            IsReadOnly="True"
+                            HeadersVisibility="Column"
+                            ColumnHeaderHeight="25"
+                            GridLinesVisibility="Horizontal"
+                            HorizontalGridLinesBrush="{DynamicResource TreeDataGridGridLinesBrush}"
+                            HorizontalScrollBarVisibility="Auto">
+                    <DataGrid.Resources>
+                      <SolidColorBrush x:Key="DataGridColumnHeaderBackgroundBrush"
+                                       Color="{DynamicResource SystemChromeMediumLowColor}"/>
+                    </DataGrid.Resources>
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Property" Binding="{Binding Name}" Width="0.85*" MinWidth="60" MaxWidth="180"/>
+                      <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*" MinWidth="52"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
                 </TabItem>
                 <TabItem Header="Children">
-                  <Border Background="{DynamicResource ThemeControlLowBrush}"
-                          CornerRadius="6"
-                          Padding="3"
-                          Margin="0,2,0,0">
-                    <Grid RowDefinitions="Auto,*" RowSpacing="4">
-                      <TextBlock Text="{Binding SelectedRunspace.ProviderChildrenStatusText}"
-                                 FontSize="9.5"
-                                 Opacity="0.72"
-                                 TextWrapping="Wrap"/>
-                      <ListBox x:Name="ProviderChildList"
-                               Grid.Row="1"
-                               Classes="compact-list"
-                               ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
-                               SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}">
-                        <ListBox.ItemTemplate>
-                          <DataTemplate x:DataType="vm:ProviderItemViewModel">
-                            <StackPanel Spacing="2" Margin="0,2">
-                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11"/>
-                              </Grid>
-                              <TextBlock Text="{Binding DisplayPath}"
-                                         FontSize="11"
-                                         TextTrimming="CharacterEllipsis"
-                                         ToolTip.Tip="{Binding DisplayPath}"/>
-                            </StackPanel>
-                          </DataTemplate>
-                        </ListBox.ItemTemplate>
-                      </ListBox>
-                    </Grid>
-                  </Border>
+                  <ListBox x:Name="ProviderChildList"
+                           Classes="compact-list"
+                           BorderBrush="{DynamicResource TreeDataGridGridLinesBrush}"
+                           BorderThickness="1"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
+                           SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}">
+                    <ListBox.Styles>
+                      <Style Selector="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                      </Style>
+                    </ListBox.Styles>
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ProviderItemViewModel">
+                        <StackPanel ToolTip.Tip="{Binding DisplayPath}">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Grid.Column="1" Text="{Binding ItemKind}" FontSize="11" Opacity="0.8"/>
+                          </Grid>
+                          <TextBlock Classes="explorer-meta" Text="{Binding DisplayPath}" Opacity="0.8"/>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
                 </TabItem>
-      </TabControl>
-
-    </Grid>
+              </TabControl>
+            </Grid>
           </Grid>
         </TabItem>
 
@@ -783,22 +804,22 @@
             Padding="4,2"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,1,0,0">
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto"
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto"
             RowDefinitions="Auto,Auto"
-            ColumnSpacing="8">
-        <TextBlock Text="{Binding SelectedRunspace.CommandInputModeLabel}" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11"/>
+            ColumnSpacing="4">
         <TextBox x:Name="CommandBox"
                  Classes="workbench-input"
-                 Grid.Column="1"
-                 PlaceholderText="{Binding SelectedRunspace.CommandInputWatermark}"
+                 AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
+                 AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
+                 PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
                  Text="{Binding SelectedRunspace.CommandText}"/>
-        <Button Classes="compact" Grid.Column="2" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
-        <Button Classes="compact" Grid.Column="3" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
-        <Button Classes="compact" Grid.Column="4" Content="Stop" Command="{Binding StopCommand}"/>
+        <Button Classes="compact" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
+        <Button Classes="compact" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
+        <Button Classes="compact" Grid.Column="3" Content="Stop" Command="{Binding StopCommand}"/>
         <ListBox Grid.Row="1"
                  x:Name="SuggestionList"
                  Classes="compact-list"
-                 Grid.ColumnSpan="5"
+                 Grid.ColumnSpan="4"
                  ItemsSource="{Binding SelectedRunspace.CommandSuggestions}"
                  SelectedItem="{Binding SelectedRunspace.SelectedCommandSuggestion}"
                  MaxHeight="90">
