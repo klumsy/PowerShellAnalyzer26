@@ -79,4 +79,69 @@ public sealed class EditorCompletionBackspaceUiTests
         window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
         Assert.Equal(prefix + expected[^1].CompletionText + suffix, editor.Text);
     }
+
+    [AvaloniaFact]
+    public async Task ABlockedShorterPrefixCannotReplaceTheNextBackspaceResult()
+    {
+        var temp = Directory.CreateTempSubdirectory("psa-backspace-gate-");
+        var entered = Path.Combine(temp.FullName, "entered");
+        var release = Path.Combine(temp.FullName, "release");
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            runspace.CommandText = $$"""
+                function Get-PsaBackspaceGate { param([string]$Name) $Name }
+                Register-ArgumentCompleter -CommandName Get-PsaBackspaceGate -ParameterName Name -ScriptBlock {
+                    param($commandName, $parameterName, $wordToComplete)
+                    if ($wordToComplete -eq 'Al') {
+                        [IO.File]::WriteAllText('{{Quote(entered)}}', 'entered')
+                        $expires = [DateTime]::UtcNow.AddSeconds(12)
+                        while ([DateTime]::UtcNow -lt $expires -and -not [IO.File]::Exists('{{Quote(release)}}')) {
+                            [System.Threading.Thread]::Sleep(15)
+                        }
+                    }
+                    $value = switch ($wordToComplete) { 'Ali' { 'Alias' } 'Al' { 'All' } 'A' { 'Application' } }
+                    if ($value) { [System.Management.Automation.CompletionResult]::new($value) }
+                }
+                """;
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+
+            var window = shell.Window;
+            var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window);
+            const string prefix = "Get-PsaBackspaceGate -Name ";
+            const string suffix = " | Out-String # keep";
+            editor.Text = prefix + "Ali" + suffix;
+            editor.CaretOffset = prefix.Length + 3;
+            Assert.True(view.FocusEditor());
+            window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems is ["Alias"]);
+
+            try
+            {
+                window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+                await UiTestHost.WaitForAsync(() => File.Exists(entered) && !view.IsCompletionWindowOpen);
+                window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+                Assert.Equal(prefix + "A" + suffix, editor.Text);
+            }
+            finally
+            {
+                File.WriteAllText(release, "release");
+            }
+
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems is ["Application"]);
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Assert.Equal(prefix + "Application" + suffix, editor.Text);
+            Assert.Equal((prefix + "Application").Length, editor.CaretOffset);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+
+        static string Quote(string path) => path.Replace("'", "''", StringComparison.Ordinal);
+    }
 }
