@@ -48,8 +48,8 @@ public partial class HostPromptCard
         {
             ColumnDefinitions =
             {
-                new ColumnDefinition(new GridLength(0.38, GridUnitType.Star)) { MaxWidth = 142 },
-                new ColumnDefinition(GridLength.Star)
+                new ColumnDefinition(new GridLength(2, GridUnitType.Star)) { MaxWidth = 142 },
+                new ColumnDefinition(new GridLength(3, GridUnitType.Star))
             },
             RowDefinitions = new RowDefinitions(help is null ? "Auto" : "Auto,Auto"),
             ColumnSpacing = 6,
