@@ -122,6 +122,25 @@ public partial class OwnedScriptDebuggerWindow : Window
     private void OnCancelConditionsClick(object? sender, RoutedEventArgs e) => (DataContext as OwnedScriptDebuggerViewModel)?.DecideConditionReview(false);
     private void OnHideClick(object? sender, RoutedEventArgs e) => Hide();
 
+    private void OnFrameSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, OwnedDebugFrames) || DataContext is not OwnedScriptDebuggerViewModel debugger ||
+            !ReferenceEquals(OwnedDebugFrames.ItemsSource, debugger.Frames))
+        {
+            return;
+        }
+
+        if (OwnedDebugFrames.SelectedItem is OwnedScriptDebuggerViewModel.Frame frame)
+        {
+            debugger.SelectedFrame = frame;
+        }
+        else if (debugger.SelectedFrame is { } previous && e.RemovedItems.Contains(previous))
+        {
+            // A transient clear during a new stop belongs to the retired row, not the new selection.
+            debugger.SelectedFrame = null;
+        }
+    }
+
     private async void OnContinueClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.Continue);
     private async void OnStepIntoClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.StepInto);
     private async void OnStepOverClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.StepOver);

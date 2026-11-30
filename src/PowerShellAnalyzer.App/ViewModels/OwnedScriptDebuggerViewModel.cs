@@ -22,6 +22,8 @@ public sealed class OwnedScriptDebuggerViewModel(
     private bool _actionPending;
     private bool _copyWorkspaceBreakpoints = true;
     private bool _reviewBreakpointConditions;
+    private Frame? _selectedFrame;
+    private IReadOnlyList<Local> _activeLocals = [];
     private TaskCompletionSource<bool>? _conditionReview;
     private volatile bool _closing;
 
@@ -34,6 +36,36 @@ public sealed class OwnedScriptDebuggerViewModel(
     public string Location { get; private set; } = "No verified stop yet";
     public IReadOnlyList<Frame> Frames { get; private set; } = [];
     public IReadOnlyList<Local> Locals { get; private set; } = [];
+    public Frame? SelectedFrame
+    {
+        get => _selectedFrame;
+        set
+        {
+            if (_closing || _phase != Phase.Paused || ReferenceEquals(_selectedFrame, value) ||
+                value is not null && (value.StopId != StopId || !Frames.Any(frame => ReferenceEquals(frame, value))))
+            {
+                return;
+            }
+
+            DisplayFrame(value);
+            OnPropertyChanged(nameof(SelectedFrame));
+            OnPropertyChanged(nameof(SourcePreview));
+            OnPropertyChanged(nameof(InspectedLocation));
+            OnPropertyChanged(nameof(IsInspectingCaller));
+            OnPropertyChanged(nameof(Locals));
+            OnPropertyChanged(nameof(LocalsHeading));
+            OnPropertyChanged(nameof(LocalsAvailability));
+        }
+    }
+    public bool IsInspectingCaller => SelectedFrame is { IsActive: false };
+    public string InspectedLocation => SelectedFrame is { IsActive: false } frame
+        ? $"Caller: {(frame.Location.Length > 0 ? frame.Location : frame.Name)}"
+        : string.Empty;
+    public string LocalsHeading => IsInspectingCaller ? "Caller Locals" : "Stopped-frame Locals";
+    public string? LocalsAvailability => StopId is null ? null :
+        Locals.Count == 0 ? "No captured locals for this frame." :
+        (SelectedFrame ?? ActiveFrame) is { HasVerifiedLocalScope: false } ? "Stored values from this frame." : null;
+    private Frame? ActiveFrame => Frames.FirstOrDefault(frame => frame.IsActive);
     public long? StopId { get; private set; }
     public bool CopyWorkspaceBreakpoints
     {
@@ -338,21 +370,27 @@ public sealed class OwnedScriptDebuggerViewModel(
 
     private static CapturedStop CaptureStop(DebugStopInfo stop)
     {
-        var frame = stop.CallStack.FirstOrDefault(item => item.Index == stop.ActiveFrameIndex);
         var location = $"{Path.GetFileName(stop.ScriptPath)}:{stop.Line}:{stop.Column}";
-        var excerpt = ReadExcerpt(frame?.DataTips?.SourceText, stop.Line);
+        var locals = ProjectLocals(stop.Locals);
         var frames = stop.CallStack.Where(item => !item.IsHostInfrastructure)
-            .Take(128).Select(item => new Frame(
-                item.Index == stop.ActiveFrameIndex ? $"> {item.FunctionName}" : item.FunctionName,
-                item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty)).ToArray();
-        var locals = stop.Locals.Take(256).Select(item => new Local(item.Name, item.DisplayValue, item.TypeName)).ToArray();
+            .Take(128).Select(item =>
+            {
+                var active = item.Index == stop.ActiveFrameIndex;
+                return new Frame(stop.StopId, item.Index, active ? $"> {item.FunctionName}" : item.FunctionName,
+                    item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty,
+                    active, ReadExcerpt(item.DataTips?.SourceText, active ? stop.Line : item.Line, active),
+                    active ? locals : ProjectLocals(item.Locals), item.HasVerifiedLocalScope);
+            }).ToArray();
         var hit = stop.WasOwnedScriptBreakpoint ? stop.Breakpoints.FirstOrDefault(point => point.HitFilter is not null &&
             point.Line == stop.Line && point.Column == stop.Column && string.Equals(point.Path, stop.ScriptPath,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) : null;
         var rule = DescribeHitRule(hit?.HitFilter);
-        return new CapturedStop(stop.StopId, location, excerpt, frames, locals, stop.WasOwnedScriptBreakpoint,
+        return new CapturedStop(stop.StopId, location, frames, locals, stop.WasOwnedScriptBreakpoint,
             rule is null ? null : $"hit {hit!.HitCount}, rule: {rule}");
     }
+
+    private static IReadOnlyList<Local> ProjectLocals(IReadOnlyList<DebugVariableInfo> locals) =>
+        locals.Take(256).Select(item => new Local(item.Name, item.DisplayValue, item.TypeName)).ToArray();
 
     private static string? DescribeHitRule(BreakpointHitFilter? filter) => filter switch
     {
@@ -367,12 +405,20 @@ public sealed class OwnedScriptDebuggerViewModel(
         _verifiedEntry = true;
         StopId = stop.StopId;
         Location = stop.Location;
-        SourcePreview = stop.Excerpt;
         Frames = stop.Frames;
-        Locals = stop.Locals;
+        _activeLocals = stop.Locals;
+        DisplayFrame(ActiveFrame);
         var reason = stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint" : "Verified stop";
         var rule = stop.HitDetail is { } detail ? $" ({detail})" : string.Empty;
         SetPhase(Phase.Paused, "Paused", $"{reason} {stop.StopId}{rule}. Locals are captured values, not live evaluations.");
+    }
+
+    private void DisplayFrame(Frame? selection)
+    {
+        _selectedFrame = selection;
+        var frame = selection ?? ActiveFrame;
+        SourcePreview = frame?.Excerpt is { Length: > 0 } excerpt ? excerpt : "No captured source for this frame.";
+        Locals = frame?.Locals ?? _activeLocals;
     }
 
     private void Finish(ExecutionSummary summary)
@@ -403,7 +449,10 @@ public sealed class OwnedScriptDebuggerViewModel(
     {
         StopId = null;
         Frames = [];
-        Locals = [];
+        _selectedFrame = null;
+        Locals = _activeLocals = [];
+        Location = "No verified stop";
+        SourcePreview = string.Empty;
     }
 
     private void SetPhase(Phase phase, string status, string notice)
@@ -439,20 +488,21 @@ public sealed class OwnedScriptDebuggerViewModel(
         }
     }
 
-    private static string ReadExcerpt(string? text, int activeLine)
+    private static string ReadExcerpt(string? text, int targetLine, bool isActive)
     {
-        if (text is null || activeLine <= 0)
+        if (text is null || targetLine <= 0)
         {
             return string.Empty;
         }
 
         using var reader = new StringReader(text);
         var preview = new StringBuilder();
-        for (var line = 1; line <= (long)activeLine + 2 && reader.ReadLine() is { } current; line++)
+        for (var line = 1; line <= (long)targetLine + 2 && reader.ReadLine() is { } current; line++)
         {
-            if (line >= activeLine - 2)
+            if (line >= targetLine - 2)
             {
-                preview.Append(line == activeLine ? "> " : "  ").Append(line.ToString().PadLeft(4)).Append("  ");
+                preview.Append(line == targetLine ? (isActive ? "> " : "| ") : "  ")
+                    .Append(line.ToString().PadLeft(4)).Append("  ");
                 preview.Append(current.Length <= 220 ? current : current[..217] + "...").AppendLine();
             }
         }
@@ -502,10 +552,11 @@ public sealed class OwnedScriptDebuggerViewModel(
         }
     }
 
-    public sealed record Frame(string Name, string Location);
+    public sealed record Frame(long StopId, int Index, string Name, string Location, bool IsActive, string Excerpt,
+        IReadOnlyList<Local> Locals, bool HasVerifiedLocalScope);
     public sealed record Local(string Name, string Value, string Type);
     private sealed record CapturedStop(
-        long StopId, string Location, string Excerpt, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
+        long StopId, string Location, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
         bool WasOwnedScriptBreakpoint, string? HitDetail);
     public sealed record BreakpointCapture(IReadOnlyList<OwnedScriptBreakpoint> Breakpoints, Func<CancellationToken, Task<bool>> IsCurrent);
     private enum Phase { Ready, Reviewing, Starting, Paused, Running, Detached, Stopping, Finished }

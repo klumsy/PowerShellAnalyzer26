@@ -404,6 +404,145 @@ public sealed class OwnedScriptDebuggerUiTests
         return (owned, Assert.IsType<OwnedScriptDebuggerViewModel>(owned.DataContext));
     }
 
+    [AvaloniaFact]
+    public async Task KeyboardCallerInspectionUsesCapturedLocalsWithoutChangingTheOwnedExecutionFrame()
+    {
+        using var files = new ScriptFile("""
+            function Invoke-PsaOwnedLeaf {
+                $label = 'leaf-scope'
+                Write-Output 'leaf-statement'
+                Write-Output 'leaf-next'
+            }
+            function Invoke-PsaOwnedCaller {
+                $label = 'caller-scope'
+                Invoke-PsaOwnedLeaf
+                Write-Output 'caller-tail'
+            }
+            Invoke-PsaOwnedCaller
+            """);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        await ToggleLineAsync(shell.ViewModel, 3);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
+        var source = window.FindControl<TextBox>("OwnedDebugSource")!;
+        var grid = window.FindControl<DataGrid>("OwnedDebugLocals")!;
+        var execution = window.FindControl<TextBlock>("OwnedDebugExecutionLocation")!;
+        var inspection = window.FindControl<TextBlock>("OwnedDebugInspectedLocation")!;
+        var launch = Button(window, "OwnedDebugLaunch");
+        await UiTestHost.WaitForAsync(() => launch.Bounds.Width > 0);
+        Click(window, launch);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry);
+        var stopped = debugger.StopId;
+        var location = debugger.Location;
+        Assert.Contains(":3:", location);
+        Assert.Contains("leaf-scope", ReadLabel());
+        var active = Assert.Single(debugger.Frames, frame => frame.Name == "> Invoke-PsaOwnedLeaf");
+        var caller = Assert.Single(debugger.Frames, frame => frame.Name == "Invoke-PsaOwnedCaller");
+        Assert.Same(active, debugger.SelectedFrame);
+        Assert.False(inspection.IsEffectivelyVisible);
+        DataGridRow? activeRow = null;
+        await UiTestHost.WaitForAsync(() => (activeRow = stack.GetVisualDescendants().OfType<DataGridRow>()
+            .SingleOrDefault(row => ReferenceEquals(row.DataContext, active) && row.Bounds.Height > 0)) is not null);
+        Click(window, activeRow!);
+        Assert.Same(active, stack.SelectedItem);
+        window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(stack.SelectedItem, caller));
+        Assert.True(stack.IsKeyboardFocusWithin);
+        Assert.Contains("caller-scope", ReadLabel());
+        Assert.Contains("|    8  ", source.Text);
+        Assert.Equal($"Execution: {location}", execution.Text);
+        Assert.Equal($"Caller: {Path.GetFileName(files.Path)}:8", inspection.Text);
+        Assert.True(inspection.IsEffectivelyVisible);
+        Assert.Equal(stopped, debugger.StopId);
+        Assert.Equal(location, debugger.Location);
+        Assert.DoesNotContain("leaf-statement", debugger.Output);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-inspected-caller-minimum.png", shell.ContentRoot)));
+
+        var callerRow = Assert.Single(stack.GetVisualDescendants().OfType<DataGridRow>(),
+            row => ReferenceEquals(row.DataContext, caller) && row.Bounds.Height > 0);
+        var modifier = window.GetPlatformSettings()!.HotkeyConfiguration.CommandModifiers == KeyModifiers.Meta
+            ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        Click(window, callerRow, modifier);
+        await UiTestHost.WaitForAsync(() => stack.SelectedItem is null && debugger.SelectedFrame is null);
+        Assert.Contains("leaf-scope", ReadLabel());
+        Assert.False(inspection.IsEffectivelyVisible);
+        Assert.True(stack.IsKeyboardFocusWithin);
+        Click(window, callerRow);
+        Assert.Same(caller, debugger.SelectedFrame);
+
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != stopped);
+        Assert.Contains(":4:", debugger.Location);
+        Assert.Contains("leaf-scope", ReadLabel());
+        var current = Assert.IsType<OwnedScriptDebuggerViewModel.Frame>(stack.SelectedItem);
+        Assert.True(current.IsActive);
+        Assert.Equal(debugger.StopId, current.StopId);
+        Assert.False(inspection.IsEffectivelyVisible);
+        debugger.SelectedFrame = caller;
+        Assert.Same(current, debugger.SelectedFrame);
+        Assert.Contains("leaf-statement", debugger.Output);
+        Assert.DoesNotContain("caller-tail", debugger.Output);
+
+        string ReadLabel() => Assert.Single(grid.ItemsSource!.Cast<OwnedScriptDebuggerViewModel.Local>(),
+            local => local.Name.Equals("label", StringComparison.OrdinalIgnoreCase)).Value;
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOwnedCallerWithoutAVerifiedEvaluationScopeStillShowsExactStoredValues(bool hasStoredValues)
+    {
+        using var files = new ScriptFile("'fixture'");
+        var launcher = new ControlledLauncher();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+
+        var activeLocal = new DebugVariableInfo("label", "String", "active", "active");
+        var active = new DebugCallStackFrameInfo(0, "Leaf", files.Path, 1, 1, "", [activeLocal]) { HasVerifiedLocalScope = true };
+        var caller = new DebugCallStackFrameInfo(1, "Caller", files.Path, 2, 1, "",
+            hasStoredValues ? [new DebugVariableInfo("label", "String", "stored in caller", "stored in caller")] : []);
+        launcher.SendStop(new DebugStopInfo(files.Path, 1, 1, "Leaf", "Leaf", 0, [], [active, caller], [activeLocal])
+            { StopId = 42 });
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Locals.Count == 1);
+        var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
+        var availability = window.FindControl<TextBlock>("OwnedDebugLocalsAvailability")!;
+        var source = window.FindControl<TextBox>("OwnedDebugSource")!;
+        var callerFrame = Assert.Single(debugger.Frames, frame => frame.Name == "Caller");
+        stack.SelectedItem = callerFrame;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(debugger.SelectedFrame, callerFrame) && availability.IsEffectivelyVisible);
+        Assert.Equal(hasStoredValues ? "Stored values from this frame." : "No captured locals for this frame.", availability.Text);
+        Assert.Equal("No captured source for this frame.", source.Text);
+        if (hasStoredValues)
+        {
+            Assert.Equal("stored in caller", Assert.Single(debugger.Locals).Value);
+        }
+        else
+        {
+            Assert.Empty(debugger.Locals);
+        }
+
+        launcher.SendResume(DebugResumeActionKind.Continue);
+        await UiTestHost.WaitForAsync(() => debugger.StopId is null && debugger.Status == "Running");
+        Assert.Null(debugger.SelectedFrame);
+        Assert.Empty(debugger.Frames);
+        Assert.Empty(debugger.Locals);
+        Assert.Equal(string.Empty, source.Text);
+        Assert.False(availability.IsEffectivelyVisible);
+        debugger.SelectedFrame = callerFrame;
+        Assert.Null(debugger.SelectedFrame);
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
@@ -620,11 +759,11 @@ public sealed class OwnedScriptDebuggerUiTests
 
     private static Button Button(Window window, string name) => window.FindControl<Button>(name)!;
 
-    private static void Click(Window window, Control button)
+    private static void Click(Window window, Control button, RawInputModifiers modifiers = RawInputModifiers.None)
     {
         var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
-        window.MouseDown(point, MouseButton.Left);
-        window.MouseUp(point, MouseButton.Left);
+        window.MouseDown(point, MouseButton.Left, modifiers);
+        window.MouseUp(point, MouseButton.Left, modifiers);
     }
 
     private sealed class ScriptFile : IDisposable
@@ -679,8 +818,10 @@ public sealed class OwnedScriptDebuggerUiTests
             return DetachOutcome.Task;
         }
 
-        public void SendStop(long id, string path) => _events.Writer.TryWrite(new DebuggerStoppedEvent(
-            new DebugStopInfo(path, 1, 1, "Script", "Script", 0, [], [], []) { StopId = id }, DateTimeOffset.UtcNow));
+        public void SendStop(long id, string path) =>
+            SendStop(new DebugStopInfo(path, 1, 1, "Script", "Script", 0, [], [], []) { StopId = id });
+
+        public void SendStop(DebugStopInfo stop) => _events.Writer.TryWrite(new DebuggerStoppedEvent(stop, DateTimeOffset.UtcNow));
 
         public void SendResume(DebugResumeActionKind action) =>
             _events.Writer.TryWrite(new DebuggerResumedEvent(action, DateTimeOffset.UtcNow));

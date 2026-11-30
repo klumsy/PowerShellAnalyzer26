@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="using:Avalonia.Data.Converters"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         x:Class="PowerShellAnalyzer.App.Views.OwnedScriptDebuggerWindow"
         x:DataType="vm:OwnedScriptDebuggerViewModel"
@@ -94,10 +95,15 @@
       <Grid RowDefinitions="*,1.3*" RowSpacing="8">
         <Border Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
-            <TextBlock Text="{Binding Location}" Classes="owned-label" Margin="8,5"
-                       ToolTip.Tip="{Binding Location}"/>
+            <StackPanel Margin="8,4" Spacing="2">
+              <TextBlock x:Name="OwnedDebugExecutionLocation" Text="{Binding Location, StringFormat='Execution: {0}'}"
+                         Classes="owned-label" ToolTip.Tip="{Binding Location}"/>
+              <TextBlock x:Name="OwnedDebugInspectedLocation" Text="{Binding InspectedLocation}"
+                         IsVisible="{Binding IsInspectingCaller}" Foreground="#86DBD0"
+                         TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding InspectedLocation}"/>
+            </StackPanel>
             <TextBox Grid.Row="1" x:Name="OwnedDebugSource" Classes="owned-text"
-                     Text="{Binding SourcePreview, Mode=OneWay}" AutomationProperties.Name="Captured source at stop"
+                     Text="{Binding SourcePreview, Mode=OneWay}" AutomationProperties.Name="Captured source for selected frame"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
           </Grid>
         </Border>
@@ -115,10 +121,13 @@
           <Grid RowDefinitions="Auto,*">
             <TextBlock Text="Call Stack" Classes="owned-label" Margin="8,5"/>
             <DataGrid Grid.Row="1" x:Name="OwnedDebugFrames" Classes="compact-grid"
-                      ItemsSource="{Binding Frames}" IsReadOnly="True" AutoGenerateColumns="False"
-                      CanUserSortColumns="False" AutomationProperties.Name="Captured call stack">
+                      ItemsSource="{Binding Frames}" SelectedItem="{Binding SelectedFrame, Mode=OneWay}"
+                      SelectionChanged="OnFrameSelectionChanged"
+                      SelectionMode="Single" IsReadOnly="True" AutoGenerateColumns="False"
+                      CanUserSortColumns="False" AutomationProperties.Name="Captured call stack"
+                      AutomationProperties.HelpText="Select a row to inspect its captured source and locals without changing execution.">
               <DataGrid.Columns>
-                <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Frame" Header="Frame" Width="*" Binding="{Binding Name}"/>
+                <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Frame" Header="Frame" Width="1.25*" Binding="{Binding Name}"/>
                 <DataGridTemplateColumn Header="Location" Width="*">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+Frame">
@@ -132,11 +141,14 @@
           </Grid>
         </Border>
         <Border Grid.Row="1" Classes="owned-section">
-          <Grid RowDefinitions="Auto,*">
-            <TextBlock Text="Stopped-frame Locals" Classes="owned-label" Margin="8,5"/>
-            <DataGrid Grid.Row="1" x:Name="OwnedDebugLocals" Classes="compact-grid"
+          <Grid RowDefinitions="Auto,Auto,*">
+            <TextBlock Text="{Binding LocalsHeading}" Classes="owned-label" Margin="8,5"/>
+            <TextBlock Grid.Row="1" x:Name="OwnedDebugLocalsAvailability" Text="{Binding LocalsAvailability}"
+                       IsVisible="{Binding LocalsAvailability, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                       Margin="8,0,8,5" Foreground="#A2B5CC" TextWrapping="Wrap"/>
+            <DataGrid Grid.Row="2" x:Name="OwnedDebugLocals" Classes="compact-grid"
                       ItemsSource="{Binding Locals}" IsReadOnly="True" AutoGenerateColumns="False"
-                      CanUserSortColumns="False" AutomationProperties.Name="Captured stopped-frame locals">
+                      CanUserSortColumns="False" AutomationProperties.Name="Captured selected-frame locals">
               <DataGrid.Columns>
                 <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Header="Name" Width="*" Binding="{Binding Name}"/>
                 <DataGridTemplateColumn Header="Value" Width="1.3*">
