@@ -109,7 +109,7 @@ public sealed class InspectorSinglePropertyUiTests
     }
 
     [AvaloniaFact]
-    public async Task FilterThatKeepsTheSelectedRowDoesNotCancelItsInFlightRead()
+    public async Task SortingAndFilteringTheSelectedRowDoesNotCancelItsInFlightRead()
     {
         using var projection = new GatedSingleRead();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
@@ -122,6 +122,9 @@ public sealed class InspectorSinglePropertyUiTests
         try
         {
             await projection.Acquired.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            runspace.CycleInspectorNameOrder();
+            Assert.Same(voltage, runspace.SelectedInspectorEntry);
+            Assert.False(projection.CapturedToken.IsCancellationRequested);
             runspace.InspectorSearchText = "Voltage";
             Assert.Same(voltage, runspace.SelectedInspectorEntry);
             Assert.False(projection.CapturedToken.IsCancellationRequested);

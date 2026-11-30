@@ -1139,6 +1139,34 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _inspectorSearchText, value ?? string.Empty);
     }
 
+    private InspectorNameOrder _inspectorNameOrder;
+
+    public InspectorNameOrder InspectorNameOrder
+    {
+        get => _inspectorNameOrder;
+        private set
+        {
+            if (SetProperty(ref _inspectorNameOrder, value))
+            {
+                OnPropertyChanged(nameof(InspectorNameOrderInstruction));
+            }
+        }
+    }
+
+    public string InspectorNameOrderInstruction => InspectorNameOrder switch
+    {
+        InspectorNameOrder.Ascending => "Properties are sorted A to Z. Sort Z to A.",
+        InspectorNameOrder.Descending => "Properties are sorted Z to A. Restore capture order.",
+        _ => "Properties are in capture order. Sort A to Z."
+    };
+
+    internal void CycleInspectorNameOrder() => InspectorNameOrder = InspectorNameOrder switch
+    {
+        InspectorNameOrder.Ascending => InspectorNameOrder.Descending,
+        InspectorNameOrder.Descending => InspectorNameOrder.Captured,
+        _ => InspectorNameOrder.Ascending
+    };
+
     internal IReadOnlyList<PropertyEntryViewModel> CapturedInspectorEntries { get; set; } = [];
     internal bool IsApplyingInspectorFilter { get; set; }
 

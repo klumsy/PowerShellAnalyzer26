@@ -24,6 +24,7 @@ public sealed class InspectorColumnSizingUiTests
         var inspector = await LoadInspectorAsync(shell);
         var sheet = inspector.FindControl<Border>("InspectorPropertyGridHost")!;
         var grip = inspector.FindControl<Border>("InspectorColumnDivider")!;
+        var sort = inspector.FindControl<Button>("InspectorNameSortButton")!;
         var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
         var side = window.FindControl<Grid>("InspectorModeDetails")!;
         var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
@@ -36,6 +37,8 @@ public sealed class InspectorColumnSizingUiTests
         window.SetInspectorPaneWidth(600);
         await UiTestHost.WaitForAsync(() => sheet.Bounds.Width >= 595 && inspector.NameColumnWidth == 210);
         await ClickAsync(window, filter);
+        await PressAsync(window, Key.Tab, PhysicalKey.Tab);
+        Assert.True(sort.IsFocused);
         await PressAsync(window, Key.Tab, PhysicalKey.Tab);
         Assert.True(grip.IsFocused);
         Assert.NotNull(grip.BorderBrush);
@@ -84,6 +87,8 @@ public sealed class InspectorColumnSizingUiTests
 
         await ClickAsync(window, filter);
         await PressAsync(window, Key.Tab, PhysicalKey.Tab);
+        Assert.True(sort.IsFocused);
+        await PressAsync(window, Key.Tab, PhysicalKey.Tab);
         Assert.True(grip.IsFocused);
         await PressAsync(window, Key.Home, PhysicalKey.Home);
         await WaitForSplitAsync(inspector, DefaultSplit(sheet));
@@ -110,6 +115,7 @@ public sealed class InspectorColumnSizingUiTests
         var window = shell.Window;
         var inspector = await LoadInspectorAsync(shell);
         var grip = inspector.FindControl<Border>("InspectorColumnDivider")!;
+        var sort = inspector.FindControl<Button>("InspectorNameSortButton")!;
         var runspace = shell.ViewModel.SelectedRunspace!;
         var target = PSObject.AsPSObject(runspace.CurrentInspectorRawValue!);
         var row = inspector.GetVisualDescendants().OfType<ListBoxItem>()
@@ -120,6 +126,10 @@ public sealed class InspectorColumnSizingUiTests
             .Any(control => control.Classes.Contains("inspector-text-editor") && control.IsFocused));
         var editor = row.GetVisualDescendants().OfType<TextBox>().Single(control => control.IsFocused);
         window.KeyTextInput("Uncommitted draft");
+        Assert.Equal("Uncommitted draft", editor.Text);
+        await ClickAsync(window, sort);
+        Assert.Equal(InspectorNameOrder.Captured, runspace.InspectorNameOrder);
+        Assert.True(editor.IsFocused);
         Assert.Equal("Uncommitted draft", editor.Text);
         var startWidth = inspector.NameColumnWidth;
         await DragAsync(window, grip, 34);

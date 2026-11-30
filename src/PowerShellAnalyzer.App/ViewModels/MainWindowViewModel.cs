@@ -684,7 +684,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.InspectorSearchText))
             {
-                ApplyInspectorFilter(runspace);
+                ApplyInspectorProjection(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.InspectorNameOrder))
+            {
+                ApplyInspectorProjection(runspace, reprojectTree: false);
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedInspectorEntry))
             {
@@ -2258,7 +2262,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        ApplyInspectorFilter(runspace);
+        ApplyInspectorProjection(runspace);
         ApplyInspectorSourceMetadata(runspace);
         runspace.DetailsText = snapshot.DetailsText;
 
@@ -2280,15 +2284,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private void ApplyInspectorFilter(RunspaceTabViewModel runspace)
+    private void ApplyInspectorProjection(RunspaceTabViewModel runspace, bool reprojectTree = true)
     {
         var filter = runspace.InspectorSearchText.Trim();
         var previousEntry = runspace.SelectedInspectorEntry;
         var previousTreePath = runspace.SelectedPropertyNode?.CapturedPath;
         var previousEntryPath = previousEntry is null ? null : CapturedPropertyPath.Property(CapturedPropertyPath.Root, previousEntry.Name);
         var wasTreeSelection = previousTreePath is not null && previousTreePath != previousEntryPath;
-        var visible = runspace.CapturedInspectorEntries.Where(entry =>
-            RunspaceTabViewModel.MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName)).ToArray();
+        var matching = runspace.CapturedInspectorEntries.Where(entry =>
+            RunspaceTabViewModel.MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName));
+        var visible = (runspace.InspectorNameOrder switch
+        {
+            InspectorNameOrder.Ascending => matching.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
+            InspectorNameOrder.Descending => matching.OrderByDescending(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
+            _ => matching
+        }).ToArray();
 
         // A filter never chooses a new target for Read Selected or changes where Copy Path points.
         runspace.IsApplyingInspectorFilter = true;
@@ -2311,12 +2321,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             runspace.SelectedInspectorEntry = previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null;
-            runspace.ProjectInspectorTree(filter);
-            if (runspace.SelectedInspectorEntry is null && !wasTreeSelection)
+            if (reprojectTree)
             {
-                previousTreePath = null;
+                runspace.ProjectInspectorTree(filter);
+                if (runspace.SelectedInspectorEntry is null && !wasTreeSelection)
+                {
+                    previousTreePath = null;
+                }
+                runspace.SelectedPropertyNode = previousTreePath is null ? null : FindCapturedPath(runspace.PropertyTree, previousTreePath);
             }
-            runspace.SelectedPropertyNode = previousTreePath is null ? null : FindCapturedPath(runspace.PropertyTree, previousTreePath);
         }
         finally
         {

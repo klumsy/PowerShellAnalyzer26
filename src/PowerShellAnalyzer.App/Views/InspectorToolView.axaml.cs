@@ -1,9 +1,11 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
@@ -15,12 +17,24 @@ public partial class InspectorToolView : UserControl
     public static readonly StyledProperty<double> NameColumnWidthProperty =
         AvaloniaProperty.Register<InspectorToolView, double>(nameof(NameColumnWidth), 120d);
 
+    private static readonly Geometry UnsortedGlyph = Geometry.Parse("M0,3 L3,0 6,3 5,4 3,2 1,4 Z M0,6 L1,5 3,7 5,5 6,6 3,9 Z");
+    private static readonly Geometry AscendingGlyph = Geometry.Parse("M0,6 L4.5,1.5 9,6 8,7 4.5,3.5 1,7 Z");
+    private static readonly Geometry DescendingGlyph = Geometry.Parse("M0,3 L1,2 4.5,5.5 8,2 9,3 4.5,7.5 Z");
+
+    public static IValueConverter NameSortIcon { get; } = new FuncValueConverter<InspectorNameOrder, Geometry>(order => order switch
+    {
+        InspectorNameOrder.Ascending => AscendingGlyph,
+        InspectorNameOrder.Descending => DescendingGlyph,
+        _ => UnsortedGlyph
+    });
+
     private EditSession? _edit;
 
     public InspectorToolView()
     {
         InitializeComponent();
         ConfigureDetailsSizing();
+        ConfigureInspectorSelection();
         InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
         InspectorPropertyFilter.AddHandler(KeyDownEvent, OnInspectorFilterKeyDown, RoutingStrategies.Tunnel);
         DetachedFromVisualTree += (_, _) =>
@@ -41,6 +55,27 @@ public partial class InspectorToolView : UserControl
     {
         InspectorPropertyFilter.Focus(NavigationMethod.Tab);
         InspectorPropertyFilter.Clear();
+    }
+
+    private void OnInspectorNameSortClick(object? sender, RoutedEventArgs e)
+    {
+        // Replacing row containers would detach the focused inline editor.
+        if (_edit?.Entry is { IsEditing: true } or { IsCommitting: true } ||
+            DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace })
+        {
+            return;
+        }
+
+        if (InspectorPropertySheetList.IsKeyboardFocusWithin)
+        {
+            InspectorNameSortButton.Focus();
+        }
+
+        runspace.CycleInspectorNameOrder();
+        if (runspace.SelectedInspectorEntry is { } selected)
+        {
+            InspectorPropertySheetList.ScrollIntoView(selected);
+        }
     }
 
     private void OnInspectorShowMatchingTreeClick(object? sender, RoutedEventArgs e)
