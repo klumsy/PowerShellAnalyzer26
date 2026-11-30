@@ -104,7 +104,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ParseDocumentCommand = new AsyncRelayCommand(
             ParseDocumentAsync, () => !_isDisposing && SelectedDocument is not null,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
-        ToggleBreakpointCommand = new AsyncRelayCommand(ToggleBreakpointAsync, CanToggleLineBreakpoint);
+        ToggleBreakpointCommand = new AsyncRelayCommand<int?>(ToggleBreakpointAsync, _ => CanToggleLineBreakpoint());
         ToggleWorkspaceBreakpointMuteCommand = new AsyncRelayCommand(ToggleWorkspaceBreakpointMuteAsync, CanToggleWorkspaceBreakpointMute);
         ToggleBreakpointEnabledCommand = new AsyncRelayCommand<BreakpointViewModel?>(
             breakpoint => ChangeBreakpointAsync(breakpoint, remove: false), CanChangeBreakpoint);
@@ -981,7 +981,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ? ResumeDebuggerAsync(DebugResumeActionKind.StepInto)
         : LaunchDebugDocumentAsync(stepAtEntry: true);
 
-    private async Task ToggleBreakpointAsync()
+    private async Task ToggleBreakpointAsync(int? requestedLine)
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
@@ -992,7 +992,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var stop = runspace.CurrentDebuggerStop;
         var expectedStopId = stop?.StopId;
-        var line = Math.Max(document.CaretLine, 1);
+        var line = requestedLine ?? Math.Max(document.CaretLine, 1);
         try
         {
             var tracked = runspace.SourceBreakpointAnchors.FirstOrDefault(entry =>

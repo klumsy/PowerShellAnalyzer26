@@ -41,7 +41,7 @@ public partial class DocumentEditorView : UserControl
     private RunspaceTabViewModel? _completionRunspace;
     private bool _completionIsExplicit;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
-    private readonly DocumentMarkerMargin _markerMargin = new();
+    private readonly DocumentMarkerMargin _markerMargin = new() { Name = "EditorMarkerGutter" };
     private bool _syncingFromEditor;
     private bool _syncingFromViewModel;
     private DocumentTabViewModel? _attachedDocument;
@@ -808,26 +808,15 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel mainWindowViewModel)
+        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel mainWindowViewModel ||
+            !ReferenceEquals(mainWindowViewModel.SelectedDocument, document))
         {
             return;
         }
 
-        var line = Editor.Document?.GetLineByNumber(Math.Max(lineNumber, 1));
-        if (line is null)
+        if (mainWindowViewModel.ToggleBreakpointCommand.CanExecute(lineNumber))
         {
-            return;
-        }
-
-        Editor.Focus();
-        Editor.CaretOffset = line.Offset;
-        document.CaretOffset = line.Offset;
-        document.CaretLine = lineNumber;
-        document.CaretColumn = 1;
-
-        if (mainWindowViewModel.ToggleBreakpointCommand.CanExecute(null))
-        {
-            await mainWindowViewModel.ToggleBreakpointCommand.ExecuteAsync(null).ConfigureAwait(true);
+            await mainWindowViewModel.ToggleBreakpointCommand.ExecuteAsync(lineNumber).ConfigureAwait(true);
         }
     }
 
@@ -1334,6 +1323,8 @@ public partial class DocumentEditorView : UserControl
         public override void Render(DrawingContext drawingContext)
         {
             base.Render(drawingContext);
+            // Keep the empty gutter hit-testable before its first marker is drawn.
+            drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
 
             if (TextView is null || MarkerDocument is null)
             {
@@ -1421,21 +1412,28 @@ public partial class DocumentEditorView : UserControl
         {
             base.OnPointerPressed(e);
 
-            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed is false || TextView is null)
-            {
-                return;
-            }
-
-            var documentLine = TextView.GetDocumentLineByVisualTop(e.GetPosition(this).Y + TextView.VerticalOffset);
-            if (documentLine is null)
+            var pointer = e.GetCurrentPoint(this);
+            if (pointer.Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
             {
                 return;
             }
 
             e.Handled = true;
+            if (TextView is not { VisualLinesValid: true } view)
+            {
+                return;
+            }
+
+            var y = pointer.Position.Y + view.VerticalOffset;
+            var visualLine = view.VisualLines.FirstOrDefault(line => y >= line.VisualTop && y < line.VisualTop + line.Height);
+            if (visualLine is null)
+            {
+                return;
+            }
+
             if (ToggleBreakpointRequested is not null)
             {
-                await ToggleBreakpointRequested(documentLine.LineNumber).ConfigureAwait(true);
+                await ToggleBreakpointRequested(visualLine.FirstDocumentLine.LineNumber).ConfigureAwait(true);
             }
         }
     }
