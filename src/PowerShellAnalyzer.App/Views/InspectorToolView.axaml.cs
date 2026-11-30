@@ -22,6 +22,7 @@ public partial class InspectorToolView : UserControl
         InitializeComponent();
         ConfigureDetailsSizing();
         InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
+        InspectorPropertyFilter.AddHandler(KeyDownEvent, OnInspectorFilterKeyDown, RoutingStrategies.Tunnel);
         DetachedFromVisualTree += (_, _) =>
         {
             CancelColumnResize();
@@ -34,6 +35,42 @@ public partial class InspectorToolView : UserControl
     {
         get => GetValue(NameColumnWidthProperty);
         set => SetValue(NameColumnWidthProperty, value);
+    }
+
+    private void OnInspectorClearPropertyFilterClick(object? sender, RoutedEventArgs e)
+    {
+        InspectorPropertyFilter.Focus(NavigationMethod.Tab);
+        InspectorPropertyFilter.Clear();
+    }
+
+    private void OnInspectorFilterKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Escape && !string.IsNullOrEmpty(InspectorPropertyFilter.Text))
+        {
+            InspectorPropertyFilter.Clear();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Down && DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } &&
+            (runspace.SelectedInspectorEntry ?? runspace.InspectorEntries.FirstOrDefault()) is { } entry)
+        {
+            e.Handled = true;
+            InspectorPropertySheetList.SelectedItem = entry;
+            InspectorPropertySheetList.ScrollIntoView(entry);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (InspectorPropertyFilter.IsFocused &&
+                    DataContext is MainWindowViewModel vm && ReferenceEquals(vm.SelectedRunspace, runspace) &&
+                    ReferenceEquals(InspectorPropertySheetList.SelectedItem, entry))
+                {
+                    (InspectorPropertySheetList.ContainerFromItem(entry) ?? InspectorPropertySheetList).Focus(NavigationMethod.Tab);
+                }
+            }, DispatcherPriority.Loaded);
+        }
     }
 
     private void OnReadLiveClick(object? sender, RoutedEventArgs e)

@@ -97,7 +97,7 @@ public sealed class InspectorPathUiTests
         Click(window, Tab("Tree"));
         filter.Text = "Ready for rollout";
         await UiTestHost.WaitForAsync(() => runspace.PropertyTree.SingleOrDefault()?.Children.SingleOrDefault()?
-            .Children.SingleOrDefault()?.Children.Count == 1);
+            .Children.SingleOrDefault()?.Children.Count == 1 && path.Text == leaf);
         await SelectAsync("$", expand: true);
         await SelectAsync(branch, expand: true);
         await SelectAsync(collection, expand: true);

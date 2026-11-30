@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             xmlns:converters="using:Avalonia.Data.Converters"
              x:Class="PowerShellAnalyzer.App.Views.InspectorToolView"
              x:Name="InspectorPropertyGridControl"
              HorizontalAlignment="Stretch"
@@ -100,16 +101,24 @@
                      ToolTip.Tip="{Binding SelectedRunspace.InspectorTypeName}"/>
         </Grid>
 
-        <TextBox Grid.Row="2"
-                 x:Name="InspectorPropertyFilter"
-                 Classes="workbench-input"
-                 AutomationProperties.Name="Filter properties"
-                 MinWidth="0"
-                 MinHeight="22"
-                 Padding="7,2"
-                 VerticalContentAlignment="Center"
-                 Text="{Binding SelectedRunspace.InspectorSearchText}"
-                 PlaceholderText="Filter properties"/>
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3">
+          <TextBox x:Name="InspectorPropertyFilter" Classes="workbench-input"
+                   AutomationProperties.Name="Filter properties"
+                   AutomationProperties.HelpText="Filter captured names, types or values. Down moves to properties. Escape clears the filter."
+                   MinWidth="0" MinHeight="22" Padding="7,2" VerticalContentAlignment="Center"
+                   Text="{Binding SelectedRunspace.InspectorSearchText}" PlaceholderText="Filter properties"/>
+          <TextBlock Grid.Column="1" x:Name="InspectorPropertyFilterCount" Classes="inspector-line secondary"
+                     Text="{Binding SelectedRunspace.InspectorFilterCount}"
+                     IsVisible="{Binding SelectedRunspace.InspectorFilterCount, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                     ToolTip.Tip="Matching properties / captured properties" AutomationProperties.LiveSetting="Polite"/>
+          <Button Grid.Column="2" x:Name="InspectorClearPropertyFilter" Classes="workbench icon"
+                  Padding="2" Width="22" MinWidth="22" VerticalAlignment="Center"
+                  IsVisible="{Binding SelectedRunspace.InspectorSearchText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                  AutomationProperties.Name="Clear property filter" ToolTip.Tip="Clear property filter (Esc)"
+                  Click="OnInspectorClearPropertyFilterClick">
+            <PathIcon Width="9" Height="9" Data="M 1,0 L 5,4 9,0 10,1 6,5 10,9 9,10 5,6 1,10 0,9 4,5 0,1 Z"/>
+          </Button>
+        </Grid>
       </Grid>
     </Border>
 
@@ -225,7 +234,7 @@
                                Classes="inspector-line"
                                IsVisible="{Binding IsDisplayCellVisible}"
                                AutomationProperties.HelpText="{Binding EditHelp}"
-                               Text="{Binding DisplayValue}"
+                               Text="{Binding SheetValue}"
                                ToolTip.Tip="{Binding DisplayValue}"/>
 
                     <TextBox Classes="inspector-text-editor"
@@ -283,6 +292,11 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
+        <TextBlock Grid.Row="2" x:Name="InspectorNoMatchingProperties" Margin="7,5"
+                   FontSize="{DynamicResource WorkbenchFontSize}" Opacity="0.82" TextWrapping="Wrap"
+                   VerticalAlignment="Top" IsHitTestVisible="False"
+                   Text="No matches in the property sheet."
+                   IsVisible="{Binding SelectedRunspace.HasNoMatchingInspectorEntries}"/>
         <Border Grid.Row="3" x:Name="InspectorEditErrorBar"
                 IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.HasError, FallbackValue=False}"
                 BorderBrush="#6A4135" BorderThickness="0,1,0,0"

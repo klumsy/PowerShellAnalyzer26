@@ -676,16 +676,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.InspectorSearchText))
             {
-                RefreshInspectorPresentation(runspace);
+                ApplyInspectorFilter(runspace);
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedInspectorEntry))
             {
-                CancelSelectedInspectorRead(runspace);
-                UpdateSelectedPropertyFromInspectorEntry(runspace);
+                if (!runspace.IsApplyingInspectorFilter)
+                {
+                    CancelSelectedInspectorRead(runspace);
+                    UpdateSelectedPropertyFromInspectorEntry(runspace);
+                }
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedPropertyNode))
             {
-                UpdateSelectedPropertyDetails(runspace);
+                if (!runspace.IsApplyingInspectorFilter)
+                {
+                    UpdateSelectedPropertyDetails(runspace);
+                }
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy))
             {
@@ -1714,6 +1720,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.InspectorTargets.Clear();
                 runspace.PropertyTree.Clear();
                 CancelInspectorEdits(runspace);
+                runspace.CapturedInspectorEntries = [];
                 runspace.InspectorEntries.Clear();
                 runspace.SelectedInspectorTarget = null;
                 runspace.CurrentInspectorSnapshot = null;
@@ -1729,6 +1736,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.SelectedInspectorEntry = null;
                 runspace.SelectedPropertyNode = null;
                 UpdateSelectedPropertyDetails(runspace);
+                runspace.NotifyInspectorFilterProjection();
                 runspace.SelectedOutput = null;
                 runspace.HtmlDocumentUri = null;
                 runspace.HtmlFallbackText = "HTML output will appear here.";
@@ -2208,6 +2216,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.PropertyTree.Clear();
 
         var snapshot = runspace.CurrentInspectorSnapshot;
+        runspace.CapturedInspectorEntries = snapshot is null ? [] : BuildInspectorEntries(runspace).ToArray();
         if (snapshot is null)
         {
             runspace.InspectorSourceLabel = "No object selected.";
@@ -2219,24 +2228,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.SelectedInspectorEntry = null;
             runspace.SelectedPropertyNode = null;
             UpdateSelectedPropertyDetails(runspace);
+            runspace.NotifyInspectorFilterProjection();
             return;
         }
 
-        var filter = runspace.InspectorSearchText.Trim();
-
-        foreach (var entry in BuildInspectorEntries(runspace, filter))
-        {
-            runspace.InspectorEntries.Add(entry);
-        }
-
-        foreach (var node in snapshot.Tree.Select(node => ToFilteredPropertyNodeViewModel(node, filter)).Where(static node => node is not null))
-        {
-            runspace.PropertyTree.Add(node!);
-        }
-
+        ApplyInspectorFilter(runspace);
         ApplyInspectorSourceMetadata(runspace);
         runspace.DetailsText = snapshot.DetailsText;
-        runspace.InspectorStatsText = $"{runspace.InspectorEntries.Count} summary entries • {CountPropertyNodes(runspace.PropertyTree)} tree nodes";
 
         if (runspace.SelectedInspectorEntry is null || !runspace.InspectorEntries.Contains(runspace.SelectedInspectorEntry))
         {
@@ -2255,6 +2253,94 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
+    private void ApplyInspectorFilter(RunspaceTabViewModel runspace)
+    {
+        var filter = runspace.InspectorSearchText.Trim();
+        var previousEntry = runspace.SelectedInspectorEntry;
+        var previousTreePath = runspace.SelectedPropertyNode?.CapturedPath;
+        var previousEntryPath = previousEntry is null ? null : CapturedPropertyPath.Property(CapturedPropertyPath.Root, previousEntry.Name);
+        var wasTreeSelection = previousTreePath is not null && previousTreePath != previousEntryPath;
+        var visible = runspace.CapturedInspectorEntries.Where(entry =>
+            MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName)).ToArray();
+
+        // A filter never chooses a new target for Read Selected or changes where Copy Path points.
+        runspace.IsApplyingInspectorFilter = true;
+        try
+        {
+            var matches = visible.ToHashSet();
+            for (var index = runspace.InspectorEntries.Count - 1; index >= 0; index--)
+            {
+                var entry = runspace.InspectorEntries[index];
+                if (!matches.Contains(entry))
+                {
+                    if (entry.IsEditing || entry.IsCommitting)
+                    {
+                        entry.CancelEdit();
+                    }
+                    runspace.InspectorEntries.RemoveAt(index);
+                }
+            }
+            for (var index = 0; index < visible.Length; index++)
+            {
+                if (index >= runspace.InspectorEntries.Count || !ReferenceEquals(runspace.InspectorEntries[index], visible[index]))
+                {
+                    runspace.InspectorEntries.Insert(index, visible[index]);
+                }
+            }
+
+            runspace.SelectedInspectorEntry = previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null;
+            runspace.PropertyTree.Clear();
+            foreach (var node in runspace.CurrentInspectorSnapshot?.Tree ?? [])
+            {
+                if (ToFilteredPropertyNodeViewModel(node, filter) is { } projected)
+                {
+                    runspace.PropertyTree.Add(projected);
+                }
+            }
+            if (runspace.SelectedInspectorEntry is null && !wasTreeSelection)
+            {
+                previousTreePath = null;
+            }
+            runspace.SelectedPropertyNode = previousTreePath is null ? null : FindCapturedPath(runspace.PropertyTree, previousTreePath);
+        }
+        finally
+        {
+            runspace.IsApplyingInspectorFilter = false;
+        }
+
+        if (!ReferenceEquals(previousEntry, runspace.SelectedInspectorEntry))
+        {
+            CancelSelectedInspectorRead(runspace);
+        }
+        if (runspace.SelectedPropertyNode is not null || runspace.SelectedInspectorEntry is null || wasTreeSelection)
+        {
+            UpdateSelectedPropertyDetails(runspace);
+        }
+        else
+        {
+            UpdateSelectedPropertyFromInspectorEntry(runspace);
+        }
+        runspace.InspectorStatsText = runspace.CurrentInspectorSnapshot is null ? string.Empty :
+            $"{visible.Length} summary entries • {CountPropertyNodes(runspace.PropertyTree)} tree nodes";
+        runspace.NotifyInspectorFilterProjection();
+    }
+
+    private static PropertyNodeViewModel? FindCapturedPath(IEnumerable<PropertyNodeViewModel> nodes, string path)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.CapturedPath == path)
+            {
+                return node;
+            }
+            if (FindCapturedPath(node.Children, path) is { } child)
+            {
+                return child;
+            }
+        }
+        return null;
+    }
+
     private static bool MatchesInspectorFilter(string filter, params string?[] values)
     {
         if (string.IsNullOrWhiteSpace(filter))
@@ -2265,7 +2351,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return values.Any(value => value?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true);
     }
 
-    private IEnumerable<PropertyEntryViewModel> BuildInspectorEntries(RunspaceTabViewModel runspace, string filter)
+    private IEnumerable<PropertyEntryViewModel> BuildInspectorEntries(RunspaceTabViewModel runspace)
     {
         var rawValue = runspace.CurrentInspectorRawValue;
         if (rawValue is null || runspace.InspectedTarget is not { } target)
@@ -2280,11 +2366,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             var type = property.ValueType;
             var typeName = type?.Name ?? string.Empty;
-            if (!MatchesInspectorFilter(filter, property.Name, property.Value, typeName))
-            {
-                continue;
-            }
-
             var isEditable = allowEditing && !property.IsError && property.IsWritable && IsSupportedInspectorEditType(type);
             var enumOptions = type is not null && ResolveUnderlyingInspectorType(type)?.IsEnum == true
                 ? Enum.GetNames(ResolveUnderlyingInspectorType(type)!)

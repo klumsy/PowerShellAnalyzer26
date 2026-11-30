@@ -27,6 +27,103 @@ public sealed class InspectorSinglePropertyUiTests
         """;
 
     [AvaloniaFact]
+    public async Task NarrowFilterKeepsItsSelectedGetterOrClearsItWithoutChoosingAnother()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 900;
+        window.Height = 700;
+        window.SetInspectorPaneWidth(220);
+        var runspace = await SeedAsync(shell.ViewModel);
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+        var count = inspector.FindControl<TextBlock>("InspectorPropertyFilterCount")!;
+        var clear = inspector.FindControl<Button>("InspectorClearPropertyFilter")!;
+        var empty = inspector.FindControl<TextBlock>("InspectorNoMatchingProperties")!;
+        var readOne = inspector.FindControl<Button>("InspectorReadSelectedButton")!;
+        var voltage = Row(runspace, "Voltage");
+        var temperature = Row(runspace, "Temperature");
+        var capturedCount = runspace.InspectorEntries.Count;
+
+        Click(window, list.GetVisualDescendants().OfType<ListBoxItem>().Single(row => ReferenceEquals(row.DataContext, voltage)));
+        Assert.Same(voltage, list.SelectedItem);
+        Assert.True(filter.Focus());
+        window.KeyTextInput("VOLT");
+        await UiTestHost.WaitForAsync(() => count.Text == $"1/{capturedCount}" && clear.IsEffectivelyVisible && clear.Bounds.Width > 0);
+        Assert.Same(voltage, Assert.Single(runspace.InspectorEntries));
+        Assert.Same(voltage, list.SelectedItem);
+        Assert.Equal("$.Voltage", runspace.SelectedPropertyPath);
+        Assert.True(readOne.IsEffectivelyVisible);
+        Assert.True(Bounds(inspector, filter).Right < Bounds(inspector, count).Left);
+        Assert.True(Bounds(inspector, count).Right < Bounds(inspector, clear).Left);
+        Assert.True(Bounds(inspector, clear).Right <= inspector.Bounds.Width);
+        Assert.False(Assert.Single(count.TextLayout.TextLines).HasCollapsed);
+        var cell = Assert.Single(list.GetVisualDescendants().OfType<TextBlock>(),
+            control => control.Name == "InspectorValueDisplay" && control.IsEffectivelyVisible);
+        Assert.Equal("Not read", cell.Text);
+        Assert.Equal(voltage.DisplayValue, ToolTip.GetTip(cell));
+        Assert.False(Assert.Single(cell.TextLayout.TextLines).HasCollapsed);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-property-filter-220.png", shell.ContentRoot)));
+
+        filter.SelectAll();
+        window.KeyTextInput("temperature");
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(temperature, runspace.InspectorEntries.SingleOrDefault()));
+        Assert.Null(list.SelectedItem);
+        Assert.Null(runspace.SelectedPropertyPath);
+        Assert.False(readOne.IsEffectivelyVisible);
+        window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        await UiTestHost.WaitForAsync(() => list.IsKeyboardFocusWithin && ReferenceEquals(list.SelectedItem, temperature));
+        Assert.Equal("$.Temperature", runspace.SelectedPropertyPath);
+
+        Assert.True(filter.Focus());
+        filter.SelectAll();
+        window.KeyTextInput("no matching property");
+        await UiTestHost.WaitForAsync(() => empty.IsEffectivelyVisible && count.Text == $"0/{capturedCount}");
+        Assert.False(Assert.Single(empty.TextLayout.TextLines).HasCollapsed);
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !empty.IsEffectivelyVisible && runspace.InspectorEntries.Count == capturedCount);
+        Assert.True(filter.IsFocused);
+        Assert.Null(list.SelectedItem);
+
+        window.KeyTextInput("Name");
+        await UiTestHost.WaitForAsync(() => clear.IsEffectivelyVisible && clear.Bounds.Width > 0);
+        Click(window, clear);
+        await UiTestHost.WaitForAsync(() => runspace.InspectorEntries.Count == capturedCount && !clear.IsEffectivelyVisible);
+        Assert.True(filter.IsFocused);
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+        Assert.True(voltage.CanReadLive && temperature.CanReadLive);
+    }
+
+    [AvaloniaFact]
+    public async Task FilterThatKeepsTheSelectedRowDoesNotCancelItsInFlightRead()
+    {
+        using var projection = new GatedSingleRead();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IObjectInspectionService>(projection));
+        var runspace = await SeedAsync(shell.ViewModel);
+        var voltage = Row(runspace, "Voltage");
+        runspace.SelectedInspectorEntry = voltage;
+
+        var pending = shell.ViewModel.ReadSelectedInspectorPropertyAsync();
+        try
+        {
+            await projection.Acquired.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            runspace.InspectorSearchText = "Voltage";
+            Assert.Same(voltage, runspace.SelectedInspectorEntry);
+            Assert.False(projection.CapturedToken.IsCancellationRequested);
+        }
+        finally
+        {
+            projection.Release();
+        }
+        Assert.True(await pending);
+        Assert.Equal("42.5 V", Assert.Single(runspace.InspectorEntries).DisplayValue);
+        Assert.Equal("$.Voltage", runspace.SelectedPropertyPath);
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardReadSelectedFitsTheNarrowSheetAndLeavesBulkReadLiveAvailable()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

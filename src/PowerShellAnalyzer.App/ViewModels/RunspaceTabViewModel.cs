@@ -1093,7 +1093,23 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string InspectorSearchText
     {
         get => _inspectorSearchText;
-        set => SetProperty(ref _inspectorSearchText, value);
+        set => SetProperty(ref _inspectorSearchText, value ?? string.Empty);
+    }
+
+    internal IReadOnlyList<PropertyEntryViewModel> CapturedInspectorEntries { get; set; } = [];
+    internal bool IsApplyingInspectorFilter { get; set; }
+
+    public string InspectorFilterCount => !string.IsNullOrWhiteSpace(InspectorSearchText) && CurrentInspectorSnapshot is not null
+        ? $"{InspectorEntries.Count}/{CapturedInspectorEntries.Count}"
+        : string.Empty;
+
+    public bool HasNoMatchingInspectorEntries =>
+        CurrentInspectorSnapshot is not null && !string.IsNullOrWhiteSpace(InspectorSearchText) && InspectorEntries.Count == 0;
+
+    internal void NotifyInspectorFilterProjection()
+    {
+        OnPropertyChanged(nameof(InspectorFilterCount));
+        OnPropertyChanged(nameof(HasNoMatchingInspectorEntries));
     }
 
     private string _inspectorSourceLabel = "No object selected.";

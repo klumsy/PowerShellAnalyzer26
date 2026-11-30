@@ -65,7 +65,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     public bool SupportsInlineEditor => IsTextEditor || IsEnumEditor;
 
-    public string EditHelp => IsReadOnly ? "Read-only value" : IsBooleanEditor ? "Toggle with Space" : "Press Enter to edit";
+    public string EditHelp => CanReadLive ? "Getter not read. Use Read Selected to evaluate it."
+        : IsReadOnly ? "Read-only value" : IsBooleanEditor ? "Toggle with Space" : "Press Enter to edit";
 
     public bool IsEditing
     {
@@ -98,8 +99,16 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     public string DisplayValue
     {
         get => _displayValue;
-        private set => SetProperty(ref _displayValue, value);
+        private set
+        {
+            if (SetProperty(ref _displayValue, value))
+            {
+                OnPropertyChanged(nameof(SheetValue));
+            }
+        }
     }
+
+    public string SheetValue => CanReadLive ? "Not read" : DisplayValue;
 
     public string Value => DisplayValue;
 
