@@ -5,6 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
@@ -217,6 +218,66 @@ public sealed class WorkspaceContentLayoutUiTests
                 Assert.InRange(InCenter(button).Height, 22, 24);
             });
         }
+    }
+
+    [AvaloniaFact]
+    public async Task LongTranscriptKeepsDisclosureBesideTheScrollbarWithoutAnOuterGutter()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 800;
+        window.Height = 680;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        if (vm.IsFileExplorerVisible)
+        {
+            vm.ToggleFileExplorerCommand.Execute(null);
+        }
+        if (vm.IsPropertyPaneVisible)
+        {
+            window.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        }
+        await vm.OpenDocumentFromPathAsync(Path.Combine(shell.ContentRoot, "scripts", "61-Command-Hover-Demo.ps1"),
+            TestContext.Current.CancellationToken);
+
+        const string commandText = "1..40 | ForEach-Object { 'Pipeline record {0:D2}' -f $_ }";
+        runspace.CommandText = commandText;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        var transcript = UiTestHost.FindRequiredDescendant<ListBox>(window, "TranscriptHistoryList");
+        var console = UiTestHost.FindRequiredDescendant<Border>(window, "ConsoleSurface");
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        var strip = UiTestHost.FindRequiredDescendant<Grid>(window, "DocumentTabStrip");
+        var scroll = Assert.Single(transcript.GetVisualDescendants().OfType<ScrollViewer>());
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && scroll.ScrollBarMaximum.Y > 10 &&
+            vm.SelectedDocument?.ParseSummary == "Parse succeeded.");
+        scroll.Offset = default;
+        var row = Assert.Single(transcript.GetVisualDescendants().OfType<Border>(), border =>
+            border.Name == "TranscriptBlockSurface" && border.DataContext is ConsoleTranscriptBlockViewModel block &&
+            block.CommandText == commandText);
+        var disclosure = UiTestHost.FindRequiredDescendant<Button>(row, "TranscriptDisclosureButton");
+        var input = UiTestHost.FindRequiredDescendant<TextBlock>(row, "TranscriptInputText");
+        var bar = Assert.Single(scroll.GetVisualDescendants().OfType<ScrollBar>(), bar => bar.Orientation == Orientation.Vertical);
+        await UiTestHost.WaitForAsync(() => Bounds(disclosure).Top >= Bounds(console).Top &&
+            Bounds(disclosure).Bottom <= Bounds(console).Bottom && bar.IsEffectivelyVisible);
+        window.MouseMove(new Point(Bounds(bar).Center.X, Bounds(disclosure).Center.Y));
+
+        AssertAligned(Bounds(editor), Bounds(console));
+        AssertAligned(Bounds(console), Bounds(transcript));
+        Assert.Equal(Bounds(strip).Bottom, Bounds(editor.TextArea.TextView).Top, 1);
+        Assert.InRange(Bounds(bar).Width, 11, 13);
+        Assert.InRange(Bounds(bar).Left - Bounds(row).Right, 0, 1);
+        Assert.InRange(Bounds(bar).Left - Bounds(disclosure).Right, 0, 3);
+        Assert.Equal(Bounds(console).Right, Bounds(bar).Right, 1);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-full-width-long-transcript.png", shell.ContentRoot)));
+
+        var disclosureBounds = Bounds(disclosure);
+        var click = new Point(disclosureBounds.Right - 2, disclosureBounds.Center.Y);
+        window.MouseDown(click, MouseButton.Left);
+        window.MouseUp(click, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => !input.IsEffectivelyVisible && scroll.ScrollBarMaximum.Y == 0);
+        AssertAligned(Bounds(console), Bounds(row));
+
+        Rect Bounds(Control control) => new(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
     }
 
     private static void AssertAligned(Rect expected, Rect actual)

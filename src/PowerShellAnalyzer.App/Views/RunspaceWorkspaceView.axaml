@@ -459,10 +459,14 @@
                      BorderThickness="0"
                      Padding="0"
                      Focusable="True"
+                     ScrollViewer.AllowAutoHide="False"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}"
                      SelectedItem="{Binding SelectedRunspace.SelectedTranscriptBlock}">
+              <ListBox.Resources>
+                <x:Double x:Key="ScrollBarSize">12</x:Double>
+              </ListBox.Resources>
               <ListBox.Styles>
                 <Style Selector="ListBoxItem">
                   <Setter Property="Padding" Value="0"/>
