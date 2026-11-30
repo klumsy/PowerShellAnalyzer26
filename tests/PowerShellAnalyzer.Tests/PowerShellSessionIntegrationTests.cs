@@ -231,12 +231,45 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.NotEmpty(drives);
         Assert.Contains(drives, drive => drive.ProviderName.Length > 0);
         Assert.Contains(drives, static drive => drive.RawValue is not null);
+        Assert.Equal(@"Microsoft.PowerShell.Core\Alias::", Assert.Single(drives, drive => drive.Name == "Alias").LiteralProviderPath);
         Assert.All(
             drives.Where(static drive => string.Equals(drive.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase)),
             static drive => Assert.True(Path.IsPathRooted(drive.DisplayPath), $"Expected rooted display path, got '{drive.DisplayPath}'."));
         Assert.All(
             drives.Where(static drive => !string.Equals(drive.ProviderName, "FileSystem", StringComparison.OrdinalIgnoreCase)),
             static drive => Assert.False(string.IsNullOrWhiteSpace(drive.DisplayPath), $"Expected provider-qualified display path for '{drive.Name}'."));
+    }
+
+    [Fact]
+    public async Task ResolvesTheMountedDriveLocationAsALiteralProviderPath()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-provider-literal-[root]'-");
+        try
+        {
+            var exact = root.CreateSubdirectory("scope[1]");
+            var wildcardMatch = root.CreateSubdirectory("scope1");
+            var token = TestContext.Current.CancellationToken;
+            await File.WriteAllTextAsync(Path.Combine(exact.FullName, "leaf[1]'.ps1"), "# literal", token);
+            await File.WriteAllTextAsync(Path.Combine(wildcardMatch.FullName, "wrong.ps1"), "# wildcard", token);
+            await using var session = new PowerShellSession("integration-literal-provider-location");
+            var escapedRoot = root.FullName.Replace("'", "''", StringComparison.Ordinal);
+            var command = $"New-PSDrive -Name LiteralCopy -PSProvider FileSystem -Root '{escapedRoot}' -Scope Global | Out-Null; "
+                + "Set-Location -LiteralPath 'LiteralCopy:scope[1]'";
+            var reader = await session.ExecuteAsync(new ExecutionRequest(command), token);
+            Assert.Empty((await ReadRemainingAsync(reader)).OfType<ErrorReceivedEvent>());
+
+            const string prefix = @"Microsoft.PowerShell.Core\FileSystem::";
+            var drive = Assert.Single(await session.GetDrivesAsync(token), item => item.Name == "LiteralCopy");
+            var location = Assert.IsType<string>(drive.LiteralProviderPath);
+            Assert.StartsWith(prefix, location, StringComparison.Ordinal);
+            Assert.Equal(exact.FullName, Path.TrimEndingDirectorySeparator(location[prefix.Length..]));
+            var child = Assert.Single(await session.GetChildrenAsync(location, token));
+            Assert.Equal(prefix + Path.Combine(exact.FullName, "leaf[1]'.ps1"), child.LiteralProviderPath);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -254,6 +287,7 @@ public sealed class PowerShellSessionIntegrationTests
 
         var folder = Assert.Single(children, child => child.Name == "src");
         var folderRecord = Assert.IsType<PSObject>(folder.RawValue);
+        Assert.Equal(folderRecord.Properties["PSPath"].Value, folder.LiteralProviderPath);
         Assert.Null(folder.SizeBytes);
         Assert.Null(folderRecord.Properties["SizeBytes"].Value);
         var snapshot = await session.InspectObjectAsync(folderRecord, previewOnly: true, debuggerStop: null, debuggerFrame: 0);
@@ -278,6 +312,8 @@ public sealed class PowerShellSessionIntegrationTests
 
         var alias = children[0];
         var record = Assert.IsType<PSObject>(alias.RawValue);
+        Assert.Equal(@"Microsoft.PowerShell.Core\Alias::" + alias.Name, alias.LiteralProviderPath);
+        Assert.Equal(record.Properties["PSPath"].Value, alias.LiteralProviderPath);
         Assert.Null(alias.LastModifiedUtc);
         Assert.Null(record.Properties["LastModifiedUtc"].Value);
         var snapshot = await session.InspectObjectAsync(record, previewOnly: true, debuggerStop: null, debuggerFrame: 0);

@@ -782,7 +782,25 @@ public sealed partial class PowerShellSession : IPowerShellSession
     public async Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default)
     {
         var records = await InvokeObjectsAsync(
-            "Get-PSDrive | Select-Object Name, Root, Description, CurrentLocation, @{Name='ProviderName';Expression={$_.Provider.Name}}",
+            """
+            Microsoft.PowerShell.Management\Get-PSDrive |
+                Microsoft.PowerShell.Utility\Select-Object Name, Root, Description, CurrentLocation,
+                    @{Name='ProviderName';Expression={$_.Provider.Name}},
+                    @{Name='PSPath';Expression={
+                        $provider = $null
+                        $drive = $null
+                        try {
+                            # The Unix slash drive has no usable drive-qualified spelling.
+                            $location = if ($_.Name -eq '/' -and $_.Provider.Name -eq 'FileSystem') {
+                                [IO.Path]::Combine($_.Root, $_.CurrentLocation)
+                            } else {
+                                $_.Name + ':'
+                            }
+                            $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($location, [ref]$provider, [ref]$drive)
+                            if ($null -ne $provider -and $null -ne $path) { $provider.ToString() + '::' + $path }
+                        } catch { $null }
+                    }}
+            """,
             cancellationToken).ConfigureAwait(false);
 
         return records
@@ -796,7 +814,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 GetStringProperty(record, "ProviderName"),
                 GetStringProperty(record, "Root"),
                 GetStringProperty(record, "Description"),
-                record))
+                record)
+            {
+                LiteralProviderPath = ReadLiteralProviderPath(record)
+            })
             .ToArray();
     }
 
@@ -823,11 +844,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 null,
                 record)
             {
+                LiteralProviderPath = ReadLiteralProviderPath(record),
                 SizeBytes = ReadProviderMetadata<long>(record, "SizeBytes"),
                 LastModifiedUtc = ReadProviderMetadata<DateTime>(record, "LastModifiedUtc")
             })
             .ToArray();
     }
+
+    private static string? ReadLiteralProviderPath(PSObject record) =>
+        GetStringProperty(record, "PSPath") is { Length: > 0 } path ? path : null;
 
     private static T? ReadProviderMetadata<T>(PSObject record, string name) where T : struct
     {

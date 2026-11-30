@@ -36,6 +36,15 @@ public partial class RunspaceWorkspaceView : UserControl
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
         ResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
+        ConfigureProviderRowActions(ProviderTreeGrid);
+        ConfigureProviderRowActions(ProviderChildGrid);
+        ProviderDetailsTabs.SelectionChanged += (_, e) =>
+        {
+            if (ReferenceEquals(e.Source, ProviderDetailsTabs))
+            {
+                InvalidateProviderRowActions();
+            }
+        };
         ProviderChildGrid.AddHandler(KeyDownEvent, OnProviderChildKeyDown, RoutingStrategies.Tunnel);
         HtmlPaneHost.AttachedToVisualTree += (_, _) => SyncHtmlSurface();
         CommandBox.AddHandler(KeyDownEvent, OnCommandBoxKeyDown, RoutingStrategies.Tunnel);
@@ -154,6 +163,7 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null)
         {
             _trackedRunspace.PropertyChanged -= OnTrackedRunspacePropertyChanged;
+            _trackedRunspace.ProviderChildren.CollectionChanged -= OnProviderChildrenChanged;
             _trackedRunspace.TranscriptBlocks.CollectionChanged -= OnTranscriptBlocksChanged;
             foreach (var block in _trackedRunspace.TranscriptBlocks)
             {
@@ -161,6 +171,7 @@ public partial class RunspaceWorkspaceView : UserControl
             }
         }
 
+        InvalidateProviderRowActions();
         AttachProviderSource(null);
         ResetCommandSuggestionPopup();
         DismissCommandSignatureHelp();
@@ -169,6 +180,7 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null)
         {
             _trackedRunspace.PropertyChanged += OnTrackedRunspacePropertyChanged;
+            _trackedRunspace.ProviderChildren.CollectionChanged += OnProviderChildrenChanged;
             _trackedRunspace.TranscriptBlocks.CollectionChanged += OnTranscriptBlocksChanged;
             foreach (var block in _trackedRunspace.TranscriptBlocks)
             {
@@ -186,6 +198,11 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ProviderTreeSource))
+        {
+            InvalidateProviderRowActions();
+        }
+
         if (e.PropertyName is nameof(RunspaceTabViewModel.IsPropertiesDockedInOutput) or nameof(RunspaceTabViewModel.IsOutputPropertiesVisibilityRequested))
         {
             SyncOutputPropertiesLayout();

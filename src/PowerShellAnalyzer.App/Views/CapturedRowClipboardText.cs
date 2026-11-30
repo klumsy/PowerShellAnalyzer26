@@ -3,8 +3,11 @@ using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
 
-internal static class ResultRowClipboardText
+internal static class CapturedRowClipboardText
 {
+    public static string Format(ProviderItemViewModel item) =>
+        JoinCells([item.Name, item.SizeDisplay, item.LastModifiedDisplay, item.ItemKind]);
+
     public static string Format(object model, ITreeDataGridSource source) => model switch
     {
         ResultTreeNodeViewModel { Row: { } row } => JoinCells(

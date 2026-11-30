@@ -702,6 +702,8 @@
             </Grid.ColumnDefinitions>
             <TreeDataGrid x:Name="ProviderTreeGrid"
                           Classes="compact-grid explorer-grid"
+                          AutomationProperties.Name="Provider tree"
+                          AutomationProperties.HelpText="Right-click or press Shift+F10 on a row to copy its literal provider path."
                           Source="{Binding SelectedRunspace.ProviderTreeSource}"
                           ScrollViewer.BringIntoViewOnFocusChange="False"
                           CanUserSortColumns="False"
@@ -797,10 +799,11 @@
                 <TabItem Header="Children">
                   <DataGrid x:Name="ProviderChildGrid" Classes="compact-grid explorer-grid"
                             AutomationProperties.Name="Provider children"
-                            AutomationProperties.HelpText="Select a row to inspect it. Press Enter to browse a folder or open a file. Sort using column headers."
+                            AutomationProperties.HelpText="Select a row to inspect it. Press Enter to browse or open it. Right-click or press Shift+F10 for copy actions. Sort using column headers."
                             ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
                             SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}"
                             AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                            ClipboardCopyMode="None"
                             CanUserSortColumns="True" HeadersVisibility="Column" ColumnHeaderHeight="22"
                             GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TreeDataGridGridLinesBrush}"
                             HorizontalScrollBarVisibility="Auto" DoubleTapped="OnProviderChildDoubleTapped">

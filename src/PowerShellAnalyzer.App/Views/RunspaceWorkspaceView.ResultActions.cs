@@ -89,7 +89,7 @@ public partial class RunspaceWorkspaceView
             e.Handled = true;
             if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
             {
-                await CopyResultRowAsync(ResultRowClipboardText.Format(target.Row.Model!, grid.Source!));
+                await CopyCapturedRowTextAsync(CapturedRowClipboardText.Format(target.Row.Model!, grid.Source!));
             }
         }
         else if (menu)
@@ -150,13 +150,13 @@ public partial class RunspaceWorkspaceView
         if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
         {
             // Capture the row, not its container or the selection at invocation time.
-            var text = ResultRowClipboardText.Format(target.Row.Model!, grid.Source!);
+            var text = CapturedRowClipboardText.Format(target.Row.Model!, grid.Source!);
             var copy = new MenuItem
             {
                 Header = "Copy Row",
                 InputGesture = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
             };
-            copy.Click += async (_, _) => await CopyResultRowAsync(text);
+            copy.Click += async (_, _) => await CopyCapturedRowTextAsync(text);
             menu.Items.Add(copy);
         }
         if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
@@ -273,7 +273,7 @@ public partial class RunspaceWorkspaceView
     private bool IsActiveResultGrid(TreeDataGrid grid, RunspaceTabViewModel runspace) =>
         ReferenceEquals(_trackedRunspace, runspace) && grid.IsEffectivelyVisible;
 
-    private async Task CopyResultRowAsync(string text)
+    private async Task CopyCapturedRowTextAsync(string text)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {

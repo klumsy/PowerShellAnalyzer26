@@ -2931,6 +2931,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             entry.Description,
             entry.RawValue)
         {
+            LiteralProviderPath = entry.LiteralProviderPath,
             SizeBytes = entry.SizeBytes,
             LastModifiedUtc = entry.LastModifiedUtc
         };
