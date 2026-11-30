@@ -26,7 +26,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private static readonly TimeSpan EventBatchInterval = TimeSpan.FromMilliseconds(33);
     private const int EventBatchSize = 32;
     private readonly IChartProjectionService _chartProjectionService;
-    private readonly string _contentRoot;
+    private readonly string _artifactRoot;
     private CancellationTokenSource? _commandCompletionRefresh;
     private readonly ICommandTextEditService _commandTextEditService;
     private readonly IHtmlPresentationService _htmlPresentationService;
@@ -59,7 +59,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ISnippetCatalog snippetCatalog,
         IWorkspaceFileService workspaceFileService,
         IXmlPresentationService xmlPresentationService,
-        string contentRoot)
+        string artifactRoot)
     {
         _sessionManager = sessionManager;
         _chartProjectionService = chartProjectionService;
@@ -74,7 +74,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _snippetCatalog = snippetCatalog;
         _workspaceFileService = workspaceFileService;
         _xmlPresentationService = xmlPresentationService;
-        _contentRoot = contentRoot;
+        _artifactRoot = artifactRoot;
 
         RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, CanExecuteAgainstRunspace);
         RunDocumentCommand = new AsyncRelayCommand(RunDocumentAsync, CanExecuteAgainstDocument);
@@ -858,8 +858,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         string? fileTextOverride = null;
         if (string.IsNullOrWhiteSpace(document.SourcePath))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(debugSourcePath)!);
-            await File.WriteAllTextAsync(debugSourcePath, document.Text).ConfigureAwait(false);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(debugSourcePath)!);
+                await File.WriteAllTextAsync(debugSourcePath, document.Text).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                await ReportArtifactStatusAsync(runspace, $"Cannot prepare the debug script: {error.Message}").ConfigureAwait(false);
+                return;
+            }
         }
         else if (document.IsDirty)
         {
@@ -3132,7 +3140,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (string.IsNullOrWhiteSpace(document.WorkingCopyPath))
         {
-            var debugDirectory = Path.Combine(_contentRoot, "Agentworking", "DebugSessions", Guid.NewGuid().ToString("N"));
+            var debugDirectory = Path.Combine(_artifactRoot, "DebugSessions", Guid.NewGuid().ToString("N"));
             document.WorkingCopyPath = Path.Combine(debugDirectory, Path.ChangeExtension(Path.GetFileName(document.Title), ".ps1"));
         }
 
@@ -3420,15 +3428,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var htmlDirectory = Path.Combine(_contentRoot, "Agentworking", "HtmlPreview");
-        Directory.CreateDirectory(htmlDirectory);
+        var htmlDirectory = Path.Combine(_artifactRoot, "HtmlPreview");
 
         var title = "HTML Output";
         var html = string.IsNullOrWhiteSpace(runspace.HtmlDocumentContent)
             ? _htmlPresentationService.BuildDocument(title, runspace.HtmlFallbackText, DetectHtmlContentKind(runspace.HtmlFallbackText, forceHtml: false))
             : runspace.HtmlDocumentContent;
         var filePath = Path.Combine(htmlDirectory, $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.html");
-        await File.WriteAllTextAsync(filePath, html).ConfigureAwait(false);
+        try
+        {
+            Directory.CreateDirectory(htmlDirectory);
+            await File.WriteAllTextAsync(filePath, html).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            await ReportArtifactStatusAsync(runspace, $"Cannot write the HTML preview: {error.Message}").ConfigureAwait(false);
+            return;
+        }
 
         Process.Start(new ProcessStartInfo
         {
@@ -3436,11 +3452,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             UseShellExecute = true
         });
 
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            runspace.StatusText = $"Opened HTML preview: {Path.GetFileName(filePath)}";
-            StatusText = runspace.StatusText;
-        });
+        await ReportArtifactStatusAsync(runspace, $"Opened HTML preview: {filePath}").ConfigureAwait(false);
     }
 
     private void RebuildResultGroups(RunspaceTabViewModel runspace)
@@ -3600,8 +3612,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var exportDirectory = Path.Combine(_contentRoot, "Agentworking", "Exports");
-        Directory.CreateDirectory(exportDirectory);
+        var exportDirectory = Path.Combine(_artifactRoot, "Exports");
         var filePath = Path.Combine(exportDirectory, $"chart-{runspace.Name}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.csv");
         var builder = new StringBuilder();
         builder.AppendLine("Series,Label,X,Y,DisplayValue");
@@ -3620,13 +3631,35 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
         }
 
-        await File.WriteAllTextAsync(filePath, builder.ToString()).ConfigureAwait(false);
+        try
+        {
+            Directory.CreateDirectory(exportDirectory);
+            await File.WriteAllTextAsync(filePath, builder.ToString()).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            await ReportArtifactStatusAsync(runspace, $"Cannot write the chart export: {error.Message}", isChartExport: true)
+                .ConfigureAwait(false);
+            return;
+        }
 
+        await ReportArtifactStatusAsync(runspace, $"Exported chart data to {filePath}", isChartExport: true).ConfigureAwait(false);
+    }
+
+    private async Task ReportArtifactStatusAsync(RunspaceTabViewModel runspace, string message, bool isChartExport = false)
+    {
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            runspace.ChartExportStatus = $"Exported chart data to {Path.GetFileName(filePath)}";
-            runspace.StatusText = runspace.ChartExportStatus;
-            StatusText = runspace.StatusText;
+            if (isChartExport)
+            {
+                runspace.ChartExportStatus = message;
+            }
+
+            runspace.StatusText = message;
+            if (ReferenceEquals(runspace, SelectedRunspace))
+            {
+                StatusText = message;
+            }
         });
     }
 

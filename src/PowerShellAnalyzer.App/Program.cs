@@ -30,7 +30,6 @@ sealed class Program
 
         host.Start();
         App.Services = host.Services;
-        App.ContentRoot = contentRoot;
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

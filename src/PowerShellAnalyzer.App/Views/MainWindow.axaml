@@ -308,7 +308,8 @@
         <!-- Status bar -->
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="6,3">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusText}"/>
                 <TextBlock Grid.Column="1" Classes="chrome" Text="{Binding SelectedRunspace.DebugLocation}" VerticalAlignment="Center" Opacity="0.72"
                            MaxWidth="300" TextTrimming="CharacterEllipsis"/>
             </Grid>

@@ -13,8 +13,6 @@ public partial class App : Avalonia.Application
 {
     public static IServiceProvider? Services { get; set; }
 
-    public static string ContentRoot { get; set; } = Directory.GetCurrentDirectory();
-
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
@@ -29,7 +27,12 @@ public partial class App : Avalonia.Application
                 throw new InvalidOperationException("Application services are not configured.");
             }
 
-            var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(Services, ContentRoot);
+            var localData = Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+            var artifactRoot = string.IsNullOrWhiteSpace(localData)
+                ? Directory.CreateTempSubdirectory("PowerShellAnalyzer26-").FullName
+                : Path.Combine(localData, "PowerShellAnalyzer26");
+            var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(Services, artifactRoot);
 
             desktop.MainWindow = new MainWindow
             {

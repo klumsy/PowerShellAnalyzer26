@@ -87,7 +87,7 @@ pwsh --version
 dotnet test PowerShellAnalyzer26.sln -c Release
 ```
 
-The starter snippets and test fixtures are included in the clone. The app and tests may create local outputs such as screenshots, debug scripts, and chart exports under `Agentworking/`. Git ignores that directory, build outputs, and test results.
+The starter snippets and test fixtures are included in the clone. The app writes scratch debug scripts, HTML previews, and chart exports to its `PowerShellAnalyzer26` directory in your local application data. Tests keep their local artifacts under `Agentworking/`, which Git ignores along with build outputs and test results.
 
 To reproduce the binary ZIPs on macOS, install [`jq`](https://jqlang.org/download/), make sure the pinned .NET SDK is on `PATH`, and run `bash eng/package-release.sh`. It cross-publishes the three self-contained builds and writes the archives and SHA-256 checksums under `artifacts/releases/<version>/`. The macOS bundle is ad-hoc signed, not notarized.
 
