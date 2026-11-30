@@ -981,7 +981,8 @@ public sealed class OwnedDebugInvocationIntegrationTests
             }
             var result = await FinishAsync(events, token);
             Assert.Empty(result.Errors);
-            Assert.Equal(new object[] { 1, 2, 3, 4, 5 }, result.OutputObjects);
+            Assert.Equal(new[] { 1, 2, 3, 4, 5 }, result.OutputObjects.Select(value =>
+                Assert.IsType<int>(value is PSObject wrapper ? wrapper.BaseObject : value)));
             Assert.Empty(owner.GetBreakpointSnapshot());
         }
 
