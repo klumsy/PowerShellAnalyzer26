@@ -9,7 +9,9 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using AvaloniaEdit;
 using AvaloniaEdit.Editing;
+using AvaloniaEdit.Rendering;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
@@ -760,6 +762,109 @@ public sealed class OwnedScriptDebuggerUiTests
         window.MouseDown(point, MouseButton.Left);
         window.MouseUp(point, MouseButton.Left);
         Assert.Equal("x", source.TextArea.Selection.GetText());
+    }
+
+    [AvaloniaFact]
+    public async Task HeldCapturedSourceWordSelectionDoesNotRetargetAShorterFrame()
+    {
+        const string captured = "first line with padding\nsecond line with padding\nthird line with padding\nfourth line\nretiredWord";
+        const string shorterCapture = "caller short";
+        using var files = new ScriptFile("'not the capture'");
+        var launcher = new ControlledLauncher();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
+        var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+        var active = new DebugCallStackFrameInfo(0, "Active", files.Path, 3, 1, "", []) { DataTips = new(captured, []) };
+        var caller = new DebugCallStackFrameInfo(1, "Caller", files.Path, 1, 1, "", []) { DataTips = new(shorterCapture, []) };
+        launcher.SendStop(new DebugStopInfo(files.Path, 3, 1, "Active", "Active", 0, [], [active, caller], []) { StopId = 45 });
+        var textArea = source.TextArea;
+        var textView = textArea.TextView;
+        await UiTestHost.WaitForAsync(() => source.Text == captured && textView.VisualLinesValid && textView.GetVisualLine(5) is not null);
+        Assert.Equal(new Size(640, 480), window.ClientSize);
+        var wordOffset = captured.IndexOf("retiredWord", StringComparison.Ordinal);
+        Assert.True(wordOffset > shorterCapture.Length);
+        var retiredWordPoint = PointAt(wordOffset + 3);
+        IPointer? pointer = null;
+        var clickCount = 0;
+        textArea.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            clickCount = e.ClickCount;
+            pointer = e.Pointer;
+        }, RoutingStrategies.Tunnel);
+
+        window.MouseDown(retiredWordPoint, MouseButton.Left);
+        window.MouseUp(retiredWordPoint, MouseButton.Left);
+        window.MouseDown(retiredWordPoint, MouseButton.Left);
+        var releasePoint = retiredWordPoint;
+        Exception? releaseError = null;
+        try
+        {
+            Assert.Equal(2, clickCount);
+            Assert.NotNull(pointer);
+            Assert.Same(textArea, pointer.Captured);
+            Assert.Equal("retiredWord", textArea.Selection.GetText());
+            Assert.True(textArea.IsFocused);
+
+            var callerFrame = Assert.Single(debugger.Frames, frame => !frame.IsActive);
+            stack.SelectedItem = callerFrame;
+            await UiTestHost.WaitForAsync(() => source.Text == shorterCapture && textView.VisualLinesValid && textView.GetVisualLine(1) is not null);
+            Assert.Same(callerFrame.Excerpt, source.Excerpt);
+            Assert.Equal(45L, debugger.StopId);
+            var captureAfterReplacement = pointer.Captured;
+            releasePoint = PointAt(3);
+            var moveError = Record.Exception(() => window.MouseMove(releasePoint, RawInputModifiers.LeftMouseButton));
+            Assert.Null(moveError);
+            Assert.Null(captureAfterReplacement);
+        }
+        finally
+        {
+            releaseError = Record.Exception(() => window.MouseUp(releasePoint, MouseButton.Left));
+            if (pointer is { } held && ReferenceEquals(held.Captured, textArea))
+            {
+                held.Capture(null);
+            }
+        }
+        Assert.Null(releaseError);
+        Assert.True(textArea.Selection.IsEmpty);
+        Assert.Equal(0, textArea.Caret.Offset);
+        Assert.True(textArea.IsFocused);
+
+        var first = PointAt(0) + new Vector(1, 0);
+        var last = PointAt("caller".Length);
+        window.MouseDown(first, MouseButton.Left);
+        Assert.Equal(1, clickCount);
+        Assert.Same(textArea, pointer!.Captured);
+        window.MouseMove(last, RawInputModifiers.LeftMouseButton);
+        window.MouseUp(last, MouseButton.Left);
+        Assert.Equal("caller", textArea.Selection.GetText());
+
+        var newWordPoint = PointAt(9);
+        window.MouseDown(newWordPoint, MouseButton.Left);
+        window.MouseUp(newWordPoint, MouseButton.Left);
+        window.MouseDown(newWordPoint, MouseButton.Left);
+        window.MouseUp(newWordPoint, MouseButton.Left);
+        Assert.Equal(2, clickCount);
+        Assert.Equal("short", textArea.Selection.GetText());
+        Assert.True(textArea.IsFocused);
+        var clipboard = window.Clipboard!;
+        await clipboard.SetTextAsync("unchanged");
+        Press(window, Key.C, PhysicalKey.C, OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control);
+        Assert.Equal("short", await clipboard.TryGetTextAsync());
+
+        Point PointAt(int offset)
+        {
+            var location = source.Document.GetLocation(offset);
+            var position = textView.GetVisualPosition(new TextViewPosition(location), VisualYPosition.TextMiddle) - textView.ScrollOffset;
+            return textView.TranslatePoint(position, window)!.Value;
+        }
     }
 
     [AvaloniaTheory]

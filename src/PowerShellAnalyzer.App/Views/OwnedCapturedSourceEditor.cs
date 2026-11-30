@@ -4,6 +4,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
@@ -26,6 +27,7 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
     private static readonly IBrush LineNumberBrush = new SolidColorBrush(Color.Parse("#899DB5"));
     private static readonly Geometry ExecutionArrow = Geometry.Parse("M0,0 L5,3 L0,6 Z");
     private SourceLineNumbers _lineNumbers;
+    private IPointer? _textSelectionPointer;
 
     public OwnedCapturedSourceEditor()
     {
@@ -38,6 +40,8 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         _lineNumbers = new SourceLineNumbers(this);
         TextArea.LeftMargins.Add(_lineNumbers);
         TextArea.TextView.BackgroundRenderers.Add(new MarkedLineBackground(this));
+        AddHandler(PointerPressedEvent, OnTextSelectionPressed, RoutingStrategies.Bubble, handledEventsToo: true);
+        TextArea.PointerCaptureLost += OnTextSelectionCaptureLost;
 
         // Retain the platform shortcut and routed command, but bypass its line-ending normalization.
         var bindings = TextArea.DefaultInputHandler.Editing.CommandBindings;
@@ -71,7 +75,7 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         TextArea.LeftMargins.Remove(_lineNumbers);
 
         // A new document retires the old selection, undo history and scroll offsets without moving keyboard focus.
-        Document = new TextDocument(excerpt?.Text ?? string.Empty);
+        ReplaceDocument(excerpt?.Text ?? string.Empty);
         if (excerpt is not null)
         {
             TextArea.Caret.Offset = Document.GetLineByNumber(excerpt.MarkedLine - excerpt.FirstLine + 1).Offset;
@@ -85,6 +89,48 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         };
         TextArea.LeftMargins.Add(_lineNumbers);
         TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+    }
+
+    private void OnTextSelectionPressed(object? sender, PointerPressedEventArgs e)
+    {
+        // Observe capture after AvaloniaEdit handles the press in the TextArea.
+        if (ReferenceEquals(e.Pointer.Captured, TextArea))
+        {
+            _textSelectionPointer = e.Pointer;
+        }
+    }
+
+    private void OnTextSelectionCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (ReferenceEquals(_textSelectionPointer, e.Pointer))
+        {
+            _textSelectionPointer = null;
+        }
+    }
+
+    private void ReplaceDocument(string text)
+    {
+        // Detaching the mouse handler resets its old-document drag mode before a scroll or pointer event can extend it.
+        var input = TextArea.DefaultInputHandler;
+        var mouseSelection = input.MouseSelection;
+        var removed = input.NestedInputHandlers.Remove(mouseSelection);
+        try
+        {
+            var pointer = _textSelectionPointer;
+            _textSelectionPointer = null;
+            if (pointer is not null && ReferenceEquals(pointer.Captured, TextArea))
+            {
+                pointer.Capture(null);
+            }
+            Document = new TextDocument(text);
+        }
+        finally
+        {
+            if (removed)
+            {
+                input.NestedInputHandlers.Add(mouseSelection);
+            }
+        }
     }
 
     private async void CopySelection(object? sender, ExecutedRoutedEventArgs e)
