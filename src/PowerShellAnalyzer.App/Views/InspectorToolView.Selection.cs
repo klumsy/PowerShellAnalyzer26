@@ -56,6 +56,10 @@ public partial class InspectorToolView
             }
 
             InspectorDetailsTree.SetCurrentValue(TreeView.SelectedItemProperty, match);
+            if (ReferenceEquals(runspace.SelectedPropertyNode, match))
+            {
+                MainWindowViewModel.ActivateInspectorTreeSelection(runspace);
+            }
             row.Focus(NavigationMethod.Tab);
             // An expanded TreeViewItem also contains its descendants. Scroll the header, not the branch.
             header.BringIntoView();
@@ -67,6 +71,9 @@ public partial class InspectorToolView
         InspectorTargetPicker.PropertyChanged += OnInspectorCollectionChanged;
         InspectorPropertySheetList.PropertyChanged += OnInspectorCollectionChanged;
         InspectorDetailsTree.PropertyChanged += OnInspectorCollectionChanged;
+        InspectorDetailsTree.AddHandler(PointerPressedEvent, OnSelectedTreeRowPressed, RoutingStrategies.Tunnel);
+        InspectorDetailsTree.SelectedRowTapped += ActivateSelectedTreeRow;
+        InspectorDetailsTree.AddHandler(KeyDownEvent, OnSelectedTreeRowKeyDown, RoutingStrategies.Tunnel);
     }
 
     private void OnInspectorCollectionChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -113,26 +120,102 @@ public partial class InspectorToolView
 
     private void OnPropertySheetSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (ReferenceEquals(e.Source, InspectorPropertySheetList) &&
-            DataContext is MainWindowViewModel { SelectedRunspace: { IsApplyingInspectorFilter: false } runspace } &&
-            ReferenceEquals(InspectorPropertySheetList.ItemsSource, runspace.InspectorEntries) &&
-            InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry && runspace.InspectorEntries.Contains(entry))
+        if (!ReferenceEquals(e.Source, InspectorPropertySheetList) || GetCurrentPropertySheetRunspace() is not { } runspace)
+        {
+            return;
+        }
+
+        if (InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry && runspace.InspectorEntries.Contains(entry))
         {
             runspace.SelectedInspectorEntry = entry;
         }
+        else if (InspectorPropertySheetList.SelectedItem is null && runspace.SelectedInspectorEntry is { } previous &&
+            e.RemovedItems.Contains(previous) && runspace.InspectorEntries.Contains(previous))
+        {
+            // An explicit toggle deselects a row that is still in the source. Ignore clears caused by rebinding.
+            runspace.SelectedInspectorEntry = null;
+        }
     }
+
+    private void OnPropertySheetGotFocus(object? sender, FocusChangedEventArgs e)
+    {
+        var row = e.Source as ListBoxItem ?? (e.Source as Control)?.FindAncestorOfType<ListBoxItem>();
+        if (row?.DataContext is PropertyEntryViewModel entry &&
+            e.NavigationMethod is NavigationMethod.Pointer or NavigationMethod.Tab or NavigationMethod.Directional &&
+            ReferenceEquals(entry, InspectorPropertySheetList.SelectedItem) &&
+            GetCurrentPropertySheetRunspace() is { } runspace &&
+            ReferenceEquals(entry, runspace.SelectedInspectorEntry) && runspace.InspectorEntries.Contains(entry) &&
+            !(e.NavigationMethod == NavigationMethod.Pointer && ItemSelectionEventTriggers.HasToggleSelectionModifier(row, e)))
+        {
+            // Returning to an already selected sheet row is not a selection change. A toggle-click does not activate it.
+            MainWindowViewModel.ActivateInspectorSheetSelection(runspace);
+        }
+    }
+
+    private RunspaceTabViewModel? GetCurrentPropertySheetRunspace() =>
+        DataContext is MainWindowViewModel { SelectedRunspace: { IsUpdatingInspectorSelection: false } runspace } &&
+        ReferenceEquals(InspectorPropertySheetList.ItemsSource, runspace.InspectorEntries) ? runspace : null;
+
+    private RunspaceTabViewModel? GetCurrentInspectorTreeRunspace() =>
+        DataContext is MainWindowViewModel { SelectedRunspace: { IsUpdatingInspectorSelection: false } runspace } &&
+        ReferenceEquals(InspectorDetailsTree.ItemsSource, runspace.PropertyTree) ? runspace : null;
 
     private void OnInspectorTreeSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (ReferenceEquals(e.Source, InspectorDetailsTree) &&
-            DataContext is MainWindowViewModel { SelectedRunspace: { IsApplyingInspectorFilter: false } runspace } &&
-            ReferenceEquals(InspectorDetailsTree.ItemsSource, runspace.PropertyTree) &&
-            InspectorDetailsTree.SelectedItem is PropertyNodeViewModel node && ContainsNode(runspace.PropertyTree, node))
+        if (!ReferenceEquals(e.Source, InspectorDetailsTree) || GetCurrentInspectorTreeRunspace() is not { } runspace)
+        {
+            return;
+        }
+
+        if (InspectorDetailsTree.SelectedItem is PropertyNodeViewModel node && ContainsNode(runspace.PropertyTree, node))
         {
             runspace.SelectedPropertyNode = node;
+        }
+        else if (InspectorDetailsTree.SelectedItem is null && runspace.SelectedPropertyNode is { } previous &&
+            e.RemovedItems.Contains(previous) && ContainsNode(runspace.PropertyTree, previous))
+        {
+            MainWindowViewModel.ClearInspectorTreeSelection(runspace);
         }
 
         static bool ContainsNode(IEnumerable<PropertyNodeViewModel> nodes, PropertyNodeViewModel target) =>
             nodes.Any(node => ReferenceEquals(node, target) || ContainsNode(node.Children, target));
+    }
+
+    private void OnSelectedTreeRowPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Pointer.Type == PointerType.Touch || e.KeyModifiers != KeyModifiers.None || e.Source is not Control source ||
+            source is ToggleButton || source.FindAncestorOfType<ToggleButton>() is not null ||
+            e.GetCurrentPoint(source).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
+            FindSourceTreeRow(source) is not { } row ||
+            row.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
+                control.Name == "PART_Header" && ReferenceEquals(control.TemplatedParent, row)) is not { } header ||
+            !new Rect(header.Bounds.Size).Contains(e.GetPosition(header)))
+        {
+            return;
+        }
+
+        ActivateSelectedTreeRow(row);
+    }
+
+    private void OnSelectedTreeRowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Enter or Key.Space &&
+            e.Source is Control source && FindSourceTreeRow(source) is { } row)
+        {
+            ActivateSelectedTreeRow(row);
+        }
+    }
+
+    private static TreeViewItem? FindSourceTreeRow(Control source) =>
+        source as TreeViewItem ?? source.FindAncestorOfType<TreeViewItem>();
+
+    private void ActivateSelectedTreeRow(TreeViewItem row)
+    {
+        // Avalonia does not raise SelectionChanged when input chooses an already highlighted mirror.
+        if (GetCurrentInspectorTreeRunspace() is { } runspace && row.DataContext is PropertyNodeViewModel node &&
+            ReferenceEquals(node, runspace.SelectedPropertyNode) && ReferenceEquals(node, InspectorDetailsTree.SelectedItem))
+        {
+            MainWindowViewModel.ActivateInspectorTreeSelection(runspace);
+        }
     }
 }

@@ -92,16 +92,17 @@ public partial class InspectorToolView : UserControl
             InspectorPropertyFilter.Clear();
             e.Handled = true;
         }
-        else if (e.Key == Key.Down && DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } &&
+        else if (e.Key == Key.Down && GetCurrentPropertySheetRunspace() is { } runspace &&
             (runspace.SelectedInspectorEntry ?? runspace.InspectorEntries.FirstOrDefault()) is { } entry)
         {
             e.Handled = true;
-            InspectorPropertySheetList.SelectedItem = entry;
+            InspectorPropertySheetList.SetCurrentValue(ListBox.SelectedItemProperty, entry);
+            MainWindowViewModel.ActivateInspectorSheetSelection(runspace);
             InspectorPropertySheetList.ScrollIntoView(entry);
             Dispatcher.UIThread.Post(() =>
             {
                 if (InspectorPropertyFilter.IsFocused &&
-                    DataContext is MainWindowViewModel vm && ReferenceEquals(vm.SelectedRunspace, runspace) &&
+                    ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) && ReferenceEquals(runspace.ActiveInspectorEntry, entry) &&
                     ReferenceEquals(InspectorPropertySheetList.SelectedItem, entry))
                 {
                     (InspectorPropertySheetList.ContainerFromItem(entry) ?? InspectorPropertySheetList).Focus(NavigationMethod.Tab);
@@ -117,8 +118,12 @@ public partial class InspectorToolView : UserControl
 
     private async void OnReadSelectedClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel viewModel && await viewModel.ReadSelectedInspectorPropertyAsync() &&
-            IsEffectivelyVisible && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null or TopLevel)
+        if (DataContext is MainWindowViewModel viewModel && GetCurrentPropertySheetRunspace() is
+                { InspectedTarget: { } target, ActiveInspectorEntry.CapturedPath: { } path } runspace &&
+            await viewModel.ReadSelectedInspectorPropertyAsync() && IsEffectivelyVisible &&
+            ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) && ReferenceEquals(runspace.InspectedTarget, target) &&
+            runspace.ActiveInspectorEntry?.CapturedPath == path &&
+            TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null or TopLevel)
         {
             InspectorPropertySheetList.Focus(NavigationMethod.Tab);
         }
@@ -173,17 +178,6 @@ public partial class InspectorToolView : UserControl
         }
     }
 
-    private void OnPropertySheetGotFocus(object? sender, FocusChangedEventArgs e)
-    {
-        var row = e.Source as ListBoxItem ?? (e.Source as Control)?.FindAncestorOfType<ListBoxItem>();
-        if (row is not null && ReferenceEquals(row.DataContext, InspectorPropertySheetList.SelectedItem) &&
-            DataContext is MainWindowViewModel { SelectedRunspace: { } runspace })
-        {
-            // Returning from the Details tree to an already selected grid row does not change selection.
-            MainWindowViewModel.UpdateSelectedPropertyFromInspectorEntry(runspace);
-        }
-    }
-
     private void OnInspectorValueCellDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (sender is Control control && control.FindAncestorOfType<ListBoxItem>() is { } row && BeginEdit(row))
@@ -208,8 +202,8 @@ public partial class InspectorToolView : UserControl
     private bool BeginEdit(ListBoxItem row)
     {
         if (row.DataContext is not PropertyEntryViewModel { SupportsInlineEditor: true } entry ||
-            DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } ||
-            runspace.CurrentInspectorRawValue is not { } target)
+            GetCurrentPropertySheetRunspace() is not { CurrentInspectorRawValue: { } target } runspace ||
+            !runspace.InspectorEntries.Contains(entry))
         {
             return false;
         }
@@ -233,7 +227,8 @@ public partial class InspectorToolView : UserControl
         }
 
         var edit = _edit = new EditSession(runspace, target, entry, editor);
-        InspectorPropertySheetList.SelectedItem = entry;
+        InspectorPropertySheetList.SetCurrentValue(ListBox.SelectedItemProperty, entry);
+        MainWindowViewModel.ActivateInspectorSheetSelection(runspace);
         Dispatcher.UIThread.Post(() =>
         {
             if (IsCurrent(edit) && entry.IsEditing && editor.Focus() && editor is TextBox textBox)
@@ -348,7 +343,7 @@ public partial class InspectorToolView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             if (!HasSameTarget(edit) || _edit is not null ||
-                edit.Runspace.SelectedInspectorEntry is not { } selected || selected.Name != edit.Entry.Name)
+                edit.Runspace.ActiveInspectorEntry is not { } selected || selected.CapturedPath != edit.Entry.CapturedPath)
             {
                 return;
             }

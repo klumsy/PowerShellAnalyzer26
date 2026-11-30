@@ -1174,7 +1174,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     };
 
     internal IReadOnlyList<PropertyEntryViewModel> CapturedInspectorEntries { get; set; } = [];
-    internal bool IsApplyingInspectorFilter { get; set; }
+    internal bool IsUpdatingInspectorSelection { get; set; }
 
     public string InspectorFilterCount => !string.IsNullOrWhiteSpace(InspectorSearchText) && CurrentInspectorSnapshot is not null
         ? $"{InspectorEntries.Count}/{CapturedInspectorEntries.Count}"
@@ -1254,7 +1254,21 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     public PropertyEntryViewModel? ActiveInspectorEntry =>
-        SelectedInspectorEntry is { } entry && entry.CapturedPath == SelectedPropertyPath ? entry : null;
+        InspectorSelectionSource == InspectorSelectionOrigin.Sheet ? SelectedInspectorEntry : null;
+
+    private InspectorSelectionOrigin _inspectorSelectionSource;
+
+    internal InspectorSelectionOrigin InspectorSelectionSource
+    {
+        get => _inspectorSelectionSource;
+        set
+        {
+            if (SetProperty(ref _inspectorSelectionSource, value))
+            {
+                OnPropertyChanged(nameof(ActiveInspectorEntry));
+            }
+        }
+    }
 
     private PropertyNodeViewModel? _selectedPropertyNode;
 
@@ -1293,13 +1307,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string? SelectedPropertyPath
     {
         get => _selectedPropertyPath;
-        internal set
-        {
-            if (SetProperty(ref _selectedPropertyPath, value))
-            {
-                OnPropertyChanged(nameof(ActiveInspectorEntry));
-            }
-        }
+        internal set => SetProperty(ref _selectedPropertyPath, value);
     }
 
     private ObjectInspectionSnapshot? _currentInspectorSnapshot;

@@ -2,8 +2,30 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
+internal enum InspectorSelectionOrigin { None, Sheet, Tree }
+
 public sealed partial class MainWindowViewModel
 {
+    internal static void ClearInspectorTreeSelection(RunspaceTabViewModel runspace)
+    {
+        if (runspace.InspectorSelectionSource != InspectorSelectionOrigin.Sheet)
+        {
+            runspace.SelectedPropertyNode = null;
+            return;
+        }
+
+        // Dismissing the mirrored tree highlight does not deselect the active sheet row.
+        runspace.IsUpdatingInspectorSelection = true;
+        try
+        {
+            runspace.SelectedPropertyNode = null;
+        }
+        finally
+        {
+            runspace.IsUpdatingInspectorSelection = false;
+        }
+    }
+
     internal void ReadLiveInspectorProperties()
     {
         if (SelectedRunspace is { HasDeferredInspectorReads: true, InspectionRequest: null,
@@ -256,15 +278,11 @@ public sealed partial class MainWindowViewModel
                 ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshotAtRequest) && runspace.InspectorEntries.Contains(committingEntry));
     }
 
-    private static InspectorSelection CaptureInspectorSelection(RunspaceTabViewModel runspace)
-    {
-        var sheetPath = runspace.SelectedInspectorEntry?.CapturedPath;
-        return runspace.SelectedPropertyPath is { } path
-            ? new(sheetPath, path == sheetPath ? null : path)
-            : new(null, null);
-    }
+    private static InspectorSelection CaptureInspectorSelection(RunspaceTabViewModel runspace) =>
+        new(runspace.InspectorSelectionSource, runspace.SelectedInspectorEntry?.CapturedPath,
+            runspace.InspectorSelectionSource == InspectorSelectionOrigin.Tree ? runspace.SelectedPropertyNode?.CapturedPath : null);
 
-    private sealed record InspectorSelection(string? SheetPath, string? TreePath);
+    private sealed record InspectorSelection(InspectorSelectionOrigin Origin, string? SheetPath, string? TreePath);
 
     private void ApplyInspectorSnapshot(RunspaceTabViewModel runspace, ObjectInspectionSnapshot snapshot, InspectorSelection? selection,
         PropertyEntryViewModel? confirmedEdit = null)

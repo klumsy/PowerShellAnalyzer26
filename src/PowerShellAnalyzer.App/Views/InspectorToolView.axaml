@@ -428,7 +428,7 @@
                   VerticalContentAlignment="Stretch">
         <TabItem Header="Tree">
           <Grid>
-            <TreeView x:Name="InspectorDetailsTree" Classes="compact-tree"
+            <views:InspectorDetailsTreeView x:Name="InspectorDetailsTree" Classes="compact-tree"
                       ScrollViewer.VerticalScrollBarVisibility="Auto"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ItemsSource="{Binding SelectedRunspace.PropertyTree}"
@@ -456,7 +456,7 @@
                   </Grid>
                 </TreeDataTemplate>
               </TreeView.ItemTemplate>
-            </TreeView>
+            </views:InspectorDetailsTreeView>
             <TextBlock x:Name="InspectorTreeNoMatches" Margin="4" VerticalAlignment="Top"
                        TextWrapping="Wrap" IsHitTestVisible="False" Opacity="0.82"
                        FontSize="{DynamicResource WorkbenchFontSize}" Text="No matches in the captured tree."
