@@ -64,6 +64,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        RetireBackspaceCompletion();
         EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
@@ -78,6 +79,7 @@ public partial class DocumentEditorView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        RetireBackspaceCompletion();
         StashOutlineViewState();
         EndEditorSnippet();
         CancelCommentHelpScaffold();
@@ -555,6 +557,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
     {
+        RetireBackspaceCompletion();
         EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
@@ -584,7 +587,12 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!Editor.TextArea.IsFocused || TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDotSourcedDefinitionKey(e) ||
+        if (!Editor.TextArea.IsFocused)
+        {
+            return;
+        }
+        TrackCompletionBackspace(e);
+        if (TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDotSourcedDefinitionKey(e) ||
             TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
             return;
