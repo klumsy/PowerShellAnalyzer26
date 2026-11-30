@@ -3,6 +3,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
@@ -14,6 +15,88 @@ public sealed class EditorArgumentListCompletionTests
 {
     private const string PropertyPrefix = "Get-ChildItem | Select-Object -Property Name";
     private const string PropertySuffix = " | Out-String # keep the next stage";
+
+    [AvaloniaTheory]
+    [InlineData("seed")]
+    [InlineData("'./path with spaces'")]
+    public async Task FirstSpaceAfterAPositionalLiteralOffersTheNextSdkValues(string argument)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        var token = TestContext.Current.CancellationToken;
+        var setup = await runspace.Session.ExecuteAsync(new ExecutionRequest("""
+            function global:Invoke-PsaSecondSlot {
+                param(
+                    [Parameter(Position=0)][string]$Name,
+                    [Parameter(Position=1)][ValidateSet('Zulu','Alpha')][string]$Mode
+                )
+                throw 'Do not execute the draft'
+            }
+            """), token);
+        await foreach (var item in setup.ReadAllAsync(token))
+        {
+            Assert.IsNotType<ErrorReceivedEvent>(item);
+        }
+
+        var prefix = "Invoke-PsaSecondSlot " + argument;
+        const string suffix = " | Out-Null # keep";
+        var slot = prefix + " ";
+        var sdk = await runspace.Session.CompleteAsync(slot + suffix, slot.Length, token);
+        var expected = new[] { "Alpha", "Zulu" };
+        Assert.Equal(expected, sdk.Select(item => item.CompletionText));
+        Assert.All(sdk, item => Assert.Equal((CompletionKind.ParameterValue, slot.Length, 0),
+            (item.Kind, item.ReplacementIndex, item.ReplacementLength)));
+
+        document.Text = prefix + suffix;
+        document.CaretOffset = prefix.Length;
+        Assert.True(view.FocusEditor());
+        shell.Window.KeyTextInput(" ");
+        Assert.Equal(slot + suffix, document.Text);
+        Assert.Equal(slot.Length, editor.CaretOffset);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(expected, view.VisibleCompletionItems);
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Assert.Equal(slot + "Alpha" + suffix, document.Text);
+        Assert.Equal(slot.Length + "Alpha".Length, editor.CaretOffset);
+        Assert.False(view.IsCompletionWindowOpen);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [Theory]
+    [InlineData("Join-Path ./scripts ^", true)]
+    [InlineData("Invoke-PsaSecondSlot \"some value\" ^; Get-Date", true)]
+    [InlineData("Invoke-PsaSecondSlot 10 ^ # keep", true)]
+    [InlineData("Invoke-PsaSecondSlot seed  ^", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^Zulu", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^ Zulu", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^-Verbose", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^# attached comment", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^ <# keep #> Zulu", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^ `\nZulu", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^ 2> 'out.log'", false)]
+    [InlineData("Invoke-PsaSecondSlot -Name seed ^", false)]
+    [InlineData("Invoke-PsaSecondSlot $name ^", false)]
+    [InlineData("Invoke-PsaSecondSlot $name seed ^", false)]
+    [InlineData("Invoke-PsaSecondSlot \"$name\" ^", false)]
+    [InlineData("Invoke-PsaSecondSlot (Get-Date) ^", false)]
+    [InlineData("Invoke-PsaSecondSlot seed,other ^", false)]
+    [InlineData("Invoke-PsaSecondSlot @splat seed ^", false)]
+    [InlineData("Invoke-PsaSecondSlot --% seed ^", false)]
+    [InlineData("& $command seed ^", false)]
+    [InlineData("& 'Invoke-PsaSecondSlot' seed ^", false)]
+    [InlineData("./invoke.ps1 seed ^", false)]
+    [InlineData("PsaModule\\Invoke-PsaSecondSlot seed ^", false)]
+    [InlineData("Invoke-PsaSecondSlot 'unfinished ^", false)]
+    [InlineData("Invoke-PsaSecondSlot seed ^; function script:Invoke-PsaSecondSlot {}", false)]
+    [InlineData("#requires -Modules PsaAbsentModule\nInvoke-PsaSecondSlot seed ^", false)]
+    public void SpaceTriggerRequiresAnEmptySlotAfterCompletePositionalLiterals(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
 
     [Theory]
     [InlineData(PropertyPrefix + ",^" + PropertySuffix, CompletionKind.Property, "FullName")]

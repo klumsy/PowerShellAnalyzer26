@@ -75,7 +75,8 @@ internal static class EditorCompletionTrigger
             ' ' => tokenAtEdit is null && (OpensSpaceSlot(script, text, typedOffset, possibleLoopLabel) ||
                 typedOffset > 0 && text[typedOffset - 1] == '>' &&
                 OpensEmptyRedirectionPath(script, errors, text, caret, typedOffset, FindTokenAtOffset(tokens, typedOffset - 1)) &&
-                PowerShellScriptParseService.CanParseGuardedEditorSource(text)),
+                PowerShellScriptParseService.CanParseGuardedEditorSource(text) ||
+                errors.Length == 0 && OpensPositionalArgumentSlot(script, text, typedOffset)),
             '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset) ||
                 (IsLiteralRedirectionPath(script, text, caret, outerTokenAtEdit) ||
                  IsLiteralCommandArrayPath(script, errors, text, caret, outerTokenAtEdit)) &&
@@ -209,6 +210,33 @@ internal static class EditorCompletionTrigger
         }
 
         return false;
+    }
+
+    private static bool OpensPositionalArgumentSlot(ScriptBlockAst script, string text, int offset)
+    {
+        var caret = offset + 1;
+        var next = SkipHorizontalWhitespace(text, caret);
+        // Inserting a bare value must not join an existing argument or a directly adjacent comment.
+        if (next < text.Length && text[next] is not ('\r' or '\n' or '|' or ';' or ')' or '}') &&
+            !(next > caret && text[next] == '#'))
+        {
+            return false;
+        }
+
+        return script.Find(node => node is CommandAst { CommandElements.Count: > 1 } command &&
+            command.Extent.EndOffset == offset && command.CommandElements[^1].Extent.EndOffset == offset &&
+            command.CommandElements.Skip(1).All(IsPositionalLiteral) &&
+            GetLiteralCommandNameWithoutDraft(script, command) is { } name &&
+            name.Value.All(static character => char.IsLetterOrDigit(character) || character is '-' or '_'),
+            searchNestedScriptBlocks: true) is not null && PowerShellScriptParseService.CanParseGuardedEditorSource(text);
+
+        static bool IsPositionalLiteral(CommandElementAst element) => element switch
+        {
+            StringConstantExpressionAst literal => literal.Extent.Text != "--%" &&
+                literal.StringConstantType is StringConstantType.BareWord or StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted,
+            ConstantExpressionAst => true,
+            _ => false
+        };
     }
 
     private static bool FollowsLoopControlKeyword(ReadOnlySpan<char> prefix) =>
@@ -345,20 +373,25 @@ internal static class EditorCompletionTrigger
                 (parent, (Ast)parameter),
             _ => (null, null)
         };
+        return command is not null && ReferenceEquals(command.CommandElements[^1], element) &&
+            GetLiteralCommandNameWithoutDraft(script, command) is not null;
+    }
+
+    private static StringConstantExpressionAst? GetLiteralCommandNameWithoutDraft(ScriptBlockAst script, CommandAst command)
+    {
         if (command is not { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0 } ||
-            !ReferenceEquals(command.CommandElements[^1], element) ||
             command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Extent.Text != name.Value ||
             command.CommandElements.Any(part => part is VariableExpressionAst { Splatted: true }))
         {
-            return false;
+            return null;
         }
 
         // The SDK can bind to drafts anywhere in the buffer on its argument
         // path. Don't add a new automatic request for draft parameter metadata.
         return script.Find(node => node is FunctionDefinitionAst definition &&
                 definition.Name.AsSpan(definition.Name.LastIndexOf(':') + 1).Equals(name.Value, StringComparison.OrdinalIgnoreCase),
-            searchNestedScriptBlocks: true) is null;
+            searchNestedScriptBlocks: true) is null ? name : null;
     }
 
     private static bool OpensHashtableKey(ScriptBlockAst script, ParseError[] errors, string text, int offset)

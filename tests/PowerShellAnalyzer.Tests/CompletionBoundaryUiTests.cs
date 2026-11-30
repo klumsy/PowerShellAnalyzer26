@@ -456,7 +456,7 @@ public sealed class CompletionBoundaryUiTests
             ("    ", " ", ""),
             ("$value =", " ", " 42"),
             ("Get-Item", " ", " ./known"),
-            ("Get-Item ./known", " ", ""),
+            ("Get-Item ./known ", " ", ""),
             ("Write-Output 'two", " ", "words'"),
             ("1 ", "/", " 2"),
             ("# Prose mentions .SYNOPSI", "S", ""),
