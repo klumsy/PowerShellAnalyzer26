@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -707,12 +708,31 @@ public partial class DocumentEditorView : UserControl
     private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length, Func<bool>? canInsert)
     {
         DismissDataTip();
+        var textView = Editor.TextArea.TextView;
+        var caret = Editor.TextArea.Caret.Position;
+        var lineHeight = Math.Max(1, textView.GetVisualPosition(caret, VisualYPosition.LineBottom).Y -
+            textView.GetVisualPosition(caret, VisualYPosition.LineTop).Y);
         var window = new CompletionWindow(Editor.TextArea)
         {
             StartOffset = start,
             EndOffset = start + length,
             Width = 320,
-            MaxHeight = 168
+            MaxHeight = 168,
+            ShouldUseOverlayLayer = true,
+            TakesFocusFromNativeControl = false,
+            Placement = PlacementMode.Custom,
+            CustomPopupPlacementCallback = placement =>
+            {
+                // AvaloniaEdit offsets the text-view rectangle to the caret's line bottom.
+                // Flip around the line itself, not around the far edge of the text view.
+                var bottom = placement.AnchorRectangle.TopLeft + (Vector)placement.Offset;
+                placement.AnchorRectangle = new Rect(bottom.X, bottom.Y - lineHeight, 1, lineHeight);
+                placement.Offset = default;
+                placement.Anchor = PopupAnchor.BottomLeft;
+                placement.Gravity = PopupGravity.BottomRight;
+                placement.ConstraintAdjustment = PopupPositionerConstraintAdjustment.SlideX |
+                    PopupPositionerConstraintAdjustment.FlipY;
+            }
         };
         // PowerShell has already filtered and ranked these matches for the current snapshot.
         var list = window.CompletionList;
