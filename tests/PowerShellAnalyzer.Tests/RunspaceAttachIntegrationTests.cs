@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Threading.Channels;
@@ -9,6 +10,98 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class RunspaceAttachIntegrationTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnverifiedForwardedStopContinuesWithoutPublishingOrStoppingTheChild(bool controllerStopPending)
+    {
+        using var deadline = CreateDeadline();
+        var token = deadline.Token;
+        using var child = new AttachedRunspaceFixture();
+        await using var controller = new PowerShellSession("attach-unverified-stop");
+        var controllerRunspace = controller.NativeRunspace;
+        var debugger = controllerRunspace.Debugger;
+        const BindingFlags privateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
+        var handler = typeof(PowerShellSession).GetMethod("HandleDebuggerStop", privateInstance)!
+            .CreateDelegate<EventHandler<DebuggerStopEventArgs>>(controller);
+        var pipelineSync = typeof(PowerShellSession).GetField("_pipelineSync", privateInstance)!.GetValue(controller)!;
+        var forwarded = new TaskCompletionSource<(DebuggerResumeAction Action, Task? ControllerStop)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        debugger.DebuggerStop -= handler;
+        debugger.DebuggerStop += ObscureForwardedStop;
+        try
+        {
+            var events = await StartAttachAsync(controller, child, token);
+            var finished = ReadUntilAsync<ExecutionCompletedEvent>(events, token, rejectDebuggerStop: true);
+            child.AttachGate.Release();
+
+            if (await Task.WhenAny(forwarded.Task, finished).WaitAsync(token) == finished)
+            {
+                await finished;
+            }
+
+            var observed = await forwarded.Task.WaitAsync(token);
+            Assert.Equal(DebuggerResumeAction.Continue, observed.Action);
+            await child.TailGate.WaitForEntryAsync(token);
+            await (observed.ControllerStop ?? controller.StopAsync(token)).WaitAsync(token);
+            var completed = await finished.WaitAsync(token);
+            Assert.True(completed.Summary.WasStopped);
+            Assert.False(child.IsAttached);
+            Assert.False(child.Invocation.IsCompleted);
+            child.TailGate.Release();
+            await child.Invocation.WaitAsync(token);
+            Assert.Equal("child-tail", Assert.Single(child.Output).BaseObject);
+        }
+        finally
+        {
+            debugger.DebuggerStop -= ObscureForwardedStop;
+            debugger.DebuggerStop += handler;
+            child.ReleaseGates();
+            await controller.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        void ObscureForwardedStop(object? sender, DebuggerStopEventArgs args)
+        {
+            var original = Runspace.DefaultRunspace;
+            try
+            {
+                Assert.NotNull(original);
+                Assert.NotSame(controllerRunspace, original);
+                Assert.Same(args.InvocationInfo, original.Debugger.GetDebuggerStopArgs()?.InvocationInfo);
+
+                // The sender and controller stop snapshot are real. Disguise the ambient runspace
+                // as the controller, even though this callback is on the child's execution thread.
+                Runspace.DefaultRunspace = controllerRunspace;
+                args.ResumeAction = DebuggerResumeAction.StepOver;
+                Task? stop = null;
+                if (controllerStopPending)
+                {
+                    // StopAsync records cancellation synchronously. Hold its worker until the
+                    // already-forwarded callback has made its decision.
+                    lock (pipelineSync)
+                    {
+                        stop = controller.StopAsync(token);
+                        handler(sender, args);
+                    }
+                }
+                else
+                {
+                    handler(sender, args);
+                }
+                forwarded.TrySetResult((args.ResumeAction, stop));
+            }
+            catch (Exception error)
+            {
+                args.ResumeAction = DebuggerResumeAction.Continue;
+                forwarded.TrySetException(error);
+            }
+            finally
+            {
+                Runspace.DefaultRunspace = original;
+            }
+        }
+    }
+
     [Fact]
     public async Task CancelingControllerWhilePauseIsPendingDoesNotArmTheDetachedChild()
     {

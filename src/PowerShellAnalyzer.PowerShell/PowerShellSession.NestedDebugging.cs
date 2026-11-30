@@ -6,6 +6,8 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
+    private enum DebuggerStopProvenance { Unverified, Local, Attached }
+
     private Debugger? _attachedStopDebugger;
     private TaskCompletionSource? _attachedCallbackExit;
 
@@ -70,17 +72,32 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private Debugger? FindAttachedStopDebugger(DebuggerStopEventArgs stop)
+    private DebuggerStopProvenance ClassifyDebuggerStop(object? sender, DebuggerStopEventArgs stop, out Debugger? attachedDebugger)
     {
-        // The engine forwards a local nested stop on the child's execution thread.
-        // Match the original invocation; the thread default alone is not a stop token.
-        var target = Runspace.DefaultRunspace;
-        if (target is not { ConnectionInfo: null } || ReferenceEquals(target, _runspace))
+        attachedDebugger = null;
+        var controller = _runspace.Debugger;
+        // The controller raises both local and forwarded events. The SDK keeps a copy
+        // of each stop with the same InvocationInfo, and forwards on the child's thread.
+        if (!ReferenceEquals(sender, controller) ||
+            Runspace.DefaultRunspace is not { ConnectionInfo: null } target || !Runspace.CanUseDefaultRunspace ||
+            stop.InvocationInfo is not { } invocation ||
+            !ReferenceEquals(controller.GetDebuggerStopArgs()?.InvocationInfo, invocation))
         {
-            return null;
+            return DebuggerStopProvenance.Unverified;
+        }
+
+        if (ReferenceEquals(target, _runspace))
+        {
+            return DebuggerStopProvenance.Local;
         }
 
         var debugger = target.Debugger;
-        return ReferenceEquals(debugger.GetDebuggerStopArgs()?.InvocationInfo, stop.InvocationInfo) ? debugger : null;
+        if (!ReferenceEquals(debugger.GetDebuggerStopArgs()?.InvocationInfo, invocation))
+        {
+            return DebuggerStopProvenance.Unverified;
+        }
+
+        attachedDebugger = debugger;
+        return DebuggerStopProvenance.Attached;
     }
 }

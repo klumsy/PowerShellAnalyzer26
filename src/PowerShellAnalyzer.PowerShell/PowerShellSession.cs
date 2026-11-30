@@ -1215,15 +1215,24 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private void HandleDebuggerStop(object? sender, DebuggerStopEventArgs eventArgs)
     {
         // Background queries and private property accessors have no user execution to resume.
-        if (_disposed || _activeEventWriter is null || _suppressInspectorBreakpoint)
+        var writer = _activeEventWriter;
+        var pipeline = _activePowerShell;
+        if (_disposed || writer is null || pipeline is null || _suppressInspectorBreakpoint)
         {
             eventArgs.ResumeAction = DebuggerResumeAction.Continue;
             return;
         }
 
+        var provenance = ClassifyDebuggerStop(sender, eventArgs, out var attachedDebugger);
+        if (provenance == DebuggerStopProvenance.Unverified)
+        {
+            eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            return;
+        }
+
+        var isLocal = provenance == DebuggerStopProvenance.Local;
         var entry = _debuggerEntry;
-        var attachedDebugger = FindAttachedStopDebugger(eventArgs);
-        if (attachedDebugger is null && entry?.TryApplyRequestedStop(eventArgs) == true)
+        if (isLocal && entry?.TryApplyRequestedStop(eventArgs) == true)
         {
             _wasStoppedInDebugger = true;
             return;
@@ -1234,7 +1243,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
-        if (attachedDebugger is null && entry?.WrapperScript is { } wrapperScript)
+        if (isLocal && entry?.WrapperScript is { } wrapperScript)
         {
             // Verify the actual stopped frame, not just a missing file path or a wrapper somewhere in the stack.
             if (GetWrapperStepPosition(eventArgs, wrapperScript) is not null)
@@ -1246,7 +1255,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             entry.WrapperScript = null;
         }
 
-        if (entry?.LeasePath is { } leasePath && string.Equals(leasePath, eventArgs.InvocationInfo.ScriptName,
+        if (isLocal && entry?.LeasePath is { } leasePath && string.Equals(leasePath, eventArgs.InvocationInfo.ScriptName,
                 StringComparison.OrdinalIgnoreCase) && entry.ReleaseSourceLease() && !entry.StopAtEntry &&
                 !_debuggerPauseRequested && eventArgs.Breakpoints.Count == 0)
         {
@@ -1257,7 +1266,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         var cursor = _runToCursorBreakpoint;
         var requestedCursor = _armedRunToCursor;
-        var reachedCursor = attachedDebugger is null && cursor is not null && requestedCursor is not null &&
+        var reachedCursor = isLocal && cursor is not null && requestedCursor is not null &&
             eventArgs.InvocationInfo.ScriptLineNumber == cursor.Line && eventArgs.InvocationInfo.OffsetInLine == cursor.Column &&
             SameCursorSourcePath(eventArgs.InvocationInfo.ScriptName, cursor.Script) &&
             eventArgs.Breakpoints.Any(breakpoint => breakpoint.Id == cursor.Id);
@@ -1273,8 +1282,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         lock (_debugSync)
         {
-            // Disposal may have started since the stop was raised. Do not park a new callback.
-            if (_disposed)
+            // The controller may have ended since the stop was raised. Do not park a late callback.
+            if (_disposed || !ReferenceEquals(pipeline, _activePowerShell))
             {
                 eventArgs.ResumeAction = DebuggerResumeAction.Continue;
                 _debugVariableValues.Clear();
@@ -1282,15 +1291,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             // A Stop issued while the controller was running must not strand a late child callback.
-            if (_pipelineStopRequested is not null)
+            if (ReferenceEquals(_pipelineStopRequested, pipeline))
             {
-                eventArgs.ResumeAction = attachedDebugger is null ? DebuggerResumeAction.Stop : DebuggerResumeAction.Continue;
-                _wasStoppedInDebugger |= attachedDebugger is null;
+                eventArgs.ResumeAction = isLocal ? DebuggerResumeAction.Stop : DebuggerResumeAction.Continue;
+                _wasStoppedInDebugger |= isLocal;
                 _debugVariableValues.Clear();
                 return;
             }
 
-            if (attachedDebugger is null && entry?.TryApplyRequestedStop(eventArgs) == true)
+            if (isLocal && entry?.TryApplyRequestedStop(eventArgs) == true)
             {
                 _wasStoppedInDebugger = true;
                 _debugVariableValues.Clear();
@@ -1311,7 +1320,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _attachedCallbackExit = attachedCallbackExit;
         }
 
-        WriteEvent(_activeEventWriter, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
+        WriteEvent(writer, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
 
         DebugResumeActionKind action;
 
@@ -1373,7 +1382,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _wasStoppedInDebugger = true;
         }
 
-        WriteEvent(_activeEventWriter, new DebuggerResumedEvent(action, DateTimeOffset.UtcNow)
+        WriteEvent(writer, new DebuggerResumedEvent(action, DateTimeOffset.UtcNow)
         {
             RunToCursorLine = action == DebugResumeActionKind.Continue ? _runToCursorBreakpoint?.Line : null
         });
