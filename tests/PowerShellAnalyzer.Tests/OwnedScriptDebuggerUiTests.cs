@@ -16,13 +16,17 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedScriptDebuggerUiTests
 {
-    [AvaloniaFact]
-    public async Task MenuStartsPrivateDebuggerStepsAndDetachesWithoutStoppingItsOutput()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MenuStartsPrivateDebuggerStepsAndDetachesWithoutStoppingItsOutput(bool detachWhileRunning)
     {
         using var files = new ScriptFile("""
             $station = 'North Array'
             Write-Output "Calibrated $station"
-            Start-Sleep -Milliseconds 900
+            while (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'release.txt'))) {
+                Start-Sleep -Milliseconds 20
+            }
             Write-Output 'Detached tail'
             """);
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -55,7 +59,10 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Contains(">    2", source.Text);
         await UiTestHost.WaitForAsync(() => stack.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.Bounds.Height > 0) &&
             locals.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.Bounds.Height > 0));
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-owned-script-paused-minimum.png", shell.ContentRoot)));
+        if (!detachWhileRunning)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-owned-script-paused-minimum.png", shell.ContentRoot)));
+        }
 
         window.Close();
         await UiTestHost.WaitForAsync(() => !window.IsVisible);
@@ -71,10 +78,18 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Same(window, Assert.Single(shell.Window.OwnedWindows.OfType<OwnedScriptDebuggerWindow>()));
         Open(shell.Window, "StartOwnedScriptDebuggerMenuItem");
         Assert.Same(debugger, shell.ViewModel.OwnedScriptDebugger);
+        if (detachWhileRunning)
+        {
+            Click(window, Button(window, "OwnedDebugContinue"));
+            await UiTestHost.WaitForAsync(() => status.Text == "Running" && debugger.StopId is null &&
+                output.Text?.Contains("Calibrated North Array", StringComparison.Ordinal) == true);
+            Assert.True(Button(window, "OwnedDebugDetach").IsEnabled);
+        }
         Click(window, Button(window, "OwnedDebugDetach"));
         await UiTestHost.WaitForAsync(() => status.Text == "Detached");
         Assert.False(Button(window, "OwnedDebugContinue").IsEnabled);
         Assert.False(Button(window, "OwnedDebugDetach").IsEnabled);
+        await File.WriteAllTextAsync(files.ReleasePath, string.Empty, TestContext.Current.CancellationToken);
         await UiTestHost.WaitForAsync(() => status.Text == "Completed" && output.Text?.Contains("Detached tail") == true);
         Assert.Contains("Calibrated North Array", output.Text);
         Assert.DoesNotContain("Detached tail", runspace.ConsoleTranscript);
@@ -228,6 +243,7 @@ public sealed class OwnedScriptDebuggerUiTests
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("psa-owned-debug");
         public string Path { get; }
+        public string ReleasePath => System.IO.Path.Combine(_root.FullName, "release.txt");
 
         public ScriptFile(string text)
         {
