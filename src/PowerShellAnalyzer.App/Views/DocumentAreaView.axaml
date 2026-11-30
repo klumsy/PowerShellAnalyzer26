@@ -3,11 +3,7 @@
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
              xmlns:views="using:PowerShellAnalyzer.App.Views"
              x:Class="PowerShellAnalyzer.App.Views.DocumentAreaView">
-  <Border ClipToBounds="True"
-          Padding="{StaticResource WorkbenchContentInset}"
-          Background="#0A0A0B"
-          BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-          BorderThickness="0,1,0,0">
+  <Border ClipToBounds="True" Background="#0A0A0B">
     <TabControl x:Name="DocumentTabs" x:DataType="vm:MainWindowViewModel"
                 Classes="workbench-tabs"
                 FontSize="12"

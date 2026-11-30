@@ -45,26 +45,26 @@ public sealed class WorkspaceContentLayoutUiTests
             await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - width) <= 1 &&
                 surface.Bounds.Width > 0 && console.Bounds.Width > 0);
             var header = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
-            var consoleBounds = InCenter(console);
             var editorBounds = InCenter(surface);
-            var transcriptBounds = InCenter(transcript);
-            AssertAligned(editorBounds, consoleBounds);
-            AssertAligned(editorBounds, InCenter(commandBar));
-            Assert.InRange(editorBounds.Left, 0, 2);
-            Assert.InRange(center.Bounds.Width - editorBounds.Right, 0, 2);
-            Assert.InRange(transcriptBounds.Left - consoleBounds.Left, 0, 1);
-            Assert.InRange(consoleBounds.Right - transcriptBounds.Right, 0, 1);
+            AssertCenterEdges();
             Assert.False(tabOverflow.IsEffectivelyVisible);
             Assert.All(tabs.GetVisualDescendants().OfType<TabItem>(), tab =>
             {
                 Assert.InRange(InCenter(tab).Left, editorBounds.Left, editorBounds.Right);
                 Assert.InRange(InCenter(tab).Right, editorBounds.Left, editorBounds.Right);
             });
-            Assert.InRange(editorBounds.Top - InCenter(header).Bottom, 0, 2);
-            Assert.InRange(InCenter(editor).Top - InCenter(header).Bottom, 0, 3);
+            Assert.InRange(editorBounds.Top - InCenter(header).Bottom, 0, 1);
+            Assert.InRange(InCenter(editor).Top - InCenter(header).Bottom, 0, 2);
             Assert.InRange(InCenter(footer).Top - editorBounds.Bottom, 0, 2);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"workspace-aligned-content-{width}.png", shell.ContentRoot)));
         }
+
+        var dockedWidth = center.Bounds.Width;
+        vm.ToggleFileExplorerCommand.Execute(null);
+        await vm.TogglePropertyPaneCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => InCenter(surface).Width > dockedWidth);
+        AssertCenterEdges();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-aligned-content-800-expanded.png", shell.ContentRoot)));
 
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         await UiTestHost.WaitForAsync(() => resultTabs.SelectedIndex == (int)RunspaceWorkspaceTab.ResultsExplorer &&
@@ -94,6 +94,19 @@ public sealed class WorkspaceContentLayoutUiTests
 
         T Find<T>(string name) where T : Control => UiTestHost.FindRequiredDescendant<T>(window, name);
         Rect InCenter(Control control) => new(control.TranslatePoint(default, center)!.Value, control.Bounds.Size);
+        void AssertCenterEdges()
+        {
+            var workbench = new Rect(center.Bounds.Size);
+            AssertAligned(workbench, InCenter(console));
+            AssertAligned(workbench, InCenter(transcript));
+            AssertAligned(workbench, InCenter(commandBar));
+            AssertAligned(workbench, InCenter(surface));
+            AssertAligned(workbench, InCenter(editor));
+            var blocks = transcript.GetVisualDescendants().OfType<Border>()
+                .Where(border => border.Name == "TranscriptBlockSurface").ToArray();
+            Assert.NotEmpty(blocks);
+            Assert.All(blocks, block => AssertAligned(workbench, InCenter(block)));
+        }
     }
 
     private static void AssertAligned(Rect expected, Rect actual)
