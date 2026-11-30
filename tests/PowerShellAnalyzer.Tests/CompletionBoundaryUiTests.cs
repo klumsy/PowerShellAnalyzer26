@@ -1,3 +1,4 @@
+using System.Management.Automation.Language;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -14,6 +15,69 @@ public sealed class CompletionBoundaryUiTests
     private const string Suffix = " | Out-String";
     private const string ModuleCommand = "Get-PsaBoundaryTarget -Target";
 
+    [AvaloniaTheory]
+    [InlineData("# keep this comment", TokenKind.Comment)]
+    [InlineData(" # keep this comment", TokenKind.Comment)]
+    [InlineData("<# keep this comment #>", TokenKind.Comment)]
+    [InlineData(">outfile", TokenKind.Redirection)]
+    [InlineData("2>&1", TokenKind.Redirection)]
+    public async Task CompletingAfterACommaKeepsTheFollowingTokenOnBothSurfaces(string suffix, TokenKind kind)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1000;
+        shell.Window.Height = 650;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        const string lead = "Get-Date | Select-Object -Property Day ";
+        const string inserted = lead + ",Date";
+        var expected = inserted + (suffix.StartsWith(' ') ? "" : " ") + suffix;
+
+        SetEditorDraft(shell, view, lead + suffix, lead.Length);
+        RequestCompletion();
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal("Date", view.VisibleCompletionItems[0]);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        AssertBoundary(document.Text, editor.CaretOffset);
+
+        var (command, popup) = GetCommandControls(shell.Window);
+        SetCommandDraft(command, lead + suffix, lead.Length);
+        RequestCompletion();
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        var choice = runspace.CommandSuggestions[0];
+        Assert.Equal("Date", choice.CompletionText);
+        Assert.Equal(lead.Length + 1, choice.Item.ReplacementIndex);
+        Assert.Equal(0, choice.Item.ReplacementLength);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        AssertBoundary(command.Text, command.CaretIndex);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        if (suffix.StartsWith('#'))
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "completion-preserves-array-comment.png", shell.ContentRoot)));
+        }
+
+        void RequestCompletion()
+        {
+            shell.Window.KeyTextInput(",");
+            if (kind == TokenKind.Redirection)
+            {
+                Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            }
+        }
+
+        void AssertBoundary(string? text, int caret)
+        {
+            Assert.Equal(expected, text);
+            Assert.Equal(inserted.Length, caret);
+            Parser.ParseInput(text!, out var tokens, out var errors);
+            Assert.Empty(errors);
+            var marker = Assert.Single(tokens, token => token.Kind == kind);
+            Assert.Equal(caret + 1, marker.Extent.StartOffset);
+            Assert.Equal(suffix == ">outfile" ? ">" : suffix.TrimStart(), marker.Text);
+        }
+    }
+
     [AvaloniaFact]
     public async Task TabReplacesTheFinalQuotedArrayValueOnBothSurfaces()
     {
@@ -21,7 +85,7 @@ public sealed class CompletionBoundaryUiTests
         shell.Window.Width = 1000;
         shell.Window.Height = 650;
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
-        await NamedArgumentCompletionTests.InstallArrayReplacementTabExpansionAsync(runspace.Session, TestContext.Current.CancellationToken);
+        await NamedArgumentCompletionTests.InstallArrayBoundaryTabExpansionAsync(runspace.Session, TestContext.Current.CancellationToken);
         var document = Assert.Single(shell.ViewModel.Documents);
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);

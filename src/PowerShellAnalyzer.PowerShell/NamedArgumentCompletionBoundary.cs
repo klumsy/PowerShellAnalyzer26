@@ -15,9 +15,22 @@ internal static class NamedArgumentCompletionBoundary
 
     public static void MarkInsertions(string source, int caret, CompletionItem[] rows, CancellationToken cancellationToken)
     {
-        if (source.Length > MaximumSourceChars || caret <= 0 || caret >= source.Length ||
-            source[caret - 1] is not (' ' or '\t' or ':') || char.IsWhiteSpace(source[caret]) ||
-            !rows.Any(IsInsertion))
+        if (source.Length > MaximumSourceChars || caret <= 0 || caret >= source.Length || char.IsWhiteSpace(source[caret]))
+        {
+            return;
+        }
+
+        var commaEnd = caret;
+        var couldStartMarker = source[caret] is '#' or '<' or '>' or '*' or >= '0' and <= '9';
+        if (couldStartMarker)
+        {
+            while (commaEnd > 0 && source[commaEnd - 1] is ' ' or '\t')
+            {
+                commaEnd--;
+            }
+        }
+        var mayTouchArrayMarker = couldStartMarker && commaEnd > 0 && source[commaEnd - 1] == ',';
+        if ((!mayTouchArrayMarker && source[caret - 1] is not (' ' or '\t' or ':')) || !rows.Any(IsInsertion))
         {
             return;
         }
@@ -26,6 +39,30 @@ internal static class NamedArgumentCompletionBoundary
         if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out var errors) is not { } script ||
             FindTokenAt(tokens, caret) is not { } nextToken)
         {
+            return;
+        }
+
+        if (mayTouchArrayMarker && nextToken.Kind is TokenKind.Comment or TokenKind.Redirection &&
+            FindTokenAt(tokens, commaEnd - 1) is { Kind: TokenKind.Comma } comma && comma.Extent.EndOffset == commaEnd)
+        {
+            var arrayBoundary = FindArrayInsertionBoundary(script, source, commaEnd, nextToken, errors, out var attached);
+            if (arrayBoundary != Boundary.None)
+            {
+                // Prove the boundary with a token of the same kind, not the user's comment or output path.
+                var marker = nextToken.Kind == TokenKind.Redirection ? nextToken.Extent.Text
+                    : source[caret] == '#' ? "# psa" : "<# psa #>";
+                var tail = nextToken.Kind == TokenKind.Redirection && !marker.Contains('&') ? marker + " 'psa'" : marker;
+                for (var i = 0; i < rows.Length; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (IsInsertion(rows[i]))
+                    {
+                        rows[i] = arrayBoundary == Boundary.Block ? rows[i] with { BlocksNamedArgumentInsertion = true }
+                            : ProtectBoundary(rows[i], caret, 0, source[caret], attached, arrayElement: true,
+                                tail, nextToken.Kind, marker.Length);
+                    }
+                }
+            }
             return;
         }
 
@@ -54,6 +91,46 @@ internal static class NamedArgumentCompletionBoundary
 
         bool IsInsertion(CompletionItem row) =>
             row.ReplacementIndex == caret && row.ReplacementLength == 0 && IsValueCandidate(row);
+    }
+
+    private static Boundary FindArrayInsertionBoundary(ScriptBlockAst script, string source, int commaEnd, Token marker,
+        ParseError[] errors, out bool attached)
+    {
+        attached = false;
+        var markerEnd = marker.Extent.EndOffset;
+        if (marker.Kind == TokenKind.Comment && script.Find(node => node is ArrayLiteralAst array && IsCommandValue(array) &&
+                array.Elements.Count > 1 && array.Extent.StartOffset < commaEnd && markerEnd <= array.Extent.EndOffset &&
+                Enumerable.Range(1, array.Elements.Count - 1).Any(i =>
+                    BeforeComma(array.Elements[i - 1]) && array.Elements[i].Extent.StartOffset >= markerEnd),
+                searchNestedScriptBlocks: true) is not null)
+        {
+            return Boundary.Block;
+        }
+
+        var missingElement = errors.FirstOrDefault(error => error.ErrorId == "MissingExpression" &&
+            error.Extent.StartOffset == commaEnd && error.Extent.EndOffset == commaEnd);
+        if (missingElement is not null &&
+            script.Find(node => node is ErrorExpressionAst { NestedAst.Count: > 0 } missing && IsCommandValue(missing) &&
+                missing.Extent.EndOffset == commaEnd && missing.NestedAst[^1] is ExpressionAst last && BeforeComma(last),
+                searchNestedScriptBlocks: true) is ErrorExpressionAst arrayEnd)
+        {
+            if (errors.Any(error => !ReferenceEquals(error, missingElement) && error.Extent.EndOffset >= arrayEnd.Extent.StartOffset &&
+                    error.Extent.StartOffset <= commaEnd))
+            {
+                return Boundary.Block;
+            }
+            attached = arrayEnd.Parent is CommandParameterAst;
+            return Boundary.Separate;
+        }
+
+        return Boundary.None;
+
+        bool BeforeComma(ExpressionAst element) => element.Extent.EndOffset < commaEnd &&
+            source.AsSpan(element.Extent.EndOffset, commaEnd - 1 - element.Extent.EndOffset).IndexOfAnyExcept(' ', '\t') < 0;
+
+        static bool IsCommandValue(ExpressionAst element) =>
+            element.Parent is CommandAst command && command.CommandElements.IndexOf(element) > 0 ||
+            element.Parent is CommandParameterAst { Parent: CommandAst } parameter && ReferenceEquals(parameter.Argument, element);
     }
 
     public static void MarkReplacements(string source, int caret, CompletionItem[] rows, CancellationToken cancellationToken)
@@ -103,18 +180,8 @@ internal static class NamedArgumentCompletionBoundary
             foreach (var (row, index) in group)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var raw = CompletionInsertion.Plan(row, start, length, source[end]).Text;
-                if (PreservesReplacementBoundary(raw, attached, array is not null, tail, marker.Kind, markerText.Length))
-                {
-                    continue;
-                }
-
-                var spaced = row with { SeparateFollowingArgument = true };
-                var replacement = CompletionInsertion.Plan(spaced, start, length, source[end]).Text;
-                rows[index] = raw != replacement &&
-                    PreservesReplacementBoundary(replacement, attached, array is not null, tail, marker.Kind, markerText.Length)
-                    ? spaced
-                    : row with { BlocksNamedArgumentInsertion = true };
+                rows[index] = ProtectBoundary(row, start, length, source[end], attached, array is not null, tail,
+                    marker.Kind, markerText.Length);
             }
         }
 
@@ -125,6 +192,22 @@ internal static class NamedArgumentCompletionBoundary
             source[row.ReplacementIndex + row.ReplacementLength] is '-' or '\u2013' or '\u2014' or '\u2015'
                 or '#' or '<' or '>' or '`' or '*' or >= '0' and <= '9' &&
             IsValueCandidate(row);
+    }
+
+    private static CompletionItem ProtectBoundary(CompletionItem row, int start, int length, char following,
+        bool attached, bool arrayElement, string tail, TokenKind marker, int markerLength)
+    {
+        var raw = CompletionInsertion.Plan(row, start, length, following).Text;
+        if (PreservesReplacementBoundary(raw, attached, arrayElement, tail, marker, markerLength))
+        {
+            return row;
+        }
+
+        var spaced = row with { SeparateFollowingArgument = true };
+        var replacement = CompletionInsertion.Plan(spaced, start, length, following).Text;
+        return raw != replacement && PreservesReplacementBoundary(replacement, attached, arrayElement, tail, marker, markerLength)
+            ? spaced
+            : row with { BlocksNamedArgumentInsertion = true };
     }
 
     private static bool IsValueCandidate(CompletionItem row) =>
@@ -266,7 +349,7 @@ internal static class NamedArgumentCompletionBoundary
 
         if (parameter.Argument is { } argument)
         {
-            return attached && argument.Extent.StartOffset == caret ? Boundary.Occupied : Boundary.None;
+            return attached && argument.Extent.StartOffset == caret ? Boundary.Block : Boundary.None;
         }
 
         if (parameter.Extent.EndOffset > caret)
@@ -278,7 +361,7 @@ internal static class NamedArgumentCompletionBoundary
         var nextElement = index < command.CommandElements.Count ? command.CommandElements[index] : null;
         if (nextToken.Kind is TokenKind.Comment or TokenKind.Redirection or TokenKind.LineContinuation)
         {
-            return nextElement is ExpressionAst ? Boundary.Occupied : Boundary.Separate;
+            return nextElement is ExpressionAst ? Boundary.Block : Boundary.Separate;
         }
 
         return nextElement?.Extent.StartOffset == caret
@@ -286,7 +369,7 @@ internal static class NamedArgumentCompletionBoundary
             {
                 CommandParameterAst when nextToken.Kind is TokenKind.Parameter or TokenKind.MinusMinus => Boundary.Separate,
                 ExpressionAst when IsStopParsing(nextToken) => Boundary.Separate,
-                ExpressionAst => Boundary.Occupied,
+                ExpressionAst => Boundary.Block,
                 _ => Boundary.None
             }
             : Boundary.None;
@@ -363,6 +446,6 @@ internal static class NamedArgumentCompletionBoundary
     {
         None,
         Separate,
-        Occupied
+        Block
     }
 }
