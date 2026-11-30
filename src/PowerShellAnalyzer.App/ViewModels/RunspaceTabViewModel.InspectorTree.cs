@@ -8,6 +8,7 @@ public sealed partial class RunspaceTabViewModel
     private readonly HashSet<string> _expandedPropertyPaths = new(StringComparer.Ordinal);
     private long _propertyTreeVersion;
     private IReadOnlyList<PropertyNodeViewModel> _propertyTree = [];
+    internal PropertyNodeViewModel? InspectorCollectionPageRequest { get; set; }
 
     public IReadOnlyList<PropertyNodeViewModel> PropertyTree
     {
@@ -47,41 +48,135 @@ public sealed partial class RunspaceTabViewModel
         var matchingCollections = searching ? CapturedInspectorEntries.Where(entry => entry.HasCapturedCollectionItems &&
                 MatchesInspectorFilter(filter, entry.Name, entry.TypeName, entry.DisplayValue))
             .Select(entry => entry.CapturedPath).ToHashSet() : null;
-        PropertyTree = snapshot.Tree.Select(node => Project(node, keep: false)).OfType<PropertyNodeViewModel>().ToArray();
+        PropertyTree = snapshot.Tree.Select(node => ProjectInspectorNode(node, filter, matchingCollections, version, keep: false))
+            .OfType<PropertyNodeViewModel>().ToArray();
+    }
 
-        PropertyNodeViewModel? Project(ObjectInspectionNode node, bool keep)
+    private PropertyNodeViewModel? ProjectInspectorNode(ObjectInspectionNode node, string filter,
+        HashSet<string>? matchingCollections, long version, bool keep)
+    {
+        var searching = filter.Length != 0;
+        // A matching sheet collection keeps its captured items in order. Tree-only matches
+        // elsewhere still narrow to the matching paths.
+        var keepChildren = keep || node.CapturedPath is { } collectionPath && matchingCollections?.Contains(collectionPath) == true;
+        var children = node.Children.Select(child => ProjectInspectorNode(child, filter, matchingCollections, version, keepChildren))
+            .OfType<PropertyNodeViewModel>().ToList();
+        if (!keep && children.Count == 0 && !MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue))
         {
-            // A matching sheet collection keeps its captured items in order. Tree-only matches
-            // elsewhere still narrow to the matching paths.
-            var keepChildren = keep || node.CapturedPath is { } collectionPath && matchingCollections?.Contains(collectionPath) == true;
-            var children = node.Children.Select(child => Project(child, keepChildren))
-                .OfType<PropertyNodeViewModel>().ToArray();
-            if (!keep && children.Length == 0 && !MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue))
-            {
-                return null;
-            }
+            return null;
+        }
+        if (!searching && node.CollectionContinuation is { } continuation)
+        {
+            children.Add(PropertyNodeViewModel.CollectionPage(continuation));
+        }
 
-            var path = node.CapturedPath;
-            var canExpand = children.Length > 0;
-            // Searching opens the matching paths without changing the user's unfiltered tree.
-            var expand = canExpand && (searching && !keep || path is not null && _expandedPropertyPaths.Contains(path));
-            var preview = node.Children.Count > 0 ? node.TypeName : node.DisplayValue;
-            return new(node.Name, node.TypeName, node.DisplayValue, path, children, preview, expand,
-                searching || !canExpand || path is null ? null : expanded =>
+        var path = node.CapturedPath;
+        var canExpand = children.Count > 0;
+        // Searching opens the matching paths without changing the user's unfiltered tree.
+        var expand = canExpand && (searching && !keep || path is not null && _expandedPropertyPaths.Contains(path));
+        var preview = node.Children.Count > 0 ? node.TypeName : node.DisplayValue;
+        return new(node.Name, node.TypeName, node.DisplayValue, path, children, preview, expand,
+            searching || !canExpand || path is null ? null : expanded =>
+            {
+                if (version != _propertyTreeVersion)
                 {
-                    if (version != _propertyTreeVersion)
+                    return;
+                }
+                if (expanded)
+                {
+                    _expandedPropertyPaths.Add(path);
+                }
+                else
+                {
+                    _expandedPropertyPaths.Remove(path);
+                }
+            });
+    }
+
+    internal PropertyNodeViewModel? FindInspectorPageParent(PropertyNodeViewModel marker) => Find(PropertyTree, marker);
+
+    private static PropertyNodeViewModel? Find(IEnumerable<PropertyNodeViewModel> nodes, PropertyNodeViewModel marker)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.Children.Contains(marker))
+            {
+                return node;
+            }
+            if (Find(node.Children, marker) is { } nested)
+            {
+                return nested;
+            }
+        }
+        return null;
+    }
+
+    internal bool AppendInspectorCollectionPage(ObjectInspectionSnapshot snapshot, PropertyNodeViewModel branch,
+        PropertyNodeViewModel marker, IObjectInspectionCollectionContinuation continuation, ObjectInspectionCollectionPage page)
+    {
+        if (!ReferenceEquals(CurrentInspectorSnapshot, snapshot) || !ReferenceEquals(FindInspectorPageParent(marker), branch) ||
+            !ReferenceEquals(marker.CollectionContinuation, continuation) || branch.CapturedPath is not { } path)
+        {
+            return false;
+        }
+
+        var appended = page.Notice is { Length: > 0 } notice
+            ? page.Items.Append(new ObjectInspectionNode("(collection)", string.Empty, notice, [], null)).ToArray()
+            : page.Items;
+        var found = false;
+        var updated = ReplaceBranch(snapshot.Tree);
+        if (!found)
+        {
+            return false;
+        }
+
+        CurrentInspectorSnapshot = snapshot with { Tree = updated };
+        var index = branch.Children.IndexOf(marker);
+        foreach (var item in appended)
+        {
+            if (ProjectInspectorNode(item, string.Empty, null, _propertyTreeVersion, keep: true) is { } projected)
+            {
+                branch.Children.Insert(index++, projected);
+            }
+        }
+        // Keep the same focusable row while another page is available.
+        if (page.Continuation is { } next)
+        {
+            marker.AdvanceCollectionPage(next);
+        }
+        else
+        {
+            branch.Children.Remove(marker);
+        }
+        return true;
+
+        IReadOnlyList<ObjectInspectionNode> ReplaceBranch(IReadOnlyList<ObjectInspectionNode> nodes)
+        {
+            ObjectInspectionNode[]? replacement = null;
+            for (var i = 0; i < nodes.Count && !found; i++)
+            {
+                var node = nodes[i];
+                if (node.CapturedPath == path && ReferenceEquals(node.CollectionContinuation, continuation))
+                {
+                    found = true;
+                    replacement = nodes.ToArray();
+                    replacement[i] = node with
                     {
-                        return;
-                    }
-                    if (expanded)
+                        Children = node.Children.Concat(appended).ToArray(),
+                        CollectionContinuation = page.Continuation
+                    };
+                }
+                else if (node.Children.Count > 0)
+                {
+                    var children = ReplaceBranch(node.Children);
+                    if (found)
                     {
-                        _expandedPropertyPaths.Add(path);
+                        replacement = nodes.ToArray();
+                        replacement[i] = node with { Children = children };
                     }
-                    else
-                    {
-                        _expandedPropertyPaths.Remove(path);
-                    }
-                });
+                }
+            }
+            return replacement ?? nodes;
         }
     }
 

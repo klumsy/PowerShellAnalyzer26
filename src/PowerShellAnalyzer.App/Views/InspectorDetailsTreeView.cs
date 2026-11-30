@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -27,6 +28,10 @@ public sealed class InspectorDetailsTreeView : TreeView
 
     public override bool UpdateSelectionFromEvent(Control container, RoutedEventArgs eventArgs)
     {
+        if (container.DataContext is PropertyNodeViewModel { IsCollectionPage: true })
+        {
+            return true;
+        }
         var selected = SelectedItem;
         var sameRowTouch = eventArgs is PointerReleasedEventArgs
         {

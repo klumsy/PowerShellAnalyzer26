@@ -299,6 +299,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var previousRunspace = _selectedRunspace;
             if (SetProperty(ref _selectedRunspace, value))
             {
+                _inspectorCollectionPagingRevision++;
                 Interlocked.Increment(ref _sourceRunIntent);
                 if (QuickWatch is { } quickWatch)
                 {
@@ -2552,7 +2553,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private static int CountPropertyNodes(IEnumerable<PropertyNodeViewModel> nodes) =>
-        nodes.Sum(node => 1 + CountPropertyNodes(node.Children));
+        nodes.Sum(node => node.IsCollectionPage ? 0 : 1 + CountPropertyNodes(node.Children));
 
     private void ApplyInspectorSourceMetadata(RunspaceTabViewModel runspace)
     {

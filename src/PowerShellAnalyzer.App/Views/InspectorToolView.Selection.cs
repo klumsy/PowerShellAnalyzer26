@@ -221,7 +221,11 @@ public partial class InspectorToolView
             return;
         }
 
-        if (InspectorDetailsTree.SelectedItem is PropertyNodeViewModel node && ContainsNode(runspace.PropertyTree, node))
+        if (InspectorDetailsTree.SelectedItem is PropertyNodeViewModel { IsCollectionPage: true })
+        {
+            InspectorDetailsTree.SetCurrentValue(TreeView.SelectedItemProperty, runspace.SelectedPropertyNode);
+        }
+        else if (InspectorDetailsTree.SelectedItem is PropertyNodeViewModel node && ContainsNode(runspace.PropertyTree, node))
         {
             runspace.SelectedPropertyNode = node;
         }
@@ -238,7 +242,7 @@ public partial class InspectorToolView
     private void OnSelectedTreeRowPressed(object? sender, PointerPressedEventArgs e)
     {
         if (e.Pointer.Type == PointerType.Touch || e.KeyModifiers != KeyModifiers.None || e.Source is not Control source ||
-            source is ToggleButton || source.FindAncestorOfType<ToggleButton>() is not null ||
+            source is Button || source.FindAncestorOfType<Button>() is not null ||
             e.GetCurrentPoint(source).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
             FindSourceTreeRow(source) is not { } row ||
             row.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
@@ -251,12 +255,23 @@ public partial class InspectorToolView
         ActivateSelectedTreeRow(row);
     }
 
-    private void OnSelectedTreeRowKeyDown(object? sender, KeyEventArgs e)
+    private async void OnSelectedTreeRowKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Enter or Key.Space &&
             e.Source is Control source && FindSourceTreeRow(source) is { } row)
         {
-            ActivateSelectedTreeRow(row);
+            if (row.DataContext is PropertyNodeViewModel { IsCollectionPage: true } marker)
+            {
+                if (source is not Button && source.FindAncestorOfType<Button>() is null)
+                {
+                    e.Handled = true;
+                    await LoadInspectorCollectionPageAsync(marker, row);
+                }
+            }
+            else
+            {
+                ActivateSelectedTreeRow(row);
+            }
         }
     }
 

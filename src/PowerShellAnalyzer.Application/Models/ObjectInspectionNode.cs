@@ -8,4 +8,5 @@ public sealed record ObjectInspectionNode(
     string? CapturedPath)
 {
     public bool HasCapturedCollectionItems { get; init; }
+    public IObjectInspectionCollectionContinuation? CollectionContinuation { get; init; }
 }

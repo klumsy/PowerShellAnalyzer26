@@ -187,9 +187,22 @@ public sealed class ObjectInspectionService : IObjectInspectionService
 
             var children = new List<ObjectInspectionNode>();
             var capturingItems = false;
+            IObjectInspectionCollectionContinuation? continuation = null;
             try
             {
-                if (raw is IDictionary dictionary && (evaluate || type == typeof(Hashtable) || type == typeof(OrderedDictionary)))
+                var pageableDictionary = raw is IDictionary && IsPageableDictionary(type);
+                if (maxChildren > 0 && (raw is Array || pageableDictionary))
+                {
+                    capturingItems = true;
+                    var page = ReadCollectionPage(new CollectionCursor((ICollection)raw), path, depth);
+                    children.AddRange(page.Items);
+                    continuation = page.Continuation;
+                    if (page.Notice is { } notice)
+                    {
+                        children.Add(new("(read failed)", string.Empty, notice, [], null));
+                    }
+                }
+                else if (raw is IDictionary dictionary && (evaluate || pageableDictionary))
                 {
                     capturingItems = true;
                     var enumerator = dictionary.GetEnumerator();
@@ -207,6 +220,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     {
                         (enumerator as IDisposable)?.Dispose();
                     }
+                    AddCollectionLimitNote(children);
                 }
                 else if (raw is IEnumerable enumerable && raw is not XmlNode && (evaluate || raw is Array))
                 {
@@ -216,6 +230,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                         var childPath = CapturedPropertyPath.Index(path, children.Count);
                         children.Add(BuildNode(item, childPath[path.Length..], DescribeValue(item, evaluate), childPath, depth + 1));
                     }
+                    AddCollectionLimitNote(children);
                 }
                 else if (!evaluate && !previewOnly && raw is IEnumerable and not XmlNode)
                 {
@@ -245,10 +260,158 @@ public sealed class ObjectInspectionService : IObjectInspectionService
 
             return new(name, type.Name, display, children.AsReadOnly(), path)
             {
-                HasCapturedCollectionItems = capturingItems && children.Any(child => child.CapturedPath is not null)
+                HasCapturedCollectionItems = capturingItems && children.Any(child => child.CapturedPath is not null),
+                CollectionContinuation = continuation
             };
         }
+
+        private void AddCollectionLimitNote(List<ObjectInspectionNode> children)
+        {
+            // Hitting the cap is enough to report the limit; don't probe an unknown enumerator.
+            if (maxChildren > 0 && children.Count == maxChildren)
+            {
+                children.Add(new("(preview limit)", string.Empty,
+                    $"Preview limited to {maxChildren} items; this collection cannot be paged.", [], null));
+            }
+        }
+
+        private ObjectInspectionCollectionPage ReadCollectionPage(CollectionCursor cursor, string path, int depth,
+            object[]? ancestors = null)
+        {
+            const string changed = "Collection changed during inspection. Refresh to read it again.";
+            var retained = false;
+            try
+            {
+                if (!cursor.IsUnchanged())
+                {
+                    return new([], null, changed);
+                }
+
+                var count = Math.Min(maxChildren, cursor.Remaining);
+                var items = new List<ObjectInspectionNode>(count);
+                for (var i = 0; i < count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var index = cursor.Position;
+                    if (!cursor.TryRead(out var item))
+                    {
+                        return new([], null, changed);
+                    }
+
+                    if (cursor.IsDictionary)
+                    {
+                        var entry = (DictionaryEntry)item!;
+                        var childPath = CapturedPropertyPath.DictionaryKey(path, entry.Key, index);
+                        items.Add(BuildNode(entry.Value, DescribeValue(entry.Key, evaluate),
+                            DescribeValue(entry.Value, evaluate), childPath, depth + 1));
+                    }
+                    else
+                    {
+                        var childPath = CapturedPropertyPath.Index(path, index);
+                        items.Add(BuildNode(item, childPath[path.Length..], DescribeValue(item, evaluate), childPath, depth + 1));
+                    }
+                }
+
+                if (!cursor.IsUnchanged())
+                {
+                    return new([], null, changed);
+                }
+
+                var next = cursor.Remaining == 0 ? null :
+                    CreateContinuation(cursor, path, depth, maxDepth, maxChildren, ancestors ?? [.. _ancestors]);
+                var page = new ObjectInspectionCollectionPage(items.AsReadOnly(), next);
+                retained = next is not null;
+                return page;
+            }
+            catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                return new([], null, $"<error: {error.Message}>");
+            }
+            finally
+            {
+                if (!retained)
+                {
+                    cursor.Dispose();
+                }
+            }
+        }
+
+        private static CollectionContinuation CreateContinuation(CollectionCursor cursor, string path, int depth,
+            int maxDepth, int maxChildren, object[] ancestors) => new(() =>
+        {
+            // No runspace, original inspection token, adapted getters, or user stringification.
+            var projection = new Projection(maxDepth, maxChildren, previewOnly: true, evaluate: false, CancellationToken.None);
+            projection._ancestors.UnionWith(ancestors);
+            return projection.ReadCollectionPage(cursor, path, depth, ancestors);
+        });
     }
+
+    private sealed class CollectionContinuation(Func<ObjectInspectionCollectionPage> read) : IObjectInspectionCollectionContinuation
+    {
+        private readonly Lazy<ObjectInspectionCollectionPage> _page = new(read);
+
+        public ObjectInspectionCollectionPage ReadNext() => _page.Value;
+    }
+
+    // Only constructed for exact CLR arrays and the explicitly allowlisted dictionaries.
+    private sealed class CollectionCursor(ICollection collection) : IDisposable
+    {
+        private readonly int _count = collection.Count;
+        private readonly IDictionary? _dictionary = collection as IDictionary;
+        private readonly IEnumerator _cursor = collection is IDictionary dictionary
+            ? dictionary.GetEnumerator() : collection.GetEnumerator();
+        private readonly IEnumerator? _versionProbe = (collection as IDictionary)?.GetEnumerator();
+
+        public int Position { get; private set; }
+        public int Remaining => _count - Position;
+        public bool IsDictionary => _dictionary is not null;
+
+        public bool IsUnchanged()
+        {
+            try
+            {
+                // Reset checks the original version without advancing the paging cursor.
+                // Count also catches removals that don't invalidate Dictionary<TKey, TValue> enumerators.
+                _versionProbe?.Reset();
+                return _dictionary is null || _dictionary.Count == _count;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        public bool TryRead(out object? item)
+        {
+            try
+            {
+                if (_cursor.MoveNext())
+                {
+                    item = _cursor is IDictionaryEnumerator dictionary ? dictionary.Entry : _cursor.Current;
+                    Position++;
+                    return true;
+                }
+            }
+            catch (InvalidOperationException) when (IsDictionary)
+            {
+                // The dictionary was modified between validation and reading the entry.
+            }
+            item = null;
+            return false;
+        }
+
+        public void Dispose()
+        {
+            (_cursor as IDisposable)?.Dispose();
+            (_versionProbe as IDisposable)?.Dispose();
+        }
+    }
+
+    private static bool IsPageableDictionary(Type type) =>
+        type == typeof(Hashtable) || type == typeof(OrderedDictionary) || type == typeof(SortedList) ||
+        type.IsGenericType && type.GetGenericTypeDefinition() is var definition &&
+        (definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>) ||
+            definition == typeof(SortedDictionary<,>) || definition == typeof(SortedList<,>));
 
     private static Type? ResolveValueType(PSObject target, PSPropertyInfo property, object? value)
     {

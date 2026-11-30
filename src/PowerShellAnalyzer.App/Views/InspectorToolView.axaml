@@ -507,11 +507,17 @@
                   <Grid ColumnDefinitions="*,1.5*" ColumnSpacing="3">
                     <TextBlock Classes="inspector-line"
                                Text="{Binding Name}"
+                               IsVisible="{Binding !IsCollectionPage}"
                                ToolTip.Tip="{Binding Name}"/>
                     <TextBlock Grid.Column="1"
                                Classes="inspector-line secondary"
                                Text="{Binding TreePreview}"
+                               IsVisible="{Binding !IsCollectionPage}"
                                ToolTip.Tip="{Binding TreePreviewTip}"/>
+                    <Button Grid.ColumnSpan="2" x:Name="InspectorCollectionPageButton" Classes="workbench toolbar"
+                            IsVisible="{Binding IsCollectionPage}" HorizontalAlignment="Left"
+                            AutomationProperties.Name="Load more collection items" Content="{Binding CollectionPageLabel}"
+                            Click="OnInspectorCollectionPageClick"/>
                   </Grid>
                 </TreeDataTemplate>
               </TreeView.ItemTemplate>

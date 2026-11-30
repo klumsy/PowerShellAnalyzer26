@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -6,6 +7,7 @@ public sealed class PropertyNodeViewModel : ViewModelBase
 {
     private readonly Action<bool>? _expansionChanged;
     private bool _isExpanded;
+    private bool _isLoadingCollectionPage;
 
     public PropertyNodeViewModel(string name, string typeName, string displayValue, string? capturedPath,
         IReadOnlyList<PropertyNodeViewModel> children, string treePreview, bool isExpanded, Action<bool>? expansionChanged)
@@ -35,6 +37,30 @@ public sealed class PropertyNodeViewModel : ViewModelBase
     public string TreePreviewTip => string.IsNullOrEmpty(TypeName) ? DisplayValue : $"{DisplayValue}\n{TypeName}";
 
     public string? CapturedPath { get; }
+
+    internal IObjectInspectionCollectionContinuation? CollectionContinuation { get; private set; }
+
+    public bool IsCollectionPage => CollectionContinuation is not null;
+
+    public string CollectionPageLabel => _isLoadingCollectionPage ? "Loading..." : "Load more";
+
+    internal bool IsLoadingCollectionPage
+    {
+        get => _isLoadingCollectionPage;
+        set
+        {
+            if (SetProperty(ref _isLoadingCollectionPage, value))
+            {
+                OnPropertyChanged(nameof(CollectionPageLabel));
+            }
+        }
+    }
+
+    internal static PropertyNodeViewModel CollectionPage(IObjectInspectionCollectionContinuation continuation) =>
+        new("Load more", string.Empty, string.Empty, null, [], string.Empty, false, null)
+            { CollectionContinuation = continuation };
+
+    internal void AdvanceCollectionPage(IObjectInspectionCollectionContinuation continuation) => CollectionContinuation = continuation;
 
     public bool IsExpanded
     {
