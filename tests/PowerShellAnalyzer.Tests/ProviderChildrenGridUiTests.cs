@@ -55,6 +55,15 @@ public sealed class ProviderChildrenGridUiTests
         await AssertInspectionAsync("Zeta.ps1");
         Assert.Single(vm.Documents);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-children-sort-and-inspect.png", shell.ContentRoot)));
+
+        window.Width = 800;
+        await UiTestHost.WaitForAsync(() => window.ClientSize.Width == 800 && grid.Bounds.Width < 300 && Rows().Length == 3);
+        var detailsPane = workspace.FindControl<Grid>("ProviderDetailsPane")!;
+        var origin = grid.TranslatePoint(default, detailsPane)!.Value;
+        Assert.InRange(origin.X + grid.Bounds.Width, grid.Bounds.Width, detailsPane.Bounds.Width + 1);
+        Assert.Contains(grid.GetVisualDescendants().OfType<ScrollBar>(), bar =>
+            bar.IsEffectivelyVisible && bar.Orientation == Avalonia.Layout.Orientation.Horizontal && bar.Maximum > 0);
+        Assert.Equal("Zeta.ps1", runspace.SelectedProviderChild?.Name);
         Press(Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == System.IO.Path.Combine(temporary.Path, "Zeta.ps1"));
         Assert.Same(folder, runspace.SelectedProvider);
