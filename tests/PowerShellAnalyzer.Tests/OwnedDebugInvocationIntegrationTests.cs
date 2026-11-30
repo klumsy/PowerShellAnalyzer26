@@ -12,19 +12,59 @@ public sealed class OwnedDebugInvocationIntegrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task FalseConditionRedirectRestoresTheDefaultBeforeTheNextHitRule(bool redirectToPeer)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n'condition target'\n$global:psaConditionDefault; [runspace]::DefaultRunspace.InstanceId.ToString()\nforeach ($item in 1..3) {\n    $item\n}\n'tail'\n");
+        await using var owner = new PowerShellSession("owned-restore-default");
+        await using var peer = new PowerShellSession("not-the-owned-runspace");
+        var originalId = owner.NativeRunspace.InstanceId.ToString("D");
+        var peerId = peer.NativeRunspace.InstanceId.ToString("D");
+        var redirect = redirectToPeer
+            ? $"(Microsoft.PowerShell.Utility\\Get-Runspace -InstanceId '{peerId}')" : "$null";
+        var condition = $"$([runspace]::DefaultRunspace = {redirect}; " +
+            "$global:psaConditionDefault = if ($null -eq [runspace]::DefaultRunspace) { 'cleared' } " +
+            "else { [runspace]::DefaultRunspace.InstanceId.ToString() }; $false)";
+        var rule = new BreakpointHitFilter(BreakpointHitMode.Exactly, 2);
+        var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            [new(2, Condition: condition), new(5, rule)]));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var hit = await ReadStopAsync(events, token);
+        Assert.True(hit.WasOwnedScriptBreakpoint);
+        Assert.Equal(5, hit.Line);
+        Assert.Equal(rule, Assert.Single(hit.Breakpoints).HitFilter);
+        Assert.Equal(2, hit.Breakpoints[0].HitCount);
+        Assert.Contains(hit.Locals, local => local.Name == "item" && Equals(local.RawValue, 2));
+        Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
+        var result = await FinishAsync(events, token);
+        Assert.Empty(result.Errors);
+        Assert.Equal(new object[] { "entry", "condition target", redirectToPeer ? peerId : "cleared", originalId, 1, 2, 3, "tail" },
+            result.OutputObjects);
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+        Assert.Empty(peer.GetBreakpointSnapshot());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task LostAmbientProvenanceFailsAnExactCopiedHitWithoutAnAcceptedCondition(bool losesLanguageMode)
     {
         using var deadline = Deadline();
         var token = deadline.Token;
         using var script = new Script(losesLanguageMode
             ? "'entry'\n$executed = 'target executed'\n$executed\n"
-            : "'entry'\n'false condition target'\n$executed = 'target executed'\n$executed\n");
+            : "'entry'\n'false condition target'\n[runspace]::DefaultRunspace = $null\n$executed = 'target executed'\n$executed\n");
         await using var owner = new PowerShellSession("owned-unverified-copied-hit");
         var condition = losesLanguageMode
             ? "$([runspace]::DefaultRunspace = $null; $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; $true)"
             : "$([runspace]::DefaultRunspace = $null; $false)";
         var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
-            losesLanguageMode ? [new(2, Condition: condition)] : [new(2, Condition: condition), new(3)]));
+            losesLanguageMode ? [new(2, Condition: condition)] : [new(2, Condition: condition), new(4)]));
         var lease = Acquire(owner, invocation);
         var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
         var entry = await ReadStopAsync(events, token);
@@ -32,7 +72,7 @@ public sealed class OwnedDebugInvocationIntegrationTests
 
         var result = await FinishAsync(events, token);
         Assert.True(result.WasStopped);
-        Assert.Contains($"could not verify the saved-source breakpoint at line {(losesLanguageMode ? 2 : 3)}", result.DebugSourceError);
+        Assert.Contains($"could not verify the saved-source breakpoint at line {(losesLanguageMode ? 2 : 4)}", result.DebugSourceError);
         Assert.Equal(losesLanguageMode ? new object[] { "entry" } : new object[] { "entry", "false condition target" }, result.OutputObjects);
         Assert.Null(invocation.EvaluatingCondition);
         Assert.Empty(invocation.NativeBreakpoints);
@@ -43,7 +83,7 @@ public sealed class OwnedDebugInvocationIntegrationTests
     }
 
     [Fact]
-    public async Task TrueConditionThatClearsDefaultRunspaceFailsBeforeItsStatement()
+    public async Task TrueConditionThatClearsDefaultRunspaceStillPublishesAVerifiedStop()
     {
         using var deadline = Deadline();
         var token = deadline.Token;
@@ -55,11 +95,38 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var entry = await ReadStopAsync(events, token);
         Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
 
+        var hit = await ReadStopAsync(events, token);
+        Assert.True(hit.WasOwnedScriptBreakpoint);
+        Assert.Equal(2, hit.Line);
+        Assert.DoesNotContain(hit.Locals, local => local.Name == "executed");
+        Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
         var result = await FinishAsync(events, token);
-        Assert.DoesNotContain("target executed", result.OutputObjects);
+        Assert.Empty(result.Errors);
+        Assert.Equal(new object[] { "entry", "target executed" }, result.OutputObjects);
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+    }
+
+    [Theory]
+    [InlineData("$false")]
+    [InlineData("$true")]
+    public async Task AnOwnedConditionThatRemovesItsNativeBindingFailsBeforeTheTarget(string outcome)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n'unverified target'\n");
+        await using var owner = new PowerShellSession("owned-condition-removes-binding");
+        var condition = $"$([runspace]::DefaultRunspace.Debugger.RemoveBreakpoint($_) > $null; {outcome})";
+        var invocation = Prepare(owner, script, new(2, Condition: condition));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var result = await FinishAsync(events, token);
         Assert.True(result.WasStopped);
         Assert.Contains("could not verify the saved-source breakpoint at line 2", result.DebugSourceError);
         Assert.Equal("entry", Assert.Single(result.OutputObjects));
+        Assert.Null(invocation.EvaluatingCondition);
         Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
     }
 
@@ -85,9 +152,9 @@ public sealed class OwnedDebugInvocationIntegrationTests
     {
         using var deadline = Deadline();
         var token = deadline.Token;
-        using var script = new Script("'entry'\n'shared location'\n");
+        using var script = new Script("'entry'\n'condition target'\n[runspace]::DefaultRunspace = $null\n'uncopied target'\n");
         await using var owner = new PowerShellSession("owned-uncopied-unverified-hit");
-        var other = await owner.AddLineBreakpointAsync(script.Path, 2, token);
+        var other = await owner.AddLineBreakpointAsync(script.Path, 4, token);
         var invocation = Prepare(owner, script, new(2, Condition: "$([runspace]::DefaultRunspace = $null; $false)"));
         var lease = Acquire(owner, invocation);
         var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
@@ -97,9 +164,39 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var result = await FinishAsync(events, token);
         Assert.False(result.WasStopped);
         Assert.Empty(result.Errors);
-        Assert.Equal(new object[] { "entry", "shared location" }, result.OutputObjects);
+        Assert.Equal(new object[] { "entry", "condition target", "uncopied target" }, result.OutputObjects);
         Assert.Equal(other with { HitCount = 1 }, Assert.Single(owner.GetBreakpointSnapshot()));
         Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+    }
+
+    [Fact]
+    public async Task DetachedExecutionKeepsOrdinaryAmbientBehaviorAndNeverEvaluatesCopiedConditions()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("""
+            $global:wasEvaluated = $false
+            'copied condition target'
+            [runspace]::DefaultRunspace = $null
+            $null -eq [runspace]::DefaultRunspace
+            $global:wasEvaluated
+            'ordinary target'
+            """);
+        await using var owner = new PowerShellSession("owned-detached-ambient");
+        var other = await owner.AddLineBreakpointAsync(script.Path, 6, token);
+        var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            [new(2, Condition: "$($global:wasEvaluated = $true; $false)"), new(6)]));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryDetach(entry.StopId));
+
+        var result = await FinishAsync(events, token);
+        Assert.False(result.WasStopped);
+        Assert.Empty(result.Errors);
+        Assert.Equal(new object[] { "copied condition target", true, false, "ordinary target" }, result.OutputObjects);
+        Assert.Equal(other with { HitCount = 1 }, Assert.Single(owner.GetBreakpointSnapshot()));
+        Assert.Equal(OwnedDebugLeaseEnd.Detached, await lease.Completion.WaitAsync(token));
     }
 
     [Fact]

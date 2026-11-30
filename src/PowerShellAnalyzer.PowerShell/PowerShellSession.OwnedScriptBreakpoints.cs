@@ -4,6 +4,7 @@ using System.Management.Automation.Runspaces;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using PowerShellAnalyzer.Application.Models;
+using NativePowerShell = System.Management.Automation.PowerShell;
 
 namespace PowerShellAnalyzer.PowerShell;
 
@@ -114,9 +115,10 @@ public sealed partial class PowerShellSession
                     if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
                         {{OwnedHitBridge}}::ReleaseCondition('{{key}}')) {}
                 }
+                if ({{OwnedHitBridge}}::HasUnreleasedCondition('{{key}}')) { break }
             } catch {
                 try {
-                    if ({{OwnedHitBridge}}::NeedsConditionFaultAfterError('{{key}}')) { break }
+                    if ({{OwnedHitBridge}}::HasUnreleasedCondition('{{key}}')) { break }
                 } catch { break }
             }
             """;
@@ -178,7 +180,8 @@ public sealed partial class PowerShellSession
     private bool TryAdmitOwnedHit(OwnedScriptBreakpointBinding binding, bool evaluateCondition)
     {
         var debugger = _runspace.Debugger;
-        if (!ReferenceEquals(Runspace.DefaultRunspace, _runspace) || !debugger.InBreakpoint ||
+        var originalRunspace = Runspace.DefaultRunspace;
+        if (originalRunspace is null || !ReferenceEquals(originalRunspace, _runspace) || !debugger.InBreakpoint ||
             !ReferenceEquals(debugger.GetBreakpoint(binding.Point.Id), binding.Point))
         {
             return false;
@@ -197,7 +200,7 @@ public sealed partial class PowerShellSession
         using var frames = debugger.GetCallStack().GetEnumerator();
         var point = binding.Point;
         var verified = frames.MoveNext() && IsOwnedActionFrame(binding, frames.Current) &&
-            frames.MoveNext() && IsOwnedHitFrame(binding, frames.Current);
+            frames.MoveNext() && IsOwnedHitFrame(binding, frames.Current) && (!evaluateCondition || Runspace.CanUseDefaultRunspace);
 
         lock (_debugSync)
         {
@@ -231,11 +234,11 @@ public sealed partial class PowerShellSession
             }
             if (evaluateCondition)
             {
-                if (binding.Invocation.EvaluatingCondition is not null)
+                if (binding.Invocation.EvaluatingCondition is not null || binding.Invocation.Pipeline is not { } pipeline)
                 {
                     return false;
                 }
-                var admission = new OwnedConditionAdmission(binding, count);
+                var admission = new OwnedConditionAdmission(binding, count, originalRunspace, pipeline);
                 if (!OwnedBreakpointHitAction.TryCaptureCondition(admission))
                 {
                     return false;
@@ -250,11 +253,14 @@ public sealed partial class PowerShellSession
         }
     }
 
-    internal sealed class OwnedConditionAdmission(OwnedScriptBreakpointBinding binding, int count)
+    internal sealed class OwnedConditionAdmission(OwnedScriptBreakpointBinding binding, int count, Runspace originalRunspace,
+        NativePowerShell pipeline)
     {
         private volatile bool _retired;
         internal OwnedScriptBreakpointBinding Binding { get; } = binding;
         internal int Count { get; } = count;
+        internal Runspace OriginalRunspace { get; } = originalRunspace;
+        internal NativePowerShell Pipeline { get; } = pipeline;
         internal bool IsRetired => _retired;
         internal void Retire() => _retired = true;
     }
@@ -357,7 +363,7 @@ public sealed partial class PowerShellSession
             }
         }
 
-        public static bool NeedsConditionFaultAfterError(string key)
+        public static bool HasUnreleasedCondition(string key)
         {
             if (GetCapturedCondition(key) is not { } hit)
             {
@@ -366,8 +372,8 @@ public sealed partial class PowerShellSession
             var invocation = hit.Binding.Invocation;
             lock (invocation.Owner._debugSync)
             {
-                // A normal throwing condition released the reservation in finally. An error in the
-                // epilogue left it behind; ask the native stop handler to fail the owned invocation.
+                // A normal false or throwing condition released the reservation in finally.
+                // A failed epilogue must request a native failure callback instead of continuing.
                 return ReferenceEquals(invocation.EvaluatingCondition, hit);
             }
         }
@@ -380,7 +386,7 @@ public sealed partial class PowerShellSession
             }
             // The expression may have replaced Runspace.DefaultRunspace. Prove the epilogue
             // against the debugger captured by the admitted hit, not the mutable default.
-            var debugger = hit.Binding.Invocation.Owner._runspace.Debugger;
+            var debugger = hit.OriginalRunspace.Debugger;
             if (!debugger.InBreakpoint)
             {
                 return null;
@@ -417,16 +423,43 @@ public sealed partial class PowerShellSession
 
         public static bool ReleaseCondition(string key)
         {
-            if (FindCondition(key, releasing: true) is { } hit)
+            if (FindCondition(key, releasing: true) is not { } hit)
             {
-                var binding = hit.Binding;
-                lock (binding.Invocation.Owner._debugSync)
+                return false;
+            }
+            var binding = hit.Binding;
+            var invocation = binding.Invocation;
+            var owner = invocation.Owner;
+            var original = hit.OriginalRunspace;
+            var originalIsOpen = original.RunspaceStateInfo.State == RunspaceState.Opened;
+            lock (owner._debugSync)
+            {
+                if (!ReferenceEquals(invocation.EvaluatingCondition, hit))
                 {
-                    if (ReferenceEquals(binding.Invocation.EvaluatingCondition, hit))
-                    {
-                        binding.Invocation.RetireCondition();
-                        _threadCondition = null;
-                    }
+                    return false;
+                }
+                if (!originalIsOpen || !ReferenceEquals(original, owner._runspace) || !owner.OwnsBoundInvocation(invocation, hit.Pipeline))
+                {
+                    throw new InvalidOperationException("The owned condition no longer has its original execution context.");
+                }
+
+                // This is the verified engine thread's ambient pointer, not a script variable.
+                // Restore only the captured local default; never mutate or enter the redirected runspace.
+                if (!ReferenceEquals(Runspace.DefaultRunspace, original))
+                {
+                    Runspace.DefaultRunspace = original;
+                }
+            }
+            if (!Runspace.CanUseDefaultRunspace || !ReferenceEquals(original.Debugger.GetBreakpoint(binding.Point.Id), binding.Point))
+            {
+                throw new InvalidOperationException("The owned condition no longer has its original execution context or breakpoint.");
+            }
+            lock (owner._debugSync)
+            {
+                if (ReferenceEquals(invocation.EvaluatingCondition, hit))
+                {
+                    invocation.RetireCondition();
+                    _threadCondition = null;
                 }
             }
             return false;
