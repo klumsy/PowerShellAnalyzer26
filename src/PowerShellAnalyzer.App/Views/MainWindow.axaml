@@ -76,15 +76,16 @@
         <KeyBinding Gesture="Ctrl+F10" Command="{Binding RunToCursorCommand}" />
         <KeyBinding Gesture="F11" Command="{Binding StepIntoCommand}" />
         <KeyBinding Gesture="Shift+F11" Command="{Binding StepOutCommand}" />
-        <KeyBinding Gesture="Ctrl+1" Command="{Binding RunRegion1Command}" />
-        <KeyBinding Gesture="Ctrl+2" Command="{Binding RunRegion2Command}" />
-        <KeyBinding Gesture="Ctrl+3" Command="{Binding RunRegion3Command}" />
-        <KeyBinding Gesture="Ctrl+4" Command="{Binding RunRegion4Command}" />
-        <KeyBinding Gesture="Ctrl+5" Command="{Binding RunRegion5Command}" />
-        <KeyBinding Gesture="Ctrl+6" Command="{Binding RunRegion6Command}" />
-        <KeyBinding Gesture="Ctrl+7" Command="{Binding RunRegion7Command}" />
-        <KeyBinding Gesture="Ctrl+8" Command="{Binding RunRegion8Command}" />
-        <KeyBinding Gesture="Ctrl+9" Command="{Binding RunRegion9Command}" />
+        <!-- Bare numbers parse as Key enum values, not the top-row digit keys. -->
+        <KeyBinding Gesture="Ctrl+D1" Command="{Binding RunRegion1Command}" />
+        <KeyBinding Gesture="Ctrl+D2" Command="{Binding RunRegion2Command}" />
+        <KeyBinding Gesture="Ctrl+D3" Command="{Binding RunRegion3Command}" />
+        <KeyBinding Gesture="Ctrl+D4" Command="{Binding RunRegion4Command}" />
+        <KeyBinding Gesture="Ctrl+D5" Command="{Binding RunRegion5Command}" />
+        <KeyBinding Gesture="Ctrl+D6" Command="{Binding RunRegion6Command}" />
+        <KeyBinding Gesture="Ctrl+D7" Command="{Binding RunRegion7Command}" />
+        <KeyBinding Gesture="Ctrl+D8" Command="{Binding RunRegion8Command}" />
+        <KeyBinding Gesture="Ctrl+D9" Command="{Binding RunRegion9Command}" />
     </Window.KeyBindings>
 
     <Design.DataContext>

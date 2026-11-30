@@ -11,6 +11,55 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class RegionHotkeyUiTests
 {
+    [AvaloniaFact]
+    public async Task GlobalRegionGesturesRunOnlyTheNineDigitKeys()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var workspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(shell.Window);
+        var commands = new[]
+        {
+            vm.RunRegion1Command, vm.RunRegion2Command, vm.RunRegion3Command, vm.RunRegion4Command, vm.RunRegion5Command,
+            vm.RunRegion6Command, vm.RunRegion7Command, vm.RunRegion8Command, vm.RunRegion9Command
+        };
+        PhysicalKey[] physicalDigits =
+        [
+            PhysicalKey.Digit1, PhysicalKey.Digit2, PhysicalKey.Digit3, PhysicalKey.Digit4, PhysicalKey.Digit5,
+            PhysicalKey.Digit6, PhysicalKey.Digit7, PhysicalKey.Digit8, PhysicalKey.Digit9
+        ];
+        vm.AutoParse = false;
+        Assert.Single(vm.Documents).Text = string.Join("\n", Enumerable.Range(1, 9)
+            .Select(number => $"#region @{number}\n'Hotkey proof {number}'\n#endregion"));
+
+        for (var index = 0; index < commands.Length; index++)
+        {
+            Assert.True(workspace.FocusCommandEntry());
+            // Avalonia parsed "Ctrl+1"..."Ctrl+9" as these enum ordinals (including Return), not digits.
+            var oldAlias = (Key)(index + 1);
+            Press(oldAlias, oldAlias == Key.Enter ? PhysicalKey.Enter : default);
+            Assert.All(commands, command => Assert.Null(command.ExecutionTask));
+        }
+        Assert.Empty(runspace.ResultRows);
+
+        for (var index = 0; index < commands.Length; index++)
+        {
+            Assert.True(workspace.FocusCommandEntry());
+            var witness = $"Hotkey proof {index + 1}";
+            Press(Key.D1 + index, physicalDigits[index]);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy &&
+                runspace.ResultRows.Any(row => row?.ToString() == witness));
+            Assert.NotNull(commands[index].ExecutionTask);
+            Assert.All(commands.Skip(index + 1), command => Assert.Null(command.ExecutionTask));
+        }
+
+        void Press(Key key, PhysicalKey physical)
+        {
+            shell.Window.KeyPress(key, RawInputModifiers.Control, physical, null);
+            shell.Window.KeyRelease(key, RawInputModifiers.Control, physical, null);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
