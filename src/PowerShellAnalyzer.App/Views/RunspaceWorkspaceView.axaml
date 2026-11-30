@@ -33,6 +33,9 @@
       <Setter Property="BorderBrush" Value="{DynamicResource TreeDataGridGridLinesBrush}"/>
       <Setter Property="BorderThickness" Value="0,0,0,1"/>
     </Style>
+    <Style Selector="TreeDataGrid.results-grid TreeDataGridTextCell">
+      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Value, RelativeSource={RelativeSource Self}}"/>
+    </Style>
     <Style Selector="DataGrid.explorer-grid DataGridColumnHeader">
       <Setter Property="FontSize" Value="11.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
@@ -252,39 +255,58 @@
         </TabItem>
 
         <TabItem Header="Results Explorer">
-          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="4,3,4,4">
-            <WrapPanel x:Name="ResultsExplorerToolbar" ItemSpacing="8" LineSpacing="3">
-              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="Group" VerticalAlignment="Center" FontSize="11"/>
-                <ComboBox x:Name="ResultGroupingComboBox"
-                          Classes="workbench-input"
-                          Width="108"
-                          AutomationProperties.Name="Group results by"
-                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping}"
-                          ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
-                          SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}"/>
-              </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="Sort" VerticalAlignment="Center" FontSize="11"/>
-                <ComboBox x:Name="ResultSortComboBox"
-                          Classes="workbench-input"
-                          Width="108"
-                          AutomationProperties.Name="Sort results by"
-                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn}"
-                          ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
-                          SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}"/>
-              </StackPanel>
-              <ToggleSwitch x:Name="ResultSortDirectionToggle"
-                            Classes="workbench-input"
+          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="0,3,0,4">
+            <WrapPanel x:Name="ResultsExplorerToolbar" ItemSpacing="3" LineSpacing="3">
+              <ComboBox x:Name="ResultGroupingComboBox"
+                        Classes="workbench-input"
+                        Width="92"
+                        Padding="5,1,0,1"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Group results by"
+                        ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group by: {0}'}"
+                        ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
+                        SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}">
+                <ComboBox.SelectionBoxItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock FontSize="10" TextTrimming="CharacterEllipsis"
+                               Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group {0}'}"/>
+                  </DataTemplate>
+                </ComboBox.SelectionBoxItemTemplate>
+              </ComboBox>
+              <ComboBox x:Name="ResultSortComboBox"
+                        Classes="workbench-input"
+                        Width="86"
+                        Padding="5,1,0,1"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Sort results by"
+                        ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn, StringFormat='Sort by: {0}'}"
+                        ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
+                        SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}">
+                <ComboBox.SelectionBoxItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding StringFormat='Sort: {0}'}"/>
+                  </DataTemplate>
+                </ComboBox.SelectionBoxItemTemplate>
+              </ComboBox>
+              <ToggleButton x:Name="ResultSortDirectionToggle"
+                            Classes="workbench"
+                            Width="26"
+                            MinWidth="0"
+                            MinHeight="24"
+                            Padding="0"
                             VerticalAlignment="Center"
-                            FontSize="11"
-                            OnContent="Desc"
-                            OffContent="Asc"
+                            HorizontalContentAlignment="Center"
+                            FontSize="10"
                             AutomationProperties.Name="Descending sort"
                             ToolTip.Tip="Toggle ascending or descending sort"
-                            IsChecked="{Binding SelectedRunspace.IsResultSortDescending}"/>
+                            IsChecked="{Binding SelectedRunspace.IsResultSortDescending}">
+                <Panel>
+                  <TextBlock Text="Asc" IsVisible="{Binding !SelectedRunspace.IsResultSortDescending}"/>
+                  <TextBlock Text="Desc" IsVisible="{Binding SelectedRunspace.IsResultSortDescending}"/>
+                </Panel>
+              </ToggleButton>
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="Hierarchical" VerticalAlignment="Center" FontSize="11"/>
+                <TextBlock Text="Hierarchy" VerticalAlignment="Center" FontSize="11"/>
                 <ToggleSwitch x:Name="ResultHierarchicalToggle"
                               Classes="workbench-input"
                               OnContent=""
@@ -294,25 +316,26 @@
                               IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}"/>
               </StackPanel>
             </WrapPanel>
-            <Grid Grid.Row="1" ColumnDefinitions="1.8*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" Margin="2,0">
-              <TextBlock Classes="explorer-meta"
-                         Text="{Binding SelectedRunspace.ResultSummaryText}"
-                         FontWeight="SemiBold"/>
-              <TextBlock Grid.Column="1"
-                         Classes="explorer-meta"
-                         Text="{Binding SelectedRunspace.StatusText}"
-                         TextAlignment="Right"
-                         Opacity="0.8"/>
-              <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
-                         Classes="explorer-meta"
-                         Text="{Binding SelectedRunspace.SelectedResultSummaryText}"
-                         Opacity="0.8"/>
-            </Grid>
+            <TextBlock x:Name="ResultsExplorerSummary"
+                       Grid.Row="1"
+                       Classes="explorer-meta"
+                       Text="{Binding SelectedRunspace.ResultSummaryText}"
+                       FontWeight="SemiBold"
+                       Margin="2,0">
+              <ToolTip.Tip>
+                <StackPanel Spacing="4">
+                  <TextBlock Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
+                  <TextBlock Text="Right-click a row or press Shift+F10 for row actions."/>
+                </StackPanel>
+              </ToolTip.Tip>
+            </TextBlock>
             <Border x:Name="ResultsTreeHost"
                     Grid.Row="2"
                     IsVisible="{Binding SelectedRunspace.IsGroupedResultsMode}">
               <TreeDataGrid x:Name="ResultsTreeGrid"
-                            Classes="compact-grid explorer-grid"
+                            Classes="compact-grid explorer-grid results-grid"
+                            AutomationProperties.Name="Grouped results"
+                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions."
                             Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>
@@ -321,7 +344,9 @@
                     Grid.Row="2"
                     IsVisible="{Binding SelectedRunspace.IsHierarchicalResultsMode}">
               <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
-                            Classes="compact-grid explorer-grid"
+                            Classes="compact-grid explorer-grid results-grid"
+                            AutomationProperties.Name="Hierarchical results grid"
+                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions."
                             Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>

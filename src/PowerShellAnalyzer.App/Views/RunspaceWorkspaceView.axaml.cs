@@ -29,6 +29,8 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         InitializeComponent();
         ConfigureXmlViewer();
+        ConfigureResultRowActions(ResultsTreeGrid);
+        ConfigureResultRowActions(HierarchicalResultsTreeGrid);
         HtmlPaneHost.AttachedToVisualTree += (_, _) => SyncHtmlSurface();
         CommandBox.AddHandler(KeyDownEvent, OnCommandBoxKeyDown, RoutingStrategies.Tunnel);
         CommandBox.GetObservable(TextBox.CaretIndexProperty).Subscribe(OnCommandBoxCaretIndexChanged);

@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Collections;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Management.Automation;
@@ -3712,9 +3711,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     options: new TextColumnOptions<HierarchicalResultNodeViewModel>
                     {
                         IsTextSearchEnabled = true,
-                        MinWidth = new GridLength(110)
+                        MinWidth = new GridLength(84)
                     }),
-                node => node.Children));
+                node => node.Children,
+                node => node.HasChildren));
         source.Columns.Add(
             new TextColumn<HierarchicalResultNodeViewModel, string>(
                 "Class",
@@ -3723,7 +3723,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 options: new TextColumnOptions<HierarchicalResultNodeViewModel>
                 {
                     IsTextSearchEnabled = true,
-                    MinWidth = new GridLength(126)
+                    MinWidth = new GridLength(64)
                 }));
         source.Columns.Add(
             new TextColumn<HierarchicalResultNodeViewModel, string>(
@@ -3733,7 +3733,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 options: new TextColumnOptions<HierarchicalResultNodeViewModel>
                 {
                     IsTextSearchEnabled = true,
-                    MinWidth = new GridLength(180)
+                    MinWidth = new GridLength(86)
                 }));
         return source;
     }
@@ -3806,117 +3806,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 groupKey: group.Key,
                 children: group.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row))));
     }
-
-    private HierarchicalResultNodeViewModel BuildHierarchicalResultTreeNode(
-        string name,
-        object? value,
-        int depth,
-        int maxDepth,
-        int maxChildren,
-        HashSet<object> visited)
-    {
-        if (value is null)
-        {
-            return new HierarchicalResultNodeViewModel(name, "null", "<null>");
-        }
-
-        var type = value.GetType();
-        if (!type.IsValueType)
-        {
-            if (!visited.Add(value))
-            {
-                return new HierarchicalResultNodeViewModel(name, type.Name, "<cycle>", value);
-            }
-        }
-
-        IReadOnlyList<HierarchicalResultNodeViewModel> children;
-        if (depth >= maxDepth || IsHierarchicalLeafValue(type))
-        {
-            children = Array.Empty<HierarchicalResultNodeViewModel>();
-        }
-        else if (value is IDictionary dictionary)
-        {
-            children = dictionary.Cast<DictionaryEntry>()
-                .Take(maxChildren)
-                .Select(entry => BuildHierarchicalResultTreeNode(entry.Key?.ToString() ?? "<key>", entry.Value, depth + 1, maxDepth, maxChildren, visited))
-                .ToArray();
-        }
-        else if (value is not string && value is not XmlNode && value is IEnumerable enumerable)
-        {
-            children = enumerable.Cast<object?>()
-                .Take(maxChildren)
-                .Select((item, index) => BuildHierarchicalResultTreeNode(index.ToString(), item, depth + 1, maxDepth, maxChildren, visited))
-                .ToArray();
-        }
-        else
-        {
-            children = PSObject.AsPSObject(value).Properties
-                .Where(static property => property is not null && property.IsGettable)
-                .Take(maxChildren)
-                .Select(property =>
-                {
-                    object? childValue;
-                    try
-                    {
-                        childValue = property.Value;
-                    }
-                    catch (Exception exception)
-                    {
-                        return new HierarchicalResultNodeViewModel(property.Name, property.TypeNameOfValue ?? property.MemberType.ToString(), $"<error: {exception.Message}>");
-                    }
-
-                    return BuildHierarchicalResultTreeNode(property.Name, childValue, depth + 1, maxDepth, maxChildren, visited);
-                })
-                .ToArray();
-        }
-
-        return new HierarchicalResultNodeViewModel(
-            name,
-            type.Name,
-            FormatHierarchicalResultContents(value, type, children.Count),
-            value,
-            children);
-    }
-
-    private static string FormatHierarchicalResultContents(object value, Type type, int childCount)
-    {
-        if (value is IDictionary dictionary)
-        {
-            return $"[{dictionary.Count} item{(dictionary.Count == 1 ? string.Empty : "s")}]";
-        }
-
-        if (value is not string && value is not XmlNode && value is IEnumerable enumerable)
-        {
-            if (value is ICollection collection)
-            {
-                return $"[{collection.Count} item{(collection.Count == 1 ? string.Empty : "s")}]";
-            }
-
-            var count = enumerable.Cast<object?>().Take(25).Count();
-            return $"[{count} item{(count == 1 ? string.Empty : "s")}]";
-        }
-
-        var display = value.ToString() ?? "<null>";
-        if (string.Equals(display, type.FullName, StringComparison.Ordinal) ||
-            string.Equals(display, type.Name, StringComparison.Ordinal))
-        {
-            return childCount > 0
-                ? $"[{childCount} item{(childCount == 1 ? string.Empty : "s")}]"
-                : display;
-        }
-
-        return display;
-    }
-
-    private static bool IsHierarchicalLeafValue(Type type) =>
-        type.IsPrimitive ||
-        type.IsEnum ||
-        type == typeof(string) ||
-        type == typeof(DateTime) ||
-        type == typeof(DateTimeOffset) ||
-        type == typeof(TimeSpan) ||
-        type == typeof(Guid) ||
-        type == typeof(decimal);
 
     private static IEnumerable<ResultTableRow> ApplyResultSort(RunspaceTabViewModel runspace, IEnumerable<ResultTableRow> rows)
     {

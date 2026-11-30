@@ -69,7 +69,7 @@ public sealed class ResultsExplorerSelectionUiTests
         var grouped = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
         var hierarchy = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
         var mode = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle")!;
-        var direction = workspace.FindControl<ToggleSwitch>("ResultSortDirectionToggle")!;
+        var direction = workspace.FindControl<ToggleButton>("ResultSortDirectionToggle")!;
         var picker = UiTestHost.FindRequiredDescendant<ComboBox>(shell.Window, "InspectorTargetPicker");
 
         runspace.CommandText = """
@@ -158,7 +158,7 @@ public sealed class ResultsExplorerSelectionUiTests
         Task PressAsync(Key key, PhysicalKey physicalKey) => Dispatcher.UIThread.InvokeAsync(() =>
             shell.Window.KeyPress(key, RawInputModifiers.None, physicalKey, null)).GetTask();
 
-        Task ToggleAsync(ToggleSwitch toggle) => Dispatcher.UIThread.InvokeAsync(() =>
+        Task ToggleAsync(Control toggle) => Dispatcher.UIThread.InvokeAsync(() =>
         {
             Assert.True(toggle.Focus());
             shell.Window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");

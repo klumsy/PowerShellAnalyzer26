@@ -2,7 +2,10 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -14,9 +17,9 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ExplorerGridLayoutUiTests
 {
     [AvaloniaTheory]
-    [InlineData(350, true)]
-    [InlineData(760, false)]
-    public async Task ExplorerGridsKeepControlsAndColumnsUsableAtPaneWidth(int width, bool toolbarWraps)
+    [InlineData(350)]
+    [InlineData(760)]
+    public async Task ExplorerGridsKeepControlsAndColumnsUsableAtPaneWidth(int width)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
@@ -26,6 +29,7 @@ public sealed class ExplorerGridLayoutUiTests
         var grouped = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
         var hierarchical = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
         var mode = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle")!;
+        var summary = workspace.FindControl<TextBlock>("ResultsExplorerSummary")!;
 
         runspace.CommandText = """
             [pscustomobject]@{ Name = 'alpha'; Status = 'Ready'; Count = 2 }
@@ -43,7 +47,9 @@ public sealed class ExplorerGridLayoutUiTests
             toolbar.IsEffectivelyVisible && toolbar.Bounds.Height > 0 && HasTreeHeader(grouped));
 
         AssertWrapPanelFits(toolbar, 4);
-        Assert.Equal(toolbarWraps, toolbar.Children[^1].Bounds.Top >= toolbar.Children[0].Bounds.Bottom);
+        Assert.True(toolbar.Children[^1].Bounds.Top < toolbar.Children[0].Bounds.Bottom,
+            $"Toolbar {toolbar.Bounds}, controls: {string.Join("; ", toolbar.Children.Select(control => control.Bounds))}");
+        Assert.InRange(summary.Bounds.Height, 1, 18);
         AssertGridHeader(grouped);
         await CaptureAsync($"explorer-grid-results-{width}.png");
 
@@ -83,6 +89,47 @@ public sealed class ExplorerGridLayoutUiTests
         {
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, fileName, shell.ContentRoot)));
         }
+    }
+
+    [AvaloniaFact]
+    public async Task ResultsExplorerKeepsTheHierarchyUsableAtTheWorkbenchCenterMinimum()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var toolbar = workspace.FindControl<WrapPanel>("ResultsExplorerToolbar")!;
+        var hierarchy = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
+        var summary = workspace.FindControl<TextBlock>("ResultsExplorerSummary")!;
+        var mode = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle")!;
+
+        shell.ViewModel.IsFileExplorerVisible = true;
+        shell.Window.Width = 800;
+        shell.Window.SetSidebarPaneWidth(640);
+        shell.Window.SetInspectorPaneWidth(640);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = "[pscustomobject]@{ Name = 'alpha'; Meta = @{ Members = @('db', 'api') } }";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => Math.Abs(workspace.Bounds.Width - 280) < 0.5 &&
+            mode.IsEffectivelyVisible && !runspace.IsBusy && runspace.VisibleResultRows.Count == 1);
+
+        AssertWrapPanelFits(toolbar, 4);
+        Assert.InRange(toolbar.Bounds.Height, 1, 62);
+        Assert.InRange(summary.Bounds.Height, 1, 18);
+        Assert.True(mode.Focus());
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        shell.Window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        await UiTestHost.WaitForAsync(() => HasTreeHeader(hierarchy));
+        Assert.All(hierarchy.Columns!, column => Assert.True(column.ActualWidth > 0));
+        Assert.InRange(hierarchy.Columns!.Sum(column => column.ActualWidth), 240, hierarchy.Bounds.Width);
+        var root = UiTestHost.FindRequiredDescendant<TreeDataGridRow>(hierarchy);
+        var rowPoint = root.TranslatePoint(new Point(60, root.Bounds.Height / 2), shell.Window)!.Value;
+        shell.Window.MouseDown(rowPoint, MouseButton.Left);
+        shell.Window.MouseUp(rowPoint, MouseButton.Left);
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        shell.Window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => hierarchy.GetVisualDescendants().OfType<TreeDataGridRow>()
+            .Any(row => row is { IsEffectivelyVisible: true, Model: HierarchicalResultNodeViewModel { Name: "Meta" } }));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "results-hierarchy-280.png", shell.ContentRoot)));
     }
 
     [AvaloniaFact]

@@ -1,0 +1,195 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Controls.Primitives;
+using Avalonia.Data.Converters;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using PowerShellAnalyzer.App.ViewModels;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class RunspaceWorkspaceView
+{
+    public static IValueConverter ResultGroupingLabel { get; } = new FuncValueConverter<string, string>(grouping =>
+        grouping is RunspaceTabViewModel.TypeResultGrouping or RunspaceTabViewModel.NoResultGrouping
+            ? grouping[1..^1]
+            : grouping ?? string.Empty);
+
+    private void ConfigureResultRowActions(TreeDataGrid grid)
+    {
+        grid.ContextRequested += OnResultRowContextRequested;
+        grid.AddHandler(KeyDownEvent, OnResultRowKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private void OnResultRowContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (sender is not TreeDataGrid grid || _trackedRunspace is not { } runspace)
+        {
+            return;
+        }
+
+        var fromPointer = e.TryGetPosition(grid, out _);
+        if (FindResultActionRow(grid, e.Source, allowGridSelection: !fromPointer) is { } target)
+        {
+            e.Handled = true;
+            OpenResultRowMenu(grid, runspace, target, fromPointer);
+        }
+    }
+
+    private async void OnResultRowKeyDown(object? sender, KeyEventArgs e)
+    {
+        var copy = e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
+        var drill = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None;
+        var menu = (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
+                   (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None);
+        if ((!copy && !drill && !menu) || sender is not TreeDataGrid grid ||
+            _trackedRunspace is not { } runspace ||
+            FindResultActionRow(grid, e.Source, allowGridSelection: true) is not { } target)
+        {
+            return;
+        }
+
+        if (copy)
+        {
+            e.Handled = true;
+            await CopyResultRowAsync(ResultRowClipboardText.Format(target.Row.Model!, grid.Source!));
+        }
+        else if (menu)
+        {
+            e.Handled = true;
+            OpenResultRowMenu(grid, runspace, target, fromPointer: false);
+        }
+        else if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
+        {
+            e.Handled = true;
+            action.Run();
+        }
+    }
+
+    private static (TreeDataGridRow Control, IRow Row)? FindResultActionRow(
+        TreeDataGrid grid, object? source, bool allowGridSelection)
+    {
+        if (!grid.IsEffectivelyVisible || grid.Rows is not { } rows)
+        {
+            return null;
+        }
+
+        grid.TryGetRow(source as Control, out var control);
+        if (control is null && allowGridSelection && ReferenceEquals(source, grid) && grid.RowSelection is { } selection)
+        {
+            control = grid.TryGetRow(rows.ModelIndexToRowIndex(selection.SelectedIndex));
+        }
+
+        // A virtualized control can still reference an old row while the source is being replaced.
+        return control is { RowIndex: >= 0, IsEffectivelyVisible: true } && ReferenceEquals(control.Rows, rows) &&
+               control.RowIndex < rows.Count && rows[control.RowIndex] is { Model: not null } row &&
+               ReferenceEquals(control.Model, row.Model)
+            ? (control, row)
+            : null;
+    }
+
+    private void OpenResultRowMenu(
+        TreeDataGrid grid, RunspaceTabViewModel runspace, (TreeDataGridRow Control, IRow Row) target, bool fromPointer)
+    {
+        if (target.Control.ContextMenu?.IsOpen == true)
+        {
+            return;
+        }
+
+        // Capture the row, not its container or the selection at invocation time.
+        var text = ResultRowClipboardText.Format(target.Row.Model!, grid.Source!);
+        var copy = new MenuItem
+        {
+            Header = "Copy Row",
+            InputGesture = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+        };
+        copy.Click += async (_, _) => await CopyResultRowAsync(text);
+        var menu = new ContextMenu
+        {
+            Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom,
+            Items = { copy }
+        };
+        if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
+        {
+            var drill = new MenuItem { Header = action.Label, InputGesture = new KeyGesture(Key.Enter) };
+            drill.Click += (_, _) => action.Run();
+            menu.Items.Add(drill);
+        }
+
+        menu.Closed += (_, _) => target.Control.ClearValue(ContextMenuProperty);
+        target.Control.ContextMenu = menu;
+        menu.Open(target.Control);
+    }
+
+    private (string Label, Action Run)? GetResultRowDrillAction(TreeDataGrid grid, RunspaceTabViewModel runspace, IRow row)
+    {
+        if (row.Model is ResultTreeNodeViewModel { Row: { } result } &&
+            runspace.HierarchicalResultsTreeSource is { } hierarchy &&
+            hierarchy.TryGetModelAt(new IndexPath(result.OutputIndex), out var root))
+        {
+            return ("Open in Hierarchy", () => OpenResultInHierarchy(runspace, new IndexPath(result.OutputIndex), root));
+        }
+
+        if (row is IExpander { ShowExpander: true } expander && row is IModelIndexableRow indexed &&
+            grid.Rows is { } rows)
+        {
+            var path = indexed.ModelIndexPath;
+            var expand = !expander.IsExpanded;
+            var label = row.Model is ResultTreeNodeViewModel ? "Group" : "Value";
+            return ($"{(expand ? "Expand" : "Collapse")} {label}", () =>
+            {
+                if (IsActiveResultGrid(grid, runspace) && ReferenceEquals(rows, grid.Rows) &&
+                    rows.ModelIndexToRowIndex(path) is >= 0 and var rowIndex && ReferenceEquals(rows[rowIndex], row))
+                {
+                    expander.IsExpanded = expand;
+                }
+            });
+        }
+
+        return null;
+    }
+
+    private void OpenResultInHierarchy(RunspaceTabViewModel runspace, IndexPath path, HierarchicalResultNodeViewModel expected)
+    {
+        if (!IsActiveResultGrid(ResultsTreeGrid, runspace) ||
+            runspace.HierarchicalResultsTreeSource is not { RowSelection: { } selection } source ||
+            !source.TryGetModelAt(path, out var root) || !ReferenceEquals(root, expected))
+        {
+            return;
+        }
+
+        source.Expand(path);
+        selection.SelectedIndex = path;
+        runspace.IsHierarchicalResultsMode = true;
+
+        // Wait for the visible grid and popup focus restoration before focusing the destination row.
+        Dispatcher.UIThread.Post(() =>
+        {
+            var grid = HierarchicalResultsTreeGrid;
+            if (IsActiveResultGrid(grid, runspace) && ReferenceEquals(grid.Source, source) &&
+                ReferenceEquals(selection.SelectedItem, expected))
+            {
+                var index = source.Rows.ModelIndexToRowIndex(path);
+                if (grid.RowsPresenter?.BringIntoView(index) is not TreeDataGridRow row ||
+                    row.TryGetCell(0)?.Focus() != true)
+                {
+                    grid.Focus();
+                }
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private bool IsActiveResultGrid(TreeDataGrid grid, RunspaceTabViewModel runspace) =>
+        ReferenceEquals(_trackedRunspace, runspace) && grid.IsEffectivelyVisible;
+
+    private async Task CopyResultRowAsync(string text)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(text);
+        }
+    }
+}

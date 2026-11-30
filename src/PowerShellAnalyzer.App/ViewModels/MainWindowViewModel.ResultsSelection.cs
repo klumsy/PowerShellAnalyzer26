@@ -163,8 +163,7 @@ public sealed partial class MainWindowViewModel
         if (roots.Count < runspace.ResultRows.Count)
         {
             roots.AddRange(Enumerable.Range(roots.Count, runspace.ResultRows.Count - roots.Count)
-                .Select(i => BuildHierarchicalResultTreeNode(i.ToString(), runspace.ResultRows[i], depth: 0, maxDepth: 4,
-                    maxChildren: 24, new HashSet<object>(ReferenceEqualityComparer.Instance))));
+                .Select(i => ResultHierarchyProjection.Project(i, runspace.ResultRows[i])));
         }
     }
 

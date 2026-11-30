@@ -70,7 +70,7 @@ public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var workspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(shell.Window);
         var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
-        var direction = workspace.FindControl<ToggleSwitch>("ResultSortDirectionToggle")!;
+        var direction = workspace.FindControl<ToggleButton>("ResultSortDirectionToggle")!;
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
 
         runspace.CommandText = $$"""
