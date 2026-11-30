@@ -15,7 +15,6 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IObjectDisplayTextService, ObjectDisplayTextService>();
         services.AddSingleton<IObjectInspectionService, ObjectInspectionService>();
         services.AddSingleton<IResultTableProjectionService, ResultTableProjectionService>();
-        services.AddSingleton<IRegionExecutionService, RegionExecutionService>();
         services.AddSingleton<ISessionProjectionService, SessionProjectionService>();
         services.AddSingleton<IXmlPresentationService, XmlPresentationService>();
         return services;

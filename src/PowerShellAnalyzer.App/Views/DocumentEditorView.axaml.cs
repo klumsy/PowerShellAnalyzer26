@@ -618,7 +618,7 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && TryGetRegionHotkeyNumber(e.Key, out var hotkeyNumber))
+        if (e.KeyModifiers == KeyModifiers.Control && TryGetRegionHotkeyNumber(e.Key, out var hotkeyNumber))
         {
             e.Handled = true;
             await ExecuteRegionHotkeyAsync(hotkeyNumber).ConfigureAwait(false);

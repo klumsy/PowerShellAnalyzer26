@@ -4,7 +4,6 @@ namespace PowerShellAnalyzer.Application.Abstractions;
 
 public interface IRegionExecutionService
 {
-    IReadOnlyList<RegionMatch> GetRegions(string scriptText);
-
-    RegionMatch? TryGetRegion(string scriptText, int hotkeyNumber);
+    Task<RegionResolution> ResolveAsync(string scriptText, int hotkeyNumber,
+        IReadOnlyList<ScriptFold>? currentFolds, CancellationToken cancellationToken = default);
 }

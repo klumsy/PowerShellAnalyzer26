@@ -60,7 +60,7 @@ public sealed class PowerShellScriptParseService : IScriptParseService
         error.Extent.StartOffset,
         error.Extent.EndOffset)).ToArray();
 
-    private static ScriptFold[] FindFolds(string text, Token[] tokens, CancellationToken cancellationToken)
+    internal static ScriptFold[] FindFolds(string text, Token[] tokens, CancellationToken cancellationToken)
     {
         var folds = new List<ScriptFold>();
         var braces = new Stack<Token>();

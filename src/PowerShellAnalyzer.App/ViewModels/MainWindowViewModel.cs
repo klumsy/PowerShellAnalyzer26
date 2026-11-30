@@ -294,6 +294,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var previousRunspace = _selectedRunspace;
             if (SetProperty(ref _selectedRunspace, value))
             {
+                Interlocked.Increment(ref _regionIntent);
                 if (QuickWatch is { } quickWatch)
                 {
                     DismissQuickWatch(quickWatch);
@@ -337,6 +338,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             if (SetProperty(ref _selectedDocument, value))
             {
+                Interlocked.Increment(ref _regionIntent);
                 _fileExplorerRevealRevision++;
                 OnDebuggerDocumentChanged();
                 if (_selectedRunspace is not null)
@@ -1232,35 +1234,44 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private AsyncRelayCommand CreateRegionCommand(int hotkeyNumber) =>
         new(() => RunRegionAsync(hotkeyNumber), CanExecuteAgainstDocument);
 
+    private long _regionIntent;
 
     private async Task RunRegionAsync(int hotkeyNumber)
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
-        if (runspace is null || document is null)
+        if (runspace is null || document is null || _isDisposing || runspace.IsBusy || runspace.IsDebuggerStopped)
         {
             return;
         }
 
-        var region = _regionExecutionService.TryGetRegion(document.Text, hotkeyNumber);
-        if (region is null)
+        var intent = Interlocked.Increment(ref _regionIntent);
+        var revision = document.TextRevision;
+        var sourcePath = document.SourcePath;
+        var folds = document.Outline is { } outline && outline.Revision == revision ? outline.Folds : null;
+        var resolution = await _regionExecutionService.ResolveAsync(document.Text, hotkeyNumber, folds).ConfigureAwait(false);
+        Task execution = Task.CompletedTask;
+        await _uiDispatcher.InvokeAsync(() =>
         {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            if (_isDisposing || Interlocked.Read(ref _regionIntent) != intent || !ReferenceEquals(SelectedDocument, document) ||
+                !ReferenceEquals(SelectedRunspace, runspace) || document.TextRevision != revision || document.SourcePath != sourcePath ||
+                runspace.IsBusy || runspace.IsDebuggerStopped)
             {
-                StatusText = $"No #region @{hotkeyNumber} found in {document.DisplayTitle}.";
-            });
+                return;
+            }
 
-            return;
-        }
+            if (resolution.Match is not { } region)
+            {
+                StatusText = resolution.NeedsParse
+                    ? $"Parse {document.DisplayTitle} with F8 before running #region @{hotkeyNumber}."
+                    : $"No complete #region @{hotkeyNumber} found in {document.DisplayTitle}.";
+                return;
+            }
 
-        await RunAgainstRunspaceAsync(
-            runspace,
-            new ExecutionRequest(
-                region.ScriptText,
-                ExecutionKind.Selection,
-                $"Region @{hotkeyNumber}",
-                document.SourcePath,
-                AddToHistory: true)).ConfigureAwait(false);
+            execution = RunAgainstRunspaceAsync(runspace,
+                new ExecutionRequest(region.ScriptText, ExecutionKind.Selection, $"Region @{hotkeyNumber}", sourcePath, AddToHistory: true));
+        });
+        await execution.ConfigureAwait(false);
     }
 
     private Task ResumeDebuggerAsync(DebugResumeActionKind action) =>
@@ -1561,6 +1572,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null)
     {
+        Interlocked.Increment(ref _regionIntent);
         if (runspace.IsUpdatingReloadedBreakpoints)
         {
             await ReportArtifactStatusAsync(runspace, "Wait for source breakpoints to finish updating.").ConfigureAwait(false);
