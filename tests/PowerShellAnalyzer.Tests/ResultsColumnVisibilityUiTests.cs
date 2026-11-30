@@ -15,6 +15,53 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ResultsColumnVisibilityUiTests
 {
     [AvaloniaFact]
+    public async Task KeyboardHeaderMenuCanHideAnOffscreenColumnAtMinimumWidth()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = "[pscustomobject]@{Name='Alpha';Score=20}; [pscustomobject]@{Name='Beta';Score=3}";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        var grid = UiTestHost.FindRequiredDescendant<TreeDataGrid>(window, "ResultsTreeGrid");
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && grid.Source?.Columns.Count == 3 &&
+            runspace.VisibleResultRows.Count == 2);
+        runspace.GroupedResultsTreeSource!.Expand(0);
+        var beta = new IndexPath(0, 1);
+        runspace.GroupedResultsTreeSource.RowSelection!.SelectedIndex = beta;
+        await UiTestHost.WaitForAsync(() => runspace.SelectedResultRow is { Source: { } raw } selected &&
+            selected["Name"] == "Beta" && ReferenceEquals(runspace.SelectedInspectorTarget?.RawValue, raw));
+        var target = runspace.SelectedInspectorTarget;
+
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var viewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(grid, "PART_ScrollViewer");
+        await UiTestHost.WaitForAsync(() => viewer.Viewport.Width is > 240 and < 263);
+        var header = grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>().Single(item => Equals(item.Header, "Type"));
+        Click(header);
+        await UiTestHost.WaitForAsync(() => header.IsKeyboardFocusWithin);
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
+        var menu = grid.ContextMenu!;
+        var score = menu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Score");
+        await UiTestHost.WaitForAsync(() => score.IsEffectivelyVisible && score.Bounds.Width > 0);
+        Click(score);
+
+        await UiTestHost.WaitForAsync(() => grid.Source?.Columns is { Count: 2 } columns &&
+            columns.All(column => double.IsFinite(column.ActualWidth)));
+        var displayed = grid.Source!.Columns;
+        Assert.Equal("Type", displayed[0].Header);
+        Assert.Equal("Name", displayed[1].Header);
+        var expectedWidth = Math.Max(252, viewer.Viewport.Width);
+        Assert.InRange(displayed[0].ActualWidth + displayed[1].ActualWidth, expectedWidth - 1, expectedWidth + 1);
+        Assert.True(menu.IsOpen);
+        Assert.False(score.IsChecked);
+        Assert.Equal("Beta", runspace.SelectedResultRow?["Name"]);
+        Assert.Same(target, runspace.SelectedInspectorTarget);
+        menu.Close();
+    }
+
+    [AvaloniaFact]
     public async Task HeaderMenuHidesColumnsWithoutChangingTheSelectedOutputOrUnderlyingProjection()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -124,13 +171,13 @@ public sealed class ResultsColumnVisibilityUiTests
 
         static MenuItem ColumnChoice(ContextMenu menu, string name) => Assert.Single(menu.Items.OfType<MenuItem>(),
             item => AutomationProperties.GetName(item) == name);
+    }
 
-        static void Click(Control target, MouseButton button = MouseButton.Left)
-        {
-            var root = TopLevel.GetTopLevel(target)!;
-            var point = target.TranslatePoint(new Point(Math.Min(48, target.Bounds.Width / 2), target.Bounds.Height / 2), root)!.Value;
-            root.MouseDown(point, button);
-            root.MouseUp(point, button);
-        }
+    private static void Click(Control target, MouseButton button = MouseButton.Left)
+    {
+        var root = TopLevel.GetTopLevel(target)!;
+        var point = target.TranslatePoint(new Point(Math.Min(48, target.Bounds.Width / 2), target.Bounds.Height / 2), root)!.Value;
+        root.MouseDown(point, button);
+        root.MouseUp(point, button);
     }
 }

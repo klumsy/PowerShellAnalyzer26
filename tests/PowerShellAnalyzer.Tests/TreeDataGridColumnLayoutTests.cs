@@ -7,9 +7,10 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class TreeDataGridColumnLayoutTests
 {
     [Theory]
-    [InlineData(254, 98)]
-    [InlineData(242, 96)]
-    public void FirstStarMeasureRedistributesUsingTheProposedConstrainedWidth(double viewportWidth, double expectedWidth)
+    [InlineData(254, 98, false)]
+    [InlineData(242, 96, false)]
+    [InlineData(254, 98, true)]
+    public void StarMeasureRedistributesUsingTheProposedConstrainedWidth(double viewportWidth, double expectedWidth, bool resize)
     {
         var columns = new ColumnList<string>();
         columns.Add(new HierarchicalExpanderColumn<string>(
@@ -20,10 +21,15 @@ public sealed class TreeDataGridColumnLayoutTests
             new TextColumnOptions<string> { MinWidth = new GridLength(96) }));
 
         // A replacement column list receives the old presenter's viewport before its first layout.
-        columns.ViewportChanged(new Rect(0, 0, viewportWidth, 160));
+        columns.ViewportChanged(new Rect(0, 0, resize ? 300 : viewportWidth, 160));
         columns.CellMeasured(0, -1, new Size(170, 22));
         columns.CellMeasured(1, -1, new Size(98, 22));
         columns.CommitActualWidths();
+        if (resize)
+        {
+            Assert.True(columns[0].ActualWidth > 156);
+            columns.ViewportChanged(new Rect(0, 0, viewportWidth, 160));
+        }
 
         Assert.Equal(156, columns[0].ActualWidth, precision: 5);
         Assert.Equal(expectedWidth, columns[1].ActualWidth, precision: 5);
