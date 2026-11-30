@@ -101,6 +101,27 @@
     <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid /template/ TreeDataGridColumnHeadersPresenter">
       <Setter Property="RealizeAllColumns" Value="True"/>
     </Style>
+    <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid TreeDataGridColumnHeader">
+      <Setter Property="ContentTemplate">
+        <DataTemplate x:DataType="x:String">
+          <TextBlock x:Name="HierarchyViewportHeaderText" TextTrimming="CharacterEllipsis">
+            <TextBlock.Text>
+              <MultiBinding Converter="{x:Static views:RunspaceWorkspaceView.HierarchyViewportCaption}">
+                <Binding/>
+                <ReflectionBinding Path="HierarchyViewportShape" RelativeSource="{RelativeSource AncestorType=views:RunspaceWorkspaceView}"/>
+              </MultiBinding>
+            </TextBlock.Text>
+          </TextBlock>
+        </DataTemplate>
+      </Setter>
+      <Setter Property="AutomationProperties.Name">
+        <MultiBinding Converter="{x:Static views:RunspaceWorkspaceView.HierarchyViewportAccessibleCaption}">
+          <ReflectionBinding Path="Header" RelativeSource="{RelativeSource Self}"/>
+          <ReflectionBinding Path="HierarchyViewportShape" RelativeSource="{RelativeSource AncestorType=views:RunspaceWorkspaceView}"/>
+        </MultiBinding>
+      </Setter>
+      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding (AutomationProperties.Name), RelativeSource={RelativeSource Self}}"/>
+    </Style>
     <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid TreeDataGridExpanderCell">
       <Setter Property="Template">
         <ControlTemplate>
