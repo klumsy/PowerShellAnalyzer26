@@ -102,6 +102,8 @@ public sealed class EditorOutliningUiTests
 
         Assert.True(editor.TextArea.Focus());
         Press(shell, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        Assert.True(UiTestHost.FindRequiredDescendant<Border>(shell.Window, "FindReplacePanel").IsVisible,
+            "Ctrl+F did not open the workbench Find panel.");
         var find = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "FindTextBox");
         await UiTestHost.WaitForAsync(() => find.IsFocused);
         shell.Window.KeyTextInput("a");

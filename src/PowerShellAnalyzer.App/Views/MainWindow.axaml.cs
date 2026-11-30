@@ -47,6 +47,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
         Opened += OnOpened;
         Closed += OnClosed;
+        AddHandler(KeyDownEvent, OnSearchShortcutKeyDown, RoutingStrategies.Tunnel);
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
         WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
@@ -375,28 +376,33 @@ public partial class MainWindow : Window, IDocumentFileInteraction
                 e.Handled = RunspaceWorkspace.FocusCommandEntry();
                 return;
             }
-
-            if (e.Key == Key.F)
-            {
-                e.Handled = true;
-                DocumentArea.ShowFindInActiveEditor();
-                return;
-            }
-
-            if (e.Key == Key.H)
-            {
-                e.Handled = true;
-                DocumentArea.ShowReplaceInActiveEditor();
-                return;
-            }
-
-            if (e.Key == Key.G)
-            {
-                e.Handled = true;
-                DocumentArea.ShowGotoLineInActiveEditor();
-                return;
-            }
         }
+    }
+
+    private void OnSearchShortcutKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel { SelectedDocument: not null } ||
+            e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta))
+        {
+            return;
+        }
+
+        // Platform editor bindings can consume these keys before the normal window handler.
+        switch (e.Key)
+        {
+            case Key.F:
+                DocumentArea.ShowFindInActiveEditor();
+                break;
+            case Key.H:
+                DocumentArea.ShowReplaceInActiveEditor();
+                break;
+            case Key.G:
+                DocumentArea.ShowGotoLineInActiveEditor();
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
     }
 
     private bool HandleTranscriptShortcut(MainWindowViewModel viewModel, Key key, bool shiftPressed)
