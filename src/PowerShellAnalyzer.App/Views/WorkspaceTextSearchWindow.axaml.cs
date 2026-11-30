@@ -10,14 +10,14 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class WorkspaceTextSearchWindow : Window
 {
     private readonly CancellationTokenSource _lifetime = new();
-    private long _focusRevision;
+    private long _interactionRevision;
 
     public WorkspaceTextSearchWindow()
     {
         InitializeComponent();
-        AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
-        AddHandler(GotFocusEvent, (_, _) => _focusRevision++, RoutingStrategies.Bubble, handledEventsToo: true);
-        Deactivated += (_, _) => _focusRevision++;
+        AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(GotFocusEvent, (_, _) => _interactionRevision++, RoutingStrategies.Bubble, handledEventsToo: true);
+        Deactivated += (_, _) => _interactionRevision++;
         Opened += (_, _) => WorkspaceSearchQuery.Focus();
         Closed += (_, _) =>
         {
@@ -28,7 +28,9 @@ public partial class WorkspaceTextSearchWindow : Window
 
     private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyModifiers != KeyModifiers.None || DataContext is not WorkspaceTextSearchViewModel viewModel) return;
+        // A later key can move the caret or selection without changing focus or query text.
+        _interactionRevision++;
+        if (e.Handled || e.KeyModifiers != KeyModifiers.None || DataContext is not WorkspaceTextSearchViewModel viewModel) return;
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -88,13 +90,13 @@ public partial class WorkspaceTextSearchWindow : Window
         {
             var token = _lifetime.Token;
             var origin = FocusManager?.GetFocusedElement();
-            var revision = _focusRevision;
+            var revision = _interactionRevision;
             var request = viewModel.OpenSelectedAsync(token);
             if (ReferenceEquals(origin, WorkspaceSearchOpenButton) && !WorkspaceSearchOpenButton.IsEnabled)
             {
                 // Disablement can move the button's focus synchronously, before input can interleave.
                 origin = FocusManager?.GetFocusedElement();
-                revision = _focusRevision;
+                revision = _interactionRevision;
             }
             var action = await request;
             if (token.IsCancellationRequested) return;
@@ -108,7 +110,7 @@ public partial class WorkspaceTextSearchWindow : Window
                 WorkspaceSearchPreview.SelectionStart = preview.MatchStart;
                 WorkspaceSearchPreview.SelectionEnd = preview.MatchStart + preview.MatchLength;
                 // A completed read may publish without reclaiming focus from a newer interaction.
-                if (revision == _focusRevision && ReferenceEquals(origin, FocusManager?.GetFocusedElement()))
+                if (revision == _interactionRevision && ReferenceEquals(origin, FocusManager?.GetFocusedElement()))
                     WorkspaceSearchPreview.Focus();
             }
         }

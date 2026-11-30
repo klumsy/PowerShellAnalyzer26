@@ -484,6 +484,46 @@ public sealed class ExplorerFindInFolderUiTests
         Assert.False(Assert.IsType<WorkspaceTextSearchViewModel>(search.DataContext).MatchCase);
     }
 
+    [AvaloniaTheory]
+    [InlineData(RawInputModifiers.None, "")]
+    [InlineData(RawInputModifiers.Shift, "e")]
+    public async Task PendingPreviewDoesNotInterruptKeyboardNavigationInTheSameQueryBox(
+        RawInputModifiers modifiers, string selectedText)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        var file = files.Write("target/match.ps1", "# needle");
+        var service = new GatedSearch(file);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceTextSearch>(service));
+        await shell.ViewModel.OpenFolderAsync(files.Root, token);
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, Path.GetDirectoryName(file)!));
+        var query = UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchQuery");
+        var list = Results(search);
+        Submit(search, "needle");
+        Assert.Single(service.Scans).Complete();
+        await UiTestHost.WaitForAsync(() => list.SelectedItem is WorkspaceTextMatch);
+        Assert.True(query.IsFocused);
+        Assert.Equal(6, query.CaretIndex);
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => service.Reads.Count == 1);
+
+        Press(search, Key.Left, PhysicalKey.ArrowLeft, modifiers);
+        Assert.Equal(selectedText, query.SelectedText);
+        var caret = query.CaretIndex;
+        if (modifiers == RawInputModifiers.None) Assert.Equal(5, caret);
+        Assert.True(query.IsFocused);
+        service.Reads[0].Completion.SetResult("# needle");
+
+        var preview = UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchPreview");
+        await UiTestHost.WaitForAsync(() => preview.IsEffectivelyVisible && preview.Text == "# needle" &&
+            preview.SelectedText == "needle");
+        Assert.Same(query, search.FocusManager!.GetFocusedElement());
+        Assert.Equal(caret, query.CaretIndex);
+        Assert.Equal(selectedText, query.SelectedText);
+        Assert.Equal("needle", query.Text);
+    }
+
     [AvaloniaFact]
     public async Task RetainedNativeReplyAfterParentRedirectCanOnlyProduceAReadOnlySnapshot()
     {
