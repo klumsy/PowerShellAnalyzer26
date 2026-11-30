@@ -2906,13 +2906,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 RefreshFileExplorerDirtyState();
             }
 
-            if ((args.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath)) &&
-                SelectedRunspace?.CurrentDebuggerStop is not null)
-            {
-                // Save As can retarget the tab without changing its text or selection.
-                RefreshDebuggerExecutionMarker();
-            }
-
             if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath) && ReferenceEquals(document, SelectedDocument))
             {
                 _fileExplorerRevealRevision++;
@@ -2922,6 +2915,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 (args.PropertyName == nameof(DocumentTabViewModel.IsDirty) && !document.IsDirty))
             {
                 RefreshDocumentBreakpointPaths(document);
+            }
+
+            if ((args.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath)) &&
+                SelectedRunspace is { } runspace)
+            {
+                // Save As can retarget the tab without changing any native breakpoint or the selection.
+                ApplyBreakpointLinesToDocument(document, runspace.Breakpoints);
+                if (runspace.CurrentDebuggerStop is not null)
+                {
+                    RefreshDebuggerExecutionMarker();
+                }
             }
         };
 

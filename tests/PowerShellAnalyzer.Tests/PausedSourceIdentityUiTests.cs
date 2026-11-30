@@ -12,9 +12,11 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class PausedSourceIdentityUiTests
 {
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SavingPausedSourceAsACopyLeavesTheMarkerOnTheRunningPath(bool editBeforeSave)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SavingPausedSourceAsACopyLeavesTheMarkersOnTheRunningPath(bool editBeforeSave, bool workspaceOwned)
     {
         var token = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("psa-paused-source-save-as-");
@@ -32,15 +34,35 @@ public sealed class PausedSourceIdentityUiTests
             var runspace = Assert.Single(vm.Runspaces);
             await vm.OpenDocumentFromPathAsync(original, token);
             var document = vm.SelectedDocument!;
-            Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(original, 2, cancellationToken: token));
+            if (workspaceOwned)
+            {
+                Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(original, 2, cancellationToken: token));
+            }
+            else
+            {
+                runspace.CommandText = $"Set-PSBreakpoint -Script '{original.Replace("'", "''", StringComparison.Ordinal)}' -Line 2 | Out-Null";
+                await vm.RunCommandCommand.ExecuteAsync(null);
+                await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.Breakpoints.Count == 1);
+            }
 
             await vm.DebugDocumentCommand.ExecuteAsync(null);
             await UiTestHost.WaitForAsync(() => document.CurrentExecutionLine == 2);
             var stop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
             Assert.Equal(original, stop.ScriptPath);
+            var native = Assert.Single(runspace.Session.GetBreakpointSnapshot());
+            Assert.Equal(original, native.Path);
+            Assert.Equal(workspaceOwned, native.IsWorkspaceOwned);
+            Assert.Equal(1, native.HitCount);
+            Assert.Empty(runspace.SourceBreakpointAnchors);
+            Assert.Equal([2], document.BreakpointLines);
             var banner = UiTestHost.FindRequiredDescendant<Border>(window, "EditorDebugBanner");
             var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
             Assert.True(banner.IsEffectivelyVisible);
+
+            await vm.SaveSelectedDocumentAsync(token);
+            Assert.Equal(original, document.SourcePath);
+            Assert.Equal([2], document.BreakpointLines);
+            Assert.Equal(native, Assert.Single(runspace.Session.GetBreakpointSnapshot()));
 
             if (editBeforeSave)
             {
@@ -59,7 +81,9 @@ public sealed class PausedSourceIdentityUiTests
             Assert.Null(document.CurrentExecutionLine);
             Assert.False(document.ExecutionSourceMismatch);
             Assert.False(banner.IsEffectivelyVisible);
-            if (!editBeforeSave)
+            Assert.Empty(document.BreakpointLines);
+            Assert.Equal(native, Assert.Single(runspace.Session.GetBreakpointSnapshot()));
+            if (!editBeforeSave && !workspaceOwned)
             {
                 Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-save-as-copy-while-paused.png", shell.ContentRoot)));
             }
@@ -68,9 +92,12 @@ public sealed class PausedSourceIdentityUiTests
             var reopened = vm.SelectedDocument!;
             Assert.NotSame(document, reopened);
             Assert.Equal(2, reopened.CurrentExecutionLine);
+            Assert.Equal([2], reopened.BreakpointLines);
+            Assert.Empty(document.BreakpointLines);
             Assert.False(document.ShowDebuggerBanner);
             Assert.Equal(stop.StopId, runspace.CurrentDebuggerStop?.StopId);
-            if (!editBeforeSave)
+            Assert.Equal(native, Assert.Single(runspace.Session.GetBreakpointSnapshot()));
+            if (!editBeforeSave && !workspaceOwned)
             {
                 Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-save-as-reopened-running-source.png", shell.ContentRoot)));
             }

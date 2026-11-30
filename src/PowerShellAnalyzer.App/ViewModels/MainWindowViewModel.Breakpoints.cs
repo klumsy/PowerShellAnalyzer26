@@ -446,38 +446,43 @@ public sealed partial class MainWindowViewModel
     {
         foreach (var document in Documents)
         {
-            var lines = breakpoints.Where(breakpoint => breakpoint.CanNavigate && IsBreakpointForDocument(document, breakpoint.Path))
-                .GroupBy(static breakpoint => breakpoint.Line)
-                .OrderBy(static group => group.Key)
-                .ToArray();
+            ApplyBreakpointLinesToDocument(document, breakpoints);
+        }
+    }
 
-            var disabled = lines.Where(static group => group.All(static breakpoint => !breakpoint.Enabled))
-                .Select(static group => group.Key).ToArray();
-            if (!document.DisabledBreakpointLines.SequenceEqual(disabled))
-            {
-                document.DisabledBreakpointLines = disabled;
-            }
+    private static void ApplyBreakpointLinesToDocument(DocumentTabViewModel document, IReadOnlyList<BreakpointViewModel> breakpoints)
+    {
+        var lines = breakpoints.Where(breakpoint => breakpoint.CanNavigate && IsBreakpointForDocument(document, breakpoint.Path))
+            .GroupBy(static breakpoint => breakpoint.Line)
+            .OrderBy(static group => group.Key)
+            .ToArray();
 
-            var pending = lines.Where(static group => group.All(static bp => bp.IsPending)).Select(static group => group.Key).ToArray();
-            if (!document.PendingBreakpointLines.SequenceEqual(pending))
-            {
-                document.PendingBreakpointLines = pending;
-            }
+        var disabled = lines.Where(static group => group.All(static breakpoint => !breakpoint.Enabled))
+            .Select(static group => group.Key).ToArray();
+        if (!document.DisabledBreakpointLines.SequenceEqual(disabled))
+        {
+            document.DisabledBreakpointLines = disabled;
+        }
 
-            var traces = lines.Where(static group => group.All(static bp => bp.IsTracepoint))
-                .Select(static group => group.Key).ToArray();
-            if (!document.TracepointLines.SequenceEqual(traces))
-            {
-                document.TracepointLines = traces;
-            }
+        var pending = lines.Where(static group => group.All(static bp => bp.IsPending)).Select(static group => group.Key).ToArray();
+        if (!document.PendingBreakpointLines.SequenceEqual(pending))
+        {
+            document.PendingBreakpointLines = pending;
+        }
 
-            if (!document.BreakpointLines.SequenceEqual(lines.Select(static group => group.Key)))
+        var traces = lines.Where(static group => group.All(static bp => bp.IsTracepoint))
+            .Select(static group => group.Key).ToArray();
+        if (!document.TracepointLines.SequenceEqual(traces))
+        {
+            document.TracepointLines = traces;
+        }
+
+        if (!document.BreakpointLines.SequenceEqual(lines.Select(static group => group.Key)))
+        {
+            document.BreakpointLines.Clear();
+            foreach (var line in lines)
             {
-                document.BreakpointLines.Clear();
-                foreach (var line in lines)
-                {
-                    document.BreakpointLines.Add(line.Key);
-                }
+                document.BreakpointLines.Add(line.Key);
             }
         }
     }
