@@ -165,8 +165,6 @@ public sealed class DraftEnumPositionCompletionTests
     }
 
     [Theory]
-    [InlineData("param([PsaPositionCheck]$Tint)", "Set-PsaCheck PsaBr^Typo")]
-    [InlineData("[CmdletBinding()] param([PsaPositionCheck]$Tint, [switch]$Skip)", "Set-PsaCheck PsaBr^Typo")]
     [InlineData("param([Parameter(Position=0)][PsaPositionCheck]$Tint)", "Set-PsaCheck PsaBr^Typo @more")]
     [InlineData("param([Parameter(Position=0)][PsaPositionCheck]$Tint) dynamicparam {}", "Set-PsaCheck PsaBr^Typo")]
     [InlineData("param([Parameter(Position=0)][string]$Name, [Parameter(Position=2)][PsaPositionCheck]$Tint)", "Set-PsaCheck $name PsaBr^Typo")]

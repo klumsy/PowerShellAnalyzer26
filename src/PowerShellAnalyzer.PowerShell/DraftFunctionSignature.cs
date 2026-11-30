@@ -14,7 +14,7 @@ internal sealed record DraftFunctionSignature(
     private static readonly string[] CommonParameterAliases =
         ["vb", "db", "ea", "wa", "infa", "proga", "ev", "wv", "iv", "ov", "ob", "pv"];
 
-    public bool CanProveExplicitPositions { get; private init; }
+    public bool CanProvePositionalBindings { get; private init; }
     private IReadOnlySet<string> SwitchParameterNames { get; init; } = new HashSet<string>(Names);
 
     public bool IsSwitchParameter(string name) => SwitchParameterNames.Contains(name);
@@ -147,10 +147,11 @@ internal sealed record DraftFunctionSignature(
         return new(sets, parameters.ToDictionary(static parameter => parameter.Name,
             static parameter => parameter.Aliases, Names), isAdvanced)
         {
-            // Runtime binding can use the all-sets position even when a specific
-            // set's metadata presents a different position or no position.
-            CanProveExplicitPositions = hasExplicitPositions && parameters.All(static parameter =>
-                parameter.Bindings.Count <= 1 || !parameter.Bindings.ContainsKey(AllSets)),
+            // Implicit positions are compiler-assigned in the single unnamed set only.
+            // For explicit positions, exclude mixed metadata: runtime binding can
+            // use an all-sets position absent from a specific set's metadata.
+            CanProvePositionalBindings = inferPositions || (hasExplicitPositions && parameters.All(static parameter =>
+                parameter.Bindings.Count <= 1 || !parameter.Bindings.ContainsKey(AllSets))),
             SwitchParameterNames = parameters.Where(static parameter => parameter.Type.IsSwitch)
                 .Select(static parameter => parameter.Name).ToHashSet(Names)
         };

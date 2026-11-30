@@ -194,7 +194,7 @@ internal static class DraftEnumValueCompletion
         }
 
         var ordinal = positional.FindIndex(value => ReferenceEquals(value, target));
-        if (ordinal < 0 || !signature.CanProveExplicitPositions || !namedValuesAreLiteral ||
+        if (ordinal < 0 || !signature.CanProvePositionalBindings || !namedValuesAreLiteral ||
             command.Parent is not PipelineAst pipeline || !ReferenceEquals(pipeline.PipelineElements[0], command) ||
             !positional.All(IsLiteralArgument))
         {

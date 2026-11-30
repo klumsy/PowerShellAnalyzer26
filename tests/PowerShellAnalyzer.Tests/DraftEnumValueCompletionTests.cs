@@ -102,7 +102,6 @@ public sealed class DraftEnumValueCompletionTests
 
     [Theory]
     [InlineData("enum PsaDraftHue { PsaBronze }; function Invoke-PsaDemo { param([PsaDraftHue]$Hue) }; Invoke-PsaDemo -Hu PsaBr^Typo")]
-    [InlineData("enum PsaDraftHue { PsaBronze }; function Invoke-PsaDemo { param([PsaDraftHue]$Hue) }; Invoke-PsaDemo PsaBr^Typo")]
     [InlineData("enum PsaDraftHue { PsaBronze }; function Invoke-PsaDemo { param([PsaDraftHue]$Hue) }; Invoke-PsaDemo -Hue PsaBr^Typo @rest")]
     [InlineData("enum PsaDraftHue { PsaBronze }; function Invoke-PsaDemo { param([PsaDraftHue[]]$Hue) }; Invoke-PsaDemo -Hue $unknown,PsaBr^Typo")]
     [InlineData("enum PsaDraftHue { PsaBronze }; function Invoke-PsaDemo { param([PsaDraftHue]$Hue) }; Invoke-PsaDemo -Hue PsaBronze,PsaBr^Typo")]
