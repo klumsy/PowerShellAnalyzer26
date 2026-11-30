@@ -733,7 +733,10 @@
                         Classes="tool-tabs">
               <TabItem Header="Structured">
                 <ScrollViewer>
-                  <ItemsControl ItemsSource="{Binding SelectedRunspace.HtmlBlocks}">
+                  <ItemsControl ItemsSource="{Binding SelectedRunspace.HtmlBlocks}" Margin="8,4">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Spacing="7"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
                         <ContentControl Content="{Binding}">
@@ -748,10 +751,19 @@
                               <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
                             </DataTemplate>
                             <DataTemplate x:DataType="vm:HtmlListBlockViewModel">
-                              <ItemsControl ItemsSource="{Binding Items}"/>
+                              <ItemsControl ItemsSource="{Binding Items}" Margin="8,0">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:HtmlListItemViewModel">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,1">
+                                      <TextBlock Text="{Binding Marker}"/>
+                                      <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"/>
+                                    </Grid>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
                             </DataTemplate>
                             <DataTemplate x:DataType="vm:HtmlTableBlockViewModel">
-                              <ItemsControl ItemsSource="{Binding Rows}"/>
+                              <views:InlineHtmlTable/>
                             </DataTemplate>
                           </ContentControl.DataTemplates>
                         </ContentControl>

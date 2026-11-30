@@ -389,7 +389,12 @@ public sealed class MainWindowUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
-        runspace.CommandText = "Get-Process | Select-Object -First 2 ProcessName, Id | Out-PSAhtml";
+        runspace.CommandText = """
+            @(
+                [pscustomobject]@{ Service = 'Orders API'; Region = 'West'; Status = 'Healthy' }
+                [pscustomobject]@{ Service = 'Inventory Worker'; Region = 'Central'; Status = 'Draining' }
+            ) | Out-PSAhtml
+            """;
 
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() =>
@@ -418,8 +423,32 @@ public sealed class MainWindowUiTests
             runspaceWorkspace.GetVisualDescendants().OfType<Expander>(),
             expander => string.Equals(expander.Header?.ToString(), "Fallback", StringComparison.Ordinal));
 
+        string[] expected = ["Service", "Region", "Status", "Orders API", "West", "Healthy", "Inventory Worker", "Central", "Draining"];
+        await UiTestHost.WaitForAsync(() => expected.All(VisibleHtmlText().Contains));
+        var table = UiTestHost.FindRequiredDescendant<InlineHtmlTable>(inlineHtml);
+        var grid = UiTestHost.FindRequiredDescendant<DataGrid>(table);
+        foreach (var column in new[] { new[] { "Service", "Orders API", "Inventory Worker" }, new[] { "Region", "West", "Central" } })
+        {
+            var offsets = column.Select(text => FindLabel(text).TranslatePoint(default, grid)!.Value.X).ToArray();
+            Assert.All(offsets, offset => Assert.InRange(Math.Abs(offset - offsets[0]), 0, 2));
+        }
+        AssertNoMissingViews();
         var htmlScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "html-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(htmlScreenshotPath));
+
+        runspace.CommandText = "'<ul><li>Quota monitored</li></ul><ol><li>Check logs</li><li>Notify on-call</li></ol>' | Out-PSAhtml";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        string[] listLabels = ["Quota monitored", "Check logs", "Notify on-call", "1.", "2."];
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && listLabels.All(VisibleHtmlText().Contains));
+        AssertNoMissingViews();
+        Assert.DoesNotContain("Orders API", VisibleHtmlText());
+
+        IEnumerable<TextBlock> VisibleLabels() => inlineHtml.GetVisualDescendants().OfType<TextBlock>()
+            .Where(block => block.IsEffectivelyVisible);
+        string?[] VisibleHtmlText() => VisibleLabels().Select(block => block.Text).ToArray();
+        TextBlock FindLabel(string text) => Assert.Single(VisibleLabels(), block => block.Text == text);
+        void AssertNoMissingViews() => Assert.DoesNotContain(VisibleHtmlText(),
+            text => text?.StartsWith("Not Found: ", StringComparison.Ordinal) == true);
     }
 
     [AvaloniaFact]

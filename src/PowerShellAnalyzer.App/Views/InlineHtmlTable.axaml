@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PowerShellAnalyzer.App.Views.InlineHtmlTable">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Padding" Value="8,3"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+  </UserControl.Styles>
+  <DataGrid x:Name="TableGrid"
+            Classes="compact-grid"
+            AutomationProperties.Name="HTML table"
+            AutoGenerateColumns="False"
+            CanUserSortColumns="False"
+            IsReadOnly="True"
+            HeadersVisibility="Column"
+            GridLinesVisibility="Horizontal"
+            HorizontalGridLinesBrush="{DynamicResource TreeDataGridGridLinesBrush}"
+            MaxHeight="360"/>
+</UserControl>
