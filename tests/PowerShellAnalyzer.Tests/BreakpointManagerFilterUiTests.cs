@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -66,6 +67,12 @@ public sealed class BreakpointManagerFilterUiTests
         Assert.True(Bounds(manager, grid).Bottom <= Bounds(manager, goTo).Top);
         var row = Assert.Single(grid.GetVisualDescendants().OfType<DataGridRow>(), candidate =>
             candidate.IsEffectivelyVisible && ReferenceEquals(candidate.DataContext, line));
+        var ruleHeader = Assert.Single(grid.GetVisualDescendants().OfType<DataGridColumnHeader>(),
+            candidate => Equals(candidate.Content, "Rule / action"));
+        var ruleLabel = Assert.Single(ruleHeader.GetVisualDescendants().OfType<TextBlock>(),
+            candidate => candidate.Text == "Rule / action");
+        Assert.True(Bounds(manager, grid).Contains(Bounds(manager, ruleLabel)));
+        Assert.False(Assert.Single(ruleLabel.TextLayout.TextLines).HasCollapsed);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(manager, "breakpoint-manager-filter-560.png", shell.ContentRoot)));
         Assert.True(Bounds(manager, grid).Contains(Bounds(manager, row)),
             $"Grid: {Bounds(manager, grid)}; row: {Bounds(manager, row)}");

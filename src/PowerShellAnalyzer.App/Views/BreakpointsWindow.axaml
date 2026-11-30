@@ -138,7 +138,7 @@
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
         <DataGridTextColumn x:DataType="vm:BreakpointViewModel" Header="Hits" Binding="{Binding HitCount}" Width="60"/>
-        <DataGridTemplateColumn Header="Stop rules / action" Width="*" MinWidth="110">
+        <DataGridTemplateColumn Header="Rule / action" Width="*" MinWidth="110">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <TextBlock Margin="8,0" VerticalAlignment="Center" Classes="breakpoint-secondary"
