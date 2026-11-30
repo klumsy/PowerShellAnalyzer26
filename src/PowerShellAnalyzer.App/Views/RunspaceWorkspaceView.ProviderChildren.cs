@@ -9,6 +9,11 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
+    private const double CompactProviderActionsWidth = 152;
+
+    private void OnProviderDetailsPaneSizeChanged(object? sender, SizeChangedEventArgs e) =>
+        ProviderDetailsPane.Classes.Set("compact-actions", e.NewSize.Width is > 0 and < CompactProviderActionsWidth);
+
     private async void OnProviderChildKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None ||

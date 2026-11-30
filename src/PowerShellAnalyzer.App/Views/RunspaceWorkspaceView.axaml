@@ -9,6 +9,8 @@
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView"
              x:Name="RootWorkspaceView">
   <UserControl.Resources>
+    <StreamGeometry x:Key="ProviderReloadGlyph">M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5.5 H8 V7 H14 V1 H12.5 V4.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ProviderOpenInEditorGlyph">M2,4 H7 V5.5 H3.5 V12.5 H10.5 V9 H12 V14 H2 Z M8,2 H14 V8 H12.5 V4.56 L7.53,9.53 L6.47,8.47 L11.44,3.5 H8 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsGroupGlyph">M1,1 H5 V6 H1 Z M7,1 H15 V2.5 H7 Z M7,4.5 H13 V6 H7 Z M1,9 H5 V14 H1 Z M7,9 H15 V10.5 H7 Z M7,12.5 H13 V14 H7 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsSortGlyph">M1,2 H9 V3.5 H1 Z M1,6 H7 V7.5 H1 Z M1,10 H5 V11.5 H1 Z M11,2 H12.5 V10.5 L15,8 V10 L11.75,13.25 L8.5,10 V8 L11,10.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsHierarchyGlyph">M1,1 H6 V5 H1 Z M3,5 H4.5 V8 H10 V6 H15 V10 H10 V9.5 H4.5 V12 H10 V11 H15 V15 H10 V13.5 H3 Z</StreamGeometry>
@@ -218,6 +220,56 @@
     <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ToggleButton.results-mode">
       <Setter Property="MinWidth" Value="28"/>
       <Setter Property="Padding" Value="4,2"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane PathIcon.provider-action-icon">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions PathIcon.provider-action-icon">
+      <Setter Property="IsVisible" Value="True"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions TextBlock.provider-action-label">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions Button.provider-action">
+      <Setter Property="Width" Value="26"/>
+      <Setter Property="Padding" Value="4,2"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock#ProviderDetailsHeading">
+      <Setter Property="Text" Value="Provider Details"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions TextBlock#ProviderDetailsHeading">
+      <Setter Property="Text" Value="Details"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions TextBlock#ProviderSelectionDetail">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="WrapPanel#ProviderDetailsActions">
+      <Setter Property="Grid.Row" Value="3"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions WrapPanel#ProviderDetailsActions">
+      <Setter Property="Grid.Row" Value="0"/>
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+      <Setter Property="Margin" Value="0"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions TabControl#ProviderDetailsTabs TabItem">
+      <Setter Property="FontSize" Value="10.5"/>
+      <Setter Property="Padding" Value="3,1"/>
+      <Setter Property="Margin" Value="0,0,2,0"/>
+    </Style>
+    <!-- The metadata columns always overflow here. Keep their scrollbar off the child rows. -->
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions DataGrid#ProviderChildGrid /template/ DataGridRowsPresenter#PART_RowsPresenter">
+      <Setter Property="Margin" Value="0,0,0,16"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions DataGrid#ProviderChildGrid /template/ ScrollBar#PART_HorizontalScrollbar">
+      <Setter Property="AllowAutoHide" Value="False"/>
+      <Setter Property="Height" Value="16"/>
+      <Setter Property="VerticalAlignment" Value="Bottom"/>
     </Style>
   </UserControl.Styles>
   <Grid x:DataType="vm:MainWindowViewModel"
@@ -664,27 +716,41 @@
                           ResizeDirection="Columns"
                           Background="{DynamicResource TreeDataGridGridLinesBrush}"/>
 
-            <Grid x:Name="ProviderDetailsPane" Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="4" Margin="4,0,0,0">
-              <StackPanel Spacing="2" Margin="2,0">
-                <TextBlock Text="Provider Details" FontWeight="SemiBold" FontSize="12"/>
-                <TextBlock Classes="explorer-meta"
+            <Grid x:Name="ProviderDetailsPane" Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="4" Margin="4,0,0,0"
+                  SizeChanged="OnProviderDetailsPaneSizeChanged">
+              <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="2" Margin="2,0">
+                <TextBlock x:Name="ProviderDetailsHeading" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
+                           ToolTip.Tip="{Binding SelectedRunspace.ProviderSummaryText}"
+                           AutomationProperties.HelpText="{Binding SelectedRunspace.ProviderSelectionDetailText}"/>
+                <TextBlock x:Name="ProviderSelectionDetail" Grid.Row="1" Grid.ColumnSpan="2" Classes="explorer-meta"
                            ToolTip.Tip="{Binding SelectedRunspace.ProviderSummaryText}"
                            Text="{Binding SelectedRunspace.ProviderSelectionDetailText}"/>
-                <TextBlock Classes="explorer-meta"
+                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="explorer-meta"
                            Text="{Binding SelectedRunspace.ProviderChildrenStatusText}"
                            Opacity="0.8"/>
-                <WrapPanel x:Name="ProviderDetailsActions" ItemSpacing="4" LineSpacing="3" Margin="0,2,0,0">
-                  <Button Classes="workbench compact"
-                          Content="Reload"
+                <WrapPanel x:Name="ProviderDetailsActions" ItemSpacing="4" LineSpacing="3">
+                  <Button x:Name="ProviderReloadButton" Classes="workbench compact provider-action"
+                          AutomationProperties.Name="Reload provider"
                           ToolTip.Tip="Refresh the selected provider item"
-                          Command="{Binding ReloadSelectedProviderCommand}"/>
-                  <Button Classes="workbench compact"
-                          Content="Open In Editor"
+                          Command="{Binding ReloadSelectedProviderCommand}">
+                    <Panel>
+                      <TextBlock Classes="provider-action-label" Text="Reload"/>
+                      <PathIcon Classes="provider-action-icon" Data="{StaticResource ProviderReloadGlyph}" Width="13" Height="13"/>
+                    </Panel>
+                  </Button>
+                  <Button x:Name="ProviderOpenInEditorButton" Classes="workbench compact provider-action"
+                          AutomationProperties.Name="Open in editor"
+                          AutomationProperties.HelpText="{Binding SelectedRunspace.ProviderActionSummaryText}"
                           ToolTip.Tip="{Binding SelectedRunspace.ProviderActionSummaryText}"
                           ToolTip.ShowOnDisabled="True"
-                          Command="{Binding OpenSelectedProviderItemCommand}"/>
+                          Command="{Binding OpenSelectedProviderItemCommand}">
+                    <Panel>
+                      <TextBlock Classes="provider-action-label" Text="Open In Editor"/>
+                      <PathIcon Classes="provider-action-icon" Data="{StaticResource ProviderOpenInEditorGlyph}" Width="13" Height="13"/>
+                    </Panel>
+                  </Button>
                 </WrapPanel>
-              </StackPanel>
+              </Grid>
 
               <TabControl x:Name="ProviderDetailsTabs" Grid.Row="1" Classes="tool-tabs" FontSize="11">
                 <TabControl.Styles>

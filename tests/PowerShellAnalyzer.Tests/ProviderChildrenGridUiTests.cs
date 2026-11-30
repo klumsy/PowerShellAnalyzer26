@@ -1,10 +1,12 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -13,6 +15,180 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ProviderChildrenGridUiTests
 {
+    [AvaloniaFact]
+    public async Task ChildrenRowsRemainUsableAtTheMinimumWindowAndDetailsClamp()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-provider-compact-");
+        try
+        {
+            root.CreateSubdirectory("Nested");
+            var sibling = root.CreateSubdirectory("Sibling");
+            var filePath = Path.Combine(sibling.FullName, "child.ps1");
+            await File.WriteAllTextAsync(filePath, "# sibling child", TestContext.Current.CancellationToken);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var window = shell.Window;
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            window.Width = 700;
+            window.Height = 560;
+            vm.IsFileExplorerVisible = true;
+            vm.IsPropertyPaneVisible = true;
+            window.SetSidebarPaneWidth(180);
+            window.SetInspectorPaneWidth(220);
+            runspace.CommandText = $"New-PSDrive -Name Compact -PSProvider FileSystem -Root '{root.FullName.Replace("'", "''", StringComparison.Ordinal)}' -Scope Global | Out-Null";
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            await vm.RefreshProvidersCommand.ExecuteAsync(null);
+            var drive = Assert.Single(runspace.ProviderItems, item => item.Name == "Compact");
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var pane = workspace.FindControl<Grid>("ProviderExplorerPane")!;
+            var splitter = workspace.FindControl<GridSplitter>("ProviderExplorerSplitter")!;
+            var details = workspace.FindControl<Grid>("ProviderDetailsPane")!;
+            var tabs = workspace.FindControl<TabControl>("ProviderDetailsTabs")!;
+            var grid = workspace.FindControl<DataGrid>("ProviderChildGrid")!;
+            var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+            var reload = workspace.FindControl<Button>("ProviderReloadButton")!;
+            var open = workspace.FindControl<Button>("ProviderOpenInEditorButton")!;
+            var heading = workspace.FindControl<TextBlock>("ProviderDetailsHeading")!;
+            var source = runspace.ProviderTreeSource!;
+            source.RowSelection!.Select(runspace.ProviderItems.IndexOf(drive));
+            await UiTestHost.WaitForAsync(() => window.ClientSize == new Size(700, 560) &&
+                splitter.Bounds.Width == 6 && runspace.ProviderChildren.Count == 2);
+            var nestedItem = Assert.Single(runspace.ProviderChildren, item => item.Name == "Nested");
+            var siblingItem = Assert.Single(runspace.ProviderChildren, item => item.Name == "Sibling");
+
+            var grip = BoundsInWindow(splitter).Center;
+            window.MouseMove(grip);
+            window.MouseDown(grip, MouseButton.Left);
+            window.MouseMove(grip + new Vector(100, 0), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(grip + new Vector(100, 0), MouseButton.Left);
+            await UiTestHost.WaitForAsync(() => Math.Abs(pane.ColumnDefinitions[2].ActualWidth - 120) <= 0.5);
+            Assert.True(details.Bounds.Width >= 115 && details.Bounds.Width <= 117);
+            Assert.True(tree.Bounds.Right <= splitter.Bounds.Left + 0.5);
+            Assert.True(splitter.Bounds.Right <= details.Bounds.Left + 0.5);
+
+            Assert.True(splitter.Focus());
+            Press(Key.Left, PhysicalKey.ArrowLeft);
+            await UiTestHost.WaitForAsync(() => pane.ColumnDefinitions[2].ActualWidth >= 120 + splitter.KeyboardIncrement - 0.5);
+            Press(Key.Right, PhysicalKey.ArrowRight);
+            await UiTestHost.WaitForAsync(() => Math.Abs(pane.ColumnDefinitions[2].ActualWidth - 120) <= 0.5);
+            Assert.Same(drive, source.RowSelection.SelectedItem);
+
+            Assert.Equal("Details", heading.Text);
+            Assert.Equal(runspace.ProviderSummaryText, ToolTip.GetTip(heading));
+            Assert.Equal("Reload provider", new ButtonAutomationPeer(reload).GetName());
+            var openPeer = new ButtonAutomationPeer(open);
+            Assert.Equal("Open in editor", openPeer.GetName());
+            Assert.Equal(runspace.ProviderActionSummaryText, openPeer.GetHelpText());
+            Assert.Equal(runspace.ProviderActionSummaryText, ToolTip.GetTip(open));
+            Assert.False(open.IsEffectivelyEnabled);
+            var reloadBounds = BoundsInWindow(reload);
+            var openBounds = BoundsInWindow(open);
+            Assert.All(new[] { reload, open }, button =>
+            {
+                var bounds = BoundsInWindow(button);
+                Assert.True(bounds.Width >= 24 && bounds.Height >= 22 && BoundsInWindow(details).Contains(bounds));
+                Assert.Contains(button.GetVisualDescendants().OfType<PathIcon>(), icon => icon.IsEffectivelyVisible);
+            });
+            Assert.Equal(reloadBounds.Top, openBounds.Top);
+            Assert.True(BoundsInWindow(heading).Right <= reloadBounds.Left && reloadBounds.Right <= openBounds.Left);
+            Assert.Contains(reload, ((Visual)window.InputHitTest(reloadBounds.Center)!).GetSelfAndVisualAncestors());
+            Press(Key.Tab, PhysicalKey.Tab);
+            Assert.True(reload.IsFocused);
+
+            var propertiesTab = BoundsInWindow(Assert.IsType<TabItem>(tabs.Items[0]));
+            var childrenTab = BoundsInWindow(Assert.IsType<TabItem>(tabs.Items[1]));
+            Assert.Equal(propertiesTab.Top, childrenTab.Top);
+            Assert.True(propertiesTab.Right <= childrenTab.Left && BoundsInWindow(tabs).Contains(childrenTab));
+            Click(childrenTab.Center);
+            await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && grid.Bounds.Height > 0);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            var scrollBar = UiTestHost.FindRequiredDescendant<ScrollBar>(grid, "PART_HorizontalScrollbar");
+            var track = BoundsInWindow(scrollBar);
+            var viewport = BoundsInWindow(UiTestHost.FindRequiredDescendant<DataGridRowsPresenter>(grid));
+            Assert.True(scrollBar.IsEffectivelyVisible && scrollBar.Maximum > 0);
+            Assert.True(viewport.Bottom <= track.Top + 0.5, $"Rows viewport {viewport} overlaps the horizontal track {track}.");
+            window.MouseMove(track.Center);
+            Click(FullChildRowPoint("Nested"));
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProviderChild, nestedItem) &&
+                runspace.SelectedInspectorTarget?.DetailText == nestedItem.DisplayPath);
+            Assert.Same(drive, runspace.SelectedProvider);
+            Assert.Same(drive, source.RowSelection.SelectedItem);
+            Assert.True(grid.IsKeyboardFocusWithin);
+
+            Press(Key.Down, PhysicalKey.ArrowDown);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProviderChild, siblingItem) &&
+                runspace.SelectedInspectorTarget?.DetailText == siblingItem.DisplayPath);
+            Assert.Same(drive, runspace.SelectedProvider);
+            FullChildRowPoint("Sibling");
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-children-minimum-700x560.png", shell.ContentRoot)));
+
+            Press(Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, siblingItem) &&
+                ReferenceEquals(source.RowSelection.SelectedItem, runspace.SelectedProvider) &&
+                runspace.ProviderChildren is [{ Name: "child.ps1" }]);
+            Assert.True(drive.IsExpanded);
+            Assert.Single(vm.Documents);
+
+            Click(FullChildRowPoint("child.ps1"));
+            var file = Assert.Single(runspace.ProviderChildren);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProviderChild, file) && open.IsEffectivelyEnabled);
+            Assert.Contains(open, ((Visual)window.InputHitTest(BoundsInWindow(open).Center)!).GetSelfAndVisualAncestors());
+            Assert.True(reload.Focus());
+            Press(Key.Tab, PhysicalKey.Tab);
+            Assert.True(open.IsFocused);
+            window.Width = 950;
+            await UiTestHost.WaitForAsync(() => heading.Text == "Provider Details" &&
+                open.GetVisualDescendants().OfType<TextBlock>().Any(text => text.IsEffectivelyVisible && text.Text == "Open In Editor"));
+            Assert.True(open.IsFocused);
+            Assert.Same(file, runspace.SelectedProviderChild);
+            Assert.Same(siblingItem, source.RowSelection.SelectedItem);
+            Press(Key.Space, PhysicalKey.Space);
+            await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == filePath);
+
+            Point FullChildRowPoint(string name)
+            {
+                var rowsBounds = BoundsInWindow(UiTestHost.FindRequiredDescendant<DataGridRowsPresenter>(grid));
+                var row = grid.GetVisualDescendants().OfType<DataGridRow>().FirstOrDefault(candidate =>
+                    candidate is { IsEffectivelyVisible: true, DataContext: ProviderItemViewModel item } && item.Name == name);
+                Assert.True(row is not null, $"No '{name}' row was realized in the {rowsBounds.Height:0.##}-DIP rows viewport.");
+                var rowBounds = BoundsInWindow(row!);
+                Assert.True(rowBounds.Height >= 20 && rowBounds.Top >= rowsBounds.Top - 0.5 &&
+                    rowBounds.Bottom <= rowsBounds.Bottom + 0.5, $"Child row {rowBounds} is clipped by viewport {rowsBounds}.");
+                var label = row!.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == name);
+                var labelBounds = BoundsInWindow(label);
+                Assert.True(rowsBounds.Contains(labelBounds));
+                Assert.False(Assert.Single(label.TextLayout.TextLines).HasCollapsed);
+                var point = new Point(labelBounds.Center.X, rowBounds.Center.Y);
+                var hit = window.InputHitTest(point) as Visual;
+                Assert.True(ReferenceEquals(row, hit?.FindAncestorOfType<DataGridRow>(includeSelf: true)),
+                    $"Expected '{name}' at {point} in {rowsBounds}; hit {string.Join(" > ",
+                        hit?.GetSelfAndVisualAncestors().Select(visual => $"{visual.GetType().Name}#{(visual as Control)?.Name}") ?? [])}.");
+                return point;
+            }
+
+            Rect BoundsInWindow(Control control) => new(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
+
+            void Click(Point click)
+            {
+                window.MouseMove(click);
+                window.MouseDown(click, MouseButton.Left);
+                window.MouseUp(click, MouseButton.Left);
+            }
+
+            void Press(Key key, PhysicalKey physicalKey)
+            {
+                window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
+                window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
