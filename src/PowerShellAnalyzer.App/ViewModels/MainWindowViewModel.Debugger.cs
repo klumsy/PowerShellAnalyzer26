@@ -1,0 +1,236 @@
+using Avalonia.Threading;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private long _debuggerSourceRevision;
+    private DocumentTabViewModel? _executionMarkerDocument;
+
+    private void ApplyDebuggerStop(RunspaceTabViewModel runspace, DebugStopInfo stop)
+    {
+        runspace.CurrentDebuggerStop = stop;
+        runspace.IsApplyingDebuggerStop = true;
+        try
+        {
+            runspace.IsWatchResumePending = false;
+            if (runspace.IsDebuggerStopped)
+            {
+                InvalidateWatchContext(runspace);
+            }
+
+            runspace.IsDebuggerStopped = true;
+            SetWatchEntriesEvaluable(runspace, canEvaluate: true);
+            RefreshBreakpointDisplay(runspace);
+
+            var stoppedSource = DebuggerSourceLocation.FromStop(stop);
+            runspace.DebugLocation = stoppedSource is { } location ? $"Paused at {location.DisplayText}" : "Paused: source unavailable";
+            runspace.CallStackFrames.Clear();
+            foreach (var frame in stop.CallStack)
+            {
+                var source = frame.Index == stop.ActiveFrameIndex ? stoppedSource : DebuggerSourceLocation.FromFrame(frame);
+                runspace.CallStackFrames.Add(new DebuggerCallStackFrameViewModel(frame, source));
+            }
+
+            runspace.SelectedCallStackFrame = runspace.CallStackFrames.FirstOrDefault(frame => frame.Index == stop.ActiveFrameIndex)
+                ?? runspace.CallStackFrames.FirstOrDefault();
+            PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? stop.Locals);
+            runspace.DetailsText = $"{runspace.DebugLocation} via {stop.InvocationName}.";
+            runspace.StatusText = runspace.DetailsText;
+        }
+        finally
+        {
+            runspace.IsApplyingDebuggerStop = false;
+        }
+
+        if (ReferenceEquals(SelectedRunspace, runspace))
+        {
+            RefreshDebuggerExecutionMarker();
+            QueueDebuggerSourceReveal(runspace, frame: null);
+        }
+
+        _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
+    }
+
+    private void ApplyDebuggerExecutionSummary(
+        RunspaceTabViewModel runspace, DebugStopInfo? stop, ExecutionSummary summary, string commandText)
+    {
+        if (stop is null || !ReferenceEquals(stop, runspace.CurrentDebuggerStop) || runspace.IsWatchResumePending)
+        {
+            return;
+        }
+
+        if (summary.DebugStopInfo is { } refreshedStop)
+        {
+            // Console commands refresh scope data, not the stop, selection, or editor location.
+            var refreshedFrames = refreshedStop.CallStack.ToDictionary(frame => frame.Index);
+            foreach (var frame in runspace.CallStackFrames)
+            {
+                if (refreshedFrames.TryGetValue(frame.Index, out var refreshedFrame))
+                {
+                    frame.UpdateLocals(refreshedFrame.Locals);
+                }
+            }
+
+            PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? refreshedStop.Locals);
+            InvalidateWatchContext(runspace);
+            _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
+        }
+
+        runspace.StatusText = summary.Errors.Count > 0
+            ? $"Debugger command failed: {commandText}"
+            : $"Debugger command completed: {commandText}";
+        if (ReferenceEquals(SelectedRunspace, runspace))
+        {
+            StatusText = runspace.StatusText;
+        }
+    }
+
+    private void OnDebuggerSourceFrameChanged(RunspaceTabViewModel runspace)
+    {
+        if (ReferenceEquals(SelectedRunspace, runspace) && !runspace.IsApplyingDebuggerStop &&
+            runspace.CurrentDebuggerStop is not null)
+        {
+            if (runspace.SelectedCallStackFrame is { } frame)
+            {
+                QueueDebuggerSourceReveal(runspace, frame);
+            }
+            else
+            {
+                _debuggerSourceRevision++;
+            }
+        }
+    }
+
+    private void OnDebuggerRunspaceChanged()
+    {
+        _debuggerSourceRevision++;
+        RefreshDebuggerExecutionMarker();
+        if (SelectedRunspace is { CurrentDebuggerStop: not null } runspace)
+        {
+            QueueDebuggerSourceReveal(runspace, runspace.SelectedCallStackFrame);
+        }
+    }
+
+    private void OnDebuggerDocumentChanged()
+    {
+        _debuggerSourceRevision++;
+        RefreshDebuggerExecutionMarker();
+    }
+
+    private void ClearDebuggerSourceStop(RunspaceTabViewModel runspace)
+    {
+        runspace.CurrentDebuggerStop = null;
+        if (ReferenceEquals(SelectedRunspace, runspace))
+        {
+            _debuggerSourceRevision++;
+            RefreshDebuggerExecutionMarker();
+        }
+    }
+
+    private void RefreshDebuggerExecutionMarker()
+    {
+        var location = SelectedRunspace?.CurrentDebuggerStop is { } stop ? DebuggerSourceLocation.FromStop(stop) : null;
+        var document = location is { } source ? FindDocumentForPath(source.FilePath) : null;
+        if (!ReferenceEquals(_executionMarkerDocument, document))
+        {
+            _executionMarkerDocument?.CurrentExecutionLine = null;
+            _executionMarkerDocument = document;
+        }
+
+        if (document is not null)
+        {
+            document.CurrentExecutionLine = location?.Line;
+        }
+    }
+
+    private void QueueDebuggerSourceReveal(RunspaceTabViewModel runspace, DebuggerCallStackFrameViewModel? frame)
+    {
+        // Even a frame with no source supersedes a previous in-flight reveal.
+        var revision = ++_debuggerSourceRevision;
+        if (runspace.CurrentDebuggerStop is not { } stop || runspace.IsWatchResumePending)
+        {
+            return;
+        }
+
+        var source = frame is null ? DebuggerSourceLocation.FromStop(stop) : frame.Source;
+        if (source is { } location)
+        {
+            frame ??= runspace.CallStackFrames.FirstOrDefault(item => item.Index == stop.ActiveFrameIndex);
+            _ = RevealDebuggerSourceAsync(runspace, stop, frame, location, revision);
+        }
+    }
+
+    private async Task RevealDebuggerSourceAsync(
+        RunspaceTabViewModel runspace, DebugStopInfo stop, DebuggerCallStackFrameViewModel? frame,
+        DebuggerSourceLocation source, long revision)
+    {
+        if (FindDocumentForPath(source.FilePath) is { } existing)
+        {
+            ApplyReveal(existing);
+            return;
+        }
+
+        string? text;
+        try
+        {
+            text = await Task.Run(() => _workspaceFileService.ReadAllTextAsync(source.FilePath)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            text = null;
+        }
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (revision != _debuggerSourceRevision || !ReferenceEquals(SelectedRunspace, runspace) ||
+                !ReferenceEquals(runspace.CurrentDebuggerStop, stop) || runspace.IsWatchResumePending)
+            {
+                return;
+            }
+
+            // A file may have been opened (and edited) independently while the read was running.
+            var document = FindDocumentForPath(source.FilePath);
+            if (document is null)
+            {
+                if (text is null)
+                {
+                    frame?.SetSourceAvailable(false);
+                    return;
+                }
+
+                document = CreateDocumentTab(Path.GetFileName(source.FilePath), text, source.FilePath);
+                Documents.Add(document);
+            }
+
+            ApplyReveal(document);
+        });
+
+        void ApplyReveal(DocumentTabViewModel document)
+        {
+            frame?.SetSourceAvailable(true);
+            SelectedDocument = document;
+            var previousOffset = document.CaretOffset;
+            MoveCaretToLine(document, source.Line, source.Column);
+            if (document.CaretOffset == previousOffset)
+            {
+                document.RevealDebuggerCaret();
+            }
+        }
+    }
+}
+
+internal readonly record struct DebuggerSourceLocation(string FilePath, int Line, int Column)
+{
+    public string DisplayText => $"{Path.GetFileName(FilePath)}:{Line}:{Column}";
+
+    public static DebuggerSourceLocation? FromStop(DebugStopInfo stop) => Create(stop.ScriptPath, stop.Line, stop.Column);
+
+    public static DebuggerSourceLocation? FromFrame(DebugCallStackFrameInfo frame) => Create(frame.ScriptPath, frame.Line, frame.Column);
+
+    private static DebuggerSourceLocation? Create(string? path, int line, int column) =>
+        !string.IsNullOrEmpty(path) && line > 0 && Path.IsPathFullyQualified(path)
+            ? new(path, line, Math.Max(1, column))
+            : null;
+}

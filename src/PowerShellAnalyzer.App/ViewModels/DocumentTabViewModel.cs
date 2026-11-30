@@ -137,6 +137,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public bool HasCurrentExecutionLine => CurrentExecutionLine.HasValue;
 
+    internal void RevealDebuggerCaret() => OnPropertyChanged(nameof(CaretOffset));
+
     public string DebugLocationSummary =>
         CurrentExecutionLine is int line
             ? $"Debugger stopped at line {line}. Use F10/F11/Shift+F11 or the debugger pane controls to continue."

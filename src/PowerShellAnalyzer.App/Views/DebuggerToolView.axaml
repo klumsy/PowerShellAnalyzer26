@@ -130,11 +130,11 @@
                 <DataTemplate x:DataType="vm:DebuggerCallStackFrameViewModel">
                   <StackPanel Spacing="1">
                     <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding DisplayText}"
+                    <TextBlock Text="{Binding SourceDetail}"
                                Classes="debugger-detail debugger-cell"
                                TextWrapping="Wrap"
                                MaxLines="2"
-                               ToolTip.Tip="{Binding DisplayText}"/>
+                               ToolTip.Tip="{Binding SourceToolTip}"/>
                   </StackPanel>
                 </DataTemplate>
               </ListBox.ItemTemplate>

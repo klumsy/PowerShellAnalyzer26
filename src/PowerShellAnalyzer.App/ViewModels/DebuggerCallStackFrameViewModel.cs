@@ -4,22 +4,40 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class DebuggerCallStackFrameViewModel : ViewModelBase
 {
-    public DebuggerCallStackFrameViewModel(DebugCallStackFrameInfo frameInfo)
+    internal DebuggerCallStackFrameViewModel(DebugCallStackFrameInfo frameInfo, DebuggerSourceLocation? source)
     {
         FrameInfo = frameInfo;
+        Source = source;
+        _sourceDetail = source is null ? "Source unavailable" : frameInfo.DisplayText;
     }
 
-    public DebugCallStackFrameInfo FrameInfo { get; }
+    public DebugCallStackFrameInfo FrameInfo { get; private set; }
+
+    internal DebuggerSourceLocation? Source { get; }
 
     public int Index => FrameInfo.Index;
 
     public string FunctionName => string.IsNullOrWhiteSpace(FrameInfo.FunctionName) ? "<script>" : FrameInfo.FunctionName;
 
-    public string Location => $"{Path.GetFileName(FrameInfo.ScriptPath)}:{FrameInfo.Line}:{FrameInfo.Column}";
+    public string Location => Source?.DisplayText ?? "No source location";
 
-    public string DisplayText => FrameInfo.DisplayText;
+    public string SourceToolTip => Source?.FilePath ?? FrameInfo.DisplayText;
 
     public string Summary => $"{FunctionName}  {Location}";
+
+    private string _sourceDetail;
+
+    public string SourceDetail
+    {
+        get => _sourceDetail;
+        private set => SetProperty(ref _sourceDetail, value);
+    }
+
+    internal void SetSourceAvailable(bool available) =>
+        SourceDetail = available ? FrameInfo.DisplayText : "Source unavailable";
+
+    internal void UpdateLocals(IReadOnlyList<DebugVariableInfo> locals) =>
+        FrameInfo = FrameInfo with { Locals = locals };
 
     private bool _isSelected;
 

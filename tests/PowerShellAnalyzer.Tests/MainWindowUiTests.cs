@@ -2070,7 +2070,7 @@ public sealed class MainWindowUiTests
         });
 
         await UiTestHost.WaitForAsync(() =>
-            runspace.DebugLocation.Contains("Invoke-Outer", StringComparison.Ordinal) &&
+            runspace.DebuggerFrameSummary.Contains("Invoke-Outer", StringComparison.Ordinal) &&
             runspace.DebuggerLocals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal)));
 
         var debuggerModeButton = shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton");

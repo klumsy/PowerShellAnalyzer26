@@ -175,11 +175,6 @@ public partial class DocumentEditorView : UserControl
         if (e.PropertyName == nameof(DocumentTabViewModel.CurrentExecutionLine))
         {
             InvalidateEditorMarkers();
-            if (document.CurrentExecutionLine is int currentExecutionLine)
-            {
-                Editor.ScrollTo(currentExecutionLine, 1);
-            }
-
             return;
         }
 

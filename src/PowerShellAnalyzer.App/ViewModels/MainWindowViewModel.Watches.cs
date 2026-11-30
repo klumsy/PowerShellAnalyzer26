@@ -38,34 +38,9 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private void ApplyWatchDebuggerStop(RunspaceTabViewModel runspace, DebugStopInfo stopInfo)
-    {
-        runspace.IsApplyingWatchStop = true;
-        try
-        {
-            runspace.IsWatchResumePending = false;
-            if (runspace.IsDebuggerStopped)
-            {
-                InvalidateWatchContext(runspace);
-            }
-
-            runspace.StoppedScriptPath = stopInfo.ScriptPath;
-            runspace.IsDebuggerStopped = true;
-            SetWatchEntriesEvaluable(runspace, canEvaluate: true);
-            RefreshBreakpointDisplay(runspace);
-            ApplyDebugStopInfo(runspace, stopInfo);
-        }
-        finally
-        {
-            runspace.IsApplyingWatchStop = false;
-        }
-
-        _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
-    }
-
     private void OnWatchFrameChanged(RunspaceTabViewModel runspace)
     {
-        if (runspace.IsDebuggerStopped && !runspace.IsApplyingWatchStop && !runspace.IsWatchResumePending)
+        if (runspace.IsDebuggerStopped && !runspace.IsApplyingDebuggerStop && !runspace.IsWatchResumePending)
         {
             InvalidateWatchContext(runspace);
             _ = RefreshSelectedDebuggerFrameAsync(runspace, DebuggerWatchEvaluationMode.Automatic);

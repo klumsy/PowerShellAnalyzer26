@@ -263,6 +263,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     ApplyBreakpointLinesToDocuments([]);
                 }
 
+                OnDebuggerRunspaceChanged();
                 UpdateCommandStates();
             }
         }
@@ -277,6 +278,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             if (SetProperty(ref _selectedDocument, value))
             {
+                OnDebuggerDocumentChanged();
                 if (_selectedRunspace is not null)
                 {
                     RefreshBreakpointDisplay(_selectedRunspace);
@@ -633,15 +635,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedCallStackFrame))
             {
-                if (runspace.SelectedCallStackFrame is not null)
-                {
-                    runspace.DebugLocation = $"Stopped at {runspace.SelectedCallStackFrame.Summary}";
-                    if (ReferenceEquals(SelectedRunspace, runspace))
-                    {
-                        StatusText = runspace.DebugLocation;
-                    }
-                }
-
+                OnDebuggerSourceFrameChanged(runspace);
                 UpdateCommandStates();
                 OnWatchFrameChanged(runspace);
             }
@@ -743,6 +737,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (runspace.IsDebuggerStopped)
         {
+            var stop = runspace.CurrentDebuggerStop;
+            var frameIndex = GetSelectedDebuggerFrameIndex(runspace);
             runspace.AddCommandToHistory(commandText);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -753,10 +749,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             var summary = await runspace.Session.ExecuteDebuggerCommandAsync(
                 commandText,
-                GetSelectedDebuggerFrameIndex(runspace)).ConfigureAwait(false);
+                frameIndex).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                ApplyDebuggerExecutionSummary(runspace, summary, commandText);
+                ApplyDebuggerExecutionSummary(runspace, stop, summary, commandText);
                 runspace.CommandText = string.Empty;
             });
             await RefreshPromptAsync(runspace).ConfigureAwait(false);
@@ -934,8 +930,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var line = Math.Max(document.CaretLine, 1);
         try
         {
-            var sourcePath = runspace.IsDebuggerStopped && IsBreakpointForDocument(document, runspace.StoppedScriptPath)
-                ? runspace.StoppedScriptPath
+            var sourcePath = runspace.CurrentDebuggerStop is { ScriptPath: var stoppedPath } && IsBreakpointForDocument(document, stoppedPath)
+                ? stoppedPath
                 : GetExecutableSourcePath(document);
             var breakpoint = await runspace.Session.ToggleLineBreakpointAsync(sourcePath, line).ConfigureAwait(false);
             await PublishBreakpointChangeAsync(runspace, breakpoint is null
@@ -1617,7 +1613,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         switch (sessionEvent)
         {
             case ExecutionStartedEvent started:
-                ClearActiveDebugLineIndicators();
                 runspace.StatusText = $"Started {started.CommandText}.";
                 runspace.CurrentProgress = string.Empty;
                 ClearResultPresentation(runspace);
@@ -1658,15 +1653,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case DebuggerStoppedEvent debugStop:
-                ApplyWatchDebuggerStop(runspace, debugStop.StopInfo);
+                ApplyDebuggerStop(runspace, debugStop.StopInfo);
                 break;
 
             case DebuggerResumedEvent debugResume:
-                runspace.StoppedScriptPath = string.Empty;
+                ClearDebuggerSourceStop(runspace);
                 runspace.IsDebuggerStopped = false;
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
-                ClearActiveDebugLineIndicators();
                 runspace.DebugLocation = $"Debugger resumed: {debugResume.Action}.";
                 runspace.StatusText = runspace.DebugLocation;
                 runspace.DebuggerLocals.Clear();
@@ -1676,12 +1670,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
-                runspace.StoppedScriptPath = string.Empty;
+                ClearDebuggerSourceStop(runspace);
                 runspace.IsBusy = false;
                 runspace.IsDebuggerStopped = false;
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
-                ClearActiveDebugLineIndicators();
                 runspace.StatusText = completed.Summary.WasStopped
                     ? "Execution stopped."
                     : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.";
@@ -1783,29 +1776,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private void ActivateDebugLocation(string scriptPath, int line)
-    {
-        ClearActiveDebugLineIndicators();
-
-        var document = FindDocumentForPath(scriptPath);
-        if (document is null)
-        {
-            return;
-        }
-
-        document.CurrentExecutionLine = line;
-        MoveCaretToLine(document, line);
-        SelectedDocument = document;
-    }
-
-    private void ClearActiveDebugLineIndicators()
-    {
-        foreach (var document in Documents)
-        {
-            document.CurrentExecutionLine = null;
-        }
-    }
-
     private DocumentTabViewModel? FindDocumentForPath(string? scriptPath)
     {
         if (string.IsNullOrWhiteSpace(scriptPath))
@@ -1816,44 +1786,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return Documents.FirstOrDefault(document =>
             PathsEqual(document.SourcePath, scriptPath) ||
             PathsEqual(document.WorkingCopyPath, scriptPath));
-    }
-
-    private void ApplyDebuggerExecutionSummary(RunspaceTabViewModel runspace, ExecutionSummary summary, string commandText)
-    {
-        if (summary.DebugStopInfo is not null)
-        {
-            ApplyDebugStopInfo(runspace, summary.DebugStopInfo, preserveFrameSelection: true);
-        }
-
-        runspace.StatusText = summary.Errors.Count > 0
-            ? $"Debugger command failed: {commandText}"
-            : $"Debugger command completed: {commandText}";
-        StatusText = runspace.StatusText;
-    }
-
-    private void ApplyDebugStopInfo(RunspaceTabViewModel runspace, DebugStopInfo stopInfo, bool preserveFrameSelection = false)
-    {
-        runspace.DebugLocation = $"{Path.GetFileName(stopInfo.ScriptPath)}:{stopInfo.Line}:{stopInfo.Column}";
-        ActivateDebugLocation(stopInfo.ScriptPath, stopInfo.Line);
-
-        var previousFrameIndex = preserveFrameSelection ? runspace.SelectedCallStackFrame?.Index : null;
-
-        runspace.CallStackFrames.Clear();
-        foreach (var frame in stopInfo.CallStack.Select(static frame => new DebuggerCallStackFrameViewModel(frame)))
-        {
-            runspace.CallStackFrames.Add(frame);
-        }
-
-        runspace.SelectedCallStackFrame = previousFrameIndex is int selectedIndex
-            ? runspace.CallStackFrames.FirstOrDefault(frame => frame.Index == selectedIndex)
-            : runspace.CallStackFrames.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex);
-
-        runspace.SelectedCallStackFrame ??= runspace.CallStackFrames.FirstOrDefault();
-
-        PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? stopInfo.Locals);
-        runspace.DetailsText = $"Stopped in {runspace.DebugLocation} via {stopInfo.InvocationName}.";
-        runspace.StatusText = runspace.DetailsText;
-        StatusText = runspace.StatusText;
     }
 
     private void PopulateDebuggerLocals(RunspaceTabViewModel runspace, IReadOnlyList<DebugVariableInfo> locals)

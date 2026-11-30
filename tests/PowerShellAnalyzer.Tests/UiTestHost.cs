@@ -17,7 +17,8 @@ namespace PowerShellAnalyzer.Tests;
 
 internal static class UiTestHost
 {
-    public static async Task<UiShellHandle> LaunchMainWindowAsync(string? artifactRoot = null)
+    public static async Task<UiShellHandle> LaunchMainWindowAsync(
+        string? artifactRoot = null, Action<IServiceCollection>? configureServices = null)
     {
         var contentRoot = TestPaths.FindRepoRoot();
         var host = Host.CreateDefaultBuilder()
@@ -26,6 +27,7 @@ internal static class UiTestHost
                 services.AddPowerShellAnalyzerApplication();
                 services.AddPowerShellAnalyzerInfrastructure(contentRoot);
                 services.AddPowerShellAnalyzerPowerShell();
+                configureServices?.Invoke(services);
             })
             .Build();
 

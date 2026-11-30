@@ -76,7 +76,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     internal long WatchContextVersion { get; set; }
 
-    internal bool IsApplyingWatchStop { get; set; }
+    internal bool IsApplyingDebuggerStop { get; set; }
 
     internal bool IsWatchResumePending { get; set; }
 
@@ -88,7 +88,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<LineBreakpointViewModel> LineBreakpoints { get; } = [];
 
-    internal string StoppedScriptPath { get; set; } = string.Empty;
+    internal DebugStopInfo? CurrentDebuggerStop { get; set; }
 
     public ObservableCollection<object?> ResultRows { get; } = [];
 
