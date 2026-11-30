@@ -66,21 +66,35 @@ internal static class StaticCommandSignatures
     }
 
     public static CommandSignatureHelp? ProjectDraft(
-        string name, CommandSignatureParameter[] models, CommandSignatureContext context)
+        string name, DraftFunctionSignature signature, CommandSignatureContext context)
     {
-        var parameters = models.Select(static parameter => new BindingParameter(
-            parameter.Name, parameter.TypeName == nameof(SwitchParameter), parameter.Position, [])).ToArray();
-        var draft = ReadArguments(context, parameters);
-        var active = draft.ActiveName;
-        if (draft.HasDuplicate ||
-            !draft.PositionUnknown && !TryReadPositions(parameters, draft, context, acceptsUnmappedArguments: true, ref active))
+        BindingParameter Bind(CommandSignatureParameter parameter) => new(parameter.Name,
+            parameter.TypeName == nameof(SwitchParameter), parameter.Position, signature.Aliases[parameter.Name]);
+
+        var parameters = signature.Sets.SelectMany(static set => set.Parameters)
+            .DistinctBy(static parameter => parameter.Name, NameComparer).Select(Bind).ToArray();
+        var draft = ReadArguments(context, parameters, signature.IsAdvanced);
+        if (draft.HasDuplicate)
         {
             return null;
         }
 
-        return new CommandSignatureHelp(name, context.InvocationName, null,
-            [new CommandSignatureSet("__AllParameterSets", FormatSyntax(name, models), true, active, models)],
-            Source: CommandSignatureSource.EditorDraft);
+        var compatible = new List<CommandSignatureSet>();
+        foreach (var set in signature.Sets)
+        {
+            var active = draft.ActiveName;
+            if (!draft.BoundNames.All(bound => set.Parameters.Any(parameter => NameComparer.Equals(parameter.Name, bound))) ||
+                !draft.PositionUnknown &&
+                !TryReadPositions(set.Parameters.Select(Bind).ToArray(), draft, context, !signature.IsAdvanced, ref active))
+            {
+                continue;
+            }
+
+            compatible.Add(new(set.Name, FormatSyntax(name, set.Parameters), set.IsDefault, active, set.Parameters));
+        }
+
+        return compatible.Count == 0 ? null : new(name, context.InvocationName, null, compatible.AsReadOnly(),
+            Math.Max(0, compatible.FindIndex(static set => set.IsDefault)), CommandSignatureSource.EditorDraft);
     }
 
     private static BindingParameter ToBindingParameter(CommandParameterInfo parameter) =>
@@ -88,7 +102,8 @@ internal static class StaticCommandSignatures
             parameter.Position < 0 ? null : parameter.Position, parameter.Aliases,
             parameter.ValueFromRemainingArguments);
 
-    private static DraftArguments ReadArguments(CommandSignatureContext context, BindingParameter[] parameters)
+    private static DraftArguments ReadArguments(
+        CommandSignatureContext context, BindingParameter[] parameters, bool draftAdvanced = false)
     {
         var draft = new DraftArguments();
         var elements = context.Command.CommandElements;
@@ -112,7 +127,7 @@ internal static class StaticCommandSignatures
                     continue;
                 }
 
-                var match = ResolveParameter(parameters, named.ParameterName);
+                var match = ResolveParameter(parameters, named.ParameterName, draftAdvanced);
                 if (match is null)
                 {
                     // A partial, ambiguous, or dynamic option may consume the next argument.
@@ -160,7 +175,7 @@ internal static class StaticCommandSignatures
         return draft;
     }
 
-    private static BindingParameter? ResolveParameter(BindingParameter[] parameters, string name)
+    private static BindingParameter? ResolveParameter(BindingParameter[] parameters, string name, bool draftAdvanced)
     {
         var exact = Array.Find(parameters, parameter => NameComparer.Equals(parameter.Name, name));
         if (exact is not null)
@@ -172,6 +187,13 @@ internal static class StaticCommandSignatures
         if (exact is not null)
         {
             return exact;
+        }
+
+        // Draft cards contain declared parameters only, but engine-added names
+        // and aliases can still make a would-be declaration prefix ambiguous.
+        if (draftAdvanced && DraftFunctionSignature.CouldMatchCommonParameter(name))
+        {
+            return null;
         }
 
         // Abbreviations are resolved across the command, not independently in each set.

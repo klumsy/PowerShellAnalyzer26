@@ -80,8 +80,8 @@ public sealed partial class PowerShellSession
             // An unresolved or cyclic live alias still masks a same-name draft declaration.
             var command = ResolveSignatureCommand(context.InvocationName, cancellationToken, out var isAlias);
             var help = !isAlias && context.DraftFunction is { } draft &&
-                DraftFunctionSignature.TryRead(draft, cancellationToken, out var parameters)
-                ? StaticCommandSignatures.ProjectDraft(draft.Name, parameters, context)
+                DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
+                ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
                 : command is null ? null : StaticCommandSignatures.Project(command, context, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)

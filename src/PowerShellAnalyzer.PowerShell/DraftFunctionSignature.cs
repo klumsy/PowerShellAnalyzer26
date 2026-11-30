@@ -4,8 +4,16 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class DraftFunctionSignature
+internal sealed record DraftFunctionSignature(
+    IReadOnlyList<DraftFunctionSignature.ParameterSet> Sets,
+    IReadOnlyDictionary<string, string[]> Aliases,
+    bool IsAdvanced)
 {
+    private const string AllSets = "__AllParameterSets";
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+    private static readonly string[] CommonParameterAliases =
+        ["vb", "db", "ea", "wa", "infa", "proga", "ev", "wv", "iv", "ov", "ob", "pv"];
+
     // These spellings describe syntax, not resolved types. Never ask the AST for
     // StaticType or compile a script block just to read a draft declaration.
     private static readonly Dictionary<string, string> BuiltInTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -17,55 +25,215 @@ internal static class DraftFunctionSignature
         ["switch"] = nameof(SwitchParameter)
     };
 
-    public static bool TryRead(FunctionDefinitionAst definition, CancellationToken cancellationToken,
-        out CommandSignatureParameter[] parameters)
+    public static DraftFunctionSignature? Read(FunctionDefinitionAst definition, CancellationToken cancellationToken)
     {
-        parameters = [];
         var body = definition.Body;
         var paramBlock = body.ParamBlock;
-        if (body.DynamicParamBlock is not null || body.Attributes.Count > 0 || paramBlock?.Attributes.Count > 0)
+        if (body.DynamicParamBlock is not null || body.Attributes.Count > 0 ||
+            paramBlock is not null && definition.Parameters is not null)
+        {
+            return null;
+        }
+
+        var isAdvanced = false;
+        var positionalBinding = true;
+        string? defaultSet = null;
+        if (paramBlock?.Attributes is { Count: > 0 } attributes)
+        {
+            if (attributes is not [var binding] || !IsAttribute(binding, "CmdletBinding") ||
+                binding.PositionalArguments.Count != 0 || !UniqueArguments(binding))
+            {
+                return null;
+            }
+
+            isAdvanced = true;
+            foreach (var argument in binding.NamedArguments)
+            {
+                switch (argument.ArgumentName.ToUpperInvariant())
+                {
+                    case "DEFAULTPARAMETERSETNAME" when ReadString(argument) is { } name &&
+                        !string.IsNullOrWhiteSpace(name) && !Names.Equals(name, AllSets):
+                        defaultSet = name;
+                        break;
+                    case "POSITIONALBINDING" when ReadBoolean(argument) is { } enabled:
+                        positionalBinding = enabled;
+                        break;
+                    default:
+                        return null;
+                }
+            }
+        }
+
+        var parameters = new List<DeclaredParameter>();
+        var spellings = new HashSet<string>(Names);
+        foreach (var ast in (paramBlock?.Parameters ?? definition.Parameters)?.AsEnumerable() ?? [])
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var parameter = ReadParameter(ast);
+            if (parameter is null || !spellings.Add(parameter.Name) || !parameter.Aliases.All(spellings.Add))
+            {
+                return null;
+            }
+
+            parameters.Add(parameter);
+            isAdvanced |= parameter.Bindings.Count != 0;
+        }
+
+        if (isAdvanced && spellings.Any(spelling =>
+            Cmdlet.CommonParameters.Contains(spelling) || CommonParameterAliases.Contains(spelling, Names)))
+        {
+            return null;
+        }
+
+        var namedSets = parameters.SelectMany(static parameter => parameter.Bindings.Keys)
+            .Where(static name => name != AllSets).Distinct(StringComparer.Ordinal).ToList();
+        // Different casing can produce a separate runtime set. Don't guess at intent.
+        if (namedSets.Count > 32 || namedSets.Distinct(Names).Count() != namedSets.Count ||
+            defaultSet is not null && namedSets.Count != 0 && !namedSets.Contains(defaultSet, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
+        // An explicit position or any named Parameter set disables the compiler's
+        // automatic positions everywhere, even in a different set.
+        var inferPositions = positionalBinding && namedSets.Count == 0 &&
+            !parameters.Any(static parameter => parameter.Bindings.Values.Any(static binding => binding.Position is not null));
+        if (namedSets.Count == 0)
+        {
+            namedSets.Add(defaultSet ?? AllSets);
+        }
+
+        var sets = new List<ParameterSet>(namedSets.Count);
+        foreach (var set in namedSets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var models = new List<CommandSignatureParameter>(parameters.Count);
+            var occupied = new HashSet<int>();
+            var nextPosition = 0;
+            foreach (var parameter in parameters)
+            {
+                if (!parameter.Bindings.TryGetValue(set, out var binding) &&
+                    !parameter.Bindings.TryGetValue(AllSets, out binding) &&
+                    parameter.Bindings.Count != 0)
+                {
+                    continue;
+                }
+
+                var position = inferPositions && parameter.Type != nameof(SwitchParameter)
+                    ? nextPosition++ : binding.Position;
+                if (position is int index && !occupied.Add(index))
+                {
+                    return null;
+                }
+
+                models.Add(new(parameter.Name, parameter.Type, binding.Mandatory, position, binding.Pipeline));
+            }
+
+            sets.Add(new(set, set == defaultSet || !isAdvanced, isAdvanced
+                ? models.OrderBy(static parameter => parameter.Position ?? int.MaxValue).ToArray()
+                : models.ToArray()));
+        }
+
+        return new(sets, parameters.ToDictionary(static parameter => parameter.Name,
+            static parameter => parameter.Aliases, Names), isAdvanced);
+    }
+
+    public static bool CouldMatchCommonParameter(string prefix) =>
+        Cmdlet.CommonParameters.Concat(CommonParameterAliases)
+            .Any(name => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    private static DeclaredParameter? ReadParameter(ParameterAst parameter)
+    {
+        var name = parameter.Name.VariablePath;
+        if (!name.IsUnqualified || !IsLiteralDefault(parameter.DefaultValue))
+        {
+            return null;
+        }
+
+        string? type = null;
+        var bindings = new Dictionary<string, ParameterBinding>(Names);
+        var aliases = new List<string>();
+        foreach (var attribute in parameter.Attributes)
+        {
+            switch (attribute)
+            {
+                case TypeConstraintAst constraint when type is null && DescribeType(constraint.TypeName) is { } described:
+                    type = described;
+                    break;
+                case AttributeAst declaration when IsAttribute(declaration, "Parameter") &&
+                    ReadBinding(declaration, out var set, out var binding) && bindings.TryAdd(set, binding):
+                    break;
+                case AttributeAst declaration when IsAttribute(declaration, "Alias") &&
+                    declaration.NamedArguments.Count == 0 && declaration.PositionalArguments.Count > 0 &&
+                    declaration.PositionalArguments.All(static arg =>
+                        arg is StringConstantExpressionAst literal && IsSimpleAlias(literal.Value)):
+                    aliases.AddRange(declaration.PositionalArguments.Cast<StringConstantExpressionAst>().Select(static arg => arg.Value));
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return new(name.UserPath, type ?? nameof(Object), bindings, aliases.ToArray());
+    }
+
+    private static bool ReadBinding(AttributeAst attribute, out string set, out ParameterBinding binding)
+    {
+        set = AllSets;
+        binding = default;
+        if (attribute.PositionalArguments.Count != 0 || !UniqueArguments(attribute))
         {
             return false;
         }
 
-        var declaration = paramBlock?.Parameters ?? definition.Parameters;
-        if (declaration is null)
+        int? position = null;
+        var mandatory = false;
+        var pipeline = false;
+        foreach (var argument in attribute.NamedArguments)
         {
-            return true;
+            switch (argument.ArgumentName.ToUpperInvariant())
+            {
+                case "PARAMETERSETNAME" when ReadString(argument) is { } name && !string.IsNullOrWhiteSpace(name):
+                    set = Names.Equals(name, AllSets) ? AllSets : name;
+                    break;
+                case "POSITION" when !argument.ExpressionOmitted &&
+                    argument.Argument is ConstantExpressionAst { Value: int index } && index >= 0:
+                    position = index;
+                    break;
+                case "MANDATORY" when ReadBoolean(argument) is { } required:
+                    mandatory = required;
+                    break;
+                case "VALUEFROMPIPELINE" or "VALUEFROMPIPELINEBYPROPERTYNAME" when ReadBoolean(argument) is { } enabled:
+                    pipeline |= enabled;
+                    break;
+                default:
+                    return false;
+            }
         }
 
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var result = new List<CommandSignatureParameter>(declaration.Count);
-        var position = 0;
-        foreach (var parameter in declaration)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var name = parameter.Name.VariablePath;
-            if (!name.IsUnqualified || !names.Add(name.UserPath) ||
-                !IsLiteralDefault(parameter.DefaultValue))
-            {
-                return false;
-            }
-
-            var type = parameter.Attributes switch
-            {
-                [] => nameof(Object),
-                [TypeConstraintAst constraint] => DescribeType(constraint.TypeName),
-                _ => null
-            };
-            if (type is null)
-            {
-                return false;
-            }
-
-            var isSwitch = type == nameof(SwitchParameter);
-            result.Add(new CommandSignatureParameter(
-                name.UserPath, type, IsMandatory: false, isSwitch ? null : position++, TakesPipelineInput: false));
-        }
-
-        parameters = result.ToArray();
+        binding = new(position, mandatory, pipeline);
         return true;
     }
+
+    private static bool IsAttribute(AttributeAst attribute, string name) =>
+        attribute.TypeName is TypeName { AssemblyName: null or "" } type &&
+        (Names.Equals(type.Name, name) || Names.Equals(type.Name, name + "Attribute")) &&
+        Names.Equals(type.Name, type.Extent.Text);
+
+    private static bool UniqueArguments(AttributeAst attribute) =>
+        attribute.NamedArguments.Select(static argument => argument.ArgumentName).Distinct(Names).Count() ==
+        attribute.NamedArguments.Count;
+
+    private static string? ReadString(NamedAttributeArgumentAst argument) =>
+        !argument.ExpressionOmitted && argument.Argument is StringConstantExpressionAst literal ? literal.Value : null;
+
+    private static bool? ReadBoolean(NamedAttributeArgumentAst argument) => argument.ExpressionOmitted ? true :
+        argument.Argument is VariableExpressionAst { VariablePath.IsUnqualified: true } variable
+            ? variable.VariablePath.UserPath.ToUpperInvariant() switch { "TRUE" => true, "FALSE" => false, _ => null }
+            : null;
+
+    private static bool IsSimpleAlias(string value) => value.Length != 0 && char.IsLetter(value[0]) &&
+        value.All(static ch => char.IsLetterOrDigit(ch) || ch is '_' or '-');
 
     private static string? DescribeType(ITypeName typeName) => typeName switch
     {
@@ -84,4 +252,10 @@ internal static class DraftFunctionSignature
             variable.VariablePath.UserPath.Equals("null", StringComparison.OrdinalIgnoreCase),
         _ => false
     };
+
+    public sealed record ParameterSet(string Name, bool IsDefault, CommandSignatureParameter[] Parameters);
+
+    private sealed record DeclaredParameter(string Name, string Type, Dictionary<string, ParameterBinding> Bindings, string[] Aliases);
+
+    private readonly record struct ParameterBinding(int? Position, bool Mandatory, bool Pipeline);
 }

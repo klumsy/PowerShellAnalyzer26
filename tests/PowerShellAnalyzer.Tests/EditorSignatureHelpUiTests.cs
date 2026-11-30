@@ -23,7 +23,7 @@ public sealed class EditorSignatureHelpUiTests
     private const string Draft = Prefix + " | Out-String\n# keep this too";
 
     [AvaloniaFact]
-    public async Task ShortcutLabelsSignatureFromTheUnsavedBufferWithoutExecutingOrEditingIt()
+    public async Task ShortcutBrowsesAdvancedDraftSetsWithoutExecutingOrEditingTheBuffer()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         shell.Window.Width = 1024;
@@ -32,13 +32,18 @@ public sealed class EditorSignatureHelpUiTests
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
         const string beforeCaret = """
             function Get-PsaDraftWidget {
-                param([string]$Name, [switch]$Force)
+                [CmdletBinding(DefaultParameterSetName = 'ByName')]
+                param(
+                    [Parameter(ParameterSetName = 'ByName', Mandatory, Position = 0, ValueFromPipeline)][string]$Name,
+                    [Parameter(ParameterSetName = 'ById', Position = 0)][int]$Id,
+                    [switch]$Force
+                )
                 throw 'The function must not run'
             }
 
-            Get-PsaDraftWidget -Name 'sample'
+            Get-PsaDraftWidget 'sample'
             """;
-        const string draft = beforeCaret + " | Out-String\n# leave this here";
+        const string draft = beforeCaret + " -Force | Out-String\n# leave this here";
         var document = shell.ViewModel.SelectedDocument!;
         document.Text = draft;
         document.CaretOffset = beforeCaret.Length;
@@ -52,12 +57,19 @@ public sealed class EditorSignatureHelpUiTests
         var origin = card.FindControl<TextBlock>("SignatureOrigin")!;
         Assert.Equal("Editor draft", origin.Text);
         Assert.True(origin.IsVisible && origin.Bounds.Height > 0);
+        Assert.Equal("ByName (default)", card.FindControl<TextBlock>("SignatureSetLabel")!.Text);
         Assert.Equal("-Name", card.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
+        Assert.Contains("Accepts pipeline input", card.GetVisualDescendants().OfType<TextBlock>()
+            .Single(text => text.Text?.StartsWith("String | Required", StringComparison.Ordinal) == true).Text);
         Assert.Contains("[-Force]", card.FindControl<TextBlock>("SignatureSyntax")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-draft-signature-help.png", shell.ContentRoot)));
+
+        Press(shell, Key.PageDown, PhysicalKey.PageDown);
+        await UiTestHost.WaitForAsync(() => card.FindControl<TextBlock>("SignatureSetLabel")!.Text == "ById");
+        Assert.Equal("-Id", card.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
         Assert.Equal(draft, document.Text);
         Assert.Equal(beforeCaret.Length, document.CaretOffset);
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-draft-signature-help.png", shell.ContentRoot)));
     }
 
     [AvaloniaFact]

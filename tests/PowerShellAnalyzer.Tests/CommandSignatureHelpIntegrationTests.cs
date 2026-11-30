@@ -75,6 +75,154 @@ public sealed class CommandSignatureHelpIntegrationTests
     }
 
     [Fact]
+    public async Task EditorProjectsCompatibleAdvancedSetsAndTracksTheArgumentAtTheCaret()
+    {
+        await using var session = new PowerShellSession("draft-signature-advanced");
+        const string command = "Invoke-PsaSignature";
+        string InDraft(string arguments) => DefineTarget + "\n" + command + " " + arguments;
+
+        var initial = Assert.IsType<CommandSignatureHelp>(await RequestAsync(session, InDraft("^"), editor: true));
+        Assert.Equal(CommandSignatureSource.EditorDraft, initial.Source);
+        Assert.Equal(2, initial.Signatures.Count);
+        var byName = initial.Signatures[initial.SelectedIndex];
+        Assert.Equal("ByName", byName.Name);
+        Assert.True(byName.IsDefault);
+        Assert.Equal("Name", byName.ActiveParameter);
+        Assert.Equal(
+            [new("Name", "String", true, 0, true), new("Tail", "String[]", false, 2, false),
+                new("Flag", "SwitchParameter", false, null, false)],
+            byName.Parameters);
+        var byId = Assert.Single(initial.Signatures, set => set.Name == "ById");
+        Assert.Equal("Id", byId.ActiveParameter);
+        Assert.Contains(new CommandSignatureParameter("Id", "Int32", true, 0, true), byId.Parameters);
+
+        foreach (var (arguments, setName, active) in new[]
+        {
+            ("-la^bel value -Flag -Tail suffix", "ByName", "Name"),
+            ("-Label:va^lue -Flag -Tail suffix", "ByName", "Name"),
+            ("-Label value -Fl^ag -Tail suffix", "ByName", "Flag"),
+            ("first^ -Id 42 -Flag", "ById", "Tail"),
+            ("-Id 42 first,^", "ById", "Tail"),
+            ("-Id 42 -Tail su^ffix -Flag", "ById", "Tail")
+        })
+        {
+            var help = await RequestAsync(session, InDraft(arguments), editor: true);
+            var set = Assert.Single(help!.Signatures);
+            Assert.Equal(setName, set.Name);
+            Assert.Equal(active, set.ActiveParameter);
+        }
+
+        foreach (var arguments in new[] { "-^", "-Unknown value ^", "@values ^" })
+        {
+            var help = await RequestAsync(session, InDraft(arguments), editor: true);
+            Assert.Equal(2, help!.Signatures.Count);
+            Assert.All(help.Signatures, set => Assert.Null(set.ActiveParameter));
+        }
+
+        foreach (var arguments in new[] { "-Id 42 -Name x^", "-Name x -Label y^", "-Id 42 one two^" })
+        {
+            Assert.Null(await RequestAsync(session, InDraft(arguments), editor: true));
+        }
+
+        Assert.Null(await RequestAsync(session, InDraft("-Name ^")));
+        var live = await RequestAsync(session, command + " ^", editor: true);
+        Assert.Null(live);
+        await RunAsync(session, DefineTarget);
+        live = await HelpAsync(session, command + " ^");
+        foreach (var draftSet in initial.Signatures)
+        {
+            var liveSet = Assert.Single(live.Signatures, set => set.Name == draftSet.Name);
+            Assert.Equal(liveSet.IsDefault, draftSet.IsDefault);
+            Assert.Equal(liveSet.Parameters.Where(parameter => draftSet.Parameters.Any(draft => draft.Name == parameter.Name)),
+                draftSet.Parameters);
+        }
+    }
+
+    [Fact]
+    public async Task EditorUsesPerSetMetadataOverridesWithoutInventingPositions()
+    {
+        await using var session = new PowerShellSession("draft-signature-per-set");
+        const string definition = """
+            function Get-PsaDraft {
+                [CmdletBinding(PositionalBinding = $false, DefaultParameterSetName = "Second")]
+                param(
+                    [Parameter(Mandatory, ValueFromPipeline)]
+                    [Parameter(ParameterSetName = 'First', Mandatory = $false, Position = 4,
+                        ValueFromPipeline = $false, ValueFromPipelineByPropertyName = $true)]
+                    [string]$Value,
+                    [Parameter(ParameterSetName = 'First')][switch]$First,
+                    [Parameter(ParameterSetName = 'Second')][switch]$Second,
+                    [int]$Extra
+                )
+            }
+            """;
+        async Task<CommandSignatureHelp?> Request(string arguments) =>
+            await RequestAsync(session, definition + "\nGet-PsaDraft " + arguments, editor: true);
+
+        var help = Assert.IsType<CommandSignatureHelp>(await Request("^"));
+        Assert.Equal(2, help.Signatures.Count);
+        Assert.Equal("Second", help.Signatures[help.SelectedIndex].Name);
+        var first = Assert.Single(help.Signatures, set => set.Name == "First");
+        Assert.Contains(new CommandSignatureParameter("Value", "String", false, 4, true), first.Parameters);
+        var second = Assert.Single(help.Signatures, set => set.Name == "Second");
+        Assert.Contains(new CommandSignatureParameter("Value", "String", true, null, true), second.Parameters);
+        Assert.Null(second.ActiveParameter);
+        Assert.All(help.Signatures, set => Assert.Null(Assert.Single(set.Parameters, p => p.Name == "Extra").Position));
+        var positional = Assert.Single((await Request("ex^ample"))!.Signatures);
+        Assert.Equal("First", positional.Name);
+        Assert.Equal("Value", positional.ActiveParameter);
+        Assert.Null(await Request("-Second ex^ample"));
+    }
+
+    [Theory]
+    [InlineData("param([Parameter(Mandatory)]$Value, [switch]$Flag)", 0)]
+    [InlineData("[CmdletBinding()] param($Value, [switch]$Flag)", 0)]
+    [InlineData("[CmdletBinding(PositionalBinding = $false)] param($Value, [switch]$Flag)", null)]
+    [InlineData("param([Parameter(Position = 2)][switch]$Flag, $Value)", null)]
+    [InlineData("param([Parameter(ParameterSetName = 'Only')]$Value, [switch]$Flag)", null)]
+    public async Task EditorInfersPositionsOnlyWhenPowerShellWould(string body, int? position)
+    {
+        await using var session = new PowerShellSession("draft-signature-inferred-positions");
+        var definition = $"function Get-PsaDraft {{ {body} }}";
+        var help = Assert.IsType<CommandSignatureHelp>(
+            await RequestAsync(session, definition + "\nGet-PsaDraft ^", editor: true));
+        var set = Assert.Single(help.Signatures);
+        Assert.Equal(position, Assert.Single(set.Parameters, parameter => parameter.Name == "Value").Position);
+        await RunAsync(session, definition);
+        var live = Assert.Single((await HelpAsync(session, "Get-PsaDraft ^")).Signatures);
+        Assert.Equal(live.ActiveParameter, set.ActiveParameter);
+        Assert.Equal(live.Parameters.Where(parameter => parameter.Name is "Value" or "Flag").OrderBy(parameter => parameter.Name),
+            set.Parameters.OrderBy(parameter => parameter.Name));
+    }
+
+    [Fact]
+    public async Task EditorDoesNotHighlightAmbiguousAliasesOrCommonParameterPrefixes()
+    {
+        await using var session = new PowerShellSession("draft-signature-ambiguous");
+        const string definition = """
+            function Get-PsaDraft {
+                [CmdletBinding()]
+                param([Alias('Label', 'Title', 'Warn')][string]$Name, [string]$Language, [string]$VerboseLabel)
+            }
+            """;
+        foreach (var (arguments, expected) in new (string, string?)[]
+        {
+            ("-La^ value", null),
+            ("-Verb^ value", null),
+            ("-War^ value", null),
+            ("-Warn^ value", "Name"),
+            ("-La^bel value", "Name"),
+            ("-Tit^ value", "Name"),
+            ("-Verbosel^ value", "VerboseLabel"),
+            ("-Verbose -Name ^", "Name")
+        })
+        {
+            var help = await RequestAsync(session, definition + "\nGet-PsaDraft " + arguments, editor: true);
+            Assert.Equal(expected, Assert.Single(help!.Signatures).ActiveParameter);
+        }
+    }
+
+    [Fact]
     public async Task DraftResolutionDoesNotOverrideLiveAliasesOrFollowThemIntoTheDraft()
     {
         await using var session = new PowerShellSession("draft-signature-aliases");
@@ -132,11 +280,31 @@ public sealed class CommandSignatureHelpIntegrationTests
     [InlineData("param($Name = $(++$global:psaDraftEffects))")]
     [InlineData("param($Name = \"$($global:psaDraftEffects++)\")")]
     [InlineData("param($Name) dynamicparam { ++$global:psaDraftEffects }")]
+    [InlineData("[System.Management.Automation.CmdletBinding()] param($Name)")]
+    [InlineData("[CmdletBinding(SupportsShouldProcess)] param($Name)")]
+    [InlineData("[CmdletBinding(PositionalBinding = 1)] param($Name)")]
+    [InlineData("[CmdletBinding(DefaultParameterSetName = \"$($global:psaDraftEffects++)\")] param($Name)")]
+    [InlineData("[CmdletBinding(DefaultParameterSetName = 'Missing')] param([Parameter(ParameterSetName = 'Actual')]$Name)")]
+    [InlineData("param([System.Management.Automation.Parameter()]$Name)")]
+    [InlineData("param([Parameter(Position = '0')]$Name)")]
+    [InlineData("param([Parameter(ValueFromRemainingArguments)]$Name)")]
+    [InlineData("param([Parameter(Mandatory, Mandatory = $false)]$Name)")]
+    [InlineData("param([Parameter(ParameterSetName = 'One')][Parameter(ParameterSetName = 'One')]$Name)")]
+    [InlineData("param([Parameter(ParameterSetName = 'One')]$Name, [Parameter(ParameterSetName = 'one')]$Other)")]
+    [InlineData("param([Parameter(Position = 0)]$Name, [Parameter(Position = 0, ParameterSetName = 'Other')]$Other)")]
+    [InlineData("param([Alias(\"$($global:psaDraftEffects++)\")]$Name)")]
+    [InlineData("param([Alias('Other')]$Name, $Other)")]
+    [InlineData("param([Parameter()][Alias('vb')]$Name)")]
     public async Task UnsupportedMetadataIsNotEvaluatedOrOfferedAsDraftSyntax(string body)
     {
         await using var session = new PowerShellSession("draft-signature-unsafe");
         await RunAsync(session, "$global:psaDraftEffects = 0");
-        Assert.Null(await RequestAsync(session, $"function Get-PsaDraft {{ {body} }}; Get-PsaDraft -Name ^", editor: true));
+        var source = $"function Get-PsaDraft {{ {body} }}; Get-PsaDraft -Name ^";
+        Assert.Null(await RequestAsync(session, source, editor: true));
+        await RunAsync(session, "function Get-PsaDraft { param([string]$LiveName) }");
+        var fallback = Assert.IsType<CommandSignatureHelp>(await RequestAsync(session, source, editor: true));
+        Assert.Equal(CommandSignatureSource.Runspace, fallback.Source);
+        Assert.Equal("LiveName", Assert.Single(Assert.Single(fallback.Signatures).Parameters).Name);
         await RunAsync(session, "if ($global:psaDraftEffects -ne 0) { throw 'Draft metadata was evaluated' }");
     }
 
