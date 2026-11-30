@@ -65,6 +65,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
         IScriptParseService scriptParseService,
         IFunctionHelpScaffoldService functionHelpScaffoldService,
+        IOwnedScriptDebugLauncher ownedScriptDebugLauncher,
         string artifactRoot,
         bool persistBreakpoints = false)
     {
@@ -83,6 +84,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;
         _editorAliasPreferenceStore = editorAliasPreferenceStore;
+        _ownedScriptDebugLauncher = ownedScriptDebugLauncher;
         _persistBreakpoints = persistBreakpoints;
 
         RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, CanExecuteAgainstRunspace);
@@ -466,6 +468,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task DisposeCoreAsync()
     {
         _isDisposing = true;
+        var ownedCleanup = Task.CompletedTask;
         if (_uiDispatcher.CheckAccess())
         {
             StopWorkspaceWork();
@@ -474,23 +477,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await _uiDispatcher.InvokeAsync(StopWorkspaceWork);
         }
-        _commandCompletionRefresh?.Cancel();
-        foreach (var runspace in Runspaces)
+        try
         {
-            runspace.HelpRequest?.Cancel();
-            CancelInspectorInspection(runspace);
-            CancelRichOutputTimer(runspace);
-            RetireResultHistory(runspace);
+            await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite).ConfigureAwait(false);
         }
-        await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite).ConfigureAwait(false);
-        await _sessionManager.DisposeAsync().ConfigureAwait(false);
+        finally
+        {
+            await _sessionManager.DisposeAsync().ConfigureAwait(false);
+        }
 
         void StopWorkspaceWork()
         {
+            ownedCleanup = StopOwnedScriptDebuggerAsync();
+            _commandCompletionRefresh?.Cancel();
             StopDocumentParsing();
             RefreshFileExplorerCommand.Cancel();
             foreach (var runspace in Runspaces)
             {
+                runspace.HelpRequest?.Cancel();
+                CancelInspectorInspection(runspace);
+                CancelRichOutputTimer(runspace);
+                RetireResultHistory(runspace);
                 runspace.FinishPendingDebuggerCommand();
                 CancelProviderPropertiesRequest(runspace);
             }

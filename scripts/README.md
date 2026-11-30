@@ -19,6 +19,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `97-Tracepoints-Demo.ps1`: press `F9` on the marked object expression in `Invoke-StationScan`. Select that breakpoint in **Debug > Breakpoints** and configure a tracepoint with message `Station scan` and variables `station, latencyMs, state`. Press `F5`, then open **Results Explorer > Trace** to compare the three captures. Turn off Trace to see the unchanged pipeline output.
 - `98-Debugger-Locals-Demo.ps1`: press `F9` on both marked `$null = $state` lines. Press `F5` to stop at the starting values, then `F5` again to see amber dots on `latencyMs` and `state` in **Debugger > Locals**. Select either row and use **View Value** to see its previous capture. Continue to the next call to see the highlights reset for that invocation.
 - `99-Debugger-Pause-Demo.ps1`: press `F5` with no breakpoints, then choose **Debug > Pause** while the sensor sweep is running. The request waits for the current sleep to finish. Inspect `$reading` before the `State` assignment, step with `F10`, and continue with `F5` to see the completed records in Results Explorer.
+- The same saved script works with **Debug > Start Owned Script Debugger**. Confirm its path, step through the first statements, then choose **Detach**. The sweep finishes in the separate tool window's Output pane. Its variables and output do not enter your workbench runspace.
 
 Recommended first file:
 

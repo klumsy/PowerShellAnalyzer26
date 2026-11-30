@@ -174,6 +174,10 @@
                           ToggleType="CheckBox" IsChecked="{Binding SelectedRunspace.WorkspaceBreakpointsMuted, Mode=OneWay}"
                           Command="{Binding ToggleWorkspaceBreakpointMuteCommand}"/>
                 <MenuItem x:Name="LocalRunspacesMenuItem" Header="Local Runspaces..." Click="OnLocalRunspacesMenuItemClick"/>
+                <MenuItem x:Name="StartOwnedScriptDebuggerMenuItem" Header="Start Owned Script Debugger..."
+                          Click="OnStartOwnedScriptDebuggerClick"/>
+                <MenuItem x:Name="ShowOwnedScriptDebuggerMenuItem" Header="Show Owned Script Debugger"
+                          IsEnabled="{Binding !!OwnedScriptDebugger}" Click="OnShowOwnedScriptDebuggerClick"/>
                 <MenuItem x:Name="QuickWatchMenuItem" Header="Quick Watch..." InputGesture="Shift+F9"
                           IsEnabled="{Binding CanOpenQuickWatch}" Click="OnQuickWatchMenuItemClick"/>
                 <MenuItem Header="Toggle Property Pane" Command="{Binding TogglePropertyPaneCommand}" InputGesture="F4"/>

@@ -1,0 +1,46 @@
+using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInspection) : IOwnedScriptDebugLauncher
+{
+    public Task<IOwnedScriptDebugInvocation> LaunchAsync(string sourcePath, string expectedSource, CancellationToken ownerCancellation) =>
+        Task.Run<IOwnedScriptDebugInvocation>(async () =>
+        {
+            ownerCancellation.ThrowIfCancellationRequested();
+            var session = new PowerShellSession("Owned script", objectInspection);
+            try
+            {
+                var invocation = session.PrepareOwnedDebugInvocation(sourcePath, expectedSource);
+                var lease = invocation is null ? null : session.TryAcquireOwnedDebugLease(invocation, invocation.Identity);
+                if (lease is null)
+                {
+                    throw new InvalidOperationException("The private runspace could not reserve the debugger invocation.");
+                }
+
+                var events = await session.ExecuteOwnedDebugInvocationAsync(lease.Invocation, ownerCancellation).ConfigureAwait(false);
+                return new Handle(session, lease, events);
+            }
+            catch
+            {
+                await session.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }, ownerCancellation);
+
+    private sealed class Handle(
+        PowerShellSession session, PowerShellSession.OwnedDebugLease lease, ChannelReader<SessionEvent> events)
+        : IOwnedScriptDebugInvocation
+    {
+        public ChannelReader<SessionEvent> Events => events;
+
+        public Task<bool> TryResumeAsync(long stopId, DebugResumeActionKind action) =>
+            Task.Run(() => lease.TryResume(stopId, action));
+
+        public Task<bool> TryDetachAsync(long? stopId) => Task.Run(() => lease.TryDetach(stopId));
+
+        public ValueTask DisposeAsync() => session.DisposeAsync();
+    }
+}

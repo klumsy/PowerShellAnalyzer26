@@ -75,6 +75,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
         if (_propertiesDockRunspace is not null)
         {
@@ -92,6 +93,11 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CloseOwnedScriptDebuggerWindow();
+        if (!ReferenceEquals(_trackedViewModel, DataContext))
+        {
+            RetireOwnedScriptDebugger(_trackedViewModel);
+        }
         CloseWorkspaceQuickOpen();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;

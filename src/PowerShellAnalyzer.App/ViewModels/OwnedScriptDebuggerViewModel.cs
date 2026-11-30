@@ -1,0 +1,364 @@
+using System.Text;
+using Avalonia.Threading;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed class OwnedScriptDebuggerViewModel(
+    IOwnedScriptDebugLauncher launcher, string sourcePath, string sourceText, Func<bool> canLaunchSource)
+    : ViewModelBase, IAsyncDisposable
+{
+    private const int LogLimit = 32_768;
+    private const int BatchSize = 64;
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly StringBuilder _log = new();
+    private IOwnedScriptDebugInvocation? _invocation;
+    private Task? _execution;
+    private Task? _disposal;
+    private Phase _phase;
+    private bool _verifiedEntry;
+    private bool _actionPending;
+    private volatile bool _closing;
+
+    public string SourcePath { get; } = sourcePath;
+    public string SourceName => Path.GetFileName(SourcePath);
+    public string Status { get; private set; } = "Ready to start";
+    public string Notice { get; private set; } = "The saved script will run in a separate PowerShell session.";
+    public string Output { get; private set; } = string.Empty;
+    public string SourcePreview { get; private set; } = string.Empty;
+    public string Location { get; private set; } = "No verified stop yet";
+    public IReadOnlyList<Frame> Frames { get; private set; } = [];
+    public IReadOnlyList<Local> Locals { get; private set; } = [];
+    public long? StopId { get; private set; }
+    public bool CanLaunch => !_closing && _phase == Phase.Ready;
+    public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
+    public bool CanDetach => !_closing && !_actionPending && (CanResume || _phase == Phase.Running && _verifiedEntry);
+    internal bool CanReplace => _execution?.IsCompleted ?? true;
+    internal bool IsCleanupPending => !CanReplace || _disposal is { IsCompleted: false };
+
+    internal void Launch()
+    {
+        if (!CanLaunch)
+        {
+            return;
+        }
+
+        if (!canLaunchSource())
+        {
+            SetPhase(Phase.Finished, "Script changed", "Reopen the debugger with the current saved script.");
+            Publish();
+            return;
+        }
+
+        SetPhase(Phase.Starting, "Starting", "Waiting for the first verified script stop.");
+        _execution = Task.Run(() => ReadEventsAsync(_shutdown.Token));
+        Publish();
+    }
+
+    internal Task ResumeAsync(DebugResumeActionKind action) => CanResume && _invocation is { } invocation && StopId is { } id
+        ? RunActionAsync(() => invocation.TryResumeAsync(id, action), id, action, detach: false)
+        : Task.CompletedTask;
+
+    internal Task DetachAsync()
+    {
+        var id = StopId;
+        return CanDetach && _invocation is { } invocation
+            ? RunActionAsync(() => invocation.TryDetachAsync(id), id, action: null, detach: true)
+            : Task.CompletedTask;
+    }
+
+    private async Task RunActionAsync(Func<Task<bool>> apply, long? expectedStop, DebugResumeActionKind? action, bool detach)
+    {
+        _actionPending = true;
+        Publish();
+        try
+        {
+            var accepted = await apply();
+            if (_closing || _phase == Phase.Finished)
+            {
+                return;
+            }
+            if (!accepted)
+            {
+                Notice = "The invocation or stop changed before the request. Nothing was applied.";
+            }
+            else if (detach)
+            {
+                ClearStop();
+                SetPhase(Phase.Detached, "Detached", "The script is still running. Output continues here until it ends.");
+            }
+            else if (StopId == expectedStop)
+            {
+                ClearStop();
+                SetRunning(action);
+            }
+        }
+        catch (Exception error)
+        {
+            if (!_closing && _phase != Phase.Finished)
+            {
+                Notice = $"Could not apply debugger action: {error.Message}";
+            }
+        }
+        finally
+        {
+            _actionPending = false;
+            if (!_closing)
+            {
+                Publish();
+            }
+        }
+    }
+
+    private async Task ReadEventsAsync(CancellationToken token)
+    {
+        try
+        {
+            await using var invocation = await launcher.LaunchAsync(SourcePath, sourceText, token).ConfigureAwait(false);
+            await DispatchAsync(() =>
+            {
+                if (!_closing)
+                {
+                    _invocation = invocation;
+                }
+            }, token).ConfigureAwait(false);
+            var events = invocation.Events;
+            var batch = new List<(SessionEvent Event, CapturedStop? Capture)>(BatchSize);
+            while (await events.WaitToReadAsync(token).ConfigureAwait(false))
+            {
+                while (batch.Count < BatchSize && events.TryRead(out var sessionEvent))
+                {
+                    batch.Add((sessionEvent, sessionEvent is DebuggerStoppedEvent stopped ? CaptureStop(stopped.StopInfo) : null));
+                }
+
+                await DispatchAsync(() => ApplyEvents(batch), token).ConfigureAwait(false);
+                batch.Clear();
+            }
+
+            await DispatchAsync(() =>
+            {
+                _invocation = null;
+                if (!_closing && _phase != Phase.Finished)
+                {
+                    Fail("The PowerShell stream ended without an execution summary.");
+                }
+            }, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            // Shutdown may occur before a queued failure is shown.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_closing && !token.IsCancellationRequested)
+                {
+                    _invocation = null;
+                    Fail(error.Message);
+                }
+            });
+        }
+    }
+
+    private static Task DispatchAsync(Action action, CancellationToken token) =>
+        Dispatcher.UIThread.InvokeAsync(action, DispatcherPriority.Background, token).GetTask();
+
+    private void ApplyEvents(IEnumerable<(SessionEvent Event, CapturedStop? Capture)> events)
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        foreach (var (item, capture) in events)
+        {
+            switch (item)
+            {
+                case DebuggerStoppedEvent when capture is { StopId: > 0 } && _phase is not (Phase.Detached or Phase.Finished):
+                    ShowStop(capture);
+                    break;
+                case DebuggerResumedEvent resumed when _phase is not (Phase.Detached or Phase.Finished):
+                    ClearStop();
+                    SetRunning(resumed.Action);
+                    break;
+                case ConsoleTextReceivedEvent console:
+                    AppendLog(console.Text);
+                    break;
+                case ErrorReceivedEvent error:
+                    AppendLog(error.Text);
+                    break;
+                case WarningReceivedEvent warning:
+                    AppendLog($"WARNING: {warning.Text}");
+                    break;
+                case ConsoleClearedEvent:
+                    _log.Clear();
+                    break;
+                case ExecutionCompletedEvent completed:
+                    Finish(completed.Summary);
+                    break;
+            }
+        }
+
+        Output = _log.ToString();
+        Publish();
+    }
+
+    private static CapturedStop CaptureStop(DebugStopInfo stop)
+    {
+        var frame = stop.CallStack.FirstOrDefault(item => item.Index == stop.ActiveFrameIndex);
+        var location = $"{Path.GetFileName(stop.ScriptPath)}:{stop.Line}:{stop.Column}";
+        var excerpt = ReadExcerpt(frame?.DataTips?.SourceText, stop.Line);
+        var frames = stop.CallStack.Where(item => !item.IsHostInfrastructure)
+            .Take(128).Select(item => new Frame(
+                item.Index == stop.ActiveFrameIndex ? $"> {item.FunctionName}" : item.FunctionName,
+                item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty)).ToArray();
+        var locals = stop.Locals.Take(256).Select(item => new Local(item.Name, item.DisplayValue, item.TypeName)).ToArray();
+        return new CapturedStop(stop.StopId, location, excerpt, frames, locals);
+    }
+
+    private void ShowStop(CapturedStop stop)
+    {
+        _verifiedEntry = true;
+        StopId = stop.StopId;
+        Location = stop.Location;
+        SourcePreview = stop.Excerpt;
+        Frames = stop.Frames;
+        Locals = stop.Locals;
+        SetPhase(Phase.Paused, "Paused", $"Verified stop {stop.StopId}. Locals are captured values, not live evaluations.");
+    }
+
+    private void Finish(ExecutionSummary summary)
+    {
+        ClearStop();
+        if (summary.DebugSourceError is { Length: > 0 } sourceError)
+        {
+            SetPhase(Phase.Finished, "Could not verify source", sourceError);
+        }
+        else if (summary.WasStopped)
+        {
+            SetPhase(Phase.Finished, "Stopped", "The private PowerShell invocation was stopped.");
+        }
+        else
+        {
+            SetPhase(Phase.Finished, summary.Errors.Count == 0 ? "Completed" : "Completed with errors",
+                !_verifiedEntry ? "No verified script stop was reported. See output." :
+                $"{summary.OutputObjects.Count} outputs, {summary.Errors.Count} errors.");
+        }
+    }
+
+    private void SetRunning(DebugResumeActionKind? action) =>
+        SetPhase(action == DebugResumeActionKind.Stop ? Phase.Stopping : Phase.Running,
+            action == DebugResumeActionKind.Stop ? "Stopping" : "Running",
+            action == DebugResumeActionKind.Stop ? "Waiting for PowerShell to stop." : "Detach lets the invocation continue without its debugger.");
+
+    private void ClearStop()
+    {
+        StopId = null;
+        Frames = [];
+        Locals = [];
+    }
+
+    private void SetPhase(Phase phase, string status, string notice)
+    {
+        _phase = phase;
+        Status = status;
+        Notice = notice;
+    }
+
+    private void Fail(string error)
+    {
+        ClearStop();
+        SetPhase(Phase.Finished, "Could not debug script", error);
+        Publish();
+    }
+
+    private void AppendLog(string text)
+    {
+        if (text.Length >= LogLimit)
+        {
+            _log.Clear();
+            _log.Append(text.AsSpan(text.Length - LogLimit + 1));
+        }
+        else
+        {
+            _log.Append(text);
+        }
+
+        _log.Append('\n');
+        if (_log.Length > LogLimit)
+        {
+            _log.Remove(0, _log.Length - LogLimit);
+        }
+    }
+
+    private static string ReadExcerpt(string? text, int activeLine)
+    {
+        if (text is null || activeLine <= 0)
+        {
+            return string.Empty;
+        }
+
+        using var reader = new StringReader(text);
+        var preview = new StringBuilder();
+        for (var line = 1; line <= (long)activeLine + 2 && reader.ReadLine() is { } current; line++)
+        {
+            if (line >= activeLine - 2)
+            {
+                preview.Append(line == activeLine ? "> " : "  ").Append(line.ToString().PadLeft(4)).Append("  ");
+                preview.Append(current.Length <= 220 ? current : current[..217] + "...").AppendLine();
+            }
+        }
+        return preview.ToString().TrimEnd();
+    }
+
+    private void Publish() => OnPropertyChanged(string.Empty);
+
+    public ValueTask DisposeAsync() => new(_disposal ??= DisposeCoreAsync());
+
+    private async Task DisposeCoreAsync()
+    {
+        _closing = true;
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            BeginClose();
+        }
+        else
+        {
+            await Dispatcher.UIThread.InvokeAsync(BeginClose);
+        }
+        try
+        {
+            await _shutdown.CancelAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await (_execution ?? Task.CompletedTask).ConfigureAwait(false);
+            }
+            finally
+            {
+                _shutdown.Dispose();
+            }
+        }
+
+        void BeginClose()
+        {
+            _invocation = null;
+            ClearStop();
+            if (_phase != Phase.Finished)
+            {
+                SetPhase(Phase.Finished, "Closing", "The workbench is releasing the private session.");
+            }
+            Publish();
+        }
+    }
+
+    public sealed record Frame(string Name, string Location);
+    public sealed record Local(string Name, string Value, string Type);
+    private sealed record CapturedStop(
+        long StopId, string Location, string Excerpt, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals);
+    private enum Phase { Ready, Starting, Paused, Running, Detached, Stopping, Finished }
+}

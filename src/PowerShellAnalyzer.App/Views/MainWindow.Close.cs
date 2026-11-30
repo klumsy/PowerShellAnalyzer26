@@ -29,25 +29,23 @@ public partial class MainWindow
             return !canClose();
         }
 
-        if (DataContext is not MainWindowViewModel viewModel)
-        {
-            return false;
-        }
-
         if (_closeReviewPending)
         {
             _resumeApplicationQuit |= reason == WindowCloseReason.ApplicationShutdown;
             return true;
         }
 
-        if (_isWorkspacePickerOpen || viewModel.IsDocumentFileOperationInProgress)
+        var viewModel = DataContext as MainWindowViewModel;
+        if (viewModel is not null && (_isWorkspacePickerOpen || viewModel.IsDocumentFileOperationInProgress))
         {
             viewModel.StatusText = "Finish the current file operation, then try closing again.";
             return true;
         }
 
-        if (!viewModel.Documents.Any(document => document.IsDirty) &&
-            (!viewModel.IsProfileWritePending || reason == WindowCloseReason.OSShutdown))
+        var noDirtyDocuments = viewModel is null || !viewModel.Documents.Any(document => document.IsDirty);
+        var noPendingWork = viewModel is not { IsProfileWritePending: true } &&
+            viewModel is not { IsOwnedDebuggerCleanupPending: true } && _retiredOwnedDebuggerCleanup.IsCompleted;
+        if (noDirtyDocuments && (noPendingWork || reason == WindowCloseReason.OSShutdown))
         {
             return false;
         }
@@ -64,20 +62,35 @@ public partial class MainWindow
         return true;
     }
 
-    private async void ReviewAndCloseAsync(MainWindowViewModel viewModel)
+    private async void ReviewAndCloseAsync(MainWindowViewModel? viewModel)
     {
         try
         {
-            if (!IsVisible || !ReferenceEquals(viewModel, DataContext) ||
-                await viewModel.ReviewWindowCloseAsync() is not { } canClose ||
-                !IsVisible || !ReferenceEquals(viewModel, DataContext))
+            if (!IsVisible || !ReferenceEquals(viewModel, DataContext))
             {
                 return;
             }
 
-            await viewModel.FlushProfileWritesAsync();
+            Func<bool>? canClose = viewModel is null ? static () => true : await viewModel.ReviewWindowCloseAsync();
+            if (canClose is null || !IsVisible || !ReferenceEquals(viewModel, DataContext))
+            {
+                return;
+            }
+
+            if (viewModel is not null)
+            {
+                await viewModel.FlushProfileWritesAsync();
+            }
+            if (!IsVisible || !ReferenceEquals(viewModel, DataContext) || !canClose())
+            {
+                return;
+            }
+
+            // Keep the lifetime and dispatcher available until accepted shutdown has released the private session.
+            await Task.WhenAll(viewModel?.StopOwnedScriptDebuggerAsync() ?? Task.CompletedTask, _retiredOwnedDebuggerCleanup);
             _reviewedClose = () => ReferenceEquals(viewModel, DataContext) && !_isWorkspacePickerOpen &&
-                !viewModel.IsDocumentFileOperationInProgress && !viewModel.IsProfileWritePending && canClose();
+                viewModel is not { IsDocumentFileOperationInProgress: true } &&
+                viewModel is not { IsProfileWritePending: true } && _retiredOwnedDebuggerCleanup.IsCompleted && canClose();
             if (_resumeApplicationQuit && DesktopLifetime is { } desktop)
             {
                 desktop.TryShutdown();
