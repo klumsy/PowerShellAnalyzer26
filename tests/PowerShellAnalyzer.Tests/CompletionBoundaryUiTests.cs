@@ -1,0 +1,271 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class CompletionBoundaryUiTests
+{
+    private const string Suffix = " | Out-String";
+    private const string ModuleCommand = "Get-PsaBoundaryTarget -Target";
+
+    [AvaloniaTheory]
+    [InlineData("Get-PsaBoundaryMode -Mode")]
+    [InlineData("Get-PsaBoundaryMode")]
+    public async Task TypingSpaceOpensBareValidateSetValuesOnBothSurfaces(string command)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await ImportFixtureAsync(shell);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        const string header = "# leave this line alone\n";
+        var typedPrefix = command + " ";
+        SetEditorDraft(shell, editorView, header + command + Suffix, header.Length + command.Length);
+
+        shell.Window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Assert.Equal(["Cold", "Warm"], editorView.VisibleCompletionItems);
+        Assert.Equal(header + typedPrefix + Suffix, document.Text);
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(header + typedPrefix + "Warm" + Suffix, document.Text);
+        Assert.Equal((header + typedPrefix + "Warm").Length, editor.CaretOffset);
+        Assert.False(editorView.IsCompletionWindowOpen);
+
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        SetCommandDraft(commandBox, command + Suffix, command.Length);
+        shell.Window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal(typedPrefix + Suffix, commandBox.Text);
+        var suggestions = Assert.Single(shell.ViewModel.Runspaces).CommandSuggestions;
+        Assert.Equal(["Cold", "Warm"], suggestions.Select(item => item.CompletionText));
+        Assert.All(suggestions, candidate =>
+        {
+            Assert.Equal(CompletionKind.ParameterValue, candidate.Item.Kind);
+            Assert.Equal(typedPrefix.Length, candidate.Item.ReplacementIndex);
+            Assert.Equal(0, candidate.Item.ReplacementLength);
+        });
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(typedPrefix + "Cold" + Suffix, commandBox.Text);
+        Assert.Equal((typedPrefix + "Cold").Length, commandBox.CaretIndex);
+        Assert.False(popup.IsOpen);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("/")]
+    [InlineData("\\")]
+    public async Task TypingPathSeparatorUsesSdkMidTokenSpanOnBothSurfaces(string separator)
+    {
+        var temp = Directory.CreateTempSubdirectory("psa-boundary-");
+        try
+        {
+            const string fileName = "Probe file.txt";
+            await File.WriteAllTextAsync(Path.Combine(temp.CreateSubdirectory("nested").FullName, fileName), "",
+                TestContext.Current.CancellationToken);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            await RunSetupAsync(shell, $"Set-Location -LiteralPath '{EscapeLiteral(temp.FullName)}' -ErrorAction Stop");
+            var document = Assert.Single(shell.ViewModel.Documents);
+            var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+            const string command = "Get-Item ";
+            const string pathHead = "./nested";
+            const string pathTail = "Probe";
+            const string draft = command + pathHead + pathTail + Suffix;
+            var caret = (command + pathHead).Length;
+            var typedDraft = draft.Insert(caret, separator);
+            SetEditorDraft(shell, editorView, draft, caret);
+
+            shell.Window.KeyTextInput(separator);
+            await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+            Assert.Equal(typedDraft, document.Text);
+            var insertion = Assert.Single(editorView.VisibleCompletionItems);
+            Assert.Contains(fileName, insertion);
+            Assert.StartsWith("'", insertion);
+            Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+            Assert.Equal(command + insertion + Suffix, document.Text);
+            Assert.Equal(command.Length + insertion.Length, editor.CaretOffset);
+            Assert.False(editorView.IsCompletionWindowOpen);
+
+            var (commandBox, popup) = GetCommandControls(shell.Window);
+            SetCommandDraft(commandBox, draft, caret);
+            shell.Window.KeyTextInput(separator);
+            await UiTestHost.WaitForAsync(() => popup.IsOpen);
+            Assert.Equal(typedDraft, commandBox.Text);
+            var suggestion = Assert.Single(Assert.Single(shell.ViewModel.Runspaces).CommandSuggestions).Item;
+            Assert.Equal(CompletionKind.ProviderItem, suggestion.Kind);
+            Assert.Equal(fileName, suggestion.ListItemText);
+            Assert.Equal(insertion, suggestion.CompletionText);
+            Assert.Equal(command.Length, suggestion.ReplacementIndex);
+            Assert.Equal(pathHead.Length + separator.Length + pathTail.Length, suggestion.ReplacementLength);
+            Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+            Assert.Equal(command + insertion + Suffix, commandBox.Text);
+            Assert.Equal(command.Length + insertion.Length, commandBox.CaretIndex);
+            Assert.False(popup.IsOpen);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task SwitchingRunspacesDismissesEditorPopupAndDoesNotLeakImportedCompleter()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var imported = Assert.Single(shell.ViewModel.Runspaces);
+        await ImportFixtureAsync(shell);
+        await shell.ViewModel.NewRunspaceCommand.ExecuteAsync(null);
+        var isolated = Assert.Single(shell.ViewModel.Runspaces, runspace => runspace != imported);
+        Assert.Same(isolated, shell.ViewModel.SelectedRunspace);
+        await RunSetupAsync(shell, "function Get-PsaBoundaryTarget { param([string]$Target) }");
+
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        const string typedPrefix = ModuleCommand + " ";
+        const string draft = ModuleCommand + Suffix;
+        const string typedDraft = typedPrefix + Suffix;
+        string[] ranked = ["ZuluFixture", "AlphaFixture"];
+
+        shell.ViewModel.SelectedRunspace = imported;
+        SetEditorDraft(shell, editorView, draft, ModuleCommand.Length);
+        shell.Window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Assert.Equal(ranked, editorView.VisibleCompletionItems);
+
+        shell.ViewModel.SelectedRunspace = isolated;
+        Assert.False(editorView.IsCompletionWindowOpen);
+        Assert.Equal(typedDraft, document.Text);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var isolatedEditor = await shell.ViewModel.GetEditorCompletionsAsync(typedDraft, typedPrefix.Length, cancellationToken);
+        Assert.DoesNotContain(isolatedEditor, item => ranked.Contains(item.CompletionText));
+        SetCommandDraft(commandBox, typedDraft, typedPrefix.Length);
+        await shell.ViewModel.ForceRefreshCommandSuggestionsAsync(cancellationToken);
+        Assert.DoesNotContain(isolated.CommandSuggestions, candidate => ranked.Contains(candidate.CompletionText));
+
+        shell.ViewModel.SelectedRunspace = imported;
+        editorView.FocusEditor();
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Assert.Equal(ranked, editorView.VisibleCompletionItems);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(typedPrefix + "ZuluFixture" + Suffix, document.Text);
+        Assert.Equal((typedPrefix + "ZuluFixture").Length, editor.CaretOffset);
+
+        var executedCommands = imported.TranscriptBlocks.Count(block => block.HasCommandText);
+        SetCommandDraft(commandBox, draft, ModuleCommand.Length);
+        shell.Window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal(ranked, imported.CommandSuggestions.Select(item => item.CompletionText));
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal(typedPrefix + "AlphaFixture" + Suffix, commandBox.Text);
+        Assert.Equal((typedPrefix + "AlphaFixture").Length, commandBox.CaretIndex);
+        Assert.Equal(executedCommands, imported.TranscriptBlocks.Count(block => block.HasCommandText));
+        Assert.False(popup.IsOpen);
+    }
+
+    [AvaloniaFact]
+    public async Task UnrelatedWhitespaceCommentsAndEditingKeysDoNotOpenCompletion()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        foreach (var (before, typed, after) in new[]
+        {
+            ("    ", " ", ""),
+            ("$value =", " ", " 42"),
+            ("Get-Item", " ", " ./known"),
+            ("Get-Item ./known", " ", ""),
+            ("Write-Output 'two", " ", "words'"),
+            ("1 ", "/", " 2"),
+            ("# .SYNOPSI", "S", ""),
+            ("<# Get-Item ./nested", "/", " #>"),
+            ("", "Get-Item ./", "")
+        })
+        {
+            SetEditorDraft(shell, editorView, before + after, before.Length);
+            shell.Window.KeyTextInput(typed);
+            await Task.Delay(200, TestContext.Current.CancellationToken);
+            Assert.Equal(before + typed + after, document.Text);
+            Assert.False(editorView.IsCompletionWindowOpen, $"Opened after typing '{typed}' in '{before}|{after}'.");
+        }
+
+        SetEditorDraft(shell, editorView, "# comment", 0);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal("\t# comment", document.Text);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+        Assert.Equal("# comment", document.Text);
+        Press(shell.Window, Key.Oem2, PhysicalKey.Slash, RawInputModifiers.Control);
+        Assert.Equal(" comment", document.Text);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        editor.Select(document.Text.Length, 0);
+        editor.CaretOffset = document.Text.Length;
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal(" comment", document.Text.TrimEnd());
+        Assert.Contains('\n', document.Text);
+        Assert.False(editorView.IsCompletionWindowOpen);
+    }
+
+    [AvaloniaFact]
+    public async Task EditorOutdentsInsteadOfAcceptingAnAutomaticBoundarySuggestionWithShiftTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await ImportFixtureAsync(shell);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        const string command = "Get-PsaBoundaryMode -Mode";
+        SetEditorDraft(shell, editorView, "    " + command, command.Length + 4);
+
+        shell.Window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+
+        Assert.Equal(command + " ", document.Text);
+        Assert.False(editorView.IsCompletionWindowOpen);
+    }
+
+    private static Task ImportFixtureAsync(UiShellHandle shell) => RunSetupAsync(shell,
+        $"Import-Module '{EscapeLiteral(TestPaths.GetFixturePath("CompletionBoundaryModule", "CompletionBoundaryModule.psm1"))}' -ErrorAction Stop");
+
+    private static async Task RunSetupAsync(UiShellHandle shell, string script)
+    {
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        runspace.CommandText = script;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.TranscriptBlocks.Any(block => block.CommandText == script));
+    }
+
+    private static string EscapeLiteral(string text) => text.Replace("'", "''", StringComparison.Ordinal);
+
+    private static void SetEditorDraft(UiShellHandle shell, DocumentEditorView editorView, string draft, int caret)
+    {
+        var document = shell.ViewModel.SelectedDocument!;
+        document.Text = draft;
+        document.CaretOffset = caret;
+        editorView.FocusEditor();
+    }
+
+    private static (TextBox CommandBox, Popup Popup) GetCommandControls(MainWindow window)
+    {
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        return (workspace.FindControl<TextBox>("CommandBox")!, workspace.FindControl<Popup>("CommandSuggestionPopup")!);
+    }
+
+    private static void SetCommandDraft(TextBox commandBox, string draft, int caret)
+    {
+        commandBox.Focus();
+        commandBox.Text = draft;
+        commandBox.CaretIndex = caret;
+    }
+
+    private static void Press(Window window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None) =>
+        window.KeyPress(key, modifiers, physicalKey, null);
+}

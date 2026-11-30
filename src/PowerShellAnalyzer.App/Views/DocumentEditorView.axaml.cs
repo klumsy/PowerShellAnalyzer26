@@ -53,6 +53,7 @@ public partial class DocumentEditorView : UserControl
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
         DataContextChanged += OnDataContextChanged;
+        AddHandler(KeyDownEvent, OnCompletionPreviewKeyDown, RoutingStrategies.Tunnel);
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -474,16 +475,12 @@ public partial class DocumentEditorView : UserControl
 
     private async void OnTextEntered(object? sender, TextInputEventArgs e)
     {
-        if (string.IsNullOrEmpty(e.Text))
+        if (e.Text is not { Length: 1 } || !EditorCompletionTrigger.IsCandidate(e.Text[0]))
         {
             return;
         }
 
-        var trigger = e.Text[0];
-        if (char.IsLetterOrDigit(trigger) || trigger is '_' or '-' or '$' or '.' or ':')
-        {
-            await ShowCompletionAsync(debounce: true);
-        }
+        await ShowCompletionAsync(automatic: true);
     }
 
     private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
@@ -499,6 +496,16 @@ public partial class DocumentEditorView : UserControl
     {
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedRunspace) or nameof(MainWindowViewModel.SelectedDocument))
         {
+            DismissCompletion();
+        }
+    }
+
+    private void OnCompletionPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_completionWindow is not null && Editor.TextArea.IsFocused &&
+            e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.Shift)
+        {
+            // AvaloniaEdit accepts either Tab chord in the popup; keep Shift+Tab for outdent.
             DismissCompletion();
         }
     }
@@ -546,7 +553,7 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
-    private async Task ShowCompletionAsync(bool debounce = false)
+    private async Task ShowCompletionAsync(bool automatic = false)
     {
         DismissCompletion();
         if (!Editor.TextArea.IsFocused || DataContext is not DocumentTabViewModel document)
@@ -568,11 +575,16 @@ public partial class DocumentEditorView : UserControl
         var caret = Editor.CaretOffset;
         try
         {
-            if (debounce)
+            if (automatic)
             {
                 await Task.Delay(100, refresh.Token);
+                if (!await Task.Run(() => EditorCompletionTrigger.IsEligible(text, caret), refresh.Token))
+                {
+                    return;
+                }
             }
 
+            refresh.Token.ThrowIfCancellationRequested();
             var completions = await owner.GetEditorCompletionsAsync(text, caret, refresh.Token);
             if (refresh.IsCancellationRequested || completions.Count == 0)
             {

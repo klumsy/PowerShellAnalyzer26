@@ -19,7 +19,7 @@
         <TextBlock Text="Bookmarks and Regions: Ctrl+F2 toggle bookmark, F2 next bookmark, Shift+F2 previous bookmark, Ctrl+1..Ctrl+9 run matching #region @1..@9." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Focus and Completion: Ctrl+E focus editor, Ctrl+P focus command bar, Ctrl+Space completion, Ctrl+F find, Ctrl+H replace, Ctrl+G go to line." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Completion rows show candidate kinds. Use Up or Down to preview the selected candidate's PowerShell details, Tab to insert, or Escape to dismiss." TextWrapping="Wrap" FontSize="11"/>
-        <TextBlock Text="Editor completion: Up/Down select, Tab or Enter accept, Esc dismiss. Typing punctuation does not accept a suggestion." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="Editor completion uses the selected runspace. A space after a command or a parameter awaiting a value, or typing / or \ in a command path, can open suggestions. Up/Down select, Tab or Enter accept, Esc dismiss. Typing punctuation does not accept a suggestion." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Command completion: Up/Down select while the popup is open; Tab accepts. Enter accepts after you move the selection, otherwise it runs the command. Esc closes suggestions and restores Up/Down history." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Editing: Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V cut-copy-paste, Ctrl+A select all, Tab indent, Shift+Tab outdent, Ctrl+/ comment toggle." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Diagnostics: F12 opens Avalonia Developer Tools when the app is launched with diagnostics support enabled." TextWrapping="Wrap" FontSize="11"/>

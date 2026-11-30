@@ -336,6 +336,8 @@ public sealed class PowerShellSessionIntegrationTests
     [InlineData("psaprob", "psaprob", "psaprobe", CompletionKind.Command, "Get-PsaCompletionProbe")]
     [InlineData("psaprobe -Tem", "-Tem", "-Temperature", CompletionKind.ParameterName, "[string] Temperature")]
     [InlineData("psaprobe -Temperature Wa", "Wa", "Warm", CompletionKind.ParameterValue, "Warm")]
+    [InlineData("psaprobe -Temperature ", "", "Warm", CompletionKind.ParameterValue, "Warm")]
+    [InlineData("psaprobe ", "", "Cold", CompletionKind.ParameterValue, "Cold")]
     [InlineData("$completionRo", "$completionRo", "$completionRow", CompletionKind.Variable, "completionRow")]
     [InlineData("$completionRow.Uni", "Uni", "UniqueMember", CompletionKind.Property, "UniqueMember")]
     [InlineData("$completionBuilder.AppendL", "AppendL", "AppendLine(", CompletionKind.Method, "AppendLine()")]
@@ -367,6 +369,35 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Equal(replacedText.Length, item.ReplacementLength);
         Assert.Equal(expectedKind, item.Kind);
         Assert.Contains(expectedDetails, item.ToolTip);
+    }
+
+    [Fact]
+    public async Task ModuleArgumentCompleterPreservesNativeOrderAndIsIsolatedToItsRunspace()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var imported = new PowerShellSession("integration-completion-module");
+        await using var isolated = new PowerShellSession("integration-completion-isolated");
+        var modulePath = TestPaths.GetFixturePath("CompletionBoundaryModule", "CompletionBoundaryModule.psm1")
+            .Replace("'", "''", StringComparison.Ordinal);
+        var import = await imported.ExecuteAsync(new ExecutionRequest($"Import-Module '{modulePath}' -ErrorAction Stop"), cancellationToken);
+        Assert.Empty((await ReadRemainingAsync(import)).OfType<ErrorReceivedEvent>());
+        var stub = await isolated.ExecuteAsync(new ExecutionRequest("function Get-PsaBoundaryTarget { param([string]$Target) }"), cancellationToken);
+        Assert.Empty((await ReadRemainingAsync(stub)).OfType<ErrorReceivedEvent>());
+
+        const string prefix = "Get-PsaBoundaryTarget -Target ";
+        const string draft = prefix + " | Out-String";
+        var completions = await imported.CompleteAsync(draft, prefix.Length, cancellationToken);
+        Assert.Equal(["ZuluFixture", "AlphaFixture"], completions.Select(item => item.CompletionText));
+        Assert.All(completions, item =>
+        {
+            Assert.Equal(CompletionKind.ParameterValue, item.Kind);
+            Assert.Equal($"Fixture target: {item.CompletionText}", item.ToolTip);
+            Assert.Equal(prefix.Length, item.ReplacementIndex);
+            Assert.Equal(0, item.ReplacementLength);
+        });
+
+        var otherCompletions = await isolated.CompleteAsync(draft, prefix.Length, cancellationToken);
+        Assert.DoesNotContain(otherCompletions, item => item.CompletionText is "ZuluFixture" or "AlphaFixture");
     }
 
     [Fact]
