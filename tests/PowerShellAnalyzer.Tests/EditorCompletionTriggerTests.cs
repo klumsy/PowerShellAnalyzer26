@@ -5,6 +5,37 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class EditorCompletionTriggerTests
 {
     [Theory]
+    [InlineData("Get-Date >^", true)]
+    [InlineData("Get-Date 2>>^ | Out-Null", true)]
+    [InlineData("Get-Date *> ^ # keep", true)]
+    [InlineData("& { Get-Date 2>^ }", true)]
+    [InlineData("Get-Date 2>> ./logs/^ # keep", true)]
+    [InlineData("Get-Date 2>> './logs/^' # keep", true)]
+    [InlineData("Get-Date 2>> \"./logs/^\" # keep", true)]
+    [InlineData("Get-Date 2>^&1", false)]
+    [InlineData("Get-Date 2>^&", false)]
+    [InlineData("Get-Date 2>^> output.log", false)]
+    [InlineData("Get-Date 2>^ output.log", false)]
+    [InlineData("Get-Date 2> ^output.log", false)]
+    [InlineData("Get-Date 2>> ./logs/^existing.log", false)]
+    [InlineData("Get-Date 2>  ^ # keep", false)]
+    [InlineData("Get-Date 2>^# keep", false)]
+    [InlineData("Get-Date 2>> \"$HOME/logs/^\"", false)]
+    [InlineData("Write-Output \"$(Get-Date 2>^) \"", false)]
+    [InlineData("Write-Output 'Get-Date 2>^'", false)]
+    [InlineData("# Get-Date 2>^", false)]
+    [InlineData("using <# guard #> module './not-loaded.psm1'\nGet-Date 2>^", false)]
+    [InlineData("using assembly './not-loaded.dll'\nGet-Date 2>^", false)]
+    [InlineData("[System.Int32, PsaAbsentAssembly]\nGet-Date 2>^", false)]
+    [InlineData("#requires -Modules PsaAbsentModule\nGet-Date 2>^", false)]
+    public void TriggersOnlyOnAProvenLiteralFileRedirectionTarget(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.True(EditorCompletionTrigger.IsCandidate(marked[caret - 1]));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
+
+    [Theory]
     [InlineData("Get-Command -CommandType ^ -Name Get-Item | Out-String", true)]
     [InlineData("Get-Command -Name Get-Item -CommandType ^\t-Module:Example", true)]
     [InlineData("Get-Command -CommandType ^-Name Get-Item", false)]

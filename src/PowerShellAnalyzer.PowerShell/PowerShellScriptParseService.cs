@@ -6,17 +6,20 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed class PowerShellScriptParseService : IScriptParseService
 {
+    public static bool CanParseGuardedEditorSource(string source) =>
+        // Requirements are not inert comments: the SDK can reparse their contents.
+        !source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && CommandSignatureContext.CanParseWithoutDiscovery(source);
+
     public static ScriptBlockAst? ParseGuardedEditorSource(string source, out Token[] tokens, out ParseError[] errors)
     {
-        // Requirements are not inert comments: the SDK can reparse their contents.
-        if (source.Contains("#requires", StringComparison.OrdinalIgnoreCase))
+        if (!CanParseGuardedEditorSource(source))
         {
             tokens = [];
             errors = [];
             return null;
         }
 
-        return CommandSignatureContext.ParseWithoutDiscovery(source, out tokens, out errors);
+        return CommandSignatureContext.ParseWithIsolatedDynamicKeywords(source, out tokens, out errors);
     }
 
     // The trigger's extra parse must not inherit callbacks from a previous parse

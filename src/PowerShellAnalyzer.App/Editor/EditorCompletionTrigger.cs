@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.Editor;
 internal static class EditorCompletionTrigger
 {
     public static bool IsCandidate(char character) =>
-        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',';
+        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>';
 
     public static bool IsEligible(string text, int caret)
     {
@@ -20,7 +20,7 @@ internal static class EditorCompletionTrigger
         var possibleLoopLabel = typed == ' ' &&
             FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
         // These passive triggers do not opt into module or assembly discovery.
-        var script = possibleLoopLabel || typed == ','
+        var script = possibleLoopLabel || typed is ',' or '>'
             ? PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors)
             : PowerShellScriptParseService.ParseEditorCompletionTrigger(text, out tokens, out errors);
         if (script is null)
@@ -28,7 +28,8 @@ internal static class EditorCompletionTrigger
             return false;
         }
 
-        var tokenAtEdit = FindTokenAtOffset(tokens, typedOffset);
+        var outerTokenAtEdit = FindTokenAtOffset(tokens, typedOffset);
+        var tokenAtEdit = outerTokenAtEdit;
         if (typed == ',')
         {
             return tokenAtEdit?.Kind == TokenKind.Comma && OpensCommandArraySlot(script, errors, caret);
@@ -58,10 +59,18 @@ internal static class EditorCompletionTrigger
             return false;
         }
 
+        // Keep the existing space/slash parse and triggers. Only the new redirection route
+        // needs the additional discovery check, without another parser pass.
         return typed switch
         {
-            ' ' => tokenAtEdit is null && OpensSpaceSlot(script, text, typedOffset, possibleLoopLabel),
-            '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset),
+            '>' => OpensEmptyRedirectionPath(script, errors, text, caret, caret, outerTokenAtEdit),
+            ' ' => tokenAtEdit is null && (OpensSpaceSlot(script, text, typedOffset, possibleLoopLabel) ||
+                typedOffset > 0 && text[typedOffset - 1] == '>' &&
+                OpensEmptyRedirectionPath(script, errors, text, caret, typedOffset, FindTokenAtOffset(tokens, typedOffset - 1)) &&
+                PowerShellScriptParseService.CanParseGuardedEditorSource(text)),
+            '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset) ||
+                IsLiteralRedirectionPath(script, text, caret, outerTokenAtEdit) &&
+                PowerShellScriptParseService.CanParseGuardedEditorSource(text),
             '{' => tokenAtEdit?.Kind == TokenKind.AtCurly,
             ';' => tokenAtEdit?.Kind == TokenKind.Semi && OpensHashtableKey(script, errors, text, typedOffset),
             var character => IsCandidate(character)
@@ -187,6 +196,45 @@ internal static class EditorCompletionTrigger
         script.Find(node => node is StringConstantExpressionAst or ExpandableStringExpressionAst &&
             node.Parent is CommandAst or CommandParameterAst && ContainsOffset(node.Extent, offset),
             searchNestedScriptBlocks: true) is not null;
+
+    private static bool OpensEmptyRedirectionPath(ScriptBlockAst script, ParseError[] errors, string text,
+        int caret, int operatorEnd, Token? token)
+    {
+        // Do not join a bare SDK insertion to a right-hand token (including a comment or a partial merge).
+        if (token is not FileRedirectionToken file || file.Extent.EndOffset != operatorEnd ||
+            (caret < text.Length && text[caret] is not (' ' or '\t' or '\r' or '\n' or '|' or ';' or ')' or '}')))
+        {
+            return false;
+        }
+
+        // The SDK parser represents a missing path as a recovery expression covering the operator.
+        return errors.Any(error => error.ErrorId == "MissingFileSpecification" &&
+                error.Extent.StartOffset == operatorEnd && error.Extent.EndOffset == operatorEnd) &&
+            script.Find(node => node is FileRedirectionAst { Location: ErrorExpressionAst missing } redirection &&
+                redirection.Extent.StartOffset == file.Extent.StartOffset && redirection.Extent.EndOffset == operatorEnd &&
+                missing.Extent.StartOffset == file.Extent.StartOffset && missing.Extent.EndOffset == operatorEnd,
+                searchNestedScriptBlocks: true) is not null;
+    }
+
+    private static bool IsLiteralRedirectionPath(ScriptBlockAst script, string text, int caret, Token? token)
+    {
+        if (!text.Contains('>') ||
+            token?.Kind is not (TokenKind.Generic or TokenKind.Identifier or TokenKind.StringLiteral or TokenKind.StringExpandable))
+        {
+            return false;
+        }
+
+        // Only complete at the end of the current path, optionally before its closing quote.
+        var start = token.Extent.StartOffset;
+        var end = token.Extent.EndOffset;
+        return script.Find(node => node is StringConstantExpressionAst path &&
+            path.Parent is FileRedirectionAst redirection && ReferenceEquals(redirection.Location, path) &&
+            path.Extent.StartOffset == start && path.Extent.EndOffset == end &&
+            (path.StringConstantType == StringConstantType.BareWord && end == caret ||
+             path.StringConstantType is StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted &&
+             end == caret + 1 && text[caret] is '\'' or '"' && text[start] == text[caret]),
+            searchNestedScriptBlocks: true) is not null;
+    }
 
     private static bool OpensCommandArraySlot(ScriptBlockAst script, ParseError[] errors, int caret)
     {
