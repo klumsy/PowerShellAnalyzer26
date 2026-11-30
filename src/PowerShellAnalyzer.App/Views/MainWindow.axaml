@@ -180,7 +180,9 @@
             </MenuItem>
             <MenuItem Header="_Debug">
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
-                <MenuItem x:Name="PauseDebuggerMenuItem" Header="Pause" Command="{Binding PauseDebugCommand}"/>
+                <MenuItem x:Name="PauseDebuggerMenuItem" Header="Pause" Command="{Binding PauseDebugCommand}"
+                          ToolTip.Tip="{StaticResource DebuggerPauseDescription}"
+                          AutomationProperties.HelpText="{StaticResource DebuggerPauseDescription}"/>
                 <MenuItem Header="Toggle Breakpoint" Command="{Binding ToggleBreakpointCommand}" InputGesture="F9"/>
                 <MenuItem x:Name="BreakpointsMenuItem" Header="Breakpoints..." Click="OnBreakpointsMenuItemClick"/>
                 <MenuItem x:Name="MuteWorkspaceBreakpointsMenuItem" Header="Mute Workspace Breakpoints"

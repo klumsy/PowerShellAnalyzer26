@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -61,6 +62,11 @@ public sealed class DebuggerPauseUiTests
             {
                 await gate.Entered.WaitAsync(TimeSpan.FromSeconds(6), token);
                 await UiTestHost.WaitForAsync(() => pause.IsEffectivelyVisible && pause.IsEffectivelyEnabled);
+                var pauseHint = Assert.IsType<string>(ToolTip.GetTip(pause));
+                Assert.Contains("may skip a line breakpoint's hit count or action", pauseHint, StringComparison.Ordinal);
+                Assert.Equal(pauseHint, ToolTip.GetTip(menu));
+                Assert.Equal(pauseHint, AutomationProperties.GetHelpText(pause));
+                Assert.Equal(pauseHint, AutomationProperties.GetHelpText(menu));
                 Click(pause);
                 await UiTestHost.WaitForAsync(() => runspace.IsDebuggerPausePending && !vm.PauseDebugCommand.IsRunning);
                 Assert.False(pause.IsEffectivelyEnabled);

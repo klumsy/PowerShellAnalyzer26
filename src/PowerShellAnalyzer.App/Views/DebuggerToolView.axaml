@@ -83,7 +83,8 @@
                      TextWrapping="Wrap"/>
           <WrapPanel x:Name="DebugActionBar" ItemSpacing="4" LineSpacing="4">
             <Button x:Name="PauseDebuggerButton" Classes="workbench toolbar debugger-action"
-                    AutomationProperties.Name="Pause" ToolTip.Tip="Request a pause at a PowerShell step"
+                    AutomationProperties.Name="Pause" ToolTip.Tip="{StaticResource DebuggerPauseDescription}"
+                    AutomationProperties.HelpText="{StaticResource DebuggerPauseDescription}"
                     IsVisible="{Binding SelectedRunspace.IsDebuggerRunning}"
                     Command="{Binding PauseDebugCommand}">
               <StackPanel Orientation="Horizontal" Spacing="5">
