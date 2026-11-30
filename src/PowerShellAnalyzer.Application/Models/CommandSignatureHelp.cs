@@ -12,6 +12,9 @@ public sealed record CommandSignatureHelp(
 
     /// <summary>The start of the command invocation in the caller text, not the declaration.</summary>
     public int? InvocationStartOffset { get; init; }
+
+    /// <summary>The end of the command name's extent in the caller, including any closing quote.</summary>
+    public int? InvocationNameEndOffset { get; init; }
 }
 
 public enum CommandSignatureSource

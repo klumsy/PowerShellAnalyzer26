@@ -52,6 +52,7 @@ public partial class RunspaceWorkspaceView : UserControl
         HtmlPaneHost.AttachedToVisualTree += (_, _) => SyncHtmlSurface();
         CommandBox.AddHandler(KeyDownEvent, OnCommandBoxKeyDown, RoutingStrategies.Tunnel);
         CommandBox.GetObservable(TextBox.CaretIndexProperty).Subscribe(OnCommandBoxCaretIndexChanged);
+        CommandBox.TextChanging += (_, _) => OnCommandSignatureInputChanged(caretChanged: false);
         CommandBox.GotFocus += (_, _) => UpdateCommandSuggestionPopup();
         CommandBox.LostFocus += (_, _) =>
         {
@@ -251,13 +252,13 @@ public partial class RunspaceWorkspaceView : UserControl
         if (e.PropertyName == nameof(RunspaceTabViewModel.CommandText))
         {
             ResetCommandSuggestionPopup();
-            DismissCommandSignatureHelp();
             return;
         }
 
         if (e.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped) or
             nameof(RunspaceTabViewModel.DebuggerCommandContextVersion) or nameof(RunspaceTabViewModel.SelectedCallStackFrame) or
-            nameof(RunspaceTabViewModel.SelectedWorkspaceTab))
+            nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.IsWatchResumePending) or
+            nameof(RunspaceTabViewModel.PendingHostPrompt))
         {
             DismissCommandSignatureHelp();
         }
@@ -554,12 +555,13 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             e.Handled = true;
             DismissCommandSuggestions();
+            DismissCommandSignatureHelp();
         }
     }
 
     private void UpdateCommandSuggestionPopup()
     {
-        if (_commandSuggestionsDismissed || CommandSignaturePopup.IsOpen || _commandSignatureRequest is not null || !CommandBox.IsFocused ||
+        if (_commandSuggestionsDismissed || _commandSignatureScope is not null || !CommandBox.IsFocused ||
             _trackedRunspace is not { SelectedCommandSuggestion: not null } runspace ||
             runspace.CommandCaretIndex != CommandBox.CaretIndex ||
             !string.Equals(runspace.CommandText, CommandBox.Text, StringComparison.Ordinal))
@@ -670,8 +672,8 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null && _trackedRunspace.CommandCaretIndex != caretIndex)
         {
             ResetCommandSuggestionPopup();
-            DismissCommandSignatureHelp();
             _trackedRunspace.CommandCaretIndex = caretIndex;
+            OnCommandSignatureInputChanged(caretChanged: true);
         }
     }
 

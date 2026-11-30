@@ -29,6 +29,8 @@ public sealed class CommandSignatureInvocationOffsetTests
         Assert.Equal(CommandSignatureSource.Runspace, help.Source);
         Assert.Equal("Get-Process", help.CommandName);
         Assert.Equal(before.Length, help.InvocationStartOffset);
+        var nameSpan = invocation.StartsWith('&') ? "& 'Get-Process'" : "Get-Process";
+        Assert.Equal(before.Length + nameSpan.Length, help.InvocationNameEndOffset);
     }
 
     [Fact]
@@ -42,6 +44,7 @@ public sealed class CommandSignatureInvocationOffsetTests
 
         Assert.Equal(CommandSignatureSource.EditorDraft, help.Source);
         Assert.Equal(before.Length, help.InvocationStartOffset);
+        Assert.Equal(before.Length + "Get-DraftOffset".Length, help.InvocationNameEndOffset);
     }
 
     [Theory]
@@ -65,5 +68,6 @@ public sealed class CommandSignatureInvocationOffsetTests
         Assert.Equal(open ? CommandSignatureSource.DotSourcedDraft : CommandSignatureSource.DotSourcedDisk, help.Source);
         Assert.Equal("Helpers.ps1", help.SourceFileName);
         Assert.Equal(before.Length, help.InvocationStartOffset);
+        Assert.Equal(before.Length + DotSourcedDefinitionFiles.Command.Length, help.InvocationNameEndOffset);
     }
 }

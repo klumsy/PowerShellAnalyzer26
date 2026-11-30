@@ -64,7 +64,8 @@ internal static class StaticCommandSignatures
             string.IsNullOrEmpty(command.ModuleName) ? null : command.ModuleName,
             compatible.AsReadOnly(), Math.Max(0, selected))
         {
-            InvocationStartOffset = context.Command.Extent.StartOffset
+            InvocationStartOffset = context.Command.Extent.StartOffset,
+            InvocationNameEndOffset = context.Command.CommandElements[0].Extent.EndOffset
         };
     }
 
@@ -103,7 +104,8 @@ internal static class StaticCommandSignatures
         return compatible.Count == 0 ? null : new(name, context.InvocationName, moduleName, compatible.AsReadOnly(),
             Math.Max(0, compatible.FindIndex(static set => set.IsDefault)), source)
         {
-            InvocationStartOffset = context.Command.Extent.StartOffset
+            InvocationStartOffset = context.Command.Extent.StartOffset,
+            InvocationNameEndOffset = context.Command.CommandElements[0].Extent.EndOffset
         };
     }
 

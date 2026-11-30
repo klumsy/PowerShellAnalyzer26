@@ -3269,7 +3269,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void QueueCompletionRefresh(RunspaceTabViewModel runspace)
     {
-        if (ReferenceEquals(runspace, SelectedRunspace))
+        if (ReferenceEquals(runspace, SelectedRunspace) && !ReferenceEquals(runspace, _commandSignatureCompletionOwner))
         {
             _ = RefreshCommandSuggestionsAsync(runspace, debounce: true);
         }

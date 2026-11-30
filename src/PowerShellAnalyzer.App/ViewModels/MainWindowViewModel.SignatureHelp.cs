@@ -4,6 +4,22 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    private RunspaceTabViewModel? _commandSignatureCompletionOwner;
+
+    internal void BeginCommandSignatureHelp(RunspaceTabViewModel runspace)
+    {
+        _commandSignatureCompletionOwner = runspace;
+        InvalidateCommandSuggestions(runspace);
+    }
+
+    internal void EndCommandSignatureHelp(RunspaceTabViewModel runspace)
+    {
+        if (ReferenceEquals(_commandSignatureCompletionOwner, runspace))
+        {
+            _commandSignatureCompletionOwner = null;
+        }
+    }
+
     internal Task<CommandSignatureHelp?> GetSignatureHelpAsync(
         RunspaceTabViewModel runspace, string text, int caret, DebugStopInfo? stop, CancellationToken cancellationToken)
     {

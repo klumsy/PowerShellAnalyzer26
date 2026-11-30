@@ -3,20 +3,25 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
     private CancellationTokenSource? _commandSignatureRequest;
+    private CommandSignatureScope? _commandSignatureScope;
+    private CommandSignatureDraftAnchor? _commandSignatureAnchor;
 
     private async Task ShowCommandSignatureHelpAsync(MainWindowViewModel viewModel)
     {
         DismissCommandSignatureHelp();
         DismissCommandSuggestions();
         if (_trackedRunspace is not { } runspace ||
-            !CommandBox.IsFocused || CommandBox.Text is not { Length: > 0 } text)
+            !CommandBox.IsFocused || string.IsNullOrWhiteSpace(CommandBox.Text))
         {
             return;
         }
@@ -33,31 +38,109 @@ public partial class RunspaceWorkspaceView
             return;
         }
 
-        var revision = runspace.DebuggerCommandContextVersion;
-        var caret = CommandBox.CaretIndex;
+        var scope = new CommandSignatureScope(viewModel, runspace, stop,
+            isPaused ? runspace.SelectedCallStackFrame : null, runspace.DebuggerCommandContextVersion);
+        if (!IsCommandSignatureScopeCurrent(scope))
+        {
+            return;
+        }
+        _commandSignatureScope = scope;
+        viewModel.BeginCommandSignatureHelp(runspace);
+        await QueryCommandSignatureHelpAsync(scope, refresh: false);
+    }
+
+    private bool IsCommandSignatureScopeCurrent(CommandSignatureScope scope) =>
+        ReferenceEquals(_viewModel, scope.ViewModel) && ReferenceEquals(_trackedRunspace, scope.Runspace) &&
+        ReferenceEquals(scope.ViewModel.SelectedRunspace, scope.Runspace) && CommandBox.IsFocused &&
+        CommandBox.IsEffectivelyVisible && scope.Runspace.PendingHostPrompt is null &&
+        scope.Runspace.DebuggerCommandContextVersion == scope.Revision &&
+        (scope.Stop is null
+            ? !scope.Runspace.IsBusy && !scope.Runspace.IsDebuggerStopped && scope.Runspace.CurrentDebuggerStop is null
+            : ReferenceEquals(MainWindowViewModel.GetPausedSignatureStop(scope.Runspace), scope.Stop) &&
+                ReferenceEquals(scope.Runspace.SelectedCallStackFrame, scope.Frame));
+
+    private void OnCommandSignatureInputChanged(bool caretChanged)
+    {
+        if (_commandSignatureScope is not { } scope)
+        {
+            return;
+        }
+        if (_commandSignatureAnchor?.Rebase(CommandBox.Text ?? string.Empty) is not { } anchor ||
+            !IsCommandSignatureScopeCurrent(scope) || caretChanged && CommandBox.CaretIndex <= anchor.Start ||
+            ReplSignatureCard.DataContext is not CommandSignatureViewModel signature)
+        {
+            DismissCommandSignatureHelp();
+            return;
+        }
+
+        _commandSignatureAnchor = anchor;
+        CancelCommandSignatureRequest();
+        signature.IsRefreshing = true;
+        _ = QueryCommandSignatureHelpAsync(scope, refresh: true);
+    }
+
+    private async Task QueryCommandSignatureHelpAsync(CommandSignatureScope scope, bool refresh)
+    {
         using var request = new CancellationTokenSource();
         _commandSignatureRequest = request;
+        var applied = false;
         try
         {
-            var help = await viewModel.GetSignatureHelpAsync(runspace, text, caret, stop, request.Token);
+            if (refresh)
+            {
+                // Text and caret move separately during a single native TextBox edit.
+                await Task.Delay(TimeSpan.FromMilliseconds(90), request.Token);
+            }
+            request.Token.ThrowIfCancellationRequested();
+            var text = CommandBox.Text ?? string.Empty;
+            var caret = CommandBox.CaretIndex;
+            var draftRevision = scope.Runspace.CommandTextRevision;
+            if (!IsCommandSignatureScopeCurrent(scope) || string.IsNullOrWhiteSpace(text) ||
+                refresh && (_commandSignatureAnchor is not { } anchor || anchor.Text != text || caret <= anchor.Start ||
+                    CommandBox.SelectionStart != CommandBox.SelectionEnd ||
+                    !await Task.Run(() => PowerShellScriptParseService.CanParseGuardedEditorSource(text), request.Token)))
+            {
+                return;
+            }
+            request.Token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_commandSignatureScope, scope) || !IsCommandSignatureScopeCurrent(scope) ||
+                !HasCommandSignatureInput(scope, text, caret, draftRevision))
+            {
+                return;
+            }
+
+            var help = await scope.ViewModel.GetSignatureHelpAsync(scope.Runspace, text, caret, scope.Stop, request.Token);
             if (request.IsCancellationRequested || !ReferenceEquals(_commandSignatureRequest, request) ||
-                !ReferenceEquals(_viewModel, viewModel) || !ReferenceEquals(_trackedRunspace, runspace) ||
-                runspace.IsDebuggerStopped != isPaused || !CommandBox.IsFocused ||
-                (isPaused ? !ReferenceEquals(MainWindowViewModel.GetPausedSignatureStop(runspace), stop) ||
-                    revision != runspace.DebuggerCommandContextVersion : runspace.IsBusy) ||
-                caret != CommandBox.CaretIndex || !string.Equals(text, CommandBox.Text, StringComparison.Ordinal))
+                !ReferenceEquals(_commandSignatureScope, scope) || !IsCommandSignatureScopeCurrent(scope) ||
+                !HasCommandSignatureInput(scope, text, caret, draftRevision) ||
+                refresh && CommandBox.SelectionStart != CommandBox.SelectionEnd)
             {
                 return;
             }
 
             if (help is { Signatures.Count: > 0 })
             {
-                ReplSignatureCard.DataContext = new CommandSignatureViewModel(help);
+                var current = CommandSignatureDraftAnchor.Create(text, help);
+                if (refresh)
+                {
+                    if (_commandSignatureAnchor?.Matches(current) != true ||
+                        ReplSignatureCard.DataContext is not CommandSignatureViewModel previous)
+                    {
+                        return;
+                    }
+                    ReplSignatureCard.DataContext = previous.WithRefreshedHelp(help);
+                }
+                else
+                {
+                    ReplSignatureCard.DataContext = new CommandSignatureViewModel(help);
+                }
+                _commandSignatureAnchor = current;
+                applied = true;
                 UpdateCommandSignaturePlacement();
             }
-            else
+            else if (!refresh)
             {
-                viewModel.StatusText = isPaused ? "No loaded static signature at the caret." :
+                scope.ViewModel.StatusText = scope.Stop is not null ? "No loaded static signature at the caret." :
                     "No command signature is available at the caret.";
             }
         }
@@ -65,14 +148,27 @@ public partial class RunspaceWorkspaceView
         {
             // The request no longer belongs to the current draft.
         }
+        catch (InvalidOperationException) when (request.IsCancellationRequested)
+        {
+            // A retired runspace or debugger can reject an outstanding request.
+        }
         finally
         {
             if (ReferenceEquals(_commandSignatureRequest, request))
             {
                 _commandSignatureRequest = null;
+                if (!applied)
+                {
+                    DismissCommandSignatureHelp();
+                }
             }
         }
     }
+
+    private bool HasCommandSignatureInput(CommandSignatureScope scope, string text, int caret, long revision) =>
+        scope.Runspace.CommandTextRevision == revision &&
+        caret == CommandBox.CaretIndex && caret == scope.Runspace.CommandCaretIndex &&
+        text == CommandBox.Text && text == scope.Runspace.CommandText;
 
     private bool TryHandleCommandSignatureKey(KeyEventArgs e)
     {
@@ -81,7 +177,7 @@ public partial class RunspaceWorkspaceView
             return false;
         }
 
-        if (e.Key == Key.Escape && (CommandSignaturePopup.IsOpen || _commandSignatureRequest is not null))
+        if (e.Key == Key.Escape && _commandSignatureScope is not null)
         {
             DismissCommandSignatureHelp();
             e.Handled = true;
@@ -89,7 +185,10 @@ public partial class RunspaceWorkspaceView
         else if (e.Key is Key.PageUp or Key.PageDown && CommandSignaturePopup.IsOpen &&
             ReplSignatureCard.DataContext is CommandSignatureViewModel signature)
         {
-            signature.ShiftSelection(e.Key == Key.PageUp ? -1 : 1);
+            if (!signature.IsRefreshing)
+            {
+                signature.ShiftSelection(e.Key == Key.PageUp ? -1 : 1);
+            }
             e.Handled = true;
         }
 
@@ -122,10 +221,22 @@ public partial class RunspaceWorkspaceView
 
     private void DismissCommandSignatureHelp()
     {
+        var scope = _commandSignatureScope;
+        _commandSignatureScope = null;
+        _commandSignatureAnchor = null;
+        CancelCommandSignatureRequest();
+        CommandSignaturePopup.IsOpen = false;
+        ReplSignatureCard.DataContext = null;
+        scope?.ViewModel.EndCommandSignatureHelp(scope.Runspace);
+    }
+
+    private void CancelCommandSignatureRequest()
+    {
         var pending = _commandSignatureRequest;
         _commandSignatureRequest = null;
         pending?.Cancel();
-        CommandSignaturePopup.IsOpen = false;
-        ReplSignatureCard.DataContext = null;
     }
+
+    private sealed record CommandSignatureScope(MainWindowViewModel ViewModel, RunspaceTabViewModel Runspace,
+        DebugStopInfo? Stop, DebuggerCallStackFrameViewModel? Frame, long Revision);
 }
