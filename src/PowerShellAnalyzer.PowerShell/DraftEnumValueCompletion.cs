@@ -11,7 +11,7 @@ internal static class DraftEnumValueCompletion
         ScriptBlockAst script, Token[] tokens, ParseError[] errors, Func<string, bool> hasLiveCommand,
         CancellationToken cancellationToken)
     {
-        if (baseline.Length != 0 || source.Length > 32_768 || errors.Length != 0 || caret <= 0 || caret > source.Length ||
+        if (source.Length > 32_768 || errors.Length != 0 || caret <= 0 || caret > source.Length ||
             source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
             !tokens.Any(static token => token.Kind == TokenKind.Enum))
         {
@@ -19,25 +19,50 @@ internal static class DraftEnumValueCompletion
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (script.Find(node => node is StringConstantExpressionAst literal &&
+        StringConstantExpressionAst? target = null;
+        CommandParameterAst? emptyParameter = null;
+        ExpressionAst? argument = null;
+        CommandAst? command;
+        var quote = '\0';
+        var start = caret;
+        var length = 0;
+        var prefix = string.Empty;
+        if (source[caret - 1] is ' ' or '\t' &&
+            !tokens.Any(token => token.Kind == TokenKind.Comment && token.Extent.StartOffset == caret) &&
+            baseline.All(item => item.ReplacementIndex == caret && item.ReplacementLength == 0 &&
+                item.Kind is CompletionKind.ProviderItem or CompletionKind.ProviderContainer) &&
+            FindEmptyNamedArgument(source, caret, script) is { Parent: CommandAst emptyCommand } parameterSlot)
+        {
+            emptyParameter = parameterSlot;
+            command = emptyCommand;
+        }
+        else if (baseline.Length == 0 &&
+            script.Find(node => node is StringConstantExpressionAst literal &&
                 literal.Extent.StartOffset < caret && caret <= literal.Extent.EndOffset &&
-                GetLiteralQuote(literal) is not null, searchNestedScriptBlocks: true)
-                is not StringConstantExpressionAst target ||
-            GetLiteralQuote(target) is not { } quote)
+                GetLiteralQuote(literal) is not null, searchNestedScriptBlocks: true) is StringConstantExpressionAst value &&
+            GetLiteralQuote(value) is { } literalQuote)
+        {
+            target = value;
+            quote = literalQuote;
+            start = target.Extent.StartOffset;
+            length = target.Extent.EndOffset - start;
+            var quoteWidth = quote == '\0' ? 0 : 1;
+            var prefixStart = start + quoteWidth;
+            var prefixEnd = Math.Min(caret, target.Extent.EndOffset - quoteWidth);
+            if (prefixEnd <= prefixStart)
+            {
+                return baseline;
+            }
+
+            prefix = source[prefixStart..prefixEnd];
+            argument = target.Parent is ArrayLiteralAst array ? array : target;
+            command = argument.Parent as CommandAst ?? (argument.Parent as CommandParameterAst)?.Parent as CommandAst;
+        }
+        else
         {
             return baseline;
         }
 
-        var start = target.Extent.StartOffset;
-        var prefixStart = start + (quote == '\0' ? 0 : 1);
-        var prefixEnd = Math.Min(caret, target.Extent.EndOffset - (quote == '\0' ? 0 : 1));
-        if (prefixEnd <= prefixStart)
-        {
-            return baseline;
-        }
-
-        ExpressionAst argument = target.Parent is ArrayLiteralAst array ? array : target;
-        var command = argument.Parent as CommandAst ?? (argument.Parent as CommandParameterAst)?.Parent as CommandAst;
         if (command is not { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0 } ||
             command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Extent.Text != name.Value || !CommandSignatureContext.IsBareName(name.Value) ||
@@ -53,7 +78,7 @@ internal static class DraftEnumValueCompletion
         var declaredEnums = FindEnums(script, function, cancellationToken);
         if (declaredEnums.Count == 0 ||
             DraftFunctionSignature.Read(function, cancellationToken, DescribeDeclaredType) is not { } signature ||
-            FindBoundParameter(command, argument, signature) is not { } parameter)
+            FindBoundParameter(command, argument, emptyParameter, signature) is not { } parameter)
         {
             return baseline;
         }
@@ -73,15 +98,33 @@ internal static class DraftEnumValueCompletion
             return baseline;
         }
 
-        var prefix = source[prefixStart..prefixEnd];
-        return declaration.Members.Where(member => member.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        var seen = baseline.Select(item => item.CompletionText).ToHashSet(Names);
+        var draft = declaration.Members.Where(member => member.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             .Order(Names).Select(member => new CompletionItem(
                 quote == '\0' ? member : $"{quote}{member}{quote}", member,
-                $"Value of draft enum {declaration.Name}", start, target.Extent.EndOffset - start, CompletionKind.ParameterValue)).ToArray();
+                $"Value of draft enum {declaration.Name}", start, length, CompletionKind.ParameterValue))
+            .Where(item => seen.Add(item.CompletionText)).ToArray();
+        return draft.Length == 0 ? baseline : [.. baseline, .. draft];
 
         string? DescribeDeclaredType(TypeName simpleName) =>
             simpleName.AssemblyName is null or "" && simpleName.Extent.Text == simpleName.Name &&
             declaredEnums.TryGetValue(simpleName.Name, out var found) ? found.Name : null;
+    }
+
+    private static CommandParameterAst? FindEmptyNamedArgument(string source, int caret, ScriptBlockAst script)
+    {
+        // Inspect the complete command, not just text before the caret: an
+        // argument or another parameter on the right makes this slot ambiguous.
+        var end = caret;
+        while (end > 0 && source[end - 1] is ' ' or '\t')
+        {
+            end--;
+        }
+
+        return script.Find(node => node is CommandAst command && command.Extent.EndOffset == end &&
+            command.CommandElements[^1] is CommandParameterAst { Argument: null } parameter &&
+            parameter.Extent.EndOffset == end, searchNestedScriptBlocks: true)
+            is CommandAst matching ? (CommandParameterAst)matching.CommandElements[^1] : null;
     }
 
     private static bool MayWriteDraftAlias(CommandAst command, string target)
@@ -184,7 +227,8 @@ internal static class DraftEnumValueCompletion
         return names.ToArray();
     }
 
-    private static string? FindBoundParameter(CommandAst command, ExpressionAst target, DraftFunctionSignature signature)
+    private static string? FindBoundParameter(CommandAst command, ExpressionAst? target, CommandParameterAst? emptyParameter,
+        DraftFunctionSignature signature)
     {
         // PowerShell binds named arguments first, even those written after a
         // positional one. An alias must be declared and exact.
@@ -219,6 +263,16 @@ internal static class DraftEnumValueCompletion
                 return null;
             }
 
+            if (ReferenceEquals(named, emptyParameter))
+            {
+                if (signature.IsSwitchParameter(canonical))
+                {
+                    return null;
+                }
+                selected = canonical;
+                continue;
+            }
+
             var value = named.Argument;
             if (value is null && !signature.IsSwitchParameter(canonical))
             {
@@ -228,7 +282,7 @@ internal static class DraftEnumValueCompletion
                 }
                 value = expression;
             }
-            if (ReferenceEquals(value, target))
+            if (target is not null && ReferenceEquals(value, target))
             {
                 selected = canonical;
             }

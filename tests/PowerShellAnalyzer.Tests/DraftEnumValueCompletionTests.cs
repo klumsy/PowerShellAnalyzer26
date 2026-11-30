@@ -70,6 +70,63 @@ public sealed class DraftEnumValueCompletionTests
         Assert.Empty(await session.CompleteAsync(source, caret, Token));
     }
 
+    [Theory]
+    [InlineData("Set-PsaDraftHue -Hue ^")]
+    [InlineData("Set-PsaDraftHue -Target preview -Shade\t^")]
+    [InlineData("Set-PsaDraftHue -Hue ^ # keep the comment")]
+    public async Task EmptyNamedSlotsAppendDraftValuesAfterTheExactSdkRows(string invocation)
+    {
+        await using var session = new PowerShellSession("empty-draft-enum");
+        var (source, caret) = Unmark(Declaration + "\n" + invocation);
+        var native = NativeRows(session, source, caret);
+        Assert.NotEmpty(native);
+        Assert.Equal(native, await session.CompleteAsync(source, caret, Token));
+
+        var rows = await session.CompleteEditorAsync(source, caret, Token);
+        Assert.Equal(native, rows.Take(native.Length));
+        var draft = rows.Skip(native.Length).ToArray();
+        Assert.Equal(["PsaArchive", "PsaBronze", "PsaBrown"], draft.Select(item => item.CompletionText));
+        Assert.All(draft, item =>
+        {
+            Assert.Equal(caret, item.ReplacementIndex);
+            Assert.Equal(0, item.ReplacementLength);
+            Assert.Equal(CompletionKind.ParameterValue, item.Kind);
+        });
+
+        await RunAsync(session, "Set-Alias Set-PsaDraftHue Get-PsaMissingEnumTarget");
+        native = NativeRows(session, source, caret);
+        Assert.Equal(native, await session.CompleteEditorAsync(source, caret, Token));
+    }
+
+    [Theory]
+    [InlineData("Set-PsaDraftHue -Hue ^ occupied")]
+    [InlineData("Set-PsaDraftHue -Hue ^ -Target preview")]
+    [InlineData("Set-PsaDraftHue -Hue ^# keep the comment")]
+    [InlineData("Set-PsaDraftHue -Hue ^<# keep the comment #>")]
+    [InlineData("Set-PsaDraftHue -Hue: ^")]
+    [InlineData("Set-PsaDraftHue -Hue PsaBrown -Shade ^")]
+    [InlineData("Set-PsaDraftHue -Hu ^")]
+    [InlineData("Set-PsaDraftHue -Target ^")]
+    [InlineData("Set-Alias Set-PsaDraftHue Write-Output; Set-PsaDraftHue -Hue ^")]
+    public void DoesNotInventValuesForAnUnprovenEmptySlot(string invocation)
+    {
+        var (source, caret) = Unmark(Declaration + "\n" + invocation);
+        CompletionItem[] native = [new("./authority", "authority", "Native result", caret, 0, CompletionKind.ProviderItem)];
+        Assert.Same(native, EditorDraftCompletion.Complete(source, caret, (_, _) => native,
+            _ => throw new InvalidOperationException("Unverified empty slots need no live lookup."), Token));
+    }
+
+    [Theory]
+    [InlineData(CompletionKind.ProviderItem, 1)]
+    [InlineData(CompletionKind.ParameterValue, 0)]
+    public void RespectsANativeReplacementSpanOrSpecificValue(CompletionKind kind, int length)
+    {
+        var (source, caret) = Unmark(Declaration + "\nSet-PsaDraftHue -Hue ^");
+        CompletionItem[] native = [new("authority", "authority", "Native result", caret - length, length, kind)];
+        Assert.Same(native, EditorDraftCompletion.Complete(source, caret, (_, _) => native,
+            _ => throw new InvalidOperationException("Authoritative SDK rows need no live lookup."), Token));
+    }
+
     [Fact]
     public async Task LoadedFunctionsAndEvenUnresolvedAliasesBlockDraftEnumValues()
     {
@@ -139,6 +196,44 @@ public sealed class DraftEnumValueCompletionTests
         Assert.Equal(source.Replace("PsaBrTypo", "PsaBrown", StringComparison.Ordinal), document.Text);
         Assert.Equal(document.Text.LastIndexOf('|') - 1, editor.CaretOffset);
         Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
+    public async Task TabInsertsTheDraftValueAtTheEmptyCaretWithoutReplacingProviderChoices()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var session = Assert.IsType<PowerShellSession>(runspace.Session);
+        var fixture = Directory.CreateTempSubdirectory("psa-empty-enum-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, "preview.ps1"), "# completion fixture", Token);
+            await RunAsync(session, $"Set-Location -LiteralPath '{fixture.FullName.Replace("'", "''", StringComparison.Ordinal)}'");
+            var document = Assert.Single(shell.ViewModel.Documents);
+            var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+            var (source, caret) = Unmark(Declaration + "\nSet-PsaDraftHue -Shade \t^");
+            var native = NativeRows(session, source, caret);
+            Assert.NotEmpty(native);
+            document.Text = source;
+            document.CaretOffset = caret;
+            Assert.True(view.FocusEditor());
+            shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+            Assert.Equal([.. native.Select(item => item.CompletionText), "PsaArchive", "PsaBronze", "PsaBrown"],
+                view.VisibleCompletionItems);
+            for (var index = 0; index <= native.Length; index++)
+            {
+                shell.Window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            }
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-draft-enum-empty-slot.png", shell.ContentRoot)));
+            shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Assert.Equal(source.Insert(caret, "PsaBronze"), document.Text);
+            Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        }
+        finally
+        {
+            fixture.Delete(recursive: true);
+        }
     }
 
     [AvaloniaFact]
