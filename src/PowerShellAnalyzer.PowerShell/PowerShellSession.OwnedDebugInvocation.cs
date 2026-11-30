@@ -258,7 +258,11 @@ public sealed partial class PowerShellSession
         internal bool UsedLocalPause { get; set; } // _pipelineSync
         internal OwnedConditionAdmission? EvaluatingCondition { get; set; } // _debugSync
         internal string? SourceVerificationError { get; set; }
-        internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.ToArray() ?? []);
+        internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.Select(point =>
+            point.Tracepoint is { Variables: { } names } trace
+                ? point with { Tracepoint = trace with { Variables = Array.AsReadOnly(names.ToArray()) } }
+                : point)
+            .ToArray() ?? []);
         internal List<OwnedScriptBreakpointBinding> NativeBreakpoints { get; } = [];
         internal NativePowerShell? Pipeline { get; set; }
 

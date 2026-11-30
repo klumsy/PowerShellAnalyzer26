@@ -17,7 +17,8 @@ public sealed partial class PowerShellSession
             return [];
         }
 
-        if (invocation.Breakpoints.Any(point => point.Line < 1 || point.HitFilter is { IsValid: false }) ||
+        if (invocation.Breakpoints.Any(point => point.Line < 1 || point.HitFilter is { IsValid: false } ||
+                point.Tracepoint is not null && (point.HitFilter is not null || point.Condition is not null)) ||
             invocation.Breakpoints.Select(point => point.Line).Distinct().Count() != invocation.Breakpoints.Count)
         {
             throw new DebugSourceVerificationException("Invalid or duplicate owned breakpoint locations or hit rules.");
@@ -32,10 +33,10 @@ public sealed partial class PowerShellSession
             {
                 locations.Add((spec, column));
             }
-            else if (spec.Condition is not null)
+            else if (spec.Condition is not null || spec.Tracepoint is not null)
             {
                 throw new DebugSourceVerificationException(
-                    $"The reviewed conditional breakpoint at line {spec.Line} requires exactly one executable statement on that line.");
+                    $"The owned {(spec.Tracepoint is not null ? "tracepoint" : "reviewed conditional breakpoint")} at line {spec.Line} requires exactly one executable statement on that line.");
             }
         }
         return locations;
@@ -47,13 +48,18 @@ public sealed partial class PowerShellSession
         // Compile the entire plan without discovery before registering any native breakpoint.
         var plans = locations.Select(location => PrepareOwnedBreakpointAction(location.Spec, location.Column)).ToArray();
         // These IDs belong only to this invocation, never to the workbench or its persistence.
-        foreach (var (spec, column, action, actionSource, conditionKey) in plans)
+        foreach (var (spec, column, action, actionSource, conditionKey, trace) in plans)
         {
             var point = new LineBreakpoint(invocation.Request.SourcePath!, spec.Line, column, action);
-            var binding = new OwnedScriptBreakpointBinding(invocation, point, spec.HitFilter, actionSource, conditionKey);
+            var binding = new OwnedScriptBreakpointBinding(invocation, point, spec.HitFilter, actionSource, conditionKey,
+                isTracepoint: trace is not null);
             // Set notifies SDK observers after registration and can throw without returning the point.
             invocation.NativeBreakpoints.Add(binding);
-            if (action is not null)
+            if (action is not null && trace is not null)
+            {
+                RegisterTracepointAction(action, point.Id, trace, binding);
+            }
+            else if (action is not null)
             {
                 _breakpointPolicies.Add(action, new(spec.Condition, spec.HitFilter));
             }
@@ -62,7 +68,7 @@ public sealed partial class PowerShellSession
             {
                 throw new DebugSourceVerificationException($"PowerShell could not bind the owned breakpoint at line {spec.Line}.");
             }
-            if (action is not null)
+            if (action is not null && trace is null)
             {
                 OwnedBreakpointHitAction.Register(binding);
             }
@@ -71,12 +77,16 @@ public sealed partial class PowerShellSession
 
     private const string OwnedHitBridge = "[PowerShellAnalyzer.PowerShell.PowerShellSession+OwnedBreakpointHitAction]";
 
-    private static (OwnedScriptBreakpoint Spec, int Column, ScriptBlock? Action, string? Source, string? ConditionKey)
+    private static (OwnedScriptBreakpoint Spec, int Column, ScriptBlock? Action, string? Source, string? ConditionKey, TracepointDefinition? Trace)
         PrepareOwnedBreakpointAction(OwnedScriptBreakpoint spec, int column)
     {
+        if (spec.Tracepoint is { } trace)
+        {
+            return (spec, column, CreateTracepointAction(), null, null, PrepareTracepoint(trace));
+        }
         if (spec.Condition is null && spec.HitFilter is null)
         {
-            return (spec, column, null, null, null);
+            return (spec, column, null, null, null, null);
         }
 
         var key = Guid.NewGuid().ToString("N");
@@ -132,7 +142,7 @@ public sealed partial class PowerShellSession
         }
         var action = ast.GetScriptBlock();
         action.DebuggerHidden = true;
-        return (spec, column, action, source, spec.Condition is null ? null : key);
+        return (spec, column, action, source, spec.Condition is null ? null : key, null);
     }
 
     private void ClearOwnedScriptBreakpoints(OwnedDebugInvocation invocation)
@@ -162,6 +172,7 @@ public sealed partial class PowerShellSession
                     if (point.Action is { } action)
                     {
                         _breakpointPolicies.Remove(action);
+                        if (binding.IsTracepoint) _tracepointActions.Remove(action);
                     }
                 }
             }
@@ -304,10 +315,11 @@ public sealed partial class PowerShellSession
     }
 
     internal sealed class OwnedScriptBreakpointBinding(OwnedDebugInvocation invocation, LineBreakpoint point,
-        BreakpointHitFilter? hitFilter, string? actionSource, string? conditionKey)
+        BreakpointHitFilter? hitFilter, string? actionSource, string? conditionKey, bool isTracepoint)
     {
         internal OwnedDebugInvocation Invocation { get; } = invocation;
         internal LineBreakpoint Point { get; } = point;
+        internal bool IsTracepoint { get; } = isTracepoint;
         internal BreakpointHitFilter? HitFilter { get; } = hitFilter;
         internal string? ActionSource { get; } = actionSource;
         internal string? ConditionKey { get; } = conditionKey;

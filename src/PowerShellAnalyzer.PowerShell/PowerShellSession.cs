@@ -1511,7 +1511,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
-        var imported = ownedInvocation?.NativeBreakpoints.FirstOrDefault(binding =>
+        var imported = ownedInvocation?.NativeBreakpoints.FirstOrDefault(binding => !binding.IsTracepoint &&
             eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point)));
         if (ownedInvocation is not null && imported is { ActionSource: not null })
         {
@@ -1694,7 +1694,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 {
                     return false;
                 }
-                var copied = invocation.NativeBreakpoints.FirstOrDefault(binding =>
+                var copied = invocation.NativeBreakpoints.FirstOrDefault(binding => !binding.IsTracepoint &&
                     eventArgs.Breakpoints.Any(point => ReferenceEquals(point, binding.Point)) &&
                     nativeStop.Breakpoints.Any(point => ReferenceEquals(point, binding.Point)));
                 if (copied is null)

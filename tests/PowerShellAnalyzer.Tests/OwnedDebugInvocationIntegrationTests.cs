@@ -12,6 +12,115 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnedTracepointsCaptureOnlyWhileTheExactInvocationIsAttached(bool detachAtEntry)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n1,2 | ForEach-Object {\n    $_\n}\n'after'\n");
+        await using var owner = new PowerShellSession("owned-typed-tracepoint");
+        var names = new[] { "$_", "$PSItem", "$?" };
+        var invocation = Prepare(owner, script, new(3, Tracepoint: new("literal $PSItem", names)));
+        names[0] = "tampered";
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(reader, token);
+        Assert.Equal(1, entry.Line);
+        Assert.True(detachAtEntry ? lease.TryDetach(entry.StopId) : lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var events = new List<SessionEvent>();
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            Assert.IsNotType<DebuggerStoppedEvent>(item);
+            events.Add(item);
+        }
+        var summary = Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary;
+        Assert.Equal(new object[] { "entry", 1, 2, "after" }, summary.OutputObjects);
+        Assert.Empty(summary.Errors);
+        Assert.Empty(owner.GetBreakpointSnapshot());
+        var captured = events.OfType<TracepointHitEvent>().Select(item => item.Hit).ToArray();
+        if (detachAtEntry)
+        {
+            Assert.Empty(captured);
+            return;
+        }
+        Assert.Equal(new[] { 1, 2 }, captured.Select(hit => hit.HitCount));
+        Assert.All(captured, hit =>
+        {
+            Assert.Equal((script.Path, 3, "literal $PSItem"), (hit.Path, hit.Line, hit.Message));
+            Assert.Equal(new[] { "$_", "$PSItem", "$?" }, hit.Values.Select(value => value.Name));
+            Assert.Equal(new[] { hit.HitCount.ToString(), hit.HitCount.ToString(), "True" },
+                hit.Values.Select(value => value.DisplayValue));
+            Assert.All(hit.Values, value => Assert.True(value.IsAvailable));
+        });
+    }
+
+    [Fact]
+    public async Task OwnedTracepointRejectsMixedStoppingPolicyBeforeScriptEntry()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'must not run'\n");
+        await using var owner = new PowerShellSession("owned-invalid-typed-tracepoint");
+        var invocation = Prepare(owner, script, new(1, Condition: "$true", Tracepoint: new("mixed", [])));
+        var lease = Acquire(owner, invocation);
+        var result = await FinishAsync(await owner.ExecuteOwnedDebugInvocationAsync(invocation, token), token);
+
+        Assert.Empty(result.OutputObjects);
+        Assert.Contains("Invalid or duplicate owned breakpoint", result.DebugSourceError, StringComparison.Ordinal);
+        Assert.Empty(owner.GetBreakpointSnapshot());
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+    }
+
+    [Fact]
+    public async Task DetachWhileOwnedScriptIsRunningPreservesEarlierTraceWithoutCapturingLaterHits()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("""
+            'entry'
+            $release = Join-Path $PSScriptRoot 'release-trace'
+            foreach ($item in 1,2) {
+                $item
+                while (-not [System.IO.File]::Exists($release)) { Start-Sleep -Milliseconds 20 }
+            }
+            'tail'
+            """);
+        await using var owner = new PowerShellSession("owned-running-trace-detach");
+        var invocation = Prepare(owner, script, new(4, Tracepoint: new("item", ["item"])));
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(reader, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var path = Path.Combine(Path.GetDirectoryName(script.Path)!, "release-trace");
+        try
+        {
+            TracepointHitEvent? hit = null;
+            while (hit is null)
+            {
+                var item = await reader.ReadAsync(token);
+                Assert.IsNotType<DebuggerStoppedEvent>(item);
+                hit = item as TracepointHitEvent;
+            }
+            Assert.Equal("1", Assert.Single(hit.Hit.Values).DisplayValue);
+            Assert.True(lease.TryDetach(expectedStopId: null));
+        }
+        finally
+        {
+            File.WriteAllText(path, string.Empty);
+        }
+
+        var remaining = new List<SessionEvent>();
+        await foreach (var item in reader.ReadAllAsync(token)) remaining.Add(item);
+        Assert.DoesNotContain(remaining, item => item is TracepointHitEvent or DebuggerStoppedEvent or ErrorReceivedEvent);
+        Assert.Equal(new object[] { "entry", 1, 2, "tail" }, Assert.Single(remaining.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
+        Assert.Equal(OwnedDebugLeaseEnd.Detached, await lease.Completion.WaitAsync(token));
+        Assert.Empty(owner.GetBreakpointSnapshot());
+    }
+
+    [Theory]
     [InlineData("42", 2)]
     [InlineData("[Math]::Abs(-42)", 1)]
     public async Task OwnedEntryUsesTheFirstNativeSequencePointForASavedParameterDefault(string expression, int expectedLine)

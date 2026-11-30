@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -101,9 +102,10 @@ public sealed partial class PowerShellSession
         return action;
     }
 
-    private void RegisterTracepointAction(ScriptBlock action, int breakpointId, TracepointDefinition definition)
+    private void RegisterTracepointAction(ScriptBlock action, int breakpointId, TracepointDefinition definition,
+        OwnedScriptBreakpointBinding? owned = null)
     {
-        _tracepointActions.Add(action, new TracepointRegistration(breakpointId, definition));
+        _tracepointActions.Add(action, new TracepointRegistration(breakpointId, definition, owned));
         TracepointAction.Register(this);
     }
 
@@ -123,17 +125,48 @@ public sealed partial class PowerShellSession
             return;
         }
 
-        var timestamp = DateTimeOffset.UtcNow;
-        if (_tracepointHits++ == TracepointHitLimit)
+        if (registration.Owned is { } owned)
         {
-            WriteEvent(writer, new TracepointLimitReachedEvent(TracepointHitLimit, timestamp));
-            return;
+            if (!ReferenceEquals(owned.Point, breakpoint) || hit.Position.StartColumnNumber != breakpoint.Column ||
+                !string.Equals(hit.Position.StartScriptPosition.GetFullScript(), owned.Invocation.Request.ExpectedSavedFileText,
+                    StringComparison.Ordinal))
+            {
+                return;
+            }
+            lock (_debugSync)
+            {
+                if (!CanCaptureOwnedTracepoint(owned, writer)) return;
+            }
         }
 
+        var values = _tracepointHits == TracepointHitLimit ? [] :
+            ReadTracepointValues(registration, hit.Frame, hitSessionState, executionStatus);
+        if (registration.Owned is { } binding)
+        {
+            lock (_debugSync)
+            {
+                // Detach/retirement wins even if the running action already read its passive values.
+                if (CanCaptureOwnedTracepoint(binding, writer)) PublishTracepoint(writer, breakpoint, registration, values);
+            }
+        }
+        else
+        {
+            PublishTracepoint(writer, breakpoint, registration, values);
+        }
+    }
+
+    private bool CanCaptureOwnedTracepoint(OwnedScriptBreakpointBinding binding, ChannelWriter<SessionEvent> writer) =>
+        ReferenceEquals(_activeEventWriter, writer) && binding.Invocation.EntryPublished &&
+        ReferenceEquals(binding.Invocation.EntryExecutionThread, Thread.CurrentThread) &&
+        binding.Invocation.Lease is { } lease && OwnsRunningInvocation(lease);
+
+    private static TracepointValue[] ReadTracepointValues(TracepointRegistration registration, CallStackFrame frame,
+        SessionState hitSessionState, bool executionStatus)
+    {
         var values = new TracepointValue[registration.LookupNames.Length];
         if (values.Length != 0)
         {
-            var frameVariables = hit.Frame.GetFrameVariables();
+            var frameVariables = frame.GetFrameVariables();
             for (var index = 0; index < values.Length; index++)
             {
                 var name = registration.Info.Variables[index];
@@ -162,7 +195,19 @@ public sealed partial class PowerShellSession
                     display is null ? "<type only>" : LimitTracepointText(display), true);
             }
         }
+        return values;
+    }
 
+    private void PublishTracepoint(ChannelWriter<SessionEvent> writer, LineBreakpoint breakpoint,
+        TracepointRegistration registration, TracepointValue[] values)
+    {
+        if (_tracepointHits > TracepointHitLimit) return;
+        var timestamp = DateTimeOffset.UtcNow;
+        if (_tracepointHits++ == TracepointHitLimit)
+        {
+            WriteEvent(writer, new TracepointLimitReachedEvent(TracepointHitLimit, timestamp));
+            return;
+        }
         WriteEvent(writer, new TracepointHitEvent(new TracepointHit(breakpoint.Id, breakpoint.HitCount,
             breakpoint.Script, breakpoint.Line, registration.Info.Message, Array.AsReadOnly(values)), timestamp));
     }
@@ -185,7 +230,7 @@ public sealed partial class PowerShellSession
 
     private sealed record TracepointDefinition(TracepointInfo Info, string[] LookupNames);
 
-    private sealed record TracepointRegistration(int BreakpointId, TracepointDefinition Definition)
+    private sealed record TracepointRegistration(int BreakpointId, TracepointDefinition Definition, OwnedScriptBreakpointBinding? Owned)
     {
         public TracepointInfo Info => Definition.Info;
         public string[] LookupNames => Definition.LookupNames;
