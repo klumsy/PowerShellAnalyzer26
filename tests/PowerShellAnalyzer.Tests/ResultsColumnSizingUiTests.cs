@@ -33,19 +33,15 @@ public sealed class ResultsColumnSizingUiTests
         await RunAsync(first);
         await UiTestHost.WaitForAsync(() => Header(grid, "Name") is { Bounds.Width: > 0 } && double.IsFinite(Column(grid, "Name").ActualWidth));
 
-        window.MouseMove(default); // Flush pending layout before translating the handle to window coordinates.
-        var header = Header(grid, "Name")!;
-        var grip = Assert.Single(header.GetVisualDescendants().OfType<Thumb>(), thumb => thumb.Name == "PART_Resizer");
-        Assert.True(grip.IsEffectivelyVisible);
-        var gripPoint = grip.TranslatePoint(new Point(grip.Bounds.Width / 2, grip.Bounds.Height / 2), window)!.Value;
+        var gripPoint = ResizeGripPoint(grid, "Name");
         var defaultWidth = Column(grid, "Name").ActualWidth;
-        Assert.Contains(grip, ((Visual)window.InputHitTest(gripPoint)!).GetSelfAndVisualAncestors());
         window.MouseDown(gripPoint, MouseButton.Left);
         window.MouseMove(gripPoint + new Vector(24, 0), RawInputModifiers.LeftMouseButton);
+        AssertAbsoluteDelta(24);
         window.MouseMove(gripPoint + new Vector(48, 0), RawInputModifiers.LeftMouseButton);
         window.MouseUp(gripPoint + new Vector(48, 0), MouseButton.Left);
-        Assert.True(Column(grid, "Name").Width.IsAbsolute);
-        await UiTestHost.WaitForAsync(() => Column(grid, "Name").Width.IsAbsolute && Column(grid, "Name").ActualWidth > defaultWidth + 24);
+        window.MouseMove(gripPoint + new Vector(72, 0));
+        AssertAbsoluteDelta(48);
         var dragged = Column(grid, "Name").Width;
 
         var beta = Assert.Single(grid.GetVisualDescendants().OfType<TreeDataGridRow>(), row =>
@@ -76,6 +72,13 @@ public sealed class ResultsColumnSizingUiTests
         await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.Source, first.GroupedResultsTreeSource) && grid.IsEffectivelyVisible);
         Assert.Equal(adjusted, Column(grid, "Name").Width);
 
+        var autoFitPoint = ResizeGripPoint(grid, "Name");
+        for (var click = 0; click < 2; click++)
+        {
+            window.MouseDown(autoFitPoint, MouseButton.Left);
+            window.MouseUp(autoFitPoint, MouseButton.Left);
+        }
+        Assert.True(Column(grid, "Name").Width.IsAuto);
         PressAlt(Header(grid, "Name")!, Key.Home, PhysicalKey.Home);
         Assert.True(Column(grid, "Name").Width.IsStar);
         await RunAsync(first);
@@ -89,6 +92,24 @@ public sealed class ResultsColumnSizingUiTests
         vm.SelectedRunspace = second;
         await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.Source, second.GroupedResultsTreeSource) && grid.IsEffectivelyVisible);
         Assert.Equal(secondWidth, Column(grid, "Name").Width);
+
+        Point ResizeGripPoint(TreeDataGrid target, string name)
+        {
+            window.MouseMove(default); // Flush pending layout before translating the handle to window coordinates.
+            var grip = Assert.Single(Header(target, name)!.GetVisualDescendants().OfType<Thumb>(),
+                thumb => thumb.Name == "PART_Resizer");
+            Assert.True(grip.IsEffectivelyVisible);
+            var point = grip.TranslatePoint(new Point(grip.Bounds.Width / 2, grip.Bounds.Height / 2), window)!.Value;
+            Assert.Contains(grip, ((Visual)window.InputHitTest(point)!).GetSelfAndVisualAncestors());
+            return point;
+        }
+
+        void AssertAbsoluteDelta(double delta)
+        {
+            var resized = Column(grid, "Name").Width;
+            Assert.True(resized.IsAbsolute);
+            Assert.InRange(resized.Value - defaultWidth, delta - 0.5, delta + 0.5);
+        }
 
         async Task RunAsync(RunspaceTabViewModel runspace)
         {
