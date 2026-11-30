@@ -4,13 +4,14 @@
              xmlns:views="using:PowerShellAnalyzer.App.Views"
              x:Class="PowerShellAnalyzer.App.Views.DocumentAreaView">
   <Border ClipToBounds="True"
-          Padding="0,2,0,0"
+          Padding="4,0"
           Background="#0A0A0B"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,1,0,0">
     <TabControl x:Name="DocumentTabs" x:DataType="vm:MainWindowViewModel"
                 Classes="workbench-tabs"
                 FontSize="12"
+                Padding="0"
                 HorizontalContentAlignment="Stretch"
                 VerticalContentAlignment="Stretch"
                 ItemsSource="{Binding Documents}"

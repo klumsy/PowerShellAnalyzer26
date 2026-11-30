@@ -9,6 +9,9 @@
              x:Class="PowerShellAnalyzer.App.Views.RunspaceWorkspaceView"
              x:Name="RootWorkspaceView">
   <UserControl.Styles>
+    <Style Selector="TabControl#ResultTabControl[SelectedIndex=0]">
+      <Setter Property="Padding" Value="0"/>
+    </Style>
     <Style Selector="Button.compact">
       <Setter Property="Padding" Value="6,2"/>
       <Setter Property="MinHeight" Value="22"/>
@@ -163,7 +166,7 @@
     <Grid x:Name="OutputDockGrid" Grid.Row="1" ColumnDefinitions="*,0,0" ClipToBounds="True">
       <TabControl x:Name="ResultTabControl"
                   Classes="workbench-tabs"
-                  Margin="4,3,3,3"
+                  Margin="4,2"
                   FontSize="12"
                   SelectedIndex="{Binding SelectedRunspace.SelectedWorkspaceTabIndex, Mode=TwoWay}">
         <TabControl.ItemsPanel>
@@ -178,20 +181,26 @@
         </TabControl.Styles>
 
         <TabItem Header="Console">
-          <Border Background="#0F141C"
+          <Border x:Name="ConsoleSurface" Background="#0F141C"
                   BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                   BorderThickness="1"
-                  CornerRadius="6"
-                  Padding="4">
+                  CornerRadius="4"
+                  Padding="2">
             <ListBox x:Name="TranscriptHistoryList"
                      Classes="compact-list"
                      Background="Transparent"
                      BorderThickness="0"
+                     Padding="0"
                      Focusable="True"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}"
                      SelectedItem="{Binding SelectedRunspace.SelectedTranscriptBlock}">
+              <ListBox.Styles>
+                <Style Selector="ListBoxItem">
+                  <Setter Property="Padding" Value="0"/>
+                </Style>
+              </ListBox.Styles>
               <ListBox.ItemsPanel>
                 <ItemsPanelTemplate>
                   <StackPanel Spacing="6"/>

@@ -1,0 +1,97 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.ViewModels;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class WorkspaceContentLayoutUiTests
+{
+    [AvaloniaFact]
+    public async Task ConsoleCommandBarAndEditorShareEdgesAndTabsMeetTheCode()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var scripts = Path.Combine(shell.ContentRoot, "scripts");
+        await vm.OpenFolderAsync(scripts);
+        await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, "61-Command-Hover-Demo.ps1"), TestContext.Current.CancellationToken);
+        runspace.CommandText = "Get-Date -Date '2026-03-14' | Select-Object DayOfWeek, Year";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 1 &&
+            vm.SelectedDocument?.ParseSummary == "Parse succeeded.");
+
+        var center = Find<Grid>("CenterWorkbenchGrid");
+        var resultTabs = Find<TabControl>("ResultTabControl");
+        var console = Find<Border>("ConsoleSurface");
+        var command = Find<TextBox>("CommandBox");
+        var commandBar = Assert.IsType<Grid>(command.Parent);
+        var transcript = Find<ListBox>("TranscriptHistoryList");
+        var tabs = Find<TabControl>("DocumentTabs");
+        var surface = Find<Border>("EditorSurface");
+        var footer = Find<Grid>("EditorStatusBar");
+        var editor = Find<TextEditor>("Editor");
+
+        foreach (var width in new[] { 1440, 800 })
+        {
+            window.Width = width;
+            await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - width) <= 1 &&
+                surface.Bounds.Width > 0 && console.Bounds.Width > 0);
+            var header = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
+            var consoleBounds = InCenter(console);
+            var editorBounds = InCenter(surface);
+            var transcriptBounds = InCenter(transcript);
+            AssertAligned(editorBounds, consoleBounds);
+            AssertAligned(editorBounds, InCenter(commandBar));
+            Assert.InRange(editorBounds.Left, 3, 5);
+            Assert.InRange(center.Bounds.Width - editorBounds.Right, 3, 5);
+            Assert.InRange(transcriptBounds.Left - consoleBounds.Left, 1, 3);
+            Assert.InRange(consoleBounds.Right - transcriptBounds.Right, 1, 3);
+            Assert.InRange(editorBounds.Top - InCenter(header).Bottom, 0, 2);
+            Assert.InRange(InCenter(editor).Top - InCenter(header).Bottom, 0, 3);
+            Assert.InRange(InCenter(footer).Top - editorBounds.Bottom, 0, 2);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"workspace-aligned-content-{width}.png", shell.ContentRoot)));
+        }
+
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        await UiTestHost.WaitForAsync(() => resultTabs.SelectedIndex == (int)RunspaceWorkspaceTab.ResultsExplorer &&
+            window.GetVisualDescendants().OfType<Grid>().Any(grid => grid.Name == "ResultsExplorerToolbar" && grid.IsEffectivelyVisible));
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Console;
+        await UiTestHost.WaitForAsync(() => resultTabs.SelectedIndex == (int)RunspaceWorkspaceTab.Console &&
+            TopLevel.GetTopLevel(console) == window && console.IsEffectivelyVisible);
+        AssertAligned(InCenter(surface), InCenter(console));
+
+        var tabHeader = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
+        var headerBottom = InCenter(tabHeader).Bottom;
+        Assert.True(editor.TextArea.Focus());
+        window.KeyPress(Key.F, RawInputModifiers.Control, PhysicalKey.F, null);
+        var find = Find<Border>("FindReplacePanel");
+        await UiTestHost.WaitForAsync(() => find.IsEffectivelyVisible && InCenter(surface).Top > headerBottom + 2);
+        Assert.InRange(InCenter(find).Top - headerBottom, 0, 2);
+        Find<Button>("CloseFindReplaceButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UiTestHost.WaitForAsync(() => !find.IsEffectivelyVisible && InCenter(surface).Top <= headerBottom + 2);
+
+        editor.Text = "Write-Output @; Write-Output @";
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.ParseIssues.Count == 2);
+        var nextIssue = Find<Button>("NextParseIssueButton");
+        nextIssue.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.ActiveParseIssue is not null);
+        Assert.InRange(InCenter(surface).Top - headerBottom, 0, 2);
+        Assert.True(InCenter(nextIssue).Right < InCenter(surface).Right);
+
+        T Find<T>(string name) where T : Control => UiTestHost.FindRequiredDescendant<T>(window, name);
+        Rect InCenter(Control control) => new(control.TranslatePoint(default, center)!.Value, control.Bounds.Size);
+    }
+
+    private static void AssertAligned(Rect expected, Rect actual)
+    {
+        Assert.True(Math.Abs(actual.Left - expected.Left) <= 1 && Math.Abs(actual.Right - expected.Right) <= 1,
+            $"Expected shared edges {expected.Left}, {expected.Right}; actual {actual.Left}, {actual.Right}.");
+    }
+}

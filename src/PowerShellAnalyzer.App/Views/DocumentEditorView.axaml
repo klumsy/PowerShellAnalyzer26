@@ -4,55 +4,9 @@
              xmlns:avaloniaEdit="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
              x:Class="PowerShellAnalyzer.App.Views.DocumentEditorView"
              x:DataType="vm:DocumentTabViewModel">
-  <Border Padding="6"
-          Background="#05070A">
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-        <TextBlock x:Name="ParseStatusText"
-                   Text="{Binding ParseSummary}" ToolTip.Tip="{Binding ParseSummary}"
-                   TextTrimming="CharacterEllipsis"
-                   VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
-        <Border Grid.Column="1"
-                Background="#3B1F1F"
-                BorderBrush="#7F1D1D"
-                BorderThickness="1"
-                CornerRadius="999"
-                Padding="6,2"
-                VerticalAlignment="Center"
-                IsVisible="{Binding HasActiveParseIssue}"
-                ToolTip.Tip="{Binding ActiveParseIssueSummary}">
-          <TextBlock x:Name="ActiveParseIssueText"
-                     Text="{Binding ActiveParseIssueSummary}"
-                     MaxWidth="420"
-                     FontSize="10.5"
-                     TextTrimming="CharacterEllipsis"
-                     Foreground="#FDE68A"/>
-        </Border>
-        <Button Grid.Column="2"
-                x:Name="PreviousParseIssueButton"
-                Classes="workbench toolbar"
-                Content="Prev Issue"
-                AutomationProperties.Name="Previous parse issue"
-                ToolTip.Tip="Go to the previous parse issue (wraps)"
-                IsVisible="{Binding HasParseIssues}"
-                Click="OnPreviousParseIssueClicked"/>
-        <Button Grid.Column="3"
-                x:Name="NextParseIssueButton"
-                Classes="workbench toolbar"
-                Content="Next Issue"
-                AutomationProperties.Name="Next parse issue"
-                ToolTip.Tip="Go to the next parse issue (wraps)"
-                IsVisible="{Binding HasParseIssues}"
-                Click="OnNextParseIssueClicked"/>
-        <TextBlock Grid.Column="4"
-                   Text="{Binding CaretSummary}"
-                   VerticalAlignment="Center"
-                   FontSize="10.5"
-                   Foreground="#94A3B8"/>
-      </Grid>
-
-      <Border Grid.Row="1"
-              x:Name="FindReplacePanel"
+  <Border Background="#05070A">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
+      <Border x:Name="FindReplacePanel" Grid.Row="0" Margin="0,0,0,2"
               IsVisible="False"
               Padding="6"
               Background="#101721"
@@ -132,8 +86,7 @@
         </Grid>
       </Border>
 
-      <Border Grid.Row="2"
-              x:Name="GotoLinePanel"
+      <Border x:Name="GotoLinePanel" Grid.Row="1" Margin="0,0,0,2"
               IsVisible="False"
               Padding="6"
               Background="#101721"
@@ -168,7 +121,7 @@
         </Grid>
       </Border>
 
-      <Border x:Name="EditorDebugBanner" Grid.Row="3"
+      <Border x:Name="EditorDebugBanner" Grid.Row="2" Margin="0,0,0,2"
               IsVisible="{Binding ShowDebuggerBanner}"
               Padding="6,4"
               Background="#132235"
@@ -181,12 +134,11 @@
                    TextWrapping="Wrap"/>
       </Border>
 
-      <Border x:Name="EditorSurface" Grid.Row="4"
+      <Border x:Name="EditorSurface" Grid.Row="3"
               Background="#0B1020"
               BorderBrush="#2A3446"
               BorderThickness="1"
-              CornerRadius="6"
-              Padding="2">
+              CornerRadius="4">
         <Grid>
           <avaloniaEdit:TextEditor x:Name="Editor"
                                    HorizontalAlignment="Stretch"
@@ -199,6 +151,51 @@
           <Canvas x:Name="SignatureHelpOverlay" ClipToBounds="True"/>
         </Grid>
       </Border>
+      <Grid x:Name="EditorStatusBar" Grid.Row="4" Margin="4,1" MinHeight="16"
+            ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
+        <TextBlock x:Name="ParseStatusText"
+                   Text="{Binding ParseSummary}" ToolTip.Tip="{Binding ParseSummary}"
+                   TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
+        <Border Grid.Column="1"
+                Background="#3B1F1F"
+                BorderBrush="#7F1D1D"
+                BorderThickness="1"
+                CornerRadius="999"
+                Padding="5,1"
+                MaxWidth="420"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                IsVisible="{Binding HasActiveParseIssue}"
+                ToolTip.Tip="{Binding ActiveParseIssueSummary}">
+          <TextBlock x:Name="ActiveParseIssueText"
+                     Text="{Binding ActiveParseIssueSummary}"
+                     FontSize="10.5"
+                     TextTrimming="CharacterEllipsis"
+                     Foreground="#FDE68A"/>
+        </Border>
+        <Button Grid.Column="2"
+                x:Name="PreviousParseIssueButton"
+                Classes="workbench toolbar"
+                Content="Prev Issue"
+                AutomationProperties.Name="Previous parse issue"
+                ToolTip.Tip="Go to the previous parse issue (wraps)"
+                IsVisible="{Binding HasParseIssues}"
+                Click="OnPreviousParseIssueClicked"/>
+        <Button Grid.Column="3"
+                x:Name="NextParseIssueButton"
+                Classes="workbench toolbar"
+                Content="Next Issue"
+                AutomationProperties.Name="Next parse issue"
+                ToolTip.Tip="Go to the next parse issue (wraps)"
+                IsVisible="{Binding HasParseIssues}"
+                Click="OnNextParseIssueClicked"/>
+        <TextBlock Grid.Column="4"
+                   Text="{Binding CaretSummary}"
+                   VerticalAlignment="Center"
+                   FontSize="10.5"
+                   Foreground="#94A3B8"/>
+      </Grid>
       <Border Grid.Row="5"
               IsVisible="{Binding HasParseIssues}"
               Padding="6"
