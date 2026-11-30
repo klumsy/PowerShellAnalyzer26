@@ -9,4 +9,7 @@ public sealed record DebugStopInfo(
     int ActiveFrameIndex,
     IReadOnlyList<BreakpointInfo> Breakpoints,
     IReadOnlyList<DebugCallStackFrameInfo> CallStack,
-    IReadOnlyList<DebugVariableInfo> Locals);
+    IReadOnlyList<DebugVariableInfo> Locals)
+{
+    public bool IsAttachedRunspace { get; init; }
+}

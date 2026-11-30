@@ -317,17 +317,22 @@ public sealed partial class PowerShellSession
         };
     }
 
-    private BreakpointInfo ToBreakpointInfo(Breakpoint breakpoint)
+    private BreakpointInfo ToBreakpointInfo(Breakpoint breakpoint, bool includeWorkspaceMetadata = true)
     {
         if (breakpoint is LineBreakpoint line)
         {
-            return ToLineBreakpointInfo(line);
+            return includeWorkspaceMetadata ? ToLineBreakpointInfo(line) :
+                new BreakpointInfo(line.Id, line.Script ?? string.Empty, line.Line, line.Column, line.Enabled)
+                {
+                    HasCustomAction = line.Action is not null,
+                    HitCount = line.HitCount
+                };
         }
 
         var snapshot = new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, 0, 0, breakpoint.Enabled)
         {
             HasCustomAction = breakpoint.Action is not null,
-            IsWorkspaceOwned = breakpoint.Action is null && _workspaceBreakpointIds.Contains(breakpoint.Id),
+            IsWorkspaceOwned = includeWorkspaceMetadata && breakpoint.Action is null && _workspaceBreakpointIds.Contains(breakpoint.Id),
             HitCount = breakpoint.HitCount
         };
         return breakpoint switch

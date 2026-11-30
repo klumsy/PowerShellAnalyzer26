@@ -28,7 +28,9 @@ public sealed partial class PowerShellSession
                     return null;
                 }
                 // A debugger thread is not automatically the caller's execution context.
-                return debuggerFrame == debuggerStop.ActiveFrameIndex ? InspectOwnedObject() : InspectPreview();
+                return _attachedStopDebugger is null && debuggerFrame == debuggerStop.ActiveFrameIndex
+                    ? InspectOwnedObject()
+                    : InspectPreview();
             }, cancellationToken);
             return queued is null ? null : await queued.ConfigureAwait(false);
         }
@@ -130,6 +132,10 @@ public sealed partial class PowerShellSession
                 if (!ReferenceEquals(_completionDebugStop, debuggerStop))
                 {
                     throw new InvalidOperationException("The selected debugger stop has changed.");
+                }
+                if (_attachedStopDebugger is not null)
+                {
+                    throw new InvalidOperationException("Properties are read-only in the attached runspace.");
                 }
                 return WriteProperty();
             }, cancellationToken) ?? throw new InvalidOperationException("The selected debugger stop is no longer active.");

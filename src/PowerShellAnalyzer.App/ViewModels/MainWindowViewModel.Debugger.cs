@@ -10,6 +10,36 @@ public sealed partial class MainWindowViewModel
 
     internal event EventHandler? DebuggerDataTipsInvalidated;
 
+    private bool CanDetachDebugger() => SelectedRunspace is
+        { IsDebuggerStopped: true, IsWatchResumePending: false, CurrentDebuggerStop.IsAttachedRunspace: true };
+
+    private async Task DetachDebuggerAsync()
+    {
+        if (!CanDetachDebugger() || SelectedRunspace is not { CurrentDebuggerStop: { } stop } runspace)
+        {
+            return;
+        }
+
+        try
+        {
+            await LeaveDebuggerStopAsync(runspace, () => runspace.Session.DetachDebuggerAsync(stop)).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException error)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (ReferenceEquals(runspace.CurrentDebuggerStop, stop))
+                {
+                    runspace.StatusText = error.Message;
+                    if (ReferenceEquals(SelectedRunspace, runspace))
+                    {
+                        StatusText = error.Message;
+                    }
+                }
+            });
+        }
+    }
+
     internal DebugDataTipSnapshot? GetDebuggerDataTips(DocumentTabViewModel document)
     {
         if (ReferenceEquals(SelectedDocument, document) &&
@@ -51,10 +81,13 @@ public sealed partial class MainWindowViewModel
 
             var stoppedSource = DebuggerSourceLocation.FromStop(stop);
             runspace.DebugLocation = stoppedSource is { } location ? $"Paused at {location.DisplayText}" : "Paused: source unavailable";
-            runspace.DebuggerStopReason = stop.Breakpoints.Count > 0
+            var reason = stop.Breakpoints.Count > 0
                 ? BreakpointViewModel.DescribeStop(stop.Breakpoints[0]) +
                     (stop.Breakpoints.Count > 1 ? $" (+{stop.Breakpoints.Count - 1} more)" : string.Empty)
                 : string.Empty;
+            runspace.DebuggerStopReason = stop.IsAttachedRunspace
+                ? (reason.Length == 0 ? "Attached runspace" : $"Attached runspace: {reason}")
+                : reason;
             runspace.CallStackFrames.Clear();
             foreach (var frame in stop.CallStack)
             {

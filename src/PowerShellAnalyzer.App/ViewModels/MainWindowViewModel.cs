@@ -117,6 +117,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepIntoCommand = new AsyncRelayCommand(StepIntoAsync, CanStepInto);
         StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
         StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
+        DetachDebuggerCommand = new AsyncRelayCommand(DetachDebuggerAsync, CanDetachDebugger);
         EvaluateWatchExpressionCommand = new AsyncRelayCommand(EvaluateWatchExpressionAsync, CanAddOrUpdateWatchExpression);
         EvaluateWatchNowCommand = new AsyncRelayCommand(EvaluateWatchExpressionNowAsync, CanEvaluateWatchNow);
         TogglePinWatchEntryCommand = new RelayCommand<DebuggerWatchEntryViewModel?>(TogglePinWatchEntry);
@@ -214,6 +215,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand StepOverCommand { get; }
 
     public IAsyncRelayCommand StepOutCommand { get; }
+    public IAsyncRelayCommand DetachDebuggerCommand { get; }
 
     public IAsyncRelayCommand EvaluateWatchExpressionCommand { get; }
 
@@ -2477,6 +2479,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepIntoCommand.NotifyCanExecuteChanged();
         StepOverCommand.NotifyCanExecuteChanged();
         StepOutCommand.NotifyCanExecuteChanged();
+        DetachDebuggerCommand.NotifyCanExecuteChanged();
         EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
         EvaluateWatchNowCommand.NotifyCanExecuteChanged();
         RemoveWatchExpressionCommand.NotifyCanExecuteChanged();
@@ -2981,6 +2984,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             // SDK completion can invoke custom completers or dynamic parameters. Never do it on typing at a stop.
             if (debounce || stop is null || runspace.IsWatchResumePending)
             {
+                return;
+            }
+
+            if (stop.IsAttachedRunspace)
+            {
+                runspace.StatusText = "Completion is unavailable in an attached runspace.";
+                StatusText = runspace.StatusText;
                 return;
             }
 

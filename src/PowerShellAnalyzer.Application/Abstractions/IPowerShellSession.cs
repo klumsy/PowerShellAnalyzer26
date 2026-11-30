@@ -84,6 +84,9 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default);
 
+    Task DetachDebuggerAsync(DebugStopInfo stop, CancellationToken cancellationToken = default) =>
+        Task.FromException(new NotSupportedException("This session does not support detaching a debugger."));
+
     Task<ExecutionSummary> ExecuteDebuggerCommandAsync(
         string commandText,
         int frameIndex = 0,

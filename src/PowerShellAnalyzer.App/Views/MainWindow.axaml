@@ -150,6 +150,7 @@
                 <MenuItem Header="Step Over" Command="{Binding StepOverCommand}" InputGesture="F10"/>
                 <MenuItem Header="Step Into" Command="{Binding StepIntoCommand}" InputGesture="F11"/>
                 <MenuItem Header="Step Out" Command="{Binding StepOutCommand}" InputGesture="Shift+F11"/>
+                <MenuItem x:Name="DetachDebuggerMenuItem" Header="Detach from Runspace" Command="{Binding DetachDebuggerCommand}"/>
             </MenuItem>
             <MenuItem Header="_Regions">
                 <MenuItem x:Name="RegionRun1MenuItem" Command="{Binding RunRegion1Command}">
