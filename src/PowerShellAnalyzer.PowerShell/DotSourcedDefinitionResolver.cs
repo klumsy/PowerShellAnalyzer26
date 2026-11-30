@@ -78,13 +78,26 @@ internal static class DotSourcedDefinitionResolver
     }
 
     internal static SiblingScript? ReadSibling(
-        CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots, CancellationToken cancellationToken)
+        CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots, CancellationToken cancellationToken, bool allowDisk = false)
     {
         var targets = snapshots.Where(snapshot => Paths.Equals(site.SiblingPath, NormalizeLocalPath(snapshot.SourcePath)))
             .Take(2).ToArray();
         cancellationToken.ThrowIfCancellationRequested();
-        if (targets is not [var target] || !IsOrdinarySiblingPair(site.CallerPath, site.SiblingPath) ||
-            ParseScript(target.Text, out var tokens, out var errors) is not { EndBlock: { } body } helper)
+        if (targets.Length > 1 || targets.Length == 1 && !IsOrdinarySiblingPair(site.CallerPath, site.SiblingPath))
+        {
+            return null;
+        }
+
+        var target = targets.SingleOrDefault();
+        DiskSiblingSource.Stamp? diskVersion = null;
+        // A present buffer is authoritative, even if dirty, invalid, or empty.
+        if (target is null && allowDisk && DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken) &&
+            DiskSiblingSource.Read(site.SiblingPath, cancellationToken) is { } disk)
+        {
+            target = new(site.SiblingPath, disk.Text, 0);
+            diskVersion = disk.Version;
+        }
+        if (target is null || ParseScript(target.Text, out var tokens, out var errors) is not { EndBlock: { } body } helper)
         {
             return null;
         }
@@ -102,7 +115,7 @@ internal static class DotSourcedDefinitionResolver
             declarations.Add(declaration);
         }
 
-        return new(target, declarations);
+        return new(target, declarations, diskVersion);
     }
 
     private static Declaration? ReadDeclaration(ScriptBlockAst script, FunctionDefinitionAst definition,
@@ -116,7 +129,7 @@ internal static class DotSourcedDefinitionResolver
 
     internal sealed record Declaration(FunctionDefinitionAst Definition, Token NameToken);
 
-    internal sealed record SiblingScript(WorkspaceScriptSnapshot Snapshot, IReadOnlyList<Declaration> Declarations);
+    internal sealed record SiblingScript(WorkspaceScriptSnapshot Snapshot, IReadOnlyList<Declaration> Declarations, DiskSiblingSource.Stamp? DiskVersion);
 
     private static ScriptBlockAst? ParseScript(string source, out Token[] tokens, out ParseError[] errors)
     {

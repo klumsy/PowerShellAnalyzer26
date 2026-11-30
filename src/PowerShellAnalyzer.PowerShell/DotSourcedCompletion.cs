@@ -9,15 +9,14 @@ internal static class DotSourcedCompletion
     public static CompletionItem[] Append(WorkspaceCompletionRequest request, CompletionItem[] baseline,
         Func<string, bool> hasLiveCommand, CancellationToken cancellationToken)
     {
-        if (request.OpenScripts.Count == 0 ||
-            DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
+        if (DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
                 allowLocalDeclarations: true, cancellationToken) is not { } site ||
             EditorDraftCompletion.FindSlot(request.Caller.Text, request.CaretOffset, site.Script, site.Tokens) is not
                 { Kind: EditorDraftCompletion.SlotKind.CommandName or EditorDraftCompletion.SlotKind.ParameterName } slot ||
             !ReferenceEquals(slot.Command, site.Command) ||
             slot.Kind == EditorDraftCompletion.SlotKind.ParameterName && EditorDraftCompletion.HasUncertainParameters(site.Command) ||
             !EditorDraftCompletion.HasCompatibleSpan(slot, baseline) ||
-            DotSourcedDefinitionResolver.ReadSibling(site, request.OpenScripts, cancellationToken) is not { } sibling)
+            DotSourcedDefinitionResolver.ReadSibling(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } sibling)
         {
             return baseline;
         }
@@ -49,7 +48,13 @@ internal static class DotSourcedCompletion
             }
         }
 
-        return additions.Count == 0 ? baseline : [.. baseline, .. additions];
+        if (additions.Count == 0 || sibling.DiskVersion is { } version &&
+            (!DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken) ||
+             !DiskSiblingSource.IsCurrent(site.SiblingPath, version, cancellationToken)))
+        {
+            return baseline;
+        }
+        return [.. baseline, .. additions];
 
         void Add(string text, string label, string tooltip, CompletionKind kind)
         {

@@ -24,6 +24,102 @@ public sealed class DotSourcedCompletionUiTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [AvaloniaFact]
+    public async Task UnopenedSiblingCompletesInTheEditorAndDoesNotCreateATab()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await File.WriteAllTextAsync(files.Helper, DiskSiblingCompletionTests.Declaration, Token);
+        var reads = new CountingWorkspaceFiles();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(reads));
+        shell.Window.Width = 1080;
+        shell.Window.Height = 760;
+        var owner = shell.ViewModel;
+        await owner.OpenFolderAsync(files.Workspace, Token);
+        await owner.OpenDocumentFromPathAsync(files.Main, Token);
+        var caller = owner.SelectedDocument!;
+        var readsBefore = reads.ReadCount;
+        var runspace = owner.SelectedRunspace!;
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var transcriptCount = runspace.TranscriptBlocks.Count;
+
+        const string command = Import + DiskSiblingCompletionTests.DiskName;
+        const string partial = Import + "Get-WorkspaceD";
+        var (view, editor) = await SetCallerAsync(shell, caller, partial + "Typo" + Suffix, partial.Length);
+        ExplicitCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal([DiskSiblingCompletionTests.DiskName], view.VisibleCompletionItems);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(command + Suffix, caller.Text);
+        Assert.Equal(command.Length, editor.CaretOffset);
+
+        const string parameter = command + " -";
+        await SetCallerAsync(shell, caller, parameter + Suffix, parameter.Length);
+        shell.Window.KeyTextInput("D");
+        await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants()
+            .OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        Assert.Equal(["-Destination", "-Detail"], view.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "dot-sourced-disk-sibling-completion.png", shell.ContentRoot)));
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+
+        Assert.Equal(parameter + "Detail" + Suffix, caller.Text);
+        Assert.Equal((parameter + "Detail").Length, editor.CaretOffset);
+        Assert.DoesNotContain(owner.Documents, document => document.SourcePath == files.Helper);
+        Assert.Equal(readsBefore, reads.ReadCount);
+        Assert.Equal(transcriptCount, runspace.TranscriptBlocks.Count);
+        Assert.False(File.Exists(files.ExecutedMarker));
+    }
+
+    [AvaloniaFact]
+    public async Task OpeningAnUnopenedSiblingAndClosingAnOpenOneRejectPendingReplies()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        var manager = new DelayedCompletionSessions();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IPowerShellSessionManager>(manager));
+        var owner = shell.ViewModel;
+        await owner.OpenFolderAsync(files.Workspace, Token);
+        await owner.OpenDocumentFromPathAsync(files.Main, Token);
+        var caller = owner.SelectedDocument!;
+        var (closedView, disk) = await StartAsync();
+        Assert.Empty(disk.Request.OpenScripts);
+
+        await owner.OpenDocumentFromPathAsync(files.Helper, Token);
+        var sibling = owner.SelectedDocument!;
+        sibling.Text = files.DirtyHelper;
+        await SetCallerAsync(shell, caller, Query, Query.Length);
+        await RejectAsync(closedView, disk);
+
+        var (openView, buffer) = await StartAsync();
+        Assert.Equal(files.DirtyHelper, Assert.Single(buffer.Request.OpenScripts).Text);
+        owner.Documents.Remove(sibling);
+        await RejectAsync(openView, buffer);
+
+        var (_, latest) = await StartAsync();
+        Assert.Empty(latest.Request.OpenScripts);
+        latest.Reply.SetResult([]);
+
+        async Task<(DocumentEditorView, PendingCompletion)> StartAsync()
+        {
+            var (view, _) = await SetCallerAsync(shell, caller, Query, Query.Length);
+            ExplicitCompletion(shell.Window);
+            await UiTestHost.WaitForAsync(() => !manager.Requests.IsEmpty);
+            Assert.True(manager.Requests.TryDequeue(out var pending));
+            Assert.False(pending.Token.IsCancellationRequested);
+            return (view, pending);
+        }
+
+        async Task RejectAsync(DocumentEditorView view, PendingCompletion pending)
+        {
+            Assert.True(pending.Token.IsCancellationRequested);
+            pending.Reply.SetResult([Candidate()]);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.False(view.IsCompletionWindowOpen);
+            Assert.Equal(Query, caller.Text);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task InsertsNamesAndParametersFromDirtySiblingWithoutOpeningOrRunningScripts()
     {
         using var files = new DotSourcedDefinitionFiles();

@@ -15,8 +15,10 @@ public partial class DocumentEditorView
         // No parser or filesystem work on the UI thread. The runtime resolver
         // proves the dot-source and selects just its exact sibling snapshot.
         if (!text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
-            !CanRequestDotSourcedDefinition(owner, caller) ||
-            Path.GetDirectoryName(caller.SourcePath) is not { } directory)
+            !Path.IsPathFullyQualified(owner.WorkspaceFolderPath) ||
+            caller.SourcePath is not { } callerPath || !Path.IsPathFullyQualified(callerPath) ||
+            !callerPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetDirectoryName(callerPath) is not { } directory)
         {
             return null;
         }
@@ -27,8 +29,7 @@ public partial class DocumentEditorView
                 string.Equals(Path.GetDirectoryName(path), directory, comparison))
             .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))
             .ToArray();
-        return siblings.Length == 0 ? null :
-            new WorkspaceCompletionContext(owner, runspace, caller, text, caret, siblings, DismissCompletion);
+        return new WorkspaceCompletionContext(owner, runspace, caller, text, caret, siblings, DismissCompletion);
     }
 
     private sealed class WorkspaceCompletionContext : IDisposable
