@@ -68,6 +68,10 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<bool> SetLineBreakpointConditionAsync(int breakpointId, string? condition, CancellationToken cancellationToken = default);
 
+    Task<bool> SetLineBreakpointTracepointAsync(
+        int breakpointId, TracepointInfo? tracepoint, CancellationToken cancellationToken = default) =>
+        Task.FromException<bool>(new NotSupportedException("This session does not support tracepoints."));
+
     Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default);
 
     Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default);

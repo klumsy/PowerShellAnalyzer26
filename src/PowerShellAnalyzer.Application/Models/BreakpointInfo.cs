@@ -17,6 +17,8 @@ public sealed record BreakpointInfo(
 
     public string? Condition { get; init; }
 
+    public TracepointInfo? Tracepoint { get; init; }
+
     public bool HasCustomAction { get; init; }
 
     public bool IsBindingSuppressed { get; init; }

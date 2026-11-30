@@ -24,6 +24,10 @@ public sealed record ProgressUpdatedEvent(ProgressUpdate Progress, DateTimeOffse
 
 public sealed record BreakpointChangedEvent(BreakpointInfo? Breakpoint, bool IsRemoved, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
+public sealed record TracepointHitEvent(TracepointHit Hit, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+
+public sealed record TracepointLimitReachedEvent(int Limit, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+
 public sealed record DebuggerStoppedEvent(DebugStopInfo StopInfo, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
 public sealed record DebuggerResumedEvent(DebugResumeActionKind Action, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
