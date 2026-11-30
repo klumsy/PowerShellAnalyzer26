@@ -77,8 +77,8 @@ public partial class RunspaceWorkspaceView
 
     private async void OnResultRowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (ReferenceEquals(sender, ResultsTreeGrid) && e is { Key: Key.Right, KeyModifiers: KeyModifiers.None } &&
-            TryEnterGroupedResultChild(e.Source as Control))
+        if (sender is TreeDataGrid childGrid && e is { Key: Key.Right, KeyModifiers: KeyModifiers.None } &&
+            TryEnterResultChild(childGrid, e.Source as Control))
         {
             e.Handled = true;
             return;
@@ -125,34 +125,33 @@ public partial class RunspaceWorkspaceView
         }
     }
 
-    private bool TryEnterGroupedResultChild(Control? origin)
+    private bool TryEnterResultChild(TreeDataGrid grid, Control? origin)
     {
-        var grid = ResultsTreeGrid;
         if (origin is null || TopLevel.GetTopLevel(grid)?.FocusManager is not { } focus ||
             !ReferenceEquals(origin, focus.GetFocusedElement()) ||
-            _trackedRunspace is not { ShowGroupedResults: true, GroupedResultsTreeSource: { } source } runspace ||
-            !IsActiveResultGrid(grid, runspace) || !ReferenceEquals(grid.Source, source) ||
+            _trackedRunspace is not { } runspace || !IsCurrentResultActionGrid(grid, runspace) || grid.Source is not { } source ||
             grid.Rows is not { } rows || grid.RowsPresenter is not { } presenter ||
-            grid.RowSelection is not { SelectedItem: ResultTreeNodeViewModel { IsGroup: true } group } selection)
+            grid.RowSelection is not { SelectedItem: { } parentModel } selection)
         {
             return false;
         }
 
-        var groupPath = selection.SelectedIndex;
-        var groupIndex = rows.ModelIndexToRowIndex(groupPath);
-        if (groupIndex < 0 || rows[groupIndex] is not IExpander { IsExpanded: true } parent ||
-            !ReferenceEquals(rows[groupIndex].Model, group) || (!ReferenceEquals(origin, grid) &&
+        var parentPath = selection.SelectedIndex;
+        var parentIndex = rows.ModelIndexToRowIndex(parentPath);
+        if (parentIndex < 0 || parentIndex >= rows.Count || rows[parentIndex] is not IExpander { IsExpanded: true } parent ||
+            !ReferenceEquals(rows[parentIndex].Model, parentModel) || (!ReferenceEquals(origin, grid) &&
                 (origin is not (TreeDataGridCell or TreeDataGridRow) || !grid.TryGetRow(origin, out var focusedRow) ||
-                 !ReferenceEquals(focusedRow.Rows, rows) || !ReferenceEquals(focusedRow.Model, group))))
+                 !ReferenceEquals(focusedRow.Rows, rows) || !ReferenceEquals(focusedRow.Model, parentModel))))
         {
             return false;
         }
 
-        var childIndex = groupIndex + 1;
+        var childIndex = parentIndex + 1;
         if (childIndex >= rows.Count || rows[childIndex] is not IModelIndexableRow
-            { Model: ResultTreeNodeViewModel childModel, ModelIndexPath: var childPath } child ||
-            !groupPath.IsParentOf(childPath))
+            { Model: { } childModel, ModelIndexPath: var childPath } child ||
+            !parentPath.IsParentOf(childPath) || childModel is HierarchicalResultNodeViewModel { IsPlaceholder: true })
         {
+            // An expanded parent can still be waiting for its first real child.
             return true;
         }
 
@@ -177,7 +176,7 @@ public partial class RunspaceWorkspaceView
                 IsCurrentChild(childRow) && grid.TryGetRow(target, out var targetRow) && ReferenceEquals(childRow, targetRow))
             {
                 selection.SelectedIndex = childPath;
-                if (runspace.ActiveResultGroupKeys.Count > 1 &&
+                if (ReferenceEquals(grid, ResultsTreeGrid) && runspace.ActiveResultGroupKeys.Count > 1 &&
                     presenter.FindAncestorOfType<ScrollContentPresenter>() is { } viewport &&
                     viewport.FindAncestorOfType<ScrollViewer>() is { } viewer)
                 {
@@ -187,7 +186,7 @@ public partial class RunspaceWorkspaceView
                     // after layout, without changing focus or a newer scroll/selection intent.
                     Dispatcher.UIThread.Post(() =>
                     {
-                        if (request != _groupChildRevealRequest || !IsActiveResultGrid(grid, runspace) ||
+                        if (request != _groupChildRevealRequest || !IsCurrentResultActionGrid(grid, runspace) ||
                             !ReferenceEquals(grid.Rows, rows) || !ReferenceEquals(grid.RowSelection, selection) ||
                             selection.SelectedIndex != childPath || !ReferenceEquals(selection.SelectedItem, childModel) ||
                             !ReferenceEquals(focus.GetFocusedElement(), target) || !IsCurrentChild(childRow) ||
@@ -212,12 +211,11 @@ public partial class RunspaceWorkspaceView
             selection.SelectionChanged -= ObserveSelection;
         }
 
-        bool IsCurrent(Control expectedFocus) => !selectionChanged && IsActiveResultGrid(grid, runspace) &&
-            runspace.ShowGroupedResults && ReferenceEquals(runspace.GroupedResultsTreeSource, source) &&
+        bool IsCurrent(Control expectedFocus) => !selectionChanged && IsCurrentResultActionGrid(grid, runspace) &&
             ReferenceEquals(grid.Source, source) && ReferenceEquals(grid.Rows, rows) &&
             ReferenceEquals(grid.RowsPresenter, presenter) && ReferenceEquals(grid.RowSelection, selection) &&
-            selection.SelectedIndex == groupPath && ReferenceEquals(selection.SelectedItem, group) &&
-            parent.IsExpanded && childIndex < rows.Count && ReferenceEquals(rows[groupIndex], parent) &&
+            selection.SelectedIndex == parentPath && ReferenceEquals(selection.SelectedItem, parentModel) &&
+            parent.IsExpanded && childIndex < rows.Count && ReferenceEquals(rows[parentIndex], parent) &&
             ReferenceEquals(rows[childIndex], child) && ReferenceEquals(focus.GetFocusedElement(), expectedFocus);
 
         bool IsCurrentChild(TreeDataGridRow row) => row is { IsEffectivelyVisible: true } && row.RowIndex == childIndex &&

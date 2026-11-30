@@ -13,6 +13,68 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ResultsHierarchyPagingUiTests
 {
     [AvaloniaFact]
+    public async Task RightRightEnterSelectsAndExpandsTheExactNestedDictionaryRow()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = "[ordered]@{ Nested = [ordered]@{ Leaf = 42 } }";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 1);
+
+        var mode = UiTestHost.FindRequiredDescendant<ToggleButton>(window, "ResultHierarchicalToggle");
+        Assert.True(mode.Focus());
+        Press(Key.Space, PhysicalKey.Space, " ");
+
+        var grid = UiTestHost.FindRequiredDescendant<TreeDataGrid>(window, "HierarchicalResultsTreeGrid");
+        var source = runspace.HierarchicalResultsTreeSource!;
+        var selection = source.RowSelection!;
+        var rootPath = new IndexPath(0);
+        var nestedPath = new IndexPath(0, 0);
+        var leafPath = new IndexPath(0, 0, 0);
+
+        await UiTestHost.WaitForAsync(() => runspace.IsHierarchicalResultsMode &&
+            VisibleRow(rootPath)?.TryGetCell(0) is { IsEffectivelyVisible: true });
+        var rootRow = VisibleRow(rootPath)!;
+        Assert.Single(source.Rows);
+        selection.SelectedIndex = rootPath;
+        Assert.True(rootRow.TryGetCell(0)!.Focus(NavigationMethod.Directional));
+        Press(Key.Right, PhysicalKey.ArrowRight);
+
+        await UiTestHost.WaitForAsync(() => VisibleRow(nestedPath)?.Model is HierarchicalResultNodeViewModel { Name: "Nested" });
+        var nestedRow = VisibleRow(nestedPath)!;
+        Assert.Equal(rootPath, selection.SelectedIndex);
+        Assert.True(rootRow.IsKeyboardFocusWithin);
+        Assert.Null(VisibleRow(leafPath));
+
+        Press(Key.Right, PhysicalKey.ArrowRight);
+        Assert.Equal(nestedPath, selection.SelectedIndex);
+        Assert.Same(nestedRow.Model, selection.SelectedItem);
+        Assert.True(nestedRow.IsSelected);
+        Assert.True(nestedRow.IsKeyboardFocusWithin);
+
+        Press(Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => VisibleRow(leafPath)?.Model is HierarchicalResultNodeViewModel { Name: "Leaf", Contents: "42" });
+        Assert.Same(nestedRow.Model, VisibleRow(nestedPath)?.Model);
+        Assert.Equal(nestedPath, selection.SelectedIndex);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-hierarchy-keyboard-nested.png", shell.ContentRoot)));
+
+        TreeDataGridRow? VisibleRow(IndexPath path)
+        {
+            var index = source.Rows.ModelIndexToRowIndex(path);
+            return index >= 0 && grid.TryGetRow(index) is { IsEffectivelyVisible: true, Bounds.Height: > 0 } row &&
+                source.TryGetModelAt(path, out var model) && ReferenceEquals(row.Model, model) ? row : null;
+        }
+
+        void Press(Key key, PhysicalKey physicalKey, string? text = null)
+        {
+            window.KeyPress(key, RawInputModifiers.None, physicalKey, text);
+            window.KeyRelease(key, RawInputModifiers.None, physicalKey, text);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardAndPointerAppendDictionaryPagesAtTheirOriginalDepth()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
