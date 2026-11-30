@@ -111,14 +111,29 @@
         <StackPanel Margin="0,6" Spacing="8">
           <StackPanel Spacing="4">
             <Border Classes="debugger-section">
-              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                <TextBlock Classes="debugger-heading" Text="Call Stack"/>
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <TextBlock Classes="debugger-heading" Text="Call Stack" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="1"
-                           Classes="debugger-detail"
+                           Classes="debugger-detail debugger-cell"
                            Text="{Binding SelectedRunspace.SelectedCallStackFrame.Index, StringFormat='Frame {0} selected'}"
                            IsVisible="{Binding SelectedRunspace.SelectedCallStackFrame, Converter={x:Static ObjectConverters.IsNotNull}}"
                            ToolTip.Tip="{Binding SelectedRunspace.DebuggerFrameSummary}"
-                           TextAlignment="Right"/>
+                           TextAlignment="Right"
+                           VerticalAlignment="Center"/>
+                <Button Grid.Column="2"
+                        x:Name="CallStackActionsButton"
+                        Classes="workbench toolbar debugger-action"
+                        Content="..."
+                        AutomationProperties.Name="Call Stack actions"
+                        ToolTip.Tip="Call Stack actions"
+                        IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"
+                        IsEnabled="{Binding !!SelectedRunspace.CallStackFrames.Count}">
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnCallStackActionsOpening" Closed="OnCallStackActionsClosed">
+                      <MenuItem Header="Copy Call Stack" Click="OnCopyCallStackClick"/>
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
               </Grid>
             </Border>
             <TextBlock Margin="8,0"

@@ -2,17 +2,20 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class DebuggerToolView : UserControl
 {
     private const double WideWatchGridWidth = 560;
-    private MainWindowViewModel? _watchOwner;
+    private MainWindowViewModel? _owner;
+    private (RunspaceTabViewModel Runspace, DebugStopInfo Stop)? _callStackMenuSnapshot;
 
     public DebuggerToolView()
     {
@@ -25,11 +28,19 @@ public partial class DebuggerToolView : UserControl
                 ViewLocalValueButton.Flyout?.Hide();
             }
         };
+        CallStackActionsButton.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == IsVisibleProperty && !CallStackActionsButton.IsVisible ||
+                change.Property == IsEnabledProperty && !CallStackActionsButton.IsEnabled)
+            {
+                CallStackActionsButton.Flyout?.Hide();
+            }
+        };
         DataContextChanged += (_, _) =>
         {
             if (this.IsAttachedToVisualTree())
             {
-                TrackWatchOwner(DataContext as MainWindowViewModel);
+                TrackOwner(DataContext as MainWindowViewModel);
             }
         };
     }
@@ -37,27 +48,81 @@ public partial class DebuggerToolView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        TrackWatchOwner(DataContext as MainWindowViewModel);
+        TrackOwner(DataContext as MainWindowViewModel);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        TrackWatchOwner(null);
+        TrackOwner(null);
         base.OnDetachedFromVisualTree(e);
     }
 
-    private void TrackWatchOwner(MainWindowViewModel? owner)
+    private void TrackOwner(MainWindowViewModel? owner)
     {
-        if (_watchOwner is not null)
+        CallStackActionsButton.Flyout?.Hide();
+        if (_owner is not null)
         {
-            _watchOwner.WatchEditRequested -= OnWatchEditRequested;
+            _owner.WatchEditRequested -= OnWatchEditRequested;
+            _owner.PropertyChanged -= OnOwnerPropertyChanged;
         }
 
-        _watchOwner = owner;
-        if (_watchOwner is not null)
+        _owner = owner;
+        if (_owner is not null)
         {
-            _watchOwner.WatchEditRequested += OnWatchEditRequested;
+            _owner.WatchEditRequested += OnWatchEditRequested;
+            _owner.PropertyChanged += OnOwnerPropertyChanged;
         }
+    }
+
+    private void OnOwnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
+        {
+            CallStackActionsButton.Flyout?.Hide();
+        }
+    }
+
+    private (RunspaceTabViewModel Runspace, DebugStopInfo Stop)? GetCopyableCallStack() =>
+        _owner?.SelectedRunspace is { IsDebuggerStopped: true, IsApplyingDebuggerStop: false,
+            IsWatchResumePending: false, CurrentDebuggerStop: { CallStack.Count: > 0 } stop } runspace
+            ? (runspace, stop) : null;
+
+    private void OnCallStackActionsOpening(object? sender, EventArgs e)
+    {
+        _callStackMenuSnapshot = GetCopyableCallStack();
+        if (_callStackMenuSnapshot is null && e is CancelEventArgs cancelEvent)
+        {
+            cancelEvent.Cancel = true;
+        }
+    }
+
+    private void OnCallStackActionsClosed(object? sender, EventArgs e) => _callStackMenuSnapshot = null;
+
+    private async void OnCopyCallStackClick(object? sender, RoutedEventArgs e)
+    {
+        // A menu opened for one stop must never copy another stop, even in the same runspace.
+        if (_callStackMenuSnapshot is not { } opened || GetCopyableCallStack() is not { } current ||
+            !ReferenceEquals(opened.Runspace, current.Runspace) || !ReferenceEquals(opened.Stop, current.Stop) ||
+            TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        var stop = current.Stop;
+        await clipboard.SetTextAsync(string.Join(Environment.NewLine, stop.CallStack.Select(frame => FormatFrame(stop, frame))));
+    }
+
+    private static string FormatFrame(DebugStopInfo stop, DebugCallStackFrameInfo frame)
+    {
+        var activeSource = frame.Index == stop.ActiveFrameIndex ? DebuggerSourceLocation.FromStop(stop) : null;
+        var path = activeSource?.FilePath ?? frame.ScriptPath;
+        var line = activeSource?.Line ?? frame.Line;
+        var column = activeSource?.Column ?? frame.Column;
+        var function = string.IsNullOrWhiteSpace(frame.FunctionName) ? "<script>" : frame.FunctionName;
+        var location = string.IsNullOrEmpty(path) ? (line > 0 ? $"line {line}" : "source unavailable")
+            : line <= 0 ? path
+            : column <= 0 ? $"{path}:{line}" : $"{path}:{line}:{column}";
+        return $"#{frame.Index} {function} at {location}";
     }
 
     private void OnWatchListSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -134,7 +199,7 @@ public partial class DebuggerToolView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             if (ReferenceEquals(runspace.EditingWatchEntry, entry) &&
-                ReferenceEquals(_watchOwner?.SelectedRunspace, runspace) &&
+                ReferenceEquals(_owner?.SelectedRunspace, runspace) &&
                 WatchExpressionInputBox.IsEffectivelyVisible)
             {
                 WatchExpressionInputBox.BringIntoView();
