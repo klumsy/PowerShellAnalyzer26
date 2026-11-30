@@ -1898,13 +1898,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.InspectorEntries.Add(new PropertyEntryViewModel(local.Name, $"{local.TypeName} = {local.DisplayValue}"));
         }
 
-        runspace.SelectedDebuggerLocal = runspace.DebuggerLocals.FirstOrDefault();
-        if (runspace.SelectedDebuggerLocal is not null)
-        {
-            UpdateInspectorFromValue(runspace, runspace.SelectedDebuggerLocal.RawValue ?? runspace.SelectedDebuggerLocal.DisplayValue);
-            runspace.InspectorSourceLabel = $"Debugger local {runspace.SelectedDebuggerLocal.Name}";
-        }
-        else
+        // Automatic selection must not inspect arbitrary objects or ETS wrappers on every stop.
+        // Selecting an object explicitly in Locals still opens it in the Inspector.
+        runspace.SelectedDebuggerLocal = runspace.DebuggerLocals.FirstOrDefault(
+            static local => !local.VariableInfo.IsTypeOnly && local.RawValue is not PSObject);
+        if (runspace.SelectedDebuggerLocal is null)
         {
             runspace.SelectedPropertyNode = null;
             UpdateSelectedPropertyDetails(runspace);

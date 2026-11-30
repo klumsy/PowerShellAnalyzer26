@@ -4,4 +4,5 @@ public sealed record DebugVariableInfo(
     string Name,
     string TypeName,
     string DisplayValue,
-    object? RawValue);
+    object? RawValue,
+    bool IsTypeOnly = false);

@@ -47,7 +47,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private static async Task LeaveWatchDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume)
+    private async Task LeaveWatchDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume)
     {
         // The session can still return a queued reply before its Resumed event reaches the UI.
         var version = await Dispatcher.UIThread.InvokeAsync<long?>(() =>
@@ -58,6 +58,7 @@ public sealed partial class MainWindowViewModel
             }
 
             runspace.IsWatchResumePending = true;
+            InvalidateDebuggerDataTips(runspace);
             InvalidateWatchContext(runspace);
             return runspace.WatchContextVersion;
         });

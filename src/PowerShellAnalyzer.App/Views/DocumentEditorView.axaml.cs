@@ -50,6 +50,7 @@ public partial class DocumentEditorView : UserControl
     {
         InitializeComponent();
         WireEditor();
+        WireDataTips();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
         DataContextChanged += OnDataContextChanged;
@@ -59,6 +60,7 @@ public partial class DocumentEditorView : UserControl
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
         DismissCompletion();
+        DismissDataTip();
         AttachToDocument(DataContext as DocumentTabViewModel);
         SyncFromViewModel();
     }
@@ -66,6 +68,7 @@ public partial class DocumentEditorView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         DismissCompletion();
+        DetachDataTips();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -167,6 +170,11 @@ public partial class DocumentEditorView : UserControl
 
     private void OnAttachedDocumentPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath))
+        {
+            DismissDataTip();
+        }
+
         if (_syncingFromViewModel || _syncingFromEditor || sender is not DocumentTabViewModel document)
         {
             return;
@@ -427,6 +435,7 @@ public partial class DocumentEditorView : UserControl
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
         DismissCompletion();
+        DismissDataTip();
         if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
         {
             return;
@@ -613,6 +622,7 @@ public partial class DocumentEditorView : UserControl
 
     private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length)
     {
+        DismissDataTip();
         var window = new CompletionWindow(Editor.TextArea)
         {
             StartOffset = start,

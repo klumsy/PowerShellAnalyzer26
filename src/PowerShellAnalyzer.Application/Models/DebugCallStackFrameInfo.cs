@@ -7,4 +7,7 @@ public sealed record DebugCallStackFrameInfo(
     int Line,
     int Column,
     string DisplayText,
-    IReadOnlyList<DebugVariableInfo> Locals);
+    IReadOnlyList<DebugVariableInfo> Locals)
+{
+    public DebugDataTipSnapshot? DataTips { get; init; }
+}

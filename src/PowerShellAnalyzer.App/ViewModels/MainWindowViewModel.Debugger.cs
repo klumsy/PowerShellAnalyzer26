@@ -8,8 +8,33 @@ public sealed partial class MainWindowViewModel
     private long _debuggerSourceRevision;
     private DocumentTabViewModel? _executionMarkerDocument;
 
+    internal event EventHandler? DebuggerDataTipsInvalidated;
+
+    internal DebugDataTipSnapshot? GetDebuggerDataTips(DocumentTabViewModel document)
+    {
+        if (ReferenceEquals(SelectedDocument, document) &&
+            SelectedRunspace is { IsDebuggerStopped: true, CurrentDebuggerStop: not null, IsWatchResumePending: false,
+                IsApplyingDebuggerStop: false, SelectedCallStackFrame.FrameInfo: { DataTips: { } snapshot } frame } &&
+            IsBreakpointForDocument(document, frame.ScriptPath) &&
+            string.Equals(document.Text, snapshot.SourceText, StringComparison.Ordinal))
+        {
+            return snapshot;
+        }
+
+        return null;
+    }
+
+    private void InvalidateDebuggerDataTips(RunspaceTabViewModel runspace)
+    {
+        if (ReferenceEquals(SelectedRunspace, runspace))
+        {
+            DebuggerDataTipsInvalidated?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     private void ApplyDebuggerStop(RunspaceTabViewModel runspace, DebugStopInfo stop)
     {
+        InvalidateDebuggerDataTips(runspace);
         runspace.CurrentDebuggerStop = stop;
         runspace.IsApplyingDebuggerStop = true;
         try
@@ -63,13 +88,14 @@ public sealed partial class MainWindowViewModel
 
         if (summary.DebugStopInfo is { } refreshedStop)
         {
+            InvalidateDebuggerDataTips(runspace);
             // Console commands refresh scope data, not the stop, selection, or editor location.
             var refreshedFrames = refreshedStop.CallStack.ToDictionary(frame => frame.Index);
             foreach (var frame in runspace.CallStackFrames)
             {
                 if (refreshedFrames.TryGetValue(frame.Index, out var refreshedFrame))
                 {
-                    frame.UpdateLocals(refreshedFrame.Locals);
+                    frame.UpdateScope(refreshedFrame);
                 }
             }
 
@@ -89,6 +115,7 @@ public sealed partial class MainWindowViewModel
 
     private void OnDebuggerSourceFrameChanged(RunspaceTabViewModel runspace)
     {
+        InvalidateDebuggerDataTips(runspace);
         if (ReferenceEquals(SelectedRunspace, runspace) && !runspace.IsApplyingDebuggerStop &&
             runspace.CurrentDebuggerStop is not null)
         {
@@ -105,6 +132,7 @@ public sealed partial class MainWindowViewModel
 
     private void OnDebuggerRunspaceChanged()
     {
+        DebuggerDataTipsInvalidated?.Invoke(this, EventArgs.Empty);
         _debuggerSourceRevision++;
         RefreshDebuggerExecutionMarker();
         if (SelectedRunspace is { CurrentDebuggerStop: not null } runspace)
@@ -115,12 +143,14 @@ public sealed partial class MainWindowViewModel
 
     private void OnDebuggerDocumentChanged()
     {
+        DebuggerDataTipsInvalidated?.Invoke(this, EventArgs.Empty);
         _debuggerSourceRevision++;
         RefreshDebuggerExecutionMarker();
     }
 
     private void ClearDebuggerSourceStop(RunspaceTabViewModel runspace)
     {
+        InvalidateDebuggerDataTips(runspace);
         runspace.CurrentDebuggerStop = null;
         if (ReferenceEquals(SelectedRunspace, runspace))
         {

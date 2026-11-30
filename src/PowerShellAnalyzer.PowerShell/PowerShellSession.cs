@@ -1139,12 +1139,25 @@ public sealed class PowerShellSession : IPowerShellSession
         var callStack = _runspace.Debugger.GetCallStack().ToArray();
         var callStackFrames = new List<DebugCallStackFrameInfo>(callStack.Length);
         var frameLocals = new List<IReadOnlyList<DebugVariableInfo>>(callStack.Length);
+        var dataTipSources = new Dictionary<string, DebuggerDataTipSource>(StringComparer.Ordinal);
 
         for (var index = 0; index < callStack.Length; index++)
         {
             var frame = callStack[index];
             var locals = CaptureDebuggerLocalsForScope(index + 1);
             frameLocals.Add(locals);
+            DebugDataTipSnapshot? dataTips = null;
+            if (!string.IsNullOrEmpty(frame.ScriptName) && frame.Position is { } position &&
+                position.StartScriptPosition.GetFullScript() is { Length: > 0 } source)
+            {
+                if (!dataTipSources.TryGetValue(source, out var dataTipSource))
+                {
+                    dataTipSources[source] = dataTipSource = new DebuggerDataTipSource(source);
+                }
+
+                dataTips = dataTipSource.Capture(position.StartOffset, locals);
+            }
+
             callStackFrames.Add(new DebugCallStackFrameInfo(
                 index,
                 frame.FunctionName,
@@ -1152,7 +1165,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 frame.ScriptLineNumber,
                 frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
                 frame.GetScriptLocation(),
-                locals));
+                locals) { DataTips = dataTips });
         }
 
         var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
@@ -1185,28 +1198,29 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private IReadOnlyList<DebugVariableInfo> CaptureDebuggerLocalsForScope(int scopeIndex)
     {
-        var output = new PSDataCollection<PSObject>();
-        var command = new PSCommand().AddScript(BuildDebuggerLocalsScript(scopeIndex), useLocalScope: true);
+        using var output = new PSDataCollection<PSObject>();
+        var command = new PSCommand().AddScript(
+            $@"Microsoft.PowerShell.Utility\Get-Variable -Scope {scopeIndex}", useLocalScope: true);
         _runspace.Debugger.ProcessCommand(command, output);
 
         var locals = new List<DebugVariableInfo>(output.Count);
         foreach (var item in output)
         {
-            var name = GetStringProperty(item, "Name");
-            if (string.IsNullOrWhiteSpace(name))
+            if (item.BaseObject is not PSVariable variable || HiddenDebuggerLocals.Contains(variable.Name))
             {
                 continue;
             }
 
-            var value = item.Properties["RawValue"]?.Value;
-            locals.Add(new DebugVariableInfo(
-                name,
-                GetStringProperty(item, "TypeName", value?.GetType().FullName ?? "null"),
-                GetStringProperty(item, "DisplayValue", value?.ToString() ?? "<null>"),
-                value));
+            // Value is virtual. Read stored values and the engine's tuple-backed locals, not custom variable getters.
+            var type = variable.GetType();
+            if (type == typeof(PSVariable) ||
+                (type.Assembly == typeof(PSVariable).Assembly && type.FullName == "System.Management.Automation.LocalVariable"))
+            {
+                locals.Add(DebuggerLocalPreview.Capture(variable.Name, variable.Value));
+            }
         }
 
-        return locals;
+        return locals.OrderBy(static local => local.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private static int FindActiveFrameIndex(
@@ -1774,74 +1788,18 @@ public sealed class PowerShellSession : IPowerShellSession
         }
         """;
 
-    private static string BuildDebuggerLocalsScript(int scopeIndex) =>
-        $$"""
-        Get-Variable -Scope {{scopeIndex}} |
-            Where-Object {
-                $_.Name -notin @(
-                    '?',
-                    '^',
-                    '$',
-                    'true',
-                    'false',
-                    'null',
-                    'args',
-                    'ConfirmPreference',
-                    'DebugPreference',
-                    'EnabledExperimentalFeatures',
-                    'Error',
-                    'ErrorActionPreference',
-                    'ErrorView',
-                    'ExecutionContext',
-                    'FormatEnumerationLimit',
-                    'HOME',
-                    'Host',
-                    'InformationPreference',
-                    'IsCoreCLR',
-                    'IsLinux',
-                    'IsMacOS',
-                    'IsWindows',
-                    'input',
-                    'MaximumHistoryCount',
-                    'NestedPromptLevel',
-                    'OutputEncoding',
-                    'PID',
-                    'ProgressPreference',
-                    'PSCulture',
-                    'PSBoundParameters',
-                    'PSDebugContext',
-                    'PSDefaultParameterValues',
-                    'PSEdition',
-                    'PSEmailServer',
-                    'PSHOME',
-                    'PSNativeCommandArgumentPassing',
-                    'PSNativeCommandUseErrorActionPreference',
-                    'PSSessionApplicationName',
-                    'PSSessionConfigurationName',
-                    'PSSessionOption',
-                    'PSStyle',
-                    'PSUICulture',
-                    'PSVersionTable',
-                    'PWD',
-                    'ShellId',
-                    'StackTrace',
-                    'VerbosePreference',
-                    'WarningPreference',
-                    'WhatIfPreference',
-                    'MyInvocation',
-                    'PSScriptRoot',
-                    'PSCommandPath')
-            } |
-            Sort-Object Name |
-            ForEach-Object {
-                [pscustomobject]@{
-                    Name = $_.Name
-                    TypeName = if ($null -eq $_.Value) { 'null' } else { $_.Value.GetType().FullName }
-                    DisplayValue = if ($null -eq $_.Value) { '<null>' } else { [string]$_.Value }
-                    RawValue = $_.Value
-                }
-            }
-        """;
+    private static readonly HashSet<string> HiddenDebuggerLocals = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "?", "^", "$", "true", "false", "null", "args", "ConfirmPreference", "DebugPreference",
+        "EnabledExperimentalFeatures", "Error", "ErrorActionPreference", "ErrorView", "ExecutionContext",
+        "FormatEnumerationLimit", "HOME", "Host", "InformationPreference", "IsCoreCLR", "IsLinux",
+        "IsMacOS", "IsWindows", "input", "MaximumHistoryCount", "NestedPromptLevel", "OutputEncoding", "PID",
+        "ProgressPreference", "PSCulture", "PSBoundParameters", "PSDebugContext", "PSDefaultParameterValues",
+        "PSEdition", "PSEmailServer", "PSHOME", "PSNativeCommandArgumentPassing", "PSNativeCommandUseErrorActionPreference",
+        "PSSessionApplicationName", "PSSessionConfigurationName", "PSSessionOption", "PSStyle", "PSUICulture",
+        "PSVersionTable", "PWD", "ShellId", "StackTrace", "VerbosePreference", "WarningPreference",
+        "WhatIfPreference", "MyInvocation", "PSScriptRoot", "PSCommandPath"
+    };
 
     private object? TryGetDebuggerVariableValue(string variableToken)
     {

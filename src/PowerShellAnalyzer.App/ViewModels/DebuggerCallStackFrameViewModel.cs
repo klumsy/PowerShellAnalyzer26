@@ -36,8 +36,8 @@ public sealed class DebuggerCallStackFrameViewModel : ViewModelBase
     internal void SetSourceAvailable(bool available) =>
         SourceDetail = available ? FrameInfo.DisplayText : "Source unavailable";
 
-    internal void UpdateLocals(IReadOnlyList<DebugVariableInfo> locals) =>
-        FrameInfo = FrameInfo with { Locals = locals };
+    internal void UpdateScope(DebugCallStackFrameInfo refreshed) =>
+        FrameInfo = FrameInfo with { Locals = refreshed.Locals, DataTips = refreshed.DataTips };
 
     private bool _isSelected;
 
