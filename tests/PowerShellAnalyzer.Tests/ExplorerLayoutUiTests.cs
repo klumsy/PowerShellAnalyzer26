@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -168,6 +169,96 @@ public sealed class ExplorerLayoutUiTests
             Assert.True(fileContainer.IsSelected);
             AssertSelectedRowFitsTree(row, tree);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "explorer-layout-wide.png", shell.ContentRoot)));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DeepExplorerRowsStayUsableAtMinimumPaneWidth()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var root = Directory.CreateTempSubdirectory("psa-explorer-deep");
+
+        try
+        {
+            const int depth = 18;
+            var folder = root;
+            for (var level = 0; level < depth; level++)
+            {
+                folder = folder.CreateSubdirectory($"d{level}");
+            }
+
+            var filePath = Path.Combine(folder.FullName, "deep.ps1");
+            await File.WriteAllTextAsync(filePath, "'deep explorer'");
+            await shell.ViewModel.OpenFolderAsync(root.FullName);
+            var sidebar = UiTestHost.FindRequiredDescendant<WorkbenchSidebarView>(shell.Window, "WorkbenchSidebar");
+            var tree = UiTestHost.FindRequiredDescendant<TreeView>(sidebar, "SidebarExplorerTree");
+            var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(tree);
+            await ResizeAsync(420);
+
+            var item = Assert.Single(shell.ViewModel.FileExplorerItems);
+            for (var level = 1; level < depth; level++)
+            {
+                await ClickAsync(shell.Window, await ChevronAsync(item));
+                await UiTestHost.WaitForAsync(() => item.LoadState == FileExplorerLoadState.Loaded);
+                item = Assert.Single(item.Children);
+            }
+
+            var deepestChevron = await ChevronAsync(item);
+            var wideChevronX = deepestChevron.TranslatePoint(default, viewport)!.Value.X;
+            await ResizeAsync(180);
+            AssertFitsViewport(deepestChevron);
+            Assert.True(deepestChevron.TranslatePoint(default, viewport)!.Value.X < wideChevronX);
+            await ClickAsync(shell.Window, deepestChevron);
+            await UiTestHost.WaitForAsync(() => item.IsExpanded && item.LoadState == FileExplorerLoadState.Loaded);
+
+            var file = Assert.Single(item.Children);
+            await UiTestHost.WaitForAsync(() => Label(file)?.Bounds.Width > 0);
+            var label = Label(file)!;
+            AssertFitsViewport(label);
+            Assert.False(Assert.Single(label.TextLayout.TextLines).HasCollapsed);
+            await ClickAsync(shell.Window, label);
+            await UiTestHost.WaitForAsync(() => shell.ViewModel.SelectedDocument?.SourcePath == filePath);
+            await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.SelectedDocument!.Text = "'unsaved'");
+
+            var marker = Row(file)!.GetVisualDescendants().OfType<TextBlock>()
+                .Single(block => block.Classes.Contains("explorer-dirty-marker"));
+            await UiTestHost.WaitForAsync(() => marker.IsEffectivelyVisible && marker.Bounds.Width > 0);
+            AssertFitsViewport(marker);
+            Assert.Same(file, tree.SelectedItem);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "explorer-deep-narrow.png", shell.ContentRoot)));
+
+            async Task ResizeAsync(double width)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => shell.Window.SetSidebarPaneWidth(width));
+                await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width == width);
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            }
+
+            TreeViewItem? Row(FileExplorerItemViewModel entry) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+                .FirstOrDefault(row => ReferenceEquals(row.DataContext, entry));
+
+            TextBlock? Label(FileExplorerItemViewModel entry) => Row(entry)?.GetVisualDescendants().OfType<TextBlock>()
+                .SingleOrDefault(block => block.Classes.Contains("explorer-item-name"));
+
+            async Task<ToggleButton> ChevronAsync(FileExplorerItemViewModel entry)
+            {
+                ToggleButton? chevron = null;
+                await UiTestHost.WaitForAsync(() => Row(entry) is { } row &&
+                    (chevron = VisibleChevrons(row).SingleOrDefault())?.Bounds.Width > 0);
+                return chevron!;
+            }
+
+            void AssertFitsViewport(Control control)
+            {
+                Assert.True(control.IsEffectivelyVisible);
+                Assert.True(control.Bounds.Width > 0);
+                Assert.InRange(control.TranslatePoint(default, viewport)!.Value.X, 0, viewport.Bounds.Width);
+                Assert.InRange(RightEdge(control, viewport), 0, viewport.Bounds.Width + 0.5);
+            }
         }
         finally
         {

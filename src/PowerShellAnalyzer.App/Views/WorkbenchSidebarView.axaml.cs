@@ -1,4 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Data;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -30,6 +33,36 @@ public partial class WorkbenchSidebarView : UserControl
         string.IsNullOrWhiteSpace(path) || path == "No folder opened." ? null : path;
 
     private void OnOpenFolderClick(object? sender, RoutedEventArgs e) => OpenFolderRequested?.Invoke(this, e);
+
+    private static void OnExplorerRowLoaded(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Grid row || row.GetVisualAncestors().OfType<Grid>()
+                .FirstOrDefault(grid => grid is { Name: "PART_Header", TemplatedParent: TreeViewItem }) is not { } header)
+        {
+            return;
+        }
+
+        // Replace only Fluent's header margin binding, keeping the native disclosure and row states.
+        header.Bind(MarginProperty, ExplorerHeaderIndent);
+    }
+
+    private static readonly MultiBinding ExplorerHeaderIndent = new()
+    {
+        Bindings =
+        {
+            new ReflectionBinding(nameof(TreeViewItem.Level)) { RelativeSource = new(RelativeSourceMode.TemplatedParent) },
+            new ReflectionBinding("Bounds.Width") { RelativeSource = new() { AncestorType = typeof(ScrollContentPresenter) } }
+        },
+        Converter = new FuncMultiValueConverter<object?, Thickness>((IReadOnlyList<object?> values) =>
+        {
+            const double indentPerLevel = 12;
+            // Leave room for the chevron, file icon, name, and dirty marker.
+            const double minimumHeaderWidth = 104;
+            return values is [int level, double viewportWidth]
+                ? new Thickness(Math.Min(level * indentPerLevel, Math.Max(0, viewportWidth - minimumHeaderWidth)), 0, 0, 0)
+                : default;
+        })
+    };
 
     private async void OnExplorerRowTapped(object? sender, TappedEventArgs e)
     {
