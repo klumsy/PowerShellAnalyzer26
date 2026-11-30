@@ -83,8 +83,8 @@ public sealed class InspectorPropertyMutationIntegrationTests
         Assert.All(requestedPreview.SummaryEntries, entry => Assert.False(entry.IsWritable));
         Assert.DoesNotContain(requestedPreview.SummaryEntries, entry => entry.Name == "Owner");
         await session.ExecuteDebuggerCommandAsync("$null = 1", cancellationToken: token);
-        // The debug-console result event is legitimate; the accessor must not add another.
-        while (reader.TryRead(out _))
+        // The command reply can arrive before its events have passed through the projector.
+        while (await reader.ReadAsync(token) is not DebuggerCommandCompletedEvent)
         {
         }
 

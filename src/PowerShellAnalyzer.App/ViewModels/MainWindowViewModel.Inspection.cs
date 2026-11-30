@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
@@ -8,6 +10,92 @@ public sealed partial class MainWindowViewModel
                 InspectedTarget: { } target } runspace && CanInspectTargetLive(runspace, target))
         {
             UpdateInspectorFromTarget(runspace, force: true, evaluateDeferred: true);
+        }
+    }
+
+    internal async Task<bool> ReadSelectedInspectorPropertyAsync()
+    {
+        if (_isDisposing || SelectedRunspace is not { InspectionRequest: null, IsWatchResumePending: false,
+                InspectedTarget: { } target, CurrentInspectorSnapshot: { IsPreview: false } snapshot,
+                SelectedInspectorEntry: { CanReadLive: true } entry } runspace ||
+            !ReferenceEquals(runspace.SelectedInspectorTarget, target) || !CanInspectTargetLive(runspace, target) ||
+            !runspace.InspectorEntries.Contains(entry))
+        {
+            return false;
+        }
+
+        var stop = runspace.CurrentDebuggerStop;
+        var frame = GetSelectedDebuggerFrameIndex(runspace);
+        using var request = new CancellationTokenSource();
+        runspace.IsReadingInspectorProperty = true;
+        runspace.InspectionRequest = request;
+        runspace.InspectionStatus = $"Reading {entry.Name}...";
+        if (stop is not null)
+        {
+            runspace.InvalidateDebuggerCommandContext();
+        }
+
+        ObjectInspectionSnapshot? updated = null;
+        string? failure = null;
+        try
+        {
+            updated = await runspace.Session.ReadInspectorPropertyAsync(target.RawValue, snapshot, entry.Name, stop, frame, request.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception error)
+        {
+            failure = error.Message;
+        }
+
+        if (_isDisposing || request.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        var applied = false;
+        await _uiDispatcher.InvokeAsync(() =>
+        {
+            if (_isDisposing || !ReferenceEquals(runspace.InspectionRequest, request))
+            {
+                return;
+            }
+
+            runspace.InspectionRequest = null;
+            runspace.IsReadingInspectorProperty = false;
+            runspace.InspectionStatus = DeferredInspectionStatus;
+            if (!ReferenceEquals(SelectedRunspace, runspace) || !ReferenceEquals(runspace.CurrentDebuggerStop, stop) ||
+                GetSelectedDebuggerFrameIndex(runspace) != frame || runspace.IsWatchResumePending ||
+                !ReferenceEquals(runspace.SelectedInspectorTarget, target) || !CanInspectTargetLive(runspace, target) ||
+                !ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshot) || !ReferenceEquals(runspace.SelectedInspectorEntry, entry))
+            {
+                return;
+            }
+
+            if (updated is null)
+            {
+                runspace.InspectionStatus = $"Could not read {entry.Name}: {failure ?? "property or scope changed."}";
+                return;
+            }
+
+            runspace.InspectionStatus = updated.HasDeferredReads ? DeferredInspectionStatus : string.Empty;
+            ApplyInspectorSnapshot(runspace, updated, entry.Name);
+            applied = true;
+        });
+        return applied;
+    }
+
+    private const string DeferredInspectionStatus = "Some reads can run code.";
+
+    private static void CancelSelectedInspectorRead(RunspaceTabViewModel runspace)
+    {
+        if (runspace.IsReadingInspectorProperty)
+        {
+            CancelInspectorInspection(runspace);
+            runspace.InspectionStatus = DeferredInspectionStatus;
         }
     }
 
@@ -98,17 +186,13 @@ public sealed partial class MainWindowViewModel
                         { IsPreview: true } when target.DebuggerScope.FrameIndex == frameAtRequest &&
                             frameAtRequest == stopAtRequest.ActiveFrameIndex => "Read-only: scope not confirmed.",
                         { IsPreview: true } => "Read-only: another frame.",
-                        { HasDeferredReads: true } => "Some reads can run code.",
+                        { HasDeferredReads: true } => DeferredInspectionStatus,
                         _ => string.Empty
                     };
                     if (snapshot is not null)
                     {
                         runspace.InspectorEvaluatesDeferred = !snapshot.IsPreview && evaluateDeferred;
-                        runspace.CurrentInspectorSnapshot = snapshot;
-                        runspace.InspectorTypeName = snapshot.TypeName;
-                        runspace.InspectorPreviewText = snapshot.DetailsText;
-                        runspace.InspectorRawText = snapshot.RawText;
-                        RefreshInspectorPresentation(runspace, selectedProperty);
+                        ApplyInspectorSnapshot(runspace, snapshot, selectedProperty);
                     }
                 });
             }
@@ -152,10 +236,20 @@ public sealed partial class MainWindowViewModel
             (stopAtRequest is null || GetSelectedDebuggerFrameIndex(runspace) == frameAtRequest);
     }
 
+    private void ApplyInspectorSnapshot(RunspaceTabViewModel runspace, ObjectInspectionSnapshot snapshot, string? selectedProperty)
+    {
+        runspace.CurrentInspectorSnapshot = snapshot;
+        runspace.InspectorTypeName = snapshot.TypeName;
+        runspace.InspectorPreviewText = snapshot.DetailsText;
+        runspace.InspectorRawText = snapshot.RawText;
+        RefreshInspectorPresentation(runspace, selectedProperty);
+    }
+
     private static void CancelInspectorInspection(RunspaceTabViewModel runspace)
     {
         var previous = runspace.InspectionRequest;
         runspace.InspectionRequest = null;
+        runspace.IsReadingInspectorProperty = false;
         previous?.Cancel();
         runspace.InspectionStatus = string.Empty;
     }

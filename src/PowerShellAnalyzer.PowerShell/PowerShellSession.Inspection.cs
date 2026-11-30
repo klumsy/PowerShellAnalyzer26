@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using PowerShellAnalyzer.Application.Models;
@@ -6,15 +7,17 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
+    private readonly ConditionalWeakTable<ObjectInspectionSnapshot, InspectionOwner> _inspectorSnapshotOwners = new();
+
     public async Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop,
         int debuggerFrame, CancellationToken cancellationToken = default, bool evaluateDeferred = false)
     {
         ArgumentNullException.ThrowIfNull(target);
         cancellationToken.ThrowIfCancellationRequested();
 
-        ObjectInspectionSnapshot InspectOwnedObject() =>
+        ObjectInspectionSnapshot InspectOwnedObject() => RememberInspectionOwner(
             RunPrivateInspectorOperation(() => _objectInspection.Inspect(target, cancellationToken: cancellationToken,
-                evaluateDeferred: evaluateDeferred));
+                evaluateDeferred: evaluateDeferred)), new(target, debuggerStop, debuggerFrame));
 
         ObjectInspectionSnapshot InspectPreview() =>
             _objectInspection.Inspect(target, previewOnly: true, cancellationToken: cancellationToken);
@@ -54,6 +57,70 @@ public sealed partial class PowerShellSession
             _executionGate.Release();
         }
     }
+
+    public async Task<ObjectInspectionSnapshot?> ReadInspectorPropertyAsync(object target, ObjectInspectionSnapshot snapshot,
+        string propertyName, DebugStopInfo? debuggerStop, int debuggerFrame, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_inspectorSnapshotOwners.TryGetValue(snapshot, out var owner) || !ReferenceEquals(owner.Target, target) ||
+            !ReferenceEquals(owner.Stop, debuggerStop) || owner.Frame != debuggerFrame ||
+            !snapshot.SummaryEntries.Any(entry => entry.Name == propertyName && entry.CanReadLive))
+        {
+            return null;
+        }
+
+        ObjectInspectionSnapshot? ReadProperty() =>
+            RunPrivateInspectorOperation(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var updated = _objectInspection.ReadDeferredProperty(target, snapshot, propertyName, cancellationToken);
+                return updated is null ? null : RememberInspectionOwner(updated, owner);
+            });
+
+        if (debuggerStop is not null)
+        {
+            if (debuggerStop.IsAttachedRunspace || debuggerFrame != debuggerStop.ActiveFrameIndex)
+            {
+                return null;
+            }
+
+            var request = TryQueueDebuggerOperation(
+                () => TryClaimInspectorStop(debuggerStop) && _attachedStopDebugger is null ? ReadProperty() : null,
+                cancellationToken, invalidatesSignatures: true, expectedStopId: debuggerStop.StopId,
+                onRetired: static () => null);
+            return request is null ? null : await request.ConfigureAwait(false);
+        }
+
+        // An explicit read must not wait behind a newly started pipeline.
+        if (!await _executionGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        try
+        {
+            lock (_pipelineSync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+            }
+            return await Task.Run(ReadProperty, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
+    private ObjectInspectionSnapshot RememberInspectionOwner(ObjectInspectionSnapshot snapshot, InspectionOwner owner)
+    {
+        if (snapshot.SummaryEntries.Any(static entry => entry.CanReadLive))
+        {
+            _inspectorSnapshotOwners.AddOrUpdate(snapshot, owner);
+        }
+        return snapshot;
+    }
+
+    private sealed record InspectionOwner(object Target, DebugStopInfo? Stop, int Frame);
 
     private T RunPrivateInspectorOperation<T>(Func<T> operation)
     {

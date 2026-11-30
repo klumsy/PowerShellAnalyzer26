@@ -176,8 +176,12 @@ public sealed class RunspaceAttachIntegrationTests
 
             var target = new PSObject();
             target.Properties.Add(new PSNoteProperty("Count", 1));
+            target.Properties.Add(new PSScriptProperty("Deferred", ScriptBlock.Create("throw 'must not evaluate from the controller'")));
             var preview = await controller.InspectObjectAsync(target, previewOnly: false, initial, activeFrame.Index, token, evaluateDeferred: true);
             Assert.NotNull(preview);
+            Assert.True(preview.IsPreview);
+            Assert.DoesNotContain(preview.SummaryEntries, item => item.CanReadLive);
+            Assert.Null(await controller.ReadInspectorPropertyAsync(target, preview, "Deferred", initial, activeFrame.Index, token));
             var write = await Assert.ThrowsAsync<InvalidOperationException>(() => controller.SetInspectablePropertyAsync(
                 target, "Count", 4, token, initial, activeFrame.Index));
             Assert.Contains("read-only", write.Message, StringComparison.Ordinal);

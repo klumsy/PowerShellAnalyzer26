@@ -32,14 +32,74 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             PSCustomObject => DescribePropertyBag(entries),
             _ => details
         };
-        return new ObjectInspectionSnapshot(details, entries, [tree], typeName, raw, previewOnly, projection.HasDeferredReads);
+        return new ObjectInspectionSnapshot(details, entries, [tree], typeName, raw, previewOnly,
+            projection.HasDeferredTreeReads || entries.Any(static entry => entry.IsDeferred))
+        {
+            HasDeferredTreeReads = projection.HasDeferredTreeReads
+        };
+    }
+
+    public ObjectInspectionSnapshot? ReadDeferredProperty(object value, ObjectInspectionSnapshot snapshot, string propertyName,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (snapshot.IsPreview || snapshot.SummaryEntries.FirstOrDefault(entry => entry.Name == propertyName)
+                is not { DeferredGetterType: { } getterType } deferred)
+        {
+            return null;
+        }
+
+        var target = PSObject.AsPSObject(value);
+        // PSExtended never falls through to an adapted or CLR property when an ETS member was removed.
+        if (target.BaseObject is not PSCustomObject || target.Members["PSExtended"] is not PSMemberSet extended ||
+            extended.Properties[propertyName] is not { } property || property.GetType() != getterType || !property.IsGettable)
+        {
+            return null;
+        }
+
+        ObjectInspectionEntry captured;
+        var needsBulk = snapshot.HasDeferredTreeReads;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var raw = property.Value;
+            cancellationToken.ThrowIfCancellationRequested();
+            var unwrapped = raw is PSObject { BaseObject: not PSCustomObject } wrapper ? wrapper.BaseObject : raw;
+            // Never format or traverse arbitrary objects returned by an isolated getter.
+            captured = new(propertyName, DescribeValue(raw, evaluate: false), raw, unwrapped?.GetType(), property.IsSettable);
+            needsBulk |= unwrapped is not null && !IsScalar(unwrapped.GetType());
+        }
+        catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            captured = new(propertyName, $"<error: {error.Message}>", IsError: true);
+        }
+
+        var entries = snapshot.SummaryEntries.Select(entry => ReferenceEquals(entry, deferred) ? captured : entry).ToArray();
+        var details = DescribePropertyBag(entries.Take(4));
+        var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, propertyName);
+        var tree = snapshot.Tree.Select(root => root with
+        {
+            DisplayValue = details,
+            Children = root.Children.Select(node => node.CapturedPath == path
+                ? new ObjectInspectionNode(node.Name, captured.ValueType?.Name ?? string.Empty, captured.Value, [], path)
+                : node).ToArray()
+        }).ToArray();
+        return snapshot with
+        {
+            DetailsText = details,
+            RawText = DescribePropertyBag(entries),
+            SummaryEntries = entries,
+            Tree = tree,
+            HasDeferredReads = needsBulk || entries.Any(static entry => entry.IsDeferred),
+            HasDeferredTreeReads = needsBulk
+        };
     }
 
     private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, bool evaluate, CancellationToken cancellationToken)
     {
         private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
         private const string Deferred = "Not read (live evaluation)";
-        public bool HasDeferredReads { get; private set; }
+        public bool HasDeferredTreeReads { get; private set; }
 
         public IReadOnlyList<ObjectInspectionEntry> ReadProperties(PSObject target, int? limit = null)
         {
@@ -69,8 +129,15 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     }
                     if (!evaluate && !direct && !(trusted && property is PSProperty))
                     {
-                        HasDeferredReads = true;
-                        result.Add(new ObjectInspectionEntry(property.Name, Deferred, IsError: true));
+                        HasDeferredTreeReads |= limit is not null;
+                        var getterType = property.GetType();
+                        result.Add(new ObjectInspectionEntry(property.Name, Deferred, IsError: true)
+                        {
+                            IsDeferred = true,
+                            DeferredGetterType = limit is null && target.BaseObject is PSCustomObject &&
+                                (getterType == typeof(PSScriptProperty) || getterType == typeof(PSCodeProperty)) && property.IsGettable
+                                ? getterType : null
+                        });
                         continue;
                     }
                     if (!property.IsGettable)
@@ -147,7 +214,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 }
                 else if (!evaluate && !previewOnly && raw is IEnumerable and not XmlNode)
                 {
-                    HasDeferredReads = true;
+                    HasDeferredTreeReads = true;
                     children.Add(new("(contents)", string.Empty, Deferred, [], null));
                 }
                 else

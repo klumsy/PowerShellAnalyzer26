@@ -185,6 +185,11 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop, int debuggerFrame,
         CancellationToken cancellationToken = default, bool evaluateDeferred = false);
 
+    // Returns null if the capture or its owning execution context can no longer be used.
+    Task<ObjectInspectionSnapshot?> ReadInspectorPropertyAsync(object target, ObjectInspectionSnapshot snapshot, string propertyName,
+        DebugStopInfo? debuggerStop, int debuggerFrame, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ObjectInspectionSnapshot?>(null);
+
     Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
         CancellationToken cancellationToken = default, DebugStopInfo? debuggerStop = null, int debuggerFrame = 0);
 }

@@ -7,4 +7,7 @@ public sealed record ObjectInspectionSnapshot(
     string TypeName,
     string RawText,
     bool IsPreview,
-    bool HasDeferredReads = false);
+    bool HasDeferredReads = false)
+{
+    internal bool HasDeferredTreeReads { get; init; }
+}

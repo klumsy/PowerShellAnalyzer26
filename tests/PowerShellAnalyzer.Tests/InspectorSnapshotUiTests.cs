@@ -165,6 +165,10 @@ public sealed class InspectorSnapshotUiTests
             return _inner.Inspect(value, maxDepth, maxChildren, previewOnly, cancellationToken, evaluateDeferred);
         }
 
+        public ObjectInspectionSnapshot? ReadDeferredProperty(object value, ObjectInspectionSnapshot snapshot, string propertyName,
+            CancellationToken cancellationToken = default) =>
+            _inner.ReadDeferredProperty(value, snapshot, propertyName, cancellationToken);
+
         public void Release() => _release.Set();
         public void Dispose() => _release.Dispose();
     }

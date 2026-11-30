@@ -292,6 +292,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 if (previousRunspace is not null)
                 {
                     ClearCommandSuggestions(previousRunspace);
+                    CancelSelectedInspectorRead(previousRunspace);
                     CancelInspectorEdits(previousRunspace);
                 }
 
@@ -679,6 +680,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedInspectorEntry))
             {
+                CancelSelectedInspectorRead(runspace);
                 UpdateSelectedPropertyFromInspectorEntry(runspace);
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedPropertyNode))
@@ -2332,7 +2334,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 type,
                 enumOptions,
                 commit,
-                refresh);
+                refresh)
+            {
+                CanReadLive = allowEditing && property.CanReadLive
+            };
 
             if (isEditable)
             {
@@ -2479,7 +2484,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         runspace.SelectedPropertyNode = null;
         runspace.SelectedPropertyName = entry.Name;
-        runspace.SelectedPropertyTypeName = string.Empty;
+        runspace.SelectedPropertyTypeName = entry.TypeName;
         runspace.SelectedPropertyValue = entry.Value;
         runspace.SelectedPropertyPath = path;
     }

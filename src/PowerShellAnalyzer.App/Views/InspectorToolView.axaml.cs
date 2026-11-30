@@ -41,6 +41,15 @@ public partial class InspectorToolView : UserControl
         (DataContext as MainWindowViewModel)?.ReadLiveInspectorProperties();
     }
 
+    private async void OnReadSelectedClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel && await viewModel.ReadSelectedInspectorPropertyAsync() &&
+            IsEffectivelyVisible && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null or TopLevel)
+        {
+            InspectorPropertySheetList.Focus(NavigationMethod.Tab);
+        }
+    }
+
     private async void OnCopyPropertyNameClick(object? sender, RoutedEventArgs e)
     {
         if (InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)

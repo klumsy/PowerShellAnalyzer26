@@ -1208,6 +1208,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private ObjectInspectionSnapshot? _currentInspectorSnapshot;
     internal CancellationTokenSource? InspectionRequest { get; set; }
+    internal bool IsReadingInspectorProperty { get; set; }
     internal InspectorTargetViewModel? InspectedTarget { get; set; }
     internal bool InspectorEvaluatesDeferred { get; set; }
 

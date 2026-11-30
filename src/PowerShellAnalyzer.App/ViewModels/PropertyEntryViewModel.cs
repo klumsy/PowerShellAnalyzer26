@@ -52,6 +52,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     public bool IsEditable { get; }
 
+    public bool CanReadLive { get; init; }
+
     public bool IsBooleanEditor => IsEditable && ResolveUnderlyingType(_valueType) == typeof(bool);
 
     public bool IsEnumEditor => IsEditable && ResolveUnderlyingType(_valueType) is { IsEnum: true } type &&

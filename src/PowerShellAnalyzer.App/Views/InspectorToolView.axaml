@@ -166,15 +166,20 @@
         <Border Grid.Row="1" x:Name="InspectorStatusBar" Padding="7,3" Background="{DynamicResource ThemeControlLowBrush}"
                 BorderBrush="{StaticResource InspectorGridRuleBrush}" BorderThickness="0,0,0,1"
                 IsVisible="{Binding SelectedRunspace.HasInspectionStatus}">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
             <TextBlock x:Name="InspectorLoadStatus" Classes="inspector-line secondary"
                        AutomationProperties.LiveSetting="Polite"
                        Text="{Binding SelectedRunspace.InspectionStatus}"
                        ToolTip.Tip="{Binding SelectedRunspace.InspectionStatus}"/>
-            <Button x:Name="InspectorReadLiveButton" Grid.Column="1" Classes="workbench compact"
+            <Button x:Name="InspectorReadSelectedButton" Grid.Column="1" Classes="workbench compact"
+                    Content="Read Selected" IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.CanReadLive, FallbackValue=False}"
+                    AutomationProperties.Name="Read selected property live"
+                    ToolTip.Tip="Evaluate only the selected getter. This can run code in the selected runspace."
+                    Click="OnReadSelectedClick"/>
+            <Button x:Name="InspectorReadLiveButton" Grid.Column="2" Classes="workbench compact"
                     Content="Read Live" IsVisible="{Binding SelectedRunspace.HasDeferredInspectorReads}"
                     AutomationProperties.Name="Read live properties"
-                    ToolTip.Tip="Evaluate deferred getters. This can run code in the selected runspace."
+                    ToolTip.Tip="Evaluate all deferred getters. This can run code in the selected runspace."
                     Click="OnReadLiveClick"/>
           </Grid>
         </Border>
