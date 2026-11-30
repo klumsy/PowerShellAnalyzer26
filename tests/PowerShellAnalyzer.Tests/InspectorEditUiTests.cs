@@ -7,8 +7,12 @@ using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -17,7 +21,9 @@ public sealed class InspectorEditUiTests
     [AvaloniaFact]
     public async Task TextEditValidatesCommitsOnceAndPreservesExplicitFocusBehavior()
     {
-        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        using var readback = new GatedEditReadback();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IObjectInspectionService>(readback));
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(shell.Window);
         var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
@@ -27,11 +33,20 @@ public sealed class InspectorEditUiTests
         await Dispatcher.UIThread.InvokeAsync(() => shell.Window.SetInspectorPaneWidth(220));
 
         runspace.CommandText = """
-            Add-Type -TypeDefinition @'
+            Add-Type -ReferencedAssemblies ([System.Management.Automation.PSObject].Assembly.Location) -TypeDefinition @'
             public sealed class PsaInspectorEditProbe
             {
                 private int count = 5;
-                public int Count { get => count; set { count = value > 20 ? 20 : value; Writes++; } }
+                public int Count
+                {
+                    get
+                    {
+                        if (System.Management.Automation.Runspaces.Runspace.DefaultRunspace != null) CountReads++;
+                        return count;
+                    }
+                    set { count = value > 20 ? 20 : value; Writes++; }
+                }
+                public int CountReads { get; private set; }
                 public int Writes { get; private set; }
                 public int ReadOnly => 42;
             }
@@ -61,11 +76,43 @@ public sealed class InspectorEditUiTests
         Assert.Equal("oops", Editor()!.Text);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "inspector-edit-validation.png", shell.ContentRoot)));
 
-        await ReplaceDraftAsync("25");
-        await PressAsync(Key.Enter, PhysicalKey.Enter);
-        await UiTestHost.WaitForAsync(() => Read("Count") == 20 && Row("Count")?.IsFocused == true);
+        var previous = runspace.SelectedInspectorEntry!;
+        var published = new List<string>();
+        previous.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(PropertyEntryViewModel.DisplayValue))
+            {
+                published.Add(previous.DisplayValue);
+            }
+        };
+        var readsBefore = Read("CountReads");
+        readback.Arm();
+        try
+        {
+            await ReplaceDraftAsync("25");
+            await PressAsync(Key.Enter, PhysicalKey.Enter);
+            await readback.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal(1, Read("Writes"));
+            Assert.False(readback.WasOnDispatcher);
+            Assert.Same(previous, runspace.SelectedInspectorEntry);
+            Assert.True(previous.IsCommitting);
+            Assert.False(previous.IsEditing);
+            Assert.False(previous.BeginEdit());
+            Assert.Equal("5", previous.DisplayValue);
+            Assert.Equal("5", runspace.SelectedPropertyValue);
+            Assert.DoesNotContain("25", published);
+            Assert.Equal(readsBefore, Read("CountReads"));
+        }
+        finally
+        {
+            readback.Release();
+        }
+        await UiTestHost.WaitForAsync(() => runspace.SelectedInspectorEntry is { Name: "Count", DisplayValue: "20" } &&
+            Row("Count")?.IsFocused == true);
         Assert.Equal(1, Read("Writes"));
-        Assert.Equal("20", runspace.SelectedInspectorEntry!.DisplayValue);
+        Assert.Equal(readsBefore + 1, Read("CountReads"));
+        Assert.DoesNotContain("25", published);
+        Assert.Equal("20", runspace.SelectedPropertyValue);
         Assert.False(error.IsEffectivelyVisible);
 
         await BeginAsync();
@@ -80,7 +127,8 @@ public sealed class InspectorEditUiTests
         await BeginAsync();
         await ReplaceDraftAsync("7");
         await ClickAsync(shell.Window, filter);
-        await UiTestHost.WaitForAsync(() => Read("Count") == 7 && filter.IsFocused && Editor() is null);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedInspectorEntry is { Name: "Count", DisplayValue: "7" } &&
+            filter.IsFocused && Editor() is null);
         Assert.Equal(2, Read("Writes"));
 
         await ClickAsync(shell.Window, Row("Count")!);
@@ -130,6 +178,70 @@ public sealed class InspectorEditUiTests
             shell.Window.KeyPress(key, RawInputModifiers.None, physicalKey, null)).GetTask();
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateEditReadbackDoesNotApplyAfterSwitchingTargetOrRunspace(bool switchRunspace)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var readback = new GatedEditReadback { IgnoreCancellation = true };
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IObjectInspectionService>(readback));
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var secondRunspace = Assert.Single(vm.Runspaces, item => !ReferenceEquals(item, runspace));
+        vm.SelectedRunspace = runspace;
+        runspace.CommandText = "[pscustomobject]@{ Count = 5 }; [pscustomobject]@{ Count = 9 }";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.InspectionRequest is null &&
+            runspace.InspectorTargets.Count == 2 && runspace.SelectedInspectorEntry is { DisplayValue: "5", IsEditable: true });
+        var oldSnapshot = runspace.CurrentInspectorSnapshot;
+        var oldTarget = runspace.SelectedInspectorTarget;
+        var pendingEntry = runspace.SelectedInspectorEntry!;
+        Assert.True(pendingEntry.BeginEdit());
+        pendingEntry.EditableText = "25";
+        readback.Arm();
+        var pending = pendingEntry.CommitEditAsync();
+        try
+        {
+            await readback.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.Equal("5", pendingEntry.DisplayValue);
+            ObjectInspectionSnapshot? snapshotAfterDetach = null;
+            if (switchRunspace)
+            {
+                vm.SelectedRunspace = secondRunspace;
+                snapshotAfterDetach = runspace.CurrentInspectorSnapshot;
+            }
+            else
+            {
+                runspace.SelectedInspectorTarget = Assert.Single(runspace.InspectorTargets, item => !ReferenceEquals(item, oldTarget));
+            }
+            Assert.True(readback.CapturedToken.IsCancellationRequested);
+            readback.Release();
+            Assert.False(await pending.WaitAsync(TimeSpan.FromSeconds(5), token));
+            Assert.False(pendingEntry.IsCommitting);
+            Assert.Equal("5", pendingEntry.DisplayValue);
+            Assert.Empty(secondRunspace.InspectorEntries);
+            if (switchRunspace)
+            {
+                Assert.Same(snapshotAfterDetach, runspace.CurrentInspectorSnapshot);
+                Assert.DoesNotContain(runspace.InspectorEntries, entry => entry.DisplayValue == "25");
+                Assert.Null(runspace.InspectionRequest);
+                Assert.NotEqual("Reading properties...", runspace.InspectionStatus);
+            }
+            else
+            {
+                await UiTestHost.WaitForAsync(() => runspace.SelectedInspectorEntry is { DisplayValue: "9" });
+                Assert.NotSame(oldSnapshot, runspace.CurrentInspectorSnapshot);
+            }
+        }
+        finally
+        {
+            readback.Release();
+        }
+    }
+
     [AvaloniaFact]
     public async Task EnumChoicesRemainDraftsUntilCommittedByKeyboard()
     {
@@ -162,8 +274,9 @@ public sealed class InspectorEditUiTests
         await UiTestHost.WaitForAsync(() => !combo.IsDropDownOpen && Equals("Tuesday", combo.SelectedItem));
         Assert.Equal(DayOfWeek.Monday, value.Properties["Mode"].Value);
         await PressAsync(Key.Enter, PhysicalKey.Enter);
-        await UiTestHost.WaitForAsync(() => Editor() is null && Equals(DayOfWeek.Tuesday, value.Properties["Mode"].Value));
-        Assert.Equal("Tuesday", runspace.SelectedInspectorEntry!.DisplayValue);
+        await UiTestHost.WaitForAsync(() => Editor() is null &&
+            runspace.SelectedInspectorEntry is { Name: "Mode", DisplayValue: "Tuesday" });
+        Assert.Equal(DayOfWeek.Tuesday, value.Properties["Mode"].Value);
 
         ComboBox? Editor() => list.GetVisualDescendants().OfType<ComboBox>()
             .FirstOrDefault(combo => combo.Classes.Contains("inspector-enum-editor") && combo.IsEffectivelyVisible);
@@ -174,6 +287,47 @@ public sealed class InspectorEditUiTests
     private static ListBoxItem? FindRow(ListBox list, string name) =>
         list.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault(row =>
             row.IsEffectivelyVisible && row.Bounds.Height > 0 && row.DataContext is PropertyEntryViewModel entry && entry.Name == name);
+
+    private sealed class GatedEditReadback : IObjectInspectionService, IDisposable
+    {
+        private readonly ObjectInspectionService _inner = new();
+        private readonly ManualResetEventSlim _release = new();
+        private int _armed;
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool IgnoreCancellation { get; init; }
+        public bool WasOnDispatcher { get; private set; }
+        public CancellationToken CapturedToken { get; private set; }
+
+        public void Arm() => Interlocked.Exchange(ref _armed, 1);
+        public void Release() => _release.Set();
+
+        public ObjectInspectionSnapshot Inspect(object value, int maxDepth = 3, int maxChildren = 20,
+            bool previewOnly = false, CancellationToken cancellationToken = default, bool evaluateDeferred = true)
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                WasOnDispatcher = Dispatcher.UIThread.CheckAccess();
+                CapturedToken = cancellationToken;
+                Started.TrySetResult();
+                if (!_release.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    throw new TimeoutException("The inspector edit readback was not released.");
+                }
+                if (IgnoreCancellation)
+                {
+                    cancellationToken = CancellationToken.None;
+                }
+            }
+            return _inner.Inspect(value, maxDepth, maxChildren, previewOnly, cancellationToken, evaluateDeferred);
+        }
+
+        public ObjectInspectionSnapshot? ReadDeferredProperty(object value, ObjectInspectionSnapshot snapshot,
+            string propertyName, CancellationToken cancellationToken = default) =>
+            _inner.ReadDeferredProperty(value, snapshot, propertyName, cancellationToken);
+
+        public void Dispose() => _release.Dispose();
+    }
 
     private static Task ClickAsync(TopLevel window, Control control) => Dispatcher.UIThread.InvokeAsync(() =>
     {

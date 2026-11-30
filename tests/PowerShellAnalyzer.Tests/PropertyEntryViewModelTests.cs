@@ -17,7 +17,11 @@ public sealed class PropertyEntryViewModelTests
                 writes++;
                 return pending.Task;
             },
-            refreshAfterCommit: () => refreshes++);
+            refreshAfterCommit: _ =>
+            {
+                refreshes++;
+                return Task.CompletedTask;
+            });
         entry.UpdateCurrentValue(5);
 
         Assert.True(entry.BeginEdit());
@@ -34,6 +38,40 @@ public sealed class PropertyEntryViewModelTests
         Assert.True(await first);
         Assert.False(await entry.CommitEditAsync());
         Assert.Equal(1, refreshes);
+    }
+
+    [Fact]
+    public async Task BooleanToggleRetainsItsCapturedValueWhileReadbackIsPending()
+    {
+        var readback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = new List<object?>();
+        var entry = new PropertyEntryViewModel("Enabled", "False", "Boolean", true, typeof(bool),
+            commitValue: (value, _) =>
+            {
+                writes.Add(value);
+                return Task.CompletedTask;
+            },
+            refreshAfterCommit: _ => readback.Task);
+        entry.UpdateCurrentValue(false);
+        entry.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(PropertyEntryViewModel.BoolValue))
+            {
+                settled.TrySetResult();
+            }
+        };
+
+        entry.BoolValue = true;
+        Assert.True(entry.IsCommitting);
+        Assert.False(entry.BoolValue);
+        Assert.Equal("False", entry.DisplayValue);
+        entry.BoolValue = true;
+        readback.SetResult();
+        await settled.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(entry.IsCommitting);
+        Assert.False(entry.BoolValue);
+        Assert.True(Assert.IsType<bool>(Assert.Single(writes)));
     }
 
     [Fact]
@@ -77,7 +115,7 @@ public sealed class PropertyEntryViewModelTests
     {
         var entry = new PropertyEntryViewModel("Initial", "A", "Char", true, typeof(char),
             commitValue: (_, _) => Task.FromException(new InvalidOperationException("Value rejected.")),
-            refreshAfterCommit: () => Assert.Fail("Rejected writes must not trigger readback."));
+            refreshAfterCommit: _ => throw new InvalidOperationException("Rejected writes must not trigger readback."));
         entry.UpdateCurrentValue('A');
         Assert.True(entry.BeginEdit());
         entry.EditableText = "BC";

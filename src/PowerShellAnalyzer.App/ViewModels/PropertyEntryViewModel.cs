@@ -5,7 +5,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class PropertyEntryViewModel : ViewModelBase
 {
     private readonly Func<object?, CancellationToken, Task>? _commitValue;
-    private readonly Action? _refreshAfterCommit;
+    private readonly Func<CancellationToken, Task>? _refreshAfterCommit;
     private readonly Type? _valueType;
     private object? _committedValue;
     private CancellationTokenSource? _commitCancellation;
@@ -25,7 +25,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         Type? valueType = null,
         IReadOnlyList<string>? enumOptions = null,
         Func<object?, CancellationToken, Task>? commitValue = null,
-        Action? refreshAfterCommit = null)
+        Func<CancellationToken, Task>? refreshAfterCommit = null)
     {
         Name = name;
         _displayValue = displayValue;
@@ -123,7 +123,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         get => _boolValue;
         set
         {
-            if (IsBooleanEditor && !IsCommitting && SetProperty(ref _boolValue, value))
+            if (IsBooleanEditor && !IsCommitting && _boolValue != value)
             {
                 _ = CommitBooleanAsync(value);
             }
@@ -227,10 +227,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     private async Task CommitBooleanAsync(bool value)
     {
-        if (!await CommitValueAsync(value) && _committedValue is bool committed)
-        {
-            SetProperty(ref _boolValue, committed, nameof(BoolValue));
-        }
+        await CommitValueAsync(value);
+        OnPropertyChanged(nameof(BoolValue));
     }
 
     private async Task<bool> CommitValueAsync(object? value)
@@ -253,6 +251,17 @@ public sealed class PropertyEntryViewModel : ViewModelBase
         try
         {
             await _commitValue(value, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+
+            // The setter can coerce or ignore the draft. Only a refreshed snapshot
+            // can publish the result; keep the captured value while it is pending.
+            IsEditing = false;
+            ResetDraft();
+            if (_refreshAfterCommit is not null)
+            {
+                await _refreshAfterCommit(cancellation.Token);
+            }
+            return !cancellation.IsCancellationRequested;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -271,14 +280,6 @@ public sealed class PropertyEntryViewModel : ViewModelBase
             _commitCancellation = null;
             IsCommitting = false;
         }
-
-        if (!cancellation.IsCancellationRequested)
-        {
-            UpdateCurrentValue(value);
-        }
-        // Refresh after closing the draft. A rejected write must never trigger a refresh and a second commit.
-        _refreshAfterCommit?.Invoke();
-        return !cancellation.IsCancellationRequested;
     }
 
     private void ResetDraft()

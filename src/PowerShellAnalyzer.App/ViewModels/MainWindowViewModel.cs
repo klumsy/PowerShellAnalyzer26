@@ -2223,20 +2223,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private static void CancelInspectorEdits(RunspaceTabViewModel runspace)
+    private static void CancelInspectorEdits(RunspaceTabViewModel runspace, PropertyEntryViewModel? confirmedEdit = null)
     {
         foreach (var entry in runspace.InspectorEntries)
         {
-            if (entry.IsEditing || entry.IsCommitting)
+            if (!ReferenceEquals(entry, confirmedEdit) && (entry.IsEditing || entry.IsCommitting))
             {
                 entry.CancelEdit();
             }
         }
     }
 
-    private void RefreshInspectorPresentation(RunspaceTabViewModel runspace, string? selectedProperty = null)
+    private void RefreshInspectorPresentation(RunspaceTabViewModel runspace, string? selectedProperty = null,
+        PropertyEntryViewModel? confirmedEdit = null)
     {
-        CancelInspectorEdits(runspace);
+        CancelInspectorEdits(runspace, confirmedEdit);
         runspace.InspectorEntries = [];
 
         var snapshot = runspace.CurrentInspectorSnapshot;
@@ -2376,7 +2377,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 : null;
 
             PropertyEntryViewModel? entry = null;
-            bool IsCurrentEntry() => ReferenceEquals(SelectedRunspace, runspace) &&
+            bool IsCurrentEntry() => !_isDisposing && ReferenceEquals(SelectedRunspace, runspace) &&
                 !runspace.IsWatchResumePending && ReferenceEquals(runspace.CurrentDebuggerStop, stop) &&
                 (stop is null || GetSelectedDebuggerFrameIndex(runspace) == frame) &&
                 ReferenceEquals(runspace.SelectedInspectorTarget, target) && CanInspectTargetLive(runspace, target) &&
@@ -2384,7 +2385,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 entry is not null && runspace.InspectorEntries.Contains(entry);
 
             Func<object?, CancellationToken, Task>? commit = null;
-            Action? refresh = null;
+            Func<CancellationToken, Task>? refresh = null;
             if (isEditable)
             {
                 var propertyName = property.Name;
@@ -2401,16 +2402,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     }
                     return runspace.Session.SetInspectablePropertyAsync(rawValue, propertyName, value, cancellationToken, stop, frame);
                 };
-                refresh = () =>
+                refresh = cancellationToken =>
                 {
                     if (!IsCurrentEntry())
                     {
-                        return;
+                        return Task.CompletedTask;
                     }
 
-                    UpdateInspectorFromTarget(runspace, force: true,
-                        evaluateDeferred: runspace.InspectorEvaluatesDeferred);
+                    var readback = UpdateInspectorFromTargetAsync(runspace, force: true,
+                        evaluateDeferred: runspace.InspectorEvaluatesDeferred, committingEntry: entry,
+                        cancellationToken: cancellationToken);
                     InvalidateOutputData(runspace);
+                    return readback;
                 };
             }
 
