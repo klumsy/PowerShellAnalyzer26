@@ -170,6 +170,31 @@
         </MultiBinding>
       </Setter>
     </Style>
+    <Style Selector="TreeDataGrid#ResultsTreeGrid TreeDataGridExpanderCell TreeDataGridTextCell:not(:editing)">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="CellBorder" ClipToBounds="True"
+                  Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="{TemplateBinding Value}" IsVisible="{ReflectionBinding !IsGroup}"
+                         TextTrimming="{TemplateBinding TextTrimming}" TextWrapping="{TemplateBinding TextWrapping}"
+                         TextAlignment="{TemplateBinding TextAlignment}" VerticalAlignment="Center"/>
+              <TextBlock Text="{ReflectionBinding GroupKey}" IsVisible="{ReflectionBinding IsGroup}"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              <Border Grid.Column="1" IsHitTestVisible="False" VerticalAlignment="Center"
+                      IsVisible="{ReflectionBinding GroupItemCount, Converter={x:Static ObjectConverters.IsNotNull}}"
+                      Margin="4,0,0,0" Padding="4,0" CornerRadius="4" Background="#24354A">
+                <TextBlock Name="ResultGroupCountText" Text="{ReflectionBinding GroupItemCount}"
+                           AutomationProperties.Name="{ReflectionBinding GroupItemCountLabel}"
+                           Foreground="#DBE7F5" FontSize="10" FontWeight="SemiBold"/>
+              </Border>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
     <Style Selector="TreeDataGrid.results-grid TreeDataGridColumnHeader">
       <Setter Property="AutomationProperties.HelpText" Value="Drag the right edge to resize, or use Alt+Left/Right from this header or a cell. Alt+Home resets this column."/>
     </Style>

@@ -111,19 +111,25 @@ public sealed class ResultsExplorerToolbarUiTests
             Assert.Equal($"Group by: {GroupColumn}", ToolTip.GetTip(group));
             Assert.Equal($"Sort by: {GroupColumn}", ToolTip.GetTip(sort));
         }
-        if (paneWidth == 280)
+        if (compact)
         {
-            await UiTestHost.WaitForAsync(() => FindGroupLabel("Testing (1 item)") is { Bounds.Width: > 0 } &&
-                FindGroupLabel($"{GroupValue} (2 items)") is { Bounds.Width: > 0 });
+            await UiTestHost.WaitForAsync(() => FindGroupLabel("Testing") is { Bounds.Width: > 0 } &&
+                FindGroupLabel(GroupValue) is { Bounds.Width: > 0 });
             Assert.Null(grid.RowSelection!.SelectedItem);
-            var longLabel = FindGroupLabel($"{GroupValue} (2 items)")!;
+            var longLabel = FindGroupLabel(GroupValue)!;
+            var longCell = longLabel.FindAncestorOfType<TreeDataGridTextCell>()!;
             var longLine = Assert.Single(longLabel.TextLayout.TextLines);
             Assert.True(longLine.HasCollapsed);
             var rendered = string.Concat(longLine.TextRuns.OfType<ShapedTextRun>().Select(run => run.Text.ToString()));
             Assert.StartsWith("North America", rendered);
-            AssertLabelFits(grid, "Testing (1 item)");
-            Assert.Equal($"{GroupColumn} : {GroupValue} (2 items)",
-                ToolTip.GetTip(longLabel.FindAncestorOfType<TreeDataGridTextCell>()!));
+            AssertLabelFits(grid, "Testing");
+            AssertCountFits(longLabel, "2", "2 items");
+            AssertCountFits(FindGroupLabel("Testing")!, "1", "1 item");
+            Assert.Equal($"{GroupColumn} : {GroupValue} (2 items)", ToolTip.GetTip(longCell));
+            if (minimumWindow)
+            {
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "results-group-counts-minimum.png", shell.ContentRoot)));
+            }
         }
         Click(Assert.IsType<TreeDataGridRow>(groupRow), 80);
         await UiTestHost.WaitForAsync(() => runspace.SelectedResultGroup?.Name == GroupValue);
@@ -250,6 +256,21 @@ public sealed class ResultsExplorerToolbarUiTests
 
         TextBlock? FindGroupLabel(string text) => grid.GetVisualDescendants().OfType<TextBlock>()
             .FirstOrDefault(label => label.IsEffectivelyVisible && label.Text == text);
+
+        void AssertCountFits(TextBlock caption, string expected, string accessibleName)
+        {
+            var cell = caption.FindAncestorOfType<TreeDataGridTextCell>()!;
+            var count = Assert.Single(cell.GetVisualDescendants().OfType<TextBlock>(),
+                block => block is { Name: "ResultGroupCountText", IsEffectivelyVisible: true });
+            Assert.Equal(expected, count.Text);
+            Assert.Equal(accessibleName, Avalonia.Automation.AutomationProperties.GetName(count));
+            Assert.False(Assert.Single(count.TextLayout.TextLines).HasCollapsed);
+            var captionRight = caption.TranslatePoint(new Point(caption.Bounds.Width, 0), cell)!.Value.X;
+            var countLeft = count.TranslatePoint(default, cell)!.Value.X;
+            var countRight = countLeft + count.Bounds.Width;
+            Assert.True(captionRight <= countLeft && countRight <= cell.Bounds.Width);
+            Assert.InRange(count.TranslatePoint(new Point(count.Bounds.Width, 0), grid)!.Value.X, 0, grid.Bounds.Width);
+        }
 
         void Press(Key key, PhysicalKey physicalKey, string? text = null, RawInputModifiers modifiers = RawInputModifiers.None)
         {

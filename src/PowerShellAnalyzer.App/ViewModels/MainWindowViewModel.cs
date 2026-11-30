@@ -4118,13 +4118,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         name = $"{qualified} #{ordinal}";
                     }
                 }
-                var count = group.Count();
-                var label = $"{name} ({count} item{(count == 1 ? string.Empty : "s")})";
+                var resultGroup = new ResultGroupViewModel(name, group.Count());
+                var label = $"{name} ({resultGroup.ItemCountLabel})";
                 return new ResultTreeNodeViewModel($"{ResultTableColumn.Label(column)} : {label}", groupKey: name,
                     children: BuildLevel(group, depth + 1, path), displayLabel: label)
                 {
                     GroupPath = path,
-                    Group = new(name, count)
+                    Group = resultGroup
                 };
             });
         }

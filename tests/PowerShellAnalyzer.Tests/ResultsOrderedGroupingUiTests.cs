@@ -80,6 +80,7 @@ public sealed class ResultsOrderedGroupingUiTests
         Assert.Equal("Ready", Assert.Single(roots[1].Children).GroupKey);
         Assert.Equal(new[] {"3", "20"}, roots[0].Children[1].Children.Select(node => node.Row!["Score"]));
         var top = await RowAsync(roots[0]);
+        Assert.Equal("3", Assert.Single(VisibleCounts(top)).Text);
         Click(top.TryGetCell(0)!);
         Press(Key.Right, PhysicalKey.ArrowRight);
         Press(Key.Right, PhysicalKey.ArrowRight);
@@ -88,6 +89,10 @@ public sealed class ResultsOrderedGroupingUiTests
         Press(Key.Down, PhysicalKey.ArrowDown);
         var ready = roots[0].Children[1];
         Assert.Same(ready, source.RowSelection.SelectedItem);
+        var readyRow = await RowAsync(ready);
+        var readyBadge = Assert.Single(VisibleCounts(readyRow));
+        Assert.Equal("2", readyBadge.Text);
+        Assert.True(Bounds(readyRow.TryGetCell(0)!).Inflate(1).Contains(Bounds(readyBadge)));
         Assert.Contains("2 of 4", runspace.ResultSummaryText);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-ordered-grouping-700.png", shell.ContentRoot)));
         Press(Key.C, PhysicalKey.C, RawInputModifiers.Control);
@@ -99,6 +104,7 @@ public sealed class ResultsOrderedGroupingUiTests
             ReferenceEquals(leaf.Row!.Source, runspace.CurrentInspectorRawValue));
         var leafRow = await RowAsync(leaf);
         Assert.True(leafRow.IsKeyboardFocusWithin);
+        Assert.Empty(VisibleCounts(leafRow));
         var viewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(grid, "PART_ScrollViewer");
         var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(viewer, "PART_ContentPresenter");
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -174,6 +180,9 @@ public sealed class ResultsOrderedGroupingUiTests
                 .FirstOrDefault(row => row.IsEffectivelyVisible && ReferenceEquals(row.Model, node))) is not null);
             return row!;
         }
+
+        static IEnumerable<TextBlock> VisibleCounts(TreeDataGridRow row) => row.GetVisualDescendants().OfType<TextBlock>()
+            .Where(block => block is { Name: "ResultGroupCountText", IsEffectivelyVisible: true });
 
         void TabTo(Control target)
         {

@@ -32,6 +32,8 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
     public string GroupKey { get; }
 
     public bool IsGroup { get; }
+    public int? GroupItemCount => Group?.Count;
+    public string? GroupItemCountLabel => Group?.ItemCountLabel;
 
     internal ResultGroupPath? GroupPath { get; init; }
     internal ResultGroupViewModel? Group { get; init; }
