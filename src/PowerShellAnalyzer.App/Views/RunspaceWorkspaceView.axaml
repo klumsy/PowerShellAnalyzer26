@@ -96,7 +96,7 @@
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
                   <TextBlock Text="PS"
                              FontWeight="Bold"
-                             Foreground="{DynamicResource ThemeAccentBrush}"
+                             Foreground="#93C5FD"
                              FontSize="10"
                              VerticalAlignment="Center"/>
                   <TextBlock Grid.Column="1"
