@@ -96,6 +96,9 @@ public sealed class MainWindowUiTests
         var rootGrid = shell.Window.FindControl<Grid>("RootWorkbenchGrid");
         Assert.NotNull(sidebar);
         Assert.NotNull(rootGrid);
+        var sidebarColumn = rootGrid.ColumnDefinitions[Grid.GetColumn(sidebar)];
+        var splitter = window.FindControl<GridSplitter>("SidebarSplitter")!;
+        var splitterColumn = rootGrid.ColumnDefinitions[Grid.GetColumn(splitter)];
 
         await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width > 0);
         var originalWidth = sidebar.Bounds.Width;
@@ -103,18 +106,18 @@ public sealed class MainWindowUiTests
         await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.ToggleFileExplorerCommand.Execute(null));
         await UiTestHost.WaitForAsync(() =>
             !shell.ViewModel.IsFileExplorerVisible &&
-            rootGrid.ColumnDefinitions[1].Width.Value == 0 &&
-            rootGrid.ColumnDefinitions[2].Width.Value == 0);
+            sidebarColumn.Width.Value == 0 &&
+            splitterColumn.Width.Value == 0);
 
         await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.ToggleFileExplorerCommand.Execute(null));
         await UiTestHost.WaitForAsync(() =>
             shell.ViewModel.IsFileExplorerVisible &&
-            rootGrid.ColumnDefinitions[1].Width.Value >= 180 &&
-            rootGrid.ColumnDefinitions[1].Width.Value <= originalWidth + 2);
+            sidebarColumn.Width.Value >= 180 &&
+            sidebarColumn.Width.Value <= originalWidth + 2);
 
         await Dispatcher.UIThread.InvokeAsync(() => window.SetSidebarPaneWidth(420));
         await UiTestHost.WaitForAsync(() =>
-            rootGrid.ColumnDefinitions[1].Width.Value >= 420 &&
+            sidebarColumn.Width.Value >= 420 &&
             sidebar.Bounds.Width >= originalWidth + 120);
     }
 

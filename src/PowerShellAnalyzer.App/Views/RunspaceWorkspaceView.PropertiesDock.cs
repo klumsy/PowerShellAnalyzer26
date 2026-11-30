@@ -123,6 +123,10 @@ public partial class RunspaceWorkspaceView
         var fits = maxWidth >= MinimumDockedPropertiesWidth;
         var show = requested && fits && _dockedPropertiesView is not null;
         var columns = OutputDockGrid.ColumnDefinitions;
+        var dockWidth = show
+            ? Math.Clamp(runspace!.PreferredOutputPropertiesWidth ?? DefaultDockedPropertiesWidth, MinimumDockedPropertiesWidth, maxWidth)
+            : 0;
+        var dockWidthChanged = columns[2].Width.Value != dockWidth;
 
         SyncOutputPropertiesControls(!docked ? OutputPropertiesPresentation.Undocked
             : requested && !fits ? OutputPropertiesPresentation.Tucked
@@ -156,10 +160,14 @@ public partial class RunspaceWorkspaceView
         columns[1].Width = new GridLength(show ? OutputPropertiesSplitterWidth : 0);
         columns[2].MinWidth = show ? MinimumDockedPropertiesWidth : 0;
         columns[2].MaxWidth = show ? maxWidth : double.PositiveInfinity;
-        columns[2].Width = new GridLength(show
-            ? Math.Clamp(runspace!.PreferredOutputPropertiesWidth ?? DefaultDockedPropertiesWidth, MinimumDockedPropertiesWidth, maxWidth)
-            : 0);
+        columns[2].Width = new GridLength(dockWidth);
         OutputPropertiesSplitter.IsVisible = OutputPropertiesPane.IsVisible = show;
+        if (dockWidthChanged)
+        {
+            // Moving Properties from the side pane can reset the tab offset even
+            // when the final output viewport has exactly the same width.
+            QueueOutputTabUpdate();
+        }
     }
 
     private void SyncOutputPropertiesControls(OutputPropertiesPresentation presentation)

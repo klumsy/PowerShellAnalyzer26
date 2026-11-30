@@ -78,7 +78,7 @@ public partial class MainWindow
     {
         var showDebugger = _propertiesInOutput ? IsOutputDockDebuggerVisible : _showDebugger;
         InspectorPropertiesModeButton.IsChecked = !_showDebugger;
-        InspectorPropertiesModeButton.IsVisible = RestorePropertiesPaneButton.IsVisible = !_propertiesInOutput;
+        InspectorPropertiesModeButton.IsVisible = !_propertiesInOutput;
         InspectorDebuggerModeButton.IsChecked = showDebugger;
         HideDockedDebuggerPaneButton.IsVisible = _propertiesInOutput;
         InspectorPropertiesView.IsVisible = _propertiesInOutput || !_showDebugger;

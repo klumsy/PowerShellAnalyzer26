@@ -16,6 +16,23 @@ public partial class MainWindow
     private void OnFocusExplorerClick(object? sender, RoutedEventArgs e) =>
         RequestExplorerFocus(fromMenu: sender is MenuItem);
 
+    private void OnToggleExplorerToolbarClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        if (viewModel.IsFileExplorerVisible)
+        {
+            viewModel.ToggleFileExplorerCommand.Execute(null);
+        }
+        else
+        {
+            RequestExplorerFocus();
+        }
+    }
+
     private void RequestExplorerFocus(bool fromMenu = false)
     {
         if (DataContext is not MainWindowViewModel viewModel)
@@ -35,7 +52,7 @@ public partial class MainWindow
                 return;
             }
 
-            // A closing menu or disappearing restore button can legitimately move focus before layout.
+            // A closing menu can legitimately move focus before layout.
             if (!fromMenu && origin is Control { IsEffectivelyVisible: true } &&
                 FocusManager?.GetFocusedElement() is { } focused && !ReferenceEquals(focused, origin))
             {

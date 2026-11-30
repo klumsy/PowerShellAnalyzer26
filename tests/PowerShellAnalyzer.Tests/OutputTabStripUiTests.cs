@@ -254,8 +254,11 @@ public sealed class OutputTabStripUiTests
         window.Width = 800;
         first.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
         await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800 && tabs.Reveals(RunspaceWorkspaceTab.ProviderExplorer));
+        var originalViewportWidth = tabs.Viewport.Viewport.Width;
         Click(window, dockToggle);
-        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && tabs.Overflow.IsEffectivelyVisible && tabs.Reveals(RunspaceWorkspaceTab.ProviderExplorer));
+        await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && tabs.Overflow.IsEffectivelyVisible &&
+            tabs.Reveals(RunspaceWorkspaceTab.ProviderExplorer));
+        Assert.Equal(originalViewportWidth, tabs.Viewport.Viewport.Width);
         AssertDocked();
 
         await vm.NewRunspaceCommand.ExecuteAsync(null);

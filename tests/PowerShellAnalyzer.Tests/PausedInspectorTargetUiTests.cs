@@ -74,9 +74,7 @@ public sealed class PausedInspectorTargetUiTests
 
         Click(window, dock);
         await UiTestHost.WaitForAsync(() => workspace.FindControl<Border>("OutputPropertiesPane")!.IsEffectivelyVisible);
-        var restoreRail = window.FindControl<Border>("InspectorRestoreRail")!;
-        var debuggerButton = Assert.Single(((StackPanel)restoreRail.Child!).Children.OfType<Button>(), button =>
-            Avalonia.Automation.AutomationProperties.GetName(button) == "Show debugger");
+        var debuggerButton = window.FindControl<Button>("DebuggerPaneToolbarButton")!;
         Click(window, debuggerButton);
         await UiTestHost.WaitForAsync(() => window.FindControl<DebuggerToolView>("InspectorDebuggerView")!.IsEffectivelyVisible);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-paused-target-picker.png", shell.ContentRoot)));

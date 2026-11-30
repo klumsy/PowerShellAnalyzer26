@@ -15,7 +15,7 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ExplorerFocusUiTests
 {
     [AvaloniaFact]
-    public async Task ExplorerShortcutAndRestoreRailRecallNestedSelectionAt180Dip()
+    public async Task ExplorerShortcutAndToolbarRecallNestedSelectionAt180Dip()
     {
         var root = Directory.CreateTempSubdirectory("psa-explorer-focus-");
         try
@@ -66,8 +66,7 @@ public sealed class ExplorerFocusUiTests
 
             Click(window, UiTestHost.FindRequiredDescendant<Button>(sidebar, "ExplorerCollapseButton"));
             await UiTestHost.WaitForAsync(() => !sidebar.IsEffectivelyVisible);
-            var rail = UiTestHost.FindRequiredDescendant<Border>(window, "ExplorerRestoreRail");
-            var show = UiTestHost.FindRequiredDescendant<Button>(rail);
+            var show = UiTestHost.FindRequiredDescendant<Button>(window, "ExplorerToolbarButton");
             await UiTestHost.WaitForAsync(() => show.IsEffectivelyVisible && show.Bounds.Width > 0);
             Click(window, show);
             await AssertRecalledAsync();

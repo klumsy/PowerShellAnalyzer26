@@ -19,8 +19,6 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     private const double DefaultInspectorWidth = 240d;
     private const double PreferredCenterMinimum = 280d;
     private const double SplitterWidth = 4d;
-    private const double ExplorerRailWidth = 30d;
-    private const double InspectorRailWidth = 28d;
     private readonly IWorkspacePathPicker _workspacePicker;
     private readonly IWorkspaceDocumentDialog _workspaceDocumentDialog;
     private bool _isWorkspacePickerOpen;
@@ -60,8 +58,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction
                 SyncSidePaneLayout();
             }
         };
-        TrackPaneSplitter(SidebarSplitter, 1, width => _preferredSidebarWidth = width);
-        TrackPaneSplitter(InspectorSplitter, 5, width => _preferredInspectorWidth = width);
+        TrackPaneSplitter(SidebarSplitter, WorkbenchSidebar, width => _preferredSidebarWidth = width);
+        TrackPaneSplitter(InspectorSplitter, InspectorPane, width => _preferredInspectorWidth = width);
         SelectInspectorMode(0);
     }
 
@@ -190,12 +188,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         }
     }
 
-    private void TrackPaneSplitter(GridSplitter splitter, int columnIndex, Action<double> saveWidth)
+    private void TrackPaneSplitter(GridSplitter splitter, Control pane, Action<double> saveWidth)
     {
         // Save only intentional changes. Let the native splitter keep the other pane fixed during the gesture.
         var startWidth = 0d;
         var beforeKeyWidth = 0d;
-        var column = RootWorkbenchGrid.ColumnDefinitions[columnIndex];
+        var column = RootWorkbenchGrid.ColumnDefinitions[Grid.GetColumn(pane)];
         splitter.AddHandler(Thumb.DragStartedEvent, (_, _) => startWidth = column.Width.Value, handledEventsToo: true);
         splitter.AddHandler(Thumb.DragCompletedEvent, (_, _) =>
         {
@@ -237,17 +235,16 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         var sidebarVisible = viewModel.IsFileExplorerVisible;
         var inspectorVisible = _propertiesInOutput ? IsOutputDockDebuggerVisible : viewModel.IsPropertyPaneVisible;
         InspectorSplitter.IsVisible = InspectorPane.IsVisible = inspectorVisible;
-        InspectorRestoreRail.IsVisible = !inspectorVisible;
         var sidebarMinimum = sidebarVisible ? MinimumSidebarWidth : 0d;
         var inspectorMinimum = inspectorVisible ? MinimumInspectorWidth : 0d;
         var sidebarExtra = sidebarVisible ? _preferredSidebarWidth - sidebarMinimum : 0d;
         var inspectorExtra = inspectorVisible ? _preferredInspectorWidth - inspectorMinimum : 0d;
 
-        columns[0].Width = new GridLength(sidebarVisible ? 0d : ExplorerRailWidth);
-        columns[6].Width = new GridLength(inspectorVisible ? 0d : InspectorRailWidth);
-        columns[2].Width = new GridLength(sidebarVisible ? SplitterWidth : 0d);
-        columns[4].Width = new GridLength(inspectorVisible ? SplitterWidth : 0d);
-        var chromeWidth = columns[0].Width.Value + columns[2].Width.Value + columns[4].Width.Value + columns[6].Width.Value;
+        var sidebarSplitterWidth = sidebarVisible ? SplitterWidth : 0d;
+        var inspectorSplitterWidth = inspectorVisible ? SplitterWidth : 0d;
+        columns[Grid.GetColumn(SidebarSplitter)].Width = new GridLength(sidebarSplitterWidth);
+        columns[Grid.GetColumn(InspectorSplitter)].Width = new GridLength(inspectorSplitterWidth);
+        var chromeWidth = sidebarSplitterWidth + inspectorSplitterWidth;
         var clientWidth = ClientSize.Width > 0 ? ClientSize.Width : double.PositiveInfinity;
         var flexibleSpace = Math.Max(0, clientWidth - chromeWidth - sidebarMinimum - inspectorMinimum);
         // Reserve from the placement choice, not F4 visibility, so toggling the inner
@@ -259,11 +256,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         var requestedExtra = sidebarExtra + inspectorExtra;
         var fraction = requestedExtra > 0 ? Math.Min(1, (flexibleSpace - centerMinimum) / requestedExtra) : 0d;
 
-        columns[1].MinWidth = sidebarMinimum;
-        columns[1].Width = new GridLength(sidebarMinimum + sidebarExtra * fraction);
-        columns[3].MinWidth = centerMinimum;
-        columns[5].MinWidth = inspectorMinimum;
-        columns[5].Width = new GridLength(inspectorMinimum + inspectorExtra * fraction);
+        var sidebarColumn = columns[Grid.GetColumn(WorkbenchSidebar)];
+        sidebarColumn.MinWidth = sidebarMinimum;
+        sidebarColumn.Width = new GridLength(sidebarMinimum + sidebarExtra * fraction);
+        columns[Grid.GetColumn(CenterWorkbenchGrid)].MinWidth = centerMinimum;
+        var inspectorColumn = columns[Grid.GetColumn(InspectorPane)];
+        inspectorColumn.MinWidth = inspectorMinimum;
+        inspectorColumn.Width = new GridLength(inspectorMinimum + inspectorExtra * fraction);
     }
 
     private void OnMainWindowKeyDown(object? sender, KeyEventArgs e)
@@ -697,15 +696,23 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         }
     }
 
-    private void OnShowPropertiesPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private void OnTogglePropertiesToolbarClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
-        viewModel.IsPropertyPaneVisible = true;
-        SelectInspectorMode(0);
+        if (!_propertiesInOutput && _showDebugger)
+        {
+            SelectInspectorMode(0);
+            if (viewModel.IsPropertyPaneVisible)
+            {
+                return;
+            }
+        }
+
+        viewModel.TogglePropertyPaneCommand.Execute(null);
     }
 
     private void OnShowDebuggerPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -745,7 +752,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         {
             _showOutputDockDebugger = false;
             SyncInspectorModePresentation();
-            RestoreDebuggerPaneButton.Focus();
+            DebuggerPaneToolbarButton.Focus();
         }
     }
 

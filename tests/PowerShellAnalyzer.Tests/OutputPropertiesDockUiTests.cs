@@ -48,9 +48,7 @@ public sealed class OutputPropertiesDockUiTests
         Assert.Same(inspector, Assert.Single(host.Children));
         Assert.Same(inspector, Assert.Single(window.GetVisualDescendants().OfType<InspectorToolView>()));
         Assert.True(editor.Bounds.Width > originalEditorWidth);
-        var rail = window.FindControl<Border>("InspectorRestoreRail")!;
-        var showDebugger = Assert.Single(rail.GetVisualDescendants().OfType<Button>(), button =>
-            AutomationProperties.GetName(button) == "Show debugger");
+        var showDebugger = window.FindControl<Button>("DebuggerPaneToolbarButton")!;
         Click(window, showDebugger);
         await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && dock.IsEffectivelyVisible && editor.Bounds.Width == originalEditorWidth);
         var editorBounds = Bounds(window, editor);
@@ -109,6 +107,7 @@ public sealed class OutputPropertiesDockUiTests
         Assert.False(other.IsOutputPropertiesVisibilityRequested);
         Click(window, window.FindControl<Button>("HideDockedDebuggerPaneButton")!);
         await UiTestHost.WaitForAsync(() => !global.IsEffectivelyVisible && !debugger.IsEffectivelyVisible);
+        Assert.True(showDebugger.IsFocused);
         Assert.True(shell.ViewModel.IsPropertyPaneVisible);
         Click(window, toggle);
         Assert.False(other.IsPropertiesDockedInOutput);
@@ -149,9 +148,7 @@ public sealed class OutputPropertiesDockUiTests
         Assert.False(button.IsEffectivelyVisible);
         Click(window, pin);
         await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == 240);
-        var rail = window.FindControl<Border>("InspectorRestoreRail")!;
-        Click(window, Assert.Single(rail.GetVisualDescendants().OfType<Button>(), candidate =>
-            AutomationProperties.GetName(candidate) == "Show debugger"));
+        Click(window, window.FindControl<Button>("DebuggerPaneToolbarButton")!);
         await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && dock.Bounds.Width == 240);
         CheckControl("Properties shown", "Output Properties shown. Hide Properties", "Hide docked Properties (F4).");
         var shownIcon = icon.Data;
@@ -285,9 +282,7 @@ public sealed class OutputPropertiesDockUiTests
         await UiTestHost.WaitForAsync(() => window.ClientSize.Width == 1200 && pin.Bounds.Width > 0);
         runspace.PreferredOutputPropertiesWidth = 312;
         Click(window, pin);
-        var rail = window.FindControl<Border>("InspectorRestoreRail")!;
-        var showDebugger = Assert.Single(rail.GetVisualDescendants().OfType<Button>(), candidate =>
-            AutomationProperties.GetName(candidate) == "Show debugger");
+        var showDebugger = window.FindControl<Button>("DebuggerPaneToolbarButton")!;
         await UiTestHost.WaitForAsync(() => showDebugger.IsEffectivelyVisible && showDebugger.Bounds.Width > 0);
         Click(window, showDebugger);
         await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && dock.Bounds.Width == 312);

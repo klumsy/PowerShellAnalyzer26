@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -29,6 +30,7 @@ public sealed class WorkspaceContentLayoutUiTests
             vm.SelectedDocument?.ParseSummary == "Parse succeeded.");
 
         var center = Find<Grid>("CenterWorkbenchGrid");
+        var root = Find<Grid>("RootWorkbenchGrid");
         var resultTabs = Find<TabControl>("ResultTabControl");
         var console = Find<Border>("ConsoleSurface");
         var command = Find<TextBox>("CommandBox");
@@ -74,12 +76,45 @@ public sealed class WorkspaceContentLayoutUiTests
         window.Height = workbenchHeight;
         await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - 800) <= 1 &&
             Math.Abs(window.Bounds.Height - workbenchHeight) <= 1);
-        var dockedWidth = center.Bounds.Width;
         vm.ToggleFileExplorerCommand.Execute(null);
-        await vm.TogglePropertyPaneCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => InCenter(surface).Width > dockedWidth);
+        await UiTestHost.WaitForAsync(() => center.TranslatePoint(default, root)?.X == 0);
         AssertCenterEdges();
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-compact-content-800-expanded.png", shell.ContentRoot)));
+        Assert.True(center.Bounds.Width < root.Bounds.Width);
+        var propertiesButton = Find<Button>("PropertiesToolbarButton");
+        Assert.True(propertiesButton.Focus());
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => center.Bounds.Width == root.Bounds.Width);
+        Assert.Equal(0, center.TranslatePoint(default, root)!.Value.X);
+        AssertCenterEdges();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-edge-to-edge-800.png", shell.ContentRoot)));
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => Find<Border>("InspectorPane").IsEffectivelyVisible &&
+            center.Bounds.Width < root.Bounds.Width);
+        Assert.True(Find<ToggleButton>("InspectorPropertiesModeButton").IsChecked);
+        AssertCenterEdges();
+        var debuggerButton = Find<Button>("DebuggerPaneToolbarButton");
+        var debuggerMode = Find<ToggleButton>("InspectorDebuggerModeButton");
+        Assert.True(debuggerButton.Focus());
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => debuggerMode.IsChecked == true);
+        var inspectorWidth = center.Bounds.Width;
+        Assert.True(propertiesButton.Focus());
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => debuggerMode.IsChecked == false);
+        Assert.Equal(inspectorWidth, center.Bounds.Width);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => center.Bounds.Width == root.Bounds.Width);
+        Assert.True(debuggerButton.Focus());
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => center.Bounds.Width < root.Bounds.Width && debuggerMode.IsChecked == true);
+        window.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        await UiTestHost.WaitForAsync(() => center.Bounds.Width == root.Bounds.Width);
+        Assert.True(propertiesButton.Focus());
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => center.Bounds.Width < root.Bounds.Width && debuggerMode.IsChecked == false);
+        Assert.Equal("Property pane shown.", vm.StatusText);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => center.Bounds.Width == root.Bounds.Width);
 
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         await UiTestHost.WaitForAsync(() => resultTabs.SelectedIndex == (int)RunspaceWorkspaceTab.ResultsExplorer &&

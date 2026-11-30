@@ -26,6 +26,7 @@
         <StreamGeometry x:Key="CloseIcon">M 4,3 L 8,7 12,3 13,4 9,8 13,12 12,13 8,9 4,13 3,12 7,8 3,4 Z</StreamGeometry>
         <StreamGeometry x:Key="ExplorerIcon">M 1,2 H 15 V 14 H 1 Z M 2.5,3.5 V 12.5 H 5 V 3.5 Z M 6.5,3.5 V 12.5 H 13.5 V 3.5 Z</StreamGeometry>
         <StreamGeometry x:Key="InspectorIcon">M 1,2 H 15 V 14 H 1 Z M 2.5,3.5 V 12.5 H 9.5 V 3.5 Z M 11,3.5 V 12.5 H 13.5 V 3.5 Z</StreamGeometry>
+        <StreamGeometry x:Key="DebuggerPaneIcon">M 1,2 H 15 V 14 H 1 Z M 2.5,3.5 V 12.5 H 6.5 V 3.5 Z M 8,3.5 V 12.5 H 13.5 V 3.5 Z M 9,5 H 12.5 V 6.5 H 9 Z M 9,8 H 11.5 V 9.5 H 9 Z</StreamGeometry>
         <StreamGeometry x:Key="ResetLayoutIcon">M 1,2 H 15 V 14 H 1 Z M 2.5,3.5 V 7.25 H 7.25 V 3.5 Z M 8.75,3.5 V 7.25 H 13.5 V 3.5 Z M 2.5,8.75 V 12.5 H 13.5 V 8.75 Z</StreamGeometry>
         <StreamGeometry x:Key="NewRunspaceIcon">M 1,3 H 11 V 4.5 H 2.5 V 11.5 H 6 V 13 H 1 Z M 4.2,5.5 L 6.8,8 4.2,10.5 3.2,9.5 4.8,8 3.2,6.5 Z M 10.5,6 H 12 V 8.5 H 14.5 V 10 H 12 V 12.5 H 10.5 V 10 H 8 V 8.5 H 10.5 Z</StreamGeometry>
     </Window.Resources>
@@ -334,13 +335,20 @@
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource CloseIcon}"/>
                         </Button>
                         <Border Classes="toolbar-divider"/>
-                        <Button Classes="workbench toolbar toolbar-action" Command="{Binding ToggleFileExplorerCommand}"
-                                AutomationProperties.Name="Toggle file explorer" ToolTip.Tip="Toggle file explorer">
+                        <Button x:Name="ExplorerToolbarButton" Classes="workbench toolbar toolbar-action"
+                                Click="OnToggleExplorerToolbarClick"
+                                AutomationProperties.Name="Toggle file explorer" ToolTip.Tip="Toggle file explorer (Ctrl+Shift+E / Cmd+Shift+E to show and focus)">
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource ExplorerIcon}"/>
                         </Button>
-                        <Button Classes="workbench toolbar toolbar-action" Command="{Binding TogglePropertyPaneCommand}"
-                                AutomationProperties.Name="Toggle inspector" ToolTip.Tip="Toggle inspector (F4)">
+                        <Button x:Name="PropertiesToolbarButton" Classes="workbench toolbar toolbar-action"
+                                Click="OnTogglePropertiesToolbarClick"
+                                AutomationProperties.Name="Toggle properties" ToolTip.Tip="Show or hide Properties">
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource InspectorIcon}"/>
+                        </Button>
+                        <Button x:Name="DebuggerPaneToolbarButton" Classes="workbench toolbar toolbar-action"
+                                Click="OnShowDebuggerPaneClick"
+                                AutomationProperties.Name="Show debugger" ToolTip.Tip="Show debugger pane">
+                            <PathIcon Classes="workbench-glyph" Data="{StaticResource DebuggerPaneIcon}"/>
                         </Button>
                         <Button x:Name="ResetLayoutToolbarButton" Classes="workbench toolbar toolbar-action" Click="OnResetLayoutToolbarButtonClick"
                                 AutomationProperties.Name="Reset layout" ToolTip.Tip="Reset layout">
@@ -375,37 +383,20 @@
         <!-- Central Content -->
         <Grid x:Name="RootWorkbenchGrid">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="0"/>
                 <ColumnDefinition Width="236"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="4"/>
                 <ColumnDefinition Width="240"/>
-                <ColumnDefinition Width="0"/>
             </Grid.ColumnDefinitions>
 
-            <Border x:Name="ExplorerRestoreRail" Grid.Column="0"
-                    IsVisible="{Binding !IsFileExplorerVisible}"
-                    Background="#0A0E14"
-                    BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-                    BorderThickness="0,0,1,0">
-                <StackPanel Margin="2,6" Spacing="6">
-                    <Button Classes="workbench icon"
-                            Click="OnFocusExplorerClick"
-                            AutomationProperties.Name="Show and focus Explorer"
-                            ToolTip.Tip="Show and focus Explorer (Ctrl+Shift+E / Cmd+Shift+E)">
-                        <PathIcon Classes="workbench-glyph" Data="{StaticResource ExplorerIcon}"/>
-                    </Button>
-                </StackPanel>
-            </Border>
-
             <views:WorkbenchSidebarView x:Name="WorkbenchSidebar"
-                                        Grid.Column="1"
+                                        Grid.Column="0"
                                         IsVisible="{Binding IsFileExplorerVisible}"/>
             <GridSplitter x:Name="SidebarSplitter"
                           Classes="workbench-splitter"
                           AutomationProperties.Name="Resize sidebar"
-                          Grid.Column="2"
+                          Grid.Column="1"
                           Width="4"
                           MinWidth="4"
                           HorizontalAlignment="Stretch"
@@ -414,7 +405,7 @@
                           Background="{DynamicResource ThemeBorderMidBrush}"
                           IsVisible="{Binding IsFileExplorerVisible}"/>
 
-            <Grid x:Name="CenterWorkbenchGrid" Grid.Column="3" ClipToBounds="True">
+            <Grid x:Name="CenterWorkbenchGrid" Grid.Column="2" ClipToBounds="True">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="1.02*" MinHeight="240"/>
                     <RowDefinition Height="4"/>
@@ -433,7 +424,7 @@
             <GridSplitter x:Name="InspectorSplitter"
                           Classes="workbench-splitter"
                           AutomationProperties.Name="Resize inspector"
-                          Grid.Column="4"
+                          Grid.Column="3"
                           Width="4"
                           MinWidth="4"
                           HorizontalAlignment="Stretch"
@@ -442,7 +433,7 @@
                           Background="{DynamicResource ThemeBorderMidBrush}"/>
 
             <Border x:Name="InspectorPane"
-                    Grid.Column="5"
+                    Grid.Column="4"
                     Margin="0,4,0,4"
                     MinWidth="220"
                     HorizontalAlignment="Stretch"
@@ -481,33 +472,6 @@
                                                 IsVisible="False"/>
                     </Grid>
                 </Grid>
-            </Border>
-
-            <Border x:Name="InspectorRestoreRail"
-                    Grid.Column="6"
-                    Margin="1,4,2,4"
-                    Background="#0A0E14"
-                    BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6">
-                <StackPanel Margin="1,6" Spacing="4">
-                    <Button x:Name="RestorePropertiesPaneButton" Classes="workbench icon"
-                            Padding="2"
-                            MinWidth="20"
-                            MinHeight="20"
-                            Click="OnShowPropertiesPaneClick"
-                            AutomationProperties.Name="Show properties" ToolTip.Tip="Show properties">
-                        <PathIcon Classes="workbench-glyph" Data="{StaticResource InspectorIcon}"/>
-                    </Button>
-                    <Button x:Name="RestoreDebuggerPaneButton" Classes="workbench icon"
-                            Padding="2"
-                            MinWidth="20"
-                            MinHeight="20"
-                            Click="OnShowDebuggerPaneClick"
-                            AutomationProperties.Name="Show debugger" ToolTip.Tip="Show debugger">
-                        <PathIcon Classes="workbench-glyph" Data="{StaticResource DebugIcon}"/>
-                    </Button>
-                </StackPanel>
             </Border>
         </Grid>
     </DockPanel>
