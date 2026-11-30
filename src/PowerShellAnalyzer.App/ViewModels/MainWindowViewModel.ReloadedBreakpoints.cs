@@ -9,6 +9,12 @@ public sealed partial class MainWindowViewModel
     private async Task<bool> ReloadSourceWithBreakpointsAsync(DocumentTabViewModel document, string path,
         string original, string diskText, CancellationToken cancellationToken)
     {
+        if (ToggleBreakpointCommand.IsRunning)
+        {
+            StatusText = "Finish the current breakpoint change before reloading source.";
+            return true;
+        }
+
         var owners = Runspaces.Select(runspace => new ReloadBreakpointOwner(runspace,
                 runspace.Session.GetBreakpointSnapshot().Where(point => point is
                     { Kind: BreakpointKind.Line, IsWorkspaceOwned: true, IsBindingSuppressed: false } &&
@@ -124,7 +130,7 @@ public sealed partial class MainWindowViewModel
 
         async Task ReportAsync(string message) => await PublishBreakpointChangeAsync(runspace, message);
 
-        if (runspace.IsBusy || runspace.IsUpdatingReloadedBreakpoints || _documentFileOperationInProgress)
+        if (runspace.IsBusy || runspace.IsUpdatingReloadedBreakpoints || _documentFileOperationInProgress || ToggleBreakpointCommand.IsRunning)
         {
             await ReportAsync("Finish the current operation before rebinding a breakpoint.");
             return;
@@ -145,6 +151,7 @@ public sealed partial class MainWindowViewModel
         }
 
         runspace.IsUpdatingReloadedBreakpoints = true;
+        ToggleBreakpointCommand.NotifyCanExecuteChanged();
         try
         {
             var diskText = await _workspaceFileService.ReadAllTextAsync(path);
@@ -172,6 +179,7 @@ public sealed partial class MainWindowViewModel
         finally
         {
             runspace.IsUpdatingReloadedBreakpoints = false;
+            ToggleBreakpointCommand.NotifyCanExecuteChanged();
         }
     }
 

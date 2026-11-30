@@ -192,6 +192,7 @@ public sealed partial class MainWindowViewModel
         }
 
         _documentFileOperationInProgress = true;
+        ToggleBreakpointCommand.NotifyCanExecuteChanged();
         try
         {
             await operation();
@@ -199,6 +200,7 @@ public sealed partial class MainWindowViewModel
         finally
         {
             _documentFileOperationInProgress = false;
+            ToggleBreakpointCommand.NotifyCanExecuteChanged();
         }
     }
 

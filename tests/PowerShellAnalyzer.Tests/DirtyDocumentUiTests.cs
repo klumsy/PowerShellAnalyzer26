@@ -204,6 +204,49 @@ public sealed partial class DirtyDocumentUiTests
     }
 
     [AvaloniaFact]
+    public async Task F9CannotChangeSourceBreakpointsWhileReloadReadsTheFile()
+    {
+        using var files = new Workspace();
+        var token = TestContext.Current.CancellationToken;
+        var io = new ControlledFiles();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(io));
+        var vm = shell.ViewModel;
+        var runspace = vm.SelectedRunspace!;
+        await vm.OpenDocumentFromPathAsync(files.Script, token);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+        Assert.True(editor.TextArea.Focus());
+        KeyPress(shell.Window, Key.F9, PhysicalKey.F9);
+        await UiTestHost.WaitForAsync(() => runspace.Breakpoints.Count == 1 && !vm.ToggleBreakpointCommand.IsRunning);
+        var original = Assert.Single(runspace.Breakpoints);
+
+        var read = Pending<string>();
+        io.Read = () => read.Task;
+        var reload = vm.RevertSelectedDocumentCommand.ExecuteAsync(null);
+        try
+        {
+            Assert.False(vm.ToggleBreakpointCommand.CanExecute(null));
+            KeyPress(shell.Window, Key.F9, PhysicalKey.F9);
+            Assert.False(vm.ToggleBreakpointCommand.IsRunning);
+            Assert.Same(original, Assert.Single(runspace.Breakpoints));
+        }
+        finally
+        {
+            const string updated = "# added externally\n" + Workspace.Original;
+            await File.WriteAllTextAsync(files.Script, updated, token);
+            read.SetResult(updated);
+            await reload;
+        }
+
+        Assert.Equal(2, original.Line);
+        Assert.True(vm.ToggleBreakpointCommand.CanExecute(null));
+        await UiTestHost.WaitForAsync(() => editor.Text == vm.SelectedDocument!.Text);
+        editor.CaretOffset = editor.Document.GetLineByNumber(2).Offset;
+        KeyPress(shell.Window, Key.F9, PhysicalKey.F9);
+        await UiTestHost.WaitForAsync(() => runspace.Breakpoints.Count == 0);
+    }
+
+    [AvaloniaFact]
     public async Task RevertMenuConfirmsDiscardAndRejectsAStaleRead()
     {
         using var files = new Workspace();

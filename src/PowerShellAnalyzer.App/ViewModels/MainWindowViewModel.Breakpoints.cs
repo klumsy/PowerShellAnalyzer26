@@ -11,7 +11,8 @@ public sealed partial class MainWindowViewModel
     public IAsyncRelayCommand<BreakpointViewModel?> RemoveBreakpointCommand { get; }
 
     private bool CanToggleLineBreakpoint() =>
-        SelectedDocument is not null && SelectedRunspace is { CanManageBreakpoints: true };
+        !_documentFileOperationInProgress && SelectedDocument is not null &&
+        SelectedRunspace is { CanManageBreakpoints: true, IsUpdatingReloadedBreakpoints: false };
 
     private bool CanChangeBreakpoint(BreakpointViewModel? breakpoint) =>
         breakpoint is not null && SelectedRunspace is { CanManageBreakpoints: true } runspace &&

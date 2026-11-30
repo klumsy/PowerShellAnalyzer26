@@ -884,7 +884,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
-        if (runspace is null || document is null)
+        if (runspace is null || document is null || !CanToggleLineBreakpoint())
         {
             return;
         }
