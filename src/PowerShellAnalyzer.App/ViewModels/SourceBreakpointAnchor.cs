@@ -28,7 +28,7 @@ internal readonly record struct SourceTextEdit(int Offset, string Removed, strin
 internal sealed class TrackedSourceBreakpoint(DocumentTabViewModel document, SourceBreakpointAnchor anchor)
 {
     public DocumentTabViewModel Document { get; set; } = document;
-    public SourceBreakpointAnchor Anchor { get; } = anchor;
+    public SourceBreakpointAnchor Anchor { get; set; } = anchor;
     public string? TargetPath => Document.SourcePath ?? Document.WorkingCopyPath;
 }
 
@@ -36,6 +36,7 @@ internal sealed class SourceBreakpointAnchor
 {
     private int _offset;
     private string _statement;
+    private bool _requiresExplicitRebind;
 
     private SourceBreakpointAnchor(int offset, int line, string statement)
     {
@@ -45,6 +46,13 @@ internal sealed class SourceBreakpointAnchor
     }
 
     public int? Line { get; private set; }
+
+    public static SourceBreakpointAnchor UnboundAfterReload()
+    {
+        var anchor = new SourceBreakpointAnchor(0, 0, string.Empty);
+        anchor.SuppressAfterReload();
+        return anchor;
+    }
 
     public static SourceBreakpointAnchor? Create(string text, int line)
     {
@@ -65,6 +73,10 @@ internal sealed class SourceBreakpointAnchor
 
     public void Apply(string oldText, string newText, SourceTextEdit edit)
     {
+        if (_requiresExplicitRebind)
+        {
+            return;
+        }
         if (Line is null)
         {
             // Undo (or replacing a whole buffer) can restore the original statement, but
@@ -104,6 +116,12 @@ internal sealed class SourceBreakpointAnchor
         {
             Line = null;
         }
+    }
+
+    public void SuppressAfterReload()
+    {
+        _requiresExplicitRebind = true;
+        Line = null;
     }
 
     private bool TryRestore(string text, SourceTextEdit edit)

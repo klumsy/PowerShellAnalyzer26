@@ -53,11 +53,13 @@ public sealed class BreakpointViewModel : ViewModelBase
 
     public string Location => IsUnbound ? "Unbound" : Column > 0 ? $"{Line}:{Column}" : $"{Line}";
     public bool CanNavigate => Kind == BreakpointKind.Line && !IsUnbound && Line > 0;
+    public bool CanRebindSource => Kind == BreakpointKind.Line && IsUnbound && _isWorkspaceOwned;
 
     private bool _isPending;
     public bool IsPending => _isPending;
 
     private bool _isUnbound;
+    private bool _isWorkspaceOwned;
     public bool IsUnbound => _isUnbound;
     public bool IsBoundEnabled => Enabled && !IsUnbound;
 
@@ -92,6 +94,8 @@ public sealed class BreakpointViewModel : ViewModelBase
         var displayLine = tracked is null ? breakpoint.Line : tracked.Anchor.Line ?? 0;
         var unbound = tracked is null ? breakpoint.IsBindingSuppressed : tracked.Anchor.Line is null;
         var kindChanged = SetProperty(ref _kind, breakpoint.Kind, nameof(Kind));
+        var ownershipChanged = _isWorkspaceOwned != breakpoint.IsWorkspaceOwned;
+        _isWorkspaceOwned = breakpoint.IsWorkspaceOwned;
         var targetChanged = SetProperty(ref _target, breakpoint.Target, nameof(Trigger));
         var accessChanged = SetProperty(ref _access, breakpoint.Access, nameof(KindLabel));
         SetProperty(ref _hitCount, breakpoint.HitCount, nameof(HitCount));
@@ -112,6 +116,10 @@ public sealed class BreakpointViewModel : ViewModelBase
             OnPropertyChanged(nameof(CanNavigate));
             OnPropertyChanged(nameof(ScopeDetails));
             OnPropertyChanged(nameof(IsBoundEnabled));
+        }
+        if (locationChanged || kindChanged || ownershipChanged)
+        {
+            OnPropertyChanged(nameof(CanRebindSource));
         }
         if (locationChanged || kindChanged)
         {

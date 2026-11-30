@@ -9,4 +9,5 @@ public sealed record ExecutionRequest(
     bool StartInDebugger = false,
     string? FileTextOverride = null,
     bool StepAtEntry = false,
-    IReadOnlyList<LineBreakpointTarget>? LineBreakpointTargets = null);
+    IReadOnlyList<LineBreakpointTarget>? LineBreakpointTargets = null,
+    string? ExpectedSavedFileText = null);

@@ -221,6 +221,23 @@ public sealed partial class PowerShellSession
         }
     }
 
+    public Task UpdateWorkspaceLineBindingsAsync(string sourcePath, IReadOnlyList<LineBreakpointTarget> targets,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentNullException.ThrowIfNull(targets);
+        if (targets.Any(target => target.Line is <= 0))
+        {
+            throw new ArgumentException("A bound source line must be positive.", nameof(targets));
+        }
+
+        return RunBreakpointOperationAsync(() =>
+        {
+            BindTrackedLineBreakpoints(sourcePath, targets);
+            return true;
+        }, cancellationToken);
+    }
+
     private void HoldSuppressedLineBreakpoint(LineBreakpoint breakpoint)
     {
         if (!breakpoint.Enabled)

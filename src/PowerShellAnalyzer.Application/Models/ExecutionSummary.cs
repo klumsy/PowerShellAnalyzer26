@@ -8,4 +8,5 @@ public sealed record ExecutionSummary(
     DebugStopInfo? DebugStopInfo = null)
 {
     public DebugResumeActionKind? DebuggerResumeAction { get; init; }
+    public string? DebugSourceError { get; init; }
 }

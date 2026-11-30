@@ -87,10 +87,17 @@ public sealed partial class PowerShellSession : IPowerShellSession
             throw new ArgumentException("Source breakpoint bindings require a file execution.", nameof(request));
         }
 
-        if (request.FileTextOverride is not null || request.StepAtEntry || request.LineBreakpointTargets is { Count: > 0 })
+        if (request.ExpectedSavedFileText is not null && (request.Kind != ExecutionKind.File || request.FileTextOverride is not null))
+        {
+            throw new ArgumentException("Saved file verification requires a native file execution.", nameof(request));
+        }
+
+        if (request.FileTextOverride is not null || request.ExpectedSavedFileText is not null ||
+            request.StepAtEntry || request.LineBreakpointTargets is { Count: > 0 })
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
         }
+        var expectedDebugPath = request.ExpectedSavedFileText is null ? null : Path.GetFullPath(request.SourcePath!);
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -118,7 +125,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         powerShell.Runspace = _runspace;
         // Record the submitted source, not the wrapper used for formatting and debugging.
         powerShell.HistoryString = request.ScriptText;
-        powerShell.AddScript(BuildExecutionScript(request), useLocalScope: false);
+        powerShell.AddScript(BuildExecutionScript(request), useLocalScope: request.ExpectedSavedFileText is not null);
 
         void CaptureOutput(PSObject? item) =>
             WriteEvent(channel.Writer, new CapturedOutputEvent(item, DateTimeOffset.UtcNow));
@@ -174,8 +181,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         WriteEvent(channel.Writer, new ExecutionStartedEvent(request.DisplayName ?? request.Kind.ToString(), DateTimeOffset.UtcNow));
 
-        var debuggerEntry = request.StepAtEntry
-            ? new DebuggerEntry(powerShell.Commands.Commands.FirstOrDefault(static command => command.IsScript)?.CommandText)
+        var lockDuringAuthorization = OperatingSystem.IsWindows() && expectedDebugPath is not null;
+        var debuggerEntry = request.StepAtEntry || lockDuringAuthorization
+            ? new DebuggerEntry(powerShell.Commands.Commands.FirstOrDefault(static command => command.IsScript)?.CommandText,
+                request.StepAtEntry, lockDuringAuthorization ? expectedDebugPath : null)
             : null;
         lock (_pipelineSync)
         {
@@ -189,6 +198,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         _ = Task.Run(() =>
         {
             IReadOnlyList<BreakpointInfo>? previousBindings = null;
+            string? debugSourceError = null;
             try
             {
                 using var entryCancellation = debuggerEntry is null ? default :
@@ -204,6 +214,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     }
 
                     powerShell.AddArgument(ast.GetScriptBlock());
+                }
+                else if (request.ExpectedSavedFileText is not null)
+                {
+                    if (lockDuringAuthorization)
+                    {
+                        debuggerEntry!.SourceLease = OpenDebugSourceLease(expectedDebugPath!);
+                    }
+                    powerShell.AddArgument(CaptureVerifiedDebugSource(expectedDebugPath!, request.ExpectedSavedFileText));
                 }
 
                 // Add by type, without registering a command in the user's runspace.
@@ -246,6 +264,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 stopped = true;
             }
+            catch (DebugSourceVerificationException error)
+            {
+                debugSourceError = error.Message;
+                errors.Add(error.Message);
+                WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+            }
             catch (RuntimeException runtimeException)
             {
                 errors.Add(runtimeException.Message);
@@ -258,6 +282,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
             finally
             {
+                debuggerEntry?.ReleaseSourceLease();
                 _runspace.Debugger.SetDebuggerStepMode(false);
 
                 if (previousBindings is not null)
@@ -276,7 +301,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 FlushPendingConsoleBuffer();
 
                 WriteEvent(channel.Writer, new PipelineFinishedEvent(request.ScriptText,
-                    stopped || _wasStoppedInDebugger, errors.AsReadOnly(), DateTimeOffset.UtcNow));
+                    stopped || _wasStoppedInDebugger, errors.AsReadOnly(), DateTimeOffset.UtcNow, debugSourceError));
                 channel.Writer.TryComplete();
                 lock (_pipelineSync)
                 {
@@ -1108,6 +1133,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
             entry.WrapperScript = null;
         }
 
+        if (entry?.LeasePath is { } leasePath && string.Equals(leasePath, eventArgs.InvocationInfo.ScriptName,
+                StringComparison.OrdinalIgnoreCase) && entry.ReleaseSourceLease() && !entry.StopAtEntry && eventArgs.Breakpoints.Count == 0)
+        {
+            // This first native stop was requested only to hold the file through authorization.
+            eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            return;
+        }
+
         var attachedDebugger = FindAttachedStopDebugger(eventArgs);
         var stopInfo = BuildDebugStopInfo(eventArgs, attachedDebugger);
         var resumeSource = new TaskCompletionSource<DebugResumeActionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1216,10 +1249,20 @@ public sealed partial class PowerShellSession : IPowerShellSession
         attachedCallbackExit?.TrySetResult();
     }
 
-    private sealed class DebuggerEntry(string? wrapperScript)
+    private sealed class DebuggerEntry(string? wrapperScript, bool stopAtEntry, string? leasePath)
     {
         public string? WrapperScript { get; set; } = wrapperScript;
+        public bool StopAtEntry { get; } = stopAtEntry;
+        public string? LeasePath { get; } = leasePath;
+        public FileStream? SourceLease;
         public volatile bool StopRequested;
+
+        public bool ReleaseSourceLease()
+        {
+            var lease = Interlocked.Exchange(ref SourceLease, null);
+            lease?.Dispose();
+            return lease is not null;
+        }
 
         public bool TryApplyRequestedStop(DebuggerStopEventArgs eventArgs)
         {
@@ -1483,16 +1526,20 @@ public sealed partial class PowerShellSession : IPowerShellSession
         WriteEvent(_activeEventWriter, new ConsoleClearedEvent(DateTimeOffset.UtcNow));
     }
 
-    private static string BuildExecutionScript(ExecutionRequest request) =>
-        $$"""
-        {{(request.FileTextOverride is null ? "" : "param($__psaDebugScript)\n")}}$PSStyle.OutputRendering = 'PlainText'
+    private static string BuildExecutionScript(ExecutionRequest request)
+    {
+        var hasCapturedSource = request.FileTextOverride is not null || request.ExpectedSavedFileText is not null;
+        return $$"""
+        {{(hasCapturedSource ? "param($__psaDebugScript)\n" : "")}}$PSStyle.OutputRendering = 'PlainText'
         . {
-        {{(request.FileTextOverride is null ? request.ScriptText : "& $__psaDebugScript")}}
+        {{(hasCapturedSource ? "& $__psaDebugScript" : request.ScriptText)}}
         }
         """;
+    }
 
     private sealed record CapturedOutputEvent(PSObject? Input, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
-    private sealed record PipelineFinishedEvent(string ScriptText, bool WasStopped, IReadOnlyList<string> Errors, DateTimeOffset Timestamp)
+    private sealed record PipelineFinishedEvent(string ScriptText, bool WasStopped, IReadOnlyList<string> Errors,
+        DateTimeOffset Timestamp, string? DebugSourceError)
         : SessionEvent(Timestamp);
 
     private static async Task ProjectExecutionEventsAsync(ChannelReader<SessionEvent> source, ChannelWriter<SessionEvent> destination)
@@ -1519,7 +1566,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
             else if (sessionEvent is PipelineFinishedEvent finished)
             {
-                var summary = new ExecutionSummary(finished.ScriptText, finished.WasStopped, outputObjects.AsReadOnly(), finished.Errors);
+                var summary = new ExecutionSummary(finished.ScriptText, finished.WasStopped, outputObjects.AsReadOnly(), finished.Errors)
+                {
+                    DebugSourceError = finished.DebugSourceError
+                };
                 WriteEvent(destination, new ExecutionCompletedEvent(summary, finished.Timestamp));
             }
             else

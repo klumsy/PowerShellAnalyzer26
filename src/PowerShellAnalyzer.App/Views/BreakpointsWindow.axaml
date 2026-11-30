@@ -138,7 +138,11 @@
     <DockPanel Grid.Row="3" LastChildFill="True">
       <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="6" Margin="0,0,10,0">
         <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
+                IsVisible="{Binding !#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanRebindSource, FallbackValue=True}"
                 IsEnabled="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanNavigate, FallbackValue=False}"/>
+        <Button x:Name="RebindSourceBreakpointButton" Classes="workbench" Content="Rebind to Caret" Click="OnRebindToCaretClick"
+                ToolTip.Tip="Place the caret on the new line in the breakpoint's saved script, then rebind it here."
+                IsVisible="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanRebindSource, FallbackValue=False}"/>
         <Button x:Name="EditBreakpointConditionButton" Classes="workbench" Content="Condition..." Click="OnEditConditionClick">
           <Button.IsEnabled>
             <MultiBinding Converter="{x:Static BoolConverters.And}">

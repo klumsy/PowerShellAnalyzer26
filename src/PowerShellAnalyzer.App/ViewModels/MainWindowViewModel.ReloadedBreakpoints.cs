@@ -1,0 +1,175 @@
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private DocumentTabViewModel? _reloadingBreakpointDocument;
+
+    private async Task<bool> ReloadSourceWithBreakpointsAsync(DocumentTabViewModel document, string path,
+        string original, string diskText, CancellationToken cancellationToken)
+    {
+        var owners = Runspaces.Select(runspace => new ReloadBreakpointOwner(runspace,
+                runspace.Session.GetBreakpointSnapshot().Where(point => point is
+                    { Kind: BreakpointKind.Line, IsWorkspaceOwned: true, IsBindingSuppressed: false } &&
+                    (PathsEqual(point.Path, path) || runspace.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) &&
+                        ReferenceEquals(tracked.Document, document)))
+                    .Select(point => new LineBreakpointTarget(point.Id,
+                        runspace.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) ? tracked.Anchor.Line : point.Line)).ToArray()))
+            .Where(owner => owner.Targets.Count > 0).ToArray();
+        if (owners.Length == 0)
+        {
+            return false;
+        }
+
+        if (owners.Any(owner => owner.Runspace.IsBusy || owner.Runspace.IsUpdatingReloadedBreakpoints))
+        {
+            StatusText = "Finish the affected runspaces before reloading source breakpoints.";
+            return true;
+        }
+
+        foreach (var owner in owners)
+        {
+            owner.Runspace.IsUpdatingReloadedBreakpoints = true;
+        }
+
+        try
+        {
+            var plans = await Task.Run(() =>
+            {
+                var previous = new WorkspaceBreakpointAnchor(original);
+                var current = new WorkspaceBreakpointAnchor(diskText);
+                return owners.Select(owner => owner with { Targets = ResolveReloadTargets(owner.Targets, previous, current) }).ToArray();
+            }, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!CanDiscardSnapshot(document, original, path, "reload"))
+            {
+                return true;
+            }
+
+            // External text is not a sequence of editor undo operations. Install only
+            // verified anchors, and keep unresolved definitions available for manual rebind.
+            foreach (var owner in plans)
+            {
+                foreach (var target in owner.Targets)
+                {
+                    var anchor = target.Line is { } line ? SourceBreakpointAnchor.Create(diskText, line) : null;
+                    owner.Runspace.SourceBreakpointAnchors[target.Id] = new(document,
+                        anchor ?? SourceBreakpointAnchor.UnboundAfterReload());
+                }
+            }
+
+            _reloadingBreakpointDocument = document;
+            try
+            {
+                document.LoadPersistedText(diskText, path);
+            }
+            finally
+            {
+                _reloadingBreakpointDocument = null;
+            }
+
+            var bindingFailed = false;
+            foreach (var owner in plans)
+            {
+                try
+                {
+                    await owner.Runspace.Session.UpdateWorkspaceLineBindingsAsync(path, owner.Targets);
+                }
+                catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException)
+                {
+                    bindingFailed = true;
+                    owner.Runspace.BreakpointWorkspaceStatusText = $"Could not apply source breakpoint bindings: {error.Message}";
+                }
+                RefreshBreakpointDisplay(owner.Runspace);
+            }
+
+            var unbound = plans.Sum(owner => owner.Targets.Count(target => target.Line is null));
+            StatusText = bindingFailed ? $"Reloaded {document.Title}, but not all breakpoint bindings could be updated."
+                : unbound == 0 ? $"Reloaded {document.Title} and updated its source breakpoints."
+                : $"Reloaded {document.Title}. {unbound} breakpoint{(unbound == 1 ? " needs" : "s need")} rebind.";
+            return true;
+        }
+        finally
+        {
+            foreach (var owner in owners)
+            {
+                owner.Runspace.IsUpdatingReloadedBreakpoints = false;
+            }
+        }
+    }
+
+    private static LineBreakpointTarget[] ResolveReloadTargets(IReadOnlyList<LineBreakpointTarget> targets,
+        WorkspaceBreakpointAnchor previous, WorkspaceBreakpointAnchor current)
+    {
+        var resolved = targets.Select(target => target with
+        {
+            Line = target.Line is { } oldLine && previous.Capture(oldLine) is { } anchor ? current.Resolve(oldLine, anchor) : null
+        }).ToArray();
+        var collisions = resolved.Where(target => target.Line is not null).GroupBy(target => target.Line)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+        return resolved.Select(target => collisions.Contains(target.Line) ? target with { Line = null } : target).ToArray();
+    }
+
+    internal async Task RebindSourceBreakpointAtCaretAsync(RunspaceTabViewModel runspace, BreakpointViewModel breakpoint)
+    {
+        if (!ReferenceEquals(SelectedRunspace, runspace) || !runspace.Breakpoints.Contains(breakpoint) || !breakpoint.CanRebindSource)
+        {
+            return;
+        }
+
+        async Task ReportAsync(string message) => await PublishBreakpointChangeAsync(runspace, message);
+
+        if (runspace.IsBusy || runspace.IsUpdatingReloadedBreakpoints || _documentFileOperationInProgress)
+        {
+            await ReportAsync("Finish the current operation before rebinding a breakpoint.");
+            return;
+        }
+
+        if (SelectedDocument is not { IsDirty: false, SourcePath: { } path } document || !PathsEqual(path, breakpoint.Path))
+        {
+            await ReportAsync("Open the breakpoint's saved script and place the caret on its new line.");
+            return;
+        }
+        var (line, text) = (document.CaretLine, document.Text);
+        var anchor = SourceBreakpointAnchor.Create(text, line);
+        if (anchor is null || runspace.Breakpoints.Any(row => row.Id != breakpoint.Id && row.Kind == BreakpointKind.Line &&
+            !row.IsUnbound && row.Line == line && PathsEqual(row.Path, path)))
+        {
+            await ReportAsync("Choose a nonblank line without another breakpoint.");
+            return;
+        }
+
+        runspace.IsUpdatingReloadedBreakpoints = true;
+        try
+        {
+            var diskText = await _workspaceFileService.ReadAllTextAsync(path);
+            if (diskText != text || !IsOpenDocument(document) || document.IsDirty || document.Text != text ||
+                !PathsEqual(document.SourcePath, path) || !runspace.Breakpoints.Contains(breakpoint) || !breakpoint.CanRebindSource)
+            {
+                await ReportAsync("Source changed. Revert to Saved or save the document before rebinding.");
+                return;
+            }
+
+            await runspace.Session.UpdateWorkspaceLineBindingsAsync(path, [new(breakpoint.Id, line)]);
+            var target = IsOpenDocument(document) && PathsEqual(document.SourcePath, path)
+                ? document : new DocumentTabViewModel(System.IO.Path.GetFileName(path), text, path);
+            if (target.Text != text)
+            {
+                anchor.Apply(text, target.Text, SourceTextEdit.Between(text, target.Text));
+            }
+            runspace.SourceBreakpointAnchors[breakpoint.Id] = new(target, anchor);
+            await ReportAsync($"Rebound breakpoint to {System.IO.Path.GetFileName(path)}:{line}.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            await ReportAsync($"Could not rebind breakpoint: {error.Message}");
+        }
+        finally
+        {
+            runspace.IsUpdatingReloadedBreakpoints = false;
+        }
+    }
+
+    private sealed record ReloadBreakpointOwner(RunspaceTabViewModel Runspace, IReadOnlyList<LineBreakpointTarget> Targets);
+}

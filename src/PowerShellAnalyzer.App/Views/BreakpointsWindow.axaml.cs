@@ -152,4 +152,25 @@ public partial class BreakpointsWindow : Window
             Owner?.Activate();
         }
     }
+
+    private async void OnRebindToCaretClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } viewModel &&
+            BreakpointGrid.SelectedItem is BreakpointViewModel { CanRebindSource: true } breakpoint)
+        {
+            RebindSourceBreakpointButton.IsEnabled = false;
+            try
+            {
+                await viewModel.RebindSourceBreakpointAtCaretAsync(runspace, breakpoint);
+            }
+            finally
+            {
+                RebindSourceBreakpointButton.IsEnabled = true;
+                if (IsVisible && !RebindSourceBreakpointButton.IsVisible)
+                {
+                    BreakpointGrid.Focus();
+                }
+            }
+        }
+    }
 }

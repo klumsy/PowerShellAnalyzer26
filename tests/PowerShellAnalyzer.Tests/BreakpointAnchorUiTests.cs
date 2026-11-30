@@ -1,15 +1,89 @@
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Interactivity;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class BreakpointAnchorUiTests
 {
+    [AvaloniaFact]
+    public async Task ExternalChangeRejectsF5AndReloadRequiresExplicitRebindForAnUnmatchedBreakpoint()
+    {
+        var directory = Directory.CreateTempSubdirectory("psa-anchor-reload-");
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            var path = Path.Combine(directory.FullName, "external-edit.ps1");
+            const string original = "$n = 1\n'original statement'\n'unchanged statement'\n";
+            const string updated = "$n = 1\n'replacement statement'\n# inserted outside the workbench\n'unchanged statement'\n";
+            await File.WriteAllTextAsync(path, original, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(directory.FullName);
+            var vm = shell.ViewModel;
+            var runspace = vm.SelectedRunspace!;
+            await vm.OpenDocumentFromPathAsync(path, token);
+            var document = vm.SelectedDocument!;
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+            await UiTestHost.WaitForAsync(() => editor.Text == original);
+            Assert.True(editor.TextArea.Focus());
+            editor.CaretOffset = editor.Document.GetLineByNumber(2).Offset;
+            Press(shell.Window, Key.F9, PhysicalKey.F9);
+            await UiTestHost.WaitForAsync(() => runspace.Breakpoints.Count == 1);
+            var replaced = Assert.Single(runspace.Breakpoints);
+            var replacedId = replaced.Id;
+            Assert.Null(await vm.ApplyBreakpointConditionAsync(runspace, replaced, "$n -eq 1"));
+            editor.CaretOffset = editor.Document.GetLineByNumber(3).Offset;
+            Press(shell.Window, Key.F9, PhysicalKey.F9);
+            await UiTestHost.WaitForAsync(() => runspace.Breakpoints.Count == 2);
+            var retained = Assert.Single(runspace.Breakpoints, item => item.Id != replacedId);
+
+            await File.WriteAllTextAsync(path, updated, token);
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.StatusText.Contains("changed on disk", StringComparison.Ordinal));
+            Assert.False(runspace.IsDebuggerStopped);
+            Assert.DoesNotContain("replacement statement", runspace.ResultRows);
+            Assert.Equal(original, document.Text);
+
+            await vm.RevertSelectedDocumentCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => editor.Text == updated);
+            Assert.Contains("1 breakpoint needs rebind", vm.StatusText, StringComparison.Ordinal);
+            Assert.True(replaced.CanRebindSource);
+            Assert.Equal(4, retained.Line);
+            Assert.Equal([4], document.BreakpointLines);
+            Assert.True(Assert.Single(runspace.Session.GetBreakpointSnapshot(), item => item.Id == replacedId).IsBindingSuppressed);
+
+            editor.CaretOffset = editor.Document.GetLineByNumber(2).Offset;
+            shell.Window.FindControl<MenuItem>("BreakpointsMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var manager = Assert.Single(shell.Window.OwnedWindows.OfType<BreakpointsWindow>());
+            manager.FindControl<DataGrid>("BreakpointGrid")!.SelectedItem = replaced;
+            var rebind = manager.FindControl<Button>("RebindSourceBreakpointButton")!;
+            await UiTestHost.WaitForAsync(() => rebind.IsEffectivelyVisible && rebind.IsEffectivelyEnabled);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(manager, "debugger-unbound-rebind.png", shell.ContentRoot)));
+            ((IInvokeProvider)new ButtonAutomationPeer(rebind)).Invoke();
+            await UiTestHost.WaitForAsync(() => !replaced.IsUnbound && document.BreakpointLines.SequenceEqual([2, 4]));
+            var rebound = Assert.Single(runspace.Session.GetBreakpointSnapshot(), item => item.Id == replacedId);
+            Assert.Equal((2, "$n -eq 1", false), (rebound.Line, rebound.Condition, rebound.IsBindingSuppressed));
+            manager.Close();
+
+            Assert.True(editor.TextArea.Focus());
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 2);
+            await vm.StopCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task DuplicateInsertionAndFirstSaveBindTheOriginalOccurrenceInItsRunspace()
     {

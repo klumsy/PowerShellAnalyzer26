@@ -848,7 +848,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 StartInDebugger: true,
                 FileTextOverride: fileTextOverride,
                 StepAtEntry: stepAtEntry,
-                LineBreakpointTargets: targets)).ConfigureAwait(false);
+                LineBreakpointTargets: targets,
+                ExpectedSavedFileText: document.SourcePath is not null && fileTextOverride is null ? launchText : null)).ConfigureAwait(false);
     }
 
     private async Task StartOrContinueDebugAsync()
@@ -1429,6 +1430,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null)
     {
+        if (runspace.IsUpdatingReloadedBreakpoints)
+        {
+            await ReportArtifactStatusAsync(runspace, "Wait for source breakpoints to finish updating.").ConfigureAwait(false);
+            return;
+        }
         runspace.LastExecutionScriptText = request.ScriptText;
         var reader = await runspace.Session.ExecuteAsync(request).ConfigureAwait(false);
 
@@ -1727,9 +1733,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 RefreshLiveInspectorPreview(runspace);
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
-                runspace.StatusText = completed.Summary.WasStopped
+                runspace.StatusText = completed.Summary.DebugSourceError ?? (completed.Summary.WasStopped
                     ? "Execution stopped."
-                    : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.";
+                    : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.");
                 runspace.ClearProgress();
                 runspace.DebuggerLocals.Clear();
                 runspace.CallStackFrames.Clear();

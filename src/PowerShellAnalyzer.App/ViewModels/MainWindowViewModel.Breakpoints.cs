@@ -223,6 +223,10 @@ public sealed partial class MainWindowViewModel
             {
                 RefreshDebuggerExecutionMarker();
             }
+            if (ReferenceEquals(_reloadingBreakpointDocument, document))
+            {
+                return;
+            }
             var owners = Runspaces.Select(runspace => (Runspace: runspace, Anchors: runspace.SourceBreakpointAnchors.Values
                 .Where(item => ReferenceEquals(item.Document, document)).ToArray()))
                 .Where(item => item.Anchors.Length > 0).ToArray();

@@ -78,6 +78,10 @@ public interface IPowerShellSession : IAsyncDisposable
         SavedWorkspaceBreakpoint definition, int? boundLine = null, CancellationToken cancellationToken = default) =>
         Task.FromException<BreakpointInfo>(new NotSupportedException("This session does not support workspace breakpoint restoration."));
 
+    Task UpdateWorkspaceLineBindingsAsync(string sourcePath, IReadOnlyList<LineBreakpointTarget> targets,
+        CancellationToken cancellationToken = default) =>
+        Task.FromException(new NotSupportedException("This session does not support source breakpoint rebinding."));
+
     IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot();
 
     Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default);

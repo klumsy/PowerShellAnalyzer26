@@ -160,6 +160,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         internal set => SetProperty(ref _breakpointWorkspaceStatusText, value);
     }
     internal Dictionary<int, TrackedSourceBreakpoint> SourceBreakpointAnchors { get; } = [];
+    internal volatile bool IsUpdatingReloadedBreakpoints;
 
     internal DebugStopInfo? CurrentDebuggerStop { get; set; }
 

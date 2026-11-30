@@ -266,8 +266,8 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        var (text, path) = (document.Text, document.SourcePath);
-        if (document.IsDirty && (DocumentFileInteraction is not { } interaction ||
+        var (text, path, wasDirty) = (document.Text, document.SourcePath, document.IsDirty);
+        if (wasDirty && (DocumentFileInteraction is not { } interaction ||
             !await interaction.ConfirmRevertAsync(document.Title, path)))
         {
             return;
@@ -284,6 +284,11 @@ public sealed partial class MainWindowViewModel
             cancellationToken.ThrowIfCancellationRequested();
             if (CanDiscardSnapshot(document, text, path, "revert"))
             {
+                if (!wasDirty && !string.Equals(text, diskText, StringComparison.Ordinal) &&
+                    await ReloadSourceWithBreakpointsAsync(document, path, text, diskText, cancellationToken))
+                {
+                    return;
+                }
                 document.LoadPersistedText(diskText, path);
                 StatusText = $"Reverted {document.Title}.";
             }
