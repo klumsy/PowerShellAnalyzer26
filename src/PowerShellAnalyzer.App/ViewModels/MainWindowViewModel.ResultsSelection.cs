@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Threading;
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -13,8 +14,14 @@ public sealed partial class MainWindowViewModel
     private void QueueRichOutputPresentation(RunspaceTabViewModel runspace)
     {
         runspace.ResultsPresentationDirty = true;
-        runspace.ChartPresentationDirty = true;
+        runspace.ChartPresentationDirty |= Math.Min(runspace.ResultRows.Count, IChartProjectionService.SampleLimit) !=
+            runspace.ChartSampleCountScheduled;
 
+        ScheduleRichOutputPresentation(runspace);
+    }
+
+    private void ScheduleRichOutputPresentation(RunspaceTabViewModel runspace)
+    {
         if (runspace.RichOutputRefreshTimer is not null || _isDisposing)
         {
             return;
@@ -45,15 +52,208 @@ public sealed partial class MainWindowViewModel
 
         if (runspace.ResultsPresentationDirty)
         {
-            RefreshVisibleResultRows(runspace);
-            runspace.LastRichOutputPresentationAt = Stopwatch.GetTimestamp();
+            StartResultProjection(runspace);
         }
 
+        runspace.ChartRefreshRequested |= forceChart;
         if (runspace.ChartPresentationDirty &&
-            (forceChart || (ReferenceEquals(SelectedRunspace, runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)))
+            (runspace.ChartRefreshRequested ||
+             (ReferenceEquals(SelectedRunspace, runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)))
         {
-            runspace.ChartPresentationDirty = false;
-            RefreshChartProjection(runspace);
+            StartChartProjection(runspace);
+        }
+    }
+
+    private void StartResultProjection(RunspaceTabViewModel runspace)
+    {
+        if (runspace.TableProjectionRequest is not null)
+        {
+            return;
+        }
+
+        var prior = runspace.CachedResultProjection;
+        var tableStart = prior?.Rows.Count ?? 0;
+        var hierarchyStart = runspace.HierarchicalResultRoots.Count;
+        var start = Math.Min(tableStart, hierarchyStart);
+        var values = runspace.ResultRows.Skip(start).ToArray();
+        var end = start + values.Length;
+        var lifetime = runspace.ResultHistory.Token;
+        var request = runspace.TableProjectionRequest = new object();
+        runspace.LastRichOutputPresentationAt = Stopwatch.GetTimestamp();
+        runspace.ResultsPresentationDirty = false;
+        _ = ProjectAsync();
+
+        async Task ProjectAsync()
+        {
+            ResultTableProjection? table = null;
+            HierarchicalResultNodeViewModel[]? roots = null;
+            string? failure = null;
+            try
+            {
+                (table, roots) = await Task.Run(() =>
+                {
+                    var next = _resultTableProjectionService.Append(prior, values.Skip(tableStart - start));
+                    lifetime.ThrowIfCancellationRequested();
+                    var nodes = new HierarchicalResultNodeViewModel[end - hierarchyStart];
+                    for (var i = 0; i < nodes.Length; i++)
+                    {
+                        lifetime.ThrowIfCancellationRequested();
+                        var index = hierarchyStart + i;
+                        nodes[i] = ResultHierarchyProjection.Project(index, values[index - start]);
+                    }
+                    return (next, nodes);
+                }, lifetime).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                failure = error.Message;
+            }
+
+            if (_isDisposing || lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (_isDisposing || !ReferenceEquals(runspace.TableProjectionRequest, request))
+                {
+                    return;
+                }
+
+                runspace.TableProjectionRequest = null;
+                if (table is not null && roots is not null)
+                {
+                    runspace.CachedResultProjection = table;
+                    runspace.HierarchicalResultRoots.AddRange(roots);
+                    RefreshVisibleResultRows(runspace);
+                }
+                else if (failure is not null)
+                {
+                    runspace.ResultSummaryText = $"Could not project result rows: {failure}";
+                }
+
+                if (runspace.ResultsPresentationDirty)
+                {
+                    ScheduleRichOutputPresentation(runspace);
+                }
+            }, DispatcherPriority.Background);
+        }
+    }
+
+    private void StartChartProjection(RunspaceTabViewModel runspace)
+    {
+        if (runspace.ChartProjectionRequest is not null)
+        {
+            return;
+        }
+
+        var values = runspace.ResultRows.Take(IChartProjectionService.SampleLimit).ToArray();
+        var lifetime = runspace.ResultHistory.Token;
+        var request = runspace.ChartProjectionRequest = new object();
+        runspace.ChartSampleCountScheduled = values.Length;
+        runspace.ChartPresentationDirty = false;
+        runspace.ChartRefreshRequested = false;
+        _ = ProjectAsync();
+
+        async Task ProjectAsync()
+        {
+            ChartProjection? chart = null;
+            string? failure = null;
+            try
+            {
+                chart = await Task.Run(() => _chartProjectionService.Project(values), lifetime).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                failure = error.Message;
+            }
+
+            if (_isDisposing || lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (_isDisposing || !ReferenceEquals(runspace.ChartProjectionRequest, request))
+                {
+                    return;
+                }
+
+                runspace.ChartProjectionRequest = null;
+                if (chart is not null)
+                {
+                    ApplyChartProjection(runspace, chart);
+                }
+                else if (failure is not null)
+                {
+                    runspace.ChartSummaryText = $"Could not project chart data: {failure}";
+                }
+
+                if (runspace.ChartPresentationDirty)
+                {
+                    ScheduleRichOutputPresentation(runspace);
+                }
+            }, DispatcherPriority.Background);
+        }
+    }
+
+    private void InvalidateOutputData(RunspaceTabViewModel runspace)
+    {
+        runspace.TableProjectionRequest = null;
+        runspace.ChartProjectionRequest = null;
+        runspace.ChartPresentationDirty = true;
+        runspace.CachedResultProjection = null;
+        QueueRichOutputPresentation(runspace);
+    }
+
+    private void LoadHierarchyBranch(RunspaceTabViewModel runspace, HierarchicalResultNodeViewModel node)
+    {
+        if (_isDisposing || node.TakeLoader() is not { } readBranch)
+        {
+            return;
+        }
+
+        var lifetime = runspace.ResultHistory.Token;
+        _ = LoadAsync();
+
+        async Task LoadAsync()
+        {
+            IReadOnlyList<HierarchicalResultNodeViewModel> children;
+            try
+            {
+                children = await Task.Run(readBranch, lifetime).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                children = [new("Unavailable", string.Empty, error.Message, isPlaceholder: true)];
+            }
+
+            if (_isDisposing || lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (!_isDisposing && !lifetime.IsCancellationRequested)
+                {
+                    node.CompleteLoading(children);
+                }
+            }, DispatcherPriority.Background);
         }
     }
 
@@ -66,6 +266,12 @@ public sealed partial class MainWindowViewModel
     private void ClearResultPresentation(RunspaceTabViewModel runspace)
     {
         CancelRichOutputTimer(runspace);
+        RetireResultHistory(runspace);
+        runspace.ResultHistory = new CancellationTokenSource();
+        runspace.TableProjectionRequest = null;
+        runspace.ChartProjectionRequest = null;
+        runspace.ChartRefreshRequested = false;
+        runspace.ChartSampleCountScheduled = 0;
         runspace.ResultsPresentationDirty = false;
         runspace.ChartPresentationDirty = false;
         runspace.CachedResultProjection = null;
@@ -93,6 +299,12 @@ public sealed partial class MainWindowViewModel
         }
 
         ApplyActiveResultSelection(runspace, inspect: false);
+    }
+
+    private static void RetireResultHistory(RunspaceTabViewModel runspace)
+    {
+        runspace.ResultHistory.Cancel();
+        runspace.ResultHistory.Dispose();
     }
 
     private void RefreshGroupedResultsTree(RunspaceTabViewModel runspace, IReadOnlyList<ResultTableRow> sortedRows)
@@ -154,17 +366,6 @@ public sealed partial class MainWindowViewModel
         TrackResultSelection(runspace, source, ResultExplorerMode.Grouped);
         runspace.RenderedResultGrouping = runspace.SelectedResultGrouping;
         runspace.GroupedResultsTreeSource = source;
-    }
-
-    private void AppendHierarchicalResults(RunspaceTabViewModel runspace)
-    {
-        // Grouping and sorting don't affect the hierarchy. Keep its real rows and expansion while output streams in.
-        var roots = runspace.HierarchicalResultRoots;
-        if (roots.Count < runspace.ResultRows.Count)
-        {
-            roots.AddRange(Enumerable.Range(roots.Count, runspace.ResultRows.Count - roots.Count)
-                .Select(i => ResultHierarchyProjection.Project(i, runspace.ResultRows[i])));
-        }
     }
 
     private void TrackResultSelection<T>(

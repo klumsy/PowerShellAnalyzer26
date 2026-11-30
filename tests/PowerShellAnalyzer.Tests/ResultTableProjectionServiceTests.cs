@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Tests;
@@ -80,5 +81,19 @@ public sealed class ResultTableProjectionServiceTests
         Assert.Contains("Enabled", projection.Columns);
         Assert.Equal("/tmp/demo.ps1", projection.Rows[0]["Path"]);
         Assert.Equal("True", projection.Rows[0]["Enabled"]);
+    }
+
+    [Fact]
+    public void DefersRunspaceBoundPropertiesWithoutLosingTheirColumnsOrDirectValues()
+    {
+        var value = new PSObject();
+        value.Properties.Add(new PSNoteProperty("Name", "actual"));
+        value.Properties.Add(new PSScriptProperty("Computed", ScriptBlock.Create("throw 'not for Results'")));
+        value.Properties.Add(new PSAliasProperty("AliasForComputed", "Computed"));
+
+        var row = Assert.Single(new ResultTableProjectionService().Project([value]).Rows);
+        Assert.Equal("actual", row["Name"]);
+        Assert.Equal(ResultPropertyReadPolicy.DeferredValue, row["Computed"]);
+        Assert.Equal(ResultPropertyReadPolicy.DeferredValue, row["AliasForComputed"]);
     }
 }

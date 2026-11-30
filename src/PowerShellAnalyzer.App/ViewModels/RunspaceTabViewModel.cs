@@ -135,6 +135,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal AvaloniaList<HierarchicalResultNodeViewModel> HierarchicalResultRoots { get; } = [];
     internal string? RenderedResultGrouping { get; set; }
     internal ResultTableProjection? CachedResultProjection { get; set; }
+    internal CancellationTokenSource ResultHistory { get; set; } = new();
+    internal object? TableProjectionRequest { get; set; }
+    internal object? ChartProjectionRequest { get; set; }
+    internal bool ChartRefreshRequested { get; set; }
+    internal int ChartSampleCountScheduled { get; set; }
     internal bool ResultsPresentationDirty { get; set; }
     internal bool ChartPresentationDirty { get; set; }
     internal long LastRichOutputPresentationAt { get; set; }

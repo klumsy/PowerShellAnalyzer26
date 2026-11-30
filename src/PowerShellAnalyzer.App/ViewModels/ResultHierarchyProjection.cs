@@ -2,6 +2,7 @@ using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
 using System.Xml;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -9,9 +10,20 @@ internal static class ResultHierarchyProjection
 {
     private const int MaxDepth = 4;
     private const int MaxChildren = 24;
+    private static readonly ObjectDisplayTextService PassiveLabels = new();
 
-    public static HierarchicalResultNodeViewModel Project(int outputIndex, object? value) =>
-        ProjectNode(IndexName(outputIndex), value, depth: 0, ancestors: null);
+    public static HierarchicalResultNodeViewModel Project(int outputIndex, object? value)
+    {
+        var name = IndexName(outputIndex);
+        try
+        {
+            return ProjectNode(name, value, depth: 0, ancestors: null);
+        }
+        catch (Exception error)
+        {
+            return new(name, value?.GetType().Name ?? "null", $"<error: {error.Message}>", value);
+        }
+    }
 
     private static HierarchicalResultNodeViewModel ProjectNode(string name, object? value, int depth, Ancestor? ancestors)
     {
@@ -68,7 +80,7 @@ internal static class ResultHierarchyProjection
         }
 
         var properties = PSObject.AsPSObject(value).Properties
-            .Where(static property => property.IsGettable)
+            .Where(static property => !ResultPropertyReadPolicy.IsContextFree(property) || property.IsGettable)
             .Take(MaxChildren + 1)
             .ToArray();
         return new(name, type.Name, contents, value,
@@ -76,6 +88,11 @@ internal static class ResultHierarchyProjection
 
         HierarchicalResultNodeViewModel ReadProperty(PSPropertyInfo property)
         {
+            if (!ResultPropertyReadPolicy.IsContextFree(property))
+            {
+                return new(property.Name, property.MemberType.ToString(), ResultPropertyReadPolicy.DeferredValue);
+            }
+
             try
             {
                 return Child(property.Name, property.Value);
@@ -119,7 +136,8 @@ internal static class ResultHierarchyProjection
     {
         try
         {
-            return value.ToString() ?? "<null>";
+            return value is PSObject { BaseObject: PSCustomObject } ? PassiveLabels.DescribePassiveIdentity(value)
+                : value.ToString() ?? "<null>";
         }
         catch (Exception exception)
         {

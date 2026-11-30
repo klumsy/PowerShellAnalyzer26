@@ -9,12 +9,14 @@ public sealed class ObjectDisplayTextService : IObjectDisplayTextService
     [
         "Name",
         "DisplayName",
+        "Label",
         "FullName",
         "Path",
         "PSPath",
         "Id",
         "Key",
         "Title",
+        "Category",
         "Value"
     ];
 

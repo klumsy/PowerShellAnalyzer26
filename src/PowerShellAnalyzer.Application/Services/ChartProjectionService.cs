@@ -12,7 +12,7 @@ public sealed class ChartProjectionService : IChartProjectionService
     {
         ArgumentNullException.ThrowIfNull(values);
 
-        var samples = values.Take(32).ToArray();
+        var samples = values.Take(IChartProjectionService.SampleLimit).ToArray();
         if (samples.Length == 0)
         {
             return Empty();
@@ -284,7 +284,7 @@ public sealed class ChartProjectionService : IChartProjectionService
         var properties = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         foreach (var property in PSObject.AsPSObject(value).Properties)
         {
-            if (property is null or PSScriptProperty || !property.IsGettable)
+            if (property is null || !ResultPropertyReadPolicy.IsContextFree(property) || !property.IsGettable)
             {
                 continue;
             }

@@ -9,6 +9,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 {
     private const int MaxColumns = 24;
     private const int MaxPropertiesPerRow = 20;
+    private static readonly ObjectDisplayTextService PassiveLabels = new();
 
     public ResultTableProjection Project(IEnumerable<object?> values) => Append(null, values);
 
@@ -21,7 +22,15 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 
         foreach (var value in values)
         {
-            var cells = BuildCells(value);
+            Dictionary<string, string> cells;
+            try
+            {
+                cells = BuildCells(value);
+            }
+            catch (Exception error)
+            {
+                cells = new(StringComparer.Ordinal) { ["Type"] = DescribeType(value), ["Value"] = $"<error: {error.Message}>" };
+            }
             foreach (var key in cells.Keys)
             {
                 if (columns.Count >= MaxColumns)
@@ -78,30 +87,6 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             yield break;
         }
 
-        if (value is PSObject psObject)
-        {
-            foreach (var property in psObject.Properties
-                         .Where(static property => property is not null && property.IsGettable)
-                         .Where(static property => property.Name is not "PSComputerName" and not "RunspaceId")
-                         .Take(MaxPropertiesPerRow))
-            {
-                string displayValue;
-
-                try
-                {
-                    displayValue = DescribeValue(property.Value);
-                }
-                catch (Exception exception)
-                {
-                    displayValue = $"<error: {exception.Message}>";
-                }
-
-                yield return new KeyValuePair<string, string>(property.Name, displayValue);
-            }
-
-            yield break;
-        }
-
         if (value is IDictionary dictionary)
         {
             foreach (DictionaryEntry entry in dictionary)
@@ -115,7 +100,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         }
 
         foreach (var property in PSObject.AsPSObject(value).Properties
-                     .Where(static property => property is not null && property.IsGettable)
+                     .Where(static property => property is not null)
                      .Where(static property => property.Name is not "PSComputerName" and not "RunspaceId")
                      .Take(MaxPropertiesPerRow))
         {
@@ -123,7 +108,18 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 
             try
             {
-                displayValue = DescribeValue(property.Value);
+                if (!ResultPropertyReadPolicy.IsContextFree(property))
+                {
+                    displayValue = ResultPropertyReadPolicy.DeferredValue;
+                }
+                else if (property.IsGettable)
+                {
+                    displayValue = DescribeValue(property.Value);
+                }
+                else
+                {
+                    continue;
+                }
             }
             catch (Exception exception)
             {
@@ -169,7 +165,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             var items = new List<string>();
             foreach (var item in enumerable)
             {
-                items.Add(item?.ToString() ?? "<null>");
+                items.Add(DescribeInlineValue(item));
                 if (items.Count == 5)
                 {
                     break;
@@ -182,8 +178,15 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             }
         }
 
-        return value.ToString() ?? string.Empty;
+        return DescribeInlineValue(value);
     }
+
+    private static string DescribeInlineValue(object? value) => value switch
+    {
+        PSObject { BaseObject: PSCustomObject } => PassiveLabels.DescribePassiveIdentity(value),
+        PSObject wrapper => wrapper.BaseObject?.ToString() ?? "<null>",
+        _ => value?.ToString() ?? "<null>"
+    };
 
     private static string DescribeType(object? value)
     {

@@ -400,6 +400,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.HelpRequest?.Cancel();
             CancelInspectorInspection(runspace);
             CancelRichOutputTimer(runspace);
+            RetireResultHistory(runspace);
         }
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
     }
@@ -746,6 +747,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
             var hierarchy = CreateHierarchicalResultsTreeSource(runspace.HierarchicalResultRoots);
+            hierarchy.RowExpanded += (_, args) => LoadHierarchyBranch(runspace, args.Row.Model);
             TrackResultSelection(runspace, hierarchy, ResultExplorerMode.Hierarchical);
             runspace.HierarchicalResultsTreeSource = hierarchy;
             Runspaces.Add(runspace);
@@ -2231,7 +2233,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                     UpdateInspectorFromValue(runspace, rawValue, runspace.InspectorSourceOverride, force: true,
                         evaluateDeferred: runspace.InspectorEvaluatesDeferred);
-                    runspace.CachedResultProjection = null;
+                    InvalidateOutputData(runspace);
                 };
             }
 
@@ -3355,14 +3357,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)
     {
-        var projection = runspace.CachedResultProjection;
-        var knownRows = projection?.Rows.Count ?? 0;
-        if (projection is null || knownRows != runspace.ResultRows.Count)
+        if (runspace.CachedResultProjection is not { } projection)
         {
-            projection = _resultTableProjectionService.Append(projection, runspace.ResultRows.Skip(knownRows));
-            runspace.CachedResultProjection = projection;
+            return;
         }
-        runspace.ResultsPresentationDirty = false;
         EnsureResultPresentationOptions(runspace, projection);
         RebuildResultGroups(runspace, projection.Rows);
 
@@ -3376,7 +3374,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         RefreshGroupedResultsTree(runspace, rows);
-        AppendHierarchicalResults(runspace);
         ApplyActiveResultSelection(runspace, inspect: false);
     }
 
@@ -3432,9 +3429,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             $"Selected {_objectDisplayTextService.DescribePassiveIdentity(runspace.SelectedResultRow.Source)} ({DescribeObjectType(runspace.SelectedResultRow.Source)}).";
     }
 
-    private void RefreshChartProjection(RunspaceTabViewModel runspace)
+    private void ApplyChartProjection(RunspaceTabViewModel runspace, ChartProjection projection)
     {
-        var projection = _chartProjectionService.Project(runspace.ResultRows);
         runspace.CurrentChartProjection = projection;
 
         var activeSeries = projection.Series.FirstOrDefault();

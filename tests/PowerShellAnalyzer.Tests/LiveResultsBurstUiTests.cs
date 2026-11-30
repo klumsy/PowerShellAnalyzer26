@@ -144,6 +144,8 @@ public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
             }
         }
 
+        await UiTestHost.WaitForAsync(() => runspace.VisibleResultRows.Count == total &&
+            runspace.HierarchicalResultsTreeSource?.Items.Count() == total);
         var rows = runspace.VisibleResultRows.OrderBy(item => item.OutputIndex).ToArray();
         Assert.Equal(total, runspace.ResultRows.Count);
         Assert.Equal(total, rows.Length);

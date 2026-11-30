@@ -19,6 +19,7 @@ namespace PowerShellAnalyzer.PowerShell;
 public sealed partial class PowerShellSession : IPowerShellSession
 {
     private static readonly Regex AnsiSequenceRegex = new(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
+    private static readonly ObjectDisplayTextService CapturedOutputLabels = new();
     private static readonly JsonSerializerOptions HelpJsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -1296,7 +1297,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 try
                 {
                     value = UnwrapPsObject(captured.Input);
-                    text = GetOutputDisplayText(captured.Input);
+                    text = captured.Input is null ? string.Empty : CapturedOutputLabels.DescribePassiveIdentity(captured.Input);
                 }
                 catch (Exception)
                 {

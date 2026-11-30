@@ -86,7 +86,8 @@ public partial class RunspaceWorkspaceView
         // A virtualized control can still reference an old row while the source is being replaced.
         return control is { RowIndex: >= 0, IsEffectivelyVisible: true } && ReferenceEquals(control.Rows, rows) &&
                control.RowIndex < rows.Count && rows[control.RowIndex] is { Model: not null } row &&
-               ReferenceEquals(control.Model, row.Model)
+               ReferenceEquals(control.Model, row.Model) &&
+               row.Model is not HierarchicalResultNodeViewModel { IsPlaceholder: true }
             ? (control, row)
             : null;
     }

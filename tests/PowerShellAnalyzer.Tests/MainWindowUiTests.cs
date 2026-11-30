@@ -344,11 +344,11 @@ public sealed class MainWindowUiTests
             hierarchicalResultsTreeHost.Bounds.Width > 0 &&
             hierarchicalResultsTree.Bounds.Width > 0);
 
-        await Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            runspace.HierarchicalResultsTreeSource!.Expand(0);
-            runspace.HierarchicalResultsTreeSource.RowSelection!.Select(new IndexPath(0, 0));
-        });
+        var hierarchy = runspace.HierarchicalResultsTreeSource!;
+        var childPath = new IndexPath(0, 0);
+        await Dispatcher.UIThread.InvokeAsync(() => hierarchy.Expand(0));
+        await UiTestHost.WaitForAsync(() => hierarchy.TryGetModelAt(childPath, out var child) && !child.IsPlaceholder);
+        await Dispatcher.UIThread.InvokeAsync(() => hierarchy.RowSelection!.Select(childPath));
 
         await UiTestHost.WaitForAsync(() =>
             runspace.SelectedHierarchicalResultNode is not null &&
