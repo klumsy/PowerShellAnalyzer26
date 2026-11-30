@@ -30,7 +30,18 @@ public sealed class CompletionSuggestionViewModel
     {
         Item = item;
         _style = KindStyles.GetValueOrDefault(item.Kind, FallbackStyle);
+        DisplayText = string.IsNullOrWhiteSpace(ListItemText) ? CompletionText : ListItemText;
         DetailsText = string.IsNullOrWhiteSpace(item.ToolTip) ? item.CompletionText : item.ToolTip.Trim();
+        if (item.Kind == CompletionKind.ParameterValue && ShowEdgeWhitespace(ListItemText) is { } visible)
+        {
+            DisplayText = visible;
+            var whitespace = visible.Contains('\u2409')
+                ? "Edge whitespace: \u2420 space, \u2409 tab"
+                : "Edge whitespace: \u2420 space";
+            DetailsText = item.ToolTip == ListItemText || string.IsNullOrWhiteSpace(item.ToolTip)
+                ? $"{visible}\n{whitespace}"
+                : $"{visible}\n{whitespace}\n{DetailsText}";
+        }
     }
 
     public CompletionItem Item { get; }
@@ -43,13 +54,34 @@ public sealed class CompletionSuggestionViewModel
 
     public int ReplacementLength => Item.ReplacementLength;
 
-    public string DisplayText => string.IsNullOrWhiteSpace(ListItemText) ? CompletionText : ListItemText;
+    public string DisplayText { get; }
 
     public string KindName => _style.Name;
 
     public string KindIconPath => _style.Path;
 
     public string DetailsText { get; }
+
+    private static string? ShowEdgeWhitespace(string label)
+    {
+        var afterLeading = label.AsSpan().TrimStart(" \t");
+        var first = label.Length - afterLeading.Length;
+        var last = first + afterLeading.TrimEnd(" \t").Length;
+        if (first == 0 && last == label.Length)
+        {
+            return null;
+        }
+
+        var visible = label.ToCharArray();
+        for (var i = 0; i < visible.Length; i++)
+        {
+            if (i < first || i >= last)
+            {
+                visible[i] = visible[i] == ' ' ? '\u2420' : '\u2409';
+            }
+        }
+        return new string(visible);
+    }
 
     private sealed record CandidateStyle(string Name, string Path);
 }

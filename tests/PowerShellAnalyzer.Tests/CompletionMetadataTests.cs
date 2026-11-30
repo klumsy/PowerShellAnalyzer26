@@ -46,4 +46,20 @@ public sealed class CompletionMetadataTests
         Assert.Equal("'two words'", noMetadata.DisplayText);
         Assert.Equal("'two words'", noMetadata.DetailsText);
     }
+
+    [Theory]
+    [InlineData(" prod", "\u2420prod")]
+    [InlineData("prod\t", "prod\u2409")]
+    [InlineData(" \t ", "\u2420\u2409\u2420")]
+    public void ParameterValueLabelsExposeOnlyEdgeWhitespace(string raw, string visible)
+    {
+        var item = new CompletionItem(raw, raw, "Original explanation", Kind: CompletionKind.ParameterValue);
+        var candidate = new CompletionSuggestionViewModel(item);
+        Assert.Same(item, candidate.Item);
+        Assert.Equal(raw, candidate.CompletionText);
+        Assert.Equal(visible, candidate.DisplayText);
+        Assert.Contains(visible, candidate.DetailsText);
+        Assert.Contains("Original explanation", candidate.DetailsText);
+        Assert.Equal("two  words", new CompletionSuggestionViewModel(item with { ListItemText = "two  words" }).DisplayText);
+    }
 }

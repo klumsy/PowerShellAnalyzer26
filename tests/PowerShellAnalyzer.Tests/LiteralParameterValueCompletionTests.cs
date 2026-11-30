@@ -3,6 +3,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
@@ -20,6 +21,129 @@ public sealed class LiteralParameterValueCompletionTests
             $Label
         }
         """;
+
+    [AvaloniaTheory]
+    [InlineData(true, " ", "pro")]
+    [InlineData(false, ":", "pro")]
+    [InlineData(true, " ", "")]
+    [InlineData(false, " ", "")]
+    public async Task TrailingSpaceValueIsDistinguishableAndTabPreservesIt(bool inEditor, string separator, string prefix)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1000;
+        shell.Window.Height = 650;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await RunAsync(runspace.Session, """
+            function Get-PsaEnvironment {
+                [CmdletBinding()] param([ValidateSet('prod','prod ')][string]$Value)
+                $Value
+            }
+            """);
+        var before = "Get-PsaEnvironment -Value" + separator;
+        var empty = prefix.Length == 0;
+        var suffix = empty ? " | Write-Output # keep" : " -ErrorAction Stop # keep";
+        var draft = before + prefix + suffix;
+        var caret = before.Length + prefix.Length;
+        var expected = before + "'prod '" + suffix;
+        var expectedCaret = before.Length + "'prod '".Length;
+        var rows = await runspace.Session.CompleteAsync(draft, caret, Token);
+        using (var engine = System.Management.Automation.PowerShell.Create())
+        {
+            engine.Runspace = Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace;
+            var native = System.Management.Automation.CommandCompletion.CompleteInput(draft, caret, options: null, engine);
+            Assert.Equal(native.CompletionMatches.Select(row => new CompletionItem(row.CompletionText, row.ListItemText, row.ToolTip,
+                    native.ReplacementIndex, native.ReplacementLength, (CompletionKind)row.ResultType)),
+                rows.Select(row => row with { VerifiedParameterValueInsertion = null }));
+        }
+        Assert.Equal(["prod", "prod "], rows.Select(row => row.CompletionText));
+        Assert.Equal(["prod", "prod "], rows.Select(row => row.ListItemText));
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(before.Length, row.ReplacementIndex);
+            Assert.Equal(prefix.Length, row.ReplacementLength);
+            Assert.Equal(CompletionKind.ParameterValue, row.Kind);
+        });
+
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var workspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(shell.Window);
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSuggestionPopup")!;
+        var initialText = empty ? draft.Remove(caret - 1, 1) : draft;
+        var initialCaret = empty ? caret - 1 : caret;
+        if (inEditor)
+        {
+            document.Text = initialText;
+            document.CaretOffset = initialCaret;
+            Assert.True(view.FocusEditor());
+        }
+        else
+        {
+            Assert.True(command.Focus());
+            command.Text = initialText;
+            command.CaretIndex = initialCaret;
+        }
+
+        if (empty)
+        {
+            shell.Window.KeyTextInput(" ");
+        }
+        else
+        {
+            RequestCompletion(shell);
+        }
+        await UiTestHost.WaitForAsync(() => (inEditor ? view.IsCompletionWindowOpen : popup.IsOpen) &&
+            shell.Window.GetVisualDescendants().OfType<CompletionCandidateRow>().Count(row => row.Bounds.Width > 0) == 2);
+        var labels = shell.Window.GetVisualDescendants().OfType<CompletionCandidateRow>().Where(row => row.Bounds.Width > 0)
+            .Select(row => row.GetVisualDescendants().OfType<TextBlock>().First().Text).ToArray();
+        Assert.Equal(rows.Select(row => row.CompletionText), inEditor ? view.VisibleCompletionItems :
+            runspace.CommandSuggestions.Select(row => row.CompletionText));
+        shell.Window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(shell.Window)
+            .FindControl<TextBlock>("CandidateDetails")!.Text;
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window,
+            $"{(inEditor ? "editor" : "repl")}-completion-value-whitespace{(empty ? "-empty" : "")}.png", shell.ContentRoot)));
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        var accepted = inEditor ? document.Text : command.Text;
+        Assert.Equal(expected, accepted);
+        Assert.Equal(expectedCaret, inEditor ? editor.CaretOffset : command.CaretIndex);
+        Assert.False(inEditor ? view.IsCompletionWindowOpen : popup.IsOpen);
+        Assert.Equal("prod", labels[0]);
+        Assert.Equal("prod\u2420", labels[1]);
+        Assert.Contains("prod\u2420", details);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        Assert.Equal("prod ", Assert.Single(await RunAsync(runspace.Session, accepted!)));
+    }
+
+    [Fact]
+    public async Task QuotedCustomAndOccupiedEdgeWhitespaceKeepTheirOriginalEdits()
+    {
+        await using var session = new PowerShellSession("edge-whitespace-authority");
+        await RunAsync(session, """
+            function Get-PsaEdgeWhitespace { param([ValidateSet('prod','prod ')][string]$Value) }
+            function Get-PsaCustomWhitespace { param([string]$Value) }
+            Register-ArgumentCompleter -CommandName Get-PsaCustomWhitespace -ParameterName Value -ScriptBlock {
+                [System.Management.Automation.CompletionResult]::new('prod ', 'prod ', 'ParameterValue', 'prod ')
+            }
+            """);
+
+        foreach (var (marked, expectedText) in new[]
+        {
+            ("Get-PsaEdgeWhitespace -Value 'pro^'", "'prod '"),
+            ("Get-PsaEdgeWhitespace -Value ^ prod", "prod "),
+            ("Get-PsaCustomWhitespace -Value pro^", "prod ")
+        })
+        {
+            var caret = marked.IndexOf('^');
+            var source = marked.Remove(caret, 1);
+            var console = await session.CompleteAsync(source, caret, Token);
+            Assert.Equal(console, await session.CompleteEditorAsync(source, caret, Token));
+            var row = Assert.Single(console, item => item.ListItemText == "prod ");
+            Assert.Equal(expectedText, row.CompletionText);
+            Assert.Null(row.VerifiedParameterValueInsertion);
+        }
+    }
 
     [AvaloniaTheory]
     [InlineData(" ", "Co", "Cost $5", "\"Cost `$5\"")]
