@@ -26,7 +26,9 @@ public sealed class PowerShellSession : IPowerShellSession
     private readonly object _pipelineSync = new();
     private readonly object _debugSync = new();
     private readonly object _consoleSync = new();
-    private readonly Queue<DebuggerCommandRequest> _debugCommandQueue = new();
+    private readonly Queue<IDebuggerRequest> _debugCommandQueue = new();
+    private readonly object _breakpointSync = new();
+    private readonly Dictionary<int, BreakpointInfo> _breakpoints = new();
     private readonly StringBuilder _pendingConsoleLine = new();
     private List<string>? _capturedConsoleLines;
     private readonly SessionPsHost _host;
@@ -58,6 +60,11 @@ public sealed class PowerShellSession : IPowerShellSession
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.FileTextOverride is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -82,7 +89,7 @@ public sealed class PowerShellSession : IPowerShellSession
         var powerShell = System.Management.Automation.PowerShell.Create();
         _activeEventWriter = channel.Writer;
         powerShell.Runspace = _runspace;
-        powerShell.AddScript(BuildExecutionScript(request.ScriptText, resultVariableName), useLocalScope: false);
+        powerShell.AddScript(BuildExecutionScript(request, resultVariableName), useLocalScope: false);
 
         var stopped = false;
         ResetPendingConsoleBuffer();
@@ -143,6 +150,18 @@ public sealed class PowerShellSession : IPowerShellSession
         {
             try
             {
+                if (request.FileTextOverride is not null)
+                {
+                    // Keep the saved file's identity for breakpoint binding and $PSScriptRoot.
+                    var ast = Parser.ParseInput(request.FileTextOverride, request.SourcePath!, out _, out var parseErrors);
+                    if (parseErrors.Length > 0)
+                    {
+                        throw new ParseException(parseErrors);
+                    }
+
+                    powerShell.AddArgument(ast.GetScriptBlock());
+                }
+
                 IAsyncResult asyncResult;
                 lock (_pipelineSync)
                 {
@@ -542,18 +561,15 @@ public sealed class PowerShellSession : IPowerShellSession
         }
     }
 
-    public async Task<BreakpointInfo?> ToggleLineBreakpointAsync(
+    public Task<BreakpointInfo?> ToggleLineBreakpointAsync(
         string sourcePath,
         int line,
         int column = 0,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-        try
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(line);
+        return RunBreakpointOperationAsync<BreakpointInfo?>(() =>
         {
             var existing = _runspace.Debugger.GetBreakpoints()
                 .OfType<LineBreakpoint>()
@@ -570,23 +586,69 @@ public sealed class PowerShellSession : IPowerShellSession
 
             var breakpoint = _runspace.Debugger.SetLineBreakpoint(sourcePath, line, column, action: null);
             return ToBreakpointInfo(breakpoint);
-        }
-        finally
-        {
-            _executionGate.Release();
-        }
+        }, cancellationToken);
     }
 
-    public Task<IReadOnlyList<BreakpointInfo>> GetBreakpointsAsync(CancellationToken cancellationToken = default)
+    public IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot()
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        IReadOnlyList<BreakpointInfo> breakpoints = _runspace.Debugger.GetBreakpoints()
-            .Select(ToBreakpointInfo)
-            .ToArray();
-
-        return Task.FromResult(breakpoints);
+        lock (_breakpointSync)
+        {
+            return _breakpoints.Values.ToArray();
+        }
     }
+
+    public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) =>
+        RunBreakpointOperationAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is { } breakpoint &&
+            (enabled ? _runspace.Debugger.EnableBreakpoint(breakpoint) : _runspace.Debugger.DisableBreakpoint(breakpoint)) is not null,
+            cancellationToken);
+
+    public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) =>
+        RunBreakpointOperationAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is { } breakpoint &&
+            _runspace.Debugger.RemoveBreakpoint(breakpoint), cancellationToken);
+
+    private Task<T> RunBreakpointOperationAsync<T>(Func<T> operation, CancellationToken cancellationToken) =>
+        Task.Run(async () =>
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (TryQueueDebuggerOperation(operation, cancellationToken) is { } pausedOperation)
+                {
+                    return await pausedOperation.ConfigureAwait(false);
+                }
+
+                // Do not wait for an active pipeline to complete: it may stop at a breakpoint.
+                if (await _executionGate.WaitAsync(25, cancellationToken).ConfigureAwait(false))
+                {
+                    try
+                    {
+                        lock (_pipelineSync)
+                        {
+                            ObjectDisposedException.ThrowIf(_disposed, this);
+                        }
+
+                        return operation();
+                    }
+                    finally
+                    {
+                        _executionGate.Release();
+                    }
+                }
+
+                if (TryQueueDebuggerOperation(operation, cancellationToken) is { } newStopOperation)
+                {
+                    return await newStopOperation.ConfigureAwait(false);
+                }
+
+                lock (_pipelineSync)
+                {
+                    if (_activePowerShell is not null)
+                    {
+                        throw new InvalidOperationException("Pause or finish the script before changing breakpoints.");
+                    }
+                }
+            }
+        }, cancellationToken);
 
     public Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default)
     {
@@ -600,7 +662,7 @@ public sealed class PowerShellSession : IPowerShellSession
         return Task.CompletedTask;
     }
 
-    public async Task<ExecutionSummary> ExecuteDebuggerCommandAsync(
+    public Task<ExecutionSummary> ExecuteDebuggerCommandAsync(
         string commandText,
         int frameIndex = 0,
         CancellationToken cancellationToken = default)
@@ -608,20 +670,24 @@ public sealed class PowerShellSession : IPowerShellSession
         ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
         cancellationToken.ThrowIfCancellationRequested();
 
-        DebuggerCommandRequest request;
+        return TryQueueDebuggerOperation(
+            () => ExecuteDebuggerCommandWhileStopped(commandText, frameIndex), cancellationToken)
+            ?? Task.FromException<ExecutionSummary>(new InvalidOperationException("The debugger is not currently stopped."));
+    }
 
+    private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken)
+    {
         lock (_debugSync)
         {
-            if (!_isDebuggerStopped)
+            if (_debugResumeSource?.Task.IsCompleted != false)
             {
-                throw new InvalidOperationException("The debugger is not currently stopped.");
+                return null;
             }
 
-            request = new DebuggerCommandRequest(commandText, frameIndex);
+            var request = new DebuggerRequest<T>(operation, cancellationToken);
             _debugCommandQueue.Enqueue(request);
+            return request.Completion.Task.WaitAsync(cancellationToken);
         }
-
-        return await request.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ExecutionSummary> ExecuteWatchExpressionAsync(
@@ -777,7 +843,7 @@ public sealed class PowerShellSession : IPowerShellSession
                     break;
                 }
 
-                DebuggerCommandRequest? request = null;
+                IDebuggerRequest? request = null;
                 lock (_debugSync)
                 {
                     if (_debugCommandQueue.Count > 0)
@@ -792,18 +858,21 @@ public sealed class PowerShellSession : IPowerShellSession
                     continue;
                 }
 
-                request.Completion.TrySetResult(ExecuteDebuggerCommandWhileStopped(request.CommandText, request.FrameIndex));
+                request.Execute();
             }
         }
         finally
         {
-            FailPendingDebuggerCommands();
             lock (_debugSync)
             {
                 _debugResumeSource = null;
                 _isDebuggerStopped = false;
                 _currentDebugStopInfo = null;
                 _debugVariableValues.Clear();
+                while (_debugCommandQueue.TryDequeue(out var request))
+                {
+                    request.Fail(new InvalidOperationException("The debugger resumed before the command could be executed."));
+                }
             }
         }
 
@@ -821,13 +890,23 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private void HandleBreakpointUpdated(object? sender, BreakpointUpdatedEventArgs eventArgs)
     {
-        var breakpoint = eventArgs.UpdateType == BreakpointUpdateType.Removed
-            ? null
-            : ToBreakpointInfo(eventArgs.Breakpoint);
+        var breakpoint = ToBreakpointInfo(eventArgs.Breakpoint);
+        var removed = eventArgs.UpdateType == BreakpointUpdateType.Removed;
+        lock (_breakpointSync)
+        {
+            if (removed)
+            {
+                _breakpoints.Remove(breakpoint.Id);
+            }
+            else
+            {
+                _breakpoints[breakpoint.Id] = breakpoint;
+            }
+        }
 
         WriteEvent(_activeEventWriter, new BreakpointChangedEvent(
             breakpoint,
-            eventArgs.UpdateType == BreakpointUpdateType.Removed,
+            removed,
             DateTimeOffset.UtcNow));
     }
 
@@ -944,18 +1023,6 @@ public sealed class PowerShellSession : IPowerShellSession
         return resumeSource?.TrySetResult(action) == true;
     }
 
-    private void FailPendingDebuggerCommands()
-    {
-        lock (_debugSync)
-        {
-            while (_debugCommandQueue.Count > 0)
-            {
-                var request = _debugCommandQueue.Dequeue();
-                request.Completion.TrySetException(new InvalidOperationException("The debugger resumed before the command could be executed."));
-            }
-        }
-    }
-
     private static string GetVariableName(KeyValuePair<string, PSVariable> entry) => entry.Key;
 
     private static object? GetVariableValue(KeyValuePair<string, PSVariable> entry) => entry.Value.Value;
@@ -992,12 +1059,12 @@ public sealed class PowerShellSession : IPowerShellSession
         WriteEvent(_activeEventWriter, new ConsoleClearedEvent(DateTimeOffset.UtcNow));
     }
 
-    private static string BuildExecutionScript(string scriptText, string resultVariableName) =>
+    private static string BuildExecutionScript(ExecutionRequest request, string resultVariableName) =>
         $$"""
-        $global:{{resultVariableName}} = [System.Collections.ArrayList]::new()
+        {{(request.FileTextOverride is null ? "" : "param($__psaDebugScript)\n")}}$global:{{resultVariableName}} = [System.Collections.ArrayList]::new()
         $PSStyle.OutputRendering = 'PlainText'
         . {
-        {{scriptText}}
+        {{(request.FileTextOverride is null ? request.ScriptText : "& $__psaDebugScript")}}
         } | ForEach-Object {
             [void]$global:{{resultVariableName}}.Add($_)
             $_
@@ -1824,20 +1891,36 @@ public sealed class PowerShellSession : IPowerShellSession
         return property?.Value is bool value && value;
     }
 
-    private sealed class DebuggerCommandRequest
+    private interface IDebuggerRequest
     {
-        public DebuggerCommandRequest(string commandText, int frameIndex)
+        void Execute();
+
+        void Fail(Exception exception);
+    }
+
+    private sealed class DebuggerRequest<T>(Func<T> operation, CancellationToken cancellationToken) : IDebuggerRequest
+    {
+        public TaskCompletionSource<T> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Execute()
         {
-            CommandText = commandText;
-            FrameIndex = frameIndex;
+            if (cancellationToken.IsCancellationRequested)
+            {
+                Completion.TrySetCanceled(cancellationToken);
+                return;
+            }
+
+            try
+            {
+                Completion.TrySetResult(operation());
+            }
+            catch (Exception exception)
+            {
+                Fail(exception);
+            }
         }
 
-        public string CommandText { get; }
-
-        public int FrameIndex { get; }
-
-        public TaskCompletionSource<ExecutionSummary> Completion { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Fail(Exception exception) => Completion.TrySetException(exception);
     }
 
     private sealed class SessionPsHost : PSHost

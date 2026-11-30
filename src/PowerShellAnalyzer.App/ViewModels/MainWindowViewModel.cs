@@ -86,7 +86,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         ParseDocumentCommand = new AsyncRelayCommand(ParseDocumentAsync, CanExecuteAgainstDocument);
-        ToggleBreakpointCommand = new AsyncRelayCommand(ToggleBreakpointAsync, CanExecuteAgainstDocument);
+        ToggleBreakpointCommand = new AsyncRelayCommand(ToggleBreakpointAsync, CanToggleLineBreakpoint);
+        ToggleBreakpointEnabledCommand = new AsyncRelayCommand<LineBreakpointViewModel?>(
+            breakpoint => ChangeBreakpointAsync(breakpoint, remove: false), CanChangeBreakpoint);
+        RemoveBreakpointCommand = new AsyncRelayCommand<LineBreakpointViewModel?>(
+            breakpoint => ChangeBreakpointAsync(breakpoint, remove: true), CanChangeBreakpoint);
         ToggleBookmarkCommand = new AsyncRelayCommand(ToggleBookmarkAsync, CanExecuteAgainstDocument);
         NextBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(1), CanNavigateBookmarks);
         PreviousBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(-1), CanNavigateBookmarks);
@@ -253,6 +257,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 {
                     RefreshBreakpointDisplay(value);
                     QueueCompletionRefresh(value);
+                }
+                else
+                {
+                    ApplyBreakpointLinesToDocuments([]);
                 }
 
                 UpdateCommandStates();
@@ -680,7 +688,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 UpdateSelectedPropertyDetails(runspace);
             }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerStopped))
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy))
             {
                 UpdateCommandStates();
             }
@@ -846,7 +854,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var debugSourcePath = await PrepareDebugSourceAsync(document).ConfigureAwait(false);
+        var debugSourcePath = GetExecutableSourcePath(document);
+        string? fileTextOverride = null;
+        if (string.IsNullOrWhiteSpace(document.SourcePath))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(debugSourcePath)!);
+            await File.WriteAllTextAsync(debugSourcePath, document.Text).ConfigureAwait(false);
+        }
+        else if (document.IsDirty)
+        {
+            fileTextOverride = document.Text;
+        }
+
         var escapedPath = debugSourcePath.Replace("'", "''", StringComparison.Ordinal);
         var invocation = $"& '{escapedPath}'";
 
@@ -858,7 +877,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 $"Debug {document.DisplayTitle}",
                 debugSourcePath,
                 AddToHistory: true,
-                StartInDebugger: true)).ConfigureAwait(false);
+                StartInDebugger: true,
+                FileTextOverride: fileTextOverride)).ConfigureAwait(false);
     }
 
     private async Task StartOrContinueDebugAsync()
@@ -910,19 +930,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var sourcePath = await PrepareBreakpointSourceAsync(document).ConfigureAwait(false);
         var line = Math.Max(document.CaretLine, 1);
-        var breakpoint = await runspace.Session.ToggleLineBreakpointAsync(sourcePath, line).ConfigureAwait(false);
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        try
         {
-            runspace.StatusText = breakpoint is null
-                ? $"Breakpoint cleared at line {line}."
-                : $"Breakpoint set at line {line}.";
-            StatusText = runspace.StatusText;
-        });
-
-        RefreshBreakpointDisplay(runspace);
+            var sourcePath = runspace.IsDebuggerStopped && IsBreakpointForDocument(document, runspace.StoppedScriptPath)
+                ? runspace.StoppedScriptPath
+                : GetExecutableSourcePath(document);
+            var breakpoint = await runspace.Session.ToggleLineBreakpointAsync(sourcePath, line).ConfigureAwait(false);
+            await PublishBreakpointChangeAsync(runspace, breakpoint is null
+                ? $"Breakpoint removed from line {line}."
+                : $"Breakpoint set at line {line}.").ConfigureAwait(false);
+        }
+        catch (InvalidOperationException exception)
+        {
+            await PublishBreakpointChangeAsync(runspace, exception.Message).ConfigureAwait(false);
+        }
     }
 
     private Task ToggleBookmarkAsync()
@@ -1623,7 +1645,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             if (batch.Count >= EventBatchSize ||
                 stopwatch.Elapsed >= EventBatchInterval ||
-                sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent)
+                sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent or BreakpointChangedEvent)
             {
                 await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
                 stopwatch.Restart();
@@ -1817,18 +1839,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.StatusText = runspace.CurrentProgress;
                 break;
 
-            case BreakpointChangedEvent breakpointChanged:
+            case BreakpointChangedEvent:
                 RefreshBreakpointDisplay(runspace);
-                if (breakpointChanged.Breakpoint is not null)
-                {
-                    runspace.StatusText = breakpointChanged.IsRemoved
-                        ? $"Breakpoint removed from line {breakpointChanged.Breakpoint.Line}."
-                        : $"Breakpoint updated at line {breakpointChanged.Breakpoint.Line}.";
-                }
-
                 break;
 
             case DebuggerStoppedEvent debugStop:
+                runspace.StoppedScriptPath = debugStop.StopInfo.ScriptPath;
                 runspace.IsDebuggerStopped = true;
                 SetWatchEntriesEvaluable(runspace, canEvaluate: true);
                 RefreshBreakpointDisplay(runspace);
@@ -1837,6 +1853,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case DebuggerResumedEvent debugResume:
+                runspace.StoppedScriptPath = string.Empty;
                 runspace.IsDebuggerStopped = false;
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
@@ -1850,6 +1867,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                runspace.StoppedScriptPath = string.Empty;
                 runspace.IsBusy = false;
                 runspace.IsDebuggerStopped = false;
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
@@ -1989,11 +2007,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return Documents.FirstOrDefault(document =>
             PathsEqual(document.SourcePath, scriptPath) ||
             PathsEqual(document.WorkingCopyPath, scriptPath));
-    }
-
-    private async Task<string> PrepareDebugSourceAsync(DocumentTabViewModel document)
-    {
-        return await PrepareExecutableSourceAsync(document).ConfigureAwait(false);
     }
 
     private void ApplyDebuggerExecutionSummary(RunspaceTabViewModel runspace, ExecutionSummary summary, string commandText)
@@ -2648,44 +2661,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return null;
     }
 
-    private void RefreshBreakpointDisplay(RunspaceTabViewModel runspace)
-    {
-        _ = Task.Run(async () =>
-        {
-            var breakpoints = await runspace.Session.GetBreakpointsAsync().ConfigureAwait(false);
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                runspace.ActiveBreakpoints.Clear();
-                foreach (var breakpoint in breakpoints.Where(static item => item.Line > 0))
-                {
-                    runspace.ActiveBreakpoints.Add($"{Path.GetFileName(breakpoint.Path)}:{breakpoint.Line}");
-                }
-
-                ApplyBreakpointLinesToDocuments(breakpoints);
-            });
-        });
-    }
-
-    private void ApplyBreakpointLinesToDocuments(IReadOnlyList<BreakpointInfo> breakpoints)
-    {
-        foreach (var document in Documents)
-        {
-            document.BreakpointLines.Clear();
-
-            var matchingLines = breakpoints
-                .Where(breakpoint => breakpoint.Line > 0 && IsBreakpointForDocument(document, breakpoint.Path))
-                .Select(static breakpoint => breakpoint.Line)
-                .Distinct()
-                .OrderBy(static line => line)
-                .ToArray();
-
-            foreach (var line in matchingLines)
-            {
-                document.BreakpointLines.Add(line);
-            }
-        }
-    }
-
     private static bool IsBreakpointForDocument(DocumentTabViewModel document, string breakpointPath)
     {
         if (string.IsNullOrWhiteSpace(breakpointPath))
@@ -2734,6 +2709,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StartOrContinueDebugCommand.NotifyCanExecuteChanged();
         ParseDocumentCommand.NotifyCanExecuteChanged();
         ToggleBreakpointCommand.NotifyCanExecuteChanged();
+        ToggleBreakpointEnabledCommand.NotifyCanExecuteChanged();
+        RemoveBreakpointCommand.NotifyCanExecuteChanged();
         ToggleBookmarkCommand.NotifyCanExecuteChanged();
         NextBookmarkCommand.NotifyCanExecuteChanged();
         PreviousBookmarkCommand.NotifyCanExecuteChanged();
@@ -2939,7 +2916,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private static void MoveCaretToLine(DocumentTabViewModel document, int targetLine)
+    private static void MoveCaretToLine(DocumentTabViewModel document, int targetLine, int targetColumn = 1)
     {
         var lines = NormalizeLines(document.Text);
         if (lines.Count == 0)
@@ -2974,8 +2951,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         document.CaretLine = targetLine;
-        document.CaretColumn = 1;
-        document.CaretOffset = Math.Min(offset, document.Text.Length);
+        document.CaretColumn = Math.Clamp(targetColumn, 1, lines[targetLine - 1].Length + 1);
+        document.CaretOffset = Math.Min(offset + document.CaretColumn - 1, document.Text.Length);
     }
 
     private ProviderItemViewModel CreateProviderItemViewModel(RunspaceTabViewModel owningRunspace, ProviderEntry entry)
@@ -3146,29 +3123,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private async Task<string> PrepareBreakpointSourceAsync(DocumentTabViewModel document)
+    private string GetExecutableSourcePath(DocumentTabViewModel document)
     {
-        return await PrepareExecutableSourceAsync(document).ConfigureAwait(false);
-    }
-
-    private async Task<string> PrepareExecutableSourceAsync(DocumentTabViewModel document)
-    {
-        if (!document.IsDirty && !string.IsNullOrWhiteSpace(document.SourcePath) && File.Exists(document.SourcePath))
+        if (!string.IsNullOrWhiteSpace(document.SourcePath))
         {
-            document.WorkingCopyPath = document.SourcePath;
             return document.SourcePath;
         }
 
-        var debugDirectory = Path.Combine(_contentRoot, "Agentworking", "DebugSessions");
-        Directory.CreateDirectory(debugDirectory);
-
         if (string.IsNullOrWhiteSpace(document.WorkingCopyPath))
         {
-            var safeName = string.Concat(document.Title.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_'));
-            document.WorkingCopyPath = Path.Combine(debugDirectory, $"{safeName}.ps1");
+            var debugDirectory = Path.Combine(_contentRoot, "Agentworking", "DebugSessions", Guid.NewGuid().ToString("N"));
+            document.WorkingCopyPath = Path.Combine(debugDirectory, Path.ChangeExtension(Path.GetFileName(document.Title), ".ps1"));
         }
 
-        await File.WriteAllTextAsync(document.WorkingCopyPath, document.Text).ConfigureAwait(false);
         return document.WorkingCopyPath;
     }
 

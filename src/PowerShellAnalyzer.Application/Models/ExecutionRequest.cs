@@ -6,4 +6,5 @@ public sealed record ExecutionRequest(
     string? DisplayName = null,
     string? SourcePath = null,
     bool AddToHistory = true,
-    bool StartInDebugger = false);
+    bool StartInDebugger = false,
+    string? FileTextOverride = null);

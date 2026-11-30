@@ -105,6 +105,14 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public ObservableCollection<int> BreakpointLines { get; } = [];
 
+    private IReadOnlyList<int> _disabledBreakpointLines = [];
+
+    public IReadOnlyList<int> DisabledBreakpointLines
+    {
+        get => _disabledBreakpointLines;
+        internal set => SetProperty(ref _disabledBreakpointLines, value);
+    }
+
     public bool HasBreakpoints => BreakpointLines.Count > 0;
 
     public ObservableCollection<int> BookmarkLines { get; } = [];

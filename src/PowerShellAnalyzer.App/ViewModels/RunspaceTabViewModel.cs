@@ -80,6 +80,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<string> ActiveBreakpoints { get; } = [];
 
+    public ObservableCollection<LineBreakpointViewModel> LineBreakpoints { get; } = [];
+
+    internal string StoppedScriptPath { get; set; } = string.Empty;
+
     public ObservableCollection<object?> ResultRows { get; } = [];
 
     public ObservableCollection<string> VisibleResultColumns { get; } = [];

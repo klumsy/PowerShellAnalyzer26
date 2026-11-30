@@ -658,6 +658,57 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
+    public async Task MutatesLineBreakpointsWhilePausedAndHonorsTheirEnabledState()
+    {
+        await using var session = new PowerShellSession("integration-breakpoint-management");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        var scriptPath = TestPaths.GetFixturePath("debug-script.ps1");
+        var first = await session.ToggleLineBreakpointAsync(scriptPath, 6, cancellationToken: ct);
+        var next = await session.ToggleLineBreakpointAsync(scriptPath, 7, cancellationToken: ct);
+        Assert.NotNull(first);
+        Assert.NotNull(next);
+        Assert.Equal(2, session.GetBreakpointSnapshot().Count);
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var request = new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath);
+
+        var reader = await session.ExecuteAsync(request, ct);
+        Assert.Equal(6, (await ReadStopAsync(reader)).StopInfo.Line);
+        Assert.True(await session.SetBreakpointEnabledAsync(next.Id, false, ct));
+        Assert.True(await session.RemoveBreakpointAsync(first.Id, ct));
+        var last = await session.ToggleLineBreakpointAsync(scriptPath, 8, cancellationToken: ct);
+        Assert.NotNull(last);
+        Assert.Contains(next with { Enabled = false }, session.GetBreakpointSnapshot());
+        Assert.DoesNotContain(session.GetBreakpointSnapshot(), breakpoint => breakpoint.Id == first.Id);
+        var changed = Assert.IsType<BreakpointChangedEvent>(await ReadUntilAsync(
+            reader, item => item is BreakpointChangedEvent { Breakpoint: { Enabled: false } breakpoint } &&
+                breakpoint.Id == next.Id, TimeSpan.FromSeconds(5)));
+        Assert.False(changed.IsRemoved);
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
+        Assert.Equal(8, (await ReadStopAsync(reader)).StopInfo.Line);
+        Assert.True(await session.RemoveBreakpointAsync(last.Id, ct));
+        Assert.True(await session.SetBreakpointEnabledAsync(next.Id, true, ct));
+        Assert.Equal(next, Assert.Single(session.GetBreakpointSnapshot()));
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
+        Assert.IsType<ExecutionCompletedEvent>(await ReadUntilAsync(
+            reader, static item => item is ExecutionCompletedEvent, TimeSpan.FromSeconds(5)));
+
+        reader = await session.ExecuteAsync(request, ct);
+        Assert.Equal(7, (await ReadStopAsync(reader)).StopInfo.Line);
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
+        Assert.IsType<ExecutionCompletedEvent>(await ReadUntilAsync(
+            reader, static item => item is ExecutionCompletedEvent, TimeSpan.FromSeconds(5)));
+        Assert.True(await session.RemoveBreakpointAsync(next.Id, ct));
+        Assert.False(await session.RemoveBreakpointAsync(next.Id, ct));
+        Assert.Empty(session.GetBreakpointSnapshot());
+
+        static async Task<DebuggerStoppedEvent> ReadStopAsync(ChannelReader<SessionEvent> events) =>
+            Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+                events, static item => item is DebuggerStoppedEvent, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public async Task DisposingSessionStopsPipelineAtBreakpoint()
     {
         await using var session = new PowerShellSession("integration-dispose-debugger");

@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -1854,6 +1856,123 @@ public sealed class MainWindowUiTests
             !runspace.IsDebuggerStopped &&
             document.CurrentExecutionLine is null,
             timeoutMs: 12000);
+    }
+
+    [AvaloniaFact]
+    public async Task BreakpointManagerNavigatesAndDisablesBreakpointsWhilePaused()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var path = TestPaths.GetFixturePath("debug-script.ps1");
+        await shell.ViewModel.OpenDocumentFromPathAsync(path);
+        var document = Assert.IsType<DocumentTabViewModel>(shell.ViewModel.SelectedDocument);
+
+        shell.Window.Focus();
+        foreach (var line in new[] { 6, 7 })
+        {
+            document.CaretLine = line;
+            shell.Window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
+            await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(line));
+        }
+
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 6);
+
+        var menuItem = shell.Window.FindControl<MenuItem>("BreakpointsMenuItem");
+        Assert.NotNull(menuItem);
+        menuItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        var manager = Assert.Single(shell.Window.OwnedWindows.OfType<BreakpointsWindow>());
+        var grid = Assert.IsType<DataGrid>(manager.FindControl<DataGrid>("BreakpointGrid"));
+        var toggle = Assert.IsType<Button>(manager.FindControl<Button>("ToggleBreakpointEnabledButton"));
+        var navigate = Assert.IsType<Button>(manager.FindControl<Button>("GoToBreakpointButton"));
+        var remove = Assert.IsType<Button>(manager.FindControl<Button>("RemoveBreakpointButton"));
+        var second = runspace.LineBreakpoints.Single(breakpoint => breakpoint.Line == 7);
+        grid.SelectedItem = second;
+        Assert.Equal("Disable", toggle.Content);
+        Invoke(navigate);
+        await UiTestHost.WaitForAsync(() => document.CaretLine == 7);
+        Assert.Equal(6, document.CurrentExecutionLine);
+
+        Invoke(toggle);
+        await UiTestHost.WaitForAsync(() => document.DisabledBreakpointLines.SequenceEqual([7]));
+        Assert.Same(second, grid.SelectedItem);
+        Assert.Equal("Enable", toggle.Content);
+        Assert.Equal([6, 7], document.BreakpointLines.ToArray());
+        await UiTestHost.WaitForAsync(() => grid.GetVisualDescendants()
+            .OfType<TextBlock>().Any(static text => text.Text == "Disabled"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(manager, "breakpoint-manager.png", shell.ContentRoot)));
+
+        shell.Window.Focus();
+        shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped);
+        Assert.Contains("post-break", runspace.ConsoleTranscript, StringComparison.Ordinal);
+
+        await shell.ViewModel.NewRunspaceCommand.ExecuteAsync(null);
+        Assert.NotSame(runspace, shell.ViewModel.SelectedRunspace);
+        Assert.Empty(document.BreakpointLines);
+        Assert.Null(grid.SelectedItem);
+        shell.ViewModel.SelectedRunspace = runspace;
+        Assert.Equal([6, 7], document.BreakpointLines.ToArray());
+        Assert.Equal([7], document.DisabledBreakpointLines.ToArray());
+        grid.SelectedItem = second;
+        Invoke(remove);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.SequenceEqual([6]));
+        Assert.Empty(document.DisabledBreakpointLines);
+        Assert.Single(runspace.LineBreakpoints);
+
+        shell.ViewModel.CloseSelectedDocumentCommand.Execute(null);
+        Assert.DoesNotContain(document, shell.ViewModel.Documents);
+        grid.SelectedItem = Assert.Single(runspace.LineBreakpoints);
+        Invoke(navigate);
+        await UiTestHost.WaitForAsync(() =>
+            shell.ViewModel.SelectedDocument is { CaretLine: 6 } opened && opened.SourcePath == path);
+
+        static void Invoke(Button button)
+        {
+            Assert.True(button.IsEnabled);
+            ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DebuggingUnsavedEditsDoesNotOverwriteSavedSource()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var directory = Path.Combine(shell.ContentRoot, "Agentworking", "DebugTests");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, $"{Guid.NewGuid():N}.ps1");
+        const string saved = "'line-one'\n'line-two'\n'original'\n$PSCommandPath";
+        await File.WriteAllTextAsync(path, saved, ct);
+
+        try
+        {
+            await shell.ViewModel.OpenDocumentFromPathAsync(path, ct);
+            var document = Assert.IsType<DocumentTabViewModel>(shell.ViewModel.SelectedDocument);
+            document.CaretLine = 2;
+            await shell.ViewModel.ToggleBreakpointCommand.ExecuteAsync(null);
+
+            document.Text = saved.Replace("original", "unsaved-edit", StringComparison.Ordinal);
+            document.CaretLine = 3;
+            await shell.ViewModel.ToggleBreakpointCommand.ExecuteAsync(null);
+            Assert.Equal(saved, await File.ReadAllTextAsync(path, ct));
+            Assert.All(runspace.LineBreakpoints, breakpoint => Assert.Equal(path, breakpoint.Path));
+
+            await shell.ViewModel.DebugDocumentCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 2);
+            await shell.ViewModel.ContinueDebugCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 3);
+            Assert.Equal(saved, await File.ReadAllTextAsync(path, ct));
+            await shell.ViewModel.ContinueDebugCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            Assert.Contains("unsaved-edit", runspace.ConsoleTranscript, StringComparison.Ordinal);
+            Assert.Contains(path, runspace.ResultRows.OfType<string>());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [AvaloniaFact]

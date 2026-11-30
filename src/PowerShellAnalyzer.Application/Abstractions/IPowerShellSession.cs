@@ -34,7 +34,11 @@ public interface IPowerShellSession : IAsyncDisposable
         int column = 0,
         CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<BreakpointInfo>> GetBreakpointsAsync(CancellationToken cancellationToken = default);
+    IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot();
+
+    Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default);
+
+    Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default);
 
     Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default);
 

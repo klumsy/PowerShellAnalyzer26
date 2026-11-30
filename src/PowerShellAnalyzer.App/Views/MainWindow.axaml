@@ -136,6 +136,7 @@
             <MenuItem Header="_Debug">
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
                 <MenuItem Header="Toggle Breakpoint" Command="{Binding ToggleBreakpointCommand}" InputGesture="F9"/>
+                <MenuItem x:Name="BreakpointsMenuItem" Header="Breakpoints..." Click="OnBreakpointsMenuItemClick"/>
                 <MenuItem Header="Toggle Property Pane" Command="{Binding TogglePropertyPaneCommand}" InputGesture="F4"/>
                 <MenuItem Header="Step Over" Command="{Binding StepOverCommand}" InputGesture="F10"/>
                 <MenuItem Header="Step Into" Command="{Binding StepIntoCommand}" InputGesture="F11"/>

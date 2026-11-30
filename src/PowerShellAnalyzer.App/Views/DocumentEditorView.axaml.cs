@@ -179,6 +179,12 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
+        if (e.PropertyName == nameof(DocumentTabViewModel.DisabledBreakpointLines))
+        {
+            InvalidateEditorMarkers();
+            return;
+        }
+
         if (e.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.CaretOffset))
         {
             SyncFromViewModel();
@@ -1167,7 +1173,7 @@ public partial class DocumentEditorView : UserControl
                 return;
             }
 
-            if (document.BreakpointLines.Contains(line.LineNumber))
+            if (document.BreakpointLines.Contains(line.LineNumber) && !document.DisabledBreakpointLines.Contains(line.LineNumber))
             {
                 ColorizeRange(line.Offset, line.EndOffset, static properties => properties.SetBackgroundBrush(BreakpointBrush));
             }
@@ -1223,6 +1229,7 @@ public partial class DocumentEditorView : UserControl
         private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#2F855A"));
         private static readonly IBrush CurrentExecutionFillBrush = new SolidColorBrush(Color.Parse("#1B3B2A"));
         private static readonly IPen BreakpointPen = new Pen(new SolidColorBrush(Color.Parse("#7D2020")), 1);
+        private static readonly IPen DisabledBreakpointPen = new Pen(BreakpointBrush, 1.5);
         private static readonly IPen ParseIssuePen = new Pen(new SolidColorBrush(Color.Parse("#7D5E00")), 1);
         private static readonly IPen BookmarkPen = new Pen(new SolidColorBrush(Color.Parse("#173E99")), 1);
         private static readonly IPen CurrentExecutionPen = new Pen(new SolidColorBrush(Color.Parse("#1E5A3C")), 1);
@@ -1259,7 +1266,9 @@ public partial class DocumentEditorView : UserControl
 
                 if (MarkerDocument.BreakpointLines.Contains(lineNumber))
                 {
-                    drawingContext.DrawEllipse(BreakpointBrush, BreakpointPen, new Point(7, centerY), 4.5, 4.5);
+                    var disabled = MarkerDocument.DisabledBreakpointLines.Contains(lineNumber);
+                    drawingContext.DrawEllipse(disabled ? null : BreakpointBrush,
+                        disabled ? DisabledBreakpointPen : BreakpointPen, new Point(7, centerY), 4.5, 4.5);
                 }
 
                 if (MarkerDocument.BookmarkLines.Contains(lineNumber))

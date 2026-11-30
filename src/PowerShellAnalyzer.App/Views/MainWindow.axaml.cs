@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     private MainWindowViewModel? _trackedViewModel;
     private ObservableCollection<SnippetDefinition>? _trackedSnippets;
     private AppHelpWindow? _appHelpWindow;
+    private BreakpointsWindow? _breakpointsWindow;
     private double _lastSidebarPaneWidth = 236d;
     private double _lastInspectorPaneWidth = 240d;
 
@@ -474,6 +475,19 @@ public partial class MainWindow : Window
     private void OnAppHelpMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         ShowOrActivateAppHelpWindow();
+    }
+
+    private void OnBreakpointsMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_breakpointsWindow is { IsVisible: true })
+        {
+            _breakpointsWindow.Activate();
+            return;
+        }
+
+        _breakpointsWindow = new BreakpointsWindow { DataContext = DataContext };
+        _breakpointsWindow.Closed += (_, _) => _breakpointsWindow = null;
+        _breakpointsWindow.Show(this);
     }
 
     private async void OnContextHelpMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
