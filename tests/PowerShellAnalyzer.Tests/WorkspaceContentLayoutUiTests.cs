@@ -35,6 +35,8 @@ public sealed class WorkspaceContentLayoutUiTests
         var commandBar = Assert.IsType<Grid>(command.Parent);
         var transcript = Find<ListBox>("TranscriptHistoryList");
         var tabs = Find<TabControl>("DocumentTabs");
+        var tabStrip = Find<Grid>("DocumentTabStrip");
+        var tabDivider = Find<Border>("DocumentTabDivider");
         var tabOverflow = Find<Button>("DocumentTabOverflow");
         var surface = Find<Border>("EditorSurface");
         var footer = Find<Grid>("EditorStatusBar");
@@ -54,10 +56,9 @@ public sealed class WorkspaceContentLayoutUiTests
                 Assert.InRange(InCenter(tab).Left, editorBounds.Left, editorBounds.Right);
                 Assert.InRange(InCenter(tab).Right, editorBounds.Left, editorBounds.Right);
             });
-            Assert.InRange(editorBounds.Top - InCenter(header).Bottom, 0, 1);
-            Assert.InRange(InCenter(editor).Top - InCenter(header).Bottom, 0, 2);
+            AssertTabToCode(header);
             Assert.InRange(InCenter(footer).Top - editorBounds.Bottom, 0, 2);
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"workspace-aligned-content-{width}.png", shell.ContentRoot)));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"workspace-compact-content-{width}.png", shell.ContentRoot)));
         }
 
         window.Width = window.MinWidth;
@@ -66,8 +67,8 @@ public sealed class WorkspaceContentLayoutUiTests
             Math.Abs(window.Bounds.Height - window.MinHeight) <= 1);
         var compactHeader = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
         AssertCenterEdges();
-        Assert.InRange(InCenter(surface).Top - InCenter(compactHeader).Bottom, 0, 1);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-aligned-content-minimum.png", shell.ContentRoot)));
+        AssertTabToCode(compactHeader);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-compact-content-minimum.png", shell.ContentRoot)));
 
         window.Width = 800;
         window.Height = workbenchHeight;
@@ -78,7 +79,7 @@ public sealed class WorkspaceContentLayoutUiTests
         await vm.TogglePropertyPaneCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => InCenter(surface).Width > dockedWidth);
         AssertCenterEdges();
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-aligned-content-800-expanded.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-compact-content-800-expanded.png", shell.ContentRoot)));
 
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         await UiTestHost.WaitForAsync(() => resultTabs.SelectedIndex == (int)RunspaceWorkspaceTab.ResultsExplorer &&
@@ -87,6 +88,18 @@ public sealed class WorkspaceContentLayoutUiTests
         await UiTestHost.WaitForAsync(() => resultTabs.SelectedIndex == (int)RunspaceWorkspaceTab.Console &&
             TopLevel.GetTopLevel(console) == window && console.IsEffectivelyVisible);
         AssertAligned(InCenter(surface), InCenter(console));
+
+        var entry = transcript.GetVisualDescendants().OfType<Border>().Last(border => border.Name == "TranscriptBlockSurface");
+        var disclosure = UiTestHost.FindRequiredDescendant<Button>(entry, "TranscriptDisclosureButton");
+        var input = UiTestHost.FindRequiredDescendant<TextBlock>(entry, "TranscriptInputText");
+        var disclosurePoint = disclosure.TranslatePoint(new Point(11, 11), window)!.Value;
+        Assert.True(input.IsEffectivelyVisible);
+        window.MouseDown(disclosurePoint, MouseButton.Left);
+        window.MouseUp(disclosurePoint, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => !input.IsEffectivelyVisible);
+        window.MouseDown(disclosurePoint, MouseButton.Left);
+        window.MouseUp(disclosurePoint, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => input.IsEffectivelyVisible);
 
         var tabHeader = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
         var headerBottom = InCenter(tabHeader).Bottom;
@@ -108,6 +121,18 @@ public sealed class WorkspaceContentLayoutUiTests
 
         T Find<T>(string name) where T : Control => UiTestHost.FindRequiredDescendant<T>(window, name);
         Rect InCenter(Control control) => new(control.TranslatePoint(default, center)!.Value, control.Bounds.Size);
+        void AssertTabToCode(TabItem header)
+        {
+            var strip = InCenter(tabStrip);
+            var divider = InCenter(tabDivider);
+            Assert.InRange(strip.Height, 20, 24);
+            AssertAligned(strip, divider);
+            Assert.Equal(1, divider.Height);
+            Assert.InRange(InCenter(header).Bottom - divider.Bottom, -1, 1);
+            Assert.Equal(strip.Bottom, InCenter(editor).Top, 1);
+            Assert.Equal(strip.Bottom, InCenter(editor.TextArea.TextView).Top, 1);
+        }
+
         void AssertCenterEdges()
         {
             var workbench = new Rect(center.Bounds.Size);
@@ -119,7 +144,20 @@ public sealed class WorkspaceContentLayoutUiTests
             var blocks = transcript.GetVisualDescendants().OfType<Border>()
                 .Where(border => border.Name == "TranscriptBlockSurface").ToArray();
             Assert.NotEmpty(blocks);
-            Assert.All(blocks, block => AssertAligned(workbench, InCenter(block)));
+            Assert.All(blocks, block =>
+            {
+                AssertAligned(workbench, InCenter(block));
+                var title = UiTestHost.FindRequiredDescendant<TextBlock>(block, "TranscriptHeaderText");
+                var body = UiTestHost.FindRequiredDescendant<TextBlock>(block, "TranscriptInputText");
+                var button = UiTestHost.FindRequiredDescendant<Button>(block, "TranscriptDisclosureButton");
+                Assert.InRange(InCenter(title).Left, 5, 7);
+                if (body.IsEffectivelyVisible)
+                {
+                    Assert.Equal(InCenter(title).Left, InCenter(body).Left, 1);
+                }
+                Assert.InRange(InCenter(button).Right, workbench.Right - 3, workbench.Right);
+                Assert.InRange(InCenter(button).Height, 22, 24);
+            });
         }
     }
 

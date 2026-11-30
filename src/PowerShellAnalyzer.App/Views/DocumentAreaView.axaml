@@ -16,7 +16,9 @@
         <TabControl.Template>
           <ControlTemplate>
             <Grid RowDefinitions="Auto,*">
-              <Grid x:Name="DocumentTabStrip" ColumnDefinitions="*,Auto">
+              <Grid x:Name="DocumentTabStrip" ColumnDefinitions="*,Auto" Background="#101620">
+                <Border x:Name="DocumentTabDivider" Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom"
+                        Background="#2A3446" IsHitTestVisible="False"/>
                 <ScrollViewer x:Name="DocumentTabViewport" Focusable="False" ClipToBounds="True"
                               HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
                   <ItemsPresenter x:Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"/>
@@ -40,7 +42,8 @@
         </TabControl.ItemsPanel>
         <TabControl.Styles>
           <Style Selector="TabItem">
-            <Setter Property="Padding" Value="6,2"/>
+            <Setter Property="Padding" Value="6,0"/>
+            <Setter Property="MinHeight" Value="20"/>
           </Style>
           <!-- Keep Fluent's selection underline, but remove its extra inset below document titles. -->
           <Style Selector="TabControl[TabStripPlacement=Top] /template/ ItemsPresenter#PART_ItemsPresenter">

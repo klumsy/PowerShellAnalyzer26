@@ -135,9 +135,7 @@
       </Border>
 
       <Border x:Name="EditorSurface" Grid.Row="3"
-              Background="#0B1020"
-              BorderBrush="#2A3446"
-              BorderThickness="0,1,0,0">
+              Background="#0B1020">
         <Grid>
           <avaloniaEdit:TextEditor x:Name="Editor"
                                    HorizontalAlignment="Stretch"
