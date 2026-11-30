@@ -41,12 +41,10 @@
       <Setter Property="StrokeThickness" Value="1.25"/>
     </Style>
   </Window.Styles>
-  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
-    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,1,0,2">
-      <StackPanel Spacing="2">
-        <TextBlock Text="Breakpoints" FontSize="17" FontWeight="SemiBold"/>
-        <TextBlock Classes="breakpoint-secondary" Text="Pause at a breakpoint or log line hits with a tracepoint."/>
-      </StackPanel>
+  <Grid Margin="10" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="5">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock Text="Breakpoints" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"
+                 ToolTip.Tip="Pause at a breakpoint or log line hits with a tracepoint."/>
       <Border Grid.Column="1" Background="#1C2A3A" CornerRadius="4" Padding="7,3" VerticalAlignment="Top">
         <TextBlock Classes="breakpoint-secondary" Text="{Binding SelectedRunspace.Name, StringFormat='PS / {0}'}"/>
       </Border>
@@ -56,8 +54,8 @@
                     IsChecked="{Binding SelectedRunspace.WorkspaceBreakpointsMuted, Mode=OneWay}"
                     Command="{Binding ToggleWorkspaceBreakpointMuteCommand}"/>
     </Grid>
-    <Border Grid.Row="1" Background="#151D28" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="5" Padding="8">
-      <StackPanel Spacing="6" IsEnabled="{Binding SelectedRunspace.CanManageBreakpoints}">
+    <Border Grid.Row="1" Background="#151D28" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="5" Padding="6">
+      <StackPanel Spacing="4" IsEnabled="{Binding SelectedRunspace.CanManageBreakpoints}">
         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
           <ComboBox x:Name="BreakpointKindPicker" SelectedIndex="0" SelectionChanged="OnBreakpointKindChanged"
                     Width="110" AutomationProperties.Name="New breakpoint kind">
@@ -92,10 +90,20 @@
                    AutomationProperties.LiveSetting="Polite" IsVisible="False"/>
       </StackPanel>
     </Border>
-    <DataGrid Grid.Row="2" x:Name="BreakpointGrid"
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBox x:Name="BreakpointFilterInput" Classes="workbench-input"
+               AutomationProperties.Name="Filter breakpoints"
+               PlaceholderText="Filter by trigger, state, file, or rule"
+               ToolTip.Tip="Cmd/Ctrl+F focuses this filter. Use Down to move to results or Escape to clear."/>
+      <Button Grid.Column="1" x:Name="ClearBreakpointFilterButton" Classes="workbench toolbar"
+              Content="Clear" IsEnabled="False" VerticalAlignment="Center"
+              AutomationProperties.Name="Clear breakpoint filter" Click="OnClearBreakpointFilterClick"/>
+      <TextBlock Grid.Column="2" x:Name="BreakpointFilterCount" Classes="breakpoint-secondary"
+                 AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"/>
+    </Grid>
+    <DataGrid Grid.Row="3" x:Name="BreakpointGrid"
               Classes="compact-grid"
               AutomationProperties.Name="Runspace breakpoints"
-              ItemsSource="{Binding SelectedRunspace.Breakpoints}"
               AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
               CanUserSortColumns="False" RowHeight="36">
       <DataGrid.Columns>
@@ -140,7 +148,9 @@
         </DataGridTemplateColumn>
       </DataGrid.Columns>
     </DataGrid>
-    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
+    <TextBlock Grid.Row="3" x:Name="BreakpointFilterEmptyState" Classes="breakpoint-secondary" IsVisible="False"
+               Margin="8,22,8,0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="6">
         <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
                 IsVisible="{Binding !#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanRebindSource, FallbackValue=True}"
                 IsEnabled="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanNavigate, FallbackValue=False}"/>
@@ -175,7 +185,7 @@
                 Command="{Binding RemoveBreakpointCommand}"
                 CommandParameter="{Binding #BreakpointGrid.SelectedItem}"/>
     </StackPanel>
-    <StackPanel Grid.Row="4" Spacing="4">
+    <StackPanel Grid.Row="5" Spacing="4">
       <TextBlock x:Name="BreakpointOperationStatus" FontSize="11" Foreground="#B8CDE1" TextWrapping="Wrap"
                  AutomationProperties.LiveSetting="Polite" Text="{Binding SelectedRunspace.StatusText}"
                  IsVisible="{Binding SelectedRunspace.StatusText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>

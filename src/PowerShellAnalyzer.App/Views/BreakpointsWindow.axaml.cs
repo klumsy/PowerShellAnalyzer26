@@ -13,6 +13,7 @@ public partial class BreakpointsWindow : Window
     public BreakpointsWindow()
     {
         InitializeComponent();
+        ConfigureBreakpointFilter();
     }
 
     private void OnBreakpointKindChanged(object? sender, SelectionChangedEventArgs e)
@@ -87,9 +88,10 @@ public partial class BreakpointsWindow : Window
                 return;
             }
 
-            BreakpointGrid.SelectedItem = row;
-            if (row is not null)
+            RefreshBreakpointFilter();
+            if (row is not null && IsVisibleBreakpoint(row))
             {
+                BreakpointGrid.SelectedItem = row;
                 BreakpointGrid.ScrollIntoView(row, column: null);
             }
             if (BreakpointTargetInput.Text?.Trim() == target)
