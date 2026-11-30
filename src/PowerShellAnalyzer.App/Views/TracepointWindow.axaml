@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.TracepointWindow"
+        Width="480" SizeToContent="Height" CanResize="False"
+        RequestedThemeVariant="Dark"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Title="Tracepoint">
+  <StackPanel Margin="14" Spacing="10">
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="TracepointLocation" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="Log each hit without pausing. The message is literal text; variables are captured by name, not evaluated as expressions."
+                 TextWrapping="Wrap" FontSize="12"/>
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="TracepointMessageLabel" Text="Message (optional)"/>
+      <TextBox x:Name="TracepointMessageInput" Classes="workbench-input"
+               AutomationProperties.LabeledBy="{Binding #TracepointMessageLabel}"
+               AutomationProperties.HelpText="Literal text to log. No substitutions are made."/>
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="TracepointVariablesLabel" Text="Variable names (optional)"/>
+      <TextBox x:Name="TracepointVariablesInput" Classes="workbench-input" PlaceholderText="item, count"
+               AutomationProperties.LabeledBy="{Binding #TracepointVariablesLabel}"
+               AutomationProperties.HelpText="Separate unqualified variable names with commas, for example: item, count."/>
+      <TextBlock Text="Separate unqualified variable names with commas." FontSize="11" TextWrapping="Wrap"/>
+    </StackPanel>
+    <TextBlock x:Name="TracepointError" Foreground="#FCA5A5" IsVisible="False" TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Assertive"/>
+    <Grid ColumnDefinitions="*,Auto">
+      <Button x:Name="RemoveTracepointButton" Classes="workbench" Content="Remove Tracepoint" Click="OnRemoveClick"
+              IsVisible="False" AutomationProperties.HelpText="Restore this line to a standard breakpoint."/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+        <Button x:Name="ApplyTracepointButton" Classes="workbench" Content="Apply" IsDefault="True" Click="OnApplyClick"/>
+        <Button x:Name="CancelTracepointButton" Classes="workbench" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+      </StackPanel>
+    </Grid>
+  </StackPanel>
+</Window>

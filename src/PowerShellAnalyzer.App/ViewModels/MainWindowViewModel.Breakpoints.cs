@@ -87,6 +87,11 @@ public sealed partial class MainWindowViewModel
             return "Pause or finish the script before changing breakpoints.";
         }
 
+        if (breakpoint.IsTracepoint)
+        {
+            return "Remove the tracepoint before setting a condition.";
+        }
+
         try
         {
             if (!await runspace.Session.SetLineBreakpointConditionAsync(breakpoint.Id, condition).ConfigureAwait(false))
@@ -99,6 +104,41 @@ public sealed partial class MainWindowViewModel
             return null;
         }
         catch (InvalidOperationException exception)
+        {
+            return exception.Message;
+        }
+    }
+
+    internal async Task<string?> ApplyBreakpointTracepointAsync(
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, TracepointInfo? tracepoint)
+    {
+        if (!Runspaces.Contains(runspace) || !runspace.Breakpoints.Contains(breakpoint))
+        {
+            return "That breakpoint no longer exists.";
+        }
+        if (!runspace.CanManageBreakpoints)
+        {
+            return "Pause or finish the script before changing breakpoints.";
+        }
+        if (!breakpoint.CanEditTracepoint)
+        {
+            return breakpoint.TracepointActionHelp;
+        }
+
+        try
+        {
+            if (!await runspace.Session.SetLineBreakpointTracepointAsync(breakpoint.Id, tracepoint).ConfigureAwait(false))
+            {
+                return "That breakpoint no longer exists.";
+            }
+
+            var message = tracepoint is null
+                ? "Tracepoint removed. Restored the standard line breakpoint."
+                : "Tracepoint saved.";
+            await PublishBreakpointChangeAsync(runspace, message).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
         {
             return exception.Message;
         }

@@ -25,9 +25,12 @@ public sealed class BreakpointViewModel : ViewModelBase
         _ => IsUnbound ? "Unbound line" : $"Line {Location}"
     };
 
-    public string KindLabel => Kind == BreakpointKind.Variable
-        ? $"Variable · {AccessLabel(_access)}"
-        : Kind.ToString();
+    public string KindLabel => Kind switch
+    {
+        BreakpointKind.Variable => $"Variable · {AccessLabel(_access)}",
+        BreakpointKind.Line when IsTracepoint => "Tracepoint",
+        _ => Kind.ToString()
+    };
 
     public string ScopeLabel => string.IsNullOrWhiteSpace(Path) ? "Runspace-wide" : FileName;
     public string ScopeDetails => string.IsNullOrWhiteSpace(Path) ? "Applies throughout this runspace." : Path;
@@ -57,12 +60,28 @@ public sealed class BreakpointViewModel : ViewModelBase
 
     private string? _condition;
     private bool _hasCustomAction;
+    private TracepointInfo? _tracepoint;
 
     public string? Condition => _condition;
 
-    public string ConditionLabel => _hasCustomAction ? "Custom action" : Condition ?? string.Empty;
+    public TracepointInfo? Tracepoint => _tracepoint;
+    public bool IsTracepoint => Tracepoint is not null;
 
-    public bool CanEditCondition => Kind == BreakpointKind.Line && !_hasCustomAction;
+    public string ActionLabel => IsTracepoint ? "Log without pausing" : _hasCustomAction ? "Custom action" : Condition ?? string.Empty;
+
+    public bool CanEditCondition => Kind == BreakpointKind.Line && !_hasCustomAction && !IsTracepoint;
+    public bool CanEditTracepoint => Kind == BreakpointKind.Line && !_hasCustomAction && Condition is null;
+
+    public string TracepointButtonLabel => IsTracepoint ? "Edit Tracepoint..." : "Add Tracepoint...";
+
+    public string TracepointActionHelp => Kind switch
+    {
+        not BreakpointKind.Line => "Tracepoints are only available on line breakpoints.",
+        _ when _hasCustomAction => "This breakpoint's custom PowerShell action is not overwritten by a tracepoint.",
+        _ when Condition is not null => "Clear the condition before adding a tracepoint. Conditions are not overwritten.",
+        _ when IsTracepoint => "This tracepoint logs without pausing. Remove it to restore a standard line breakpoint.",
+        _ => "Add a tracepoint to log this line's hits without pausing the script."
+    };
 
     internal void Update(BreakpointInfo breakpoint, TrackedSourceBreakpoint? tracked = null, bool pending = false)
     {
@@ -103,16 +122,24 @@ public sealed class BreakpointViewModel : ViewModelBase
             OnPropertyChanged(nameof(State));
         }
         Enabled = breakpoint.Enabled;
-        if (SetProperty(ref _condition, breakpoint.Condition, nameof(Condition)))
+        var conditionChanged = SetProperty(ref _condition, breakpoint.Condition, nameof(Condition));
+        var customActionChanged = _hasCustomAction != breakpoint.HasCustomAction;
+        _hasCustomAction = breakpoint.HasCustomAction;
+        var wasTracepoint = IsTracepoint;
+        SetProperty(ref _tracepoint, breakpoint.Tracepoint, nameof(Tracepoint));
+        var tracepointKindChanged = wasTracepoint != IsTracepoint;
+        if (tracepointKindChanged)
         {
-            OnPropertyChanged(nameof(ConditionLabel));
+            OnPropertyChanged(nameof(IsTracepoint));
+            OnPropertyChanged(nameof(KindLabel));
+            OnPropertyChanged(nameof(TracepointButtonLabel));
         }
-
-        if (_hasCustomAction != breakpoint.HasCustomAction || kindChanged)
+        if (conditionChanged || customActionChanged || tracepointKindChanged || kindChanged)
         {
-            _hasCustomAction = breakpoint.HasCustomAction;
-            OnPropertyChanged(nameof(ConditionLabel));
+            OnPropertyChanged(nameof(ActionLabel));
             OnPropertyChanged(nameof(CanEditCondition));
+            OnPropertyChanged(nameof(CanEditTracepoint));
+            OnPropertyChanged(nameof(TracepointActionHelp));
         }
     }
 

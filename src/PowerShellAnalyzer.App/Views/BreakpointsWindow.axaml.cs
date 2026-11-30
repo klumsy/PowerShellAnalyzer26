@@ -127,6 +127,22 @@ public partial class BreakpointsWindow : Window
         }
     }
 
+    private async void OnEditTracepointClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { CanManageBreakpoints: true } runspace } viewModel &&
+            BreakpointGrid.SelectedItem is BreakpointViewModel { CanEditTracepoint: true } breakpoint &&
+            runspace.Breakpoints.Contains(breakpoint))
+        {
+            var dialog = new TracepointWindow(runspace, breakpoint,
+                tracepoint => viewModel.ApplyBreakpointTracepointAsync(runspace, breakpoint, tracepoint));
+            await dialog.ShowDialog(this);
+            if (IsVisible && !EditTracepointButton.Focus())
+            {
+                BreakpointGrid.Focus();
+            }
+        }
+    }
+
     private async void OnGoToSourceClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel &&

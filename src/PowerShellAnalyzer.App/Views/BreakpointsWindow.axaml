@@ -28,15 +28,18 @@
     <Style Selector="Ellipse.breakpoint-state.enabled">
       <Setter Property="Fill" Value="#F27680"/>
     </Style>
+    <Style Selector="Ellipse.breakpoint-state.enabled.tracepoint">
+      <Setter Property="Fill" Value="#72D5DC"/>
+    </Style>
     <Style Selector="Ellipse.breakpoint-state.pending">
       <Setter Property="Fill" Value="#E6B666"/>
     </Style>
   </Window.Styles>
-  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,1,0,2">
       <StackPanel Spacing="2">
         <TextBlock Text="Breakpoints" FontSize="17" FontWeight="SemiBold"/>
-        <TextBlock Classes="breakpoint-secondary" Text="Pause at a source line, command invocation, or variable access."/>
+        <TextBlock Classes="breakpoint-secondary" Text="Pause at a breakpoint or log line hits with a tracepoint."/>
       </StackPanel>
       <Border Grid.Column="1" Background="#1C2A3A" CornerRadius="4" Padding="7,3" VerticalAlignment="Top">
         <TextBlock Classes="breakpoint-secondary" Text="{Binding SelectedRunspace.Name, StringFormat='PS / {0}'}"/>
@@ -100,6 +103,7 @@
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <StackPanel Orientation="Horizontal" Spacing="7" Margin="7,0" VerticalAlignment="Center">
                 <Ellipse Classes="breakpoint-state" Classes.enabled="{Binding Enabled}" Classes.pending="{Binding IsPending}"
+                         Classes.tracepoint="{Binding IsTracepoint}"
                          Width="7" Height="7" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding State}" Classes="breakpoint-secondary" VerticalAlignment="Center"/>
               </StackPanel>
@@ -119,7 +123,7 @@
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <TextBlock Margin="8,0" VerticalAlignment="Center" Classes="breakpoint-secondary"
-                         Text="{Binding ConditionLabel}" ToolTip.Tip="{Binding ConditionLabel}"/>
+                         Text="{Binding ActionLabel}" ToolTip.Tip="{Binding ActionLabel}"/>
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
@@ -138,6 +142,17 @@
             </MultiBinding>
           </Button.IsEnabled>
         </Button>
+        <Button x:Name="EditTracepointButton" Classes="workbench" Click="OnEditTracepointClick"
+                Content="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).TracepointButtonLabel, FallbackValue='Add Tracepoint...'}"
+                AutomationProperties.HelpText="{Binding #TracepointActionHelp.Text}">
+          <Button.IsEnabled>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <MultiBinding.FallbackValue><sys:Boolean>False</sys:Boolean></MultiBinding.FallbackValue>
+              <Binding Path="SelectedRunspace.CanManageBreakpoints"/>
+              <Binding Path="#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanEditTracepoint"/>
+            </MultiBinding>
+          </Button.IsEnabled>
+        </Button>
         <Button x:Name="ToggleBreakpointEnabledButton" Classes="workbench"
                 Content="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).ToggleEnabledLabel, FallbackValue=Enable/Disable}"
                 Command="{Binding ToggleBreakpointEnabledCommand}"
@@ -149,5 +164,8 @@
       <TextBlock Classes="breakpoint-secondary" Text="{Binding SelectedRunspace.StatusText}" VerticalAlignment="Center" HorizontalAlignment="Right"
                  ToolTip.Tip="{Binding SelectedRunspace.StatusText}"/>
     </DockPanel>
+    <TextBlock Grid.Row="4" x:Name="TracepointActionHelp" FontSize="11" Foreground="#A5B4C9" TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Polite"
+               Text="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).TracepointActionHelp, FallbackValue='Select a line breakpoint to add or edit a tracepoint.'}"/>
   </Grid>
 </Window>
