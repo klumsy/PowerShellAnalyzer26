@@ -17,7 +17,8 @@
       <TextBox x:Name="WorkspaceSearchQuery" Classes="workbench-input" MaxLength="256"
                Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Find literal text..."
                AutomationProperties.Name="Text to find in files"/>
-      <CheckBox Grid.Column="1" Content="Match case" IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
+      <CheckBox x:Name="WorkspaceSearchMatchCase" Grid.Column="1" Content="Match case"
+                IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
       <Button x:Name="WorkspaceSearchButton" Grid.Column="2" Classes="workbench toolbar" Content="Search"
               IsEnabled="{Binding CanSearch}" Click="OnSearchClick"/>
     </Grid>

@@ -140,7 +140,56 @@ public sealed class WorkspaceTextSearchTests
         Assert.Null(await anchor.ReadSourceAsync(indirectScope, Path.Combine(indirectScope, "match.ps1"), token));
     }
 
-    internal static bool HasAnchoredFolderSearch => OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    internal static bool IsLinuxArm64 => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    internal static bool HasAnchoredFolderSearch =>
+        (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+    [Fact]
+    public async Task LinuxScopedSearchDoesNotCrossARealProcMount()
+    {
+        if (!IsLinuxArm64) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync("/", token);
+        Assert.NotNull(anchor);
+        await Assert.ThrowsAsync<IOException>(async () => await anchor.FindAsync("/proc", "needle", true, [], token));
+        Assert.Null(await anchor.ReadSourceAsync("/proc", "/proc/psa-probe.txt", token));
+    }
+
+    [Fact]
+    public async Task LinuxKeepsCaseDistinctFilesAndUsesOnlyTheMatchingDirtyBuffer()
+    {
+        if (!IsLinuxArm64) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var upper = files.Write("target/Station.ps1", "# upper needle");
+        var lower = files.Write("target/station.ps1", "# lower needle");
+        Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(upper)!).Length);
+        using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(files.Root, token);
+        Assert.NotNull(anchor);
+        var result = await anchor.FindAsync(Path.GetDirectoryName(upper)!, "needle", true,
+            [new(upper, "# dirty needle", true, "# upper needle")], token);
+        Assert.Collection(result.Matches,
+            row => Assert.Equal((upper, "# dirty needle", true), (row.FullPath, row.SourceLine, row.FromDraft)),
+            row => Assert.Equal((lower, "# lower needle", false), (row.FullPath, row.SourceLine, row.FromDraft)));
+    }
+
+    [Fact]
+    public async Task LinuxScopedReadRejectsAnUnattachedFifo()
+    {
+        if (!IsLinuxArm64) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var folder = Path.Combine(files.Root, "target");
+        Directory.CreateDirectory(folder);
+        var fifo = Path.Combine(folder, "Unattached.ps1");
+        Assert.Equal(0, MakeFifo(fifo, 0x180));
+        using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(files.Root, token);
+        Assert.NotNull(anchor);
+        Assert.Null(await anchor.ReadSourceAsync(folder, fifo, token).WaitAsync(TimeSpan.FromSeconds(3), token));
+    }
 
     [Fact]
     public async Task RecreatingTheSameCanonicalRootDoesNotRevalidateItsPinnedIdentity()

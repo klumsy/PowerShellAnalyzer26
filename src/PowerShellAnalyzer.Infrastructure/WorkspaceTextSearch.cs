@@ -23,7 +23,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     private readonly SemaphoreSlim _scanSlots = new(2, 2);
 
     public Task<IWorkspaceFolderSearchRoot?> CaptureFolderSearchRootAsync(string root, CancellationToken cancellationToken) =>
-        Task.Run<IWorkspaceFolderSearchRoot?>(() => DarwinWorkspaceSearchAnchor.Capture(root, cancellationToken) is { } anchor
+        Task.Run<IWorkspaceFolderSearchRoot?>(() => UnixWorkspaceSearchAnchor.Capture(root, cancellationToken) is { } anchor
             ? new AnchoredSearch(this, Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), anchor) : null, cancellationToken);
 
     public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
@@ -31,7 +31,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         FindCoreAsync(root, query, matchCase, openBuffers, cancellationToken, null, null);
 
     private async Task<WorkspaceTextSearchResults> FindCoreAsync(string root, string query, bool matchCase,
-        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, DarwinWorkspaceSearchAnchor? anchor, string? folder)
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, UnixWorkspaceSearchAnchor? anchor, string? folder)
     {
         await _scanSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -51,7 +51,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             : null, cancellationToken);
 
     private static async Task<WorkspaceTextSearchResults> SearchAsync(string root, string query, StringComparison comparison,
-        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, DarwinWorkspaceSearchAnchor? anchor, string? folder)
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, UnixWorkspaceSearchAnchor? anchor, string? folder)
     {
         if (query.Length > 256 || string.IsNullOrWhiteSpace(query) || query.Contains('\r') || query.Contains('\n'))
         {
@@ -181,17 +181,17 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     }
 
     private readonly record struct DiskSource(string? Text, int BytesRead,
-        DarwinWorkspaceSearchAnchor.FileWitness? Witness = null, WorkspaceTextBuffer? Buffer = null);
+        UnixWorkspaceSearchAnchor.FileWitness? Witness = null, WorkspaceTextBuffer? Buffer = null);
     private sealed record ScopedBuffer(string Relative, WorkspaceTextBuffer Buffer);
 
     private static async Task<DiskSource> ReadDiskSourceAsync(string root, string path, byte[] buffer,
-        CancellationToken cancellationToken, DarwinWorkspaceSearchAnchor? anchor = null, List<ScopedBuffer>? hints = null)
+        CancellationToken cancellationToken, UnixWorkspaceSearchAnchor? anchor = null, List<ScopedBuffer>? hints = null)
     {
         var read = 0;
         try
         {
             var relative = anchor?.GetRelativePath(path);
-            DarwinWorkspaceSearchAnchor.FileWitness witness = default;
+            UnixWorkspaceSearchAnchor.FileWitness witness = default;
             SafeFileHandle? retainedParent = null;
             await using var stream = anchor is null ? OpenDiskSource(root, path, cancellationToken) :
                 relative is not null ? anchor.OpenRead(relative, cancellationToken, out witness, out retainedParent) : null;
@@ -221,8 +221,8 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         }
     }
 
-    private static WorkspaceTextBuffer? ResolveScopedBuffer(DarwinWorkspaceSearchAnchor anchor, string relative,
-        DarwinWorkspaceSearchAnchor.FileWitness disk, List<ScopedBuffer> candidates, CancellationToken token)
+    private static WorkspaceTextBuffer? ResolveScopedBuffer(UnixWorkspaceSearchAnchor anchor, string relative,
+        UnixWorkspaceSearchAnchor.FileWitness disk, List<ScopedBuffer> candidates, CancellationToken token)
     {
         WorkspaceTextBuffer? match = null;
         foreach (var candidate in candidates)
@@ -256,7 +256,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         relative is not null && relative.Length > folder.Length + 1 && relative[folder.Length] == '/' &&
         relative.StartsWith(folder, comparison) ? relative[(folder.Length + 1)..] : null;
 
-    private sealed class AnchoredSearch(WorkspaceTextSearch owner, string root, DarwinWorkspaceSearchAnchor anchor) : IWorkspaceFolderSearchRoot
+    private sealed class AnchoredSearch(WorkspaceTextSearch owner, string root, UnixWorkspaceSearchAnchor anchor) : IWorkspaceFolderSearchRoot
     {
         public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
             IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken token) =>

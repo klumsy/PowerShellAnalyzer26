@@ -359,7 +359,7 @@ public sealed class ExplorerFindInFolderUiTests
     [AvaloniaFact]
     public async Task CaseOnlyRenameUsesOneVerifiedDirtyBufferAndNeverCreatesADuplicateTab()
     {
-        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+        if (!OperatingSystem.IsMacOS() || !WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
 
         var token = TestContext.Current.CancellationToken;
         using var files = new Folders();
@@ -396,6 +396,92 @@ public sealed class ExplorerFindInFolderUiTests
         Assert.Same(draft, vm.Documents.Single(document => document.SourcePath == file));
         Assert.True(draft.IsDirty);
         Assert.Equal("# disk needle", await File.ReadAllTextAsync(renamed, token));
+    }
+
+    [AvaloniaFact]
+    public async Task LinuxReleasesPinnedDescriptorsOnWorkspaceSwapAndViewModelDisposal()
+    {
+        if (!WorkspaceTextSearchTests.IsLinuxArm64) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var first = new Folders();
+        using var second = new Folders();
+        var file = first.Write("target/match.ps1", "# needle");
+        second.Write("target/match.ps1", "# next");
+        Assert.False(HoldsDescriptor(first.Root));
+        Assert.False(HoldsDescriptor(second.Root));
+        await using (var shell = await UiTestHost.LaunchMainWindowAsync())
+        {
+            await shell.ViewModel.OpenFolderAsync(first.Root, token);
+            Assert.True(HoldsDescriptor(first.Root));
+            var folder = Path.GetDirectoryName(file)!;
+            var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, folder));
+            Submit(search, "needle");
+            await UiTestHost.WaitForAsync(() => Results(search).ItemCount == 1);
+            Press(search, Key.Enter, PhysicalKey.Enter);
+            await WaitForPreviewAsync(search, "# needle", "needle");
+            Assert.True(HoldsDescriptor(first.Root));
+            Assert.False(HoldsDescriptor(folder));
+            Assert.False(HoldsDescriptor(file));
+            Press(search, Key.Escape, PhysicalKey.Escape);
+            await shell.ViewModel.OpenFolderAsync(second.Root, token);
+            Assert.False(HoldsDescriptor(first.Root));
+            Assert.True(HoldsDescriptor(second.Root));
+        }
+        Assert.False(HoldsDescriptor(second.Root));
+
+        static bool HoldsDescriptor(string path)
+        {
+            foreach (var name in Directory.EnumerateFileSystemEntries("/proc/self/fd"))
+            {
+                try
+                {
+                    if (new FileInfo(name).LinkTarget == path) return true;
+                }
+                catch (FileNotFoundException) { }
+            }
+            return false;
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("WorkspaceSearchMatchCase")]
+    [InlineData("WorkspaceSearchQuery")]
+    [InlineData(null)]
+    public async Task PendingPreviewPublishesWithoutReclaimingFocus(string? focusTarget)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        var file = files.Write("target/match.ps1", "# needle");
+        var service = new GatedSearch(file);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceTextSearch>(service));
+        await shell.ViewModel.OpenFolderAsync(files.Root, token);
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, Path.GetDirectoryName(file)!));
+        var list = Results(search);
+        Submit(search, "needle");
+        Assert.Single(service.Scans).Complete();
+        await UiTestHost.WaitForAsync(() => list.ContainerFromIndex(0) is { Bounds.Height: > 0 });
+        var row = Assert.IsType<ListBoxItem>(list.ContainerFromIndex(0));
+        Assert.True(row.Focus(NavigationMethod.Tab));
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => service.Reads.Count == 1);
+
+        var target = UiTestHost.FindRequiredDescendant<Control>(search, focusTarget ?? "WorkspaceSearchQuery");
+        Assert.True(target.Focus(NavigationMethod.Tab));
+        if (focusTarget is null)
+        {
+            // Moving away and back must also retire the original focus grant.
+            target = row;
+            Assert.True(target.Focus(NavigationMethod.Tab));
+        }
+
+        service.Reads[0].Completion.SetResult("# needle");
+        var preview = UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchPreview");
+        await UiTestHost.WaitForAsync(() => preview.IsEffectivelyVisible && preview.Text == "# needle");
+        Assert.Same(target, search.FocusManager!.GetFocusedElement());
+        Assert.Equal("needle", Assert.IsType<WorkspaceTextSearchViewModel>(search.DataContext).Query);
+        Assert.False(Assert.IsType<WorkspaceTextSearchViewModel>(search.DataContext).MatchCase);
     }
 
     [AvaloniaFact]

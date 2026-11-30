@@ -5,9 +5,9 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Infrastructure;
 
-// The ABI below is deliberately limited to the macOS arm64 SDK. No path-based scoped fallback.
-internal sealed class DarwinWorkspaceSearchAnchor(
-    SafeFileHandle root, string logicalRoot, string canonicalRoot, DarwinWorkspaceSearchAnchor.FileId id) : IDisposable
+// The native backends are enabled only for their verified arm64 ABIs. No path-based scoped fallback.
+internal sealed class UnixWorkspaceSearchAnchor(
+    SafeFileHandle root, string logicalRoot, string canonicalRoot, UnixWorkspaceSearchAnchor.FileId id) : IDisposable
 {
     private const int ReadFlags = 0x4 | 0x01000000; // O_NONBLOCK | O_CLOEXEC
     private const int NoFollow = 0x100;
@@ -21,23 +21,31 @@ internal sealed class DarwinWorkspaceSearchAnchor(
     private const byte RegularEntry = 8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly object _gate = new();
+    private bool _disposed;
 
-    internal static DarwinWorkspaceSearchAnchor? Capture(string path, CancellationToken token)
+    internal static UnixWorkspaceSearchAnchor? Capture(string path, CancellationToken token)
     {
-        if (!OperatingSystem.IsMacOS() || RuntimeInformation.ProcessArchitecture != Architecture.Arm64) return null;
+        if (RuntimeInformation.ProcessArchitecture != Architecture.Arm64 ||
+            !(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())) return null;
         token.ThrowIfCancellationRequested();
         var logical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var handle = OpenPath(logical, DirectoryFlag);
         try
         {
-            if (GetStat(handle) is not { } stat) return null;
-            var resolved = new byte[PathMax];
+            if (GetStat(handle) is not { } stat || (stat.Mode & TypeMask) != 0x4000) return null;
+            var resolved = new byte[OperatingSystem.IsLinux() ? LinuxWorkspaceSearchNative.PathMax : PathMax];
             if (RealPath(logical, resolved) == IntPtr.Zero) return null;
             var length = Array.IndexOf(resolved, (byte)0);
             if (length <= 0) return null;
             var canonical = Utf8.GetString(resolved, 0, length);
-            var anchor = new DarwinWorkspaceSearchAnchor(handle, logical, canonical, stat.Identity);
+            var anchor = new UnixWorkspaceSearchAnchor(handle, logical, canonical, stat.Identity);
             anchor.CheckCurrent(token);
+            if (OperatingSystem.IsLinux())
+            {
+                // Probe the exact scoped resolution flags before offering the feature (including seccomp).
+                using var scoped = anchor.OpenDirectory(string.Empty, token);
+                if (GetStat(scoped)?.Identity != stat.Identity) return null;
+            }
             handle = null!;
             return anchor;
         }
@@ -54,7 +62,7 @@ internal sealed class DarwinWorkspaceSearchAnchor(
     internal void CheckCurrent(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (root.IsClosed) throw new IOException("The workspace search root was retired.");
+        if (Volatile.Read(ref _disposed)) throw new IOException("The workspace search root was retired.");
         using var logical = OpenPath(logicalRoot, DirectoryFlag);
         using var canonical = OpenPath(canonicalRoot, DirectoryFlag | NoSymlinksInPath);
         if (GetStat(logical)?.Identity != id || GetStat(canonical)?.Identity != id)
@@ -77,11 +85,14 @@ internal sealed class DarwinWorkspaceSearchAnchor(
         try
         {
             if (GetStat(parent) is not { } directory) return null;
-            var file = OpenAt(parent, Path.GetFileName(relative), flags: 0);
+            var file = OperatingSystem.IsLinux()
+                ? OpenLinuxRelative(relative, LinuxWorkspaceSearchNative.OpenRegular, token)
+                : OpenAt(parent, Path.GetFileName(relative), flags: 0);
             try
             {
                 if (GetStat(file) is not { } attributes || (attributes.Mode & TypeMask) != RegularFile) return null;
-                witness = new(new(attributes.Identity, directory.Identity), FPathConf(parent, CaseSensitive) == 0);
+                witness = new(new(attributes.Identity, directory.Identity),
+                    OperatingSystem.IsMacOS() && FPathConf(parent, CaseSensitive) == 0);
                 var stream = new FileStream(file, FileAccess.Read);
                 retainedParent = parent;
                 parent = null!;
@@ -177,17 +188,32 @@ internal sealed class DarwinWorkspaceSearchAnchor(
                     if (Marshal.GetLastPInvokeError() != 0) throw new IOException("Could not enumerate the selected folder.");
                     yield break;
                 }
-                // Darwin arm64 struct dirent: reclen at 16, namlen at 18, type at 20, name at 21.
-                var length = (ushort)Marshal.ReadInt16(entry, 18);
-                if (length == 0 || length >= PathMax || 21 + length >= (ushort)Marshal.ReadInt16(entry, 16))
+                var linux = OperatingSystem.IsLinux();
+                // Both layouts have reclen at 16. Linux arm64 dirent64 uses a NUL-terminated name.
+                var nameOffset = linux ? 19 : 21;
+                var room = (ushort)Marshal.ReadInt16(entry, 16) - nameOffset;
+                if (room <= 0 || room > (linux ? LinuxWorkspaceSearchNative.PathMax : PathMax)) continue;
+                var length = linux ? LinuxNameLength(entry, room) : (ushort)Marshal.ReadInt16(entry, 18);
+                if (length <= 0 || length >= room)
                     continue;
                 var bytes = new byte[length];
-                Marshal.Copy(IntPtr.Add(entry, 21), bytes, 0, length);
+                Marshal.Copy(IntPtr.Add(entry, nameOffset), bytes, 0, length);
                 string name;
                 try { name = Utf8.GetString(bytes); }
                 catch (DecoderFallbackException) { continue; }
-                if (name is not ("." or "..") && !name.Contains('/') && !name.Contains('\0'))
-                    yield return (name, Marshal.ReadByte(entry, 20));
+                if (name is "." or ".." || name.Contains('/') || name.Contains('\0')) continue;
+                var kind = Marshal.ReadByte(entry, linux ? 18 : 20);
+                if (linux && kind == 0)
+                {
+                    using var metadata = OpenLinuxRelative(Path.Combine(relative, name), LinuxWorkspaceSearchNative.OpenMetadata, token);
+                    kind = (GetStat(metadata)?.Mode & TypeMask) switch
+                    {
+                        0x4000 => DirectoryEntry,
+                        RegularFile => RegularEntry,
+                        _ => 0
+                    };
+                }
+                yield return (name, kind);
             }
         }
         finally
@@ -198,11 +224,14 @@ internal sealed class DarwinWorkspaceSearchAnchor(
 
     private SafeFileHandle OpenDirectory(string relative, CancellationToken token)
     {
+        if (OperatingSystem.IsLinux())
+            return OpenLinuxRelative(relative.Length == 0 ? "." : relative, LinuxWorkspaceSearchNative.OpenDirectory, token);
+
         SafeFileHandle handle;
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
-            handle = root.IsClosed ? new SafeFileHandle(new IntPtr(-1), true) : OpenAt(root, ".", DirectoryFlag);
+            handle = _disposed ? new SafeFileHandle(new IntPtr(-1), true) : OpenAt(root, ".", DirectoryFlag);
         }
 
         try
@@ -225,22 +254,61 @@ internal sealed class DarwinWorkspaceSearchAnchor(
         }
     }
 
+    private SafeFileHandle OpenLinuxRelative(string relative, Func<int, string, SafeFileHandle> open, CancellationToken token)
+    {
+        var retained = false;
+        try
+        {
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_disposed) return new SafeFileHandle(new IntPtr(-1), true);
+                root.DangerousAddRef(ref retained);
+            }
+            // The UI can retire the workspace without waiting on a native path lookup.
+            return open(root.DangerousGetHandle().ToInt32(), relative);
+        }
+        finally
+        {
+            if (retained) root.DangerousRelease();
+        }
+    }
+
+    private static int LinuxNameLength(IntPtr entry, int room)
+    {
+        for (var length = 0; length < room; length++)
+        {
+            if (Marshal.ReadByte(entry, 19 + length) == 0) return length;
+        }
+        return -1;
+    }
+
     public void Dispose()
     {
-        lock (_gate) root.Dispose();
+        lock (_gate)
+        {
+            if (_disposed) return;
+            Volatile.Write(ref _disposed, true);
+            root.Dispose();
+        }
     }
 
     // Darwin rejects O_NOFOLLOW and O_NOFOLLOW_ANY together.
     private static SafeFileHandle OpenPath(string path, int flags) =>
-        new((IntPtr)NativeOpen(path, ReadFlags | flags | ((flags & NoSymlinksInPath) == 0 ? NoFollow : 0)), ownsHandle: true);
+        OperatingSystem.IsLinux()
+            ? LinuxWorkspaceSearchNative.OpenAbsolute(path, (flags & DirectoryFlag) != 0, (flags & NoSymlinksInPath) != 0)
+            : new((IntPtr)NativeOpen(path, ReadFlags | flags | ((flags & NoSymlinksInPath) == 0 ? NoFollow : 0)), ownsHandle: true);
     private static SafeFileHandle OpenAt(SafeFileHandle parent, string name, int flags) =>
         new((IntPtr)NativeOpenAt(parent, name, ReadFlags | NoFollow | flags), ownsHandle: true);
-    private static DarwinStat? GetStat(SafeFileHandle handle) =>
-        !handle.IsInvalid && FStat(handle, out var stat) == 0 ? stat : null;
+    private static FileStat? GetStat(SafeFileHandle handle) =>
+        handle.IsInvalid ? null : OperatingSystem.IsLinux()
+            ? LinuxWorkspaceSearchNative.ReadStat(handle)
+            : FStat(handle, out var stat) == 0 ? new FileStat(new(unchecked((uint)stat.Device), stat.Inode), stat.Mode) : null;
 
-    internal readonly record struct FileId(int Device, ulong Inode);
-    internal sealed record DarwinFileIdentity(FileId File, FileId Parent) : WorkspaceSearchFileIdentity;
-    internal readonly record struct FileWitness(DarwinFileIdentity Identity, bool CaseInsensitive);
+    internal readonly record struct FileId(ulong Device, ulong Inode);
+    internal readonly record struct FileStat(FileId Identity, ushort Mode);
+    internal sealed record UnixFileIdentity(FileId File, FileId Parent) : WorkspaceSearchFileIdentity;
+    internal readonly record struct FileWitness(UnixFileIdentity Identity, bool CaseInsensitive);
 
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private struct DarwinStat
@@ -248,7 +316,6 @@ internal sealed class DarwinWorkspaceSearchAnchor(
         [FieldOffset(0)] public int Device;
         [FieldOffset(4)] public ushort Mode;
         [FieldOffset(8)] public ulong Inode;
-        public readonly FileId Identity => new(Device, Inode);
     }
 
     [DllImport("libc", EntryPoint = "realpath")]

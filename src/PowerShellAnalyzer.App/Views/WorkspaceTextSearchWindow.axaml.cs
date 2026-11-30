@@ -10,11 +10,14 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class WorkspaceTextSearchWindow : Window
 {
     private readonly CancellationTokenSource _lifetime = new();
+    private long _focusRevision;
 
     public WorkspaceTextSearchWindow()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(GotFocusEvent, (_, _) => _focusRevision++, RoutingStrategies.Bubble, handledEventsToo: true);
+        Deactivated += (_, _) => _focusRevision++;
         Opened += (_, _) => WorkspaceSearchQuery.Focus();
         Closed += (_, _) =>
         {
@@ -84,7 +87,16 @@ public partial class WorkspaceTextSearchWindow : Window
         if (DataContext is WorkspaceTextSearchViewModel viewModel)
         {
             var token = _lifetime.Token;
-            var action = await viewModel.OpenSelectedAsync(token);
+            var origin = FocusManager?.GetFocusedElement();
+            var revision = _focusRevision;
+            var request = viewModel.OpenSelectedAsync(token);
+            if (ReferenceEquals(origin, WorkspaceSearchOpenButton) && !WorkspaceSearchOpenButton.IsEnabled)
+            {
+                // Disablement can move the button's focus synchronously, before input can interleave.
+                origin = FocusManager?.GetFocusedElement();
+                revision = _focusRevision;
+            }
+            var action = await request;
             if (token.IsCancellationRequested) return;
             if (action?.Activation is not null || !viewModel.IsCurrent)
             {
@@ -92,10 +104,12 @@ public partial class WorkspaceTextSearchWindow : Window
             }
             else if (action?.Preview is { } preview && ReferenceEquals(viewModel.Preview, preview))
             {
-                WorkspaceSearchPreview.Focus();
                 WorkspaceSearchPreview.CaretIndex = preview.MatchStart + preview.MatchLength;
                 WorkspaceSearchPreview.SelectionStart = preview.MatchStart;
                 WorkspaceSearchPreview.SelectionEnd = preview.MatchStart + preview.MatchLength;
+                // A completed read may publish without reclaiming focus from a newer interaction.
+                if (revision == _focusRevision && ReferenceEquals(origin, FocusManager?.GetFocusedElement()))
+                    WorkspaceSearchPreview.Focus();
             }
         }
     }
