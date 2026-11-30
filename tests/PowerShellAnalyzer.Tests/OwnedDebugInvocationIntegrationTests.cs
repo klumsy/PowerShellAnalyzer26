@@ -8,6 +8,192 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Theory]
+    [InlineData(BreakpointHitMode.Exactly, new[] { 2 })]
+    [InlineData(BreakpointHitMode.AtLeast, new[] { 2, 3, 4, 5 })]
+    [InlineData(BreakpointHitMode.Multiple, new[] { 2, 4 })]
+    public async Task OwnedHitRulesStartFreshEachLaunchAndNeverChangeTheWorkbench(BreakpointHitMode mode, int[] expectedHits)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("foreach ($item in 1..5) {\n    $item\n}\n");
+        var filter = new BreakpointHitFilter(mode, 2);
+        await using var workbench = new PowerShellSession("hit-rule-workbench");
+        var point = await workbench.AddLineBreakpointAsync(script.Path, 2, token);
+        Assert.True(await workbench.SetLineBreakpointPolicyAsync(point.Id, null, filter, token));
+        var ordinaryEvents = await workbench.ExecuteAsync(new ExecutionRequest($"& '{script.Path.Replace("'", "''")}'"), token);
+        await foreach (var item in ordinaryEvents.ReadAllAsync(token))
+        {
+            if (item is DebuggerStoppedEvent stopped)
+            {
+                Assert.True(await workbench.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, stopped.StopInfo.StopId, token));
+            }
+        }
+        var original = Assert.Single(workbench.GetBreakpointSnapshot());
+        var nativeOriginal = workbench.NativeRunspace.Debugger.GetBreakpoint(original.Id);
+        Assert.Equal(5, original.HitCount);
+
+        await using var owner = new PowerShellSession("private-hit-rule");
+        var previousId = original.Id;
+        for (var launch = 0; launch < 2; launch++)
+        {
+            var invocation = Prepare(owner, script, new(2, filter));
+            var lease = Acquire(owner, invocation);
+            var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+            var entry = await ReadStopAsync(events, token);
+            Assert.Empty(entry.Breakpoints);
+            var initial = Assert.Single(owner.GetBreakpointSnapshot());
+            Assert.Equal(0, initial.HitCount);
+            Assert.Equal(filter, initial.HitFilter);
+            Assert.NotEqual(previousId, initial.Id);
+            previousId = initial.Id;
+            Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+            foreach (var count in expectedHits)
+            {
+                var hit = await ReadStopAsync(events, token);
+                Assert.True(hit.WasOwnedScriptBreakpoint);
+                Assert.Equal((script.Path, 2, 5), (hit.ScriptPath, hit.Line, hit.Column));
+                var bound = Assert.Single(hit.Breakpoints);
+                Assert.Equal((initial.Id, count, filter, false), (bound.Id, bound.HitCount, bound.HitFilter, bound.HasCustomAction));
+                Assert.Contains(hit.Locals, local => local.Name == "item" && Equals(local.RawValue, count));
+                Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
+            }
+            var result = await FinishAsync(events, token);
+            Assert.Empty(result.Errors);
+            Assert.Equal(new object[] { 1, 2, 3, 4, 5 }, result.OutputObjects);
+            Assert.Empty(owner.GetBreakpointSnapshot());
+        }
+
+        Assert.Equal(original, Assert.Single(workbench.GetBreakpointSnapshot()));
+        Assert.Same(nativeOriginal, workbench.NativeRunspace.Debugger.GetBreakpoint(original.Id));
+    }
+
+    [Fact]
+    public async Task SteppingOntoAHitRuleDoesNotConsumeAnActionDispatch()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("foreach ($item in 1..3) {\n    $item\n}\n");
+        await using var owner = new PowerShellSession("private-hit-rule-step");
+        var invocation = Prepare(owner, script, new(2, new(BreakpointHitMode.Exactly, 1)));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var step = await ReadStopAsync(events, token);
+        for (var attempts = 0; attempts < 4 && step.Line != 2; attempts++)
+        {
+            Assert.True(lease.TryResume(step.StopId, DebugResumeActionKind.StepInto));
+            step = await ReadStopAsync(events, token);
+        }
+        Assert.Equal(2, step.Line);
+        Assert.False(step.WasOwnedScriptBreakpoint);
+        Assert.Empty(step.Breakpoints);
+        Assert.Equal(0, Assert.Single(owner.GetBreakpointSnapshot()).HitCount);
+        Assert.True(lease.TryResume(step.StopId, DebugResumeActionKind.Continue));
+        var hit = await ReadStopAsync(events, token);
+        Assert.True(hit.WasOwnedScriptBreakpoint);
+        Assert.Equal(1, Assert.Single(hit.Breakpoints).HitCount);
+        Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
+        Assert.Empty((await FinishAsync(events, token)).Errors);
+    }
+
+    [Fact]
+    public async Task HitRuleWithoutAccessToTheGuardDoesNotBecomeAnUnconditionalStop()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n'unverified target'\n");
+        await using var owner = new PowerShellSession("private-hit-rule-limited-language");
+        var invocation = Prepare(owner, script, new(3, new(BreakpointHitMode.Exactly, 1)));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var result = await FinishAsync(events, token);
+        Assert.Contains("could not verify the saved-source breakpoint at line 3", result.DebugSourceError);
+        Assert.True(result.WasStopped);
+        Assert.Equal("entry", Assert.Single(result.OutputObjects));
+    }
+
+    [Fact]
+    public async Task AFilteredOutHitDoesNotOverwriteTheScriptsLastCommandStatus()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("Write-Error 'expected failure' -ErrorAction SilentlyContinue\n$?\n");
+        await using var owner = new PowerShellSession("private-hit-rule-status");
+        var invocation = Prepare(owner, script, new(2, new(BreakpointHitMode.AtLeast, 2)));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var result = await FinishAsync(events, token);
+        Assert.Null(result.DebugSourceError);
+        Assert.False(Assert.IsType<bool>(Assert.Single(result.OutputObjects)));
+    }
+
+    [Theory]
+    [InlineData(BreakpointHitMode.Exactly, false)]
+    [InlineData(BreakpointHitMode.AtLeast, false)]
+    [InlineData(BreakpointHitMode.Multiple, false)]
+    [InlineData(BreakpointHitMode.Exactly, true)]
+    public async Task ReplacementMustBeVerifiedOnANonqualifyingHitUnlessDetachWon(BreakpointHitMode mode, bool detach)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var gate = new DebuggerPauseTestGate();
+        using var script = new Script($"'entry'\n    'original target'\n{gate.Call}\n& $PSCommandPath\n'outer tail'\n");
+        await using var owner = new PowerShellSession("private-hit-rule-replacement");
+        var invocation = Prepare(owner, script, new(2, new(mode, 3)));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        var id = Assert.Single(owner.GetBreakpointSnapshot()).Id;
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        try
+        {
+            await gate.Entered.WaitAsync(token);
+            var native = owner.NativeRunspace.Debugger.GetBreakpoint(id);
+            Assert.Equal(1, native.HitCount);
+            var laterNativeStops = 0;
+            owner.NativeRunspace.Debugger.DebuggerStop += (_, args) =>
+            {
+                if (args.Breakpoints.Any(point => ReferenceEquals(point, native)))
+                {
+                    Interlocked.Increment(ref laterNativeStops);
+                }
+            };
+            await File.WriteAllTextAsync(script.Path, "'replacement entry'\n    'replacement target'\n", token);
+            if (detach)
+            {
+                Assert.True(lease.TryDetach(null));
+                Assert.Equal(OwnedDebugLeaseEnd.Detached, await lease.Completion.WaitAsync(token));
+            }
+            gate.Release();
+
+            var result = await FinishAsync(events, token);
+            Assert.Equal(2, native.HitCount); // The SDK incremented, even when the lease was retired.
+            if (detach)
+            {
+                Assert.Equal(0, Volatile.Read(ref laterNativeStops));
+                Assert.Null(result.DebugSourceError);
+                Assert.False(result.WasStopped);
+                Assert.Equal(new object[] { "entry", "original target", "replacement entry", "replacement target", "outer tail" },
+                    result.OutputObjects);
+            }
+            else
+            {
+                Assert.Equal(1, Volatile.Read(ref laterNativeStops));
+                Assert.Contains("could not verify the saved-source breakpoint at line 2", result.DebugSourceError);
+                Assert.True(result.WasStopped);
+                Assert.Equal(new object[] { "entry", "original target", "replacement entry" }, result.OutputObjects);
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ImportedBreakpointRequiresLiveSourceAndNeverParksAfterDetach(bool reenterReplacement)
@@ -21,7 +207,7 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var original = await workbench.AddLineBreakpointAsync(script.Path, 2, token);
         await using var owner = new PowerShellSession("private-breakpoints");
         var invitation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
-            reenterReplacement ? [2] : [2, 3]));
+            reenterReplacement ? [new(2)] : [new(2), new(3)]));
         var lease = Acquire(owner, invitation);
         var events = await owner.ExecuteOwnedDebugInvocationAsync(invitation, token);
         var entry = await ReadStopAsync(events, token);
@@ -213,8 +399,10 @@ public sealed class OwnedDebugInvocationIntegrationTests
         }
     }
 
-    [Fact]
-    public async Task DetachDuringNativeSnapshotConstructionPreventsStopPublication()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DetachDuringNativeSnapshotConstructionPreventsStopPublication(bool importedHitRule)
     {
         using var deadline = Deadline();
         var token = deadline.Token;
@@ -228,13 +416,16 @@ public sealed class OwnedDebugInvocationIntegrationTests
             }
             """), token);
         Assert.Empty((await FinishAsync(setup, token)).Errors);
-        await owner.AddLineBreakpointAsync(script.Path, 2, token);
-        var invitation = Prepare(owner, script);
+        if (!importedHitRule)
+        {
+            await owner.AddLineBreakpointAsync(script.Path, 2, token);
+        }
+        var invitation = importedHitRule ? Prepare(owner, script, new(2, new(BreakpointHitMode.Exactly, 1))) : Prepare(owner, script);
         var lease = Acquire(owner, invitation);
         try
         {
             var events = await owner.ExecuteOwnedDebugInvocationAsync(invitation, token);
-            var first = await ReadEntryAsync(events, token);
+            var first = await ReadStopAsync(events, token);
             Assert.True(lease.TryResume(first.StopId, DebugResumeActionKind.Continue));
             Assert.IsType<DebuggerResumedEvent>(await events.ReadAsync(token));
             await gate.Entered.WaitAsync(token);
@@ -388,6 +579,9 @@ public sealed class OwnedDebugInvocationIntegrationTests
 
     private static OwnedDebugInvocation Prepare(PowerShellSession session, Script script) =>
         Assert.IsType<OwnedDebugInvocation>(session.PrepareOwnedDebugInvocation(script.Path, script.Text));
+
+    private static OwnedDebugInvocation Prepare(PowerShellSession session, Script script, OwnedScriptBreakpoint breakpoint) =>
+        Assert.IsType<OwnedDebugInvocation>(session.PrepareOwnedDebugInvocation(script.Path, script.Text, [breakpoint]));
 
     private static OwnedDebugLease Acquire(PowerShellSession session, OwnedDebugInvocation invocation) =>
         Assert.IsType<OwnedDebugLease>(session.TryAcquireOwnedDebugLease(invocation, invocation.Identity));

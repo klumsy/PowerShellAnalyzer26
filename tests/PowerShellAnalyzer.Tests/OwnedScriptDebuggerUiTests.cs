@@ -17,9 +17,10 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
-    public async Task ContinueHitsOnlyPlainAdmittedBreakpointsAndShowsTheVerifiedLocation()
+    public async Task ContinueHitsVerifiedPlainAndHitRuleBreakpointsButNeverCopiesConditionsOrTrace()
     {
-        using var files = new ScriptFile("'entry'\n'disabled'\n'condition'\n'hit rule'\n'logpoint'\n'plain'\n'tail'\n");
+        using var files = new ScriptFile("'entry'\n'disabled'\n'condition'\n'combined'\n'logpoint'\n'plain'\n" +
+            "foreach ($item in 1..3) {\n    \"reading $item\"\n}\n 'tail'\n");
         var token = TestContext.Current.CancellationToken;
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
@@ -29,11 +30,16 @@ public sealed class OwnedScriptDebuggerUiTests
         {
             await ToggleLineAsync(vm, line);
         }
+        await ToggleLineAsync(vm, 8);
         var sourcePoints = runspace.Session.GetBreakpointSnapshot().ToDictionary(point => point.Line);
         Assert.True(await runspace.Session.SetLineBreakpointConditionAsync(sourcePoints[3].Id, "$true", token));
-        Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(sourcePoints[4].Id, null,
+        var quotedMarker = files.ReleasePath.Replace("'", "''", StringComparison.Ordinal);
+        Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(sourcePoints[4].Id,
+            $"$([IO.File]::WriteAllText('{quotedMarker}', 'unexpected condition'); $false)",
             new BreakpointHitFilter(BreakpointHitMode.Exactly, 1), token));
         Assert.True(await runspace.Session.SetLineBreakpointTracepointAsync(sourcePoints[5].Id, new("should not copy", []), token));
+        Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(sourcePoints[8].Id, null,
+            new BreakpointHitFilter(BreakpointHitMode.Multiple, 2), token));
         var (window, debugger) = OpenOwned(shell.Window);
         Assert.True(await runspace.Session.SetBreakpointEnabledAsync(sourcePoints[2].Id, false, token));
 
@@ -48,8 +54,19 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.All(runspace.Session.GetBreakpointSnapshot(), point => Assert.Equal(0, point.HitCount));
         Assert.False(runspace.IsDebuggerStopped);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-owned-workspace-breakpoint.png", shell.ContentRoot)));
+        var plain = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != plain);
+        Assert.StartsWith($"{Path.GetFileName(files.Path)}:8:", debugger.Location);
+        Assert.Contains("hit 2, rule: every 2 hits", debugger.Notice);
+        await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<TextBlock>()
+            .Any(text => text.Text?.Contains("hit 2, rule: every 2 hits", StringComparison.Ordinal) == true));
+        Assert.Contains("reading 1", debugger.Output);
+        Assert.DoesNotContain("reading 2", debugger.Output);
+        Assert.All(runspace.Session.GetBreakpointSnapshot(), point => Assert.Equal(0, point.HitCount));
         Click(window, Button(window, "OwnedDebugContinue"));
         await UiTestHost.WaitForAsync(() => debugger.Status == "Completed" && debugger.Output.Contains("tail"));
+        Assert.False(File.Exists(files.ReleasePath));
     }
 
     [AvaloniaTheory]
@@ -452,7 +469,7 @@ public sealed class OwnedScriptDebuggerUiTests
         public CancellationToken OwnerToken { get; private set; }
         public bool HoldDisposal { get; init; }
 
-        public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, IReadOnlyList<int> breakpointLines,
+        public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, IReadOnlyList<OwnedScriptBreakpoint> breakpoints,
             CancellationToken ownerCancellation)
         {
             OwnerToken = ownerCancellation;

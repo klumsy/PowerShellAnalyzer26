@@ -73,7 +73,7 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(SelectedRunspace, owner) && Runspaces.Contains(owner) && !ToggleBreakpointCommand.IsRunning &&
             !_documentFileOperationInProgress;
 
-        async Task<IReadOnlyList<int>?> CaptureBreakpointsAsync(CancellationToken token)
+        async Task<IReadOnlyList<OwnedScriptBreakpoint>?> CaptureBreakpointsAsync(CancellationToken token)
         {
             if (owner is null || !CanCaptureOwner() || owner.Session.CaptureBreakpointEditContext(null) is not { } context)
             {
@@ -94,9 +94,10 @@ public sealed partial class MainWindowViewModel
             return snapshot.Where(point => point.Kind == BreakpointKind.Line && PathsEqual(point.Path, path))
                 .GroupBy(point => point.Line).Where(group => group.Count() == 1).Select(group => group.Single())
                 .Where(point => point is { IsWorkspaceOwned: true, Enabled: true, IsMuted: false, IsBindingSuppressed: false,
-                    Column: 0, HasCustomAction: false, Condition: null, HitFilter: null, Tracepoint: null } &&
+                    Column: 0, HasCustomAction: false, Condition: null, Tracepoint: null } &&
+                    point.HitFilter is not { IsValid: false } &&
                     witnesses.TryGetValue(point.Id, out var line) && point.Line == line)
-                .Select(point => point.Line).Order().ToArray();
+                .OrderBy(point => point.Line).Select(point => new OwnedScriptBreakpoint(point.Line, point.HitFilter)).ToArray();
         }
     }
 }

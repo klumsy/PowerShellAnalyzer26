@@ -1492,15 +1492,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     return;
                 }
 
-                var imported = ownedInvocation.NativeBreakpoints.FirstOrDefault(point =>
-                    eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, point)));
+                var imported = ownedInvocation.NativeBreakpoints.FirstOrDefault(binding =>
+                    eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point)));
                 if (imported is not null)
                 {
-                    if (!IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported))
+                    if ((imported.HitFilter is not null && imported.AdmittedHitCount != imported.Point.HitCount) ||
+                        !IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported.Point))
                     {
                         // A native path match can be a different version loaded by this script.
                         // Fail this owned run explicitly rather than losing a concurrent Step or parking on stale text.
-                        var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {imported.Line}.";
+                        var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {imported.Point.Line}.";
                         ownedInvocation.SourceVerificationError = sourceError;
                         eventArgs.ResumeAction = DebuggerResumeAction.Stop;
                         _wasStoppedInDebugger = true;
@@ -1508,6 +1509,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         WriteEvent(writer, new ErrorReceivedEvent(sourceError, DateTimeOffset.UtcNow));
                         return;
                     }
+                    imported.AdmittedHitCount = null;
                     stopInfo = stopInfo with { WasOwnedScriptBreakpoint = true };
                 }
 

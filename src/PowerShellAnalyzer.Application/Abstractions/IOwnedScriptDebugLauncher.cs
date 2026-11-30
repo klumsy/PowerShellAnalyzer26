@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.Application.Abstractions;
 public interface IOwnedScriptDebugLauncher
 {
     Task<IOwnedScriptDebugInvocation> LaunchAsync(string sourcePath, string expectedSource,
-        IReadOnlyList<int> breakpointLines, CancellationToken ownerCancellation);
+        IReadOnlyList<OwnedScriptBreakpoint> breakpoints, CancellationToken ownerCancellation);
 }
 
 public interface IOwnedScriptDebugInvocation : IAsyncDisposable
