@@ -14,6 +14,35 @@ public sealed class DraftEnumImplicitPositionCompletionTests
     private const string Enum = "enum PsaImplicitDraftTint { PsaBrown; PsaBronze; PsaGrey }\n";
 
     [Theory]
+    [InlineData("Set-Alias -Name Set-PsaAliasTint -Value Write-PsaAliasText", true, true)]
+    [InlineData("sal Set-PsaAliasTint Write-PsaAliasText", true, true)]
+    [InlineData("Microsoft.PowerShell.Utility\\New-Alias -Name:'Set-PsaAliasTint' -Value Write-PsaAliasText", true, true)]
+    [InlineData("Set-Alias -Value Write-PsaAliasText -Name $aliasName", true, false)]
+    [InlineData("Set-Alias -Name OtherPsaAlias -Value Write-PsaAliasText", false, true)]
+    public async Task DraftAliasWritesCannotRedirectProvenEnumCompletion(string alias, bool shadows, bool executeEvidence)
+    {
+        var definition = Enum + """
+            function Set-PsaAliasTint { param([PsaImplicitDraftTint]$Label) "enum:$Label" }
+            function Write-PsaAliasText { param([string]$Label) "text:$Label" }
+            """;
+        await using var session = new PowerShellSession("draft-alias-enum-values");
+        foreach (var argument in new[] { "PsaBr^Typo", "-Label PsaBr^Typo" })
+        {
+            var (source, caret) = Unmark($"{definition}\n{alias}\nSet-PsaAliasTint {argument}");
+            var baseline = NativeRows(session, source, caret);
+            Assert.Empty(baseline);
+            var rows = await session.CompleteEditorAsync(source, caret, Token);
+            Assert.Equal(shadows ? [] : new[] { "PsaBronze", "PsaBrown" }, rows.Select(row => row.CompletionText));
+        }
+
+        if (executeEvidence)
+        {
+            var output = await ExecuteAsync(session, $"{Evidence(definition)}\n{alias}\nSet-PsaAliasTint PsaBronze");
+            Assert.Equal(shadows ? "text:PsaBronze" : "enum:PsaBronze", Assert.Single(output));
+        }
+    }
+
+    [Theory]
     [InlineData("", false)]
     [InlineData("", true)]
     [InlineData("[CmdletBinding()]", false)]

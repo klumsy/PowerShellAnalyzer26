@@ -42,8 +42,9 @@ internal static class DraftEnumValueCompletion
             command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Extent.Text != name.Value || !CommandSignatureContext.IsBareName(name.Value) ||
             EditorDraftScope.HasUncertainParameters(command) ||
-            script.Find(node => node is CommandAst { InvocationOperator: TokenKind.Dot } &&
-                node.Extent.StartOffset < command.Extent.StartOffset, searchNestedScriptBlocks: true) is not null ||
+            script.Find(node => node is CommandAst earlier && earlier.Extent.StartOffset < command.Extent.StartOffset &&
+                (earlier.InvocationOperator == TokenKind.Dot || MayWriteDraftAlias(earlier, name.Value)),
+                searchNestedScriptBlocks: true) is not null ||
             CommandSignatureContext.FindDraftFunction(script, command, name.Value, tokens, errors) is not { } function)
         {
             return baseline;
@@ -81,6 +82,54 @@ internal static class DraftEnumValueCompletion
         string? DescribeDeclaredType(TypeName simpleName) =>
             simpleName.AssemblyName is null or "" && simpleName.Extent.Text == simpleName.Name &&
             declaredEnums.TryGetValue(simpleName.Name, out var found) ? found.Name : null;
+    }
+
+    private static bool MayWriteDraftAlias(CommandAst command, string target)
+    {
+        if (command.GetCommandName() is not { } qualified)
+        {
+            return false;
+        }
+
+        var spelling = qualified[(qualified.LastIndexOf('\\') + 1)..];
+        if (Names.Equals(spelling, "Import-Alias") || Names.Equals(spelling, "ipal"))
+        {
+            return true;
+        }
+        if (!Names.Equals(spelling, "Set-Alias") && !Names.Equals(spelling, "New-Alias") &&
+            !Names.Equals(spelling, "sal") && !Names.Equals(spelling, "nal"))
+        {
+            return false;
+        }
+
+        // An earlier alias may win over the draft function. A statically different Name
+        // is safe; do not guess abbreviations, splats, or computed names.
+        ExpressionAst? aliasName = null;
+        var elements = command.CommandElements;
+        for (var index = 1; index < elements.Count; index++)
+        {
+            if (elements[index] is VariableExpressionAst { Splatted: true })
+            {
+                return true;
+            }
+            if (elements[index] is not CommandParameterAst parameter ||
+                !"Name".StartsWith(parameter.ParameterName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (aliasName is not null || !Names.Equals(parameter.ParameterName, "Name"))
+            {
+                return true;
+            }
+            aliasName = parameter.Argument ?? (index + 1 < elements.Count ? elements[index + 1] as ExpressionAst : null);
+            if (aliasName is null)
+            {
+                return true;
+            }
+        }
+
+        aliasName ??= elements.Count > 1 ? elements[1] as StringConstantExpressionAst : null;
+        return aliasName is not StringConstantExpressionAst literal || Names.Equals(literal.Value, target);
     }
 
     private static Dictionary<string, DeclaredEnum> FindEnums(ScriptBlockAst script, FunctionDefinitionAst function,
