@@ -35,11 +35,13 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         Options.AcceptsTab = false;
         Options.EnableHyperlinks = Options.EnableEmailHyperlinks = false;
         Options.EnableRectangularSelection = false;
+        Options.EnableTextDragDrop = false;
         SyntaxHighlighting = PowerShellSyntaxHighlighting.GetDefinition();
         AutomationProperties.SetName(TextArea, "Captured source for selected frame");
         _lineNumbers = new SourceLineNumbers(this);
         TextArea.LeftMargins.Add(_lineNumbers);
         TextArea.TextView.BackgroundRenderers.Add(new MarkedLineBackground(this));
+        TextArea.AddHandler(PointerPressedEvent, PreventUnanchoredWordDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, OnTextSelectionPressed, RoutingStrategies.Bubble, handledEventsToo: true);
         TextArea.PointerCaptureLost += OnTextSelectionCaptureLost;
 
@@ -51,6 +53,19 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         }
         bindings.Add(new RoutedCommandBinding(ApplicationCommands.Copy, CopySelection,
             (_, e) => e.CanExecute = Excerpt is not null && !TextArea.Selection.IsEmpty));
+    }
+
+    private void PreventUnanchoredWordDrag(object? sender, PointerPressedEventArgs e)
+    {
+        var view = TextArea.TextView;
+        if (e.ClickCount == 1 && e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
+            e.GetCurrentPoint(view).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed &&
+            new Rect(view.Bounds.Size).Contains(e.GetPosition(view)))
+        {
+            // AvaloniaEdit enters whole-word mode on Ctrl+press without building an anchor.
+            // A double-click still selects whole words with an anchor in the current excerpt.
+            e.Handled = true;
+        }
     }
 
     protected override Type StyleKeyOverride => typeof(TextEditor);

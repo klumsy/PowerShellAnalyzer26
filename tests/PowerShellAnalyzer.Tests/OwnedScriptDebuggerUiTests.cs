@@ -798,7 +798,7 @@ public sealed class OwnedScriptDebuggerUiTests
         {
             clickCount = e.ClickCount;
             pointer = e.Pointer;
-        }, RoutingStrategies.Tunnel);
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         window.MouseDown(retiredWordPoint, MouseButton.Left);
         window.MouseUp(retiredWordPoint, MouseButton.Left);
@@ -839,6 +839,21 @@ public sealed class OwnedScriptDebuggerUiTests
 
         var first = PointAt(0) + new Vector(1, 0);
         var last = PointAt("caller".Length);
+        var modifiedDragError = Record.Exception(() =>
+        {
+            window.MouseDown(first, MouseButton.Left, RawInputModifiers.Control);
+            Assert.Equal(1, clickCount);
+            window.MouseMove(last, RawInputModifiers.LeftMouseButton | RawInputModifiers.Control);
+            window.MouseUp(last, MouseButton.Left, RawInputModifiers.Control);
+        });
+        Assert.Null(modifiedDragError);
+        Assert.True(textArea.Selection.IsEmpty);
+        Assert.Equal(0, textArea.Caret.Offset);
+        Assert.False(source.Options.EnableTextDragDrop);
+
+        // Keep this independent from the prior click sequence in the headless pointer device.
+        window.MouseDown(PointAt(9), MouseButton.Right);
+        window.MouseUp(PointAt(9), MouseButton.Right);
         window.MouseDown(first, MouseButton.Left);
         Assert.Equal(1, clickCount);
         Assert.Same(textArea, pointer!.Captured);
