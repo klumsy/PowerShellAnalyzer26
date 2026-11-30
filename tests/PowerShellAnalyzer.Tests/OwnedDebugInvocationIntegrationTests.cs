@@ -2,12 +2,170 @@ using System.Management.Automation;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
+using NativePowerShell = System.Management.Automation.PowerShell;
 using static PowerShellAnalyzer.PowerShell.PowerShellSession;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Fact]
+    public async Task ClearingDefaultRunspaceInAFalseConditionDoesNotStrandDetach()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var gate = new DebuggerPauseTestGate();
+        using var script = new Script($"'entry'\n'condition target'\n{gate.Call}\n'after detach'\n");
+        await using var owner = new PowerShellSession("owned-condition-mutable-default");
+        var invocation = Prepare(owner, script, new(2, Condition: "$([runspace]::DefaultRunspace = $null; $false)"));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        try
+        {
+            await gate.Entered.WaitAsync(token);
+            Assert.True(lease.TryDetach(null));
+            Assert.Null(invocation.EvaluatingCondition);
+        }
+        finally
+        {
+            gate.Release();
+        }
+        var result = await FinishAsync(events, token);
+        Assert.Empty(result.Errors);
+        Assert.Equal(new object[] { "entry", "condition target", "after detach" }, result.OutputObjects);
+        Assert.Equal(OwnedDebugLeaseEnd.Detached, await lease.Completion.WaitAsync(token));
+    }
+
+    [Fact]
+    public async Task AnAmbiguousReviewedConditionalLineRejectsTheEntirePlanBeforeLaunch()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n$a=1; $a=2\n$a\n");
+        await using var owner = new PowerShellSession("owned-ambiguous-condition");
+        var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            [new(1), new(2, Condition: "$true")]));
+        var lease = Acquire(owner, invocation);
+        var result = await FinishAsync(await owner.ExecuteOwnedDebugInvocationAsync(invocation, token), token);
+        Assert.Contains("conditional breakpoint at line 2 requires exactly one executable statement", result.DebugSourceError);
+        Assert.Empty(result.OutputObjects);
+        Assert.Empty(owner.GetBreakpointSnapshot());
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+    }
+
+    [Fact]
+    public async Task CancellationWhileNativeSetIsGatedNeverStartsThePipeline()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var cancelOwner = new CancellationTokenSource();
+        using var script = new Script("'entry'\n'condition target'\n");
+        await using var owner = new PowerShellSession("owned-cancel-during-set");
+        var debugger = owner.NativeRunspace.Debugger;
+        var set = new TaskCompletionSource<LineBreakpoint>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var invocation = Prepare(owner, script, new(2, Condition: "$true"));
+        var lease = Acquire(owner, invocation);
+        var running = 0;
+        debugger.BreakpointUpdated += HoldSet;
+        try
+        {
+            var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, cancelOwner.Token);
+            var point = await set.Task.WaitAsync(token);
+            var pipeline = Assert.IsType<NativePowerShell>(invocation.Pipeline);
+            pipeline.InvocationStateChanged += (_, args) =>
+            {
+                if (args.InvocationStateInfo.State == PSInvocationState.Running)
+                {
+                    Interlocked.Increment(ref running);
+                }
+            };
+            var cancel = cancelOwner.CancelAsync();
+            Assert.True(cancelOwner.IsCancellationRequested);
+            release.TrySetResult();
+            await cancel.WaitAsync(token);
+            var result = await FinishAsync(events, token);
+            Assert.Equal(0, Volatile.Read(ref running));
+            Assert.True(result.WasStopped);
+            Assert.Empty(result.Errors);
+            Assert.Empty(result.OutputObjects);
+            Assert.Null(debugger.GetBreakpoint(point.Id));
+            Assert.Null(OwnedBreakpointHitAction.GetRegisteredBinding(point));
+            Assert.Empty(invocation.NativeBreakpoints);
+            Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+        }
+        finally
+        {
+            release.TrySetResult();
+            debugger.BreakpointUpdated -= HoldSet;
+        }
+
+        void HoldSet(object? sender, BreakpointUpdatedEventArgs args)
+        {
+            if (args.UpdateType == BreakpointUpdateType.Set && args.Breakpoint is LineBreakpoint point)
+            {
+                set.TrySetResult(point);
+                release.Task.WaitAsync(token).GetAwaiter().GetResult();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ThrowingNativeSetObserverRollsBackTheExactRegisteredPoints(int faultAt)
+    {
+        const string fault = "Injected owned breakpoint Set observer failure.";
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n'one'\n'two'\n");
+        await using var owner = new PowerShellSession("owned-set-fault");
+        var unrelated = await owner.AddLineBreakpointAsync(script.Path, 1, token);
+        var debugger = owner.NativeRunspace.Debugger;
+        var points = new List<LineBreakpoint>();
+        var removed = new List<Breakpoint>();
+        var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            [new(2, Condition: "$true"), new(3, Condition: "$true")]));
+        var lease = Acquire(owner, invocation);
+        debugger.BreakpointUpdated += InjectSetFailure;
+        try
+        {
+            var result = await FinishAsync(await owner.ExecuteOwnedDebugInvocationAsync(invocation, token), token);
+            Assert.Equal(fault, Assert.Single(result.Errors));
+            Assert.Empty(result.OutputObjects);
+            Assert.Equal(faultAt, points.Count);
+            Assert.Equal(points, removed);
+            Assert.All(points, point => Assert.Null(debugger.GetBreakpoint(point.Id)));
+            Assert.All(points, point => Assert.Null(OwnedBreakpointHitAction.GetRegisteredBinding(point)));
+            Assert.Empty(invocation.NativeBreakpoints);
+            Assert.Equal(unrelated, Assert.Single(owner.GetBreakpointSnapshot()));
+            Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+        }
+        finally
+        {
+            debugger.BreakpointUpdated -= InjectSetFailure;
+        }
+
+        void InjectSetFailure(object? sender, BreakpointUpdatedEventArgs args)
+        {
+            if (args.UpdateType == BreakpointUpdateType.Set && args.Breakpoint is LineBreakpoint point)
+            {
+                Assert.Same(point, debugger.GetBreakpoint(point.Id));
+                points.Add(point);
+                if (points.Count == faultAt)
+                {
+                    throw new InvalidOperationException(fault);
+                }
+            }
+            if (args.UpdateType == BreakpointUpdateType.Removed)
+            {
+                removed.Add(args.Breakpoint);
+            }
+        }
+    }
+
     [Fact]
     public async Task OwnedConditionUsesNativeLocalsAfterTheCountGate()
     {

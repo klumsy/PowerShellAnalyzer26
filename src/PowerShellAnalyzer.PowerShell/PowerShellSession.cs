@@ -304,12 +304,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     .AddCommand("Microsoft.PowerShell.Core\\Out-Default");
 
                 var ownedBreakpointLocations = ResolveOwnedScriptBreakpoints(ownedInvocation);
+                // The cancellation callback also takes _pipelineSync. Read the token directly
+                // after native setup, since a synchronous breakpoint observer can hold this lock.
+                bool LaunchCanceled() => _disposed || ReferenceEquals(_pipelineStopRequested, powerShell) ||
+                    cancellationToken.IsCancellationRequested || debuggerEntry?.StopRequested == true ||
+                    powerShell.InvocationStateInfo.State == PSInvocationState.Stopped;
+
                 IAsyncResult asyncResult;
                 lock (_pipelineSync)
                 {
-                    if (_disposed || ReferenceEquals(_pipelineStopRequested, powerShell) ||
-                        cancellationToken.IsCancellationRequested || debuggerEntry?.StopRequested == true ||
-                        powerShell.InvocationStateInfo.State == PSInvocationState.Stopped)
+                    if (LaunchCanceled())
                     {
                         stopped = true;
                         return;
@@ -334,9 +338,21 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         InstallOwnedScriptBreakpoints(ownedInvocation, ownedBreakpointLocations);
                     }
 
+                    if (LaunchCanceled())
+                    {
+                        stopped = true;
+                        return;
+                    }
+
                     if (debuggerEntry is not null)
                     {
                         _runspace.Debugger.SetDebuggerStepMode(true);
+                    }
+
+                    if (LaunchCanceled())
+                    {
+                        stopped = true;
+                        return;
                     }
 
                     asyncResult = powerShell.BeginInvoke<PSObject>(input: null,
@@ -1555,7 +1571,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         void RejectOwnedBreakpoint(OwnedDebugInvocation invocation, int line)
         {
             var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {line}.";
-            invocation.EvaluatingCondition = null;
+            invocation.RetireCondition();
             invocation.SourceVerificationError = sourceError;
             eventArgs.ResumeAction = DebuggerResumeAction.Stop;
             _wasStoppedInDebugger = true;

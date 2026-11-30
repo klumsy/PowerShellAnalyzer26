@@ -21,12 +21,23 @@ public sealed partial class PowerShellSession
         {
             throw new DebugSourceVerificationException("Invalid or duplicate owned breakpoint locations or hit rules.");
         }
-        var requested = invocation.Breakpoints.ToDictionary(point => point.Line);
-        return FindExecutableStatementStarts(invocation.Request.ExpectedSavedFileText!)
-            .Where(position => requested.ContainsKey(position.StartLineNumber))
-            .Select(position => (Line: position.StartLineNumber, Column: position.StartColumnNumber)).Distinct()
-            .GroupBy(position => position.Line).Where(group => group.Count() == 1)
-            .Select(group => (requested[group.Key], group.Single().Column)).ToArray();
+        var columnsByLine = FindExecutableStatementStarts(invocation.Request.ExpectedSavedFileText!)
+            .ToLookup(position => position.StartLineNumber, position => position.StartColumnNumber);
+        var locations = new List<(OwnedScriptBreakpoint Spec, int Column)>();
+        foreach (var spec in invocation.Breakpoints.OrderBy(point => point.Line))
+        {
+            var columns = columnsByLine[spec.Line].Distinct().Take(2).ToArray();
+            if (columns is [var column])
+            {
+                locations.Add((spec, column));
+            }
+            else if (spec.Condition is not null)
+            {
+                throw new DebugSourceVerificationException(
+                    $"The reviewed conditional breakpoint at line {spec.Line} requires exactly one executable statement on that line.");
+            }
+        }
+        return locations;
     }
 
     private void InstallOwnedScriptBreakpoints(OwnedDebugInvocation invocation,
@@ -37,13 +48,15 @@ public sealed partial class PowerShellSession
         // These IDs belong only to this invocation, never to the workbench or its persistence.
         foreach (var (spec, column, action, actionSource, conditionKey) in plans)
         {
+            var point = new LineBreakpoint(invocation.Request.SourcePath!, spec.Line, column, action);
+            var binding = new OwnedScriptBreakpointBinding(invocation, point, spec.HitFilter, actionSource, conditionKey);
+            // Set notifies SDK observers after registration and can throw without returning the point.
+            invocation.NativeBreakpoints.Add(binding);
             if (action is not null)
             {
                 _breakpointPolicies.Add(action, new(spec.Condition, spec.HitFilter));
             }
-            var point = _runspace.Debugger.SetLineBreakpoint(invocation.Request.SourcePath!, spec.Line, column, action);
-            var binding = new OwnedScriptBreakpointBinding(invocation, point, spec.HitFilter, actionSource, conditionKey);
-            invocation.NativeBreakpoints.Add(binding);
+            _runspace.Debugger.SetBreakpoints([point]);
             if (!ReferenceEquals(_runspace.Debugger.GetBreakpoint(point.Id), point))
             {
                 throw new DebugSourceVerificationException($"PowerShell could not bind the owned breakpoint at line {spec.Line}.");
@@ -149,7 +162,6 @@ public sealed partial class PowerShellSession
         }
         finally
         {
-            OwnedBreakpointHitAction.UnregisterConditionalSession(_runspace);
             invocation.NativeBreakpoints.Clear();
         }
 
@@ -223,7 +235,12 @@ public sealed partial class PowerShellSession
                 {
                     return false;
                 }
-                binding.Invocation.EvaluatingCondition = (binding, count);
+                var admission = new OwnedConditionAdmission(binding, count);
+                if (!OwnedBreakpointHitAction.TryCaptureCondition(admission))
+                {
+                    return false;
+                }
+                binding.Invocation.EvaluatingCondition = admission;
             }
             else
             {
@@ -231,6 +248,15 @@ public sealed partial class PowerShellSession
             }
             return true;
         }
+    }
+
+    internal sealed class OwnedConditionAdmission(OwnedScriptBreakpointBinding binding, int count)
+    {
+        private volatile bool _retired;
+        internal OwnedScriptBreakpointBinding Binding { get; } = binding;
+        internal int Count { get; } = count;
+        internal bool IsRetired => _retired;
+        internal void Retire() => _retired = true;
     }
 
     private static bool IsOwnedActionFrame(OwnedScriptBreakpointBinding binding, CallStackFrame frame) =>
@@ -288,19 +314,25 @@ public sealed partial class PowerShellSession
     public static class OwnedBreakpointHitAction
     {
         private static readonly ConditionalWeakTable<LineBreakpoint, OwnedScriptBreakpointBinding> Bindings = new();
-        private static readonly ConditionalWeakTable<Runspace, PowerShellSession> ConditionalSessions = new();
+        // Native actions are synchronous on the hit thread. The invocation owns the strong
+        // reference so an epilogue that cannot run does not root a retired invocation on that thread.
+        [ThreadStatic] private static WeakReference<OwnedConditionAdmission>? _threadCondition;
 
-        internal static void Register(OwnedScriptBreakpointBinding binding)
+        internal static void Register(OwnedScriptBreakpointBinding binding) => Bindings.Add(binding.Point, binding);
+        internal static void Unregister(LineBreakpoint point) => Bindings.Remove(point);
+
+        internal static bool TryCaptureCondition(OwnedConditionAdmission admission)
         {
-            Bindings.Add(binding.Point, binding);
-            if (binding.ConditionKey is not null)
+            if (_threadCondition?.TryGetTarget(out var current) == true && !current.IsRetired)
             {
-                ConditionalSessions.TryAdd(binding.Invocation.Owner._runspace, binding.Invocation.Owner);
+                return false;
             }
+            _threadCondition = new(admission);
+            return true;
         }
 
-        internal static void Unregister(LineBreakpoint point) => Bindings.Remove(point);
-        internal static void UnregisterConditionalSession(Runspace runspace) => ConditionalSessions.Remove(runspace);
+        private static OwnedConditionAdmission? GetCapturedCondition(string key) =>
+            _threadCondition?.TryGetTarget(out var hit) == true && !hit.IsRetired && hit.Binding.ConditionKey == key ? hit : null;
 
         internal static OwnedScriptBreakpointBinding? GetRegisteredBinding(LineBreakpoint point) =>
             Bindings.TryGetValue(point, out var binding) ? binding : null;
@@ -327,42 +359,40 @@ public sealed partial class PowerShellSession
 
         public static bool NeedsConditionFaultAfterError(string key)
         {
-            if (Runspace.DefaultRunspace is not { } runspace || !ConditionalSessions.TryGetValue(runspace, out var owner))
+            if (GetCapturedCondition(key) is not { } hit)
             {
                 return false;
             }
-            lock (owner._debugSync)
+            var invocation = hit.Binding.Invocation;
+            lock (invocation.Owner._debugSync)
             {
                 // A normal throwing condition released the reservation in finally. An error in the
                 // epilogue left it behind; ask the native stop handler to fail the owned invocation.
-                return owner._activeOwnedDebugInvocation?.EvaluatingCondition is { } hit && hit.Binding.ConditionKey == key;
+                return ReferenceEquals(invocation.EvaluatingCondition, hit);
             }
         }
 
-        private static (OwnedScriptBreakpointBinding Binding, int Count)? FindCondition(string key, bool releasing)
+        private static OwnedConditionAdmission? FindCondition(string key, bool releasing)
         {
-            if (Runspace.DefaultRunspace is not { } runspace || !ConditionalSessions.TryGetValue(runspace, out var owner) ||
-                !runspace.Debugger.InBreakpoint)
+            if (GetCapturedCondition(key) is not { } hit)
             {
                 return null;
             }
-            (OwnedScriptBreakpointBinding Binding, int Count)? current;
-            lock (owner._debugSync)
-            {
-                current = owner._activeOwnedDebugInvocation?.EvaluatingCondition;
-            }
-            if (current is not { } hit || hit.Binding.ConditionKey != key)
+            // The expression may have replaced Runspace.DefaultRunspace. Prove the epilogue
+            // against the debugger captured by the admitted hit, not the mutable default.
+            var debugger = hit.Binding.Invocation.Owner._runspace.Debugger;
+            if (!debugger.InBreakpoint)
             {
                 return null;
             }
 
             // A condition can read its breakpoint and action text. Do not let it impersonate
             // the generated epilogue by calling the bridge from inside the expression.
-            using var frames = runspace.Debugger.GetCallStack().GetEnumerator();
+            using var frames = debugger.GetCallStack().GetEnumerator();
             var line = releasing ? hit.Binding.ReleaseLine : hit.Binding.AcceptLine;
             return line > 0 && frames.MoveNext() && frames.Current.Position?.StartLineNumber == line &&
                 IsOwnedActionFrame(hit.Binding, frames.Current) && frames.MoveNext() && IsOwnedHitFrame(hit.Binding, frames.Current)
-                ? current : null;
+                ? hit : null;
         }
 
         public static bool AcceptCondition(string key)
@@ -376,7 +406,7 @@ public sealed partial class PowerShellSession
             lock (owner._debugSync)
             {
                 if (binding.Invocation.Lease is not { } lease || !owner.OwnsRunningInvocation(lease) ||
-                    binding.Invocation.EvaluatingCondition != hit || binding.Point.HitCount != hit.Count)
+                    !ReferenceEquals(binding.Invocation.EvaluatingCondition, hit) || binding.Point.HitCount != hit.Count)
                 {
                     return false;
                 }
@@ -392,9 +422,10 @@ public sealed partial class PowerShellSession
                 var binding = hit.Binding;
                 lock (binding.Invocation.Owner._debugSync)
                 {
-                    if (binding.Invocation.EvaluatingCondition == hit)
+                    if (ReferenceEquals(binding.Invocation.EvaluatingCondition, hit))
                     {
-                        binding.Invocation.EvaluatingCondition = null;
+                        binding.Invocation.RetireCondition();
+                        _threadCondition = null;
                     }
                 }
             }
