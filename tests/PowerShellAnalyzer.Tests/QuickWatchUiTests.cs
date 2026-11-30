@@ -369,18 +369,8 @@ public sealed class QuickWatchUiTests
         await UiTestHost.WaitForAsync(() => WatchButtons().Count() == 2);
 
         var actions = WatchButtons().Single(button => ReferenceEquals(button.DataContext, first));
-        var flyout = Assert.IsType<MenuFlyout>(actions.Flyout);
-        actions.BringIntoView();
         var details = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
-        await UiTestHost.WaitForAsync(() => IsInViewport(actions, details));
-        Click(shell.Window, actions);
-        await UiTestHost.WaitForAsync(() => flyout.IsOpen);
-        var edit = flyout.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Edit Watch"));
-        await UiTestHost.WaitForAsync(() => TopLevel.GetTopLevel(edit) is not null && edit.Bounds.Width > 0);
-        Assert.True(edit.IsEffectivelyEnabled);
-        var popup = TopLevel.GetTopLevel(edit)!;
-        Click(popup, edit);
-        await UiTestHost.WaitForAsync(() => !flyout.IsOpen);
+        await ClickEditWatchAsync(shell.Window, actions, details);
         Assert.Same(first, runspace.EditingWatchEntry);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         Assert.True(watchInput.IsFocused && watchInput.SelectedText == first.Expression,
@@ -402,13 +392,7 @@ public sealed class QuickWatchUiTests
         Assert.Equal("$second", second.Expression);
 
         var pinnedActions = UiTestHost.FindRequiredDescendant<Button>(debugger, "PinnedWatchActionsButton");
-        pinnedActions.BringIntoView();
-        await UiTestHost.WaitForAsync(() => IsInViewport(pinnedActions, details));
-        Click(shell.Window, pinnedActions);
-        var pinnedFlyout = Assert.IsType<MenuFlyout>(pinnedActions.Flyout);
-        var pinnedEdit = pinnedFlyout.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Edit Watch"));
-        await UiTestHost.WaitForAsync(() => pinnedFlyout.IsOpen && TopLevel.GetTopLevel(pinnedEdit) is not null && pinnedEdit.Bounds.Width > 0);
-        Click(TopLevel.GetTopLevel(pinnedEdit)!, pinnedEdit);
+        await ClickEditWatchAsync(shell.Window, pinnedActions, details);
         await UiTestHost.WaitForAsync(() => watchInput.IsFocused && watchInput.SelectedText == "$first");
         shell.Window.KeyTextInput("$updated");
         Press(shell.Window, Key.Enter, PhysicalKey.Enter);
@@ -420,6 +404,73 @@ public sealed class QuickWatchUiTests
 
         IEnumerable<Button> WatchButtons() => grid.GetVisualDescendants().OfType<Button>()
             .Where(button => button.Name == "WatchRowActionsButton" && button.Bounds.Width > 0);
+    }
+
+    [AvaloniaFact]
+    public async Task PinnedWatchEditRestoresTheRowDraftAndCaretBeforeEnterCommits()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        const string original = "$reading";
+        const string draft = "$reading + 42";
+        var entry = new DebuggerWatchEntryViewModel(original);
+        runspace.WatchEntries.Add(entry);
+        shell.ViewModel.TogglePinWatchEntryCommand.Execute(entry);
+
+        Click(window, window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+        var pane = window.FindControl<Border>("InspectorPane")!;
+        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var input = debugger.FindControl<TextBox>("WatchExpressionInputBox")!;
+        var details = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
+        var grid = debugger.FindControl<DataGrid>("WatchList")!;
+        var pins = debugger.FindControl<ListBox>("PinnedWatchList")!;
+        await UiTestHost.WaitForAsync(() => pane.Bounds.Width == 220 &&
+            FindActions(grid, "WatchRowActionsButton") is not null &&
+            FindActions(pins, "PinnedWatchActionsButton") is not null);
+
+        await ClickEditWatchAsync(window, FindActions(grid, "WatchRowActionsButton")!, details);
+        await UiTestHost.WaitForAsync(() => input.IsFocused && input.SelectedText == original);
+        Assert.Same(entry, runspace.EditingWatchEntry);
+        window.KeyTextInput(draft);
+        Press(window, Key.Left, PhysicalKey.ArrowLeft);
+        Assert.Equal(draft, input.Text);
+        var caret = draft.Length - 1;
+        Assert.Equal((caret, caret, caret), (input.CaretIndex, input.SelectionStart, input.SelectionEnd));
+
+        await ClickEditWatchAsync(window, FindActions(pins, "PinnedWatchActionsButton")!, details);
+        await UiTestHost.WaitForAsync(() => input.IsFocused && IsInViewport(input, details));
+        Assert.Same(entry, runspace.EditingWatchEntry);
+        Assert.Equal(original, entry.Expression);
+        Assert.Equal(draft, runspace.WatchExpressionInput);
+        Assert.Equal(draft, input.Text);
+        Assert.Equal((caret, caret, caret), (input.CaretIndex, input.SelectionStart, input.SelectionEnd));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-watch-draft-restored-220.png", shell.ContentRoot)));
+
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => entry.Expression == draft);
+        Assert.Same(entry, Assert.Single(runspace.WatchEntries));
+        Assert.Same(entry, Assert.Single(runspace.PinnedWatchEntries));
+        Assert.Null(runspace.EditingWatchEntry);
+        Assert.Empty(runspace.WatchExpressionInput);
+
+        Button? FindActions(Control list, string name) => list.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(button => button.Name == name && ReferenceEquals(button.DataContext, entry) && button.Bounds.Width > 0);
+    }
+
+    private static async Task ClickEditWatchAsync(MainWindow window, Button actions, ScrollViewer details)
+    {
+        actions.BringIntoView();
+        await UiTestHost.WaitForAsync(() => IsInViewport(actions, details));
+        var flyout = Assert.IsType<MenuFlyout>(actions.Flyout);
+        Click(window, actions);
+        var edit = Assert.Single(flyout.Items.OfType<MenuItem>(), item => item.Name == "EditWatchAction");
+        await UiTestHost.WaitForAsync(() => flyout.IsOpen && TopLevel.GetTopLevel(edit) is not null && edit.Bounds.Width > 0);
+        Assert.Equal("Edit Watch", edit.Header);
+        Assert.True(edit.IsEffectivelyEnabled);
+        Click(TopLevel.GetTopLevel(edit)!, edit);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen);
     }
 
     private static QuickWatchWindow GetQuickWatchWindow(UiShellHandle shell) =>

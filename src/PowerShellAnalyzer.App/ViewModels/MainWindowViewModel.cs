@@ -1289,12 +1289,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        var startingEdit = !ReferenceEquals(runspace.EditingWatchEntry, watchEntry);
         runspace.SelectedWatchEntry = watchEntry;
-        runspace.EditingWatchEntry = watchEntry;
-        runspace.WatchExpressionInput = watchEntry.Expression;
-        runspace.StatusText = $"Editing watch: {watchEntry.Expression}";
-        StatusText = runspace.StatusText;
-        WatchEditRequested?.Invoke(runspace, watchEntry);
+        if (startingEdit)
+        {
+            runspace.EditingWatchEntry = watchEntry;
+            runspace.WatchExpressionInput = watchEntry.Expression;
+            runspace.StatusText = $"Editing watch: {watchEntry.Expression}";
+            StatusText = runspace.StatusText;
+        }
+
+        WatchEditRequested?.Invoke(runspace, watchEntry, startingEdit);
     }
 
     private void RemoveWatchEntry(DebuggerWatchEntryViewModel? watchEntry)

@@ -363,7 +363,7 @@ public partial class DebuggerToolView : UserControl
         }
     }
 
-    private void OnWatchEditRequested(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry)
+    private void OnWatchEditRequested(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, bool startingEdit)
     {
         // Wait for the bindings and the flyout's return-focus behavior.
         Dispatcher.UIThread.Post(() =>
@@ -374,7 +374,10 @@ public partial class DebuggerToolView : UserControl
             {
                 WatchExpressionInputBox.BringIntoView();
                 WatchExpressionInputBox.Focus();
-                WatchExpressionInputBox.SelectAll();
+                if (startingEdit && string.Equals(WatchExpressionInputBox.Text, entry.Expression, StringComparison.Ordinal))
+                {
+                    WatchExpressionInputBox.SelectAll();
+                }
             }
         }, DispatcherPriority.Background);
     }

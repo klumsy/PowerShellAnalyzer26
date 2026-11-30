@@ -5,7 +5,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    internal event Action<RunspaceTabViewModel, DebuggerWatchEntryViewModel>? WatchEditRequested;
+    internal event Action<RunspaceTabViewModel, DebuggerWatchEntryViewModel, bool>? WatchEditRequested;
 
     internal readonly record struct WatchContext(
         long Version, DebuggerWatchEvaluationSource Source, int FrameIndex, string FrameDisplay, long StopId)
