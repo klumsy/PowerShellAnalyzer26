@@ -6,26 +6,83 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    public IAsyncRelayCommand<LineBreakpointViewModel?> ToggleBreakpointEnabledCommand { get; }
+    public IAsyncRelayCommand<BreakpointViewModel?> ToggleBreakpointEnabledCommand { get; }
 
-    public IAsyncRelayCommand<LineBreakpointViewModel?> RemoveBreakpointCommand { get; }
+    public IAsyncRelayCommand<BreakpointViewModel?> RemoveBreakpointCommand { get; }
 
     private bool CanToggleLineBreakpoint() =>
-        SelectedDocument is not null && SelectedRunspace is { CanManageLineBreakpoints: true };
+        SelectedDocument is not null && SelectedRunspace is { CanManageBreakpoints: true };
 
-    private bool CanChangeBreakpoint(LineBreakpointViewModel? breakpoint) =>
-        breakpoint is not null && SelectedRunspace is { CanManageLineBreakpoints: true } runspace &&
-        runspace.LineBreakpoints.Contains(breakpoint);
+    private bool CanChangeBreakpoint(BreakpointViewModel? breakpoint) =>
+        breakpoint is not null && SelectedRunspace is { CanManageBreakpoints: true } runspace &&
+        runspace.Breakpoints.Contains(breakpoint);
+
+    internal async Task AddEditorBreakpointAsync(BreakpointKind kind, string target)
+    {
+        if (SelectedRunspace is not { } runspace)
+        {
+            return;
+        }
+
+        var (_, error) = await AddNamedBreakpointAsync(runspace, kind, target, VariableBreakpointAccess.Write, sourcePath: null);
+        if (error is not null)
+        {
+            await PublishBreakpointChangeAsync(runspace, error);
+        }
+    }
+
+    internal async Task<(BreakpointViewModel? Row, string? Error)> AddNamedBreakpointAsync(
+        RunspaceTabViewModel runspace, BreakpointKind kind, string target, VariableBreakpointAccess access, string? sourcePath)
+    {
+        if (!Runspaces.Contains(runspace))
+        {
+            return (null, "That runspace no longer exists.");
+        }
+        if (!runspace.CanManageBreakpoints)
+        {
+            return (null, "Pause or finish the script before changing breakpoints.");
+        }
+
+        try
+        {
+            var breakpoint = await runspace.Session.AddNamedBreakpointAsync(kind, target, access, sourcePath).ConfigureAwait(false);
+            return await Dispatcher.UIThread.InvokeAsync<(BreakpointViewModel?, string?)>(() =>
+            {
+                if (!Runspaces.Contains(runspace))
+                {
+                    return (null, "That runspace no longer exists.");
+                }
+
+                RefreshBreakpointDisplay(runspace);
+                var row = runspace.Breakpoints.FirstOrDefault(item => item.Id == breakpoint.Id);
+                if (row is null)
+                {
+                    return (null, "That breakpoint no longer exists.");
+                }
+                var message = $"Breakpoint set: {row.Trigger}.";
+                runspace.StatusText = message;
+                if (ReferenceEquals(SelectedRunspace, runspace))
+                {
+                    StatusText = message;
+                }
+                return (row, null);
+            });
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return (null, exception.Message);
+        }
+    }
 
     internal async Task<string?> ApplyBreakpointConditionAsync(
-        RunspaceTabViewModel runspace, LineBreakpointViewModel breakpoint, string condition)
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition)
     {
-        if (!Runspaces.Contains(runspace) || !runspace.LineBreakpoints.Contains(breakpoint))
+        if (!Runspaces.Contains(runspace) || !runspace.Breakpoints.Contains(breakpoint))
         {
             return "That breakpoint no longer exists.";
         }
 
-        if (!runspace.CanManageLineBreakpoints)
+        if (!runspace.CanManageBreakpoints)
         {
             return "Pause or finish the script before changing breakpoints.";
         }
@@ -47,7 +104,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    internal async Task<bool> GoToBreakpointAsync(LineBreakpointViewModel breakpoint)
+    internal async Task<bool> GoToBreakpointAsync(BreakpointViewModel breakpoint)
     {
         if (!breakpoint.CanNavigate)
         {
@@ -80,7 +137,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private async Task ChangeBreakpointAsync(LineBreakpointViewModel? breakpoint, bool remove)
+    private async Task ChangeBreakpointAsync(BreakpointViewModel? breakpoint, bool remove)
     {
         if (breakpoint is null || SelectedRunspace is not { } runspace || !CanChangeBreakpoint(breakpoint))
         {
@@ -95,7 +152,7 @@ public sealed partial class MainWindowViewModel
                 : await runspace.Session.SetBreakpointEnabledAsync(breakpoint.Id, enable).ConfigureAwait(false);
             var action = remove ? "removed" : enable ? "enabled" : "disabled";
             await PublishBreakpointChangeAsync(runspace, changed
-                ? $"Breakpoint {action} at line {breakpoint.Line}."
+                ? $"Breakpoint {action}: {breakpoint.Trigger}."
                 : "That breakpoint no longer exists.").ConfigureAwait(false);
         }
         catch (InvalidOperationException exception)
@@ -200,9 +257,10 @@ public sealed partial class MainWindowViewModel
     private void RefreshBreakpointDisplay(RunspaceTabViewModel runspace)
     {
         var breakpoints = runspace.Session.GetBreakpointSnapshot()
-            .Where(static breakpoint => breakpoint.Line > 0)
             .Select(breakpoint => (Native: breakpoint, Anchor: runspace.SourceBreakpointAnchors.GetValueOrDefault(breakpoint.Id)))
-            .OrderBy(static entry => entry.Anchor?.TargetPath ?? entry.Native.Path, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static entry => entry.Native.Kind)
+            .ThenBy(static entry => entry.Anchor?.TargetPath ?? entry.Native.Path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static entry => entry.Native.Target, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static entry => entry.Anchor is { } tracked ? tracked.Anchor.Line ?? int.MaxValue : entry.Native.Line)
             .ThenBy(static entry => entry.Native.Column)
             .ThenBy(static entry => entry.Native.Id)
@@ -213,7 +271,7 @@ public sealed partial class MainWindowViewModel
         {
             runspace.SourceBreakpointAnchors.Remove(id);
         }
-        var rows = runspace.LineBreakpoints;
+        var rows = runspace.Breakpoints;
         for (var i = rows.Count - 1; i >= 0; i--)
         {
             if (!ids.Contains(rows[i].Id))
@@ -228,7 +286,7 @@ public sealed partial class MainWindowViewModel
             var row = rows.FirstOrDefault(row => row.Id == breakpoint.Id);
             if (row is null)
             {
-                row = new LineBreakpointViewModel(breakpoint);
+                row = new BreakpointViewModel(breakpoint);
                 rows.Insert(i, row);
             }
             else
@@ -245,7 +303,8 @@ public sealed partial class MainWindowViewModel
             row.Update(breakpoint, tracked, pending);
         }
 
-        var labels = rows.Select(static breakpoint => $"{breakpoint.FileName}:{breakpoint.Location}" +
+        var labels = rows.Select(static breakpoint => (breakpoint.Kind == BreakpointKind.Line
+            ? $"{breakpoint.FileName}:{breakpoint.Location}" : breakpoint.Trigger) +
             (breakpoint.IsPending ? " (pending)" : breakpoint.Enabled ? "" : " (disabled)"));
         if (!runspace.ActiveBreakpoints.SequenceEqual(labels))
         {
@@ -262,7 +321,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private void ApplyBreakpointLinesToDocuments(IReadOnlyList<LineBreakpointViewModel> breakpoints)
+    private void ApplyBreakpointLinesToDocuments(IReadOnlyList<BreakpointViewModel> breakpoints)
     {
         foreach (var document in Documents)
         {

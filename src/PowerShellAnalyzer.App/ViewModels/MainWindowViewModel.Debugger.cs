@@ -51,6 +51,10 @@ public sealed partial class MainWindowViewModel
 
             var stoppedSource = DebuggerSourceLocation.FromStop(stop);
             runspace.DebugLocation = stoppedSource is { } location ? $"Paused at {location.DisplayText}" : "Paused: source unavailable";
+            runspace.DebuggerStopReason = stop.Breakpoints.Count > 0
+                ? BreakpointViewModel.DescribeStop(stop.Breakpoints[0]) +
+                    (stop.Breakpoints.Count > 1 ? $" (+{stop.Breakpoints.Count - 1} more)" : string.Empty)
+                : string.Empty;
             runspace.CallStackFrames.Clear();
             foreach (var frame in stop.CallStack)
             {
@@ -154,6 +158,7 @@ public sealed partial class MainWindowViewModel
     {
         InvalidateDebuggerDataTips(runspace);
         runspace.CurrentDebuggerStop = null;
+        runspace.DebuggerStopReason = string.Empty;
         if (ReferenceEquals(SelectedRunspace, runspace))
         {
             _debuggerSourceRevision++;

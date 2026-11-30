@@ -1886,7 +1886,7 @@ public sealed class MainWindowUiTests
         var toggle = Assert.IsType<Button>(manager.FindControl<Button>("ToggleBreakpointEnabledButton"));
         var navigate = Assert.IsType<Button>(manager.FindControl<Button>("GoToBreakpointButton"));
         var remove = Assert.IsType<Button>(manager.FindControl<Button>("RemoveBreakpointButton"));
-        var second = runspace.LineBreakpoints.Single(breakpoint => breakpoint.Line == 7);
+        var second = runspace.Breakpoints.Single(breakpoint => breakpoint.Line == 7);
         grid.SelectedItem = second;
         Assert.Equal("Disable", toggle.Content);
         Invoke(navigate);
@@ -1918,11 +1918,11 @@ public sealed class MainWindowUiTests
         Invoke(remove);
         await UiTestHost.WaitForAsync(() => document.BreakpointLines.SequenceEqual([6]));
         Assert.Empty(document.DisabledBreakpointLines);
-        Assert.Single(runspace.LineBreakpoints);
+        Assert.Single(runspace.Breakpoints);
 
         shell.ViewModel.CloseSelectedDocumentCommand.Execute(null);
         Assert.DoesNotContain(document, shell.ViewModel.Documents);
-        grid.SelectedItem = Assert.Single(runspace.LineBreakpoints);
+        grid.SelectedItem = Assert.Single(runspace.Breakpoints);
         Invoke(navigate);
         await UiTestHost.WaitForAsync(() =>
             shell.ViewModel.SelectedDocument is { CaretLine: 6 } opened && opened.SourcePath == path);
@@ -1957,7 +1957,7 @@ public sealed class MainWindowUiTests
             document.CaretLine = 3;
             await shell.ViewModel.ToggleBreakpointCommand.ExecuteAsync(null);
             Assert.Equal(saved, await File.ReadAllTextAsync(path, ct));
-            Assert.All(runspace.LineBreakpoints, breakpoint => Assert.Equal(path, breakpoint.Path));
+            Assert.All(runspace.Breakpoints, breakpoint => Assert.Equal(path, breakpoint.Path));
 
             await shell.ViewModel.DebugDocumentCommand.ExecuteAsync(null);
             await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 2);

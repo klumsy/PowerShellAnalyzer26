@@ -47,7 +47,7 @@ public sealed class DebuggerEntryUiTests
             Assert.Same(document, viewModel.SelectedDocument);
             Assert.Equal(sourcePath, runspace.SelectedCallStackFrame?.FrameInfo.ScriptPath);
             Assert.Empty(document.BreakpointLines);
-            Assert.Empty(runspace.LineBreakpoints);
+            Assert.Empty(runspace.Breakpoints);
             Assert.DoesNotContain(runspace.DebuggerLocals, local => local.Name == "entryValue" && local.DisplayValue == "ran-user-source");
 
             shell.Window.KeyPress(Key.F11, RawInputModifiers.None, PhysicalKey.F11, null);
@@ -57,7 +57,7 @@ public sealed class DebuggerEntryUiTests
             await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Contains("ran-user-source"));
             Assert.False(runspace.IsDebuggerStopped);
             Assert.Null(document.CurrentExecutionLine);
-            Assert.Empty(runspace.LineBreakpoints);
+            Assert.Empty(runspace.Breakpoints);
 
             if (sourceKind == "dirty")
             {

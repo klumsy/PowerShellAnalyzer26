@@ -4,71 +4,150 @@
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         x:Class="PowerShellAnalyzer.App.Views.BreakpointsWindow"
         x:DataType="vm:MainWindowViewModel"
-        Width="660" Height="310" MinWidth="540" MinHeight="210"
+        Width="728" Height="386" MinWidth="560" MinHeight="300"
         RequestedThemeVariant="Dark"
+        Background="#0D1117"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Title="Breakpoints">
+  <Window.Resources>
+    <x:Double x:Key="DataGridSortIconMinWidth">12</x:Double>
+  </Window.Resources>
   <Window.Styles>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Padding" Value="8,0,4,0"/>
+    </Style>
+    <Style Selector="TextBlock.breakpoint-secondary">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Foreground" Value="#A5B4C9"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="Ellipse.breakpoint-state">
+      <Setter Property="Fill" Value="#738097"/>
+    </Style>
+    <Style Selector="Ellipse.breakpoint-state.enabled">
+      <Setter Property="Fill" Value="#F27680"/>
+    </Style>
+    <Style Selector="Ellipse.breakpoint-state.pending">
+      <Setter Property="Fill" Value="#E6B666"/>
+    </Style>
   </Window.Styles>
-  <Grid Margin="12" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
-    <TextBlock Text="{Binding SelectedRunspace.Name, StringFormat='Line breakpoints in {0}'}"
-               FontWeight="SemiBold"/>
-    <DataGrid Grid.Row="1" x:Name="BreakpointGrid"
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,1,0,2">
+      <StackPanel Spacing="2">
+        <TextBlock Text="Breakpoints" FontSize="17" FontWeight="SemiBold"/>
+        <TextBlock Classes="breakpoint-secondary" Text="Pause at a source line, command invocation, or variable access."/>
+      </StackPanel>
+      <Border Grid.Column="1" Background="#1C2A3A" CornerRadius="4" Padding="7,3" VerticalAlignment="Top">
+        <TextBlock Classes="breakpoint-secondary" Text="{Binding SelectedRunspace.Name, StringFormat='PS / {0}'}"/>
+      </Border>
+    </Grid>
+    <Border Grid.Row="1" Background="#151D28" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="5" Padding="8">
+      <StackPanel Spacing="6" IsEnabled="{Binding SelectedRunspace.CanManageBreakpoints}">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+          <ComboBox x:Name="BreakpointKindPicker" SelectedIndex="0" SelectionChanged="OnBreakpointKindChanged"
+                    Width="110" AutomationProperties.Name="New breakpoint kind">
+            <ComboBoxItem Content="Command"/>
+            <ComboBoxItem Content="Variable"/>
+          </ComboBox>
+          <TextBox Grid.Column="1" x:Name="BreakpointTargetInput" Classes="workbench-input"
+                   AutomationProperties.Name="New breakpoint target"
+                   PlaceholderText="Command name, e.g. Get-ChildItem"
+                   KeyDown="OnBreakpointTargetKeyDown"/>
+          <ComboBox Grid.Column="2" x:Name="VariableAccessPicker" SelectedIndex="0" IsVisible="False"
+                    Width="103" AutomationProperties.Name="Variable access mode">
+            <ComboBoxItem Content="On write"/>
+            <ComboBoxItem Content="On read"/>
+            <ComboBoxItem Content="Read / write"/>
+          </ComboBox>
+          <Button Grid.Column="3" x:Name="AddBreakpointButton" Classes="workbench toolbar"
+                  AutomationProperties.Name="Add breakpoint" Click="OnAddBreakpointClick">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <PathIcon Width="10" Height="10" VerticalAlignment="Center" Data="M4,0 H6 V4 H10 V6 H6 V10 H4 V6 H0 V4 H4 Z"/>
+              <TextBlock Text="Add" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <CheckBox x:Name="CurrentScriptOnlyBox" Content="Current saved script only" FontSize="11" MinHeight="22"
+                    ToolTip.Tip="Unchecked breakpoints apply throughout this runspace. A script scope matches that file, not a temporary unsaved debug copy."/>
+          <TextBlock Grid.Column="1" Classes="breakpoint-secondary" Text="F9 in the editor sets a line breakpoint."
+                     VerticalAlignment="Center"/>
+        </Grid>
+        <TextBlock x:Name="AddBreakpointError" Foreground="#FF9DA5" FontSize="11" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite" IsVisible="False"/>
+      </StackPanel>
+    </Border>
+    <DataGrid Grid.Row="2" x:Name="BreakpointGrid"
               Classes="compact-grid"
-              AutomationProperties.Name="Runspace line breakpoints"
-              ItemsSource="{Binding SelectedRunspace.LineBreakpoints}"
-              AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
-              CanUserSortColumns="False">
+              AutomationProperties.Name="Runspace breakpoints"
+              ItemsSource="{Binding SelectedRunspace.Breakpoints}"
+              AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
+              CanUserSortColumns="False" RowHeight="36">
       <DataGrid.Columns>
-        <DataGridTextColumn x:DataType="vm:LineBreakpointViewModel" Header="State" Binding="{Binding State}" Width="80"/>
-        <DataGridTemplateColumn Header="Script" Width="170">
+        <DataGridTemplateColumn Header="Trigger" Width="1.30*" MinWidth="126">
           <DataGridTemplateColumn.CellTemplate>
-            <DataTemplate x:DataType="vm:LineBreakpointViewModel">
-              <TextBlock Margin="12,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                         Text="{Binding FileName}" ToolTip.Tip="{Binding Path}"/>
+            <DataTemplate x:DataType="vm:BreakpointViewModel">
+              <StackPanel VerticalAlignment="Center" Margin="8,0" ToolTip.Tip="{Binding Trigger}">
+                <TextBlock Text="{Binding Trigger}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding KindLabel}" Classes="breakpoint-secondary"/>
+              </StackPanel>
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
-        <DataGridTextColumn x:DataType="vm:LineBreakpointViewModel" Header="Line" Binding="{Binding Location}" Width="76"/>
-        <DataGridTemplateColumn Header="Condition" Width="*">
+        <DataGridTemplateColumn Header="State" Width="95">
           <DataGridTemplateColumn.CellTemplate>
-            <DataTemplate x:DataType="vm:LineBreakpointViewModel">
-              <TextBlock Margin="12,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+            <DataTemplate x:DataType="vm:BreakpointViewModel">
+              <StackPanel Orientation="Horizontal" Spacing="7" Margin="7,0" VerticalAlignment="Center">
+                <Ellipse Classes="breakpoint-state" Classes.enabled="{Binding Enabled}" Classes.pending="{Binding IsPending}"
+                         Width="7" Height="7" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding State}" Classes="breakpoint-secondary" VerticalAlignment="Center"/>
+              </StackPanel>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Scope" Width="1.20*" MinWidth="120">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:BreakpointViewModel">
+              <TextBlock Margin="8,0" VerticalAlignment="Center" Classes="breakpoint-secondary"
+                         Text="{Binding ScopeLabel}" ToolTip.Tip="{Binding ScopeDetails}"/>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn x:DataType="vm:BreakpointViewModel" Header="Hits" Binding="{Binding HitCount}" Width="60"/>
+        <DataGridTemplateColumn Header="Condition / action" Width="*" MinWidth="110">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:BreakpointViewModel">
+              <TextBlock Margin="8,0" VerticalAlignment="Center" Classes="breakpoint-secondary"
                          Text="{Binding ConditionLabel}" ToolTip.Tip="{Binding ConditionLabel}"/>
-            </DataTemplate>
-          </DataGridTemplateColumn.CellTemplate>
-        </DataGridTemplateColumn>
-        <DataGridTemplateColumn Header="Folder" Width="112">
-          <DataGridTemplateColumn.CellTemplate>
-            <DataTemplate x:DataType="vm:LineBreakpointViewModel">
-              <TextBlock Margin="12,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                         Text="{Binding Folder}" ToolTip.Tip="{Binding Path}"/>
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
       </DataGrid.Columns>
     </DataGrid>
-    <TextBlock Grid.Row="2" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" FontSize="11"/>
-    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
-      <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
-              IsEnabled="{Binding #BreakpointGrid.((vm:LineBreakpointViewModel)SelectedItem).CanNavigate, FallbackValue=False}"/>
-      <Button x:Name="EditBreakpointConditionButton" Classes="workbench" Content="Condition..." Click="OnEditConditionClick">
-        <Button.IsEnabled>
-          <MultiBinding Converter="{x:Static BoolConverters.And}">
-            <MultiBinding.FallbackValue><sys:Boolean>False</sys:Boolean></MultiBinding.FallbackValue>
-            <Binding Path="SelectedRunspace.CanManageLineBreakpoints"/>
-            <Binding Path="#BreakpointGrid.((vm:LineBreakpointViewModel)SelectedItem).CanEditCondition"/>
-          </MultiBinding>
-        </Button.IsEnabled>
-      </Button>
-      <Button x:Name="ToggleBreakpointEnabledButton" Classes="workbench"
-              Content="{Binding #BreakpointGrid.((vm:LineBreakpointViewModel)SelectedItem).ToggleEnabledLabel, FallbackValue=Enable/Disable}"
-              Command="{Binding ToggleBreakpointEnabledCommand}"
-              CommandParameter="{Binding #BreakpointGrid.SelectedItem}"/>
-      <Button x:Name="RemoveBreakpointButton" Classes="workbench" Content="Remove"
-              Command="{Binding RemoveBreakpointCommand}"
-              CommandParameter="{Binding #BreakpointGrid.SelectedItem}"/>
-    </StackPanel>
+    <DockPanel Grid.Row="3" LastChildFill="True">
+      <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="6" Margin="0,0,10,0">
+        <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
+                IsEnabled="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanNavigate, FallbackValue=False}"/>
+        <Button x:Name="EditBreakpointConditionButton" Classes="workbench" Content="Condition..." Click="OnEditConditionClick">
+          <Button.IsEnabled>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <MultiBinding.FallbackValue><sys:Boolean>False</sys:Boolean></MultiBinding.FallbackValue>
+              <Binding Path="SelectedRunspace.CanManageBreakpoints"/>
+              <Binding Path="#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanEditCondition"/>
+            </MultiBinding>
+          </Button.IsEnabled>
+        </Button>
+        <Button x:Name="ToggleBreakpointEnabledButton" Classes="workbench"
+                Content="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).ToggleEnabledLabel, FallbackValue=Enable/Disable}"
+                Command="{Binding ToggleBreakpointEnabledCommand}"
+                CommandParameter="{Binding #BreakpointGrid.SelectedItem}"/>
+        <Button x:Name="RemoveBreakpointButton" Classes="workbench" Content="Remove"
+                Command="{Binding RemoveBreakpointCommand}"
+                CommandParameter="{Binding #BreakpointGrid.SelectedItem}"/>
+      </StackPanel>
+      <TextBlock Classes="breakpoint-secondary" Text="{Binding SelectedRunspace.StatusText}" VerticalAlignment="Center" HorizontalAlignment="Right"
+                 ToolTip.Tip="{Binding SelectedRunspace.StatusText}"/>
+    </DockPanel>
   </Grid>
 </Window>

@@ -48,7 +48,7 @@ public sealed class BreakpointConditionUiTests
             editor.CaretOffset = dirty.IndexOf("\"dirty-item", StringComparison.Ordinal);
             Press(shell.Window, Key.F9, PhysicalKey.F9);
             await UiTestHost.WaitForAsync(() => document.BreakpointLines.SequenceEqual([3]));
-            var breakpoint = Assert.Single(owner.LineBreakpoints);
+            var breakpoint = Assert.Single(owner.Breakpoints);
             var nativeId = breakpoint.Id;
 
             Press(shell.Window, Key.F5, PhysicalKey.F5);
@@ -92,8 +92,8 @@ public sealed class BreakpointConditionUiTests
             Press(dialog, Key.Enter, PhysicalKey.Enter);
             await UiTestHost.WaitForAsync(() => !dialog.IsVisible && breakpoint.Condition == condition);
             Assert.Same(other, vm.SelectedRunspace);
-            Assert.Empty(other.LineBreakpoints);
-            Assert.Same(breakpoint, Assert.Single(owner.LineBreakpoints));
+            Assert.Empty(other.Breakpoints);
+            Assert.Same(breakpoint, Assert.Single(owner.Breakpoints));
             Assert.Equal(saved, await File.ReadAllTextAsync(path, ct));
             Assert.True(document.IsDirty);
 
@@ -124,7 +124,7 @@ public sealed class BreakpointConditionUiTests
             Press(shell.Window, Key.S, PhysicalKey.S, RawInputModifiers.Control);
             await UiTestHost.WaitForAsync(() => !document.IsDirty);
             Assert.Equal(dirty, await File.ReadAllTextAsync(path, ct));
-            Assert.Same(breakpoint, Assert.Single(owner.LineBreakpoints));
+            Assert.Same(breakpoint, Assert.Single(owner.Breakpoints));
             Assert.Equal(nativeId, breakpoint.Id);
             Assert.Equal(path, breakpoint.Path);
             Assert.Equal(condition, breakpoint.Condition);

@@ -85,9 +85,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         ParseDocumentCommand = new AsyncRelayCommand(ParseDocumentAsync, CanExecuteAgainstDocument);
         ToggleBreakpointCommand = new AsyncRelayCommand(ToggleBreakpointAsync, CanToggleLineBreakpoint);
-        ToggleBreakpointEnabledCommand = new AsyncRelayCommand<LineBreakpointViewModel?>(
+        ToggleBreakpointEnabledCommand = new AsyncRelayCommand<BreakpointViewModel?>(
             breakpoint => ChangeBreakpointAsync(breakpoint, remove: false), CanChangeBreakpoint);
-        RemoveBreakpointCommand = new AsyncRelayCommand<LineBreakpointViewModel?>(
+        RemoveBreakpointCommand = new AsyncRelayCommand<BreakpointViewModel?>(
             breakpoint => ChangeBreakpointAsync(breakpoint, remove: true), CanChangeBreakpoint);
         ToggleBookmarkCommand = new AsyncRelayCommand(ToggleBookmarkAsync, CanExecuteAgainstDocument);
         NextBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(1), CanNavigateBookmarks);

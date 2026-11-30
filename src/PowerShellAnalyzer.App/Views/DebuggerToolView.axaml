@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
              xmlns:views="using:PowerShellAnalyzer.App.Views"
+             xmlns:converters="using:Avalonia.Data.Converters"
              x:Class="PowerShellAnalyzer.App.Views.DebuggerToolView"
              x:Name="Root"
              x:DataType="vm:MainWindowViewModel">
@@ -70,6 +71,10 @@
         <StackPanel Spacing="5">
           <TextBlock Classes="debugger-heading"
                      Text="{Binding SelectedRunspace.DebuggerStateSummary}"
+                     TextWrapping="Wrap"/>
+          <TextBlock Classes="debugger-detail" Foreground="#F49AA2"
+                     Text="{Binding SelectedRunspace.DebuggerStopReason}"
+                     IsVisible="{Binding SelectedRunspace.DebuggerStopReason, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
                      TextWrapping="Wrap"/>
           <WrapPanel x:Name="DebugActionBar" ItemSpacing="4" LineSpacing="4">
             <Button Classes="workbench toolbar debugger-action"

@@ -27,7 +27,7 @@ public sealed class BreakpointAnchorUiTests
             editor.CaretOffset = editor.Document.GetLineByNumber(2).Offset;
             Press(shell.Window, Key.F9, PhysicalKey.F9);
             await UiTestHost.WaitForAsync(() => document.BreakpointLines.SequenceEqual([2]));
-            var breakpoint = Assert.Single(owner.LineBreakpoints);
+            var breakpoint = Assert.Single(owner.Breakpoints);
             var id = breakpoint.Id;
             var workingPath = breakpoint.Path;
 
@@ -35,19 +35,19 @@ public sealed class BreakpointAnchorUiTests
             await UiTestHost.WaitForAsync(() => document.PendingBreakpointLines.SequenceEqual([3]));
             Assert.Equal(3, breakpoint.Line);
             Assert.Equal("Pending", breakpoint.State);
-            Assert.Same(breakpoint, Assert.Single(owner.LineBreakpoints));
+            Assert.Same(breakpoint, Assert.Single(owner.Breakpoints));
 
             editor.CaretOffset = editor.Document.GetLineByNumber(2).Offset;
             Press(shell.Window, Key.F9, PhysicalKey.F9);
-            await UiTestHost.WaitForAsync(() => owner.LineBreakpoints.Count == 2);
-            var duplicate = Assert.Single(owner.LineBreakpoints, row => row.Id != id);
+            await UiTestHost.WaitForAsync(() => owner.Breakpoints.Count == 2);
+            var duplicate = Assert.Single(owner.Breakpoints, row => row.Id != id);
             await vm.ToggleBreakpointEnabledCommand.ExecuteAsync(duplicate);
             Assert.False(duplicate.Enabled);
-            Assert.Same(breakpoint, Assert.Single(owner.LineBreakpoints, row => row.Id == id));
+            Assert.Same(breakpoint, Assert.Single(owner.Breakpoints, row => row.Id == id));
 
             await vm.NewRunspaceCommand.ExecuteAsync(null);
             var other = vm.SelectedRunspace!;
-            Assert.Empty(other.LineBreakpoints);
+            Assert.Empty(other.Breakpoints);
             Assert.Empty(document.BreakpointLines);
             vm.SelectedRunspace = owner;
             Assert.Equal([3], document.PendingBreakpointLines);
@@ -64,7 +64,7 @@ public sealed class BreakpointAnchorUiTests
             Press(shell.Window, Key.F5, PhysicalKey.F5);
             await UiTestHost.WaitForAsync(() => owner.IsDebuggerStopped && document.CurrentExecutionLine == 3);
             Assert.False(breakpoint.IsPending);
-            Assert.Same(breakpoint, Assert.Single(owner.LineBreakpoints, row => row.Id == id));
+            Assert.Same(breakpoint, Assert.Single(owner.Breakpoints, row => row.Id == id));
             Assert.False(duplicate.Enabled);
             Assert.Equal(path, breakpoint.Path);
             Assert.Contains("original", owner.ResultRows);
@@ -82,7 +82,7 @@ public sealed class BreakpointAnchorUiTests
             await UiTestHost.WaitForAsync(() => !owner.IsBusy && !document.ShowDebuggerBanner);
             Assert.Equal(4, breakpoint.Line);
             Assert.Equal(id, breakpoint.Id);
-            Assert.Empty(other.LineBreakpoints);
+            Assert.Empty(other.Breakpoints);
         }
         finally
         {
@@ -112,7 +112,7 @@ public sealed class BreakpointAnchorUiTests
             editor.CaretOffset = line.Offset;
             Press(shell.Window, Key.F9, PhysicalKey.F9);
             await UiTestHost.WaitForAsync(() => document.BreakpointLines.SequenceEqual([2]));
-            var breakpoint = Assert.Single(runspace.LineBreakpoints);
+            var breakpoint = Assert.Single(runspace.Breakpoints);
 
             editor.Document.Remove(line.Offset, line.TotalLength);
             Assert.True(breakpoint.IsUnbound);
@@ -122,7 +122,7 @@ public sealed class BreakpointAnchorUiTests
 
             Press(shell.Window, Key.F5, PhysicalKey.F5);
             await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Contains("after"));
-            Assert.Same(breakpoint, Assert.Single(runspace.LineBreakpoints));
+            Assert.Same(breakpoint, Assert.Single(runspace.Breakpoints));
             Assert.False(runspace.IsDebuggerStopped);
             Assert.DoesNotContain("only-stop", runspace.ResultRows);
             Assert.Equal(saved, await File.ReadAllTextAsync(path, token));
@@ -133,7 +133,7 @@ public sealed class BreakpointAnchorUiTests
             Assert.Equal(2, breakpoint.Line);
             Press(shell.Window, Key.F5, PhysicalKey.F5);
             await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 2);
-            Assert.Same(breakpoint, Assert.Single(runspace.LineBreakpoints));
+            Assert.Same(breakpoint, Assert.Single(runspace.Breakpoints));
             Press(shell.Window, Key.F5, PhysicalKey.F5);
             await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
         }

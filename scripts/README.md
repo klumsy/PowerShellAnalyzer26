@@ -13,6 +13,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `80-Results-Grouping-And-Hierarchy-Demo.ps1`: mixed and nested result objects for the grouped and hierarchical grids.
 - `90-Fleet-Briefing-Demo.ps1`: one synthetic fleet dataset for the Results Explorer, property grid, XML viewer, native chart, and styled HTML briefing. Run `Ctrl+1` first, then `Ctrl+2` through `Ctrl+4`; select the corresponding output tab.
 - `95-Conditional-Debugger-Demo.ps1`: set a breakpoint at the marked `$status` assignment in `Invoke-PSAFleetProbe`. In **Debug > Breakpoints > Condition**, enter `$Request.Name -eq 'Gateway' -and $latency -ge 100`. Press `F5`; it should stop only for the 146 ms request. Select `$latency` in the editor and use `Shift+F9` to evaluate and pin it. Continue, then open Results Explorer and press `Enter` on a result to drill into its tags.
+- `96-Breakpoints-Demo.ps1`: in **Debug > Breakpoints**, add a command breakpoint on `Invoke-CollectReading` and a variable breakpoint on `$reading` with **On write**. Press `F5` once to see the command stop, then again to see the variable stop. The debugger identifies each trigger; the manager shows the hit counts.
 
 Recommended first file:
 

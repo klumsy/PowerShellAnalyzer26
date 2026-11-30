@@ -120,10 +120,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<string> ActiveBreakpoints { get; } = [];
 
-    public ObservableCollection<LineBreakpointViewModel> LineBreakpoints { get; } = [];
+    public ObservableCollection<BreakpointViewModel> Breakpoints { get; } = [];
     internal Dictionary<int, TrackedSourceBreakpoint> SourceBreakpointAnchors { get; } = [];
 
     internal DebugStopInfo? CurrentDebuggerStop { get; set; }
+
+    private string _debuggerStopReason = string.Empty;
+    public string DebuggerStopReason
+    {
+        get => _debuggerStopReason;
+        internal set => SetProperty(ref _debuggerStopReason, value);
+    }
 
     public ObservableCollection<object?> ResultRows { get; } = [];
 
@@ -757,12 +764,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (SetProperty(ref _isBusy, value))
             {
-                OnPropertyChanged(nameof(CanManageLineBreakpoints));
+                OnPropertyChanged(nameof(CanManageBreakpoints));
             }
         }
     }
 
-    public bool CanManageLineBreakpoints => !IsBusy || IsDebuggerStopped;
+    public bool CanManageBreakpoints => !IsBusy || IsDebuggerStopped;
 
     private bool _isDebuggerStopped;
 
@@ -773,7 +780,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (SetProperty(ref _isDebuggerStopped, value))
             {
-                OnPropertyChanged(nameof(CanManageLineBreakpoints));
+                OnPropertyChanged(nameof(CanManageBreakpoints));
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));
                 OnPropertyChanged(nameof(CommandRunButtonText));

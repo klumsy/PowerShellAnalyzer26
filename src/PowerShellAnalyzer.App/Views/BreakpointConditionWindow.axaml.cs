@@ -24,7 +24,7 @@ public partial class BreakpointConditionWindow : Window
         Closing += (_, args) => args.Cancel |= _isApplying;
     }
 
-    internal BreakpointConditionWindow(RunspaceTabViewModel runspace, LineBreakpointViewModel breakpoint,
+    internal BreakpointConditionWindow(RunspaceTabViewModel runspace, BreakpointViewModel breakpoint,
         Func<string, Task<string?>> applyCondition) : this()
     {
         _applyCondition = applyCondition;

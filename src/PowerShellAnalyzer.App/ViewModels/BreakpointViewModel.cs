@@ -1,0 +1,163 @@
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed class BreakpointViewModel : ViewModelBase
+{
+    internal BreakpointViewModel(BreakpointInfo breakpoint)
+    {
+        Id = breakpoint.Id;
+        Update(breakpoint);
+    }
+
+    public int Id { get; }
+
+    private BreakpointKind _kind;
+    public BreakpointKind Kind => _kind;
+
+    private string? _target;
+    private VariableBreakpointAccess? _access;
+
+    public string Trigger => Kind switch
+    {
+        BreakpointKind.Command => _target ?? "(unknown command)",
+        BreakpointKind.Variable => FormatVariableName(_target),
+        _ => IsUnbound ? "Unbound line" : $"Line {Location}"
+    };
+
+    public string KindLabel => Kind == BreakpointKind.Variable
+        ? $"Variable · {AccessLabel(_access)}"
+        : Kind.ToString();
+
+    public string ScopeLabel => string.IsNullOrWhiteSpace(Path) ? "Runspace-wide" : FileName;
+    public string ScopeDetails => string.IsNullOrWhiteSpace(Path) ? "Applies throughout this runspace." : Path;
+
+    private int _hitCount;
+    public int HitCount => _hitCount;
+
+    private string _path = string.Empty;
+    public string Path => _path;
+
+    public string FileName => System.IO.Path.GetFileName(Path);
+
+    private int _line;
+    public int Line => _line;
+
+    private int _column;
+    public int Column => _column;
+
+    public string Location => IsUnbound ? "Unbound" : Column > 0 ? $"{Line}:{Column}" : $"{Line}";
+    public bool CanNavigate => Kind == BreakpointKind.Line && !IsUnbound && Line > 0;
+
+    private bool _isPending;
+    public bool IsPending => _isPending;
+
+    private bool _isUnbound;
+    public bool IsUnbound => _isUnbound;
+
+    private string? _condition;
+    private bool _hasCustomAction;
+
+    public string? Condition => _condition;
+
+    public string ConditionLabel => _hasCustomAction ? "Custom action" : Condition ?? string.Empty;
+
+    public bool CanEditCondition => Kind == BreakpointKind.Line && !_hasCustomAction;
+
+    internal void Update(BreakpointInfo breakpoint, TrackedSourceBreakpoint? tracked = null, bool pending = false)
+    {
+        var displayPath = tracked?.TargetPath ?? breakpoint.Path;
+        var displayLine = tracked is null ? breakpoint.Line : tracked.Anchor.Line ?? 0;
+        var unbound = tracked is null ? breakpoint.IsBindingSuppressed : tracked.Anchor.Line is null;
+        var kindChanged = SetProperty(ref _kind, breakpoint.Kind, nameof(Kind));
+        var targetChanged = SetProperty(ref _target, breakpoint.Target, nameof(Trigger));
+        var accessChanged = SetProperty(ref _access, breakpoint.Access, nameof(KindLabel));
+        SetProperty(ref _hitCount, breakpoint.HitCount, nameof(HitCount));
+        if (SetProperty(ref _path, displayPath, nameof(Path)))
+        {
+            OnPropertyChanged(nameof(FileName));
+            OnPropertyChanged(nameof(ScopeLabel));
+            OnPropertyChanged(nameof(ScopeDetails));
+        }
+        var locationChanged = SetProperty(ref _line, displayLine, nameof(Line));
+        locationChanged |= SetProperty(ref _column, breakpoint.Column, nameof(Column));
+        locationChanged |= SetProperty(ref _isUnbound, unbound, nameof(IsUnbound));
+        if (locationChanged)
+        {
+            OnPropertyChanged(nameof(Location));
+            OnPropertyChanged(nameof(CanNavigate));
+        }
+        if (locationChanged || kindChanged)
+        {
+            if (!targetChanged)
+            {
+                OnPropertyChanged(nameof(Trigger));
+            }
+        }
+        if (kindChanged && !accessChanged)
+        {
+            OnPropertyChanged(nameof(KindLabel));
+        }
+        if (SetProperty(ref _isPending, pending, nameof(IsPending)) || locationChanged)
+        {
+            OnPropertyChanged(nameof(State));
+        }
+        Enabled = breakpoint.Enabled;
+        if (SetProperty(ref _condition, breakpoint.Condition, nameof(Condition)))
+        {
+            OnPropertyChanged(nameof(ConditionLabel));
+        }
+
+        if (_hasCustomAction != breakpoint.HasCustomAction || kindChanged)
+        {
+            _hasCustomAction = breakpoint.HasCustomAction;
+            OnPropertyChanged(nameof(ConditionLabel));
+            OnPropertyChanged(nameof(CanEditCondition));
+        }
+    }
+
+    private bool _enabled;
+
+    public bool Enabled
+    {
+        get => _enabled;
+        internal set
+        {
+            if (SetProperty(ref _enabled, value))
+            {
+                OnPropertyChanged(nameof(State));
+                OnPropertyChanged(nameof(ToggleEnabledLabel));
+            }
+        }
+    }
+
+    public string State => IsUnbound ? "Unbound" : IsPending ? "Pending" : Enabled ? "Enabled" : "Disabled";
+
+    public string ToggleEnabledLabel => Enabled ? "Disable" : "Enable";
+
+    internal static string DescribeStop(BreakpointInfo breakpoint) => breakpoint.Kind switch
+    {
+        BreakpointKind.Command => $"Command breakpoint: {breakpoint.Target}",
+        BreakpointKind.Variable => $"Variable breakpoint ({AccessLabel(breakpoint.Access)}): {FormatVariableName(breakpoint.Target)}",
+        _ => "Line breakpoint"
+    };
+
+    private static string FormatVariableName(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return "(unknown variable)";
+        }
+
+        return name.All(static character => char.IsLetterOrDigit(character) || character is '_' or '?' or '$' or '^')
+            ? "$" + name
+            : "$" + "{" + name.Replace("`", "``").Replace("}", "`}").Replace("{", "`{") + "}";
+    }
+
+    private static string AccessLabel(VariableBreakpointAccess? access) => access switch
+    {
+        VariableBreakpointAccess.Read => "Read",
+        VariableBreakpointAccess.ReadWrite => "Read/write",
+        _ => "Write"
+    };
+}
