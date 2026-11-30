@@ -19,6 +19,20 @@ internal static class EditorCompletionTrigger
         var tokenAtEdit = FindTokenAtOffset(tokens, typedOffset);
         if (tokenAtEdit?.Kind == TokenKind.Comment)
         {
+            var start = tokenAtEdit.Extent.StartOffset;
+            return text.AsSpan(start).StartsWith("<#", StringComparison.Ordinal) &&
+                IsCommentHelpPosition(text, start, caret);
+        }
+
+        // Comments inside string interpolations do not opt into automatic comment help.
+        while (tokenAtEdit is StringExpandableToken { NestedTokens: { } nested } &&
+            FindTokenAtOffset(nested, typedOffset) is { } child)
+        {
+            tokenAtEdit = child;
+        }
+
+        if (tokenAtEdit?.Kind == TokenKind.Comment)
+        {
             return false;
         }
 
@@ -28,6 +42,48 @@ internal static class EditorCompletionTrigger
             '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset),
             var character => IsCandidate(character)
         };
+    }
+
+    private static bool IsCommentHelpPosition(string text, int commentStart, int caret)
+    {
+        var lineStart = caret;
+        while (lineStart > commentStart && text[lineStart - 1] is not ('\r' or '\n'))
+        {
+            lineStart--;
+        }
+
+        var prefix = text.AsSpan(lineStart, caret - lineStart).TrimStart();
+        if (prefix.IsEmpty || prefix[0] != '.')
+        {
+            return false;
+        }
+
+        var directiveEnd = 1;
+        while (directiveEnd < prefix.Length && char.IsAsciiLetter(prefix[directiveEnd]))
+        {
+            directiveEnd++;
+        }
+
+        if (directiveEnd == prefix.Length)
+        {
+            return true;
+        }
+
+        if (!prefix[..directiveEnd].Equals(".PARAMETER", StringComparison.OrdinalIgnoreCase) ||
+            !char.IsWhiteSpace(prefix[directiveEnd]))
+        {
+            return false;
+        }
+
+        foreach (var character in prefix[directiveEnd..].TrimStart())
+        {
+            if (!char.IsLetterOrDigit(character) && character is not ('_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool OpensArgumentSlot(ScriptBlockAst script, int offset) =>
@@ -48,9 +104,7 @@ internal static class EditorCompletionTrigger
         {
             if (ContainsOffset(token.Extent, offset))
             {
-                return token is StringExpandableToken { NestedTokens: { } nested }
-                    ? FindTokenAtOffset(nested, offset) ?? token
-                    : token;
+                return token;
             }
         }
 
