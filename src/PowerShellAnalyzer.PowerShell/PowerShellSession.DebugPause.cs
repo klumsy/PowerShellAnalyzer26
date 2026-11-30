@@ -11,11 +11,7 @@ public sealed partial class PowerShellSession
     public Task<bool> RequestDebuggerPauseAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        System.Management.Automation.PowerShell? invocation;
-        lock (_pipelineSync)
-        {
-            invocation = _activePowerShell;
-        }
+        var invocation = _activePowerShell;
 
         return invocation is null ? Task.FromResult(false) : Task.Run(() =>
         {

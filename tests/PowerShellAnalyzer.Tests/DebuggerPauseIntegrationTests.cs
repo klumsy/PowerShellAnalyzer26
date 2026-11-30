@@ -86,7 +86,10 @@ public sealed class DebuggerPauseIntegrationTests
         var token = timeout.Token;
         using var gate = new DebuggerPauseTestGate();
         await using var session = new PowerShellSession("pause-cleanup");
-        var events = await session.ExecuteAsync(new ExecutionRequest(stopExecution ? $"{gate.Call}\n'not reached'" : gate.Call), token);
+        // The asynchronous SDK stop may race the return from the blocked call.
+        // A cancellable tail ensures the assertion does not depend on the scheduler winning that race.
+        var source = stopExecution ? $"{gate.Call}\nStart-Sleep -Seconds 30\n'not reached'" : gate.Call;
+        var events = await session.ExecuteAsync(new ExecutionRequest(source), token);
         try
         {
             await gate.Entered.WaitAsync(token);

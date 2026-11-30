@@ -47,7 +47,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private Dictionary<string, object?> _debugVariableValues = new(StringComparer.OrdinalIgnoreCase);
     private DebugStopInfo? _currentDebugStopInfo;
     private DebugStopInfo? _completionDebugStop;
-    private System.Management.Automation.PowerShell? _activePowerShell;
+    private volatile System.Management.Automation.PowerShell? _activePowerShell;
     private System.Management.Automation.PowerShell? _pipelineStopRequested;
     private ChannelWriter<SessionEvent>? _activeEventWriter;
     private readonly DebuggerLocalChangeTracker _debuggerLocalChanges = new();
@@ -399,8 +399,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             entry.StopRequested = true;
-            _pipelineStopRequested = pipeline;
-            if (!TryResumeDebugger(DebugResumeActionKind.Stop) && pipeline.InvocationStateInfo.State == PSInvocationState.Running)
+            lock (_debugSync)
+            {
+                _pipelineStopRequested = pipeline;
+                if (_debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true)
+                {
+                    return true;
+                }
+            }
+
+            if (pipeline.InvocationStateInfo.State == PSInvocationState.Running)
             {
                 // Do not wait here: a debugger stop may be entering the handler on the pipeline thread.
                 DisarmPendingPauseBeforeStop();
