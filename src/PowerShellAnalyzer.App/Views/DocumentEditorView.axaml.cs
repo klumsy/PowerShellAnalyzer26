@@ -1262,6 +1262,11 @@ public partial class DocumentEditorView : UserControl
 
         lineNumber = Math.Clamp(lineNumber, 1, Editor.Document.LineCount);
         var line = Editor.Document.GetLineByNumber(lineNumber);
+        if (_attachedDocument is { } document &&
+            this.FindAncestorOfType<MainWindow>()?.DataContext is MainWindowViewModel owner && ReferenceEquals(owner.SelectedDocument, document))
+        {
+            owner.RecordSourceJump(new(document, Editor.CaretOffset), document, line.Offset);
+        }
         RevealOffset(line.Offset);
         GotoLineStatusText.Text = $"Moved to line {lineNumber}.";
         FocusEditor();

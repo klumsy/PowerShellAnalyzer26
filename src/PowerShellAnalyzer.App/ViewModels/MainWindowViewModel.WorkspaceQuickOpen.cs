@@ -23,7 +23,7 @@ public sealed partial class MainWindowViewModel
                 throw new IOException("The file is no longer available in the workspace. Reopen Quick Open to rescan.");
             }
 
-            return await OpenDocumentFromPathAsync(path, cancellationToken, IsCurrent).ConfigureAwait(false);
+            return await OpenDocumentFromPathAsync(path, cancellationToken, IsCurrent, recordSourceJump: true).ConfigureAwait(false);
         }
     }
 }

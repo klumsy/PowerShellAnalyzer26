@@ -162,13 +162,13 @@ public partial class DocumentAreaView : UserControl
         }
     }
 
-    internal void RevealDefinition(DocumentTabViewModel document, int offset, Func<bool> isCurrent)
+    internal void RevealSourceLocation(DocumentTabViewModel document, int offset, Func<bool> isCurrent)
     {
         Dispatcher.UIThread.Post(() =>
         {
             if (isCurrent() && GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
             {
-                editor.FocusDefinition(offset);
+                editor.FocusSourceLocation(offset);
             }
         }, DispatcherPriority.Loaded);
     }

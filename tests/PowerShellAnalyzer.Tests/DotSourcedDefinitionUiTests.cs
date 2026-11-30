@@ -71,6 +71,32 @@ public sealed class DotSourcedDefinitionUiTests
         {
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "dot-sourced-closed-definition.png", shell.ContentRoot)));
         }
+
+        var back = shell.Window.FindControl<Button>("NavigateBackToolbarButton");
+        var forward = shell.Window.FindControl<Button>("NavigateForwardToolbarButton");
+        Assert.NotNull(back);
+        Assert.NotNull(forward);
+        Assert.True(back.IsEffectivelyEnabled);
+        Assert.False(forward.IsEffectivelyEnabled);
+        var callerOffset = callOffset + (fromMenu ? 3 : 2);
+        shell.Window.KeyPress(Key.OemMinus, RawInputModifiers.Control, PhysicalKey.Minus, null);
+        shell.Window.KeyRelease(Key.OemMinus, RawInputModifiers.Control, PhysicalKey.Minus, null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(owner.SelectedDocument, caller) && CaretAt(callerOffset));
+        Assert.True(forward.IsEffectivelyEnabled);
+        Assert.False(back.IsEffectivelyEnabled);
+        if (!fromMenu)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "source-navigation-return-to-call.png", shell.ContentRoot)));
+        }
+
+        Click(shell.Window, forward.TranslatePoint(new Point(forward.Bounds.Width / 2, forward.Bounds.Height / 2),
+            shell.Window)!.Value, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(owner.SelectedDocument, target) && CaretAt(nameOffset));
+        Assert.False(forward.IsEffectivelyEnabled);
+        Assert.Equal(reads, workspaceFiles.Reads);
+
+        bool CaretAt(int expected) => UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor") is { } current &&
+            current.TextArea.IsFocused && current.CaretOffset == expected;
     }
 
     [AvaloniaTheory]

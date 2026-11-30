@@ -13,6 +13,8 @@
         Title="PowerShell Analyzer 2026">
 
     <Window.Resources>
+        <StreamGeometry x:Key="NavigateBackIcon">M 8,2 L 9.3,3.4 5.7,7 H 14 V 9 H 5.7 L 9.3,12.6 8,14 2,8 Z</StreamGeometry>
+        <StreamGeometry x:Key="NavigateForwardIcon">M 8,2 L 6.7,3.4 10.3,7 H 2 V 9 H 10.3 L 6.7,12.6 8,14 14,8 Z</StreamGeometry>
         <StreamGeometry x:Key="RunIcon">M 4,2 L 13,8 4,14 Z</StreamGeometry>
         <StreamGeometry x:Key="RunCommandIcon">M 2,3 L 8,8 2,13 1,11 5,8 1,5 Z M 8,11 H 15 V 13 H 8 Z</StreamGeometry>
         <StreamGeometry x:Key="DebugIcon">M 6,1 L 7.5,3 H 8.5 L 10,1 11,2 10.2,3.4 A 3,3 0 0 1 11.4,5 H 14 V 6.5 H 12 V 8 H 15 V 9.5 H 12 V 11 H 14 V 12.5 H 11.7 A 4,4 0 0 1 4.3,12.5 H 2 V 11 H 4 V 9.5 H 1 V 8 H 4 V 6.5 H 2 V 5 H 4.6 A 3,3 0 0 1 5.8,3.4 L 5,2 Z M 7.25,6 V 12 H 8.75 V 6 Z</StreamGeometry>
@@ -169,6 +171,11 @@
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+F"/>
                 <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
+                <Separator/>
+                <MenuItem x:Name="NavigateBackMenuItem" Header="Navigate Back" Command="{Binding NavigateSourceBackCommand}"
+                          InputGesture="Ctrl+OemMinus"/>
+                <MenuItem x:Name="NavigateForwardMenuItem" Header="Navigate Forward" Command="{Binding NavigateSourceForwardCommand}"
+                          InputGesture="Ctrl+Shift+OemMinus"/>
             </MenuItem>
             <MenuItem Header="_Debug">
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
@@ -283,12 +290,23 @@
                 <ScrollViewer x:Name="MainToolbarActions" HorizontalScrollBarVisibility="Auto"
                               VerticalScrollBarVisibility="Disabled">
                     <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button x:Name="NavigateBackToolbarButton" Classes="workbench toolbar toolbar-action"
+                                Command="{Binding NavigateSourceBackCommand}" AutomationProperties.Name="Navigate back"
+                                ToolTip.Tip="Navigate back (Ctrl+-)">
+                            <PathIcon Classes="workbench-glyph" Data="{StaticResource NavigateBackIcon}"/>
+                        </Button>
+                        <Button x:Name="NavigateForwardToolbarButton" Classes="workbench toolbar toolbar-action"
+                                Command="{Binding NavigateSourceForwardCommand}" AutomationProperties.Name="Navigate forward"
+                                ToolTip.Tip="Navigate forward (Ctrl+Shift+-)">
+                            <PathIcon Classes="workbench-glyph" Data="{StaticResource NavigateForwardIcon}"/>
+                        </Button>
+                        <Border Classes="toolbar-divider"/>
                         <Button x:Name="RunScriptToolbarButton" Classes="workbench toolbar toolbar-action"
                                 Command="{Binding RunDocumentCommand}"
                                 AutomationProperties.Name="Run script" ToolTip.Tip="Run the active script (Ctrl+F5)">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Classes="workbench-glyph" Data="{StaticResource RunIcon}" Foreground="#54B686"/>
-                                <TextBlock Text="Run Script" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="RunScriptToolbarLabel" Text="Run Script" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="RunCommandToolbarButton" Classes="workbench toolbar toolbar-action"
@@ -300,7 +318,7 @@
                                 AutomationProperties.Name="Start or continue debugging" ToolTip.Tip="Start or continue debugging (F5)">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Classes="workbench-glyph" Data="{StaticResource DebugIcon}"/>
-                                <TextBlock Text="Debug" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="DebugToolbarLabel" Text="Debug" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button Classes="workbench toolbar toolbar-action" Command="{Binding StopCommand}"

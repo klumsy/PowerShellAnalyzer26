@@ -29,7 +29,7 @@ public sealed partial class MainWindowViewModel
                     document.CaretColumn = match.Column;
                     document.CaretOffset = offset!.Value;
                 },
-                readToken => _workspaceTextSearch.ReadSourceAsync(root, match.FullPath, readToken));
+                readToken => _workspaceTextSearch.ReadSourceAsync(root, match.FullPath, readToken), recordSourceJump: true);
         }
     }
 }

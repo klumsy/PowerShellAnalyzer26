@@ -124,11 +124,12 @@ public partial class DocumentEditorView
                 }
             }
 
+            owner.RecordSourceJump(new(caller, offset), target, result.NameOffset);
             var targetRevision = target.TextRevision;
             target.CaretOffset = result.NameOffset;
             owner.SelectedDocument = target;
             owner.StatusText = $"Definition: {result.Name} in {target.Title}";
-            area.RevealDefinition(target, result.NameOffset, () =>
+            area.RevealSourceLocation(target, result.NameOffset, () =>
                 IsCurrentWorkspace() && ReferenceEquals(owner.SelectedDocument, target) && owner.Documents.Contains(target) &&
                 target.TextRevision == targetRevision && target.SourcePath == result.Target.SourcePath);
         }
@@ -201,8 +202,9 @@ public partial class DocumentEditorView
         }
     }
 
-    internal void FocusDefinition(int offset)
+    internal void FocusSourceLocation(int offset)
     {
+        Editor.Select(offset, 0);
         RevealOffset(offset);
         FocusEditor();
     }

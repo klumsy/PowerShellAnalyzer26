@@ -463,12 +463,14 @@ public sealed partial class MainWindowViewModel
             }
 
             frame?.SetSourceAvailable(true);
+            var origin = expectedSource is null ? null : CaptureSourceNavigationPoint();
             SelectedDocument = document;
             if (!SameDebuggerBuffer(stop, source, document, frame?.FrameInfo))
             {
                 return;
             }
             MoveCaretToLine(document, source.Line, source.Column);
+            RecordSourceJump(origin, document, document.CaretOffset);
             document.RevealDebuggerCaret();
             ReportExplicitReveal($"Showing paused statement at {source.DisplayText}.");
         }

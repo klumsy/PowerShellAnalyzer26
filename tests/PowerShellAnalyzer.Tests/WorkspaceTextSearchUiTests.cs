@@ -36,10 +36,12 @@ public sealed class WorkspaceTextSearchUiTests
             var draft = vm.SelectedDocument!;
             draft.Text = "# Unsaved east beacon\n";
             await vm.OpenDocumentFromPathAsync(clean, token);
-            Assert.False(vm.SelectedDocument!.IsDirty);
+            var origin = vm.SelectedDocument!;
+            Assert.False(origin.IsDirty);
             await File.WriteAllTextAsync(clean, "# external edit Beacon", token);
             var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
             Assert.True(editor.TextArea.Focus());
+            editor.CaretOffset = 4;
             KeyInput(window, Key.F, PhysicalKey.F, RawInputModifiers.Control | RawInputModifiers.Shift);
 
             Window? search = null;
@@ -61,8 +63,16 @@ public sealed class WorkspaceTextSearchUiTests
             await UiTestHost.WaitForAsync(() => (active = window.GetVisualDescendants().OfType<TextEditor>().SingleOrDefault(control =>
                 control.IsEffectivelyVisible && control.TextArea.IsFocused && control.SelectedText == "Beacon")) is not null);
             Assert.Equal(16, active!.Document.GetLocation(active.SelectionStart).Column);
+            var targetCaret = active.CaretOffset;
             Assert.DoesNotContain("beacon", await File.ReadAllTextAsync(first, token), StringComparison.OrdinalIgnoreCase);
             Assert.Contains("beacon", draft.Text, StringComparison.OrdinalIgnoreCase);
+            KeyInput(window, Key.OemMinus, PhysicalKey.Minus, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedDocument, origin) &&
+                window.GetVisualDescendants().OfType<TextEditor>().Any(control => control.TextArea.IsFocused && control.CaretOffset == 4));
+            KeyInput(window, Key.OemMinus, PhysicalKey.Minus, RawInputModifiers.Control | RawInputModifiers.Shift);
+            await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == second &&
+                window.GetVisualDescendants().OfType<TextEditor>().Any(control =>
+                    control.TextArea.IsFocused && control.CaretOffset == targetCaret && control.SelectionLength == 0));
         }
         finally
         {

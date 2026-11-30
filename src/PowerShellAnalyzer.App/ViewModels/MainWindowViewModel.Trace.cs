@@ -38,14 +38,17 @@ public sealed partial class MainWindowViewModel
                     Documents.Add(document);
                 }
 
+                var origin = CaptureSourceNavigationPoint();
                 SelectedDocument = document;
                 if (document.IsDirty)
                 {
+                    RecordSourceJump(origin, document, document.CaretOffset);
                     StatusText = "Trace source has unsaved edits; the caret was not moved.";
                     return;
                 }
 
                 MoveCaretToLine(document, capture.Line);
+                RecordSourceJump(origin, document, document.CaretOffset);
                 document.RevealDebuggerCaret();
             });
         }

@@ -20,6 +20,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     private const double DefaultInspectorWidth = 240d;
     private const double PreferredCenterMinimum = 280d;
     private const double SplitterWidth = 4d;
+    private const double LabeledToolbarMinimumWidth = 780d;
     private readonly IWorkspacePathPicker _workspacePicker;
     private readonly IWorkspaceDocumentDialog _workspaceDocumentDialog;
     private bool _isWorkspacePickerOpen;
@@ -42,6 +43,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         _workspacePicker = workspacePicker ?? new WorkspacePathPicker();
         _workspaceDocumentDialog = workspaceDocumentDialog ?? new WorkspaceDocumentDialog();
         InitializeComponent();
+        UpdateToolbarDensity(Width);
         _defaultRunspaceHeight = CenterWorkbenchGrid.RowDefinitions[0].Height;
         _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
         Opened += OnOpened;
@@ -49,6 +51,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         Activated += (_, _) => SetCurrentValue(ToolTip.ServiceEnabledProperty, true);
         Deactivated += OnWorkbenchDeactivated;
         AddHandler(KeyDownEvent, OnSearchShortcutKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnSourceNavigationKeyDown, RoutingStrategies.Tunnel);
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
         WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
@@ -58,12 +61,18 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         {
             if (args.WidthChanged)
             {
+                UpdateToolbarDensity(args.NewSize.Width);
                 SyncSidePaneLayout();
             }
         };
         TrackPaneSplitter(SidebarSplitter, WorkbenchSidebar, width => _preferredSidebarWidth = width);
         TrackPaneSplitter(InspectorSplitter, InspectorPane, width => _preferredInspectorWidth = width);
         SelectInspectorMode(0);
+    }
+
+    private void UpdateToolbarDensity(double width)
+    {
+        RunScriptToolbarLabel.IsVisible = DebugToolbarLabel.IsVisible = width >= LabeledToolbarMinimumWidth;
     }
 
     private void OnWorkbenchDeactivated(object? sender, EventArgs e)
@@ -138,6 +147,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         viewModel.FileExplorerRevealRequested += WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceQuickOpen;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceTextSearch;
+        viewModel.SourceNavigationRequested += OnSourceNavigationRequested;
         viewModel.DocumentFileInteraction = this;
     }
 
@@ -152,6 +162,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         viewModel.FileExplorerRevealRequested -= WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceQuickOpen;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceTextSearch;
+        viewModel.SourceNavigationRequested -= OnSourceNavigationRequested;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
             viewModel.DocumentFileInteraction = null;

@@ -38,7 +38,9 @@ public sealed class ToolbarLayoutUiTests
         var buttons = actions.GetVisualDescendants().OfType<Button>()
             .Where(button => button.Classes.Contains("toolbar-action"))
             .ToArray();
-        Assert.Equal(15, buttons.Length);
+        Assert.Equal(17, buttons.Length);
+        Assert.Equal(width >= 780, window.FindControl<TextBlock>("RunScriptToolbarLabel")!.IsEffectivelyVisible);
+        Assert.Equal(width >= 780, window.FindControl<TextBlock>("DebugToolbarLabel")!.IsEffectivelyVisible);
         Assert.True(actions.Extent.Width <= actions.Viewport.Width + 1,
             $"Toolbar actions need {actions.Extent.Width}px but have {actions.Viewport.Width}px.");
         Assert.True(toolbar.Bounds.Height <= 36);

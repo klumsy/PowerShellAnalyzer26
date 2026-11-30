@@ -278,6 +278,7 @@ public sealed class DebuggerFrameNavigationUiTests
         var caller = Assert.Single(runspace.CallStackFrames, frame => frame.FrameInfo.ScriptPath == CallerPath);
         runspace.SelectedCallStackFrame = caller;
         await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == CallerPath);
+        Assert.False(vm.NavigateSourceBackCommand.CanExecute(null));
         await ClickAsync(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
         await UiTestHost.WaitForAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Bounds.Width > 0);
         AssertFitsHorizontally(button, debugger);
@@ -302,6 +303,11 @@ public sealed class DebuggerFrameNavigationUiTests
         await ClickAsync(shell.Window, debugMenu);
         await UiTestHost.WaitForAsync(() => debugMenu.IsSubMenuOpen && menu.IsEffectivelyEnabled && menu.Bounds.Width > 0);
         await ClickAsync(TopLevel.GetTopLevel(menu)!, menu);
+        await AssertReturnedAsync();
+        vm.NavigateSourceBackCommand.Execute(null);
+        Assert.Same(entry, vm.SelectedDocument);
+        Assert.Equal(stop.StopId, runspace.CurrentDebuggerStop?.StopId);
+        vm.NavigateSourceForwardCommand.Execute(null);
         await AssertReturnedAsync();
 
         var runningText = leaf.Text;

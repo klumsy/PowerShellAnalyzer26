@@ -250,7 +250,9 @@ public sealed partial class MainWindowViewModel
                     StatusText = $"Opened {document.Title}";
                 }
 
+                var origin = CaptureSourceNavigationPoint();
                 MoveCaretToLine(document, line, column);
+                RecordSourceJump(origin, document, document.CaretOffset);
                 SelectedDocument = document;
                 return true;
             });

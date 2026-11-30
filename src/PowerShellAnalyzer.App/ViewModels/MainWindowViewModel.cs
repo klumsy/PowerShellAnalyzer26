@@ -97,6 +97,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanExecuteAgainstDocument);
         RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanExecuteAgainstDocument);
         NewDocumentCommand = new RelayCommand(CreateNewDocument);
+        NavigateSourceBackCommand = new RelayCommand(() => NavigateSourceHistory(forward: false), () => _canNavigateSourceBack);
+        NavigateSourceForwardCommand = new RelayCommand(() => NavigateSourceHistory(forward: true), () => _canNavigateSourceForward);
+        Documents.CollectionChanged += OnSourceNavigationDocumentsChanged;
         CloseSelectedDocumentCommand = new AsyncRelayCommand(() => CloseDocumentAsync(SelectedDocument), CanCloseSelectedDocument);
         CloseDocumentCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseDocumentAsync);
         CloseOtherDocumentsCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseOtherDocumentsAsync);
@@ -342,6 +345,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 Interlocked.Increment(ref _sourceRunIntent);
                 _fileExplorerRevealRevision++;
+                RefreshSourceNavigationState();
                 OnDebuggerDocumentChanged();
                 if (_selectedRunspace is not null)
                 {
@@ -497,6 +501,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             ownedCleanup = StopOwnedScriptDebuggerAsync();
             _commandCompletionRefresh?.Cancel();
+            Documents.CollectionChanged -= OnSourceNavigationDocumentsChanged;
+            RefreshSourceNavigationState();
             StopDocumentParsing();
             RefreshFileExplorerCommand.Cancel();
             foreach (var runspace in Runspaces)
@@ -565,7 +571,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task<bool> OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken, Func<bool>? isCurrent,
         Func<string, bool>? acceptsText = null, Action<DocumentTabViewModel>? onSelected = null,
-        Func<CancellationToken, Task<string?>>? readSource = null)
+        Func<CancellationToken, Task<string?>>? readSource = null, bool recordSourceJump = false)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -599,8 +605,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var document = CreateDocumentTab(Path.GetFileName(filePath), text, filePath);
             document.IsDirty = false;
             Documents.Add(document);
-            SelectedDocument = document;
-            onSelected?.Invoke(document);
+            SelectDocument(document);
             StatusText = $"Opened {document.Title}";
             return true;
         });
@@ -618,9 +623,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 return false;
             }
 
-            SelectedDocument = existing;
-            onSelected?.Invoke(existing);
+            SelectDocument(existing);
             return true;
+        }
+
+        void SelectDocument(DocumentTabViewModel document)
+        {
+            var origin = recordSourceJump ? CaptureSourceNavigationPoint() : null;
+            SelectedDocument = document;
+            onSelected?.Invoke(document);
+            RecordSourceJump(origin, document, document.CaretOffset);
         }
     }
 
@@ -1099,7 +1111,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             targetLine = direction >= 0 ? ordered[0] : ordered[^1];
         }
 
+        var origin = CaptureSourceNavigationPoint();
         MoveCaretToLine(document, targetLine);
+        RecordSourceJump(origin, document, document.CaretOffset);
         StatusText = $"Moved to bookmark on line {targetLine}.";
         return Task.CompletedTask;
     }
@@ -2946,6 +2960,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private DocumentTabViewModel CreateDocumentTab(string title, string text, string? sourcePath = null)
     {
         var document = new DocumentTabViewModel(title, text, sourcePath);
+        TrackSourceNavigation(document);
         TrackDocumentBreakpoints(document);
         document.PropertyChanged += (_, args) =>
         {
