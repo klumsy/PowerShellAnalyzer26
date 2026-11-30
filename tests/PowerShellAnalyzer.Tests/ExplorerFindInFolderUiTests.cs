@@ -401,47 +401,34 @@ public sealed class ExplorerFindInFolderUiTests
     [AvaloniaFact]
     public async Task LinuxReleasesPinnedDescriptorsOnWorkspaceSwapAndViewModelDisposal()
     {
-        if (!WorkspaceTextSearchTests.IsLinuxArm64) return;
+        if (!WorkspaceTextSearchTests.IsSupportedLinux) return;
 
         var token = TestContext.Current.CancellationToken;
         using var first = new Folders();
         using var second = new Folders();
         var file = first.Write("target/match.ps1", "# needle");
         second.Write("target/match.ps1", "# next");
-        Assert.False(HoldsDescriptor(first.Root));
-        Assert.False(HoldsDescriptor(second.Root));
+        Assert.False(WorkspaceTextSearchTests.LinuxHoldsDescriptor(first.Root));
+        Assert.False(WorkspaceTextSearchTests.LinuxHoldsDescriptor(second.Root));
         await using (var shell = await UiTestHost.LaunchMainWindowAsync())
         {
             await shell.ViewModel.OpenFolderAsync(first.Root, token);
-            Assert.True(HoldsDescriptor(first.Root));
+            Assert.True(WorkspaceTextSearchTests.LinuxHoldsDescriptor(first.Root));
             var folder = Path.GetDirectoryName(file)!;
             var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, folder));
             Submit(search, "needle");
             await UiTestHost.WaitForAsync(() => Results(search).ItemCount == 1);
             Press(search, Key.Enter, PhysicalKey.Enter);
             await WaitForPreviewAsync(search, "# needle", "needle");
-            Assert.True(HoldsDescriptor(first.Root));
-            Assert.False(HoldsDescriptor(folder));
-            Assert.False(HoldsDescriptor(file));
+            Assert.True(WorkspaceTextSearchTests.LinuxHoldsDescriptor(first.Root));
+            Assert.False(WorkspaceTextSearchTests.LinuxHoldsDescriptor(folder));
+            Assert.False(WorkspaceTextSearchTests.LinuxHoldsDescriptor(file));
             Press(search, Key.Escape, PhysicalKey.Escape);
             await shell.ViewModel.OpenFolderAsync(second.Root, token);
-            Assert.False(HoldsDescriptor(first.Root));
-            Assert.True(HoldsDescriptor(second.Root));
+            Assert.False(WorkspaceTextSearchTests.LinuxHoldsDescriptor(first.Root));
+            Assert.True(WorkspaceTextSearchTests.LinuxHoldsDescriptor(second.Root));
         }
-        Assert.False(HoldsDescriptor(second.Root));
-
-        static bool HoldsDescriptor(string path)
-        {
-            foreach (var name in Directory.EnumerateFileSystemEntries("/proc/self/fd"))
-            {
-                try
-                {
-                    if (new FileInfo(name).LinkTarget == path) return true;
-                }
-                catch (FileNotFoundException) { }
-            }
-            return false;
-        }
+        Assert.False(WorkspaceTextSearchTests.LinuxHoldsDescriptor(second.Root));
     }
 
     [AvaloniaTheory]

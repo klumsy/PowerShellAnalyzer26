@@ -5,7 +5,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Infrastructure;
 
-// The native backends are enabled only for their verified arm64 ABIs. No path-based scoped fallback.
+// The native backends are enabled only for verified ABIs. No path-based scoped fallback.
 internal sealed class UnixWorkspaceSearchAnchor(
     SafeFileHandle root, string logicalRoot, string canonicalRoot, UnixWorkspaceSearchAnchor.FileId id) : IDisposable
 {
@@ -25,8 +25,8 @@ internal sealed class UnixWorkspaceSearchAnchor(
 
     internal static UnixWorkspaceSearchAnchor? Capture(string path, CancellationToken token)
     {
-        if (RuntimeInformation.ProcessArchitecture != Architecture.Arm64 ||
-            !(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())) return null;
+        if (!LinuxWorkspaceSearchNative.IsSupported &&
+            !(OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64)) return null;
         token.ThrowIfCancellationRequested();
         var logical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var handle = OpenPath(logical, DirectoryFlag);
@@ -189,7 +189,7 @@ internal sealed class UnixWorkspaceSearchAnchor(
                     yield break;
                 }
                 var linux = OperatingSystem.IsLinux();
-                // Both layouts have reclen at 16. Linux arm64 dirent64 uses a NUL-terminated name.
+                // Both layouts have reclen at 16. Linux dirent64 uses a NUL-terminated name.
                 var nameOffset = linux ? 19 : 21;
                 var room = (ushort)Marshal.ReadInt16(entry, 16) - nameOffset;
                 if (room <= 0 || room > (linux ? LinuxWorkspaceSearchNative.PathMax : PathMax)) continue;

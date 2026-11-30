@@ -140,14 +140,73 @@ public sealed class WorkspaceTextSearchTests
         Assert.Null(await anchor.ReadSourceAsync(indirectScope, Path.Combine(indirectScope, "match.ps1"), token));
     }
 
-    internal static bool IsLinuxArm64 => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    internal static bool IsSupportedLinux => OperatingSystem.IsLinux() &&
+        RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.X64;
     internal static bool HasAnchoredFolderSearch =>
-        (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+        IsSupportedLinux || (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64);
+
+    [Fact]
+    public async Task LinuxDoesNotCaptureAWorkspaceThroughAFinalSymlink()
+    {
+        if (!IsSupportedLinux) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var target = Path.Combine(files.Root, "actual");
+        Directory.CreateDirectory(target);
+        var alias = Path.Combine(files.Root, "alias");
+        Directory.CreateSymbolicLink(alias, target);
+        var service = new WorkspaceTextSearch();
+        using var anchor = await service.CaptureFolderSearchRootAsync(target, token);
+        Assert.NotNull(anchor);
+        Assert.Null(await service.CaptureFolderSearchRootAsync(alias, token));
+    }
+
+    [Fact]
+    public async Task LinuxNativeScopeClosesItsPinnedRootAndTransientReadHandles()
+    {
+        if (!IsSupportedLinux) return;
+
+        const string text = "# needle";
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var file = files.Write("target/match.ps1", text);
+        var folder = Path.GetDirectoryName(file)!;
+        Assert.False(LinuxHoldsDescriptor(files.Root));
+        var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(files.Root, token);
+        Assert.NotNull(anchor);
+        using (anchor)
+        {
+            Assert.True(LinuxHoldsDescriptor(files.Root));
+            var result = Assert.Single((await anchor.FindAsync(folder, "needle", true, [], token)).Matches);
+            var source = await anchor.ReadSourceAsync(folder, result.FullPath, token);
+            Assert.NotNull(source);
+            Assert.Equal(text, source.Text);
+            Assert.Equal(result.Identity, source.Identity);
+            Assert.False(LinuxHoldsDescriptor(folder));
+            Assert.False(LinuxHoldsDescriptor(file));
+        }
+        Assert.False(LinuxHoldsDescriptor(files.Root));
+        await Assert.ThrowsAsync<IOException>(() => anchor.FindAsync(folder, "needle", true, [], token));
+    }
+
+    internal static bool LinuxHoldsDescriptor(string path)
+    {
+        foreach (var name in Directory.EnumerateFileSystemEntries("/proc/self/fd"))
+        {
+            try
+            {
+                if (new FileInfo(name).LinkTarget == path) return true;
+            }
+            catch (FileNotFoundException) { }
+        }
+        return false;
+    }
 
     [Fact]
     public async Task LinuxScopedSearchDoesNotCrossARealProcMount()
     {
-        if (!IsLinuxArm64) return;
+        if (!IsSupportedLinux) return;
 
         var token = TestContext.Current.CancellationToken;
         using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync("/", token);
@@ -159,7 +218,7 @@ public sealed class WorkspaceTextSearchTests
     [Fact]
     public async Task LinuxKeepsCaseDistinctFilesAndUsesOnlyTheMatchingDirtyBuffer()
     {
-        if (!IsLinuxArm64) return;
+        if (!IsSupportedLinux) return;
 
         var token = TestContext.Current.CancellationToken;
         using var files = new SearchFiles();
@@ -178,7 +237,7 @@ public sealed class WorkspaceTextSearchTests
     [Fact]
     public async Task LinuxScopedReadRejectsAnUnattachedFifo()
     {
-        if (!IsLinuxArm64) return;
+        if (!IsSupportedLinux) return;
 
         var token = TestContext.Current.CancellationToken;
         using var files = new SearchFiles();
