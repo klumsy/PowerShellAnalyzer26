@@ -33,12 +33,13 @@ public sealed class LiteralParameterValueCompletionTests
         shell.Window.Width = 1000;
         shell.Window.Height = 650;
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
-        await RunAsync(runspace.Session, """
+        const string definition = """
             function Get-PsaEnvironment {
                 [CmdletBinding()] param([ValidateSet('prod','prod ')][string]$Value)
                 $Value
             }
-            """);
+            """;
+        await RunAsync(runspace.Session, definition);
         var before = "Get-PsaEnvironment -Value" + separator;
         var empty = prefix.Length == 0;
         var suffix = empty ? " | Write-Output # keep" : " -ErrorAction Stop # keep";
@@ -47,9 +48,12 @@ public sealed class LiteralParameterValueCompletionTests
         var expected = before + "'prod '" + suffix;
         var expectedCaret = before.Length + "'prod '".Length;
         var rows = await runspace.Session.CompleteAsync(draft, caret, Token);
-        using (var engine = System.Management.Automation.PowerShell.Create())
+        // The workbench can query providers in its runspace while this direct SDK probe runs.
+        await using (var nativeSession = new PowerShellSession("literal-parameter-value-sdk-witness"))
         {
-            engine.Runspace = Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace;
+            await RunAsync(nativeSession, definition);
+            using var engine = System.Management.Automation.PowerShell.Create();
+            engine.Runspace = nativeSession.NativeRunspace;
             var native = System.Management.Automation.CommandCompletion.CompleteInput(draft, caret, options: null, engine);
             Assert.Equal(native.CompletionMatches.Select(row => new CompletionItem(row.CompletionText, row.ListItemText, row.ToolTip,
                     native.ReplacementIndex, native.ReplacementLength, (CompletionKind)row.ResultType)),
