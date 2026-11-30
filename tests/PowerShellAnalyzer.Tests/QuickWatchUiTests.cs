@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -123,8 +124,7 @@ public sealed class QuickWatchUiTests
             var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
             var pinnedList = debugger.FindControl<ListBox>("PinnedWatchList")!;
             var scroll = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
-            pinnedList.BringIntoView();
-            await UiTestHost.WaitForAsync(() => IsInViewport(pinnedList, scroll));
+            await UiTestHost.WaitForAsync(() => VisiblePinnedRow(pinnedList, scroll, pinned) is not null);
             Assert.True(editor.TextArea.IsFocused);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-quick-watch-after-pin.png", shell.ContentRoot)));
         }
@@ -137,13 +137,130 @@ public sealed class QuickWatchUiTests
     }
 
     [AvaloniaTheory]
+    [InlineData("hidden")]
+    [InlineData("properties")]
+    [InlineData("debugger")]
+    public async Task PinRevealsTheRealRowAtMinimumSizeOnlyWhenDebuggerIsShown(string initialPane)
+    {
+        using var fixture = new QuickWatchFixture();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.DirectoryPath);
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(fixture.ScriptPath, TestContext.Current.CancellationToken);
+        var document = vm.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        Assert.True(editor.TextArea.Focus());
+        await PauseInInnerAsync(window, runspace, document, editor);
+        Assert.Equal(700, window.ClientSize.Width);
+        Assert.Equal(560, window.ClientSize.Height);
+
+        const string expression = "$($global:psaQuickWatchCalls++; $innerValue)";
+        DebuggerWatchEntryViewModel? existingPin = null;
+        for (var i = 0; i < 12; i++)
+        {
+            var isExistingCapture = initialPane == "debugger" && i == 11;
+            var existing = new DebuggerWatchEntryViewModel(isExistingCapture ? expression : $"$prior{i:D2}")
+                { DisplayValue = $"Earlier capture {i:D2}" };
+            runspace.WatchEntries.Add(existing);
+            vm.TogglePinWatchEntryCommand.Execute(existing);
+            if (isExistingCapture)
+            {
+                existingPin = existing;
+            }
+        }
+        runspace.SelectedWatchEntry = runspace.PinnedWatchEntries[0];
+        var previousSelection = runspace.SelectedWatchEntry;
+        var previousTarget = runspace.InspectedTarget;
+        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var details = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
+        var list = debugger.FindControl<ListBox>("PinnedWatchList")!;
+        var showPin = window.FindControl<Button>("ShowQuickWatchPinButton")!;
+        if (initialPane == "debugger")
+        {
+            Click(window, window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+            await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && details.Bounds.Height > 0);
+            details.Offset = default;
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Null(VisiblePinnedRow(list, details, existingPin!));
+        }
+        else if (initialPane == "hidden")
+        {
+            vm.IsPropertyPaneVisible = false;
+            Assert.False(debugger.IsEffectivelyVisible);
+        }
+
+        Assert.True(editor.TextArea.Focus());
+        var caret = editor.CaretOffset;
+        var transcript = runspace.ConsoleTranscript;
+        Press(window, Key.F9, PhysicalKey.F9, RawInputModifiers.Shift);
+        var quickWatch = GetQuickWatchWindow(shell);
+        await GetFocusedInputAsync(quickWatch, string.Empty);
+        quickWatch.KeyTextInput(expression);
+        Press(quickWatch, Key.Enter, PhysicalKey.Enter);
+        var pin = quickWatch.FindControl<Button>("PinQuickWatchButton")!;
+        await UiTestHost.WaitForAsync(() => pin.IsEffectivelyEnabled);
+        Click(quickWatch, pin);
+        await UiTestHost.WaitForAsync(() => !quickWatch.IsVisible && editor.TextArea.IsFocused);
+        var pinned = runspace.PinnedWatchEntries.Last();
+        if (existingPin is not null)
+        {
+            Assert.Same(existingPin, pinned);
+        }
+        Assert.Equal(expression, pinned.Expression);
+        Assert.Equal("inner-value", pinned.DisplayValue);
+        Assert.Equal(caret, editor.CaretOffset);
+        Assert.Equal(transcript, runspace.ConsoleTranscript);
+
+        if (initialPane != "debugger")
+        {
+            await UiTestHost.WaitForAsync(() => showPin.IsEffectivelyVisible && showPin.Bounds.Width > 0);
+            Assert.False(debugger.IsEffectivelyVisible);
+            Assert.Equal(initialPane == "properties", vm.IsPropertyPaneVisible);
+            Assert.True(editor.TextArea.IsFocused);
+            if (initialPane == "hidden")
+            {
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-quick-watch-pin-action-700.png", shell.ContentRoot)));
+                Assert.True(showPin.Focus());
+                Press(window, Key.Enter, PhysicalKey.Enter);
+            }
+            else
+            {
+                Click(window, showPin);
+            }
+        }
+
+        await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && VisiblePinnedRow(list, details, pinned) is not null &&
+            !showPin.IsVisible);
+        Assert.False(showPin.IsVisible);
+        Assert.Same(previousSelection, runspace.SelectedWatchEntry);
+        Assert.Same(previousTarget, runspace.InspectedTarget);
+        Assert.True(editor.TextArea.IsFocused);
+        if (initialPane == "debugger")
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-quick-watch-pin-revealed-700.png", shell.ContentRoot)));
+        }
+
+        await vm.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        Assert.Contains("calls=1", runspace.ResultRows);
+    }
+
+    [AvaloniaTheory]
     [InlineData("stop")]
     [InlineData("runspace")]
+    [InlineData("frame")]
+    [InlineData("hidden-frame")]
+    [InlineData("unpin")]
     [InlineData("document")]
     public async Task PinDoesNotStealFocusWhenTheContextChangesBeforeRestoration(string change)
     {
         using var fixture = new QuickWatchFixture();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.DirectoryPath);
+        shell.Window.Width = shell.Window.MinWidth;
+        shell.Window.Height = shell.Window.MinHeight;
         var vm = shell.ViewModel;
         var runspace = Assert.Single(vm.Runspaces);
         var otherDocument = Assert.Single(vm.Documents);
@@ -161,6 +278,23 @@ public sealed class QuickWatchUiTests
         Assert.True(editor.TextArea.Focus());
         await PauseInInnerAsync(shell.Window, runspace, document, editor);
 
+        var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var details = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
+        var showPin = shell.Window.FindControl<Button>("ShowQuickWatchPinButton")!;
+        var pinnedRowScrolls = 0;
+        details.AddHandler(Control.RequestBringIntoViewEvent, (_, args) =>
+        {
+            if (args.Source is ListBoxItem { DataContext: DebuggerWatchEntryViewModel })
+            {
+                pinnedRowScrolls++;
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        if (change != "hidden-frame")
+        {
+            Click(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+            await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && details.Bounds.Height > 0);
+        }
+        Assert.True(editor.TextArea.Focus());
         editor.CaretOffset += "Write-Output ".Length;
         Press(shell.Window, Key.F9, PhysicalKey.F9, RawInputModifiers.Shift);
         var window = GetQuickWatchWindow(shell);
@@ -173,7 +307,7 @@ public sealed class QuickWatchUiTests
         var commandBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
         window.Closed += (_, _) =>
         {
-            // Change context after Quick Watch posts the restore, but before the dispatcher runs it.
+            // Change context after Quick Watch posts the reveal and restore, but before either runs.
             switch (change)
             {
                 case "stop":
@@ -181,6 +315,18 @@ public sealed class QuickWatchUiTests
                     break;
                 case "runspace":
                     vm.SelectedRunspace = otherRunspace;
+                    break;
+                case "frame":
+                case "hidden-frame":
+                    if (change == "hidden-frame")
+                    {
+                        Assert.True(showPin.IsVisible);
+                    }
+                    runspace.SelectedCallStackFrame = runspace.CallStackFrames.Single(
+                        frame => frame.FrameInfo.Locals.Any(local => local.Name == "callerValue"));
+                    break;
+                case "unpin":
+                    vm.TogglePinWatchEntryCommand.Execute(Assert.Single(runspace.PinnedWatchEntries));
                     break;
                 case "document":
                     vm.SelectedDocument = otherDocument;
@@ -191,9 +337,14 @@ public sealed class QuickWatchUiTests
         };
         Click(window, pin);
         Assert.False(window.IsVisible);
-        Assert.Single(runspace.PinnedWatchEntries);
+        if (change != "unpin")
+        {
+            Assert.Single(runspace.PinnedWatchEntries);
+        }
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         Assert.True(commandBox.IsFocused);
+        Assert.Equal(change == "document", pinnedRowScrolls > 0);
+        Assert.False(showPin.IsVisible);
 
         vm.SelectedRunspace = runspace;
         await (stop ?? vm.ContinueDebugCommand.ExecuteAsync(null));
@@ -302,6 +453,20 @@ public sealed class QuickWatchUiTests
     private static bool IsInViewport(Control control, ScrollViewer scroll) =>
         control.TranslatePoint(default, scroll) is { } position &&
         position.Y >= 0 && position.Y + control.Bounds.Height <= scroll.Bounds.Height;
+
+    private static ListBoxItem? VisiblePinnedRow(ListBox list, ScrollViewer details, DebuggerWatchEntryViewModel entry)
+    {
+        if (list.ContainerFromItem(entry) is not ListBoxItem row || !ReferenceEquals(row.DataContext, entry) ||
+            list.Scroll is not ScrollViewer inner || row.Bounds.Height <= 0 ||
+            row.TranslatePoint(default, inner) is not { } inList || inList.Y < 0 ||
+            inList.Y + row.Bounds.Height > inner.Viewport.Height ||
+            row.TranslatePoint(default, details) is not { } inDetails || inDetails.Y < 0 ||
+            inDetails.Y + row.Bounds.Height > details.Viewport.Height)
+        {
+            return null;
+        }
+        return row;
+    }
 
     private static void Press(TopLevel window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None) =>
         window.KeyPress(key, modifiers, physicalKey, null);

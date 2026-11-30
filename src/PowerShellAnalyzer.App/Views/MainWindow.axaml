@@ -361,10 +361,13 @@
 
         <!-- Status bar -->
         <Border x:Name="MainStatusBar" DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="6,3">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                 <TextBlock x:Name="WorkbenchStatusText" Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusText}"/>
-                <TextBlock Grid.Column="1" Classes="chrome" Text="{Binding SelectedRunspace.DebuggerFooterStatus}" VerticalAlignment="Center" Opacity="0.72"
+                <Button Grid.Column="1" x:Name="ShowQuickWatchPinButton" Classes="workbench toolbar"
+                        Content="Show Pinned Watch" IsVisible="False" Click="OnShowQuickWatchPinClick"
+                        ToolTip.Tip="Show the captured row in Debugger without reevaluating it"/>
+                <TextBlock Grid.Column="2" Classes="chrome" Text="{Binding SelectedRunspace.DebuggerFooterStatus}" VerticalAlignment="Center" Opacity="0.72"
                            MaxWidth="300" TextTrimming="CharacterEllipsis"/>
             </Grid>
         </Border>

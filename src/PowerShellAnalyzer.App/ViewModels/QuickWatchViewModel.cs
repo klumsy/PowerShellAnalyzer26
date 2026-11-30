@@ -26,7 +26,7 @@ public sealed class QuickWatchViewModel : ViewModelBase
 
     internal RunspaceTabViewModel Runspace { get; }
     internal MainWindowViewModel.WatchContext Context { get; }
-    internal bool WasPinned { get; private set; }
+    internal DebuggerWatchEntryViewModel? PinnedEntry { get; private set; }
     private bool IsCurrent => !_dismissed && Runspace.IsDebuggerStopped && Context.IsCurrent(Runspace);
 
     public string ScopeText => $"{Runspace.Name} | {Context.FrameDisplay}";
@@ -51,9 +51,9 @@ public sealed class QuickWatchViewModel : ViewModelBase
         private set => SetProperty(ref _result, value);
     }
 
-    internal void Dismiss(bool wasPinned)
+    internal void Dismiss(DebuggerWatchEntryViewModel? pinnedEntry)
     {
-        WasPinned = wasPinned;
+        PinnedEntry = pinnedEntry;
         _dismissed = true;
         ClearEvaluation();
     }

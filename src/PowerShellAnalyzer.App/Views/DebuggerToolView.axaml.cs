@@ -110,6 +110,28 @@ public partial class DebuggerToolView : UserControl
     private void OnPinnedWatchEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
 
+    internal bool RevealPinnedWatch(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, Func<bool> canReveal)
+    {
+        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) ||
+            !ReferenceEquals(PinnedWatchList.ItemsSource, runspace.PinnedWatchEntries) ||
+            runspace.PinnedWatchEntries.IndexOf(entry) is not (>= 0 and var index))
+        {
+            return false;
+        }
+
+        PinnedWatchList.ScrollIntoView(index);
+        // Realizing a virtualized row can run layout before this call returns.
+        if (!canReveal() || PinnedWatchList.ContainerFromIndex(index) is not ListBoxItem row ||
+            !ReferenceEquals(row.DataContext, entry))
+        {
+            return false;
+        }
+
+        // Scrolling is navigation only. Selecting a watch also changes the inspected object.
+        row.BringIntoView();
+        return true;
+    }
+
     private void RestoreWatchSelection()
     {
         if (_owner?.SelectedRunspace is { } runspace &&

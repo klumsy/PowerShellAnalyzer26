@@ -126,7 +126,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<DebuggerWatchEntryViewModel> PinnedWatchEntries { get; } = [];
 
-    internal long WatchContextVersion { get; set; }
+    private long _watchContextVersion;
+
+    internal long WatchContextVersion
+    {
+        get => _watchContextVersion;
+        set => SetProperty(ref _watchContextVersion, value);
+    }
 
     private long _debuggerCommandContextVersion;
 

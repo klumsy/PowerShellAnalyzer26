@@ -75,6 +75,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
         if (_propertiesDockRunspace is not null)
@@ -93,6 +94,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
         if (!ReferenceEquals(_trackedViewModel, DataContext))
         {
@@ -163,6 +165,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     {
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
         {
+            ClearQuickWatchPinReveal();
             TrackPropertiesDockRunspace(_trackedViewModel?.SelectedRunspace);
         }
 
@@ -706,6 +709,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     }
 
     private void OnShowDebuggerPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => ShowDebuggerPane();
+
+    private void ShowDebuggerPane()
     {
         if (DataContext is not MainWindowViewModel viewModel)
         {
