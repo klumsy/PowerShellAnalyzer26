@@ -40,12 +40,12 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private Task<bool> TryEditBreakpointAsync(Func<bool> edit, BreakpointEditContext context, CancellationToken cancellationToken)
+    private Task<T> TryEditBreakpointAsync<T>(Func<T> edit, BreakpointEditContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         return context is BreakpointEditAdmission admission && ReferenceEquals(admission.Owner, this)
             ? TryEditBreakpointAsync(edit, admission.StopId, cancellationToken, admission.IdleVersion)
-            : Task.FromResult(false);
+            : Task.FromResult<T>(default!);
     }
 
     private async Task<T> TryEditBreakpointAsync<T>(Func<T> edit, long? expectedStopId, CancellationToken cancellationToken,

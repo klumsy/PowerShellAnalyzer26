@@ -20,7 +20,15 @@ public sealed partial class PowerShellSession
         string target,
         VariableBreakpointAccess access = VariableBreakpointAccess.Write,
         string? sourcePath = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunBreakpointOperationAsync(PrepareNamedBreakpoint(kind, target, access, sourcePath), cancellationToken);
+
+    public Task<BreakpointInfo?> TryAddNamedBreakpointAsync(BreakpointKind kind, string target, VariableBreakpointAccess access,
+        string? sourcePath, BreakpointEditContext context, CancellationToken cancellationToken = default) =>
+        TryEditBreakpointAsync<BreakpointInfo?>(() => PrepareNamedBreakpoint(kind, target, access, sourcePath)(), context, cancellationToken);
+
+    private Func<BreakpointInfo> PrepareNamedBreakpoint(BreakpointKind kind, string target, VariableBreakpointAccess access,
+        string? sourcePath)
     {
         if (kind is not (BreakpointKind.Command or BreakpointKind.Variable))
         {
@@ -30,14 +38,14 @@ public sealed partial class PowerShellSession
         var nativeAccess = ToNativeVariableAccess(access);
         var path = string.IsNullOrWhiteSpace(sourcePath) ? null : Path.GetFullPath(sourcePath);
 
-        return RunBreakpointOperationAsync(() =>
+        return () =>
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(target);
             var name = kind == BreakpointKind.Variable
                 ? NormalizeVariableBreakpointTarget(target.Trim())
                 : ValidateCommandBreakpointTarget(target.Trim());
             return RegisterOwnedNamedBreakpoint(kind, name, nativeAccess, path, enabled: true);
-        }, cancellationToken);
+        };
     }
 
     private BreakpointInfo RegisterOwnedNamedBreakpoint(
@@ -208,25 +216,31 @@ public sealed partial class PowerShellSession
 
     private void BindTrackedLineBreakpoints(string sourcePath, IReadOnlyList<LineBreakpointTarget> targets)
     {
-        var debugger = _runspace.Debugger;
         foreach (var target in targets)
         {
-            if (debugger.GetBreakpoint(target.Id) is not LineBreakpoint breakpoint ||
-                GetWorkspaceBreakpointState(breakpoint) is not { } state)
-            {
-                continue;
-            }
-
-            if (target.Line is not { } line)
-            {
-                UpdateWorkspaceBreakpointState(state with { IsBindingSuppressed = true });
-            }
-            else if ((state.IsBindingSuppressed || line != breakpoint.Line || !SameBreakpointPath(sourcePath, breakpoint.Script)) &&
-                !ReplaceLineBreakpoint(breakpoint, sourcePath, line, breakpoint.Action, suppressBinding: false))
-            {
-                throw new InvalidOperationException($"Could not rebind breakpoint {target.Id}.");
-            }
+            BindTrackedLineBreakpoint(sourcePath, target);
         }
+    }
+
+    private bool BindTrackedLineBreakpoint(string sourcePath, LineBreakpointTarget target)
+    {
+        if (_runspace.Debugger.GetBreakpoint(target.Id) is not LineBreakpoint breakpoint ||
+            GetWorkspaceBreakpointState(breakpoint) is not { } state)
+        {
+            return false;
+        }
+
+        if (target.Line is not { } line)
+        {
+            UpdateWorkspaceBreakpointState(state with { IsBindingSuppressed = true });
+        }
+        else if ((state.IsBindingSuppressed || line != breakpoint.Line || !SameBreakpointPath(sourcePath, breakpoint.Script)) &&
+            !ReplaceLineBreakpoint(breakpoint, sourcePath, line, breakpoint.Action, suppressBinding: false))
+        {
+            throw new InvalidOperationException($"Could not rebind breakpoint {target.Id}.");
+        }
+
+        return true;
     }
 
     public Task UpdateWorkspaceLineBindingsAsync(string sourcePath, IReadOnlyList<LineBreakpointTarget> targets,
@@ -244,6 +258,17 @@ public sealed partial class PowerShellSession
             BindTrackedLineBreakpoints(sourcePath, targets);
             return true;
         }, cancellationToken);
+    }
+
+    public Task<bool> TryRebindWorkspaceLineBreakpointAsync(int breakpointId, string sourcePath, int line,
+        BreakpointEditContext context, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(line);
+        return context is BreakpointEditAdmission { StopId: null }
+            ? TryEditBreakpointAsync(() => BindTrackedLineBreakpoint(sourcePath, new(breakpointId, line)), context, cancellationToken)
+            : Task.FromResult(false);
     }
 
     private IReadOnlyList<BreakpointInfo> CaptureTrackedLineBindings(IReadOnlyList<LineBreakpointTarget> targets) =>

@@ -912,9 +912,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
     public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) =>
         RunBreakpointOperationAsync(() => SetBreakpointEnabled(breakpointId, enabled), cancellationToken);
 
+    public Task<bool> TrySetBreakpointEnabledAsync(int breakpointId, bool enabled, BreakpointEditContext context,
+        CancellationToken cancellationToken = default) =>
+        TryEditBreakpointAsync(() => SetBreakpointEnabled(breakpointId, enabled), context, cancellationToken);
+
     public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) =>
-        RunBreakpointOperationAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is { } breakpoint &&
-            _runspace.Debugger.RemoveBreakpoint(breakpoint), cancellationToken);
+        RunBreakpointOperationAsync(() => RemoveBreakpoint(breakpointId), cancellationToken);
+
+    public Task<bool> TryRemoveBreakpointAsync(int breakpointId, BreakpointEditContext context,
+        CancellationToken cancellationToken = default) =>
+        TryEditBreakpointAsync(() => RemoveBreakpoint(breakpointId), context, cancellationToken);
+
+    private bool RemoveBreakpoint(int breakpointId) => _runspace.Debugger.GetBreakpoint(breakpointId) is { } breakpoint &&
+        _runspace.Debugger.RemoveBreakpoint(breakpoint);
 
     private Task<T> RunBreakpointOperationAsync<T>(Func<T> operation, CancellationToken cancellationToken) =>
         Task.Run(async () =>

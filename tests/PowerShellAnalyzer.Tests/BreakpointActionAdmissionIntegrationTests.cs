@@ -121,9 +121,14 @@ public sealed class BreakpointActionAdmissionIntegrationTests
             Assert.Null(controller.CaptureBreakpointEditContext(null));
             Assert.False(await controller.TrySetLineBreakpointPolicyAsync(controllerLine.Id, "$true", null, idle, token));
             Assert.False(await controller.TrySetLineBreakpointTracepointAsync(controllerLine.Id, new("child", []), idle, token));
+            Assert.False(await controller.TrySetBreakpointEnabledAsync(controllerLine.Id, false, idle, token));
+            Assert.False(await controller.TryRemoveBreakpointAsync(controllerLine.Id, idle, token));
+            Assert.Null(await controller.TryAddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output",
+                VariableBreakpointAccess.Write, null, idle, token));
             var unchanged = Assert.Single(controller.GetBreakpointSnapshot());
             Assert.Null(unchanged.Condition);
             Assert.Null(unchanged.Tracepoint);
+            Assert.True(unchanged.Enabled);
             Assert.Equal(0, child.NativeBreakpointCount);
 
             Assert.True(await controller.TryDetachDebuggerAsync(stop, token));

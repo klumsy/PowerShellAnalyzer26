@@ -7,6 +7,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     internal const string BreakpointEditorContextChanged = "The breakpoint or its debugger context changed. Close and reopen this editor.";
+    private const string BreakpointChangeContextChanged = "The breakpoint or its debugger context changed. Try again while idle or paused locally.";
 
     public IAsyncRelayCommand<BreakpointViewModel?> ToggleBreakpointEnabledCommand { get; }
 
@@ -57,7 +58,7 @@ public sealed partial class MainWindowViewModel
     }
 
     private bool CanChangeBreakpoint(BreakpointViewModel? breakpoint) =>
-        breakpoint is not null && SelectedRunspace is { CanManageBreakpoints: true } runspace &&
+        !_isDisposing && breakpoint is not null && SelectedRunspace is { CanEditBreakpointActions: true } runspace &&
         runspace.Breakpoints.Contains(breakpoint);
 
     internal async Task AddEditorBreakpointAsync(BreakpointKind kind, string target)
@@ -81,14 +82,18 @@ public sealed partial class MainWindowViewModel
         {
             return (null, "That runspace no longer exists.");
         }
-        if (!runspace.CanManageBreakpoints)
+        if (CaptureBreakpointEditContext(runspace) is not { } context)
         {
-            return (null, "Pause or finish the script before changing breakpoints.");
+            return (null, BreakpointChangeContextChanged);
         }
 
         try
         {
-            var breakpoint = await runspace.Session.AddNamedBreakpointAsync(kind, target, access, sourcePath).ConfigureAwait(false);
+            var breakpoint = await runspace.Session.TryAddNamedBreakpointAsync(kind, target, access, sourcePath, context).ConfigureAwait(false);
+            if (breakpoint is null)
+            {
+                return (null, BreakpointChangeContextChanged);
+            }
             return await Dispatcher.UIThread.InvokeAsync<(BreakpointViewModel?, string?)>(() =>
             {
                 if (!Runspaces.Contains(runspace))
@@ -248,16 +253,22 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        if (CaptureBreakpointEditContext(runspace) is not { } context)
+        {
+            await PublishBreakpointChangeAsync(runspace, BreakpointChangeContextChanged).ConfigureAwait(false);
+            return;
+        }
+
         var enable = !breakpoint.Enabled;
         try
         {
             var changed = remove
-                ? await runspace.Session.RemoveBreakpointAsync(breakpoint.Id).ConfigureAwait(false)
-                : await runspace.Session.SetBreakpointEnabledAsync(breakpoint.Id, enable).ConfigureAwait(false);
+                ? await runspace.Session.TryRemoveBreakpointAsync(breakpoint.Id, context).ConfigureAwait(false)
+                : await runspace.Session.TrySetBreakpointEnabledAsync(breakpoint.Id, enable, context).ConfigureAwait(false);
             var action = remove ? "removed" : enable ? "enabled" : "disabled";
             await PublishBreakpointChangeAsync(runspace, changed
                 ? $"Breakpoint {action}: {breakpoint.Trigger}."
-                : "That breakpoint no longer exists.").ConfigureAwait(false);
+                : BreakpointChangeContextChanged).ConfigureAwait(false);
         }
         catch (InvalidOperationException exception)
         {

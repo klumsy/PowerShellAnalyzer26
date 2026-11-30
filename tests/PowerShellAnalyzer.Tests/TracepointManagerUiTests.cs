@@ -259,6 +259,11 @@ public sealed class TracepointManagerUiTests
             return Task.FromResult(true);
         }
 
+        public Task<bool> TrySetBreakpointEnabledAsync(int breakpointId, bool enabled, BreakpointEditContext context,
+            CancellationToken cancellationToken = default) => context is EditContext edit && ReferenceEquals(edit.Owner, this)
+            ? SetBreakpointEnabledAsync(breakpointId, enabled, cancellationToken)
+            : Task.FromResult(false);
+
         public IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot() => _breakpoints.Values.ToArray();
         public Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ProviderEntry>>([]);
         public Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default) => Task.FromResult("PS> ");

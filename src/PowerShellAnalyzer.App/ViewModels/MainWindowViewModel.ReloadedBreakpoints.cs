@@ -130,7 +130,9 @@ public sealed partial class MainWindowViewModel
 
         async Task ReportAsync(string message) => await PublishBreakpointChangeAsync(runspace, message);
 
-        if (runspace.IsBusy || runspace.IsUpdatingReloadedBreakpoints || _documentFileOperationInProgress || ToggleBreakpointCommand.IsRunning)
+        if (runspace.IsBusy || runspace.IsDebuggerStopped || runspace.IsUpdatingReloadedBreakpoints ||
+            _documentFileOperationInProgress || ToggleBreakpointCommand.IsRunning ||
+            CaptureBreakpointEditContext(runspace) is not { } context)
         {
             await ReportAsync("Finish the current operation before rebinding a breakpoint.");
             return;
@@ -156,13 +158,18 @@ public sealed partial class MainWindowViewModel
         {
             var diskText = await _workspaceFileService.ReadAllTextAsync(path);
             if (diskText != text || !IsOpenDocument(document) || document.IsDirty || document.Text != text ||
-                !PathsEqual(document.SourcePath, path) || !runspace.Breakpoints.Contains(breakpoint) || !breakpoint.CanRebindSource)
+                !PathsEqual(document.SourcePath, path) || !Runspaces.Contains(runspace) ||
+                !runspace.Breakpoints.Contains(breakpoint) || !breakpoint.CanRebindSource)
             {
                 await ReportAsync("Source changed. Revert to Saved or save the document before rebinding.");
                 return;
             }
 
-            await runspace.Session.UpdateWorkspaceLineBindingsAsync(path, [new(breakpoint.Id, line)]);
+            if (!await runspace.Session.TryRebindWorkspaceLineBreakpointAsync(breakpoint.Id, path, line, context))
+            {
+                await ReportAsync("The breakpoint or runspace changed during source verification. Try rebinding again while idle.");
+                return;
+            }
             var target = IsOpenDocument(document) && PathsEqual(document.SourcePath, path)
                 ? document : new DocumentTabViewModel(System.IO.Path.GetFileName(path), text, path);
             if (target.Text != text)

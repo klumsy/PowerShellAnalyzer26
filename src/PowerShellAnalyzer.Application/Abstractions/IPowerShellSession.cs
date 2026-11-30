@@ -131,6 +131,19 @@ public interface IPowerShellSession : IAsyncDisposable
 
     BreakpointEditContext? CaptureBreakpointEditContext(long? expectedStopId) => null;
 
+    Task<bool> TrySetBreakpointEnabledAsync(int breakpointId, bool enabled, BreakpointEditContext context,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    Task<bool> TryRemoveBreakpointAsync(int breakpointId, BreakpointEditContext context,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    Task<BreakpointInfo?> TryAddNamedBreakpointAsync(BreakpointKind kind, string target, VariableBreakpointAccess access,
+        string? sourcePath, BreakpointEditContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult<BreakpointInfo?>(null);
+
+    Task<bool> TryRebindWorkspaceLineBreakpointAsync(int breakpointId, string sourcePath, int line, BreakpointEditContext context,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     Task<bool> TrySetLineBreakpointPolicyAsync(int breakpointId, string? condition, BreakpointHitFilter? hitFilter,
         BreakpointEditContext context, CancellationToken cancellationToken = default) => Task.FromResult(false);
 

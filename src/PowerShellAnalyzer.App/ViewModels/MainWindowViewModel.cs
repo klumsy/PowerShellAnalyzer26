@@ -703,6 +703,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 UpdateCommandStates();
             }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.CanEditBreakpointActions))
+            {
+                ToggleBreakpointEnabledCommand.NotifyCanExecuteChanged();
+                RemoveBreakpointCommand.NotifyCanExecuteChanged();
+            }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerPausePending))
             {
                 PauseDebugCommand.NotifyCanExecuteChanged();
