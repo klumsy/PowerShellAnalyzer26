@@ -73,6 +73,13 @@ public partial class RunspaceWorkspaceView
 
     private async void OnResultRowKeyDown(object? sender, KeyEventArgs e)
     {
+        if (ReferenceEquals(sender, ResultsTreeGrid) && e is { Key: Key.Right, KeyModifiers: KeyModifiers.None } &&
+            TryEnterGroupedResultChild(e.Source as Control))
+        {
+            e.Handled = true;
+            return;
+        }
+
         var copy = e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
         var drill = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None;
         var menu = (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
@@ -102,6 +109,81 @@ public partial class RunspaceWorkspaceView
             e.Handled = true;
             action.Run();
         }
+    }
+
+    private bool TryEnterGroupedResultChild(Control? origin)
+    {
+        var grid = ResultsTreeGrid;
+        if (origin is null || TopLevel.GetTopLevel(grid)?.FocusManager is not { } focus ||
+            !ReferenceEquals(origin, focus.GetFocusedElement()) ||
+            _trackedRunspace is not { ShowGroupedResults: true, GroupedResultsTreeSource: { } source } runspace ||
+            !IsActiveResultGrid(grid, runspace) || !ReferenceEquals(grid.Source, source) ||
+            grid.Rows is not { } rows || grid.RowsPresenter is not { } presenter ||
+            grid.RowSelection is not { SelectedItem: ResultTreeNodeViewModel { IsGroup: true } group } selection)
+        {
+            return false;
+        }
+
+        var groupPath = selection.SelectedIndex;
+        var groupIndex = rows.ModelIndexToRowIndex(groupPath);
+        if (groupIndex < 0 || rows[groupIndex] is not IExpander { IsExpanded: true } parent ||
+            !ReferenceEquals(rows[groupIndex].Model, group) || (!ReferenceEquals(origin, grid) &&
+                (origin is not (TreeDataGridCell or TreeDataGridRow) || !grid.TryGetRow(origin, out var focusedRow) ||
+                 !ReferenceEquals(focusedRow.Rows, rows) || !ReferenceEquals(focusedRow.Model, group))))
+        {
+            return false;
+        }
+
+        var childIndex = groupIndex + 1;
+        if (childIndex >= rows.Count || rows[childIndex] is not IModelIndexableRow
+            { Model: ResultTreeNodeViewModel { Row: not null } childModel, ModelIndexPath: var childPath } child ||
+            childPath.Count != groupPath.Count + 1 || !groupPath.IsAncestorOf(childPath))
+        {
+            return true;
+        }
+
+        var column = origin is TreeDataGridCell originCell ? originCell.ColumnIndex : 0;
+        var selectionChanged = false;
+        void ObserveSelection(object? sender, EventArgs e) => selectionChanged = true;
+
+        // Selection approval, realization and focus can all run callback code synchronously.
+        selection.SelectionChanged += ObserveSelection;
+        try
+        {
+            if (grid.QueryCancelSelection() || !IsCurrent(origin) ||
+                presenter.BringIntoView(childIndex) is not TreeDataGridRow childRow ||
+                !IsCurrent(origin) || !IsCurrentChild(childRow))
+            {
+                return true;
+            }
+
+            var sameColumn = childRow.TryGetCell(column);
+            var target = CanFocus(sameColumn) ? sameColumn : childRow.CellsPresenter?.GetRealizedElements().FirstOrDefault(CanFocus);
+            if (target is not null && target.Focus(NavigationMethod.Directional) && IsCurrent(target) &&
+                IsCurrentChild(childRow) && grid.TryGetRow(target, out var targetRow) && ReferenceEquals(childRow, targetRow))
+            {
+                selection.SelectedIndex = childPath;
+            }
+
+            return true;
+        }
+        finally
+        {
+            selection.SelectionChanged -= ObserveSelection;
+        }
+
+        bool IsCurrent(Control expectedFocus) => !selectionChanged && IsActiveResultGrid(grid, runspace) &&
+            runspace.ShowGroupedResults && ReferenceEquals(runspace.GroupedResultsTreeSource, source) &&
+            ReferenceEquals(grid.Source, source) && ReferenceEquals(grid.Rows, rows) &&
+            ReferenceEquals(grid.RowsPresenter, presenter) && ReferenceEquals(grid.RowSelection, selection) &&
+            selection.SelectedIndex == groupPath && ReferenceEquals(selection.SelectedItem, group) &&
+            parent.IsExpanded && childIndex < rows.Count && ReferenceEquals(rows[groupIndex], parent) &&
+            ReferenceEquals(rows[childIndex], child) && ReferenceEquals(focus.GetFocusedElement(), expectedFocus);
+
+        bool IsCurrentChild(TreeDataGridRow row) => row is { IsEffectivelyVisible: true } && row.RowIndex == childIndex &&
+            ReferenceEquals(row.Rows, rows) && ReferenceEquals(row.Model, childModel);
+
+        static bool CanFocus(Control? control) => control is { Focusable: true, IsEffectivelyEnabled: true, IsEffectivelyVisible: true };
     }
 
     private static (TreeDataGridRow Control, IRow Row)? FindResultActionRow(
