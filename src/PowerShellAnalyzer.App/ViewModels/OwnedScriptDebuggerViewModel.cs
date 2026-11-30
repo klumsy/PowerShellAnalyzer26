@@ -33,7 +33,8 @@ public sealed class OwnedScriptDebuggerViewModel(
     public string Status { get; private set; } = "Ready to start";
     public string Notice { get; private set; } = "Copies verified workspace line breakpoints and hit rules. Conditions require separate approval.";
     public string Output { get; private set; } = string.Empty;
-    public string SourcePreview { get; private set; } = string.Empty;
+    public OwnedSourceExcerpt? SourceExcerpt { get; private set; }
+    public bool IsCapturedSourceUnavailable => StopId is not null && SourceExcerpt is null;
     public string Location { get; private set; } = "No verified stop yet";
     public IReadOnlyList<Frame> Frames { get; private set; } = [];
     public IReadOnlyList<Local> Locals { get; private set; } = [];
@@ -50,7 +51,8 @@ public sealed class OwnedScriptDebuggerViewModel(
 
             DisplayFrame(value);
             OnPropertyChanged(nameof(SelectedFrame));
-            OnPropertyChanged(nameof(SourcePreview));
+            OnPropertyChanged(nameof(SourceExcerpt));
+            OnPropertyChanged(nameof(IsCapturedSourceUnavailable));
             OnPropertyChanged(nameof(InspectedLocation));
             OnPropertyChanged(nameof(IsInspectingCaller));
             OnPropertyChanged(nameof(Locals));
@@ -426,7 +428,7 @@ public sealed class OwnedScriptDebuggerViewModel(
                 var active = item.Index == stop.ActiveFrameIndex;
                 return new Frame(stop.StopId, item.Index, active ? $"> {item.FunctionName}" : item.FunctionName,
                     item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty,
-                    active, ReadExcerpt(item.DataTips?.SourceText, active ? stop.Line : item.Line, active),
+                    active, OwnedSourceExcerpt.FromCapture(item.DataTips?.SourceText, active ? stop.Line : item.Line, active),
                     active ? locals : ProjectLocals(item.Locals), item.HasVerifiedLocalScope);
             }).ToArray();
         var hit = stop.WasOwnedScriptBreakpoint ? stop.Breakpoints.FirstOrDefault(point => point.HitFilter is not null &&
@@ -466,7 +468,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     {
         _selectedFrame = selection;
         var frame = selection ?? ActiveFrame;
-        SourcePreview = frame?.Excerpt is { Length: > 0 } excerpt ? excerpt : "No captured source for this frame.";
+        SourceExcerpt = frame?.Excerpt;
         Locals = frame?.Locals ?? _activeLocals;
     }
 
@@ -503,7 +505,7 @@ public sealed class OwnedScriptDebuggerViewModel(
         _selectedFrame = null;
         Locals = _activeLocals = [];
         Location = "No verified stop";
-        SourcePreview = string.Empty;
+        SourceExcerpt = null;
     }
 
     private void SetPhase(Phase phase, string status, string notice)
@@ -541,27 +543,6 @@ public sealed class OwnedScriptDebuggerViewModel(
         {
             _log.Remove(0, _log.Length - LogLimit);
         }
-    }
-
-    private static string ReadExcerpt(string? text, int targetLine, bool isActive)
-    {
-        if (text is null || targetLine <= 0)
-        {
-            return string.Empty;
-        }
-
-        using var reader = new StringReader(text);
-        var preview = new StringBuilder();
-        for (var line = 1; line <= (long)targetLine + 2 && reader.ReadLine() is { } current; line++)
-        {
-            if (line >= targetLine - 2)
-            {
-                preview.Append(line == targetLine ? (isActive ? "> " : "| ") : "  ")
-                    .Append(line.ToString().PadLeft(4)).Append("  ");
-                preview.Append(current.Length <= 220 ? current : current[..217] + "...").AppendLine();
-            }
-        }
-        return preview.ToString().TrimEnd();
     }
 
     private void Publish() => OnPropertyChanged(string.Empty);
@@ -607,7 +588,7 @@ public sealed class OwnedScriptDebuggerViewModel(
         }
     }
 
-    public sealed record Frame(long StopId, int Index, string Name, string Location, bool IsActive, string Excerpt,
+    public sealed record Frame(long StopId, int Index, string Name, string Location, bool IsActive, OwnedSourceExcerpt? Excerpt,
         IReadOnlyList<Local> Locals, bool HasVerifiedLocalScope);
     public sealed record Local(string Name, string Value, string Type);
     private sealed record CapturedStop(

@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:converters="using:Avalonia.Data.Converters"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
         x:Class="PowerShellAnalyzer.App.Views.OwnedScriptDebuggerWindow"
         x:DataType="vm:OwnedScriptDebuggerViewModel"
         Title="Owned Script Debugger"
@@ -103,10 +104,18 @@
               <TextBlock x:Name="OwnedDebugInspectedLocation" Text="{Binding InspectedLocation}"
                          IsVisible="{Binding IsInspectingCaller}" Foreground="#86DBD0"
                          TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding InspectedLocation}"/>
+              <TextBlock Text="Long lines clipped in this excerpt" Foreground="#A2B5CC"
+                         IsVisible="{Binding SourceExcerpt.HasClippedLines, FallbackValue=False}"/>
             </StackPanel>
-            <TextBox Grid.Row="1" x:Name="OwnedDebugSource" Classes="owned-text"
-                     Text="{Binding SourcePreview, Mode=OneWay}" AutomationProperties.Name="Captured source for selected frame"
-                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+            <Grid Grid.Row="1" Background="#0C131D" ClipToBounds="True">
+              <views:OwnedCapturedSourceEditor x:Name="OwnedDebugSource" Excerpt="{Binding SourceExcerpt}"
+                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" FontSize="11.5"
+                     Background="#0C131D" Foreground="#E2E8F0" WordWrap="False"
+                     HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
+              <TextBlock x:Name="OwnedDebugSourceUnavailable" Text="No captured source for this frame."
+                         Margin="8,4" Foreground="#A2B5CC" IsHitTestVisible="False"
+                         IsVisible="{Binding IsCapturedSourceUnavailable}"/>
+            </Grid>
           </Grid>
         </Border>
         <Border Grid.Row="1" Classes="owned-section">

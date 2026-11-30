@@ -4,10 +4,13 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using AvaloniaEdit.Editing;
 using Microsoft.Extensions.DependencyInjection;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
@@ -407,7 +410,8 @@ public sealed class OwnedScriptDebuggerUiTests
     [AvaloniaFact]
     public async Task KeyboardCallerInspectionUsesCapturedLocalsWithoutChangingTheOwnedExecutionFrame()
     {
-        using var files = new ScriptFile("""
+        var callerStatement = "    Invoke-PsaOwnedLeaf # " + new string(' ', 105) + "far-right-sentinel";
+        using var files = new ScriptFile($$"""
             function Invoke-PsaOwnedLeaf {
                 $label = 'leaf-scope'
                 Write-Output 'leaf-statement'
@@ -415,7 +419,7 @@ public sealed class OwnedScriptDebuggerUiTests
             }
             function Invoke-PsaOwnedCaller {
                 $label = 'caller-scope'
-                Invoke-PsaOwnedLeaf
+            {{callerStatement}}
                 Write-Output 'caller-tail'
             }
             Invoke-PsaOwnedCaller
@@ -427,7 +431,7 @@ public sealed class OwnedScriptDebuggerUiTests
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
         var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
-        var source = window.FindControl<TextBox>("OwnedDebugSource")!;
+        var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
         var grid = window.FindControl<DataGrid>("OwnedDebugLocals")!;
         var execution = window.FindControl<TextBlock>("OwnedDebugExecutionLocation")!;
         var inspection = window.FindControl<TextBlock>("OwnedDebugInspectedLocation")!;
@@ -446,6 +450,12 @@ public sealed class OwnedScriptDebuggerUiTests
         var caller = Assert.Single(debugger.Frames, frame => frame.Name == "Invoke-PsaOwnedCaller");
         Assert.Same(active, debugger.SelectedFrame);
         Assert.False(inspection.IsEffectivelyVisible);
+        Assert.Equal(new Size(640, 480), window.ClientSize);
+        Assert.True(source.IsReadOnly);
+        Assert.Same(PowerShellSyntaxHighlighting.GetDefinition(), source.SyntaxHighlighting);
+        Assert.Same(active.Excerpt, source.Excerpt);
+        Assert.True(source.Excerpt!.IsExecution);
+        Assert.Equal(3, source.Excerpt.MarkedLine);
         DataGridRow? activeRow = null;
         await UiTestHost.WaitForAsync(() => (activeRow = stack.GetVisualDescendants().OfType<DataGridRow>()
             .SingleOrDefault(row => ReferenceEquals(row.DataContext, active) && row.Bounds.Height > 0)) is not null);
@@ -455,14 +465,46 @@ public sealed class OwnedScriptDebuggerUiTests
         await UiTestHost.WaitForAsync(() => ReferenceEquals(stack.SelectedItem, caller));
         Assert.True(stack.IsKeyboardFocusWithin);
         Assert.Contains("caller-scope", ReadLabel());
-        Assert.Contains("|    8  ", source.Text);
+        Assert.Same(caller.Excerpt, source.Excerpt);
+        Assert.False(source.Excerpt!.IsExecution);
+        Assert.Equal(6, source.Excerpt.FirstLine);
+        Assert.Equal(8, source.Excerpt.MarkedLine);
+        Assert.Equal(callerStatement, source.Document.GetText(source.Document.GetLineByNumber(3)));
         Assert.Equal($"Execution: {location}", execution.Text);
         Assert.Equal($"Caller: {Path.GetFileName(files.Path)}:8", inspection.Text);
         Assert.True(inspection.IsEffectivelyVisible);
         Assert.Equal(stopped, debugger.StopId);
         Assert.Equal(location, debugger.Location);
         Assert.DoesNotContain("leaf-statement", debugger.Output);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-inspected-caller-minimum.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-captured-source-caller-640x480.png", shell.ContentRoot)));
+
+        var output = window.FindControl<TextBox>("OwnedDebugOutput")!;
+        Assert.True(output.Focus());
+        Press(window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+        Assert.True(source.TextArea.IsFocused);
+        var scroll = Assert.Single(source.GetVisualDescendants().OfType<ScrollViewer>());
+        Assert.True(scroll.Extent.Width > scroll.Viewport.Width);
+        var gutter = Assert.Single(source.TextArea.LeftMargins.OfType<LineNumberMargin>());
+        var gutterOrigin = gutter.TranslatePoint(default, window);
+        Assert.NotNull(gutterOrigin);
+        Press(window, Key.End, PhysicalKey.End);
+        await UiTestHost.WaitForAsync(() => scroll.Offset.X > 0);
+        Assert.Equal(gutterOrigin, gutter.TranslatePoint(default, window));
+        Assert.Equal(callerStatement.Length + 1, source.TextArea.Caret.Column);
+        // AvaloniaEdit's routed editing commands use the host OS modifier, not headless platform settings.
+        var editorModifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        Press(window, Key.A, PhysicalKey.A, editorModifier);
+        Assert.Equal(source.Text, source.TextArea.Selection.GetText());
+        var clipboard = window.Clipboard!;
+        await clipboard.SetTextAsync("unchanged");
+        Press(window, Key.C, PhysicalKey.C, editorModifier);
+        var copied = await clipboard.TryGetTextAsync();
+        var expected = string.Join('\n', "function Invoke-PsaOwnedCaller {", "    $label = 'caller-scope'",
+            callerStatement, "    Write-Output 'caller-tail'", "}");
+        Assert.Equal(expected, copied?.ReplaceLineEndings("\n"));
+        Press(window, Key.Back, PhysicalKey.Backspace);
+        Assert.Equal(expected, source.Text.ReplaceLineEndings("\n"));
+        Assert.True(source.TextArea.IsFocused);
 
         var callerRow = Assert.Single(stack.GetVisualDescendants().OfType<DataGridRow>(),
             row => ReferenceEquals(row.DataContext, caller) && row.Bounds.Height > 0);
@@ -473,6 +515,9 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Contains("leaf-scope", ReadLabel());
         Assert.False(inspection.IsEffectivelyVisible);
         Assert.True(stack.IsKeyboardFocusWithin);
+        Assert.Same(active.Excerpt, source.Excerpt);
+        Assert.True(source.TextArea.Selection.IsEmpty);
+        Assert.Equal(0, scroll.Offset.X);
         Click(window, callerRow);
         Assert.Same(caller, debugger.SelectedFrame);
 
@@ -517,12 +562,15 @@ public sealed class OwnedScriptDebuggerUiTests
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Locals.Count == 1);
         var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
         var availability = window.FindControl<TextBlock>("OwnedDebugLocalsAvailability")!;
-        var source = window.FindControl<TextBox>("OwnedDebugSource")!;
+        var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
+        var sourceUnavailable = window.FindControl<TextBlock>("OwnedDebugSourceUnavailable")!;
         var callerFrame = Assert.Single(debugger.Frames, frame => frame.Name == "Caller");
         stack.SelectedItem = callerFrame;
         await UiTestHost.WaitForAsync(() => ReferenceEquals(debugger.SelectedFrame, callerFrame) && availability.IsEffectivelyVisible);
         Assert.Equal(hasStoredValues ? "Stored values from this frame." : "No captured locals for this frame.", availability.Text);
-        Assert.Equal("No captured source for this frame.", source.Text);
+        Assert.True(sourceUnavailable.IsEffectivelyVisible);
+        Assert.Equal("No captured source for this frame.", sourceUnavailable.Text);
+        Assert.Empty(source.Text);
         if (hasStoredValues)
         {
             Assert.Equal("stored in caller", Assert.Single(debugger.Locals).Value);
@@ -538,9 +586,118 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Empty(debugger.Frames);
         Assert.Empty(debugger.Locals);
         Assert.Equal(string.Empty, source.Text);
+        Assert.False(sourceUnavailable.IsEffectivelyVisible);
         Assert.False(availability.IsEffectivelyVisible);
         debugger.SelectedFrame = callerFrame;
         Assert.Null(debugger.SelectedFrame);
+    }
+
+    [AvaloniaFact]
+    public async Task CapturedSourceKeyboardCopyPreservesMixedEndingsAndTrailingSpaces()
+    {
+        const string captured = "# before  \r\n$answer = 42  \rWrite-Output $answer\n# after  ";
+        using var files = new ScriptFile("'not the capture'");
+        var launcher = new ControlledLauncher();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+        var active = new DebugCallStackFrameInfo(0, "Active", files.Path, 2, 1, "", []) { DataTips = new(captured, []) };
+        launcher.SendStop(new DebugStopInfo(files.Path, 2, 1, "Active", "Active", 0, [], [active], []) { StopId = 42 });
+        await UiTestHost.WaitForAsync(() => source.Text == captured);
+        Assert.Equal(new Size(640, 480), window.ClientSize);
+        Assert.True(window.FindControl<TextBox>("OwnedDebugOutput")!.Focus());
+        Press(window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+        Assert.True(source.TextArea.IsFocused);
+
+        var modifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        var clipboard = window.Clipboard!;
+        Press(window, Key.End, PhysicalKey.End, RawInputModifiers.Shift);
+        Press(window, Key.C, PhysicalKey.C, modifier);
+        Assert.Equal("$answer = 42  ", await clipboard.TryGetTextAsync());
+        Press(window, Key.A, PhysicalKey.A, modifier);
+        Press(window, Key.C, PhysicalKey.C, modifier);
+        Assert.Equal(captured, await clipboard.TryGetTextAsync());
+        Press(window, Key.Left, PhysicalKey.ArrowLeft);
+        Assert.True(source.TextArea.Selection.IsEmpty);
+        await clipboard.SetTextAsync("unchanged");
+        Press(window, Key.C, PhysicalKey.C, modifier);
+        Assert.Equal("unchanged", await clipboard.TryGetTextAsync());
+        Assert.True(source.TextArea.IsFocused);
+    }
+
+    [AvaloniaFact]
+    public async Task HeldCapturedSourceGutterDoesNotRetargetAShorterFrame()
+    {
+        using var files = new ScriptFile("'not the capture'");
+        var launcher = new ControlledLauncher();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
+        var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+        var active = new DebugCallStackFrameInfo(0, "Active", files.Path, 103, 1, "", [])
+        {
+            DataTips = new(string.Concat(Enumerable.Repeat("# preceding text\n", 100)) + "first\nsecond\nthird\nfourth\nlast", [])
+        };
+        var caller = new DebugCallStackFrameInfo(1, "Caller", files.Path, 1, 1, "", []) { DataTips = new("x", []) };
+        launcher.SendStop(new DebugStopInfo(files.Path, 103, 1, "Active", "Active", 0, [], [active, caller], []) { StopId = 43 });
+        var textView = source.TextArea.TextView;
+        await UiTestHost.WaitForAsync(() => source.Excerpt?.MarkedLine == 103 && textView.VisualLinesValid && textView.GetVisualLine(5) is not null);
+        var gutter = Assert.Single(source.TextArea.LeftMargins.OfType<LineNumberMargin>());
+        var initialWidth = gutter.Bounds.Width;
+        Assert.Equal(3, gutter.MinWidthInDigits);
+        Assert.Equal(101, source.Excerpt!.FirstLine);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-captured-source-three-digit-640x480.png", shell.ContentRoot)));
+        IPointer? pressed = null;
+        gutter.AddHandler(InputElement.PointerPressedEvent, (_, e) => pressed = e.Pointer, RoutingStrategies.Tunnel);
+        var lastLine = textView.GetVisualLine(5)!;
+        var start = gutter.TranslatePoint(new Point(gutter.Bounds.Width / 2,
+            lastLine.VisualTop - textView.VerticalOffset + lastLine.Height / 2), window)!.Value;
+        window.MouseDown(start, MouseButton.Left);
+        try
+        {
+            Assert.NotNull(pressed);
+            Assert.Same(gutter, pressed.Captured);
+            Assert.Equal("last", source.TextArea.Selection.GetText());
+            Assert.True(source.TextArea.IsFocused);
+
+            stack.SelectedItem = Assert.Single(debugger.Frames, frame => !frame.IsActive);
+            await UiTestHost.WaitForAsync(() => source.Text == "x");
+            Assert.Null(pressed.Captured);
+            var currentGutter = Assert.Single(source.TextArea.LeftMargins.OfType<LineNumberMargin>());
+            Assert.NotSame(gutter, currentGutter);
+            Assert.Equal(2, currentGutter.MinWidthInDigits);
+            await UiTestHost.WaitForAsync(() => textView.VisualLinesValid && currentGutter.Bounds.Width > 0);
+            Assert.True(currentGutter.Bounds.Width < initialWidth);
+            var next = currentGutter.TranslatePoint(new Point(currentGutter.Bounds.Width / 2, 5), window)!.Value;
+            window.MouseMove(next, RawInputModifiers.LeftMouseButton);
+            Assert.True(source.TextArea.Selection.IsEmpty);
+            Assert.Equal(0, source.TextArea.Caret.Offset);
+            Assert.True(source.TextArea.IsFocused);
+        }
+        finally
+        {
+            window.MouseUp(start, MouseButton.Left);
+        }
+
+        var replacement = Assert.Single(source.TextArea.LeftMargins.OfType<LineNumberMargin>());
+        var point = replacement.TranslatePoint(new Point(replacement.Bounds.Width / 2, 5), window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Assert.Equal("x", source.TextArea.Selection.GetText());
     }
 
     [AvaloniaTheory]
@@ -565,7 +722,7 @@ public sealed class OwnedScriptDebuggerUiTests
         window.Height = window.MinHeight;
         var debugger = Assert.IsType<OwnedScriptDebuggerViewModel>(window.DataContext);
         var status = window.FindControl<TextBlock>("OwnedDebugState")!;
-        var source = window.FindControl<TextBox>("OwnedDebugSource")!;
+        var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
         var output = window.FindControl<TextBox>("OwnedDebugOutput")!;
         var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
         var locals = window.FindControl<DataGrid>("OwnedDebugLocals")!;
@@ -576,19 +733,22 @@ public sealed class OwnedScriptDebuggerUiTests
         Click(window, Button(window, "OwnedDebugLaunch"));
         await UiTestHost.WaitForAsync(() => status.Text == "Paused" && debugger.StopId is > 0);
         var entry = debugger.StopId;
-        Assert.Contains(">    1", source.Text);
+        Assert.True(source.Excerpt!.IsExecution);
+        Assert.Equal(1, source.Excerpt.MarkedLine);
+        Assert.StartsWith("$station = 'North Array'", source.Text);
         Assert.StartsWith($"{Path.GetFileName(files.Path)}:1:", debugger.Location);
 
         Click(window, Button(window, "OwnedDebugStepOver"));
         await UiTestHost.WaitForAsync(() => debugger.StopId is > 0 && debugger.StopId != entry &&
             debugger.Locals.Any(local => local.Name == "station" && local.Value.Contains("North Array", StringComparison.Ordinal)));
         var paused = debugger.StopId;
-        Assert.Contains(">    2", source.Text);
+        Assert.True(source.Excerpt!.IsExecution);
+        Assert.Equal(2, source.Excerpt.MarkedLine);
         await UiTestHost.WaitForAsync(() => stack.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.Bounds.Height > 0) &&
             locals.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.Bounds.Height > 0));
         if (!detachWhileRunning)
         {
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-owned-script-paused-minimum.png", shell.ContentRoot)));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-captured-source-execution-640x480.png", shell.ContentRoot)));
         }
 
         window.Close();
@@ -610,6 +770,9 @@ public sealed class OwnedScriptDebuggerUiTests
             Click(window, Button(window, "OwnedDebugContinue"));
             await UiTestHost.WaitForAsync(() => status.Text == "Running" && debugger.StopId is null &&
                 output.Text?.Contains("Calibrated North Array", StringComparison.Ordinal) == true);
+            Assert.Null(source.Excerpt);
+            Assert.Empty(source.Text);
+            Assert.True(source.TextArea.Selection.IsEmpty);
             Assert.True(Button(window, "OwnedDebugDetach").IsEnabled);
         }
         Click(window, Button(window, "OwnedDebugDetach"));
@@ -805,6 +968,12 @@ public sealed class OwnedScriptDebuggerUiTests
         window.FindControl<MenuItem>(name)!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
     private static Button Button(Window window, string name) => window.FindControl<Button>(name)!;
+
+    private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physical, null);
+        window.KeyRelease(key, modifiers, physical, null);
+    }
 
     private static void Click(Window window, Control button, RawInputModifiers modifiers = RawInputModifiers.None)
     {
