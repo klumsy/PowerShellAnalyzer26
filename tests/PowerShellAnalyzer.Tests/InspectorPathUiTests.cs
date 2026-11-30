@@ -173,6 +173,8 @@ public sealed class InspectorPathUiTests
         await clipboard.SetTextAsync("sentinel");
         Press(Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
         Assert.Equal("Ready for rollout", await clipboard.TryGetTextAsync());
+        Press(Key.N, PhysicalKey.N, RawInputModifiers.Meta | RawInputModifiers.Shift);
+        Assert.Equal(runspace.SelectedPropertyNode!.Name, await clipboard.TryGetTextAsync());
         Assert.Same(focus, window.FocusManager.GetFocusedElement());
 
         // Reentering the already selected summary row selects its root property again.

@@ -131,9 +131,9 @@ public partial class InspectorToolView : UserControl
 
     private async void OnCopyPropertyNameClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel { SelectedRunspace: { SelectedPropertyPath: not null } runspace })
+        if (GetSelectedCapturedName() is { } name)
         {
-            await CopyPropertyTextAsync(runspace.ActiveInspectorEntry?.Name ?? runspace.SelectedPropertyName);
+            await CopyPropertyTextAsync(name);
         }
     }
 
@@ -153,20 +153,29 @@ public partial class InspectorToolView : UserControl
         }
     }
 
+    private string? GetSelectedCapturedName() =>
+        DataContext is MainWindowViewModel { SelectedRunspace: { SelectedPropertyPath: not null } runspace }
+            ? runspace.ActiveInspectorEntry?.Name ?? runspace.SelectedPropertyName
+            : null;
+
     private string? GetSelectedCapturedValue() =>
         DataContext is MainWindowViewModel { SelectedRunspace: { SelectedPropertyPath: not null } runspace }
             ? runspace.ActiveInspectorEntry?.DisplayValue ?? runspace.SelectedPropertyValue
             : null;
 
     private static bool IsCapturedCopyGesture(KeyEventArgs e) =>
-        e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift);
+        e.Key is Key.N or Key.C &&
+        e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift);
+
+    private string? GetCapturedCopyText(KeyEventArgs e) => !IsCapturedCopyGesture(e) ? null
+        : e.Key == Key.N ? GetSelectedCapturedName() : GetSelectedCapturedValue();
 
     private async void OnInspectorTreeCopyKeyDown(object? sender, KeyEventArgs e)
     {
-        if (IsCapturedCopyGesture(e) && GetSelectedCapturedValue() is { } value)
+        if (GetCurrentInspectorTreeRunspace() is not null && GetCapturedCopyText(e) is { } text)
         {
             e.Handled = true;
-            await CopyPropertyTextAsync(value);
+            await CopyPropertyTextAsync(text);
         }
     }
 
@@ -246,11 +255,11 @@ public partial class InspectorToolView : UserControl
             return;
         }
 
-        // Leave ordinary Copy to the inline editor; this chord copies the captured display text.
-        if (IsCapturedCopyGesture(e) && GetSelectedCapturedValue() is { } capturedValue)
+        // Leave ordinary Copy to the inline editor; these chords use the capture, not its draft.
+        if (GetCurrentPropertySheetRunspace() is not null && GetCapturedCopyText(e) is { } text)
         {
             e.Handled = true;
-            await CopyPropertyTextAsync(capturedValue);
+            await CopyPropertyTextAsync(text);
             return;
         }
 

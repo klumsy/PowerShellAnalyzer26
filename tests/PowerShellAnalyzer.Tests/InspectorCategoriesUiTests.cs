@@ -105,6 +105,8 @@ public sealed class InspectorCategoriesUiTests
         await view.Window.Clipboard!.SetTextAsync("unchanged");
         view.Press(Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
         Assert.Equal("unchanged", await view.Window.Clipboard!.TryGetTextAsync());
+        view.Press(Key.N, PhysicalKey.N, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal("unchanged", await view.Window.Clipboard!.TryGetTextAsync());
         view.Press(Key.Enter, PhysicalKey.Enter);
         await view.WaitForRowsAsync("#Identity", "#Telemetry", "Rate", "#Misc", "Operator");
 

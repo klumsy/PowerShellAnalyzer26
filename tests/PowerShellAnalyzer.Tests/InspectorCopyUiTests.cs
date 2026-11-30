@@ -81,17 +81,30 @@ public sealed class InspectorCopyUiTests
         var copyValue = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyValueButton");
         var copyPath = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyPathButton");
         var clipboard = window.Clipboard!;
+        window.Width = 700;
+        window.Height = 560;
+        window.SetInspectorPaneWidth(220);
+        const string name = "VeryLongDeploymentConfigurationPropertyName";
         const string captured = "Captured value\nwith a long second line that cannot fit in the Inspector column.";
         const string draft = "uncommitted draft";
 
-        runspace.CommandText = $"[pscustomobject]@{{ Other = 'not selected'; Caption = '{captured}' }}";
+        runspace.CommandText = $"[pscustomobject]@{{ {name} = '{captured}' }}";
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy &&
-            FindRow(list, "Caption")?.DataContext is PropertyEntryViewModel { IsEditable: true });
-        var row = FindRow(list, "Caption")!;
-        Click(window, row);
+            FindRow(list, name)?.DataContext is PropertyEntryViewModel { IsEditable: true });
+        var row = FindRow(list, name)!;
+        Assert.True(filter.Focus());
+        window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        await UiTestHost.WaitForAsync(() => row.IsFocused);
         var entry = Assert.IsType<PropertyEntryViewModel>(list.SelectedItem);
-        Assert.Equal("Caption", entry.Name);
+        Assert.Equal(name, entry.Name);
+        var label = UiTestHost.FindRequiredDescendant<TextBlock>(row, "InspectorPropertyName");
+        Assert.True(Assert.Single(label.TextLayout.TextLines).HasCollapsed);
+
+        await clipboard.SetTextAsync("sentinel");
+        PressCopyName(window, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(name, await clipboard.TryGetTextAsync());
+        Assert.True(row.IsFocused);
 
         PressCopy(window, RawInputModifiers.Control | RawInputModifiers.Shift);
         Assert.Equal(captured, await clipboard.TryGetTextAsync());
@@ -105,12 +118,17 @@ public sealed class InspectorCopyUiTests
         Assert.Equal(draft, editor.SelectedText);
         PressCopy(window, RawInputModifiers.Control);
         Assert.Equal(draft, await clipboard.TryGetTextAsync());
+        PressCopyName(window, RawInputModifiers.Meta | RawInputModifiers.Shift);
+        Assert.Equal(name, await clipboard.TryGetTextAsync());
+        Assert.True(editor.IsFocused);
+        Assert.Equal(draft, editor.SelectedText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-copy-name-edit-220.png", shell.ContentRoot)));
         Click(window, copyName);
-        Assert.Equal("Caption", await clipboard.TryGetTextAsync());
+        Assert.Equal(name, await clipboard.TryGetTextAsync());
         Click(window, copyValue);
         Assert.Equal(captured, await clipboard.TryGetTextAsync());
         Click(window, copyPath);
-        Assert.Equal("$.Caption", await clipboard.TryGetTextAsync());
+        Assert.Equal("$." + name, await clipboard.TryGetTextAsync());
         await clipboard.SetTextAsync("sentinel");
         PressCopy(window, RawInputModifiers.Meta | RawInputModifiers.Shift);
         Assert.Equal(captured, await clipboard.TryGetTextAsync());
@@ -125,6 +143,8 @@ public sealed class InspectorCopyUiTests
         Click(window, filter);
         await clipboard.SetTextAsync("sentinel");
         PressCopy(window, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal("sentinel", await clipboard.TryGetTextAsync());
+        PressCopyName(window, RawInputModifiers.Control | RawInputModifiers.Shift);
         Assert.Equal("sentinel", await clipboard.TryGetTextAsync());
         Assert.True(filter.IsFocused);
 
@@ -151,6 +171,9 @@ public sealed class InspectorCopyUiTests
 
     private static void PressCopy(TopLevel window, RawInputModifiers modifiers) =>
         window.KeyPress(Key.C, modifiers, PhysicalKey.C, "c");
+
+    private static void PressCopyName(TopLevel window, RawInputModifiers modifiers) =>
+        window.KeyPress(Key.N, modifiers, PhysicalKey.N, "n");
 
     public sealed class GetterProbe
     {

@@ -443,7 +443,7 @@
                   Padding="3,2"
                   Focusable="False"
                   IsEnabled="{Binding SelectedRunspace.SelectedPropertyPath, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}"
-                  ToolTip.Tip="Copy the selected property name"
+                  ToolTip.Tip="Copy the full property name (Cmd/Ctrl+Shift+N in the sheet or tree)"
                   Click="OnCopyPropertyNameClick"/>
           <Button Grid.Column="3"
                   x:Name="InspectorCopyValueButton"
