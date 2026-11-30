@@ -138,7 +138,8 @@ namespace Avalonia.Controls.Models.TreeDataGrid
             {
                 // Size the star columns.
                 var starWidthWasConstrained = false;
-                var used = 0.0;
+                var constrainedWidth = 0.0;
+                var remainingStars = 0.0;
 
                 availableSpace = Math.Max(0, availableSpace);
 
@@ -149,33 +150,29 @@ namespace Avalonia.Controls.Models.TreeDataGrid
 
                     if (column.Width.IsStar)
                     {
-                        column.CalculateStarWidth(availableSpace, totalStars);
-                        used += NotNaN(column.ActualWidth);
-                        starWidthWasConstrained |= column.StarWidthWasConstrained;
+                        var proposedWidth = column.CalculateStarWidth(availableSpace, totalStars);
+                        if (column.StarWidthWasConstrained)
+                        {
+                            // ActualWidth is from the previous layout, or NaN for a new column.
+                            constrainedWidth += proposedWidth;
+                            starWidthWasConstrained = true;
+                        }
+                        else
+                            remainingStars += column.Width.Value;
                     }
                 }
 
                 // If the width of any star columns was constrained by their min/max size, and we
                 // actually had any space to distribute between star columns, then we need to update
                 // the star width for the non-constrained columns.
-                if (starWidthWasConstrained && availableSpace > 0 && !GridMath.IsZero(availableSpace))
+                if (starWidthWasConstrained && availableSpace > 0 && !GridMath.IsZero(availableSpace) && remainingStars > 0)
                 {
-                    for (var i = 0; i < Count; ++i)
-                    {
-                        var column = (IUpdateColumnLayout)this[i];
-
-                        if (column.StarWidthWasConstrained)
-                        {
-                            availableSpace -= column.ActualWidth;
-                            totalStars -= column.Width.Value;
-                        }
-                    }
-
+                    var remainingSpace = Math.Max(0, availableSpace - constrainedWidth);
                     for (var i = 0; i < Count; ++i)
                     {
                         var column = (IUpdateColumnLayout)this[i];
                         if (column.Width.IsStar && !column.StarWidthWasConstrained)
-                            column.CalculateStarWidth(availableSpace, totalStars);
+                            column.CalculateStarWidth(remainingSpace, remainingStars);
                     }
                 }
 

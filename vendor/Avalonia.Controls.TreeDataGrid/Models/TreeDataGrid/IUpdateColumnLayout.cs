@@ -47,13 +47,14 @@
         /// The available width to be shared by star-width columns.
         /// </param>
         /// <param name="totalStars">The sum of the star units of all columns.</param>
+        /// <returns>The proposed width after applying the column's minimum and maximum.</returns>
         /// <remarks>
         /// This method may be called multiple times during a layout pass; the width calculated by
-        /// this method should not be comitted to <see cref="IColumn.ActualWidth"/> until
+        /// this method should not be committed to <see cref="IColumn.ActualWidth"/> until
         /// <see cref="CommitActualWidth"/> is called. This method should update the value of the
         /// <see cref="StarWidthWasConstrained"/> property.
         /// </remarks>
-        void CalculateStarWidth(double availableWidth, double totalStars);
+        double CalculateStarWidth(double availableWidth, double totalStars);
 
         /// <summary>
         /// Requests a column to set its final <see cref="IColumn.ActualWidth"/> based on the

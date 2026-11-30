@@ -136,11 +136,8 @@ namespace Avalonia.Controls.Models.TreeDataGrid
             return result;
         }
 
-        void IUpdateColumnLayout.CalculateStarWidth(double availableWidth, double totalStars)
-        {
+        double IUpdateColumnLayout.CalculateStarWidth(double availableWidth, double totalStars) =>
             ((IUpdateColumnLayout)_inner).CalculateStarWidth(availableWidth, totalStars);
-            ActualWidth = _inner.ActualWidth;
-        }
 
         void IUpdateColumnLayout.SetWidth(GridLength width) => SetWidth(width);
 
