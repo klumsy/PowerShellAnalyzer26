@@ -168,10 +168,37 @@
                   Classes="workbench-tabs"
                   Margin="{StaticResource WorkbenchContentInset}"
                   FontSize="12"
+                  AutoScrollToSelectedItem="False"
                   SelectedIndex="{Binding SelectedRunspace.SelectedWorkspaceTabIndex, Mode=TwoWay}">
+        <TabControl.Template>
+          <ControlTemplate>
+            <Border Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}">
+              <Grid RowDefinitions="Auto,*">
+                <Grid x:Name="OutputTabStrip" ColumnDefinitions="*,Auto">
+                  <ScrollViewer x:Name="OutputTabViewport" Focusable="False" ClipToBounds="True"
+                                HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                    <ItemsPresenter x:Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"/>
+                  </ScrollViewer>
+                  <Button x:Name="OutputTabOverflow" Grid.Column="1" Classes="workbench toolbar"
+                          VerticalAlignment="Top" IsVisible="False" Content="More"
+                          AutomationProperties.Name="More output views" ToolTip.Tip="Show all output views"/>
+                </Grid>
+                <Panel Grid.Row="1" ClipToBounds="True">
+                  <ContentPresenter x:Name="PART_SelectedContentHost"
+                                    Margin="{TemplateBinding Padding}"
+                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                </Panel>
+              </Grid>
+            </Border>
+          </ControlTemplate>
+        </TabControl.Template>
         <TabControl.ItemsPanel>
           <ItemsPanelTemplate>
-            <WrapPanel/>
+            <StackPanel Orientation="Horizontal"/>
           </ItemsPanelTemplate>
         </TabControl.ItemsPanel>
         <TabControl.Styles>

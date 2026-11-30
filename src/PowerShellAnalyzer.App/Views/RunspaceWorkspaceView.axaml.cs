@@ -28,6 +28,7 @@ public partial class RunspaceWorkspaceView : UserControl
     public RunspaceWorkspaceView()
     {
         InitializeComponent();
+        ConfigureOutputTabs();
         ConfigureOutputPropertiesDock();
         ConfigureXmlViewer();
         ConfigureResultRowActions(ResultsTreeGrid);
