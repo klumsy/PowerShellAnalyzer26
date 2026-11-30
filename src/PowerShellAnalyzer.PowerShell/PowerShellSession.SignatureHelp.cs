@@ -17,6 +17,10 @@ public sealed partial class PowerShellSession
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: true, cancellationToken);
 
+    public Task<CommandSignatureHelp?> GetEditorCommandSignatureHelpAsync(
+        WorkspaceSignatureHelpRequest request, CancellationToken cancellationToken = default) =>
+        GetCommandSignatureHelpAsync(request.Caller.Text, request.CaretOffset, includeDraft: true, cancellationToken, request);
+
     public async Task<CommandSignatureHelp?> GetPausedCommandSignatureHelpAsync(
         DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default)
     {
@@ -128,7 +132,8 @@ public sealed partial class PowerShellSession
     private sealed record PausedSignatureCommand(string Name, string? ModuleName, Type? CmdletType, string? Definition);
 
     private Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
-        string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken)
+        string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken,
+        WorkspaceSignatureHelpRequest? workspace = null)
     {
         ArgumentNullException.ThrowIfNull(scriptText);
         cancellationToken.ThrowIfCancellationRequested();
@@ -141,11 +146,13 @@ public sealed partial class PowerShellSession
             }
         }
 
-        return Task.Run(() => GetCommandSignatureHelp(scriptText, cursorIndex, includeDraft, cancellationToken), cancellationToken);
+        return Task.Run(() => GetCommandSignatureHelp(scriptText, cursorIndex, includeDraft, cancellationToken, workspace),
+            cancellationToken);
     }
 
     private async Task<CommandSignatureHelp?> GetCommandSignatureHelp(
-        string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken)
+        string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken,
+        WorkspaceSignatureHelpRequest? workspace)
     {
         var context = CommandSignatureContext.Find(scriptText, cursorIndex, includeDraft);
         cancellationToken.ThrowIfCancellationRequested();
@@ -153,6 +160,9 @@ public sealed partial class PowerShellSession
         {
             return null;
         }
+
+        var siblingHelp = context.DraftFunction is null && workspace is not null
+            ? DotSourcedSignatureHelp.Project(workspace, context, cancellationToken) : null;
 
         var handoff = Stopwatch.StartNew();
         while (true)
@@ -189,14 +199,15 @@ public sealed partial class PowerShellSession
                 return null;
             }
 
-            // Nested draft help follows editor completion's live precedence.
+            // Nested and sibling draft help follow editor completion's live precedence.
             // Top-level help still describes a fresh edit of a loaded function.
             var command = ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
-                cancellationToken, out var blocksDraft, preferLive: context.HasNestedDraft);
+                cancellationToken, out var blocksDraft, preferLive: context.HasNestedDraft || siblingHelp is not null);
             var help = !blocksDraft && context.DraftFunction is { } draft &&
                 DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
                 ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
-                : command is null ? null : StaticCommandSignatures.Project(command, context, cancellationToken);
+                : command is not null ? StaticCommandSignatures.Project(command, context, cancellationToken)
+                : blocksDraft ? null : siblingHelp;
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)
             {

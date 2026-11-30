@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -15,6 +16,7 @@ public partial class DocumentEditorView
     private MainWindowViewModel? _signatureHelpOwner;
     private RunspaceTabViewModel? _signatureHelpRunspace;
     private CommandSignatureCard? _signatureHelpCard;
+    private WorkspaceIntelliSenseContext? _signatureHelpWorkspace;
 
     private bool HasSignatureHelp => _signatureHelpRequest is not null || _signatureHelpCard is not null;
 
@@ -91,9 +93,15 @@ public partial class DocumentEditorView
 
         var version = textDocument.Version;
         var caret = Editor.CaretOffset;
+        var text = textDocument.Text;
+        var workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissSignatureHelp,
+            requireOpenSibling: true);
+        _signatureHelpWorkspace = workspace;
         try
         {
-            var help = await runspace.Session.GetEditorCommandSignatureHelpAsync(textDocument.Text, caret, request.Token);
+            var help = workspace is null
+                ? await runspace.Session.GetEditorCommandSignatureHelpAsync(text, caret, request.Token)
+                : await runspace.Session.GetEditorCommandSignatureHelpAsync(workspace.SignatureRequest, request.Token);
             // The request is the generation marker, even if the editor returns to the same state.
             if (help is not { Signatures.Count: > 0 } ||
                 !ReferenceEquals(_signatureHelpRequest, request) || request.IsCancellationRequested ||
@@ -101,11 +109,16 @@ public partial class DocumentEditorView
                 !ReferenceEquals(this.FindAncestorOfType<MainWindow>(), window) || !ReferenceEquals(window.DataContext, owner) ||
                 !ReferenceEquals(DataContext, document) || !ReferenceEquals(owner.SelectedDocument, document) ||
                 !ReferenceEquals(owner.SelectedRunspace, runspace) || !ReferenceEquals(Editor.Document, textDocument) ||
-                !ReferenceEquals(textDocument.Version, version) || Editor.CaretOffset != caret)
+                !ReferenceEquals(textDocument.Version, version) || Editor.CaretOffset != caret ||
+                workspace?.IsCurrent() == false)
             {
                 return;
             }
 
+            if (help.Source != CommandSignatureSource.DotSourcedDraft)
+            {
+                ReleaseSignatureWorkspace();
+            }
             _signatureHelpCard = new CommandSignatureCard
             {
                 DataContext = new CommandSignatureViewModel(help),
@@ -200,6 +213,7 @@ public partial class DocumentEditorView
 
     private void DismissSignatureHelp()
     {
+        ReleaseSignatureWorkspace();
         if (_signatureHelpWindow is { } window)
         {
             window.DataContextChanged -= OnSignatureHelpWindowChanged;
@@ -229,5 +243,11 @@ public partial class DocumentEditorView
         var request = _signatureHelpRequest;
         _signatureHelpRequest = null;
         request?.Cancel();
+    }
+
+    private void ReleaseSignatureWorkspace()
+    {
+        _signatureHelpWorkspace?.Dispose();
+        _signatureHelpWorkspace = null;
     }
 }

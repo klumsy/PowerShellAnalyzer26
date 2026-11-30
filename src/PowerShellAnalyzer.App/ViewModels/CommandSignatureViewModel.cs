@@ -33,6 +33,10 @@ public sealed class CommandSignatureViewModel : ViewModelBase
             {
                 return "Editor draft";
             }
+            if (_help.Source == CommandSignatureSource.DotSourcedDraft)
+            {
+                return _help.SourceFileName is { Length: > 0 } file ? $"Dot-sourced draft | {file}" : "Dot-sourced draft";
+            }
 
             var alias = string.IsNullOrWhiteSpace(_help.InvocationName) ||
                 string.Equals(_help.InvocationName, CommandName, StringComparison.OrdinalIgnoreCase)

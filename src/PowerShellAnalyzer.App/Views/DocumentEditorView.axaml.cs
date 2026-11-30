@@ -646,7 +646,7 @@ public partial class DocumentEditorView : UserControl
         runspace.PropertyChanged += OnCompletionRunspacePropertyChanged;
         var text = Editor.Text;
         var caret = Editor.CaretOffset;
-        var workspace = CaptureWorkspaceCompletion(owner, runspace, document, text, caret);
+        var workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissCompletion);
         _workspaceCompletion = workspace;
         try
         {
@@ -662,7 +662,7 @@ public partial class DocumentEditorView : UserControl
             refresh.Token.ThrowIfCancellationRequested();
             var completions = workspace is null
                 ? await owner.GetEditorCompletionsAsync(text, caret, refresh.Token)
-                : await runspace.Session.CompleteEditorAsync(workspace.Request, refresh.Token);
+                : await runspace.Session.CompleteEditorAsync(workspace.CompletionRequest, refresh.Token);
             if (!ReferenceEquals(_completionRefresh, refresh) || refresh.IsCancellationRequested ||
                 !Editor.TextArea.IsFocused || completions.Count == 0 || workspace?.IsCurrent() == false)
             {

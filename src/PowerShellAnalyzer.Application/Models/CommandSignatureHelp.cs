@@ -6,14 +6,21 @@ public sealed record CommandSignatureHelp(
     string? ModuleName,
     IReadOnlyList<CommandSignatureSet> Signatures,
     int SelectedIndex = 0,
-    CommandSignatureSource Source = CommandSignatureSource.Runspace);
+    CommandSignatureSource Source = CommandSignatureSource.Runspace)
+{
+    public string? SourceFileName { get; init; }
+}
 
 public enum CommandSignatureSource
 {
     Runspace,
     EditorDraft,
-    DebuggerFrame
+    DebuggerFrame,
+    DotSourcedDraft
 }
+
+public sealed record WorkspaceSignatureHelpRequest(
+    string WorkspaceRoot, WorkspaceScriptSnapshot Caller, int CaretOffset, IReadOnlyList<WorkspaceScriptSnapshot> OpenScripts);
 
 public sealed record CommandSignatureSet(
     string Name,

@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
@@ -81,6 +82,11 @@ public sealed class EditorDraftCommandShadowTests
             var prefix = "function Outer { " + draft + name + " -DraftOnly ";
             Assert.Null(await session.GetEditorCommandSignatureHelpAsync(prefix + "\n}", prefix.Length,
                 TestContext.Current.CancellationToken));
+            using var files = new DotSourcedDefinitionFiles();
+            var caller = ". \"$PSScriptRoot/Helpers.ps1\"\n" + name + " -DraftOnly ";
+            var workspace = new WorkspaceSignatureHelpRequest(files.Workspace, new(files.Main, caller, 1), caller.Length,
+                [new(files.Helper, draft, 1)]);
+            Assert.Null(await session.GetEditorCommandSignatureHelpAsync(workspace, TestContext.Current.CancellationToken));
             Assert.Equal(0, signatureLookupCalls);
             Assert.False(File.Exists(marker));
         }

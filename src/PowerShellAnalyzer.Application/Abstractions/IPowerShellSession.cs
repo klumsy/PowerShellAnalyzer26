@@ -51,6 +51,10 @@ public interface IPowerShellSession : IAsyncDisposable
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         GetCommandSignatureHelpAsync(scriptText, cursorIndex, cancellationToken);
 
+    Task<CommandSignatureHelp?> GetEditorCommandSignatureHelpAsync(
+        WorkspaceSignatureHelpRequest request, CancellationToken cancellationToken = default) =>
+        GetEditorCommandSignatureHelpAsync(request.Caller.Text, request.CaretOffset, cancellationToken);
+
     Task<CommandSignatureHelp?> GetPausedCommandSignatureHelpAsync(
         DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);

@@ -7,10 +7,11 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DocumentEditorView
 {
-    private WorkspaceCompletionContext? _workspaceCompletion;
+    private WorkspaceIntelliSenseContext? _workspaceCompletion;
 
-    private WorkspaceCompletionContext? CaptureWorkspaceCompletion(
-        MainWindowViewModel owner, RunspaceTabViewModel runspace, DocumentTabViewModel caller, string text, int caret)
+    private WorkspaceIntelliSenseContext? CaptureWorkspaceIntelliSense(
+        MainWindowViewModel owner, RunspaceTabViewModel runspace, DocumentTabViewModel caller, string text, int caret,
+        Action invalidate, bool requireOpenSibling = false)
     {
         // No parser or filesystem work on the UI thread. The runtime resolver
         // proves the dot-source and selects just its exact sibling snapshot.
@@ -29,10 +30,11 @@ public partial class DocumentEditorView
                 string.Equals(Path.GetDirectoryName(path), directory, comparison))
             .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))
             .ToArray();
-        return new WorkspaceCompletionContext(owner, runspace, caller, text, caret, siblings, DismissCompletion);
+        return requireOpenSibling && siblings.Length == 0
+            ? null : new WorkspaceIntelliSenseContext(owner, runspace, caller, text, caret, siblings, invalidate);
     }
 
-    private sealed class WorkspaceCompletionContext : IDisposable
+    private sealed class WorkspaceIntelliSenseContext : IDisposable
     {
         private readonly MainWindowViewModel _owner;
         private readonly RunspaceTabViewModel _runspace;
@@ -40,8 +42,12 @@ public partial class DocumentEditorView
         private readonly long _workspaceRevision;
         private readonly (DocumentTabViewModel Document, WorkspaceScriptSnapshot Snapshot)[] _siblings;
         private readonly Action _invalidate;
+        private readonly string _workspaceRoot;
+        private readonly WorkspaceScriptSnapshot _callerSnapshot;
+        private readonly int _caret;
+        private readonly IReadOnlyList<WorkspaceScriptSnapshot> _openScripts;
 
-        public WorkspaceCompletionContext(MainWindowViewModel owner, RunspaceTabViewModel runspace,
+        public WorkspaceIntelliSenseContext(MainWindowViewModel owner, RunspaceTabViewModel runspace,
             DocumentTabViewModel caller, string text, int caret,
             (DocumentTabViewModel Document, WorkspaceScriptSnapshot Snapshot)[] siblings, Action invalidate)
         {
@@ -51,8 +57,10 @@ public partial class DocumentEditorView
             _workspaceRevision = owner.DefinitionWorkspaceRevision;
             _siblings = siblings;
             _invalidate = invalidate;
-            Request = new(owner.WorkspaceFolderPath, new(caller.SourcePath!, text, caller.TextRevision), caret,
-                siblings.Select(item => item.Snapshot).ToArray());
+            _workspaceRoot = owner.WorkspaceFolderPath;
+            _callerSnapshot = new(caller.SourcePath!, text, caller.TextRevision);
+            _caret = caret;
+            _openScripts = siblings.Select(item => item.Snapshot).ToArray();
 
             owner.PropertyChanged += WorkspaceChanged;
             owner.Documents.CollectionChanged += DocumentsChanged;
@@ -64,12 +72,13 @@ public partial class DocumentEditorView
             }
         }
 
-        public WorkspaceCompletionRequest Request { get; }
+        public WorkspaceCompletionRequest CompletionRequest => new(_workspaceRoot, _callerSnapshot, _caret, _openScripts);
+        public WorkspaceSignatureHelpRequest SignatureRequest => new(_workspaceRoot, _callerSnapshot, _caret, _openScripts);
 
         public bool IsCurrent() => _owner.DefinitionWorkspaceRevision == _workspaceRevision &&
-            _owner.WorkspaceFolderPath == Request.WorkspaceRoot && ReferenceEquals(_owner.SelectedDocument, _caller) &&
+            _owner.WorkspaceFolderPath == _workspaceRoot && ReferenceEquals(_owner.SelectedDocument, _caller) &&
             ReferenceEquals(_owner.SelectedRunspace, _runspace) && !_runspace.IsBusy && !_runspace.IsDebuggerStopped &&
-            Matches(_caller, Request.Caller) && _siblings.All(item => Matches(item.Document, item.Snapshot));
+            Matches(_caller, _callerSnapshot) && _siblings.All(item => Matches(item.Document, item.Snapshot));
 
         private bool Matches(DocumentTabViewModel document, WorkspaceScriptSnapshot snapshot) =>
             _owner.Documents.Contains(document) && document.TextRevision == snapshot.Revision && document.SourcePath == snapshot.SourcePath;

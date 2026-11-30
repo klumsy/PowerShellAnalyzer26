@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Rendering;
 using Microsoft.Extensions.DependencyInjection;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -21,6 +22,14 @@ public sealed class EditorSignatureHelpUiTests
 {
     private const string Prefix = "# keep this line\nGet-Item -Path './alpha'";
     private const string Draft = Prefix + " | Out-String\n# keep this too";
+    private const string SiblingPrefix = "# Keep this line\n. \"$PSScriptRoot/Helpers.ps1\"\nGet-WorkspaceWidget -Title ";
+    private const string SiblingDraft = SiblingPrefix + "'sample' # Keep this suffix";
+    private const string DirtySibling = """
+        function Get-WorkspaceWidget {
+            param([Alias('Title')][string]$DirtyName, [switch]$Force)
+            throw 'Do not run this helper'
+        }
+        """;
 
     [AvaloniaFact]
     public async Task ShortcutBrowsesAdvancedDraftSetsWithoutExecutingOrEditingTheBuffer()
@@ -115,6 +124,101 @@ public sealed class EditorSignatureHelpUiTests
         Assert.Equal(draft, document.Text);
         Assert.Equal(beforeCaret.Length, document.CaretOffset);
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
+    public async Task ShortcutShowsTheDirtyDotSourcedHelperSignatureWithoutEditingOrExecuting()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1080;
+        shell.Window.Height = 780;
+        var (caller, sibling) = await OpenSiblingDraftsAsync(shell, files);
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        Assert.True(view.FocusEditor());
+
+        Press(shell, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard(shell) is { Bounds.Height: > 0 });
+        var card = FindCard(shell)!;
+        Assert.Equal("Dot-sourced draft | Helpers.ps1", card.FindControl<TextBlock>("SignatureOrigin")!.Text);
+        Assert.Equal("Get-WorkspaceWidget", card.FindControl<TextBlock>("SignatureCommandName")!.Text);
+        Assert.Equal("-DirtyName", card.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
+        Assert.Contains("[-Force]", card.FindControl<TextBlock>("SignatureSyntax")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-dot-sourced-signature-help.png", shell.ContentRoot)));
+        Assert.Same(caller, shell.ViewModel.SelectedDocument);
+        Assert.Equal(SiblingDraft, caller.Text);
+        Assert.Equal(SiblingPrefix.Length, caller.CaretOffset);
+        Assert.Equal(DirtySibling, sibling.Text);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        Assert.False(File.Exists(files.ExecutedMarker));
+
+        sibling.Text = DirtySibling.Replace("DirtyName", "EditedName", StringComparison.Ordinal);
+        Assert.Null(FindCard(shell));
+        Press(shell, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard(shell)?.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-EditedName");
+        shell.ViewModel.Documents.Remove(sibling);
+        Assert.Null(FindCard(shell));
+    }
+
+    [AvaloniaFact]
+    public async Task PendingDotSourcedHelpIsRejectedAfterSiblingOrWorkspaceChanges()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        var session = new DelayedSignatureSession();
+        await using var shell = await LaunchAsync(session);
+        var owner = shell.ViewModel;
+        var (caller, sibling) = await OpenSiblingDraftsAsync(shell, files);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(view.FocusEditor());
+
+        var edited = await StartAsync();
+        sibling.Text += "\n# changed";
+        sibling.Text = DirtySibling;
+        await RejectAsync(edited);
+
+        var closed = await StartAsync();
+        owner.Documents.Remove(sibling);
+        await RejectAsync(closed);
+
+        await owner.OpenDocumentFromPathAsync(files.Helper, TestContext.Current.CancellationToken);
+        sibling = owner.SelectedDocument!;
+        sibling.Text = DirtySibling;
+        owner.SelectedDocument = caller;
+        view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(view.FocusEditor());
+        var moved = await StartAsync();
+        await owner.OpenFolderAsync(files.Root, TestContext.Current.CancellationToken);
+        await RejectAsync(moved);
+
+        async Task<SignatureRequest> StartAsync()
+        {
+            var pending = await RequestAsync(shell, session);
+            var workspace = Assert.IsType<WorkspaceSignatureHelpRequest>(pending.Workspace);
+            Assert.Equal(files.Workspace, workspace.WorkspaceRoot);
+            Assert.Equal(SiblingDraft, workspace.Caller.Text);
+            Assert.Equal(SiblingPrefix.Length, workspace.CaretOffset);
+            var snapshot = Assert.Single(workspace.OpenScripts);
+            Assert.Equal(files.Helper, snapshot.SourcePath);
+            Assert.Equal(sibling.TextRevision, snapshot.Revision);
+            Assert.Equal(DirtySibling, snapshot.Text);
+            Assert.False(pending.Token.IsCancellationRequested);
+            return pending;
+        }
+
+        async Task RejectAsync(SignatureRequest pending)
+        {
+            Assert.True(pending.Token.IsCancellationRequested);
+            pending.Reply.SetResult(CreateHelp("Get-WorkspaceWidget") with
+            {
+                Source = CommandSignatureSource.DotSourcedDraft,
+                SourceFileName = "Helpers.ps1"
+            });
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.Null(FindCard(shell));
+            Assert.Equal(SiblingDraft, caller.Text);
+        }
     }
 
     [AvaloniaFact]
@@ -261,6 +365,22 @@ public sealed class EditorSignatureHelpUiTests
         Assert.Equal(Prefix.Length, editor.CaretOffset);
     }
 
+    private static async Task<(DocumentTabViewModel Caller, DocumentTabViewModel Sibling)> OpenSiblingDraftsAsync(
+        UiShellHandle shell, DotSourcedDefinitionFiles files)
+    {
+        var owner = shell.ViewModel;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await owner.OpenFolderAsync(files.Workspace, cancellationToken);
+        await owner.OpenDocumentFromPathAsync(files.Helper, cancellationToken);
+        var sibling = owner.SelectedDocument!;
+        sibling.Text = DirtySibling;
+        await owner.OpenDocumentFromPathAsync(files.Main, cancellationToken);
+        var caller = owner.SelectedDocument!;
+        caller.Text = SiblingDraft;
+        caller.CaretOffset = SiblingPrefix.Length;
+        return (caller, sibling);
+    }
+
     private static Task<UiShellHandle> LaunchAsync(DelayedSignatureSession session) =>
         UiTestHost.LaunchMainWindowAsync(configureServices: services =>
             services.AddSingleton<IPowerShellSessionManager>(session));
@@ -311,7 +431,7 @@ public sealed class EditorSignatureHelpUiTests
     private static void Press(UiShellHandle shell, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None) =>
         shell.Window.KeyPress(key, modifiers, physicalKey, null);
 
-    private sealed record SignatureRequest(string Text, int Caret, CancellationToken Token)
+    private sealed record SignatureRequest(string Text, int Caret, CancellationToken Token, WorkspaceSignatureHelpRequest? Workspace = null)
     {
         // Complete on demand despite cancellation to exercise the editor's own generation checks.
         public TaskCompletionSource<CommandSignatureHelp?> Reply { get; } = new();
@@ -326,6 +446,14 @@ public sealed class EditorSignatureHelpUiTests
             string scriptText, int cursorIndex, CancellationToken cancellationToken)
         {
             var request = new SignatureRequest(scriptText, cursorIndex, cancellationToken);
+            Requests.Enqueue(request);
+            return request.Reply.Task;
+        }
+
+        public Task<CommandSignatureHelp?> GetEditorCommandSignatureHelpAsync(
+            WorkspaceSignatureHelpRequest workspace, CancellationToken cancellationToken)
+        {
+            var request = new SignatureRequest(workspace.Caller.Text, workspace.CaretOffset, cancellationToken, workspace);
             Requests.Enqueue(request);
             return request.Reply.Task;
         }
