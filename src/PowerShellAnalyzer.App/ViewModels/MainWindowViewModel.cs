@@ -27,7 +27,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private const int EventBatchSize = 32;
     private readonly IChartProjectionService _chartProjectionService;
     private readonly string _contentRoot;
-    private readonly Dictionary<RunspaceTabViewModel, CancellationTokenSource> _completionRefreshes = [];
+    private CancellationTokenSource? _commandCompletionRefresh;
     private readonly ICommandTextEditService _commandTextEditService;
     private readonly IHtmlPresentationService _htmlPresentationService;
     private readonly IHelpContentCache _helpContentCache;
@@ -240,11 +240,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         get => _selectedRunspace;
         set
         {
+            var previousRunspace = _selectedRunspace;
             if (SetProperty(ref _selectedRunspace, value))
             {
+                _commandCompletionRefresh?.Cancel();
+                if (previousRunspace is not null)
+                {
+                    ClearCommandSuggestions(previousRunspace);
+                }
+
                 if (value is not null)
                 {
                     RefreshBreakpointDisplay(value);
+                    QueueCompletionRefresh(value);
                 }
 
                 UpdateCommandStates();
@@ -371,6 +379,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async ValueTask DisposeAsync()
     {
+        _commandCompletionRefresh?.Cancel();
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -642,11 +651,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 UpdateInspectorFromTarget(runspace);
             }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.CommandText))
-            {
-                QueueCompletionRefresh(runspace);
-            }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.CommandCaretIndex))
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.CommandText) or nameof(RunspaceTabViewModel.CommandCaretIndex))
             {
                 QueueCompletionRefresh(runspace);
             }
@@ -2848,36 +2853,34 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public CommandTextEditResult? ApplySelectedCommandSuggestion(int cursorIndex = -1)
     {
         var runspace = SelectedRunspace;
-        var suggestion = runspace?.SelectedCommandSuggestion ?? runspace?.CommandSuggestions.FirstOrDefault();
-        if (runspace is null || suggestion is null)
+        if (runspace is null || (cursorIndex >= 0 && cursorIndex != runspace.CommandCaretIndex))
         {
             return null;
         }
 
-        var result = _commandTextEditService.ApplyCompletion(runspace.CommandText, suggestion.Item, cursorIndex);
+        var suggestion = runspace.SelectedCommandSuggestion;
+        if (suggestion is null || !runspace.CommandSuggestions.Contains(suggestion))
+        {
+            suggestion = runspace.CommandSuggestions.FirstOrDefault();
+        }
+
+        if (suggestion is null)
+        {
+            return null;
+        }
+
+        var result = _commandTextEditService.ApplyCompletion(runspace.CommandText, suggestion.Item, runspace.CommandCaretIndex);
         runspace.CommandText = result.Text;
         runspace.CommandCaretIndex = result.CaretIndex;
-        runspace.SelectedCommandSuggestion = suggestion;
-        QueueCompletionRefresh(runspace);
         return result;
     }
 
-    public async Task<IReadOnlyList<CompletionItem>> GetEditorCompletionsAsync(DocumentTabViewModel document, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<CompletionItem>> GetEditorCompletionsAsync(string text, int caretIndex, CancellationToken cancellationToken = default)
     {
         var runspace = SelectedRunspace;
-        if (runspace is null)
-        {
-            return Array.Empty<CompletionItem>();
-        }
-
-        if (document.CaretOffset < 0 || document.CaretOffset > document.Text.Length)
-        {
-            return Array.Empty<CompletionItem>();
-        }
-
-        return await runspace.Session
-            .CompleteAsync(document.Text, document.CaretOffset, cancellationToken)
-            .ConfigureAwait(false);
+        return runspace is null
+            ? Task.FromResult<IReadOnlyList<CompletionItem>>([])
+            : runspace.Session.CompleteAsync(text, caretIndex, cancellationToken);
     }
 
     private static string GetCurrentLine(DocumentTabViewModel document)
@@ -3171,73 +3174,75 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void QueueCompletionRefresh(RunspaceTabViewModel runspace)
     {
-        if (!ReferenceEquals(runspace, SelectedRunspace))
+        if (ReferenceEquals(runspace, SelectedRunspace))
         {
-            return;
+            _ = RefreshCommandSuggestionsAsync(runspace, debounce: true);
         }
-
-        if (_completionRefreshes.Remove(runspace, out var existing))
-        {
-            existing.Cancel();
-            existing.Dispose();
-        }
-
-        var cancellationTokenSource = new CancellationTokenSource();
-        _completionRefreshes[runspace] = cancellationTokenSource;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(150, cancellationTokenSource.Token).ConfigureAwait(false);
-                await RefreshCompletionsAsync(runspace, cancellationTokenSource.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        });
     }
 
-    public async Task ForceRefreshCommandSuggestionsAsync(CancellationToken cancellationToken = default)
+    public Task ForceRefreshCommandSuggestionsAsync(CancellationToken cancellationToken = default)
     {
-        var runspace = SelectedRunspace;
-        if (runspace is null)
-        {
-            return;
-        }
-
-        if (_completionRefreshes.Remove(runspace, out var existing))
-        {
-            existing.Cancel();
-            existing.Dispose();
-        }
-
-        await RefreshCompletionsAsync(runspace, cancellationToken).ConfigureAwait(false);
+        return SelectedRunspace is { } runspace
+            ? RefreshCommandSuggestionsAsync(runspace, debounce: false, cancellationToken)
+            : Task.CompletedTask;
     }
 
-    private async Task RefreshCompletionsAsync(RunspaceTabViewModel runspace, CancellationToken cancellationToken)
+    private async Task RefreshCommandSuggestionsAsync(
+        RunspaceTabViewModel runspace,
+        bool debounce,
+        CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(runspace.CommandText))
+        _commandCompletionRefresh?.Cancel();
+        ClearCommandSuggestions(runspace);
+
+        var text = runspace.CommandText;
+        if (string.IsNullOrWhiteSpace(text))
         {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => runspace.CommandSuggestions.Clear());
             return;
         }
 
-        var completions = await runspace.Session
-            .CompleteAsync(runspace.CommandText, Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length), cancellationToken)
-            .ConfigureAwait(false);
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        var caret = Math.Clamp(runspace.CommandCaretIndex, 0, text.Length);
+        using var refresh = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _commandCompletionRefresh = refresh;
+        try
         {
-            runspace.CommandSuggestions.Clear();
+            if (debounce)
+            {
+                await Task.Delay(150, refresh.Token);
+            }
 
-            foreach (var completion in completions.Take(8))
+            var completions = await runspace.Session.CompleteAsync(text, caret, refresh.Token);
+            if (refresh.IsCancellationRequested)
+            {
+                return;
+            }
+
+            foreach (var completion in completions)
             {
                 runspace.CommandSuggestions.Add(new CompletionSuggestionViewModel(completion));
             }
 
             runspace.SelectedCommandSuggestion = runspace.CommandSuggestions.FirstOrDefault();
-        });
+        }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_commandCompletionRefresh, refresh))
+            {
+                _commandCompletionRefresh = null;
+            }
+        }
+    }
+
+    private static void ClearCommandSuggestions(RunspaceTabViewModel runspace)
+    {
+        runspace.SelectedCommandSuggestion = null;
+        if (runspace.CommandSuggestions.Count > 0)
+        {
+            runspace.CommandSuggestions.Clear();
+        }
     }
 
     private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace)

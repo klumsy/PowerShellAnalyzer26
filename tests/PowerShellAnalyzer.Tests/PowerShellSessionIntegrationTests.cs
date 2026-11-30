@@ -329,6 +329,38 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Equal(3, parameter.ReplacementLength);
     }
 
+    [Theory]
+    [InlineData("psaprob", "psaprob", "psaprobe")]
+    [InlineData("psaprobe -Tem", "-Tem", "-Temperature")]
+    [InlineData("psaprobe -Temperature Wa", "Wa", "Warm")]
+    [InlineData("$completionRow.Uni", "Uni", "UniqueMember")]
+    [InlineData("$completionBuilder.AppendL", "AppendL", "AppendLine(")]
+    [InlineData("$completionBuilder.Cap", "Cap", "Capacity")]
+    [InlineData("$completionTimer.El", "El", "Elapsed")]
+    [InlineData("[string]::Em", "Em", "Empty")]
+    public async Task CompletionUsesLiveRunspaceAndReturnsExactNativeInsertion(
+        string prefix,
+        string replacedText,
+        string expectedInsertion)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("integration-live-completion");
+        var setup = await session.ExecuteAsync(new ExecutionRequest("""
+            function Get-PsaCompletionProbe { param([ValidateSet('Warm', 'Cold')][string]$Temperature) }
+            Set-Alias psaprobe Get-PsaCompletionProbe
+            $completionRow = [pscustomobject]@{ UniqueMember = 42 }
+            $completionBuilder = [System.Text.StringBuilder]::new()
+            $completionTimer = [System.Timers.Timer]::new()
+            """), cancellationToken);
+        Assert.Empty((await ReadRemainingAsync(setup)).OfType<ErrorReceivedEvent>());
+
+        var completions = await session.CompleteAsync(prefix + " | Out-String", prefix.Length, cancellationToken);
+
+        var item = Assert.Single(completions, item => item.CompletionText == expectedInsertion);
+        Assert.Equal(prefix.Length - replacedText.Length, item.ReplacementIndex);
+        Assert.Equal(replacedText.Length, item.ReplacementLength);
+    }
+
     [Fact]
     public async Task StopsLongRunningStreamingCommand()
     {

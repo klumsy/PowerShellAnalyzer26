@@ -17,6 +17,7 @@ using AvaloniaEdit.Highlighting;
 using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -33,6 +34,7 @@ public partial class DocumentEditorView : UserControl
     private static readonly TextDecorationCollection ParseIssueTextDecorations = TextDecorations.Underline;
     private CompletionWindow? _completionWindow;
     private CancellationTokenSource? _completionRefresh;
+    private MainWindowViewModel? _completionOwner;
     private readonly DocumentMarkerColorizer _markerColorizer = new();
     private readonly DocumentMarkerMargin _markerMargin = new();
     private readonly PowerShellRegionFoldingStrategy _foldingStrategy = new();
@@ -52,8 +54,15 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        DismissCompletion();
         AttachToDocument(DataContext as DocumentTabViewModel);
         SyncFromViewModel();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        DismissCompletion();
+        base.OnDetachedFromVisualTree(e);
     }
 
     private void WireEditor()
@@ -61,7 +70,7 @@ public partial class DocumentEditorView : UserControl
         Editor.TextChanged -= OnEditorTextChanged;
         Editor.TextArea.Caret.PositionChanged -= OnCaretPositionChanged;
         Editor.TextArea.TextEntered -= OnTextEntered;
-        Editor.TextArea.TextEntering -= OnTextEntering;
+        Editor.TextArea.LostFocus -= OnEditorLostFocus;
         Editor.TextArea.KeyDown -= OnEditorKeyDown;
 
         Editor.SyntaxHighlighting = PowerShellSyntaxHighlighting.GetDefinition();
@@ -88,7 +97,7 @@ public partial class DocumentEditorView : UserControl
         Editor.TextChanged += OnEditorTextChanged;
         Editor.TextArea.Caret.PositionChanged += OnCaretPositionChanged;
         Editor.TextArea.TextEntered += OnTextEntered;
-        Editor.TextArea.TextEntering += OnTextEntering;
+        Editor.TextArea.LostFocus += OnEditorLostFocus;
         Editor.TextArea.KeyDown += OnEditorKeyDown;
     }
 
@@ -232,7 +241,7 @@ public partial class DocumentEditorView : UserControl
 
     public Task ShowCompletionForTestingAsync()
     {
-        return ShowCompletionAsync(force: true);
+        return ShowCompletionAsync();
     }
 
     public void Undo()
@@ -412,6 +421,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
+        DismissCompletion();
         if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
         {
             return;
@@ -434,6 +444,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
     {
+        DismissCompletion();
         if (DataContext is not DocumentTabViewModel document)
         {
             return;
@@ -460,22 +471,26 @@ public partial class DocumentEditorView : UserControl
         }
 
         var trigger = e.Text[0];
-        if (char.IsLetterOrDigit(trigger) || trigger is '-' or '$' or '.' or ':')
+        if (char.IsLetterOrDigit(trigger) || trigger is '_' or '-' or '$' or '.' or ':')
         {
-            await ShowCompletionAsync().ConfigureAwait(false);
+            await ShowCompletionAsync(debounce: true);
         }
     }
 
-    private void OnTextEntering(object? sender, TextInputEventArgs e)
+    private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
     {
-        if (_completionWindow is null || string.IsNullOrEmpty(e.Text))
+        // AvaloniaEdit owns focus transitions into a displayed popup.
+        if (_completionWindow is null)
         {
-            return;
+            DismissCompletion();
         }
+    }
 
-        if (!char.IsLetterOrDigit(e.Text[0]) && e.Text[0] is not '_' and not '-')
+    private void OnCompletionOwnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainWindowViewModel.SelectedRunspace) or nameof(MainWindowViewModel.SelectedDocument))
         {
-            _completionWindow.CompletionList.RequestInsertion(e);
+            DismissCompletion();
         }
     }
 
@@ -510,61 +525,117 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (e.Key == Key.Escape && _completionRefresh is not null)
         {
             e.Handled = true;
-            await ShowCompletionAsync(force: true).ConfigureAwait(false);
+            DismissCompletion();
+        }
+        else if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            e.Handled = true;
+            await ShowCompletionAsync();
         }
     }
 
-    private async Task ShowCompletionAsync(bool force = false)
+    private async Task ShowCompletionAsync(bool debounce = false)
     {
-        if (DataContext is not DocumentTabViewModel document)
+        DismissCompletion();
+        if (!Editor.TextArea.IsFocused || DataContext is not DocumentTabViewModel document)
         {
             return;
         }
 
-        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel mainWindowViewModel)
+        if (this.FindAncestorOfType<MainWindow>()?.DataContext is not MainWindowViewModel owner ||
+            !ReferenceEquals(owner.SelectedDocument, document))
         {
             return;
         }
 
-        _completionRefresh?.Cancel();
-        _completionRefresh?.Dispose();
-        _completionRefresh = new CancellationTokenSource();
-
-        IReadOnlyList<PowerShellAnalyzer.Application.Models.CompletionItem> completions;
+        using var refresh = new CancellationTokenSource();
+        _completionRefresh = refresh;
+        _completionOwner = owner;
+        owner.PropertyChanged += OnCompletionOwnerPropertyChanged;
+        var text = Editor.Text;
+        var caret = Editor.CaretOffset;
         try
         {
-            completions = await mainWindowViewModel.GetEditorCompletionsAsync(document, _completionRefresh.Token).ConfigureAwait(true);
+            if (debounce)
+            {
+                await Task.Delay(100, refresh.Token);
+            }
+
+            var completions = await owner.GetEditorCompletionsAsync(text, caret, refresh.Token);
+            if (refresh.IsCancellationRequested || completions.Count == 0)
+            {
+                return;
+            }
+
+            var span = completions[0];
+            if (span.ReplacementIndex < 0 || span.ReplacementIndex > text.Length ||
+                span.ReplacementLength < 0 || span.ReplacementLength > text.Length - span.ReplacementIndex)
+            {
+                return;
+            }
+
+            ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested)
         {
-            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(_completionRefresh, refresh))
+            {
+                _completionRefresh = null;
+                if (_completionWindow is null)
+                {
+                    DismissCompletion();
+                }
+            }
+        }
+    }
+
+    private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length)
+    {
+        var window = new CompletionWindow(Editor.TextArea)
+        {
+            StartOffset = start,
+            EndOffset = start + length
+        };
+        // PowerShell has already filtered and ranked these matches for the current snapshot.
+        var list = window.CompletionList;
+        list.IsFiltering = false;
+        foreach (var completion in completions)
+        {
+            list.CompletionData.Add(new EditorCompletionData(completion));
         }
 
-        if (!force && completions.Count == 0)
+        _completionWindow = window;
+        window.Closed += (_, _) =>
         {
-            return;
+            if (ReferenceEquals(_completionWindow, window))
+            {
+                DismissCompletion();
+            }
+        };
+        window.Show();
+        list.SelectedItem = list.CompletionData[0];
+    }
+
+    private void DismissCompletion()
+    {
+        if (_completionOwner is not null)
+        {
+            _completionOwner.PropertyChanged -= OnCompletionOwnerPropertyChanged;
+            _completionOwner = null;
         }
 
-        _completionWindow?.Close();
-        _completionWindow = new CompletionWindow(Editor.TextArea);
-        var data = _completionWindow.CompletionList.CompletionData;
-        foreach (var completion in completions.Take(24))
-        {
-            data.Add(new EditorCompletionData(completion));
-        }
-
-        if (data.Count == 0)
-        {
-            _completionWindow.Close();
-            _completionWindow = null;
-            return;
-        }
-
-        _completionWindow.Closed += (_, _) => _completionWindow = null;
-        _completionWindow.Show();
+        var refresh = _completionRefresh;
+        _completionRefresh = null;
+        refresh?.Cancel();
+        var window = _completionWindow;
+        _completionWindow = null;
+        window?.Hide();
     }
 
     private async Task ToggleBreakpointAtLineAsync(int lineNumber)

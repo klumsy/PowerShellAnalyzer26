@@ -1273,10 +1273,10 @@ public sealed class MainWindowUiTests
         var document = Assert.Single(shell.ViewModel.Documents);
         var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
 
-        document.Text = "[string]::Is";
-        document.CaretOffset = document.Text.Length;
-        document.CaretLine = 1;
-        document.CaretColumn = document.Text.Length + 1;
+        const string prefix = "[string]::IsNullOrE";
+        const string suffix = " | Out-String";
+        document.Text = "'unchanged'\n" + prefix + suffix;
+        document.CaretOffset = document.Text.Length - suffix.Length;
 
         await UiTestHost.WaitForAsync(() =>
         {
@@ -1285,21 +1285,137 @@ public sealed class MainWindowUiTests
         });
 
         await Dispatcher.UIThread.InvokeAsync(() => editorView.FocusEditor());
-        await editorView.ShowCompletionForTestingAsync();
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
 
-        await UiTestHost.WaitForAsync(() =>
-            editorView.IsCompletionWindowOpen &&
-            editorView.VisibleCompletionItems.Any(item =>
-                item.Contains("IsNullOrEmpty", StringComparison.OrdinalIgnoreCase) ||
-                item.Contains("IsNullOrWhiteSpace", StringComparison.OrdinalIgnoreCase)));
-
-        Assert.Contains(
-            editorView.VisibleCompletionItems,
-            static item => item.Contains("IsNullOrEmpty", StringComparison.OrdinalIgnoreCase) ||
-                           item.Contains("IsNullOrWhiteSpace", StringComparison.OrdinalIgnoreCase));
+        await UiTestHost.WaitForAsync(() => editorView.VisibleCompletionItems.Contains("IsNullOrEmpty("));
 
         var screenshotPath = await UiTestHost.CaptureAsync(shell.Window, "editor-intellisense-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(screenshotPath));
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.Equal("'unchanged'\n[string]::IsNullOrEmpty(" + suffix, document.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task CompletionExposesAllLiveMembersOnBothSurfaces()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window);
+        var commandBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        var properties = string.Join("; ", Enumerable.Range(1, 32).Select(i => $"Member{i:D2} = {i}"));
+        runspace.CommandText = $"$completionRow = [pscustomobject]@{{ {properties} }}";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+
+        const string prefix = "$completionRow.";
+        const string suffix = " | Out-String";
+        commandBox.Text = prefix + suffix;
+        commandBox.CaretIndex = prefix.Length;
+        commandBox.Focus();
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => runspace.CommandSuggestions.Any(item => item.CompletionText == "Member32"));
+
+        document.Text = prefix + suffix;
+        document.CaretOffset = prefix.Length;
+        editorView.FocusEditor();
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Assert.Contains("Member32", editorView.VisibleCompletionItems);
+        for (var i = 1; i < 32; i++)
+        {
+            shell.Window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        }
+
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+
+        Assert.Equal(prefix + "Member32" + suffix, document.Text);
+        Assert.Equal((prefix + "Member32").Length, editor.CaretOffset);
+        Assert.False(editorView.IsCompletionWindowOpen);
+    }
+
+    [AvaloniaFact]
+    public async Task EditorCompletionDoesNotCommitWhenTypingMemberOperator()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        runspace.CommandText = "$completionRow = [pscustomobject]@{ UniqueMember = 42 }";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+
+        document.Text = "$completionRow";
+        document.CaretOffset = document.Text.Length;
+        editorView.FocusEditor();
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+
+        shell.Window.KeyTextInput(".");
+
+        await UiTestHost.WaitForAsync(() => editorView.VisibleCompletionItems.Contains("UniqueMember"));
+        Assert.Equal("$completionRow.", document.Text);
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.Equal("$completionRow.UniqueMember", document.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task EditorCompletionDoesNotReopenAfterEditingWhileRunspaceIsBusy()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        document.Text = "[string]::IsNullOrE";
+        document.CaretOffset = document.Text.Length;
+        editorView.FocusEditor();
+
+        runspace.CommandText = "Start-Sleep -Seconds 30";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        var pendingCompletion = editorView.ShowCompletionForTestingAsync();
+        try
+        {
+            Assert.False(pendingCompletion.IsCompleted);
+            document.Text = "'new input'";
+        }
+        finally
+        {
+            await shell.ViewModel.StopCommand.ExecuteAsync(null);
+        }
+
+        await pendingCompletion;
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+
+        Assert.False(editorView.IsCompletionWindowOpen);
+        Assert.Equal("'new input'", document.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task CommandCompletionDiscardsOldCaretAndInsertsLiveAliasParameterWithTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var commandBox = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        runspace.CommandText = "function Get-PsaCompletionProbe { param([string]$Temperature) }; Set-Alias psaprobe Get-PsaCompletionProbe";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+
+        const string prefix = "psaprobe -Tem";
+        const string suffix = " | Sort-Object -Des";
+        commandBox.Text = prefix + suffix;
+        commandBox.CaretIndex = (prefix + suffix).Length;
+        commandBox.Focus();
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => runspace.CommandSuggestions.Any(item => item.CompletionText == "-Descending"));
+
+        commandBox.CaretIndex = prefix.Length;
+        Assert.Null(shell.ViewModel.ApplySelectedCommandSuggestion(commandBox.CaretIndex));
+        Assert.Equal(prefix + suffix, commandBox.Text);
+        shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => runspace.CommandSuggestions.Any(item => item.CompletionText == "-Temperature"));
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+
+        Assert.Equal("psaprobe -Temperature" + suffix, commandBox.Text);
+        Assert.Equal("psaprobe -Temperature".Length, commandBox.CaretIndex);
     }
 
     [AvaloniaFact]

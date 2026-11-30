@@ -274,7 +274,8 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        return CompleteInternalAsync(scriptText, cursorIndex, cancellationToken);
+        // The gate can be acquired synchronously, so it does not by itself move completion off the caller's thread.
+        return Task.Run(() => CompleteInternalAsync(scriptText, cursorIndex, cancellationToken), cancellationToken);
     }
 
     public async Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default)
@@ -734,6 +735,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 options: null,
                 completionPowerShell);
 
+            cancellationToken.ThrowIfCancellationRequested();
             return completion.CompletionMatches
                 .Select(item => new CompletionItem(
                     item.CompletionText,
