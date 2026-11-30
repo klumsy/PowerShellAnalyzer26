@@ -407,7 +407,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
                     }
                 }
-                if (ResetDebuggerStepping() is { } resetError)
+                var resetError = ownedInvocation?.UsedLocalPause == true
+                    ? OwnedDebuggerLocalPause.Disarm(_runspace.Debugger, ownedInvocation.PauseStepOutPending) : ResetDebuggerStepping();
+                if (resetError is not null)
                 {
                     var message = $"Could not reset debugger stepping: {resetError}";
                     errors.Add(message);
@@ -1452,7 +1454,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
         }
 
-        if (TrySkipPauseInfrastructureStep(eventArgs, attachedDebugger))
+        if (TrySkipPauseInfrastructureStep(eventArgs, attachedDebugger, ownedInvocation))
         {
             return;
         }
@@ -1606,6 +1608,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     ownedInvocation.EntryPublished = true;
                 }
                 ownedInvocation.ParameterDefaultStop = parameterStop is not null ? eventArgs.InvocationInfo : null;
+                ownedInvocation.PauseStepOutPending = false;
             }
 
             stopInfo = stopInfo with

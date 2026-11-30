@@ -8,7 +8,10 @@ public sealed partial class PowerShellSession
     private volatile bool _debuggerPauseRequested;
     private ExecutionWrapper? _activeExecutionWrapper;
 
-    public Task<bool> RequestDebuggerPauseAsync(CancellationToken cancellationToken = default)
+    public Task<bool> RequestDebuggerPauseAsync(CancellationToken cancellationToken = default) =>
+        RequestDebuggerPauseCoreAsync(null, cancellationToken);
+
+    private Task<bool> RequestDebuggerPauseCoreAsync(OwnedDebugLease? lease, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var invocation = _activePowerShell;
@@ -30,12 +33,31 @@ public sealed partial class PowerShellSession
                 {
                     lock (_debugSync)
                     {
-                        if (_activeOwnedDebugInvocation is not null || _debuggerPauseRequested || _isDebuggerStopped || debugger.InBreakpoint)
+                        if (_debuggerPauseRequested || _isDebuggerStopped || debugger.InBreakpoint ||
+                            (lease is null ? _activeOwnedDebugInvocation is not null :
+                                !OwnsRunningInvocation(lease) || !lease.Invocation.EntryPublished ||
+                                lease.Invocation.EvaluatingCondition is not null))
                         {
                             return false;
                         }
 
                         _debuggerPauseRequested = reserved = true;
+                        if (lease is not null)
+                        {
+                            lease.Invocation.PauseArming = true;
+                        }
+                    }
+
+                    if (lease is not null)
+                    {
+                        if (OwnedDebuggerLocalPause.TryArm(debugger))
+                        {
+                            lease.Invocation.UsedLocalPause = true;
+                            return true;
+                        }
+
+                        _debuggerPauseRequested = false;
+                        return false;
                     }
 
                     // The SDK arms stepping; the pipeline thread owns the actual debugger stop.
@@ -47,9 +69,26 @@ public sealed partial class PowerShellSession
                     if (reserved)
                     {
                         _debuggerPauseRequested = false;
-                        ResetDebuggerStepping();
+                        if (lease is null)
+                        {
+                            ResetDebuggerStepping();
+                        }
+                        else
+                        {
+                            OwnedDebuggerLocalPause.Disarm(debugger);
+                        }
                     }
                     return false;
+                }
+                finally
+                {
+                    if (reserved && lease is not null)
+                    {
+                        lock (_debugSync)
+                        {
+                            lease.Invocation.PauseArming = false;
+                        }
+                    }
                 }
             }
         }, cancellationToken);
@@ -66,7 +105,7 @@ public sealed partial class PowerShellSession
         return position?.StartScriptPosition.GetFullScript() == wrapperScript ? position : null;
     }
 
-    private bool TrySkipPauseInfrastructureStep(DebuggerStopEventArgs stop, Debugger? attachedDebugger)
+    private bool TrySkipPauseInfrastructureStep(DebuggerStopEventArgs stop, Debugger? attachedDebugger, OwnedDebugInvocation? owned)
     {
         if (!_debuggerPauseRequested || stop.Breakpoints.Count > 0 || _activeExecutionWrapper is not { } wrapper ||
             (attachedDebugger ?? _runspace.Debugger).GetCallStack().FirstOrDefault()?.Position is not { } position)
@@ -86,7 +125,27 @@ public sealed partial class PowerShellSession
         if ((inWrapper && (wrapper.IsFileInvocation || position.StartOffset < wrapper.BodyStart)) || position.Text.Trim() == "}")
         {
             // The engine also emits a sequence point at the closing brace of a function.
-            stop.ResumeAction = DebuggerResumeAction.StepInto;
+            if (owned is null)
+            {
+                stop.ResumeAction = DebuggerResumeAction.StepInto;
+            }
+            else
+            {
+                lock (_debugSync)
+                {
+                    if (_debuggerPauseRequested && owned.Lease is { } lease && OwnsRunningInvocation(lease))
+                    {
+                        // The SDK applies this action after our callback returns. Do not
+                        // accept a running detach until its next stop has been published.
+                        owned.PauseStepOutPending = true;
+                        stop.ResumeAction = DebuggerResumeAction.StepOut;
+                    }
+                    else
+                    {
+                        stop.ResumeAction = DebuggerResumeAction.Continue;
+                    }
+                }
+            }
             return true;
         }
 
@@ -100,7 +159,14 @@ public sealed partial class PowerShellSession
         if (_debuggerPauseRequested)
         {
             _debuggerPauseRequested = false;
-            ResetDebuggerStepping();
+            if (_activeOwnedDebugInvocation is not { } owned)
+            {
+                ResetDebuggerStepping();
+            }
+            else
+            {
+                OwnedDebuggerLocalPause.Disarm(_runspace.Debugger, owned.PauseStepOutPending);
+            }
         }
     }
 

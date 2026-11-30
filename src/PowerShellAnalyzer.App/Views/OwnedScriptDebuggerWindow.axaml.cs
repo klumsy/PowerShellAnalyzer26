@@ -142,6 +142,8 @@ public partial class OwnedScriptDebuggerWindow : Window
     }
 
     private async void OnContinueClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.Continue);
+    private async void OnPauseClick(object? sender, RoutedEventArgs e) =>
+        await ((DataContext as OwnedScriptDebuggerViewModel)?.PauseAsync() ?? Task.CompletedTask);
     private async void OnStepIntoClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.StepInto);
     private async void OnStepOverClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.StepOver);
     private async void OnStepOutClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.StepOut);

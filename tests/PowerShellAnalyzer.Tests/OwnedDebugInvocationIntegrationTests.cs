@@ -1,4 +1,6 @@
 using System.Management.Automation;
+using System.Management.Automation.Internal;
+using System.Management.Automation.Runspaces;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
@@ -674,6 +676,10 @@ public sealed class OwnedDebugInvocationIntegrationTests
         try
         {
             await gate.Entered.WaitAsync(token);
+            if (!detachFirst)
+            {
+                Assert.False(await lease.TryPauseAsync());
+            }
             Assert.Equal(detachFirst, lease.TryDetach(null));
             gate.Release();
             var result = await FinishAsync(events, token);
@@ -686,6 +692,177 @@ public sealed class OwnedDebugInvocationIntegrationTests
         {
             gate.Release();
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyTheRunningVerifiedOwnerCanArmAPauseAndDetachClearsIt(bool detach)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        await using var owner = new PowerShellSession("exact-owned-pause");
+        OwnedDebugLease? retired = null;
+        for (var run = 0; run < 2; run++)
+        {
+            using var gate = new DebuggerPauseTestGate();
+            using var script = new Script($"{gate.Call}\n'after pause'\n");
+            var invocation = Prepare(owner, script);
+            var lease = Acquire(owner, invocation);
+            Assert.False(await lease.TryPauseAsync());
+            var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+            var entry = await ReadStopAsync(events, token);
+            Assert.False(await lease.TryPauseAsync());
+            Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+            try
+            {
+                await gate.Entered.WaitAsync(token);
+                if (retired is not null)
+                {
+                    Assert.False(await retired.TryPauseAsync());
+                }
+                Assert.False(await owner.RequestDebuggerPauseAsync(token));
+                Assert.True(await lease.TryPauseAsync());
+                Assert.False(await lease.TryPauseAsync());
+                if (detach)
+                {
+                    Assert.True(lease.TryDetach(null));
+                    Assert.False(await lease.TryPauseAsync());
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+
+            if (!detach)
+            {
+                var stopped = await ReadStopAsync(events, token);
+                Assert.True(stopped.WasPauseRequested);
+                Assert.Equal((script.Path, 2, 1), (stopped.ScriptPath, stopped.Line, stopped.Column));
+                Assert.NotEqual(entry.StopId, stopped.StopId);
+                Assert.False(await lease.TryPauseAsync());
+                Assert.False(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+                Assert.True(lease.TryResume(stopped.StopId, DebugResumeActionKind.Continue));
+            }
+
+            var summary = await FinishAsync(events, token);
+            Assert.Empty(summary.Errors);
+            Assert.False(summary.WasStopped);
+            Assert.Equal("after pause", Assert.Single(summary.OutputObjects));
+            Assert.Equal(detach ? OwnedDebugLeaseEnd.Detached : OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+            Assert.False(await lease.TryPauseAsync());
+            retired = lease;
+        }
+    }
+
+    [Theory]
+    [InlineData("before")]
+    [InlineData("after")]
+    [InlineData("public-control")]
+    public async Task PrivatePauseDoesNotArmExistingOrNewlyMonitoredRunspaces(string registration)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var parentGate = new DebuggerPauseTestGate();
+        using var childGate = new DebuggerPauseTestGate();
+        using var parentScript = new Script($"{parentGate.Call}\n'parent ran'\n");
+        await using var owner = new PowerShellSession("owned-pause-with-monitored-child");
+        using var child = RunspaceFactory.CreateRunspace(InitialSessionState.CreateDefault2());
+        child.Open();
+        var childStops = 0;
+        child.Debugger.DebuggerStop += (_, stop) =>
+        {
+            Interlocked.Increment(ref childStops);
+            stop.ResumeAction = DebuggerResumeAction.Continue;
+        };
+        using var childPipeline = NativePowerShell.Create();
+        childPipeline.Runspace = child;
+        childPipeline.AddScript($"{childGate.Call}\n'child ran'\n");
+        var childExecution = childPipeline.InvokeAsync();
+        var monitor = new PSStandaloneMonitorRunspaceInfo(child);
+        var native = owner.NativeRunspace.Debugger;
+        try
+        {
+            var invocation = Prepare(owner, parentScript);
+            var lease = Acquire(owner, invocation);
+            var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+            var entry = await ReadStopAsync(events, token);
+            Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+            await Task.WhenAll(parentGate.Entered, childGate.Entered).WaitAsync(token);
+            if (registration != "after")
+            {
+                DebuggerUtils.StartMonitoringRunspace(native, monitor);
+            }
+            if (registration == "public-control")
+            {
+                native.SetDebuggerStepMode(true);
+            }
+            else
+            {
+                Assert.True(await lease.TryPauseAsync());
+            }
+            if (registration == "after")
+            {
+                DebuggerUtils.StartMonitoringRunspace(native, monitor);
+            }
+
+            parentGate.Release();
+            var stopped = await ReadStopAsync(events, token);
+            Assert.Equal((parentScript.Path, 2), (stopped.ScriptPath, stopped.Line));
+            Assert.Equal(registration != "public-control", stopped.WasPauseRequested);
+            Assert.True(lease.TryDetach(stopped.StopId));
+            childGate.Release();
+            var childOutput = await childExecution.WaitAsync(token);
+            Assert.Equal("child ran", Assert.Single(childOutput).BaseObject);
+            Assert.Equal("parent ran", Assert.Single((await FinishAsync(events, token)).OutputObjects));
+            Assert.Equal(registration == "public-control", Volatile.Read(ref childStops) > 0);
+        }
+        finally
+        {
+            parentGate.Release();
+            childGate.Release();
+            DebuggerUtils.EndMonitoringRunspace(native, monitor);
+        }
+    }
+
+    [Fact]
+    public async Task PrivatePauseClosingBraceHandoffCannotBeDetachedBeforeTheCallerStop()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var gate = new DebuggerPauseTestGate();
+        using var script = new Script($"function Invoke-PsaGatedPause {{\n    {gate.Call}\n}}\nInvoke-PsaGatedPause\n'caller statement'\n");
+        await using var owner = new PowerShellSession("owned-pause-skip-closing-brace");
+        var invocation = Prepare(owner, script);
+        var lease = Acquire(owner, invocation);
+        var handoff = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        owner.NativeRunspace.Debugger.DebuggerStop += (_, stop) =>
+        {
+            if (stop.InvocationInfo.ScriptLineNumber == 3 && stop.ResumeAction == DebuggerResumeAction.StepOut)
+            {
+                handoff.TrySetResult(lease.TryDetach(null));
+            }
+        };
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        try
+        {
+            await gate.Entered.WaitAsync(token);
+            Assert.True(await lease.TryPauseAsync());
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        Assert.False(await handoff.Task.WaitAsync(TimeSpan.FromSeconds(4), token));
+        var stopped = await ReadStopAsync(events, token);
+        Assert.True(stopped.WasPauseRequested);
+        Assert.Equal((script.Path, 5, 1), (stopped.ScriptPath, stopped.Line, stopped.Column));
+        Assert.True(lease.TryDetach(stopped.StopId));
+        Assert.Equal("caller statement", Assert.Single((await FinishAsync(events, token)).OutputObjects));
     }
 
     [Theory]

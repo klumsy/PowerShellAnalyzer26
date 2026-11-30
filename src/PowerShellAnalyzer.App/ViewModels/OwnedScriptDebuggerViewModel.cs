@@ -20,6 +20,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     private Phase _phase;
     private bool _verifiedEntry;
     private bool _actionPending;
+    private bool _pausePending;
     private bool _copyWorkspaceBreakpoints = true;
     private bool _reviewBreakpointConditions;
     private Frame? _selectedFrame;
@@ -91,6 +92,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     public bool IsReviewingConditions => !_closing && _phase == Phase.Reviewing;
     public string ConditionReviewText { get; private set; } = string.Empty;
     public bool CanLaunch => !_closing && _phase == Phase.Ready;
+    public bool CanPause => !_closing && !_actionPending && !_pausePending && _phase == Phase.Running && _verifiedEntry;
     public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
     public bool CanDetach => !_closing && !_actionPending && (CanResume || _phase == Phase.Running && _verifiedEntry);
     internal bool CanReplace => _execution?.IsCompleted ?? true;
@@ -222,6 +224,48 @@ public sealed class OwnedScriptDebuggerViewModel(
         ? RunActionAsync(() => invocation.TryResumeAsync(id, action), id, action, detach: false)
         : Task.CompletedTask;
 
+    internal async Task PauseAsync()
+    {
+        if (!CanPause || _invocation is not { } invocation)
+        {
+            return;
+        }
+
+        _actionPending = true;
+        Publish();
+        try
+        {
+            var accepted = await invocation.TryPauseAsync();
+            if (!_closing && _phase == Phase.Running && ReferenceEquals(_invocation, invocation))
+            {
+                if (accepted)
+                {
+                    _pausePending = true;
+                    SetRunning(null);
+                }
+                else
+                {
+                    Notice = "Pause was not armed. The invocation changed or is handling a breakpoint.";
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            if (!_closing && _phase == Phase.Running && ReferenceEquals(_invocation, invocation))
+            {
+                Notice = $"Could not request pause: {error.Message}";
+            }
+        }
+        finally
+        {
+            _actionPending = false;
+            if (!_closing)
+            {
+                Publish();
+            }
+        }
+    }
+
     internal Task DetachAsync()
     {
         var id = StopId;
@@ -232,6 +276,7 @@ public sealed class OwnedScriptDebuggerViewModel(
 
     private async Task RunActionAsync(Func<Task<bool>> apply, long? expectedStop, DebugResumeActionKind? action, bool detach)
     {
+        var invocation = _invocation;
         _actionPending = true;
         Publish();
         try
@@ -243,8 +288,11 @@ public sealed class OwnedScriptDebuggerViewModel(
             }
             if (!accepted)
             {
-                Notice = detach ? "The invocation changed or a breakpoint condition is running. Nothing was applied."
-                    : "The invocation or stop changed before the request. Nothing was applied.";
+                if (StopId == expectedStop && ReferenceEquals(_invocation, invocation))
+                {
+                    Notice = detach ? "The invocation changed or a debugger step or condition is in flight. Nothing was applied."
+                        : "The invocation or stop changed before the request. Nothing was applied.";
+                }
             }
             else if (detach)
             {
@@ -259,7 +307,7 @@ public sealed class OwnedScriptDebuggerViewModel(
         }
         catch (Exception error)
         {
-            if (!_closing && _phase != Phase.Finished)
+            if (!_closing && _phase != Phase.Finished && StopId == expectedStop && ReferenceEquals(_invocation, invocation))
             {
                 Notice = $"Could not apply debugger action: {error.Message}";
             }
@@ -385,7 +433,7 @@ public sealed class OwnedScriptDebuggerViewModel(
             point.Line == stop.Line && point.Column == stop.Column && string.Equals(point.Path, stop.ScriptPath,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) : null;
         var rule = DescribeHitRule(hit?.HitFilter);
-        return new CapturedStop(stop.StopId, location, frames, locals, stop.WasOwnedScriptBreakpoint,
+        return new CapturedStop(stop.StopId, location, frames, locals, stop.WasOwnedScriptBreakpoint, stop.WasPauseRequested,
             rule is null ? null : $"hit {hit!.HitCount}, rule: {rule}");
     }
 
@@ -408,7 +456,8 @@ public sealed class OwnedScriptDebuggerViewModel(
         Frames = stop.Frames;
         _activeLocals = stop.Locals;
         DisplayFrame(ActiveFrame);
-        var reason = stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint" : "Verified stop";
+        var reason = stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint"
+            : stop.WasPauseRequested ? "Pause requested" : "Verified stop";
         var rule = stop.HitDetail is { } detail ? $" ({detail})" : string.Empty;
         SetPhase(Phase.Paused, "Paused", $"{reason} {stop.StopId}{rule}. Locals are captured values, not live evaluations.");
     }
@@ -442,8 +491,10 @@ public sealed class OwnedScriptDebuggerViewModel(
 
     private void SetRunning(DebugResumeActionKind? action) =>
         SetPhase(action == DebugResumeActionKind.Stop ? Phase.Stopping : Phase.Running,
-            action == DebugResumeActionKind.Stop ? "Stopping" : "Running",
-            action == DebugResumeActionKind.Stop ? "Waiting for PowerShell to stop." : "Detach lets the invocation continue without its debugger.");
+            action == DebugResumeActionKind.Stop ? "Stopping" : _pausePending ? "Pause pending" : "Running",
+            action == DebugResumeActionKind.Stop ? "Waiting for PowerShell to stop." :
+                _pausePending ? "Waiting for the next PowerShell statement. Pause does not interrupt a blocked native call." :
+                "Detach lets the invocation continue without its debugger.");
 
     private void ClearStop()
     {
@@ -458,6 +509,10 @@ public sealed class OwnedScriptDebuggerViewModel(
     private void SetPhase(Phase phase, string status, string notice)
     {
         _phase = phase;
+        if (phase != Phase.Running)
+        {
+            _pausePending = false;
+        }
         Status = status;
         Notice = notice;
     }
@@ -557,7 +612,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     public sealed record Local(string Name, string Value, string Type);
     private sealed record CapturedStop(
         long StopId, string Location, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
-        bool WasOwnedScriptBreakpoint, string? HitDetail);
+        bool WasOwnedScriptBreakpoint, bool WasPauseRequested, string? HitDetail);
     public sealed record BreakpointCapture(IReadOnlyList<OwnedScriptBreakpoint> Breakpoints, Func<CancellationToken, Task<bool>> IsCurrent);
     private enum Phase { Ready, Reviewing, Starting, Paused, Running, Detached, Stopping, Finished }
 }

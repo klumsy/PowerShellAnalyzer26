@@ -43,6 +43,8 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
         public Task<bool> TryResumeAsync(long stopId, DebugResumeActionKind action) =>
             Task.Run(() => lease.TryResume(stopId, action));
 
+        public Task<bool> TryPauseAsync() => lease.TryPauseAsync();
+
         public Task<bool> TryDetachAsync(long? stopId) => Task.Run(() => lease.TryDetach(stopId));
 
         public ValueTask DisposeAsync() => session.DisposeAsync();

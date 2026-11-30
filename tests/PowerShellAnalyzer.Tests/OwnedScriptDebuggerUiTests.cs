@@ -690,7 +690,7 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Equal(13, debugger.StopId);
         Assert.True(debugger.CanResume);
         Assert.Equal(1, fake.DetachCalls);
-        Assert.Contains("Nothing was applied", debugger.Notice);
+        Assert.Contains("Verified stop 13", debugger.Notice);
 
         await shell.ViewModel.DisposeAsync();
         Assert.True(fake.OwnerToken.IsCancellationRequested);
@@ -699,6 +699,53 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Null(debugger.StopId);
         await debugger.DetachAsync();
         Assert.Equal(1, fake.DetachCalls);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelayedPauseOrRunningDetachCannotReplaceTheNewStopNotice(bool detach)
+    {
+        using var files = new ScriptFile("# fixture");
+        var fake = new ControlledLauncher();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(fake));
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var debugger = shell.ViewModel.PrepareOwnedScriptDebugger()!;
+        debugger.Launch();
+        await fake.Launched.Task.WaitAsync(token);
+        fake.SendStop(21, files.Path);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        fake.ResumeOutcome.SetResult(true);
+        await debugger.ResumeAsync(DebugResumeActionKind.Continue);
+        Assert.True(debugger.CanPause);
+        var reply = debugger.PauseAsync();
+        await fake.PauseRequested.Task.WaitAsync(token);
+        if (detach)
+        {
+            fake.PauseOutcome.SetResult(true);
+            await reply;
+            Assert.Equal("Pause pending", debugger.Status);
+            reply = debugger.DetachAsync();
+            Assert.Null(await fake.DetachId.Task.WaitAsync(token));
+        }
+
+        fake.SendStop(new DebugStopInfo(files.Path, 2, 1, "Script", "Script", 0, [], [], [])
+            { StopId = 22, WasPauseRequested = true });
+        await UiTestHost.WaitForAsync(() => debugger.StopId == 22);
+        if (detach)
+        {
+            fake.DetachOutcome.SetResult(false);
+        }
+        else
+        {
+            fake.PauseOutcome.SetResult(true);
+        }
+        await reply;
+        Assert.True(debugger.CanResume);
+        Assert.Equal("Paused", debugger.Status);
+        Assert.Contains("Pause requested 22", debugger.Notice);
     }
 
     [AvaloniaTheory]
@@ -787,6 +834,8 @@ public sealed class OwnedScriptDebuggerUiTests
         public TaskCompletionSource Launched { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<long?> DetachId { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> DetachOutcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource PauseRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> PauseOutcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<long> ResumeId { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> ResumeOutcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource DisposeStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -816,6 +865,12 @@ public sealed class OwnedScriptDebuggerUiTests
             DetachCalls++;
             DetachId.TrySetResult(stopId);
             return DetachOutcome.Task;
+        }
+
+        public Task<bool> TryPauseAsync()
+        {
+            PauseRequested.TrySetResult();
+            return PauseOutcome.Task;
         }
 
         public void SendStop(long id, string path) =>

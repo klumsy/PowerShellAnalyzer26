@@ -15,5 +15,7 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
 
     Task<bool> TryResumeAsync(long stopId, DebugResumeActionKind action);
 
+    Task<bool> TryPauseAsync() => Task.FromResult(false);
+
     Task<bool> TryDetachAsync(long? stopId);
 }
