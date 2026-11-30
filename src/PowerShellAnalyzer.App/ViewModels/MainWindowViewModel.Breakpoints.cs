@@ -8,11 +8,51 @@ public sealed partial class MainWindowViewModel
 {
     public IAsyncRelayCommand<BreakpointViewModel?> ToggleBreakpointEnabledCommand { get; }
 
+    public IAsyncRelayCommand ToggleWorkspaceBreakpointMuteCommand { get; }
+
     public IAsyncRelayCommand<BreakpointViewModel?> RemoveBreakpointCommand { get; }
 
     private bool CanToggleLineBreakpoint() =>
         !_documentFileOperationInProgress && SelectedDocument is not null &&
         SelectedRunspace is { CanManageBreakpoints: true, IsUpdatingReloadedBreakpoints: false };
+
+    private bool CanToggleWorkspaceBreakpointMute() => !_isDisposing &&
+        SelectedRunspace is { IsBusy: false, IsDebuggerStopped: false, IsUpdatingReloadedBreakpoints: false };
+
+    private async Task ToggleWorkspaceBreakpointMuteAsync()
+    {
+        if (!CanToggleWorkspaceBreakpointMute() || SelectedRunspace is not { } runspace)
+        {
+            return;
+        }
+
+        var requestedMute = !runspace.WorkspaceBreakpointsMuted;
+        string message;
+        try
+        {
+            message = await runspace.Session.TrySetWorkspaceBreakpointsMutedAsync(requestedMute).ConfigureAwait(false)
+                ? requestedMute ? "Workspace breakpoints muted." : "Workspace breakpoints active."
+                : "Could not change breakpoint mute. Wait for this runspace to become idle.";
+        }
+        catch (Exception error) when (error is InvalidOperationException or NotSupportedException)
+        {
+            message = error.Message;
+        }
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (!_isDisposing && Runspaces.Contains(runspace))
+            {
+                runspace.NotifyWorkspaceBreakpointMuteChanged();
+                RefreshBreakpointDisplay(runspace);
+                runspace.StatusText = message;
+                if (ReferenceEquals(runspace, SelectedRunspace))
+                {
+                    StatusText = message;
+                }
+            }
+        });
+    }
 
     private bool CanChangeBreakpoint(BreakpointViewModel? breakpoint) =>
         breakpoint is not null && SelectedRunspace is { CanManageBreakpoints: true } runspace &&

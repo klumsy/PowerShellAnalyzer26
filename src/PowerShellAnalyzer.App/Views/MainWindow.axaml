@@ -162,6 +162,9 @@
                 <MenuItem x:Name="PauseDebuggerMenuItem" Header="Pause" Command="{Binding PauseDebugCommand}"/>
                 <MenuItem Header="Toggle Breakpoint" Command="{Binding ToggleBreakpointCommand}" InputGesture="F9"/>
                 <MenuItem x:Name="BreakpointsMenuItem" Header="Breakpoints..." Click="OnBreakpointsMenuItemClick"/>
+                <MenuItem x:Name="MuteWorkspaceBreakpointsMenuItem" Header="Mute Workspace Breakpoints"
+                          ToggleType="CheckBox" IsChecked="{Binding SelectedRunspace.WorkspaceBreakpointsMuted, Mode=OneWay}"
+                          Command="{Binding ToggleWorkspaceBreakpointMuteCommand}"/>
                 <MenuItem x:Name="LocalRunspacesMenuItem" Header="Local Runspaces..." Click="OnLocalRunspacesMenuItemClick"/>
                 <MenuItem x:Name="QuickWatchMenuItem" Header="Quick Watch..." InputGesture="Shift+F9"
                           IsEnabled="{Binding CanOpenQuickWatch}" Click="OnQuickWatchMenuItemClick"/>

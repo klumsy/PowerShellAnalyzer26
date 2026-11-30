@@ -1433,13 +1433,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         if (eventArgs.UpdateType is BreakpointUpdateType.Enabled or BreakpointUpdateType.Disabled &&
-            eventArgs.Breakpoint is LineBreakpoint line &&
-            _suppressedLineBreakpoints.ContainsKey(line.Id))
+            GetWorkspaceBreakpointState(eventArgs.Breakpoint) is { } state)
         {
-            _suppressedLineBreakpoints[line.Id] = eventArgs.UpdateType == BreakpointUpdateType.Enabled;
-            HoldSuppressedLineBreakpoint(line);
-            PublishBreakpoint(line);
+            UpdateWorkspaceBreakpointState(state with { DesiredEnabled = eventArgs.UpdateType == BreakpointUpdateType.Enabled });
             return;
+        }
+
+        if (eventArgs.UpdateType == BreakpointUpdateType.Set &&
+            GetWorkspaceBreakpointState(eventArgs.Breakpoint) is null)
+        {
+            _workspaceBreakpoints.Remove(eventArgs.Breakpoint.Id);
         }
 
         var breakpoint = ToBreakpointInfo(eventArgs.Breakpoint);
@@ -1449,8 +1452,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             if (removed)
             {
                 _breakpoints.Remove(breakpoint.Id);
-                _workspaceBreakpointIds.Remove(breakpoint.Id);
-                _suppressedLineBreakpoints.Remove(breakpoint.Id);
+                _workspaceBreakpoints.Remove(breakpoint.Id);
             }
             else
             {

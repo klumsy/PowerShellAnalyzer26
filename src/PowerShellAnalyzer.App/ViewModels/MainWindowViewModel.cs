@@ -102,6 +102,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ParseDocumentAsync, () => !_isDisposing && SelectedDocument is not null,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
         ToggleBreakpointCommand = new AsyncRelayCommand(ToggleBreakpointAsync, CanToggleLineBreakpoint);
+        ToggleWorkspaceBreakpointMuteCommand = new AsyncRelayCommand(ToggleWorkspaceBreakpointMuteAsync, CanToggleWorkspaceBreakpointMute);
         ToggleBreakpointEnabledCommand = new AsyncRelayCommand<BreakpointViewModel?>(
             breakpoint => ChangeBreakpointAsync(breakpoint, remove: false), CanChangeBreakpoint);
         RemoveBreakpointCommand = new AsyncRelayCommand<BreakpointViewModel?>(
@@ -2531,6 +2532,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StartOrContinueDebugCommand.NotifyCanExecuteChanged();
         ParseDocumentCommand.NotifyCanExecuteChanged();
         ToggleBreakpointCommand.NotifyCanExecuteChanged();
+        ToggleWorkspaceBreakpointMuteCommand.NotifyCanExecuteChanged();
         ToggleBreakpointEnabledCommand.NotifyCanExecuteChanged();
         RemoveBreakpointCommand.NotifyCanExecuteChanged();
         ToggleBookmarkCommand.NotifyCanExecuteChanged();

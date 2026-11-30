@@ -28,7 +28,7 @@ public sealed partial class PowerShellSession
         var previous = GetTracepointRegistration(breakpoint);
         if (tracepoint is null)
         {
-            return previous is null || ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, null, breakpoint.Enabled);
+            return previous is null || ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, null);
         }
 
         if (breakpoint.Action is not null && previous is null)
@@ -47,7 +47,7 @@ public sealed partial class PowerShellSession
 
         var action = CreateTracepointAction();
         RegisterTracepointAction(action, breakpointId, definition);
-        return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action, breakpoint.Enabled);
+        return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action);
     }
 
     private static TracepointDefinition PrepareTracepoint(TracepointInfo tracepoint)

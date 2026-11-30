@@ -103,23 +103,15 @@ public sealed partial class PowerShellSession
             }
 
             configure?.Invoke(breakpoint);
-            if ((!enabled || suppressBinding) && (debugger.DisableBreakpoint(breakpoint) is null || breakpoint.Enabled))
-            {
-                throw new InvalidOperationException($"Could not disable breakpoint {breakpoint.Id}.");
-            }
-
-            _workspaceBreakpointIds.Add(breakpoint.Id);
-            if (suppressBinding)
-            {
-                _suppressedLineBreakpoints.Add(breakpoint.Id, enabled);
-            }
+            var state = new WorkspaceBreakpointState(breakpoint, enabled, suppressBinding);
+            SetNativeBreakpointEnabled(breakpoint, state.IsEffectivelyEnabled(WorkspaceBreakpointsMuted));
+            _workspaceBreakpoints.Add(breakpoint.Id, state);
         }
         catch (Exception exception)
         {
             if (_pendingWorkspaceBreakpoint is { } pending)
             {
-                _workspaceBreakpointIds.Remove(pending.Id);
-                _suppressedLineBreakpoints.Remove(pending.Id);
+                _workspaceBreakpoints.Remove(pending.Id);
                 if (ReferenceEquals(debugger.GetBreakpoint(pending.Id), pending) && !debugger.RemoveBreakpoint(pending))
                 {
                     throw new InvalidOperationException($"Could not roll back breakpoint {pending.Id}.", exception);

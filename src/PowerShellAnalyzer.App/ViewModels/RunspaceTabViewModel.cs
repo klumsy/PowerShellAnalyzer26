@@ -431,7 +431,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     public string DebuggerFooterStatus => IsDebuggerStopped ? DebugLocation : IsDebuggerPausePending ? "Pause pending"
-        : IsBusy ? "Running" : "Debugger idle.";
+        : IsBusy ? "Running" : WorkspaceBreakpointsMuted ? "Breakpoints muted" : "Debugger idle.";
 
     private string _watchExpressionInput = string.Empty;
 
@@ -454,7 +454,16 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         IsDebuggerStopped
             ? $"Stopped with {VisibleCallStackFrames.Count} frame{(VisibleCallStackFrames.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned."
             : IsDebuggerPausePending ? "Pause requested. Waiting for a PowerShell statement."
-            : IsBusy ? "Running." : "Debugger idle.";
+            : IsBusy ? "Running." : WorkspaceBreakpointsMuted ? "Workspace breakpoints muted." : "Debugger idle.";
+
+    public bool WorkspaceBreakpointsMuted => Session.WorkspaceBreakpointsMuted;
+
+    internal void NotifyWorkspaceBreakpointMuteChanged()
+    {
+        OnPropertyChanged(nameof(WorkspaceBreakpointsMuted));
+        OnPropertyChanged(nameof(DebuggerStateSummary));
+        OnPropertyChanged(nameof(DebuggerFooterStatus));
+    }
 
     public string DebuggerFrameSummary =>
         SelectedCallStackFrame is null

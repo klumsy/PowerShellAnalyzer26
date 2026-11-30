@@ -42,7 +42,7 @@
     </Style>
   </Window.Styles>
   <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
-    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,1,0,2">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,1,0,2">
       <StackPanel Spacing="2">
         <TextBlock Text="Breakpoints" FontSize="17" FontWeight="SemiBold"/>
         <TextBlock Classes="breakpoint-secondary" Text="Pause at a breakpoint or log line hits with a tracepoint."/>
@@ -50,6 +50,11 @@
       <Border Grid.Column="1" Background="#1C2A3A" CornerRadius="4" Padding="7,3" VerticalAlignment="Top">
         <TextBlock Classes="breakpoint-secondary" Text="{Binding SelectedRunspace.Name, StringFormat='PS / {0}'}"/>
       </Border>
+      <ToggleButton Grid.Column="2" x:Name="MuteWorkspaceBreakpointsButton" Classes="workbench toolbar"
+                    Content="Mute" VerticalAlignment="Top" AutomationProperties.Name="Mute workspace breakpoints"
+                    ToolTip.Tip="Suspend workspace breakpoints in this runspace without changing their settings. Available when idle."
+                    IsChecked="{Binding SelectedRunspace.WorkspaceBreakpointsMuted, Mode=OneWay}"
+                    Command="{Binding ToggleWorkspaceBreakpointMuteCommand}"/>
     </Grid>
     <Border Grid.Row="1" Background="#151D28" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="5" Padding="8">
       <StackPanel Spacing="6" IsEnabled="{Binding SelectedRunspace.CanManageBreakpoints}">

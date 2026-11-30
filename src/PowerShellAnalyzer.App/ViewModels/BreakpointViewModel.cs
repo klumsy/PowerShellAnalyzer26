@@ -59,9 +59,11 @@ public sealed class BreakpointViewModel : ViewModelBase
     public bool IsPending => _isPending;
 
     private bool _isUnbound;
+    private bool _isMuted;
     private bool _isWorkspaceOwned;
     public bool IsUnbound => _isUnbound;
-    public bool IsBoundEnabled => Enabled && !IsUnbound;
+    public bool IsMuted => _isMuted;
+    public bool IsBoundEnabled => Enabled && !IsUnbound && !IsMuted;
 
     private string? _condition;
     private BreakpointHitFilter? _hitFilter;
@@ -156,6 +158,11 @@ public sealed class BreakpointViewModel : ViewModelBase
         {
             OnPropertyChanged(nameof(State));
         }
+        if (SetProperty(ref _isMuted, breakpoint.IsMuted, nameof(IsMuted)))
+        {
+            OnPropertyChanged(nameof(State));
+            OnPropertyChanged(nameof(IsBoundEnabled));
+        }
         Enabled = breakpoint.Enabled;
         var conditionChanged = SetProperty(ref _condition, breakpoint.Condition, nameof(Condition));
         var hitFilterChanged = SetProperty(ref _hitFilter, breakpoint.HitFilter, nameof(HitFilter));
@@ -195,7 +202,7 @@ public sealed class BreakpointViewModel : ViewModelBase
         }
     }
 
-    public string State => IsUnbound ? "Unbound" : IsPending ? "Pending" : Enabled ? "Enabled" : "Disabled";
+    public string State => IsUnbound ? "Unbound" : IsPending ? "Pending" : !Enabled ? "Disabled" : IsMuted ? "Muted" : "Enabled";
 
     public string ToggleEnabledLabel => Enabled ? "Disable" : "Enable";
 

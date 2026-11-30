@@ -26,4 +26,6 @@ public sealed record BreakpointInfo(
     public bool IsWorkspaceOwned { get; init; }
 
     public bool IsBindingSuppressed { get; init; }
+
+    public bool IsMuted { get; init; }
 }

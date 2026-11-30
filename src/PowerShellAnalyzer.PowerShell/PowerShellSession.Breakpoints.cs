@@ -11,8 +11,6 @@ public sealed partial class PowerShellSession
     private sealed record LineBreakpointPolicy(string? Condition, BreakpointHitFilter? HitFilter);
 
     private readonly ConditionalWeakTable<ScriptBlock, LineBreakpointPolicy> _breakpointPolicies = new();
-    private readonly HashSet<int> _workspaceBreakpointIds = [];
-    private readonly Dictionary<int, bool> _suppressedLineBreakpoints = [];
     private bool _registeringWorkspaceBreakpoint;
     private Breakpoint? _pendingWorkspaceBreakpoint;
     private int? _replacingBreakpointId;
@@ -134,14 +132,22 @@ public sealed partial class PowerShellSession
         }
 
         var action = policy is null ? null : CreateBreakpointPolicyAction(policy);
-        return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action, breakpoint.Enabled);
+        return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action);
     }
 
-    private bool ReplaceLineBreakpoint(LineBreakpoint breakpoint, string path, int line, ScriptBlock? action, bool enabled)
+    private bool ReplaceLineBreakpoint(LineBreakpoint breakpoint, string path, int line, ScriptBlock? action,
+        bool? suppressBinding = null)
     {
         // Action and source position are immutable. Replace the sequence-point binding, not its identity.
         var debugger = _runspace.Debugger;
         var replacement = new LineBreakpoint(path, line, breakpoint.Column, action, breakpoint.Id);
+        var previous = GetWorkspaceBreakpointState(breakpoint);
+        var next = previous is null ? null : previous with
+        {
+            Native = replacement,
+            IsBindingSuppressed = suppressBinding ?? previous.IsBindingSuppressed
+        };
+        var wasEnabled = breakpoint.Enabled;
         _replacingBreakpointId = breakpoint.Id;
         try
         {
@@ -153,9 +159,10 @@ public sealed partial class PowerShellSession
             try
             {
                 debugger.SetBreakpoints([replacement]);
-                if (!enabled)
+                SetNativeBreakpointEnabled(replacement, next?.IsEffectivelyEnabled(WorkspaceBreakpointsMuted) ?? wasEnabled);
+                if (next is not null)
                 {
-                    debugger.DisableBreakpoint(replacement);
+                    _workspaceBreakpoints[replacement.Id] = next;
                 }
             }
             catch
@@ -163,9 +170,10 @@ public sealed partial class PowerShellSession
                 debugger.RemoveBreakpoint(replacement);
                 var restored = new LineBreakpoint(breakpoint.Script, breakpoint.Line, breakpoint.Column, breakpoint.Action, breakpoint.Id);
                 debugger.SetBreakpoints([restored]);
-                if (!breakpoint.Enabled)
+                SetNativeBreakpointEnabled(restored, wasEnabled);
+                if (previous is not null)
                 {
-                    debugger.DisableBreakpoint(restored);
+                    _workspaceBreakpoints[restored.Id] = previous with { Native = restored };
                 }
                 throw;
             }
@@ -196,36 +204,20 @@ public sealed partial class PowerShellSession
         var debugger = _runspace.Debugger;
         foreach (var target in targets)
         {
-            if (!_workspaceBreakpointIds.Contains(target.Id) || debugger.GetBreakpoint(target.Id) is not LineBreakpoint breakpoint)
+            if (debugger.GetBreakpoint(target.Id) is not LineBreakpoint breakpoint ||
+                GetWorkspaceBreakpointState(breakpoint) is not { } state)
             {
                 continue;
             }
 
-            var suppressed = _suppressedLineBreakpoints.TryGetValue(target.Id, out var desiredEnabled);
             if (target.Line is not { } line)
             {
-                _suppressedLineBreakpoints[target.Id] = suppressed ? desiredEnabled : breakpoint.Enabled;
-                HoldSuppressedLineBreakpoint(breakpoint);
-                PublishBreakpoint(breakpoint);
+                UpdateWorkspaceBreakpointState(state with { IsBindingSuppressed = true });
             }
-            else if (suppressed || line != breakpoint.Line || !SameBreakpointPath(sourcePath, breakpoint.Script))
+            else if ((state.IsBindingSuppressed || line != breakpoint.Line || !SameBreakpointPath(sourcePath, breakpoint.Script)) &&
+                !ReplaceLineBreakpoint(breakpoint, sourcePath, line, breakpoint.Action, suppressBinding: false))
             {
-                try
-                {
-                    _suppressedLineBreakpoints.Remove(target.Id);
-                    if (!ReplaceLineBreakpoint(breakpoint, sourcePath, line, breakpoint.Action, suppressed ? desiredEnabled : breakpoint.Enabled))
-                    {
-                        throw new InvalidOperationException($"Could not rebind breakpoint {target.Id}.");
-                    }
-                }
-                catch
-                {
-                    if (suppressed)
-                    {
-                        _suppressedLineBreakpoints[target.Id] = desiredEnabled;
-                    }
-                    throw;
-                }
+                throw new InvalidOperationException($"Could not rebind breakpoint {target.Id}.");
             }
         }
     }
@@ -247,56 +239,29 @@ public sealed partial class PowerShellSession
         }, cancellationToken);
     }
 
-    private void HoldSuppressedLineBreakpoint(LineBreakpoint breakpoint)
-    {
-        if (!breakpoint.Enabled)
-        {
-            return;
-        }
-        _replacingBreakpointId = breakpoint.Id;
-        try
-        {
-            _runspace.Debugger.DisableBreakpoint(breakpoint);
-        }
-        finally
-        {
-            _replacingBreakpointId = null;
-        }
-    }
-
     private IReadOnlyList<BreakpointInfo> CaptureTrackedLineBindings(IReadOnlyList<LineBreakpointTarget> targets) =>
-        targets.Where(target => _workspaceBreakpointIds.Contains(target.Id))
-            .Select(target => _runspace.Debugger.GetBreakpoint(target.Id))
-            .OfType<LineBreakpoint>().Select(ToLineBreakpointInfo).ToArray();
+        targets.Select(target => _runspace.Debugger.GetBreakpoint(target.Id)).OfType<LineBreakpoint>()
+            .Where(breakpoint => GetWorkspaceBreakpointState(breakpoint) is not null).Select(ToLineBreakpointInfo).ToArray();
 
     private void RestoreTrackedLineBindings(IReadOnlyList<BreakpointInfo> previousBindings)
     {
         foreach (var previous in previousBindings)
         {
-            if (!_workspaceBreakpointIds.Contains(previous.Id) ||
-                _runspace.Debugger.GetBreakpoint(previous.Id) is not LineBreakpoint native)
+            if (_runspace.Debugger.GetBreakpoint(previous.Id) is not LineBreakpoint native ||
+                GetWorkspaceBreakpointState(native) is not { } state)
             {
                 continue;
             }
-            var current = ToLineBreakpointInfo(native);
-            if (previous.IsBindingSuppressed)
-            {
-                _suppressedLineBreakpoints[native.Id] = current.Enabled;
-            }
-            else
-            {
-                _suppressedLineBreakpoints.Remove(native.Id);
-            }
-
-            var enabledOnDisk = !previous.IsBindingSuppressed && current.Enabled;
+            var restored = state with { IsBindingSuppressed = previous.IsBindingSuppressed };
+            // Replace to queue a fresh sequence-point binding after running the dirty source.
             if (previous.Line != native.Line || !SameBreakpointPath(previous.Path, native.Script) ||
-                native.Enabled != enabledOnDisk)
+                native.Enabled != restored.IsEffectivelyEnabled(WorkspaceBreakpointsMuted))
             {
-                ReplaceLineBreakpoint(native, previous.Path, previous.Line, native.Action, enabledOnDisk);
+                ReplaceLineBreakpoint(native, previous.Path, previous.Line, native.Action, previous.IsBindingSuppressed);
             }
-            else if (previous.IsBindingSuppressed != current.IsBindingSuppressed)
+            else if (previous.IsBindingSuppressed != state.IsBindingSuppressed)
             {
-                PublishBreakpoint(native);
+                UpdateWorkspaceBreakpointState(restored);
             }
         }
     }
@@ -309,10 +274,9 @@ public sealed partial class PowerShellSession
             return false;
         }
 
-        if (breakpoint is LineBreakpoint line && _suppressedLineBreakpoints.ContainsKey(id))
+        if (GetWorkspaceBreakpointState(breakpoint) is { } state)
         {
-            _suppressedLineBreakpoints[id] = enabled;
-            PublishBreakpoint(line);
+            UpdateWorkspaceBreakpointState(state with { DesiredEnabled = enabled });
             return true;
         }
 
@@ -330,16 +294,17 @@ public sealed partial class PowerShellSession
         var policy = GetBreakpointPolicy(breakpoint);
         var tracepoint = GetTracepointRegistration(breakpoint)?.Info;
         var customAction = breakpoint.Action is not null && policy is null && tracepoint is null;
-        var suppressed = _suppressedLineBreakpoints.TryGetValue(breakpoint.Id, out var desiredEnabled);
+        var state = GetWorkspaceBreakpointState(breakpoint);
         return new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, breakpoint.Line, breakpoint.Column,
-            suppressed ? desiredEnabled : breakpoint.Enabled)
+            state?.DesiredEnabled ?? breakpoint.Enabled)
         {
             Condition = policy?.Condition,
             HitFilter = policy?.HitFilter,
             Tracepoint = tracepoint,
             HasCustomAction = customAction,
-            IsWorkspaceOwned = !customAction && _workspaceBreakpointIds.Contains(breakpoint.Id),
-            IsBindingSuppressed = suppressed,
+            IsWorkspaceOwned = state is not null,
+            IsBindingSuppressed = state?.IsBindingSuppressed == true,
+            IsMuted = state is not null && WorkspaceBreakpointsMuted,
             HitCount = breakpoint.HitCount
         };
     }
@@ -356,10 +321,13 @@ public sealed partial class PowerShellSession
                 };
         }
 
-        var snapshot = new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, 0, 0, breakpoint.Enabled)
+        var state = includeWorkspaceMetadata ? GetWorkspaceBreakpointState(breakpoint) : null;
+        var snapshot = new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, 0, 0,
+            state?.DesiredEnabled ?? breakpoint.Enabled)
         {
             HasCustomAction = breakpoint.Action is not null,
-            IsWorkspaceOwned = includeWorkspaceMetadata && breakpoint.Action is null && _workspaceBreakpointIds.Contains(breakpoint.Id),
+            IsWorkspaceOwned = state is not null,
+            IsMuted = state is not null && WorkspaceBreakpointsMuted,
             HitCount = breakpoint.HitCount
         };
         return breakpoint switch
