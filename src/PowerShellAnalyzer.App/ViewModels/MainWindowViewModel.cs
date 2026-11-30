@@ -3060,7 +3060,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         item.LoadErrorText = null;
         item.LoadState = FileExplorerLoadState.Loading;
         item.Children.Clear();
-        item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder("<loading>"));
+        item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder(FileExplorerItemViewModel.LoadingLabel));
 
         try
         {
@@ -3095,7 +3095,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
 
                 item.Children.Clear();
-                item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder("<failed to load>"));
+                item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder(FileExplorerItemViewModel.LoadFailedLabel));
                 item.ChildrenLoaded = false;
                 item.LoadState = FileExplorerLoadState.Error;
                 item.LoadErrorText = ex.Message;

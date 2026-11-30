@@ -4,6 +4,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class FileExplorerItemViewModel : ViewModelBase
 {
+    internal const string LoadingLabel = "Loading folder...";
+    internal const string LoadFailedLabel = "Could not load folder";
     private readonly string _extension;
 
     public FileExplorerItemViewModel(string name, string fullPath, bool isDirectory, bool hasChildren)
@@ -16,7 +18,7 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
 
         if (isDirectory && hasChildren)
         {
-            Children.Add(CreatePlaceholder("<loading>"));
+            Children.Add(CreatePlaceholder(LoadingLabel));
         }
 
         _loadState = isDirectory

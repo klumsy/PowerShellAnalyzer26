@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -15,6 +16,137 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ExplorerActivationUiTests
 {
+    [AvaloniaFact]
+    public async Task LeftAndRightTraverseExplorerParentsAndChildrenWithoutOpeningFiles()
+    {
+        using var workspace = new Workspace();
+        var branchPath = Directory.CreateDirectory(Path.Combine(workspace.First, "branch")).FullName;
+        var nestedPath = Directory.CreateDirectory(Path.Combine(branchPath, "nested")).FullName;
+        var script = Path.Combine(nestedPath, "child.ps1");
+        File.WriteAllText(script, "'child on disk'");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var scratch = vm.SelectedDocument;
+        await vm.OpenFolderAsync(workspace.First);
+        var branch = FindItem(vm, branchPath);
+        vm.SelectedFileExplorerItem = branch;
+        await FocusRowAsync(shell.Window, branch);
+
+        Press(shell.Window, Key.Right, PhysicalKey.ArrowRight);
+        await UiTestHost.WaitForAsync(() => branch is { IsExpanded: true, ChildrenLoaded: true });
+        await AssertFocusedAsync(branch);
+
+        var nested = Assert.Single(branch.Children);
+        Assert.Equal(nestedPath, nested.FullPath);
+        Press(shell.Window, Key.Right, PhysicalKey.ArrowRight);
+        await AssertFocusedAsync(nested);
+        Assert.False(nested.IsExpanded);
+        Assert.False(nested.ChildrenLoaded);
+
+        Press(shell.Window, Key.Right, PhysicalKey.ArrowRight);
+        await UiTestHost.WaitForAsync(() => nested is { IsExpanded: true, ChildrenLoaded: true });
+        var child = Assert.Single(nested.Children);
+        Press(shell.Window, Key.Right, PhysicalKey.ArrowRight);
+        await AssertFocusedAsync(child);
+        Assert.Same(scratch, Assert.Single(vm.Documents));
+
+        Press(shell.Window, Key.Left, PhysicalKey.ArrowLeft);
+        await AssertFocusedAsync(nested);
+        Assert.True(nested.IsExpanded);
+        Press(shell.Window, Key.Left, PhysicalKey.ArrowLeft);
+        Assert.False(nested.IsExpanded);
+        await AssertFocusedAsync(nested);
+        Press(shell.Window, Key.Left, PhysicalKey.ArrowLeft);
+        await AssertFocusedAsync(branch);
+        Assert.True(branch.IsExpanded);
+
+        async Task AssertFocusedAsync(FileExplorerItemViewModel expected)
+        {
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedFileExplorerItem, expected) &&
+                shell.Window.FocusManager?.GetFocusedElement() is TreeViewItem row && ReferenceEquals(row.DataContext, expected));
+            Assert.Same(scratch, Assert.Single(vm.Documents));
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LoadingStatusCannotTakeAnExplorerSelectionOrKeyboardFocus(bool listingFails)
+    {
+        using var workspace = new Workspace();
+        var folder = Directory.CreateDirectory(Path.Combine(workspace.First, "scripts"));
+        File.WriteAllText(Path.Combine(folder.FullName, "child.ps1"), "'child on disk'");
+        using var files = new GatedRead(workspace.Alpha, folder.FullName);
+        await using var shell = await LaunchAsync(files);
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        window.SetSidebarPaneWidth(180);
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(workspace.First);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        var branch = FindItem(vm, folder.FullName);
+        vm.SelectedFileExplorerItem = branch;
+        await FocusRowAsync(window, branch);
+        Press(window, Key.Right, PhysicalKey.ArrowRight);
+        try
+        {
+            await files.WaitUntilListingAsync();
+            Assert.Equal(FileExplorerLoadState.Loading, branch.LoadState);
+            await AssertStatusIsSkippedAsync(listingFails ? null : "explorer-folder-loading.png");
+        }
+        finally
+        {
+            files.ReleaseListing(listingFails);
+        }
+        if (listingFails)
+        {
+            await UiTestHost.WaitForAsync(() => branch.LoadState == FileExplorerLoadState.Error);
+            await AssertStatusIsSkippedAsync("explorer-folder-retry.png");
+            Press(window, Key.Left, PhysicalKey.ArrowLeft);
+            Assert.False(branch.IsExpanded);
+            Press(window, Key.Right, PhysicalKey.ArrowRight);
+        }
+        await UiTestHost.WaitForAsync(() => branch is { IsExpanded: true, ChildrenLoaded: true });
+        var child = Assert.Single(branch.Children);
+        await UiTestHost.WaitForAsync(() => Row(child) is { Bounds.Height: > 0 });
+        Press(window, Key.Right, PhysicalKey.ArrowRight);
+        Assert.Same(child, vm.SelectedFileExplorerItem);
+        Assert.Single(vm.Documents);
+
+        TreeViewItem? Row(FileExplorerItemViewModel item) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+            .SingleOrDefault(row => ReferenceEquals(row.DataContext, item) && row.IsEffectivelyVisible);
+
+        async Task AssertStatusIsSkippedAsync(string? capture)
+        {
+            var status = Assert.Single(branch.Children);
+            Assert.True(status.IsPlaceholder);
+            await UiTestHost.WaitForAsync(() => Row(status) is { Bounds.Height: > 0 });
+
+            Press(window, Key.Right, PhysicalKey.ArrowRight);
+            Assert.Same(branch, vm.SelectedFileExplorerItem);
+            Assert.Same(branch, Assert.IsType<TreeViewItem>(window.FocusManager!.GetFocusedElement()).DataContext);
+
+            var label = Row(status)!.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == status.Name);
+            Assert.False(Assert.Single(label.TextLayout.TextLines).HasCollapsed);
+            var point = label.TranslatePoint(new Point(6, label.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Assert.Same(branch, vm.SelectedFileExplorerItem);
+            Assert.Same(branch, Assert.IsType<TreeViewItem>(window.FocusManager!.GetFocusedElement()).DataContext);
+
+            Press(window, Key.Down, PhysicalKey.ArrowDown);
+            Assert.Same(FindItem(vm, workspace.Alpha), vm.SelectedFileExplorerItem);
+            Press(window, Key.Up, PhysicalKey.ArrowUp);
+            Assert.Same(branch, vm.SelectedFileExplorerItem);
+            Assert.Single(vm.Documents);
+            if (capture is not null)
+            {
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, capture, shell.ContentRoot)));
+            }
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
@@ -216,17 +348,25 @@ public sealed class ExplorerActivationUiTests
         public void Dispose() => _root.Delete(recursive: true);
     }
 
-    private sealed class GatedRead(string target) : IWorkspaceFileService, IDisposable
+    private sealed class GatedRead(string target, string? gatedDirectory = null) : IWorkspaceFileService, IDisposable
     {
         private readonly WorkspaceFileService _inner = new();
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<string> _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _listing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _releaseListing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _readCount;
+        private int _gatedListingCount;
 
         public int ReadCount => Volatile.Read(ref _readCount);
 
         public Task WaitUntilReadingAsync() =>
             _started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        public Task WaitUntilListingAsync() =>
+            _listing.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        public void ReleaseListing(bool fail = false) => _releaseListing.TrySetResult(fail);
 
         public void Release(bool fail = false)
         {
@@ -251,8 +391,18 @@ public sealed class ExplorerActivationUiTests
             return _inner.ReadAllTextAsync(filePath, cancellationToken);
         }
 
-        public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default) =>
-            _inner.GetEntriesAsync(directoryPath, cancellationToken);
+        public async Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default)
+        {
+            if (directoryPath == gatedDirectory && Interlocked.Increment(ref _gatedListingCount) == 1)
+            {
+                _listing.TrySetResult();
+                if (await _releaseListing.Task.WaitAsync(cancellationToken))
+                {
+                    throw new IOException("Test folder listing could not be read.");
+                }
+            }
+            return await _inner.GetEntriesAsync(directoryPath, cancellationToken);
+        }
 
         public Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _inner.WriteAllTextAsync(filePath, content, cancellationToken);
@@ -264,6 +414,10 @@ public sealed class ExplorerActivationUiTests
         public Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _inner.CreateNewTextAsync(filePath, content, cancellationToken);
 
-        public void Dispose() => Release();
+        public void Dispose()
+        {
+            Release();
+            ReleaseListing();
+        }
     }
 }

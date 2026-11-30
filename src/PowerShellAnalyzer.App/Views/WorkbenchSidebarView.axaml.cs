@@ -158,6 +158,12 @@ public partial class WorkbenchSidebarView : UserControl
     private async void OnExplorerKeyDown(object? sender, KeyEventArgs e)
     {
         TrackExplorerTypeNavigationKey(e);
+        if (e.Key is Key.Up or Key.Down && e.KeyModifiers == KeyModifiers.None &&
+            TryMovePastExplorerStatus(FindRow(e.Source), e.Key == Key.Down ? 1 : -1))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key is Key.PageDown or Key.PageUp && e.KeyModifiers == KeyModifiers.None &&
             TryPageExplorer(e.Key == Key.PageDown ? 1 : -1))
         {
@@ -181,6 +187,69 @@ public partial class WorkbenchSidebarView : UserControl
             e.Handled = true;
             await clipboard.SetTextAsync(item.FullPath);
         }
+    }
+
+    private bool TryMovePastExplorerStatus(TreeViewItem? current, int direction)
+    {
+        if (current is null || _explorerRowMenu?.IsOpen == true || DataContext is not MainWindowViewModel owner)
+        {
+            return false;
+        }
+
+        var adjacent = GetExplorerAdjacentRow(current, direction);
+        if (adjacent?.DataContext is not FileExplorerItemViewModel { IsPlaceholder: true })
+        {
+            return false;
+        }
+
+        // Fluent tries the adjacent container once; disabled status rows otherwise stop traversal.
+        while (adjacent?.DataContext is FileExplorerItemViewModel { IsPlaceholder: true })
+        {
+            adjacent = GetExplorerAdjacentRow(adjacent, direction);
+        }
+        if (adjacent is { IsEffectivelyVisible: true, DataContext: FileExplorerItemViewModel item } &&
+            owner.CaptureExplorerRow(item) is { } witness)
+        {
+            TryFocusExplorerNavigationRow(adjacent, item, witness.IsCurrent);
+        }
+        return true;
+    }
+
+    private static TreeViewItem? GetExplorerAdjacentRow(TreeViewItem row, int direction)
+    {
+        if (direction > 0 && row.IsExpanded && row.ContainerFromIndex(0) is TreeViewItem first)
+        {
+            return first;
+        }
+
+        while (ItemsControl.ItemsControlFromItemContainer(row) is { } parent && parent.IndexFromContainer(row) is >= 0 and var index)
+        {
+            if (direction < 0)
+            {
+                if (index == 0)
+                {
+                    return parent as TreeViewItem;
+                }
+                var preceding = parent.ContainerFromIndex(index - 1) as TreeViewItem;
+                while (preceding is { IsExpanded: true, ItemCount: > 0 } &&
+                    preceding.ContainerFromIndex(preceding.ItemCount - 1) is TreeViewItem last)
+                {
+                    preceding = last;
+                }
+                return preceding;
+            }
+
+            if (index + 1 < parent.ItemCount)
+            {
+                return parent.ContainerFromIndex(index + 1) as TreeViewItem;
+            }
+            if (parent is not TreeViewItem branch)
+            {
+                break;
+            }
+            row = branch;
+        }
+        return null;
     }
 
     private void OnExplorerContextKeyUp(object? sender, KeyEventArgs e)

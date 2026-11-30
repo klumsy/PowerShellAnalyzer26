@@ -159,7 +159,7 @@ public sealed partial class MainWindowViewModel
                 item.LoadState = item.HasChildren ? FileExplorerLoadState.NotLoaded : FileExplorerLoadState.Empty;
                 if (item.HasChildren)
                 {
-                    item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder("<loading>"));
+                    item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder(FileExplorerItemViewModel.LoadingLabel));
                 }
                 else
                 {
