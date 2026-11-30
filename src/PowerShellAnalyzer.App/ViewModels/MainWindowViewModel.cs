@@ -668,6 +668,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedCallStackFrame))
             {
+                InvalidateCommandSuggestions(runspace);
                 OnDebuggerSourceFrameChanged(runspace);
                 UpdateCommandStates();
                 OnWatchFrameChanged(runspace);
@@ -1041,7 +1042,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (SelectedRunspace is { } runspace)
         {
-            await LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.StopAsync()).ConfigureAwait(false);
+            await LeaveDebuggerStopAsync(runspace, () => runspace.Session.StopAsync()).ConfigureAwait(false);
         }
     }
 
@@ -1226,9 +1227,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (SelectedRunspace is { } runspace)
         {
-            await LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.ResumeDebuggerAsync(action)).ConfigureAwait(false);
+            await LeaveDebuggerStopAsync(runspace, () => runspace.Session.ResumeDebuggerAsync(action)).ConfigureAwait(false);
         }
     }
+
+    private Task LeaveDebuggerStopAsync(RunspaceTabViewModel runspace, Func<Task> resume) =>
+        LeaveWatchDebuggerStopAsync(runspace, async () =>
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (runspace.IsDebuggerStopped)
+                {
+                    InvalidateCommandSuggestions(runspace);
+                }
+            });
+            await resume().ConfigureAwait(false);
+        });
 
     private void RemoveSelectedWatchExpression()
     {
@@ -1730,10 +1744,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case DebuggerStoppedEvent debugStop:
+                InvalidateCommandSuggestions(runspace);
                 ApplyDebuggerStop(runspace, debugStop.StopInfo);
                 break;
 
             case DebuggerResumedEvent debugResume:
+                InvalidateCommandSuggestions(runspace);
                 ClearDebuggerSourceStop(runspace);
                 runspace.IsDebuggerStopped = false;
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
@@ -1747,6 +1763,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                if (runspace.CurrentDebuggerStop is not null)
+                {
+                    InvalidateCommandSuggestions(runspace);
+                }
+
                 PublishRichOutputPresentation(runspace, forceChart: true);
                 ClearDebuggerSourceStop(runspace);
                 runspace.IsBusy = false;
@@ -2700,7 +2721,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public CommandTextEditResult? ApplySelectedCommandSuggestion(int cursorIndex = -1)
     {
         var runspace = SelectedRunspace;
-        if (runspace is null || (cursorIndex >= 0 && cursorIndex != runspace.CommandCaretIndex))
+        if (runspace is null || (cursorIndex >= 0 && cursorIndex != runspace.CommandCaretIndex) ||
+            (runspace.IsDebuggerStopped && (runspace.IsWatchResumePending || GetSelectedDebuggerFrameIndex(runspace) != 0)))
         {
             return null;
         }
@@ -3094,8 +3116,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         bool debounce,
         CancellationToken cancellationToken = default)
     {
-        _commandCompletionRefresh?.Cancel();
-        ClearCommandSuggestions(runspace);
+        InvalidateCommandSuggestions(runspace);
+
+        var stop = runspace.CurrentDebuggerStop;
+        var isStopped = runspace.IsDebuggerStopped;
+        if (isStopped)
+        {
+            // SDK completion can invoke custom completers or dynamic parameters. Never do it on typing at a stop.
+            if (debounce || stop is null || runspace.IsWatchResumePending)
+            {
+                return;
+            }
+
+            if (GetSelectedDebuggerFrameIndex(runspace) != 0)
+            {
+                runspace.StatusText = "Completion is unavailable for caller frames. Select the top (stopped) frame.";
+                StatusText = runspace.StatusText;
+                return;
+            }
+        }
 
         var text = runspace.CommandText;
         if (string.IsNullOrWhiteSpace(text))
@@ -3103,7 +3142,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var caret = Math.Clamp(runspace.CommandCaretIndex, 0, text.Length);
+        var caret = runspace.CommandCaretIndex;
+        var cursor = Math.Clamp(caret, 0, text.Length);
         using var refresh = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _commandCompletionRefresh = refresh;
         try
@@ -3113,8 +3153,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 await Task.Delay(150, refresh.Token);
             }
 
-            var completions = await runspace.Session.CompleteAsync(text, caret, refresh.Token);
-            if (refresh.IsCancellationRequested)
+            var completions = stop is null
+                ? await runspace.Session.CompleteAsync(text, cursor, refresh.Token)
+                : await runspace.Session.CompletePausedDebuggerAsync(stop, text, cursor, refresh.Token);
+            if (refresh.IsCancellationRequested || !ReferenceEquals(SelectedRunspace, runspace) ||
+                !ReferenceEquals(runspace.CurrentDebuggerStop, stop) || runspace.IsDebuggerStopped != isStopped ||
+                (isStopped && runspace.IsWatchResumePending) ||
+                runspace.CommandText != text || runspace.CommandCaretIndex != caret)
             {
                 return;
             }
@@ -3136,6 +3181,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _commandCompletionRefresh = null;
             }
         }
+    }
+
+    private void InvalidateCommandSuggestions(RunspaceTabViewModel runspace)
+    {
+        if (ReferenceEquals(SelectedRunspace, runspace))
+        {
+            _commandCompletionRefresh?.Cancel();
+        }
+
+        ClearCommandSuggestions(runspace);
     }
 
     private static void ClearCommandSuggestions(RunspaceTabViewModel runspace)

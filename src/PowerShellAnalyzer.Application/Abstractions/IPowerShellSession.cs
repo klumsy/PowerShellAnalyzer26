@@ -20,6 +20,14 @@ public interface IPowerShellSession : IAsyncDisposable
         int cursorIndex,
         CancellationToken cancellationToken = default);
 
+    // Uses the engine's stopped frame, not a selected caller. The stop must be the
+    // original snapshot from DebuggerStoppedEvent; expired stops return no candidates.
+    Task<IReadOnlyList<CompletionItem>> CompletePausedDebuggerAsync(
+        DebugStopInfo stop,
+        string scriptText,
+        int cursorIndex,
+        CancellationToken cancellationToken = default);
+
     Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default);

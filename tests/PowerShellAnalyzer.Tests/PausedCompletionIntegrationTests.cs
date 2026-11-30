@@ -1,0 +1,183 @@
+using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class PausedCompletionIntegrationTests
+{
+    [Fact]
+    public async Task CompletesInStoppedLeafWithExactSpansWithoutSubmittingDraftOrResuming()
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        await using var session = new PowerShellSession("paused-completion");
+        var reader = await StartFixtureAsync(session, token);
+        var first = await ReadStopAsync(reader, token);
+        Assert.Equal("Invoke-PausedCompletionLeaf", first.CallStack[0].FunctionName);
+        Assert.Contains(first.CallStack, frame => frame.FunctionName == "Invoke-PausedCompletionCaller");
+
+        const string prefix = "$psaPausedValue.In";
+        const string draft = prefix + " | Out-String; $global:psaPausedDraftRan = $true; continue";
+        var candidates = await session.CompletePausedDebuggerAsync(first, draft, prefix.Length, token);
+        var item = Assert.Single(candidates, candidate => candidate.CompletionText == "InnerFirst");
+        Assert.DoesNotContain(candidates, candidate => candidate.CompletionText == "InnerCaller");
+        Assert.Equal(CompletionKind.Property, item.Kind);
+        Assert.Equal("$psaPausedValue.".Length, item.ReplacementIndex);
+        Assert.Equal(2, item.ReplacementLength);
+
+        var variables = await session.CompletePausedDebuggerAsync(first, "$psaPausedLoc", "$psaPausedLoc".Length, token);
+        Assert.Contains(variables, candidate => candidate.CompletionText == "$psaPausedLocalMarker" &&
+            candidate.Kind == CompletionKind.Variable);
+        await session.CompletePausedDebuggerAsync(first, "continue", "continue".Length, token);
+        Assert.Empty(await session.CompleteAsync(prefix, prefix.Length, token));
+        Assert.False(reader.TryRead(out _));
+
+        // A Debug Console execution refreshes scope data without ending this stop.
+        var summary = await session.ExecuteDebuggerCommandAsync("$psaPausedLocalMarker", cancellationToken: token);
+        Assert.Contains("first", summary.OutputObjects);
+        Assert.Contains(await session.CompletePausedDebuggerAsync(first, draft, prefix.Length, token),
+            candidate => candidate.CompletionText == "InnerFirst");
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, token);
+        var second = await ReadStopAsync(reader, token);
+        Assert.Equal(first.Line, second.Line);
+        Assert.NotSame(first, second);
+        Assert.Empty(await session.CompletePausedDebuggerAsync(first, draft, prefix.Length, token));
+        var next = await session.CompletePausedDebuggerAsync(second, draft, prefix.Length, token);
+        Assert.Contains(next, candidate => candidate.CompletionText == "InnerSecond");
+        Assert.DoesNotContain(next, candidate => candidate.CompletionText == "InnerFirst");
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, token);
+        var completed = Assert.Single((await DrainAsync(reader, token)).OfType<ExecutionCompletedEvent>());
+        Assert.Empty(completed.Summary.Errors);
+        Assert.Equal(false, Assert.Single(completed.Summary.OutputObjects));
+        Assert.Empty(await session.CompletePausedDebuggerAsync(second, draft, prefix.Length, token));
+        Assert.Contains(await session.CompleteAsync("Get-Pro", 7, token), candidate => candidate.CompletionText == "Get-Process");
+    }
+
+    [Fact]
+    public async Task ResumeInvalidatesBothRunningAndQueuedCompletions()
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        using var gate = new PausedCompletionGate();
+        await using var session = new PowerShellSession("paused-completion-lifetime");
+        await using var otherSession = new PowerShellSession("different-session");
+        var setup = await session.ExecuteAsync(new ExecutionRequest(gate.Script), token);
+        Assert.Empty(Assert.Single((await DrainAsync(setup, token)).OfType<ExecutionCompletedEvent>()).Summary.Errors);
+
+        var reader = await StartFixtureAsync(session, token);
+        var otherReader = await StartFixtureAsync(otherSession, token);
+        var first = await ReadStopAsync(reader, token);
+        var otherStop = await ReadStopAsync(otherReader, token);
+        Assert.Equal(first.Line, otherStop.Line);
+        Assert.Empty(await otherSession.CompletePausedDebuggerAsync(first, "Get-Pro", 7, token));
+
+        var running = session.CompletePausedDebuggerAsync(first, PausedCompletionGate.Draft, PausedCompletionGate.Draft.Length, token);
+        Task<IReadOnlyList<CompletionItem>> queued;
+        try
+        {
+            await gate.WaitUntilEnteredAsync(token);
+            queued = session.CompletePausedDebuggerAsync(first, "Get-Pro", 7, token);
+            Assert.False(queued.IsCompleted);
+            await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, token);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        Assert.Empty(await running);
+        Assert.Empty(await queued);
+        var second = await ReadStopAsync(reader, token);
+        Assert.Contains(await session.CompletePausedDebuggerAsync(second, "Get-Pro", 7, token),
+            candidate => candidate.CompletionText == "Get-Process");
+    }
+
+    private static CancellationTokenSource CreateTimeout()
+    {
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        return timeout;
+    }
+
+    private static async Task<ChannelReader<SessionEvent>> StartFixtureAsync(PowerShellSession session, CancellationToken token)
+    {
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(PausedCompletionFixture.Path, PausedCompletionFixture.Line,
+            cancellationToken: token));
+        var path = PausedCompletionFixture.Path;
+        return await session.ExecuteAsync(new ExecutionRequest($"& '{path.Replace("'", "''", StringComparison.Ordinal)}'",
+            ExecutionKind.File, "nested debug", path), token);
+    }
+
+    private static async Task<DebugStopInfo> ReadStopAsync(ChannelReader<SessionEvent> reader, CancellationToken token)
+    {
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            if (item is DebuggerStoppedEvent stopped)
+            {
+                return stopped.StopInfo;
+            }
+
+            if (item is ExecutionCompletedEvent completed)
+            {
+                Assert.Empty(completed.Summary.Errors);
+            }
+        }
+
+        throw new InvalidOperationException("The fixture completed without reaching the breakpoint.");
+    }
+
+    private static async Task<List<SessionEvent>> DrainAsync(ChannelReader<SessionEvent> reader, CancellationToken token)
+    {
+        var events = new List<SessionEvent>();
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            events.Add(item);
+        }
+
+        return events;
+    }
+}
+
+internal static class PausedCompletionFixture
+{
+    public static readonly string Path = TestPaths.GetFixturePath("PausedCompletion", "nested.ps1");
+    public const int Line = 4;
+}
+
+internal sealed class PausedCompletionGate : IDisposable
+{
+    public const string Draft = "Invoke-PsaCompletionGate -Choice ga";
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("psa-paused-completion-");
+    private string EnteredPath => Path.Combine(_directory.FullName, "entered");
+    private string ReleasePath => Path.Combine(_directory.FullName, "release");
+    public bool IsEntered => File.Exists(EnteredPath);
+
+    public string Script => $$"""
+        function global:Invoke-PsaCompletionGate { param($Choice) }
+        Register-ArgumentCompleter -CommandName Invoke-PsaCompletionGate -ParameterName Choice -ScriptBlock {
+            [System.IO.File]::WriteAllText('{{Quote(EnteredPath)}}', 'entered')
+            $deadline = [Environment]::TickCount64 + 12000
+            while (![System.IO.File]::Exists('{{Quote(ReleasePath)}}') -and [Environment]::TickCount64 -lt $deadline) {
+                Start-Sleep -Milliseconds 15
+            }
+            'gate-candidate'
+        }
+        """;
+
+    public async Task WaitUntilEnteredAsync(CancellationToken token)
+    {
+        while (!IsEntered)
+        {
+            await Task.Delay(20, token);
+        }
+    }
+
+    public void Release() => File.WriteAllText(ReleasePath, "release");
+
+    public void Dispose() => _directory.Delete(recursive: true);
+
+    private static string Quote(string path) => path.Replace("'", "''", StringComparison.Ordinal);
+}

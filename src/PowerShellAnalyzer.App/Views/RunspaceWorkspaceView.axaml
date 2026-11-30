@@ -821,7 +821,7 @@
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
-                 ToolTip.Tip="Ctrl+Space opens completion. While open: Up/Down select, Tab accepts, Enter accepts after selection, Esc dismisses. Otherwise, Up/Down recall history and Enter runs."
+                 ToolTip.Tip="Ctrl+Space opens completion. In the paused Debug Console, completion is manual and only available in the top (stopped) frame. While open: Up/Down select, Tab accepts, Enter accepts after selection, Esc dismisses. Otherwise, Up/Down recall history and Enter runs."
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
         <Button Classes="compact" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>

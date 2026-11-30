@@ -36,6 +36,7 @@ public sealed class PowerShellSession : IPowerShellSession
     private readonly Runspace _runspace;
     private Dictionary<string, object?> _debugVariableValues = new(StringComparer.OrdinalIgnoreCase);
     private DebugStopInfo? _currentDebugStopInfo;
+    private DebugStopInfo? _completionDebugStop;
     private System.Management.Automation.PowerShell? _activePowerShell;
     private ChannelWriter<SessionEvent>? _activeEventWriter;
     private volatile DebuggerEntry? _debuggerEntry;
@@ -326,6 +327,75 @@ public sealed class PowerShellSession : IPowerShellSession
 
         // The gate can be acquired synchronously, so it does not by itself move completion off the caller's thread.
         return Task.Run(() => CompleteInternalAsync(scriptText, cursorIndex, cancellationToken), cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<CompletionItem>> CompletePausedDebuggerAsync(
+        DebugStopInfo stop,
+        string scriptText,
+        int cursorIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stop);
+        ArgumentNullException.ThrowIfNull(scriptText);
+        ArgumentOutOfRangeException.ThrowIfNegative(cursorIndex);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(cursorIndex, scriptText.Length);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        DebuggerRequest<IReadOnlyList<CompletionItem>> request;
+        lock (_debugSync)
+        {
+            if (!IsCompletionStopCurrentLocked(stop))
+            {
+                return [];
+            }
+
+            request = new(() => IsCompletionStopCurrent(stop) ? CompleteInDebugger(scriptText, cursorIndex) : [],
+                cancellationToken);
+            _debugCommandQueue.Enqueue(request);
+        }
+
+        try
+        {
+            var items = await request.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return IsCompletionStopCurrent(stop) ? items : [];
+        }
+        catch (InvalidOperationException) when (!IsCompletionStopCurrent(stop))
+        {
+            // The stop loop discarded the queued request on resume.
+            return [];
+        }
+    }
+
+    private bool IsCompletionStopCurrent(DebugStopInfo stop)
+    {
+        lock (_debugSync)
+        {
+            return IsCompletionStopCurrentLocked(stop);
+        }
+    }
+
+    private bool IsCompletionStopCurrentLocked(DebugStopInfo stop) =>
+        ReferenceEquals(_completionDebugStop, stop) && _debugResumeSource?.Task.IsCompleted == false;
+
+    private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex)
+    {
+        // Match SDK debugger completion: the draft is an argument, never a debugger command or script.
+        var command = new PSCommand().AddCommand("TabExpansion2")
+            .AddParameter("inputScript", scriptText)
+            .AddParameter("cursorColumn", cursorIndex);
+        using var output = new PSDataCollection<PSObject>();
+        try
+        {
+            _runspace.Debugger.ProcessCommand(command, output);
+            return output.Count == 1 && output[0].BaseObject is CommandCompletion completion
+                ? ProjectCompletions(completion)
+                : [];
+        }
+        catch (RuntimeException)
+        {
+            return [];
+        }
     }
 
     public async Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default)
@@ -902,21 +972,22 @@ public sealed class PowerShellSession : IPowerShellSession
                 completionPowerShell);
 
             cancellationToken.ThrowIfCancellationRequested();
-            return completion.CompletionMatches
-                .Select(item => new CompletionItem(
-                    item.CompletionText,
-                    item.ListItemText,
-                    item.ToolTip,
-                    completion.ReplacementIndex,
-                    completion.ReplacementLength,
-                    (CompletionKind)item.ResultType))
-                .ToArray();
+            return ProjectCompletions(completion);
         }
         finally
         {
             _executionGate.Release();
         }
     }
+
+    private static CompletionItem[] ProjectCompletions(CommandCompletion completion) =>
+        completion.CompletionMatches.Select(item => new CompletionItem(
+            item.CompletionText,
+            item.ListItemText,
+            item.ToolTip,
+            completion.ReplacementIndex,
+            completion.ReplacementLength,
+            (CompletionKind)item.ResultType)).ToArray();
 
     private void HandleDebuggerStop(object? sender, DebuggerStopEventArgs eventArgs)
     {
@@ -953,6 +1024,7 @@ public sealed class PowerShellSession : IPowerShellSession
             _debugResumeSource = resumeSource;
             _isDebuggerStopped = true;
             _currentDebugStopInfo = stopInfo;
+            _completionDebugStop = stopInfo;
         }
 
         WriteEvent(_activeEventWriter, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
@@ -994,6 +1066,7 @@ public sealed class PowerShellSession : IPowerShellSession
                 _debugResumeSource = null;
                 _isDebuggerStopped = false;
                 _currentDebugStopInfo = null;
+                _completionDebugStop = null;
                 _debugVariableValues.Clear();
                 while (_debugCommandQueue.TryDequeue(out var request))
                 {
