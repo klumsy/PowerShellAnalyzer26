@@ -1,0 +1,186 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.VisualTree;
+using LiveChartsCore.SkiaSharpView.Avalonia;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class ChartLayoutUiTests
+{
+    [AvaloniaFact]
+    public async Task CompactChartFitsAndSwitchesBetweenRealOutputAndAnEmptyState()
+    {
+        var artifacts = Directory.CreateTempSubdirectory("psa-chart-layout-");
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(artifactRoot: artifacts.FullName);
+            var window = shell.Window;
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            window.Width = 800;
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Chart;
+            await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800 && runspace.ProviderItems.Count > 0 &&
+                window.GetVisualDescendants().OfType<StackPanel>().Any(panel => panel is { Name: "ChartEmptyState", IsEffectivelyVisible: true }));
+
+            var pane = Find<Grid>("ChartPane");
+            var header = Find<Grid>("ChartHeader");
+            var title = Find<TextBlock>("ChartTitle");
+            var type = Find<ComboBox>("ChartTypePicker");
+            var export = Find<Button>("ChartExportButton");
+            var summary = Find<TextBlock>("ChartSummary");
+            var metrics = Find<Grid>("ChartMetrics");
+            var body = Find<Border>("ChartBody");
+            var views = Find<TabControl>("ChartViews");
+            var empty = Find<StackPanel>("ChartEmptyState");
+            AssertEmpty();
+            AssertCompactHeader();
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "chart-empty-800.png", shell.ContentRoot)));
+
+            runspace.CommandText = """
+                [pscustomobject]@{ Name = 'North, A'; Count = 3.125 }
+                [pscustomobject]@{ Name = 'South'; Count = 7.25 }
+                [pscustomobject]@{ Name = 'West'; Count = 5.375 }
+                """;
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ChartPointCount == 3 && type.IsEffectivelyEnabled &&
+                export.IsEffectivelyEnabled && ChartIsVisible<CartesianChart>());
+            Assert.False(empty.IsEffectivelyVisible);
+            Assert.True(views.IsEffectivelyVisible);
+            Assert.Equal(15.75, runspace.ChartTotal);
+            Assert.Equal(5.25, runspace.ChartAverage);
+            Assert.Equal(3.125, runspace.ChartMinimum);
+            Assert.Equal(7.25, runspace.ChartMaximum);
+            Assert.Equal("3", Find<TextBlock>("ChartPointsValue").Text);
+            AssertMetric("ChartTotalValue", 15.75);
+            AssertMetric("ChartAverageValue", 5.25);
+            AssertMetric("ChartMinimumValue", 3.125);
+
+            var originalHeight = header.Bounds.Height;
+            var plot = views.GetVisualDescendants().OfType<CartesianChart>().Single();
+            foreach (var width in new[] { 800, 1440 })
+            {
+                window.Width = width;
+                await UiTestHost.WaitForAsync(() => window.Bounds.Width == width && ChartIsVisible<CartesianChart>());
+                AssertCompactHeader();
+                Assert.Equal(originalHeight, header.Bounds.Height);
+                Assert.True(summary.IsEffectivelyVisible && metrics.IsEffectivelyVisible);
+                var summaryBounds = Bounds(summary, pane);
+                Assert.Equal(pane.Bounds.Width, summaryBounds.Width, 1);
+                Assert.InRange(summaryBounds.Top - Bounds(header, pane).Bottom, 3, 6);
+                Assert.InRange(summary.TextLayout.TextLines.Count, 1, 2);
+                Assert.All(summary.TextLayout.TextLines, line => Assert.False(line.HasCollapsed));
+                Assert.InRange(Bounds(metrics, pane).Top - summaryBounds.Bottom, 3, 6);
+                Assert.True(body.Bounds.Height > 200);
+                await UiTestHost.WaitForAsync(() =>
+                {
+                    // Layout can finish before LiveCharts draws and settles the plot at this width.
+                    using var frame = window.CaptureRenderedFrame();
+                    return plot.CoreChart.DrawMarginSize is { Width: > 0, Height: > 0 } &&
+                        Math.Abs(plot.CoreChart.ControlSize.Width - plot.Bounds.Width) <= 1 &&
+                        plot.CoreCanvas.IsValid && plot.CoreCanvas.DrawablesCount > 0;
+                });
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"chart-populated-{width}.png", shell.ContentRoot)));
+            }
+
+            window.Width = 800;
+            await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800);
+            var pieIndex = runspace.ChartTypeOptions.IndexOf(nameof(ChartKind.Pie));
+            Assert.True(pieIndex >= 0);
+            Click(window, type);
+            await UiTestHost.WaitForAsync(() => type.IsDropDownOpen && type.ContainerFromIndex(pieIndex) is { Bounds.Width: > 0 });
+            var pieItem = Assert.IsType<ComboBoxItem>(type.ContainerFromIndex(pieIndex));
+            Click(TopLevel.GetTopLevel(pieItem)!, pieItem);
+            await UiTestHost.WaitForAsync(() => !type.IsDropDownOpen && runspace.SelectedChartType == nameof(ChartKind.Pie) && ChartIsVisible<PieChart>());
+            Assert.False(ChartIsVisible<CartesianChart>());
+
+            var data = Assert.IsType<TabItem>(views.Items[1]);
+            Click(window, data);
+            await UiTestHost.WaitForAsync(() => data.IsSelected && views.GetVisualDescendants().OfType<DataGrid>()
+                .Any(grid => grid.IsEffectivelyVisible && grid.Bounds.Height > 160));
+            var grid = views.GetVisualDescendants().OfType<DataGrid>().Single();
+            Assert.Equal(new[] { "Label", "Value", "Display", "Share %" }, grid.Columns.Select(column => column.Header));
+            Assert.Same(runspace.ChartBars, grid.ItemsSource);
+            Assert.Equal(new[] { "North, A", "South", "West" }, runspace.ChartBars.Select(bar => bar.Label));
+
+            Assert.True(type.Focus());
+            Press(Key.Tab, PhysicalKey.Tab);
+            Assert.True(export.IsFocused);
+            Press(Key.Enter, PhysicalKey.Enter);
+            await Assert.IsAssignableFrom<Task>(vm.ExportChartCommand.ExecutionTask);
+            var csv = Assert.Single(artifacts.GetFiles("chart-*.csv", SearchOption.AllDirectories));
+            Assert.Equal(new[] { "Series,Label,X,Y,DisplayValue", "Count,\"North, A\",1,3.125,3.125", "Count,South,2,7.25,7.25", "Count,West,3,5.375,5.375" },
+                await File.ReadAllLinesAsync(csv.FullName, TestContext.Current.CancellationToken));
+            Assert.Contains(csv.FullName, runspace.ChartExportStatus, StringComparison.Ordinal);
+
+            runspace.CommandText = "$null | Out-Null";
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && empty.IsEffectivelyVisible);
+            AssertEmpty();
+
+            T Find<T>(string name) where T : Control => UiTestHost.FindRequiredDescendant<T>(window, name);
+
+            bool ChartIsVisible<T>() where T : Control => views.GetVisualDescendants().OfType<T>()
+                .Any(chart => chart.IsEffectivelyVisible && chart.Bounds.Width > 100 && chart.Bounds.Height > 160);
+
+            void AssertEmpty()
+            {
+                Assert.True(empty.IsEffectivelyVisible);
+                Assert.False(views.IsEffectivelyVisible || metrics.IsEffectivelyVisible || summary.IsEffectivelyVisible);
+                Assert.DoesNotContain(views.GetVisualDescendants().OfType<Control>(),
+                    chart => chart is CartesianChart or PieChart && chart.IsEffectivelyVisible);
+                Assert.False(type.IsEffectivelyEnabled || export.IsEffectivelyEnabled);
+                var message = empty.Children.OfType<TextBlock>().Select(text => text.Text).ToArray();
+                Assert.Equal("No chart data", message[0]);
+                Assert.Contains("numeric properties", message[1], StringComparison.Ordinal);
+            }
+
+            void AssertCompactHeader()
+            {
+                var titleBounds = Bounds(title, header);
+                var typeBounds = Bounds(type, header);
+                var exportBounds = Bounds(export, header);
+                Assert.InRange(header.Bounds.Height, 22, 30);
+                Assert.False(Assert.Single(title.TextLayout.TextLines).HasCollapsed);
+                Assert.True(titleBounds.Right <= typeBounds.Left && typeBounds.Right <= exportBounds.Left);
+                Assert.Equal(header.Bounds.Width, exportBounds.Right, 1);
+                Assert.InRange(Math.Abs(titleBounds.Center.Y - typeBounds.Center.Y), 0, 1);
+                Assert.InRange(Math.Abs(typeBounds.Center.Y - exportBounds.Center.Y), 0, 1);
+                Assert.InRange(exportBounds.Width, 22, 26);
+                Assert.InRange(exportBounds.Height, 22, 26);
+                Assert.Equal("Chart type", AutomationProperties.GetName(type));
+                Assert.Equal("Export chart data as CSV", AutomationProperties.GetName(export));
+                Assert.Equal(AutomationProperties.GetName(export), ToolTip.GetTip(export));
+            }
+
+            void AssertMetric(string name, double value) =>
+                Assert.Equal(value.ToString("0.###", CultureInfo.CurrentCulture), Find<TextBlock>(name).Text);
+
+            void Press(Key key, PhysicalKey physicalKey)
+            {
+                window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
+                window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
+            }
+        }
+        finally
+        {
+            artifacts.Delete(recursive: true);
+        }
+    }
+
+    private static Rect Bounds(Control control, Visual root) => new(control.TranslatePoint(default, root)!.Value, control.Bounds.Size);
+
+    private static void Click(TopLevel root, Control control)
+    {
+        var point = Bounds(control, root).Center;
+        root.MouseDown(point, MouseButton.Left);
+        root.MouseUp(point, MouseButton.Left);
+    }
+}

@@ -3526,7 +3526,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.ChartAverage = projection.Average;
         runspace.ChartMinimum = projection.Minimum;
         runspace.ChartSummaryText = projection.Series.Count == 0
-            ? "Chart projection will appear when numeric output is available."
+            ? RunspaceTabViewModel.ChartEmptySummary
             : $"Projected {projection.Series.Count} series across {runspace.ChartPointCount} points. Max {projection.Maximum:0.###}, Avg {projection.Average:0.###}.";
         runspace.ChartExportStatus = projection.Series.Count == 0
             ? "Export chart data to CSV."
@@ -3534,6 +3534,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         SyncChartTypeOptions(runspace, projection);
         RefreshChartVisuals(runspace);
+        if (ReferenceEquals(runspace, SelectedRunspace))
+        {
+            ExportChartCommand.NotifyCanExecuteChanged();
+        }
     }
 
     private async Task ExportChartAsync()

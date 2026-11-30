@@ -15,6 +15,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 {
     public const string NoResultGrouping = "(None)";
     public const string TypeResultGrouping = "(Type)";
+    internal const string ChartEmptySummary = "Run a command that returns numbers or objects with numeric properties.";
 
     public RunspaceTabViewModel(string name, IPowerShellSession session)
     {
@@ -693,7 +694,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _chartTitle, value);
     }
 
-    private string _chartSummaryText = "Chart projection will appear when numeric output is available.";
+    private string _chartSummaryText = ChartEmptySummary;
 
     public string ChartSummaryText
     {
@@ -1301,7 +1302,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartTotal = 0;
         ChartAverage = 0;
         ChartMinimum = 0;
-        ChartSummaryText = "Chart projection will appear when numeric output is available.";
+        ChartSummaryText = ChartEmptySummary;
         ChartExportStatus = "Export chart data to CSV.";
         SelectedChartType = nameof(ChartDisplayKind.Column);
     }

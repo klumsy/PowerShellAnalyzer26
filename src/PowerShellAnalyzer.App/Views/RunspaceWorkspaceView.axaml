@@ -880,81 +880,95 @@
         </TabItem>
 
         <TabItem Header="Chart">
-          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6" Margin="6">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-              <StackPanel Spacing="4">
-                <TextBlock Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold" FontSize="12"/>
-                <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" FontSize="10.5" TextWrapping="Wrap"/>
-              </StackPanel>
-              <ComboBox Grid.Column="1"
-                        Classes="workbench-input"
-                        Width="120"
-                        ItemsSource="{Binding SelectedRunspace.ChartTypeOptions}"
-                        SelectedItem="{Binding SelectedRunspace.SelectedChartType}"/>
-              <Button Grid.Column="2"
-                      Classes="workbench"
-                      Content="Export CSV"
-                      Command="{Binding ExportChartCommand}"
-                      HorizontalAlignment="Right"
-                      VerticalAlignment="Top"/>
-            </Grid>
-            <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
-              <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="Points" FontSize="10"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartPointCount}" FontWeight="Bold" FontSize="15"/>
-                </StackPanel>
+          <Grid x:Name="ChartPane" RowDefinitions="Auto,*" RowSpacing="6" Margin="6">
+            <StackPanel Spacing="4">
+              <Grid x:Name="ChartHeader" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                <TextBlock x:Name="ChartTitle" Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold" FontSize="12"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding $self.Text}"/>
+                <ComboBox x:Name="ChartTypePicker" Grid.Column="1" Classes="workbench-input" Width="88"
+                          VerticalAlignment="Center" Padding="6,2" PlaceholderText="Chart type"
+                          AutomationProperties.Name="Chart type" IsEnabled="{Binding SelectedRunspace.HasChartData}"
+                          ItemsSource="{Binding SelectedRunspace.ChartTypeOptions}"
+                          SelectedItem="{Binding SelectedRunspace.SelectedChartType}"/>
+                <Button x:Name="ChartExportButton" Grid.Column="2" Classes="workbench icon" Width="24" Height="24"
+                        Padding="0" VerticalAlignment="Center" HorizontalContentAlignment="Center"
+                        Command="{Binding ExportChartCommand}"
+                        AutomationProperties.Name="Export chart data as CSV" ToolTip.Tip="Export chart data as CSV">
+                  <PathIcon Width="13" Height="13"
+                            Data="M7,1 H9 V8 L11.5,5.5 L13,7 L8,12 L3,7 L4.5,5.5 L7,8 Z M2,11 H4 V13 H12 V11 H14 V15 H2 Z"/>
+                </Button>
+              </Grid>
+              <TextBlock x:Name="ChartSummary" Text="{Binding SelectedRunspace.ChartSummaryText}" FontSize="10.5"
+                         TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"
+                         IsVisible="{Binding SelectedRunspace.HasChartData}"/>
+              <Grid x:Name="ChartMetrics" ColumnDefinitions="*,*,*,*" ColumnSpacing="8"
+                    IsVisible="{Binding SelectedRunspace.HasChartData}">
+                <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Points" FontSize="10"/>
+                    <TextBlock x:Name="ChartPointsValue" Text="{Binding SelectedRunspace.ChartPointCount}" FontWeight="Bold" FontSize="15"/>
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Total" FontSize="10"/>
+                    <TextBlock x:Name="ChartTotalValue" Text="{Binding SelectedRunspace.ChartTotal, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Average" FontSize="10"/>
+                    <TextBlock x:Name="ChartAverageValue" Text="{Binding SelectedRunspace.ChartAverage, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="3" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Minimum" FontSize="10"/>
+                    <TextBlock x:Name="ChartMinimumValue" Text="{Binding SelectedRunspace.ChartMinimum, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </StackPanel>
+            <Grid Grid.Row="1" RowDefinitions="*,Auto" RowSpacing="4">
+              <Border x:Name="ChartBody" Padding="6" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
+                <Grid>
+                  <TabControl x:Name="ChartViews" Classes="tool-tabs" IsVisible="{Binding SelectedRunspace.HasChartData}">
+                    <TabItem Header="Visual">
+                      <Grid>
+                        <lc:CartesianChart IsVisible="{Binding SelectedRunspace.IsCartesianChartSelected}"
+                                           Series="{Binding SelectedRunspace.ChartCartesianSeries}"
+                                           XAxes="{Binding SelectedRunspace.ChartXAxes}"
+                                           YAxes="{Binding SelectedRunspace.ChartYAxes}"
+                                           LegendPosition="Right"/>
+                        <lc:PieChart IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
+                                     Series="{Binding SelectedRunspace.ChartPieSeries}"
+                                     LegendPosition="Right"/>
+                      </Grid>
+                    </TabItem>
+                    <TabItem Header="Data">
+                      <DataGrid Classes="compact-grid"
+                                ItemsSource="{Binding SelectedRunspace.ChartBars}"
+                                AutoGenerateColumns="False"
+                                IsReadOnly="True">
+                        <DataGrid.Columns>
+                          <DataGridTextColumn Header="Label" Binding="{Binding Label}"/>
+                          <DataGridTextColumn Header="Value" Binding="{Binding Value}"/>
+                          <DataGridTextColumn Header="Display" Binding="{Binding DisplayValue}"/>
+                          <DataGridTextColumn Header="Share %" Binding="{Binding SharePercent}"/>
+                        </DataGrid.Columns>
+                      </DataGrid>
+                    </TabItem>
+                  </TabControl>
+                  <StackPanel x:Name="ChartEmptyState" Margin="6" Spacing="4" VerticalAlignment="Top"
+                              IsVisible="{Binding !SelectedRunspace.HasChartData}">
+                    <TextBlock Text="No chart data" FontSize="12" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" FontSize="11" Opacity="0.8" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
               </Border>
-              <Border Grid.Column="1" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="Total" FontSize="10"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartTotal, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
-                </StackPanel>
-              </Border>
-              <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="Average" FontSize="10"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartAverage, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
-                </StackPanel>
-              </Border>
-              <Border Grid.Column="3" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="Minimum" FontSize="10"/>
-                  <TextBlock Text="{Binding SelectedRunspace.ChartMinimum, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
-                </StackPanel>
-              </Border>
-            </Grid>
-            <Grid Grid.Row="2" RowDefinitions="*,Auto" RowSpacing="8">
-              <Border Padding="8" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
-                <TabControl Classes="tool-tabs">
-                  <TabItem Header="Visual">
-                    <Grid>
-                      <lc:CartesianChart IsVisible="{Binding SelectedRunspace.IsCartesianChartSelected}"
-                                         Series="{Binding SelectedRunspace.ChartCartesianSeries}"
-                                         XAxes="{Binding SelectedRunspace.ChartXAxes}"
-                                         YAxes="{Binding SelectedRunspace.ChartYAxes}"
-                                         LegendPosition="Right"/>
-                      <lc:PieChart IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
-                                   Series="{Binding SelectedRunspace.ChartPieSeries}"
-                                   LegendPosition="Right"/>
-                    </Grid>
-                  </TabItem>
-                  <TabItem Header="Data">
-                    <DataGrid Classes="compact-grid"
-                              ItemsSource="{Binding SelectedRunspace.ChartBars}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True">
-                      <DataGrid.Columns>
-                        <DataGridTextColumn Header="Label" Binding="{Binding Label}"/>
-                        <DataGridTextColumn Header="Value" Binding="{Binding Value}"/>
-                        <DataGridTextColumn Header="Display" Binding="{Binding DisplayValue}"/>
-                        <DataGridTextColumn Header="Share %" Binding="{Binding SharePercent}"/>
-                      </DataGrid.Columns>
-                    </DataGrid>
-                  </TabItem>
-                </TabControl>
-              </Border>
-              <TextBlock Grid.Row="1" Text="{Binding SelectedRunspace.ChartExportStatus}" TextWrapping="Wrap"/>
+              <TextBlock Grid.Row="1" Text="{Binding SelectedRunspace.ChartExportStatus}" FontSize="10.5"
+                         TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"
+                         IsVisible="{Binding SelectedRunspace.HasChartData}"/>
             </Grid>
           </Grid>
         </TabItem>
