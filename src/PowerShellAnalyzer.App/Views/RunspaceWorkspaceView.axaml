@@ -30,6 +30,10 @@
     <Style Selector="TreeDataGrid.explorer-grid /template/ ScrollViewer#PART_HeaderScrollViewer">
       <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"/>
     </Style>
+    <!-- A hover-revealed scrollbar must not cover the last provider row or its chevron. -->
+    <Style Selector="TreeDataGrid#ProviderTreeGrid /template/ ScrollViewer#PART_ScrollViewer">
+      <Setter Property="AllowAutoHide" Value="False"/>
+    </Style>
     <Style Selector="TreeDataGrid.explorer-grid TreeDataGridColumnHeader">
       <Setter Property="FontSize" Value="11.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>

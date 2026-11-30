@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -89,6 +90,13 @@ public sealed class ProviderChildrenGridUiTests
             var currentDetails = runspace.ProviderSelectionDetailText;
             Assert.False(sibling.HasLoadedChildren);
             await UiTestHost.WaitForAsync(() => Chevron(sibling) is not null);
+            var viewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(tree, "PART_ScrollViewer");
+            var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(viewer, "PART_ContentPresenter");
+            var scrollbar = UiTestHost.FindRequiredDescendant<ScrollBar>(viewer, "PART_HorizontalScrollBar");
+            await UiTestHost.WaitForAsync(() => scrollbar.IsEffectivelyVisible && scrollbar.Bounds.Height > 0);
+            var viewportBottom = viewport.TranslatePoint(new Point(0, viewport.Bounds.Height), window)!.Value.Y;
+            var scrollbarTop = scrollbar.TranslatePoint(default, window)!.Value.Y;
+            Assert.True(viewportBottom <= scrollbarTop, $"Provider rows end at {viewportBottom}, scrollbar starts at {scrollbarTop}.");
             Click(Chevron(sibling)!);
             await UiTestHost.WaitForAsync(() => sibling.IsExpanded && sibling.HasLoadedChildren);
             Assert.Equal("sibling.ps1", Assert.Single(sibling.Children).Name);
@@ -100,6 +108,10 @@ public sealed class ProviderChildrenGridUiTests
             Assert.Equal(2, runspace.ProviderChildren.Count);
             Assert.Contains(child, runspace.ProviderChildren);
             Assert.Contains(sibling, runspace.ProviderChildren);
+            if (!pointer)
+            {
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-chevron-scroll-track-800.png", shell.ContentRoot)));
+            }
             Click(Chevron(sibling)!);
             Assert.False(sibling.IsExpanded);
             Assert.Same(drive, runspace.SelectedProvider);
