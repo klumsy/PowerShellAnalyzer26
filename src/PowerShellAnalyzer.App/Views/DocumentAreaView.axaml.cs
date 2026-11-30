@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.Application.Models;
@@ -11,6 +13,37 @@ public partial class DocumentAreaView : UserControl
     public DocumentAreaView()
     {
         InitializeComponent();
+        DocumentTabs.ContextRequested += OnDocumentContextRequested;
+    }
+
+    private async void OnDocumentCloseClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: DocumentTabViewModel document } && DataContext is MainWindowViewModel viewModel)
+        {
+            await viewModel.CloseDocumentCommand.ExecuteAsync(document);
+        }
+    }
+
+    private void OnDocumentContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        var tab = e.Source as TabItem ?? (e.Source as Control)?.FindAncestorOfType<TabItem>();
+        if (tab?.DataContext is not DocumentTabViewModel document || DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var menu = new ContextMenu
+        {
+            ItemsSource = new[]
+            {
+                new MenuItem { Header = "Close File", Command = viewModel.CloseDocumentCommand, CommandParameter = document },
+                new MenuItem { Header = "Close Other Files", Command = viewModel.CloseOtherDocumentsCommand, CommandParameter = document }
+            }
+        };
+        menu.Closed += (_, _) => tab.ClearValue(ContextMenuProperty);
+        tab.ContextMenu = menu;
+        menu.Open(tab);
     }
 
     public bool FocusActiveEditor()

@@ -89,13 +89,14 @@
                 <MenuItem Header="Open File..." Click="OnOpenFileMenuItemClick" InputGesture="Ctrl+O"/>
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
                 <MenuItem x:Name="OpenFolderMenuItem" Header="Open Folder..." Click="OnOpenFolderMenuItemClick" InputGesture="Ctrl+Shift+O"/>
-                <MenuItem Header="Close File" Command="{Binding CloseSelectedDocumentCommand}" InputGesture="Ctrl+W"/>
-                <MenuItem Header="Close Other Files" Click="OnCloseOtherFilesMenuItemClick"/>
+                <MenuItem x:Name="CloseFileMenuItem" Header="Close File" Command="{Binding CloseSelectedDocumentCommand}" InputGesture="Ctrl+W"/>
+                <MenuItem x:Name="CloseOtherFilesMenuItem" Header="Close Other Files"
+                          Command="{Binding CloseOtherDocumentsCommand}" CommandParameter="{Binding SelectedDocument}"/>
                 <Separator/>
                 <MenuItem Header="Save" Click="OnSaveMenuItemClick" InputGesture="Ctrl+S"/>
                 <MenuItem Header="Save All" Click="OnSaveAllMenuItemClick"/>
                 <MenuItem Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
-                <MenuItem Header="Revert File" Click="OnRevertFileMenuItemClick"/>
+                <MenuItem x:Name="RevertFileMenuItem" Header="Revert File" Command="{Binding RevertSelectedDocumentCommand}"/>
                 <Separator/>
                 <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>

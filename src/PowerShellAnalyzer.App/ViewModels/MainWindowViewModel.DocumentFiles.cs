@@ -1,0 +1,279 @@
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public enum UnsavedDocumentChoice
+{
+    Cancel,
+    Save,
+    Discard
+}
+
+internal interface IDocumentFileInteraction
+{
+    Task<UnsavedDocumentChoice> ConfirmCloseAsync(string title, string? path);
+    Task<bool> ConfirmRevertAsync(string title, string path);
+    Task<string?> PickSavePathAsync(string suggestedName);
+}
+
+public sealed partial class MainWindowViewModel
+{
+    private bool _documentFileOperationInProgress;
+
+    internal IDocumentFileInteraction? DocumentFileInteraction { get; set; }
+
+    public Task SaveSelectedDocumentAsync(CancellationToken cancellationToken = default) =>
+        SelectedDocument is { } document
+            ? RunDocumentFileOperationAsync(() => SaveDocumentAsync(document, saveAs: false, cancellationToken))
+            : Task.CompletedTask;
+
+    internal Task PickAndSaveSelectedDocumentAsAsync() =>
+        SelectedDocument is { } document
+            ? RunDocumentFileOperationAsync(() => SaveDocumentAsync(document, saveAs: true, CancellationToken.None))
+            : Task.CompletedTask;
+
+    public Task SaveSelectedDocumentAsAsync(string filePath, CancellationToken cancellationToken = default) =>
+        SelectedDocument is { } document
+            ? RunDocumentFileOperationAsync(() => SaveDocumentToPathAsync(document, filePath, cancellationToken))
+            : Task.CompletedTask;
+
+    public Task SaveAllDocumentsAsync(CancellationToken cancellationToken = default) =>
+        RunDocumentFileOperationAsync(async () =>
+        {
+            var documents = Documents
+                .Where(document => document.IsDirty && !string.IsNullOrWhiteSpace(document.SourcePath))
+                .ToArray();
+
+            foreach (var document in documents)
+            {
+                if (!await SaveDocumentToPathAsync(document, document.SourcePath!, cancellationToken))
+                {
+                    return;
+                }
+            }
+
+            if (documents.Length > 0)
+            {
+                var summary = $"Saved {documents.Length} document{(documents.Length == 1 ? string.Empty : "s")}";
+                StatusText = documents.Any(document => document.IsDirty)
+                    ? $"{summary}; newer edits are still unsaved."
+                    : $"{summary}.";
+            }
+        });
+
+    public Task RevertSelectedDocumentAsync(CancellationToken cancellationToken = default) =>
+        SelectedDocument is { } document
+            ? RunDocumentFileOperationAsync(() => RevertDocumentAsync(document, cancellationToken))
+            : Task.CompletedTask;
+
+    private Task CloseDocumentAsync(DocumentTabViewModel? document) =>
+        document is null ? Task.CompletedTask : RunDocumentFileOperationAsync(() => TryCloseDocumentAsync(document));
+
+    private Task CloseOtherDocumentsAsync(DocumentTabViewModel? keep) =>
+        RunDocumentFileOperationAsync(async () =>
+        {
+            if (keep is null || !Documents.Contains(keep))
+            {
+                return;
+            }
+
+            var others = Documents.Where(document => !ReferenceEquals(document, keep)).ToArray();
+            foreach (var document in others)
+            {
+                if (!await TryCloseDocumentAsync(document))
+                {
+                    return;
+                }
+            }
+
+            StatusText = others.Length == 0
+                ? $"Only {keep.Title} is open."
+                : $"Closed {others.Length} other document{(others.Length == 1 ? string.Empty : "s")}.";
+        });
+
+    private async Task RunDocumentFileOperationAsync(Func<Task> operation)
+    {
+        // Serialize competing file actions, not editor changes or tab selection.
+        if (_isDisposing || _documentFileOperationInProgress)
+        {
+            return;
+        }
+
+        _documentFileOperationInProgress = true;
+        try
+        {
+            await operation();
+        }
+        finally
+        {
+            _documentFileOperationInProgress = false;
+        }
+    }
+
+    private async Task<bool> TryCloseDocumentAsync(DocumentTabViewModel document)
+    {
+        if (!IsOpenDocument(document))
+        {
+            return false;
+        }
+
+        if (document.IsDirty)
+        {
+            var (text, path) = (document.Text, document.SourcePath);
+            var choice = DocumentFileInteraction is { } interaction
+                ? await interaction.ConfirmCloseAsync(document.Title, path)
+                : UnsavedDocumentChoice.Cancel;
+
+            switch (choice)
+            {
+                case UnsavedDocumentChoice.Save:
+                    if (!await SaveDocumentAsync(document, saveAs: false, CancellationToken.None) || document.IsDirty)
+                    {
+                        return false;
+                    }
+                    break;
+                case UnsavedDocumentChoice.Discard:
+                    if (!CanDiscardSnapshot(document, text, path, "close"))
+                    {
+                        return false;
+                    }
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        if (!IsOpenDocument(document))
+        {
+            return false;
+        }
+
+        var index = Documents.IndexOf(document);
+        var selected = SelectedDocument;
+        Documents.RemoveAt(index);
+        if (Documents.Count == 0)
+        {
+            CreateNewDocument();
+        }
+        else if (ReferenceEquals(selected, document) || SelectedDocument is null)
+        {
+            SelectedDocument = selected is not null && Documents.Contains(selected)
+                ? selected
+                : Documents[Math.Clamp(index - 1, 0, Documents.Count - 1)];
+        }
+
+        RefreshFileExplorerDirtyState();
+        StatusText = $"Closed {document.Title}.";
+        return true;
+    }
+
+    private async Task RevertDocumentAsync(DocumentTabViewModel document, CancellationToken cancellationToken)
+    {
+        if (!IsOpenDocument(document) || string.IsNullOrWhiteSpace(document.SourcePath))
+        {
+            return;
+        }
+
+        var (text, path) = (document.Text, document.SourcePath);
+        if (document.IsDirty && (DocumentFileInteraction is not { } interaction ||
+            !await interaction.ConfirmRevertAsync(document.Title, path)))
+        {
+            return;
+        }
+
+        if (!CanDiscardSnapshot(document, text, path, "revert"))
+        {
+            return;
+        }
+
+        try
+        {
+            var diskText = await _workspaceFileService.ReadAllTextAsync(path, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (CanDiscardSnapshot(document, text, path, "revert"))
+            {
+                document.LoadPersistedText(diskText, path);
+                StatusText = $"Reverted {document.Title}.";
+            }
+        }
+        catch (Exception error) when (IsWorkspaceFileError(error))
+        {
+            StatusText = $"Could not revert {document.Title}: {error.Message}";
+        }
+    }
+
+    private bool CanDiscardSnapshot(DocumentTabViewModel document, string text, string? path, string action)
+    {
+        if (!IsOpenDocument(document))
+        {
+            return false;
+        }
+
+        if (document.Text != text || document.SourcePath != path)
+        {
+            StatusText = $"Did not {action} {document.Title} because it changed. Retry to review the current changes.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private async Task<bool> SaveDocumentAsync(DocumentTabViewModel document, bool saveAs, CancellationToken cancellationToken)
+    {
+        if (!IsOpenDocument(document))
+        {
+            return false;
+        }
+
+        var path = document.SourcePath;
+        if (saveAs || string.IsNullOrWhiteSpace(path))
+        {
+            path = DocumentFileInteraction is { } interaction ? await interaction.PickSavePathAsync(document.Title) : null;
+        }
+
+        return !string.IsNullOrWhiteSpace(path) && await SaveDocumentToPathAsync(document, path, cancellationToken);
+    }
+
+    private async Task<bool> SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken)
+    {
+        if (!IsOpenDocument(document) || string.IsNullOrWhiteSpace(filePath))
+        {
+            return false;
+        }
+
+        if (Documents.Any(other => !ReferenceEquals(other, document) && PathsEqual(other.SourcePath, filePath)))
+        {
+            StatusText = $"Could not save {document.Title}: {Path.GetFileName(filePath)} is open in another tab.";
+            return false;
+        }
+
+        var savedText = document.Text;
+        try
+        {
+            await _workspaceFileService.WriteAllTextAsync(filePath, savedText, cancellationToken);
+        }
+        catch (Exception error) when (IsWorkspaceFileError(error))
+        {
+            StatusText = $"Could not save {document.Title}: {error.Message}";
+            return false;
+        }
+
+        if (!IsOpenDocument(document))
+        {
+            return false;
+        }
+
+        document.SourcePath = filePath;
+        document.Title = Path.GetFileName(filePath);
+        document.IsDirty = document.Text != savedText;
+        StatusText = document.IsDirty
+            ? $"Saved {document.Title}; newer edits are still unsaved."
+            : $"Saved {document.Title}.";
+        AddSavedFileToExplorer(filePath);
+        RefreshFileExplorerDirtyState();
+        return true;
+    }
+
+    private bool IsOpenDocument(DocumentTabViewModel document) => !_isDisposing && Documents.Contains(document);
+
+    private static bool IsWorkspaceFileError(Exception error) =>
+        error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
+}

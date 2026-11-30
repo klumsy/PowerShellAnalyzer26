@@ -11,7 +11,7 @@ using System.ComponentModel;
 
 namespace PowerShellAnalyzer.App.Views;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Window, IDocumentFileInteraction
 {
     private const double MinimumSidebarWidth = 180d;
     private const double MinimumInspectorWidth = 220d;
@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private const double ExplorerRailWidth = 30d;
     private const double InspectorRailWidth = 28d;
     private readonly IWorkspacePathPicker _workspacePicker;
+    private readonly IWorkspaceDocumentDialog _workspaceDocumentDialog;
     private bool _isWorkspacePickerOpen;
     private MainWindowViewModel? _trackedViewModel;
     private ObservableCollection<SnippetDefinition>? _trackedSnippets;
@@ -32,13 +33,14 @@ public partial class MainWindow : Window
     private readonly GridLength _defaultRunspaceHeight;
     private readonly GridLength _defaultEditorHeight;
 
-    public MainWindow() : this(new WorkspacePathPicker())
+    public MainWindow() : this(null)
     {
     }
 
-    public MainWindow(IWorkspacePathPicker workspacePicker)
+    public MainWindow(IWorkspacePathPicker? workspacePicker, IWorkspaceDocumentDialog? workspaceDocumentDialog = null)
     {
-        _workspacePicker = workspacePicker;
+        _workspacePicker = workspacePicker ?? new WorkspacePathPicker();
+        _workspaceDocumentDialog = workspaceDocumentDialog ?? new WorkspaceDocumentDialog();
         InitializeComponent();
         _defaultRunspaceHeight = CenterWorkbenchGrid.RowDefinitions[0].Height;
         _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
@@ -97,6 +99,7 @@ public partial class MainWindow : Window
         }
 
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        viewModel.DocumentFileInteraction = this;
     }
 
     private void UnsubscribeFromViewModel(MainWindowViewModel? viewModel)
@@ -107,6 +110,10 @@ public partial class MainWindow : Window
         }
 
         viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
+        {
+            viewModel.DocumentFileInteraction = null;
+        }
     }
 
     private void TrackSnippetCollection(ObservableCollection<SnippetDefinition>? snippets)
@@ -457,22 +464,6 @@ public partial class MainWindow : Window
         await SaveSelectedDocumentAsAsync();
     }
 
-    private async void OnRevertFileMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel viewModel)
-        {
-            await viewModel.RevertSelectedDocumentAsync();
-        }
-    }
-
-    private void OnCloseOtherFilesMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-    {
-        if (DataContext is MainWindowViewModel viewModel)
-        {
-            viewModel.CloseOtherDocuments();
-        }
-    }
-
     private void OnResetLayoutMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel viewModel)
@@ -698,44 +689,43 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task SaveSelectedDocumentAsync()
-    {
-        if (DataContext is not MainWindowViewModel viewModel)
-        {
-            return;
-        }
+    private Task SaveSelectedDocumentAsync() =>
+        (DataContext as MainWindowViewModel)?.SaveSelectedDocumentAsync() ?? Task.CompletedTask;
 
-        if (viewModel.SelectedDocument?.SourcePath is null)
+    private Task SaveSelectedDocumentAsAsync() =>
+        (DataContext as MainWindowViewModel)?.PickAndSaveSelectedDocumentAsAsync() ?? Task.CompletedTask;
+
+    Task<UnsavedDocumentChoice> IDocumentFileInteraction.ConfirmCloseAsync(string title, string? path) =>
+        ShowDocumentDialogAsync(() => _workspaceDocumentDialog.ConfirmCloseAsync(this, title, path), UnsavedDocumentChoice.Cancel);
+
+    Task<bool> IDocumentFileInteraction.ConfirmRevertAsync(string title, string path) =>
+        ShowDocumentDialogAsync(() => _workspaceDocumentDialog.ConfirmRevertAsync(this, title, path), false);
+
+    Task<string?> IDocumentFileInteraction.PickSavePathAsync(string suggestedName) =>
+        DataContext is MainWindowViewModel viewModel && IsVisible
+            ? PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickSavePathAsync(this, suggestedName))
+            : Task.FromResult<string?>(null);
+
+    private async Task<T> ShowDocumentDialogAsync<T>(Func<Task<T>> show, T cancel)
+    {
+        if (DataContext is not MainWindowViewModel viewModel || !IsVisible || _isWorkspacePickerOpen)
         {
-            await SaveSelectedDocumentAsAsync();
-            return;
+            return cancel;
         }
 
         try
         {
-            await viewModel.SaveSelectedDocumentAsync();
+            var choice = await show();
+            return IsVisible && ReferenceEquals(viewModel, DataContext) ? choice : cancel;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (OperationCanceledException)
         {
-            viewModel.StatusText = $"Could not save file: {error.Message}";
+            return cancel;
         }
-    }
-
-    private async Task SaveSelectedDocumentAsAsync()
-    {
-        if (DataContext is not MainWindowViewModel { SelectedDocument: { } document } viewModel ||
-            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickSavePathAsync(this, document.Title)) is not { } path)
+        catch (InvalidOperationException error)
         {
-            return;
-        }
-
-        try
-        {
-            await viewModel.SaveDocumentAsAsync(document, path);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            viewModel.StatusText = $"Could not save {document.Title}: {error.Message}";
+            viewModel.StatusText = $"File confirmation unavailable: {error.Message}";
+            return cancel;
         }
     }
 
@@ -750,7 +740,7 @@ public partial class MainWindow : Window
         try
         {
             var path = await pick();
-            return ReferenceEquals(viewModel, DataContext) ? path : null;
+            return IsVisible && ReferenceEquals(viewModel, DataContext) ? path : null;
         }
         catch (OperationCanceledException)
         {

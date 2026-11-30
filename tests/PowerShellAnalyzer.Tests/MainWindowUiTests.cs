@@ -1791,7 +1791,7 @@ public sealed class MainWindowUiTests
         var keep = shell.ViewModel.Documents[1];
 
         await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.SelectedDocument = keep);
-        await Dispatcher.UIThread.InvokeAsync(shell.ViewModel.CloseOtherDocuments);
+        await shell.ViewModel.CloseOtherDocumentsCommand.ExecuteAsync(keep);
 
         Assert.Single(shell.ViewModel.Documents);
         Assert.Same(keep, shell.ViewModel.SelectedDocument);
@@ -2474,15 +2474,15 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() => shell.ViewModel.Documents.Count == startingCount + 1);
         var dirtyDocument = shell.ViewModel.SelectedDocument!;
         await Dispatcher.UIThread.InvokeAsync(() => dirtyDocument.Text = "'dirty'");
-        await Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            shell.ViewModel.SelectedDocument = dirtyDocument;
-            shell.ViewModel.CloseSelectedDocumentCommand.Execute(null);
-        });
+        await Dispatcher.UIThread.InvokeAsync(() => shell.ViewModel.SelectedDocument = dirtyDocument);
+        shell.ViewModel.CloseSelectedDocumentCommand.Execute(null);
 
-        await UiTestHost.WaitForAsync(() =>
-            shell.ViewModel.Documents.Contains(dirtyDocument) &&
-            shell.ViewModel.StatusText.Contains("Save", StringComparison.OrdinalIgnoreCase));
+        await UiTestHost.WaitForAsync(() => shell.Window.OwnedWindows.OfType<DocumentConfirmationWindow>().Any());
+        var dialog = Assert.Single(shell.Window.OwnedWindows.OfType<DocumentConfirmationWindow>());
+        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !shell.ViewModel.CloseSelectedDocumentCommand.IsRunning);
+        Assert.Contains(dirtyDocument, shell.ViewModel.Documents);
+        Assert.Equal("'dirty'", dirtyDocument.Text);
     }
 
     [AvaloniaFact]

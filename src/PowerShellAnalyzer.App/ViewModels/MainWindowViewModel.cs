@@ -77,8 +77,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanExecuteAgainstDocument);
         RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanExecuteAgainstDocument);
         NewDocumentCommand = new RelayCommand(CreateNewDocument);
-        CloseSelectedDocumentCommand = new RelayCommand(CloseSelectedDocument, CanCloseSelectedDocument);
-        CloseDocumentCommand = new RelayCommand<DocumentTabViewModel?>(CloseDocument);
+        CloseSelectedDocumentCommand = new AsyncRelayCommand(() => CloseDocumentAsync(SelectedDocument), CanCloseSelectedDocument);
+        CloseDocumentCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseDocumentAsync);
+        CloseOtherDocumentsCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseOtherDocumentsAsync);
+        RevertSelectedDocumentCommand = new AsyncRelayCommand(() => RevertSelectedDocumentAsync(), CanRevertSelectedDocument);
         DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         ParseDocumentCommand = new AsyncRelayCommand(ParseDocumentAsync, CanExecuteAgainstDocument);
@@ -145,9 +147,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public IRelayCommand NewDocumentCommand { get; }
 
-    public IRelayCommand CloseSelectedDocumentCommand { get; }
+    public IAsyncRelayCommand CloseSelectedDocumentCommand { get; }
 
-    public IRelayCommand<DocumentTabViewModel?> CloseDocumentCommand { get; }
+    public IAsyncRelayCommand<DocumentTabViewModel?> CloseDocumentCommand { get; }
+
+    public IAsyncRelayCommand<DocumentTabViewModel?> CloseOtherDocumentsCommand { get; }
+
+    public IAsyncRelayCommand RevertSelectedDocumentCommand { get; }
 
     public IAsyncRelayCommand DebugDocumentCommand { get; }
 
@@ -481,67 +487,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         });
     }
 
-    public async Task SaveSelectedDocumentAsync(CancellationToken cancellationToken = default)
-    {
-        var document = SelectedDocument;
-        if (document is null || string.IsNullOrWhiteSpace(document.SourcePath))
-        {
-            return;
-        }
-
-        await SaveDocumentToPathAsync(document, document.SourcePath, cancellationToken).ConfigureAwait(false);
-    }
-
-    public Task SaveSelectedDocumentAsAsync(string filePath, CancellationToken cancellationToken = default) =>
-        SelectedDocument is { } document ? SaveDocumentAsAsync(document, filePath, cancellationToken) : Task.CompletedTask;
-
-    internal async Task SaveDocumentAsAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken = default)
-    {
-        if (!Documents.Contains(document) || string.IsNullOrWhiteSpace(filePath))
-        {
-            return;
-        }
-
-        await SaveDocumentToPathAsync(document, filePath, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async Task SaveAllDocumentsAsync(CancellationToken cancellationToken = default)
-    {
-        var documents = Documents
-            .Where(document => document.IsDirty && !string.IsNullOrWhiteSpace(document.SourcePath))
-            .ToArray();
-
-        foreach (var document in documents)
-        {
-            await SaveDocumentToPathAsync(document, document.SourcePath!, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (documents.Length > 0)
-        {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                StatusText = $"Saved {documents.Length} document{(documents.Length == 1 ? string.Empty : "s")}.";
-            });
-        }
-    }
-
-    public async Task RevertSelectedDocumentAsync(CancellationToken cancellationToken = default)
-    {
-        var document = SelectedDocument;
-        if (document is null || string.IsNullOrWhiteSpace(document.SourcePath))
-        {
-            return;
-        }
-
-        var text = await _workspaceFileService.ReadAllTextAsync(document.SourcePath, cancellationToken).ConfigureAwait(false);
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            document.LoadPersistedText(text, document.SourcePath);
-            StatusText = $"Reverted {document.Title}.";
-            RefreshFileExplorerDirtyState();
-        });
-    }
-
     public async Task OpenContainingFolderForSelectedDocumentAsync(CancellationToken cancellationToken = default)
     {
         var sourcePath = SelectedDocument?.SourcePath;
@@ -571,74 +516,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Documents.Add(document);
         SelectedDocument = document;
         StatusText = $"Created {title}";
-    }
-
-    private void CloseSelectedDocument()
-    {
-        CloseDocument(SelectedDocument);
-    }
-
-    public void CloseOtherDocuments()
-    {
-        var selected = SelectedDocument;
-        if (selected is null)
-        {
-            return;
-        }
-
-        var others = Documents.Where(document => !ReferenceEquals(document, selected)).ToArray();
-        var blocked = others.Where(document => document.IsDirty).ToArray();
-        if (blocked.Length > 0)
-        {
-            StatusText = $"Save {blocked[0].Title} before closing other documents.";
-            return;
-        }
-
-        foreach (var document in others)
-        {
-            Documents.Remove(document);
-        }
-
-        SelectedDocument = selected;
-        StatusText = others.Length == 0
-            ? $"Only {selected.Title} is open."
-            : $"Closed {others.Length} other document{(others.Length == 1 ? string.Empty : "s")}.";
-    }
-
-    private void CloseDocument(DocumentTabViewModel? document)
-    {
-        if (document is null)
-        {
-            return;
-        }
-
-        if (document.IsDirty)
-        {
-            StatusText = $"Save {document.Title} before closing it.";
-            return;
-        }
-
-        var index = Documents.IndexOf(document);
-        if (index < 0)
-        {
-            return;
-        }
-
-        var wasSelected = ReferenceEquals(SelectedDocument, document);
-        Documents.RemoveAt(index);
-
-        if (Documents.Count == 0)
-        {
-            CreateNewDocument();
-            return;
-        }
-
-        if (wasSelected)
-        {
-            SelectedDocument = Documents[Math.Clamp(index - 1, 0, Documents.Count - 1)];
-        }
-
-        StatusText = $"Closed {document.Title}";
     }
 
     private async Task NewRunspaceAsync()
@@ -2499,6 +2376,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunSingleLineCommand.NotifyCanExecuteChanged();
         NewDocumentCommand.NotifyCanExecuteChanged();
         CloseSelectedDocumentCommand.NotifyCanExecuteChanged();
+        RevertSelectedDocumentCommand.NotifyCanExecuteChanged();
         DebugDocumentCommand.NotifyCanExecuteChanged();
         StartOrContinueDebugCommand.NotifyCanExecuteChanged();
         ParseDocumentCommand.NotifyCanExecuteChanged();
@@ -2542,6 +2420,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private bool CanExecuteAgainstDocument() => SelectedRunspace is not null && SelectedDocument is not null;
 
     private bool CanCloseSelectedDocument() => SelectedDocument is not null;
+
+    private bool CanRevertSelectedDocument() => !string.IsNullOrWhiteSpace(SelectedDocument?.SourcePath);
 
     private bool CanStartOrContinueDebug() =>
         SelectedRunspace is not null &&
@@ -2785,6 +2665,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 RefreshFileExplorerDirtyState();
             }
+
+            if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath) && ReferenceEquals(document, SelectedDocument))
+            {
+                RevertSelectedDocumentCommand.NotifyCanExecuteChanged();
+            }
         };
 
         return document;
@@ -2890,21 +2775,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                 StatusText = $"Could not open {item.Name}: {ex.Message}");
         }
-    }
-
-    private async Task SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken)
-    {
-        var savedText = document.Text;
-        await _workspaceFileService.WriteAllTextAsync(filePath, savedText, cancellationToken).ConfigureAwait(false);
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            document.SourcePath = filePath;
-            document.Title = Path.GetFileName(filePath);
-            document.IsDirty = document.Text != savedText;
-            StatusText = $"Saved {document.Title}";
-            AddSavedFileToExplorer(filePath);
-            RefreshFileExplorerDirtyState();
-        });
     }
 
     private void AddSavedFileToExplorer(string filePath)

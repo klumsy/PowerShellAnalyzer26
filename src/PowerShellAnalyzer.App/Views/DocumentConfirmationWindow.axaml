@@ -1,0 +1,19 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.DocumentConfirmationWindow"
+        Width="380" SizeToContent="Height" CanResize="False"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Title="Unsaved Changes">
+  <StackPanel Margin="16" Spacing="8">
+    <StackPanel Spacing="2">
+      <TextBlock x:Name="DocumentName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="DocumentPath" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <TextBlock x:Name="PromptMessage" TextWrapping="Wrap"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="0,4,0,0">
+      <Button x:Name="SaveChangesButton" Content="Save" Click="OnSaveClick"/>
+      <Button x:Name="DiscardChangesButton" Content="Discard" Click="OnDiscardClick"/>
+      <Button x:Name="CancelChangesButton" Content="Cancel" IsDefault="True" IsCancel="True" Click="OnCancelClick"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

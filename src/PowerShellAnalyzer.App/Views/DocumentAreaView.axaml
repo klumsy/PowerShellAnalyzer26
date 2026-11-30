@@ -8,7 +8,7 @@
           Background="#0A0A0B"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,1,0,0">
-    <TabControl x:DataType="vm:MainWindowViewModel"
+    <TabControl x:Name="DocumentTabs" x:DataType="vm:MainWindowViewModel"
                 Classes="workbench-tabs"
                 FontSize="12"
                 HorizontalContentAlignment="Stretch"
@@ -42,9 +42,8 @@
                          AutomationProperties.Name="Unsaved changes" ToolTip.Tip="Unsaved changes"/>
                 <Button Name="DocumentCloseButton" Classes="workbench icon" MinWidth="16" MinHeight="16"
                         Padding="0" VerticalAlignment="Center" Background="Transparent" Content="×"
-                        AutomationProperties.Name="Close file" ToolTip.Tip="Close file (Ctrl+W)"
-                        Command="{ReflectionBinding DataContext.CloseDocumentCommand, RelativeSource={RelativeSource AncestorType=views:DocumentAreaView}}"
-                        CommandParameter="{Binding}"/>
+                        AutomationProperties.Name="{Binding Title, StringFormat='Close {0}'}" ToolTip.Tip="Close file (Ctrl+W)"
+                        Click="OnDocumentCloseClick"/>
               </StackPanel>
             </Grid>
           </DataTemplate>
