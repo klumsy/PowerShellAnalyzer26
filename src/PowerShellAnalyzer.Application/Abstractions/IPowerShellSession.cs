@@ -29,6 +29,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<AliasExpansion?> GetAliasExpansionAsync(
         string scriptText, int caretOffset, CancellationToken cancellationToken = default);
 
+    Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
+        string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
+        Task.FromResult<CommandSignatureHelp?>(null);
+
     // Uses the engine's stopped frame, not a selected caller. The stop must be the
     // original snapshot from DebuggerStoppedEvent; expired stops return no candidates.
     Task<IReadOnlyList<CompletionItem>> CompletePausedDebuggerAsync(
