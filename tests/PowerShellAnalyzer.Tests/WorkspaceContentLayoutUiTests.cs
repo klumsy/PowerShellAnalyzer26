@@ -49,10 +49,10 @@ public sealed class WorkspaceContentLayoutUiTests
             var transcriptBounds = InCenter(transcript);
             AssertAligned(editorBounds, consoleBounds);
             AssertAligned(editorBounds, InCenter(commandBar));
-            Assert.InRange(editorBounds.Left, 3, 5);
-            Assert.InRange(center.Bounds.Width - editorBounds.Right, 3, 5);
-            Assert.InRange(transcriptBounds.Left - consoleBounds.Left, 1, 3);
-            Assert.InRange(consoleBounds.Right - transcriptBounds.Right, 1, 3);
+            Assert.InRange(editorBounds.Left, 0, 2);
+            Assert.InRange(center.Bounds.Width - editorBounds.Right, 0, 2);
+            Assert.InRange(transcriptBounds.Left - consoleBounds.Left, 0, 1);
+            Assert.InRange(consoleBounds.Right - transcriptBounds.Right, 0, 1);
             Assert.InRange(editorBounds.Top - InCenter(header).Bottom, 0, 2);
             Assert.InRange(InCenter(editor).Top - InCenter(header).Bottom, 0, 3);
             Assert.InRange(InCenter(footer).Top - editorBounds.Bottom, 0, 2);

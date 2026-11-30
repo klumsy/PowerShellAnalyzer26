@@ -166,7 +166,7 @@
     <Grid x:Name="OutputDockGrid" Grid.Row="1" ColumnDefinitions="*,0,0" ClipToBounds="True">
       <TabControl x:Name="ResultTabControl"
                   Classes="workbench-tabs"
-                  Margin="4,2"
+                  Margin="{StaticResource WorkbenchContentInset}"
                   FontSize="12"
                   SelectedIndex="{Binding SelectedRunspace.SelectedWorkspaceTabIndex, Mode=TwoWay}">
         <TabControl.ItemsPanel>
@@ -185,7 +185,7 @@
                   BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                   BorderThickness="1"
                   CornerRadius="4"
-                  Padding="2">
+                  Padding="0">
             <ListBox x:Name="TranscriptHistoryList"
                      Classes="compact-list"
                      Background="Transparent"
@@ -952,7 +952,7 @@
     </Grid>
 
     <Border Grid.Row="2"
-            Padding="4,2"
+            Padding="{StaticResource WorkbenchCommandInset}"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
             BorderThickness="0,1,0,0">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto"

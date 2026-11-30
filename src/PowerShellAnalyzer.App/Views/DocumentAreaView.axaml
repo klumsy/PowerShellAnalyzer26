@@ -4,7 +4,7 @@
              xmlns:views="using:PowerShellAnalyzer.App.Views"
              x:Class="PowerShellAnalyzer.App.Views.DocumentAreaView">
   <Border ClipToBounds="True"
-          Padding="4,0"
+          Padding="{StaticResource WorkbenchContentInset}"
           Background="#0A0A0B"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,1,0,0">
