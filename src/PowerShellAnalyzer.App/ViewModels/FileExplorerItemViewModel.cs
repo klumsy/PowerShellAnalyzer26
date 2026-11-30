@@ -4,11 +4,14 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class FileExplorerItemViewModel : ViewModelBase
 {
+    private readonly string _extension;
+
     public FileExplorerItemViewModel(string name, string fullPath, bool isDirectory, bool hasChildren)
     {
         Name = name;
         FullPath = fullPath;
         IsDirectory = isDirectory;
+        _extension = isDirectory ? string.Empty : Path.GetExtension(name).ToLowerInvariant();
         HasChildren = hasChildren;
 
         if (isDirectory && hasChildren)
@@ -26,6 +29,12 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
     public string FullPath { get; }
 
     public bool IsDirectory { get; }
+
+    public bool IsScript => _extension == ".ps1";
+    public bool IsModule => _extension == ".psm1";
+    public bool IsPowerShellData => _extension == ".psd1";
+    public bool IsStructuredData => _extension is ".json" or ".jsonc" or ".xml" or ".yaml" or ".yml" or ".csv" or ".toml";
+    public bool IsDocumentation => _extension is ".md" or ".rst" or ".txt";
 
     private bool _hasChildren;
 

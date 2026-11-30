@@ -188,6 +188,20 @@ public partial class WorkbenchSidebarView : UserControl
             actions.Add(newScript);
         }
         actions.Add(copyPath);
+        if (viewModel.GetRelativeExplorerPath(item) is { } relativePath)
+        {
+            var workspacePath = viewModel.WorkspaceFolderPath;
+            var copyRelative = new MenuItem { Header = "Copy Relative Path" };
+            copyRelative.Click += async (_, _) =>
+            {
+                if (ReferenceEquals(DataContext, viewModel) && viewModel.WorkspaceFolderPath == workspacePath &&
+                    TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                {
+                    await clipboard.SetTextAsync(relativePath);
+                }
+            };
+            actions.Add(copyRelative);
+        }
         actions.Add(new Separator());
         actions.Add(new MenuItem { Header = "Refresh Explorer", Command = viewModel.RefreshFileExplorerCommand });
 

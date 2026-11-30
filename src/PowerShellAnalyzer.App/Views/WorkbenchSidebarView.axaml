@@ -8,7 +8,13 @@
              ClipToBounds="True">
   <UserControl.Resources>
     <StreamGeometry x:Key="ExplorerFolderIcon">M1,3 H6 L7.5,5 H15 V13 H1 Z M2.5,4.5 V11.5 H13.5 V6.5 H6.7 L5.2,4.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerOpenFolderIcon">M1,3 H6 L7.5,5 H14 V6.5 H6.7 L5.2,4.5 H2.5 V11 L4.5,7.5 H15.5 L12.8,13 H1 Z M5.4,9 L4,11.5 H11.9 L13.1,9 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerFileIcon">M3,1 H9 L13,5 V15 H3 Z M4.5,2.5 V13.5 H11.5 V6 H8 V2.5 Z M9.5,3.5 V4.5 H10.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerScriptIcon">M1,2.5 H15 V13.5 H1 Z M2.5,4 V12 H13.5 V4 Z M4.2,5 L7.8,8 4.2,11 3.3,9.8 5.6,8 3.3,6.2 Z M8.4,9.7 H12 V11 H8.4 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerModuleIcon">M1,2 H12.5 V12.5 H1 Z M2.5,3.5 V11 H11 V3.5 Z M4,6.5 H6 V4.5 H7.5 V6.5 H9.5 V8 H7.5 V10 H6 V8 H4 Z M3.5,13.5 H13.5 V4.5 H15 V15 H3.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerPowerShellDataIcon">M2,2 H14 V14 H2 Z M3.5,3.5 V12.5 H12.5 V3.5 Z M5,5 H7.25 V7.25 H5 Z M8.75,5 H11 V7.25 H8.75 Z M5,8.75 H7.25 V11 H5 Z M8.75,8.75 H11 V11 H8.75 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerStructuredDataIcon">M6.5,2 H4 Q2.5,2 2.5,4 V6 Q2.5,7 1,7 V9 Q2.5,9 2.5,10 V12 Q2.5,14 4,14 H6.5 V12.5 H4.5 Q4,12.5 4,11.5 V10 Q4,8.5 3,8 Q4,7.5 4,6 V4.5 Q4,3.5 4.5,3.5 H6.5 Z M9.5,2 H12 Q13.5,2 13.5,4 V6 Q13.5,7 15,7 V9 Q13.5,9 13.5,10 V12 Q13.5,14 12,14 H9.5 V12.5 H11.5 Q12,12.5 12,11.5 V10 Q12,8.5 13,8 Q12,7.5 12,6 V4.5 Q12,3.5 11.5,3.5 H9.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerDocumentationIcon">M2,1.5 H14 V14.5 H2 Z M3.5,3 V13 H12.5 V3 Z M5,5 H11 V6.5 H5 Z M5,8 H11 V9.5 H5 Z M5,11 H9 V12 H5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerCollapseIcon">M2,3 H14 V13 H2 Z M3.5,4.5 V11.5 H6 V4.5 Z M7.5,4.5 V11.5 H12.5 V4.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerCollapseAllFoldersIcon">M1,4 H12 V14 H1 Z M2.5,5.5 V12.5 H10.5 V5.5 Z M4,8.25 H9 V9.75 H4 Z M5,1 H15 V11 H13.5 V2.5 H5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerRefreshIcon">M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5 L8.5,5 V6.5 H14 V1 H12.5 V4.5 Z</StreamGeometry>
@@ -35,6 +41,29 @@
     <Style Selector="PathIcon.explorer-item-icon.folder">
       <Setter Property="Data" Value="{StaticResource ExplorerFolderIcon}"/>
       <Setter Property="Foreground" Value="#CFB17C"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon.folder.open">
+      <Setter Property="Data" Value="{StaticResource ExplorerOpenFolderIcon}"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon.script">
+      <Setter Property="Data" Value="{StaticResource ExplorerScriptIcon}"/>
+      <Setter Property="Foreground" Value="#90C4EE"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon.module">
+      <Setter Property="Data" Value="{StaticResource ExplorerModuleIcon}"/>
+      <Setter Property="Foreground" Value="#88CFBE"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon.powershell-data">
+      <Setter Property="Data" Value="{StaticResource ExplorerPowerShellDataIcon}"/>
+      <Setter Property="Foreground" Value="#E5B78C"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon.structured">
+      <Setter Property="Data" Value="{StaticResource ExplorerStructuredDataIcon}"/>
+      <Setter Property="Foreground" Value="#B4CA94"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon.documentation">
+      <Setter Property="Data" Value="{StaticResource ExplorerDocumentationIcon}"/>
+      <Setter Property="Foreground" Value="#A8B9CC"/>
     </Style>
     <Style Selector="TextBlock.explorer-item-name">
       <Setter Property="Foreground" Value="#DBE5EF"/>
@@ -131,6 +160,12 @@
                   ToolTip.ShowDelay="550">
               <PathIcon Classes="explorer-item-icon"
                         Classes.folder="{Binding IsDirectory}"
+                        Classes.open="{Binding IsExpanded}"
+                        Classes.script="{Binding IsScript}"
+                        Classes.module="{Binding IsModule}"
+                        Classes.powershell-data="{Binding IsPowerShellData}"
+                        Classes.structured="{Binding IsStructuredData}"
+                        Classes.documentation="{Binding IsDocumentation}"
                         IsVisible="{Binding !IsPlaceholder}"
                         HorizontalAlignment="Left"
                         Width="12" Height="12"/>

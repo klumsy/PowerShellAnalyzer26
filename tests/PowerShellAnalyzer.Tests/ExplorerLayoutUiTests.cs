@@ -71,6 +71,17 @@ public sealed class ExplorerLayoutUiTests
 
             await ClickAsync(shell.Window, alphaLabel, MouseButton.Right);
             await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu?.IsOpen == true);
+            var copyRelative = Assert.Single(Row(firstItem)!.ContextMenu!.Items.OfType<MenuItem>(),
+                menuItem => Equals(menuItem.Header, "Copy Relative Path"));
+            await ClickAsync(Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(copyRelative)), copyRelative);
+            await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu is null);
+            Assert.Equal(Path.Combine("scripts", "alpha.ps1"), await shell.Window.Clipboard!.TryGetTextAsync());
+            Assert.Equal(secondPath, shell.ViewModel.SelectedDocument?.SourcePath);
+            Assert.Null(shell.ViewModel.GetRelativeExplorerPath(new FileExplorerItemViewModel("alpha.ps1",
+                Path.Combine(root.FullName + "-sibling", "alpha.ps1"), false, false)));
+
+            await ClickAsync(shell.Window, alphaLabel, MouseButton.Right);
+            await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu?.IsOpen == true);
             var open = Assert.IsType<MenuItem>(Row(firstItem)!.ContextMenu!.Items[0]);
             Assert.Equal("Open", open.Header);
             var popup = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(open));
@@ -89,6 +100,78 @@ public sealed class ExplorerLayoutUiTests
 
             Task PressAsync(Key key, PhysicalKey physicalKey) => Dispatcher.UIThread.InvokeAsync(() =>
                 shell.Window.KeyPress(key, RawInputModifiers.None, physicalKey, null)).GetTask();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ExplorerFileGlyphsDistinguishKindsWithoutWideningNestedRows()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var root = Directory.CreateTempSubdirectory("psa-explorer-kinds-");
+        try
+        {
+            var examples = root.CreateSubdirectory("Inventory");
+            (string FileName, string? GlyphClass)[] cases =
+            [
+                ("Inventory.PS1", "script"), ("Inventory.psm1", "module"),
+                ("Inventory.psd1", "powershell-data"), ("fleet.json", "structured"),
+                ("README.md", "documentation"), ("seeds.bin", null),
+            ];
+            foreach (var item in cases)
+            {
+                await File.WriteAllTextAsync(Path.Combine(examples.FullName, item.FileName), "# Explorer fixture",
+                    TestContext.Current.CancellationToken);
+            }
+
+            await shell.ViewModel.OpenFolderAsync(root.FullName);
+            var sidebar = UiTestHost.FindRequiredDescendant<WorkbenchSidebarView>(shell.Window, "WorkbenchSidebar");
+            var tree = UiTestHost.FindRequiredDescendant<TreeView>(sidebar, "SidebarExplorerTree");
+            shell.Window.SetSidebarPaneWidth(180);
+            var folder = Assert.Single(shell.ViewModel.FileExplorerItems);
+            await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width == 180 && Icon(folder)?.Bounds.Width == 12);
+            var closed = Assert.IsAssignableFrom<PathIcon>(Icon(folder));
+            var closedData = closed.Data;
+            Assert.NotNull(closedData);
+            Assert.Contains("folder", closed.Classes);
+            await ClickAsync(shell.Window, Assert.Single(VisibleChevrons(tree)));
+            await UiTestHost.WaitForAsync(() => folder.Children.Count == cases.Length &&
+                folder.Children.All(item => Icon(item)?.Bounds.Width == 12));
+            Assert.NotSame(closedData, Icon(folder)!.Data);
+
+            var geometries = new List<Avalonia.Media.Geometry>();
+            foreach (var (fileName, glyphClass) in cases)
+            {
+                var item = Assert.Single(folder.Children, item => item.Name == fileName);
+                var icon = Icon(item)!;
+                if (glyphClass is not null)
+                {
+                    Assert.Contains(glyphClass, icon.Classes);
+                }
+                else
+                {
+                    Assert.Equal("explorer-item-icon", Assert.Single(icon.Classes));
+                }
+                var label = Row(item)!.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(block => block.Classes.Contains("explorer-item-name"));
+                Assert.True(RightEdge(icon, tree) < label.TranslatePoint(default, tree)!.Value.X);
+                Assert.False(Assert.Single(label.TextLayout.TextLines).HasCollapsed);
+                Assert.InRange(RightEdge(label, tree), 0, tree.Bounds.Width + 1);
+                geometries.Add(Assert.IsAssignableFrom<Avalonia.Media.Geometry>(icon.Data));
+            }
+            Assert.Equal(cases.Length, geometries.Distinct().Count());
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "explorer-file-kinds-180.png", shell.ContentRoot)));
+
+            TreeViewItem? Row(FileExplorerItemViewModel item) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+                .FirstOrDefault(row => ReferenceEquals(row.DataContext, item) && row.IsEffectivelyVisible);
+            PathIcon? Icon(FileExplorerItemViewModel item) => Row(item) is { } row
+                ? row.GetVisualDescendants().OfType<PathIcon>().SingleOrDefault(icon =>
+                    icon.Classes.Contains("explorer-item-icon") && icon.IsEffectivelyVisible &&
+                    ReferenceEquals(icon.FindAncestorOfType<TreeViewItem>(), row))
+                : null;
         }
         finally
         {

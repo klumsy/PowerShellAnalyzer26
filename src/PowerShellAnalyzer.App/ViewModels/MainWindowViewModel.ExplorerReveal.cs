@@ -86,6 +86,11 @@ public sealed partial class MainWindowViewModel
             workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && workspacePath == WorkspaceFolderPath;
     }
 
+    internal string? GetRelativeExplorerPath(FileExplorerItemViewModel item) =>
+        item is { IsPlaceholder: false } && GetWorkspaceFileSegments(WorkspaceFolderPath, item.FullPath) is { } segments
+            ? string.Join(Path.DirectorySeparatorChar, segments)
+            : null;
+
     private static string[]? GetWorkspaceFileSegments(string workspacePath, string filePath)
     {
         if (!Path.IsPathFullyQualified(workspacePath) || !Path.IsPathFullyQualified(filePath))
