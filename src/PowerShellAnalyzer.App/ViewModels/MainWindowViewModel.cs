@@ -134,6 +134,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
         StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
         RunToCursorCommand = new AsyncRelayCommand(RunToCursorAsync, CanRunToCursor);
+        ShowNextStatementCommand = new AsyncRelayCommand(
+            ShowNextStatementAsync, CanShowNextStatement, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         DetachDebuggerCommand = new AsyncRelayCommand(DetachDebuggerAsync, CanDetachDebugger);
         EvaluateWatchExpressionCommand = new AsyncRelayCommand(EvaluateWatchExpressionAsync, CanAddOrUpdateWatchExpression);
         EvaluateWatchNowCommand = new AsyncRelayCommand(EvaluateWatchExpressionNowAsync, CanEvaluateWatchNow);
@@ -239,6 +241,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public IAsyncRelayCommand StepOutCommand { get; }
     public IAsyncRelayCommand RunToCursorCommand { get; }
+    public IAsyncRelayCommand ShowNextStatementCommand { get; }
     public IAsyncRelayCommand DetachDebuggerCommand { get; }
 
     public IAsyncRelayCommand EvaluateWatchExpressionCommand { get; }
@@ -712,6 +715,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerPausePending))
             {
                 PauseDebugCommand.NotifyCanExecuteChanged();
+            }
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.IsWatchResumePending) or
+                nameof(RunspaceTabViewModel.PendingDebuggerCommand))
+            {
+                ShowNextStatementCommand.NotifyCanExecuteChanged();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.WatchExpressionInput))
             {
@@ -2624,6 +2632,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepOverCommand.NotifyCanExecuteChanged();
         StepOutCommand.NotifyCanExecuteChanged();
         RunToCursorCommand.NotifyCanExecuteChanged();
+        ShowNextStatementCommand.NotifyCanExecuteChanged();
         DetachDebuggerCommand.NotifyCanExecuteChanged();
         EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
         EvaluateWatchNowCommand.NotifyCanExecuteChanged();

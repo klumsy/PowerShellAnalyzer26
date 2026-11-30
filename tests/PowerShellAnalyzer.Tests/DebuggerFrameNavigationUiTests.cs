@@ -253,7 +253,155 @@ public sealed class DebuggerFrameNavigationUiTests
         Assert.Equal(savedText, await File.ReadAllTextAsync(CallerPath, TestContext.Current.CancellationToken));
     }
 
-    private static Task ClickAsync(Window window, Control control) => Dispatcher.UIThread.InvokeAsync(() =>
+    [AvaloniaFact]
+    public async Task ShowNextStatementReturnsFromCallerAndAnotherTabWithoutChangingTheDebuggerContext()
+    {
+        var sessions = new TestSessions();
+        await using var shell = await LaunchAsync(sessions);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var entry = await OpenEntryWithBreakpointsAsync(vm, sessions[runspace], 2);
+        var menu = shell.Window.FindControl<MenuItem>("ShowNextStatementMenuItem")!;
+        var debugMenu = Assert.IsType<MenuItem>(menu.Parent);
+        var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var button = debugger.FindControl<Button>("ShowNextStatementButton")!;
+        Assert.False(vm.ShowNextStatementCommand.CanExecute(null));
+
+        shell.Window.Width = 1080;
+        shell.Window.Height = 820;
+        shell.Window.SetInspectorPaneWidth(220);
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument is { SourcePath: var path, CurrentExecutionLine: 2 } && path == LeafPath);
+        var leaf = vm.SelectedDocument!;
+        var stop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+        Assert.Equal((2, 5), (stop.Line, stop.Column));
+        var caller = Assert.Single(runspace.CallStackFrames, frame => frame.FrameInfo.ScriptPath == CallerPath);
+        runspace.SelectedCallStackFrame = caller;
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == CallerPath);
+        await ClickAsync(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+        await UiTestHost.WaitForAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Bounds.Width > 0);
+        AssertFitsHorizontally(button, debugger);
+
+        runspace.WatchExpressionInput = "$callerValue";
+        await vm.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        var watch = Assert.Single(runspace.WatchEntries);
+        Assert.Equal("caller-scope", watch.DisplayValue);
+        var watchVersion = watch.WatchRequestVersion;
+        var contextVersion = runspace.WatchContextVersion;
+        var transcript = runspace.ConsoleTranscript;
+        leaf.CaretLine = leaf.CaretColumn = 1;
+        leaf.CaretOffset = 0;
+
+        await ClickAsync(shell.Window, button);
+        await AssertReturnedAsync();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-show-next-statement.png", shell.ContentRoot)));
+
+        vm.SelectedDocument = entry;
+        leaf.CaretLine = leaf.CaretColumn = 1;
+        leaf.CaretOffset = 0;
+        await ClickAsync(shell.Window, debugMenu);
+        await UiTestHost.WaitForAsync(() => debugMenu.IsSubMenuOpen && menu.IsEffectivelyEnabled && menu.Bounds.Width > 0);
+        await ClickAsync(TopLevel.GetTopLevel(menu)!, menu);
+        await AssertReturnedAsync();
+
+        var runningText = leaf.Text;
+        leaf.Text = "# edited before the paused line\n" + runningText;
+        vm.SelectedDocument = entry;
+        await vm.ShowNextStatementCommand.ExecuteAsync(null);
+        Assert.Same(entry, vm.SelectedDocument);
+        Assert.Contains("no longer matches", vm.StatusText);
+        Assert.Equal(stop.StopId, runspace.CurrentDebuggerStop?.StopId);
+        leaf.Text = runningText;
+        await vm.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !vm.ShowNextStatementCommand.CanExecute(null));
+
+        async Task AssertReturnedAsync()
+        {
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(leaf, vm.SelectedDocument) &&
+                shell.Window.GetVisualDescendants().OfType<TextEditor>().Any(editor => editor.IsEffectivelyVisible &&
+                    editor.Text == leaf.Text && editor.TextArea.Caret.Line == stop.Line && editor.TextArea.Caret.Column == stop.Column));
+            Assert.Equal((stop.Line, stop.Column), (leaf.CaretLine, leaf.CaretColumn));
+            Assert.Equal(stop.StopId, runspace.CurrentDebuggerStop?.StopId);
+            Assert.Same(caller, runspace.SelectedCallStackFrame);
+            Assert.Equal(contextVersion, runspace.WatchContextVersion);
+            Assert.Equal(watchVersion, watch.WatchRequestVersion);
+            Assert.Equal("caller-scope", watch.DisplayValue);
+            Assert.Equal(transcript, runspace.ConsoleTranscript);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("matching file")]
+    [InlineData("new stop")]
+    [InlineData("changed file")]
+    [InlineData("missing file")]
+    public async Task ShowNextStatementReopensSourceOnlyWhenItStillMatchesTheExactStop(string change)
+    {
+        var files = new DelayedWorkspaceFiles(LeafPath, skipReads: 1);
+        var sessions = new TestSessions();
+        await using var shell = await LaunchAsync(sessions, files);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(LeafPath, TestContext.Current.CancellationToken);
+        var leaf = vm.SelectedDocument!;
+        var entry = await OpenEntryWithBreakpointsAsync(vm, sessions[runspace], 2, 3);
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => leaf.CurrentExecutionLine == 2);
+        var firstStop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+        vm.SelectedDocument = entry;
+        await vm.CloseDocumentCommand.ExecuteAsync(leaf);
+        Assert.DoesNotContain(leaf, vm.Documents);
+
+        var reveal = vm.ShowNextStatementCommand.ExecuteAsync(null);
+        await files.WaitForReadAsync();
+        Assert.False(reveal.IsCompleted);
+        if (change == "new stop")
+        {
+            await vm.ContinueDebugCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop is { Line: 3 } &&
+                vm.SelectedDocument is { CurrentExecutionLine: 3, CaretLine: 3 } document && document.SourcePath == LeafPath);
+            var secondStop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+            Assert.NotEqual(firstStop.StopId, secondStop.StopId);
+            var nextDocument = vm.SelectedDocument;
+            vm.SelectedDocument = entry;
+            Assert.True(vm.ShowNextStatementCommand.CanExecute(null));
+            await vm.ShowNextStatementCommand.ExecuteAsync(null);
+            Assert.Same(nextDocument, vm.SelectedDocument);
+            var nextStatus = vm.StatusText;
+            await files.ReleaseReadAsync();
+            await reveal;
+            Assert.Same(nextDocument, vm.SelectedDocument);
+            Assert.Equal(3, nextDocument!.CaretLine);
+            Assert.Equal(nextStatus, vm.StatusText);
+            Assert.Equal(secondStop.StopId, runspace.CurrentDebuggerStop?.StopId);
+        }
+        else if (change == "matching file")
+        {
+            await files.ReleaseReadAsync();
+            await reveal;
+            var reopened = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+            Assert.NotSame(leaf, reopened);
+            Assert.Equal(LeafPath, reopened.SourcePath);
+            Assert.Equal((firstStop.Line, firstStop.Column), (reopened.CaretLine, reopened.CaretColumn));
+            Assert.Equal(firstStop.StopId, runspace.CurrentDebuggerStop?.StopId);
+        }
+        else
+        {
+            var previousCaret = entry.CaretOffset;
+            await files.ReleaseReadAsync(missing: change == "missing file", overrideText: "'replacement source'\n");
+            await reveal;
+            Assert.Same(entry, vm.SelectedDocument);
+            Assert.Equal(previousCaret, entry.CaretOffset);
+            Assert.DoesNotContain(vm.Documents, document => document.SourcePath == LeafPath);
+            Assert.Equal(firstStop.StopId, runspace.CurrentDebuggerStop?.StopId);
+            Assert.Contains(change == "missing file" ? "unavailable" : "no longer matches", vm.StatusText);
+        }
+
+        await sessions[runspace].ResumeDebuggerAsync(DebugResumeActionKind.Stop, TestContext.Current.CancellationToken);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+    }
+
+    private static Task ClickAsync(TopLevel window, Control control) => Dispatcher.UIThread.InvokeAsync(() =>
     {
         var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
         window.MouseDown(point, MouseButton.Left);
@@ -431,16 +579,16 @@ public sealed class DebuggerFrameNavigationUiTests
         public ValueTask DisposeAsync() => _manager.DisposeAsync();
     }
 
-    private sealed class DelayedWorkspaceFiles(string pathToDelay) : IWorkspaceFileService
+    private sealed class DelayedWorkspaceFiles(string pathToDelay, int skipReads = 0) : IWorkspaceFileService
     {
         private readonly WorkspaceFileService _files = new();
         private readonly TaskCompletionSource _readStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<string> _delayedRead = new();
-        private int _delayed;
+        private int _reads;
 
         public Task WaitForReadAsync() => _readStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        public async Task ReleaseReadAsync(bool missing = false)
+        public async Task ReleaseReadAsync(bool missing = false, string? overrideText = null)
         {
             if (missing)
             {
@@ -448,7 +596,7 @@ public sealed class DebuggerFrameNavigationUiTests
             }
             else
             {
-                var text = await _files.ReadAllTextAsync(pathToDelay, TestContext.Current.CancellationToken);
+                var text = overrideText ?? await _files.ReadAllTextAsync(pathToDelay, TestContext.Current.CancellationToken);
                 await Task.Run(() => _delayedRead.SetResult(text));
             }
 
@@ -457,7 +605,7 @@ public sealed class DebuggerFrameNavigationUiTests
 
         public Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default)
         {
-            if (filePath == pathToDelay && Interlocked.Exchange(ref _delayed, 1) == 0)
+            if (filePath == pathToDelay && Interlocked.Increment(ref _reads) == skipReads + 1)
             {
                 _readStarted.SetResult();
                 return _delayedRead.Task;

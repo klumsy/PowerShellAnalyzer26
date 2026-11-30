@@ -118,6 +118,11 @@
                     AutomationProperties.Name="Step Out"
                     AutomationProperties.AcceleratorKey="Shift+F11"
                     Command="{Binding StepOutCommand}"/>
+            <Button x:Name="ShowNextStatementButton" Classes="workbench toolbar debugger-action"
+                    Content="Show Next Statement"
+                    ToolTip.Tip="Show the next statement in verified local source without continuing"
+                    IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"
+                    Command="{Binding ShowNextStatementCommand}"/>
           </WrapPanel>
         </StackPanel>
       </Border>

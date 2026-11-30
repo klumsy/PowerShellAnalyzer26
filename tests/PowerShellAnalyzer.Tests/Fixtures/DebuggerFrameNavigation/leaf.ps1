@@ -1,3 +1,3 @@
 $leafValue = 'leaf-scope'
-$leafValue
+    $leafValue
 'leaf-finished'

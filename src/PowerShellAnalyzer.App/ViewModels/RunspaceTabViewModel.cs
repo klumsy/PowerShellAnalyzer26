@@ -149,6 +149,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (_isWatchResumePending != value)
             {
                 _isWatchResumePending = value;
+                OnPropertyChanged(nameof(IsWatchResumePending));
                 OnPropertyChanged(nameof(CanEditBreakpointActions));
             }
         }
@@ -226,7 +227,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     private string _commandText = string.Empty;
 
     internal long CommandTextRevision { get; private set; }
-    internal PendingDebuggerConsoleCommand? PendingDebuggerCommand { get; set; }
+
+    private PendingDebuggerConsoleCommand? _pendingDebuggerCommand;
+    internal PendingDebuggerConsoleCommand? PendingDebuggerCommand
+    {
+        get => _pendingDebuggerCommand;
+        set => SetProperty(ref _pendingDebuggerCommand, value);
+    }
 
     internal void FinishPendingDebuggerCommand(Guid? submissionId = null)
     {

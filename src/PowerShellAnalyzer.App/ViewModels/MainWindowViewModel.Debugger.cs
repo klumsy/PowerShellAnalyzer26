@@ -65,6 +65,37 @@ public sealed partial class MainWindowViewModel
     private static bool MatchesDebuggerStop(DebugStopInfo? current, DebugStopInfo expected) =>
         expected.StopId != 0 ? current?.StopId == expected.StopId : ReferenceEquals(current, expected);
 
+    private bool CanShowNextStatement() => SelectedRunspace is { } runspace &&
+        GetVerifiedPausedStatement(runspace) is not null;
+
+    private Task ShowNextStatementAsync()
+    {
+        if (SelectedRunspace is not { } runspace || GetVerifiedPausedStatement(runspace) is not { } statement)
+        {
+            return Task.CompletedTask;
+        }
+
+        // Do not select a stack frame: that intentionally refreshes its watches.
+        return RevealDebuggerSourceAsync(runspace, statement.Stop, frame: null, statement.Location,
+            ++_debuggerSourceRevision, statement.SourceText);
+    }
+
+    private static (DebugStopInfo Stop, DebuggerSourceLocation Location, string SourceText)? GetVerifiedPausedStatement(
+        RunspaceTabViewModel runspace)
+    {
+        if (runspace is not { IsDebuggerStopped: true, IsWatchResumePending: false, PendingDebuggerCommand: null,
+                CurrentDebuggerStop: { StopId: > 0, Column: > 0, IsAttachedRunspace: false } stop } ||
+            DebuggerSourceLocation.FromStop(stop) is not { } location)
+        {
+            return null;
+        }
+
+        var activeFrame = stop.CallStack.FirstOrDefault(frame => frame.Index == stop.ActiveFrameIndex);
+        return activeFrame is { IsHostInfrastructure: false, DataTips.SourceText: { Length: > 0 } text } &&
+            activeFrame.Line == location.Line && PathsEqual(activeFrame.ScriptPath, location.FilePath)
+            ? (stop, location, text) : null;
+    }
+
     private bool CanRunToCursor() => SelectedDocument is { } document && (SelectedRunspace switch
     {
         { IsBusy: false, IsDebuggerStopped: false } => true,
@@ -362,8 +393,17 @@ public sealed partial class MainWindowViewModel
 
     private async Task RevealDebuggerSourceAsync(
         RunspaceTabViewModel runspace, DebugStopInfo stop, DebuggerCallStackFrameViewModel? frame,
-        DebuggerSourceLocation source, long revision)
+        DebuggerSourceLocation source, long revision, string? expectedSource = null)
     {
+        bool IsCurrent() => revision == _debuggerSourceRevision && ReferenceEquals(SelectedRunspace, runspace) &&
+            MatchesDebuggerStop(runspace.CurrentDebuggerStop, stop) && !runspace.IsWatchResumePending &&
+            (expectedSource is null || (runspace.IsDebuggerStopped && runspace.PendingDebuggerCommand is null));
+
+        if (!IsCurrent())
+        {
+            return;
+        }
+
         if (FindDocumentForPath(source.FilePath) is { } existing)
         {
             ApplyReveal(existing);
@@ -382,8 +422,7 @@ public sealed partial class MainWindowViewModel
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (revision != _debuggerSourceRevision || !ReferenceEquals(SelectedRunspace, runspace) ||
-                !ReferenceEquals(runspace.CurrentDebuggerStop, stop) || runspace.IsWatchResumePending)
+            if (!IsCurrent())
             {
                 return;
             }
@@ -395,6 +434,12 @@ public sealed partial class MainWindowViewModel
                 if (text is null)
                 {
                     frame?.SetSourceAvailable(false);
+                    ReportExplicitReveal("Show Next Statement: the paused source is unavailable.");
+                    return;
+                }
+
+                if (!MatchesExpectedSource(text))
+                {
                     return;
                 }
 
@@ -407,6 +452,11 @@ public sealed partial class MainWindowViewModel
 
         void ApplyReveal(DocumentTabViewModel document)
         {
+            if (!MatchesExpectedSource(document.Text))
+            {
+                return;
+            }
+
             frame?.SetSourceAvailable(true);
             SelectedDocument = document;
             if (!SameDebuggerBuffer(stop, source, document, frame?.FrameInfo))
@@ -415,6 +465,26 @@ public sealed partial class MainWindowViewModel
             }
             MoveCaretToLine(document, source.Line, source.Column);
             document.RevealDebuggerCaret();
+            ReportExplicitReveal($"Showing paused statement at {source.DisplayText}.");
+        }
+
+        bool MatchesExpectedSource(string text)
+        {
+            if (expectedSource is null || string.Equals(expectedSource, text, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            ReportExplicitReveal("Show Next Statement: the editor or file no longer matches the paused source.");
+            return false;
+        }
+
+        void ReportExplicitReveal(string message)
+        {
+            if (expectedSource is not null)
+            {
+                StatusText = runspace.StatusText = message;
+            }
         }
     }
 }

@@ -44,6 +44,7 @@ public sealed class AttachedRunspaceUiTests
             Assert.Contains(runspace.DebuggerLocals, row => row.Name == "childValue" && row.DisplayValue == "41");
             Assert.False(shell.ViewModel.CanOpenQuickWatch);
             Assert.False(shell.ViewModel.ToggleBreakpointCommand.CanExecute(null));
+            Assert.False(shell.ViewModel.ShowNextStatementCommand.CanExecute(null));
             var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
             Assert.True(editor.TextArea.Focus());
             editor.CaretOffset = editor.Document.GetLineByNumber(7).Offset;
@@ -58,6 +59,7 @@ public sealed class AttachedRunspaceUiTests
             await UiTestHost.WaitForAsync(() => runspace.StatusText == "Completion is unavailable in an attached runspace.");
             Click(shell.Window, modeButton);
             await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && debugger.Bounds.Width > 0);
+            Assert.False(debugger.FindControl<Button>("ShowNextStatementButton")!.IsEffectivelyEnabled);
             shell.Window.KeyPress(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
             await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped &&
                 shell.ViewModel.SelectedDocument?.CurrentExecutionLine == 7 &&
@@ -67,6 +69,7 @@ public sealed class AttachedRunspaceUiTests
             command.Text = "'draft stays here'";
             Click(shell.Window, debugMenu);
             await UiTestHost.WaitForAsync(() => debugMenu.IsSubMenuOpen && menuItem.IsEffectivelyEnabled && menuItem.Bounds.Width > 0);
+            Assert.False(shell.Window.FindControl<MenuItem>("ShowNextStatementMenuItem")!.IsEffectivelyEnabled);
             Click(TopLevel.GetTopLevel(menuItem)!, menuItem);
             await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped && !child.IsAttached && child.TailGate.HasEntered);
             Assert.False(child.Invocation.IsCompleted);
