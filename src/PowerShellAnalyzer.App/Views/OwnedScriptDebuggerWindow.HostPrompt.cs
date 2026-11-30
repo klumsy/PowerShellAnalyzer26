@@ -14,7 +14,7 @@ public partial class OwnedScriptDebuggerWindow
     private HostPromptRequest? _displayedHostPrompt;
     private Control? _lastDebuggerFocus;
     private bool _hostPromptHadFocus;
-    private bool _focusHostPromptOnActivation;
+    private HostPromptRequest? _focusOnExplicitShow;
     private int _hostPromptFocusRevision;
 
     private void ConfigureOwnedHostPrompt()
@@ -30,20 +30,39 @@ public partial class OwnedScriptDebuggerWindow
             {
                 _hostPromptFocusRevision++;
                 SyncOwnedHostPrompt();
-                // Only an explicit show may defer focus to the next activation, not background delivery.
-                _focusHostPromptOnActivation = IsVisible && !IsActive && _displayedHostPrompt is not null;
             }
         };
-        Activated += (_, _) =>
-        {
-            if (_focusHostPromptOnActivation && _displayedHostPrompt is { } prompt)
-            {
-                _focusHostPromptOnActivation = false;
-                QueueHostPromptFocus(prompt, FocusManager?.GetFocusedElement());
-            }
-        };
+        Activated += (_, _) => QueueShownHostPromptFocus();
         Deactivated += (_, _) => _hostPromptFocusRevision++;
+        AddHandler(KeyDownEvent, (_, _) => _focusOnExplicitShow = null, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerPressedEvent, (_, _) => _focusOnExplicitShow = null, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(GotFocusEvent, OnDebuggerGotFocus, RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    internal void FocusPendingHostPromptOnShow()
+    {
+        _focusOnExplicitShow = _displayedHostPrompt;
+        QueueShownHostPromptFocus();
+    }
+
+    private void QueueShownHostPromptFocus()
+    {
+        if (!IsActive || _focusOnExplicitShow is not { } prompt)
+        {
+            return;
+        }
+
+        // Native activation can restore the old control after Show. Actual keyboard or pointer
+        // input takes priority, but a native focus restoration does not cancel this explicit Show.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsVisible && IsActive && ReferenceEquals(_focusOnExplicitShow, prompt) &&
+                GetOwnedHostPromptOwner(prompt) is not null && OwnedDebugHostPrompt.IsEffectivelyVisible)
+            {
+                _focusOnExplicitShow = null;
+                OwnedDebugHostPrompt.FocusInput();
+            }
+        }, DispatcherPriority.Background);
     }
 
     private OwnedScriptDebuggerViewModel? GetOwnedHostPromptOwner(HostPromptRequest prompt) =>
@@ -65,7 +84,7 @@ public partial class OwnedScriptDebuggerWindow
         var wasInCard = OwnedDebugHostPrompt.IsKeyboardFocusWithin ||
             _hostPromptHadFocus && (previousFocus is null || ReferenceEquals(previousFocus, this));
         _hostPromptFocusRevision++;
-        _focusHostPromptOnActivation = false;
+        _focusOnExplicitShow = null;
         _hostPromptHadFocus = prompt is not null && wasInCard;
         _displayedHostPromptOwner = owner;
         _displayedHostPrompt = prompt;

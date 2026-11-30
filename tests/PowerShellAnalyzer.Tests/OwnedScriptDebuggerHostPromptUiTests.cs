@@ -19,6 +19,31 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedScriptDebuggerHostPromptUiTests
 {
     [AvaloniaFact]
+    public async Task ClickingSendOnALinePromptRestoresPreviousDebuggerFocus()
+    {
+        using var script = new ScriptFile();
+        var invocation = new PromptInvocation();
+        await using var shell = await LaunchAsync(invocation);
+        var (window, debugger, card) = await StartAsync(shell, script, invocation);
+        var output = window.FindControl<TextBox>("OwnedDebugOutput")!;
+        var input = card.FindControl<TextBox>("HostPromptInput")!;
+        var send = card.FindControl<Button>("HostPromptSend")!;
+        Assert.True(output.Focus());
+        var prompt = new HostPromptRequest(Guid.NewGuid(), HostPromptKind.Text, "Private note", "", [], null);
+        invocation.Request(prompt);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(debugger.PendingHostPrompt, prompt) && input.IsFocused);
+        window.KeyTextInput("reviewed");
+        Assert.True(send.Focus());
+        Click(window, send);
+        await UiTestHost.WaitForAsync(() => debugger.PendingHostPrompt is null && !card.IsEffectivelyVisible);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.True(output.IsFocused);
+        var reply = Assert.Single(invocation.Replies);
+        Assert.Equal(prompt.Id, reply.Id);
+        Assert.Equal(new HostPromptResponse.Line("reviewed"), Assert.IsType<HostPromptResponse.Line>(reply.Response));
+    }
+
+    [AvaloniaFact]
     public async Task SendsBeforeFirstStopAndCancelsTheExactRunningRequestAtCompactSize()
     {
         using var script = new ScriptFile();
@@ -133,6 +158,8 @@ public sealed class OwnedScriptDebuggerHostPromptUiTests
         Assert.True(string.IsNullOrEmpty(input.Text));
 
         Open(shell.Window, "ShowOwnedScriptDebuggerMenuItem");
+        // X11 can restore the tool's previous control after Show, while the prompt focus is queued.
+        Assert.True(window.FindControl<Button>("OwnedDebugHide")!.Focus());
         await UiTestHost.WaitForAsync(() => window.IsVisible && input.IsFocused);
         Assert.Same(window, Assert.Single(shell.Window.OwnedWindows.OfType<OwnedScriptDebuggerWindow>()));
         Assert.Same(prompt, debugger.PendingHostPrompt);

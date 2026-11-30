@@ -59,6 +59,7 @@ public partial class MainWindow
         {
             window.Show(this);
         }
+        window.FocusPendingHostPromptOnShow();
         window.Activate();
     }
 
