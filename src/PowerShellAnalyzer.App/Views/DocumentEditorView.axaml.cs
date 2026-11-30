@@ -670,7 +670,9 @@ public partial class DocumentEditorView : UserControl
             }
 
             var span = completions[0];
-            if (span.ReplacementIndex < 0 || span.ReplacementIndex > text.Length ||
+            // The SDK can return an attached value's span while the caret is
+            // still in the parameter name. Don't offer edits ahead of it.
+            if (span.ReplacementIndex < 0 || span.ReplacementIndex > caret ||
                 span.ReplacementLength < 0 || span.ReplacementLength > text.Length - span.ReplacementIndex)
             {
                 return;

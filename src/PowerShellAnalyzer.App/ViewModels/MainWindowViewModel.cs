@@ -2742,7 +2742,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             suggestion = runspace.CommandSuggestions.FirstOrDefault();
         }
 
-        if (suggestion is null)
+        if (suggestion is null || suggestion.ReplacementIndex > Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length))
         {
             return null;
         }
@@ -3188,7 +3188,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             foreach (var completion in completions)
             {
-                runspace.CommandSuggestions.Add(new CompletionSuggestionViewModel(completion));
+                // A colon-attached value can have a valid span entirely ahead of the caret.
+                if (completion.ReplacementIndex <= cursor)
+                {
+                    runspace.CommandSuggestions.Add(new CompletionSuggestionViewModel(completion));
+                }
             }
 
             runspace.SelectedCommandSuggestion = runspace.CommandSuggestions.FirstOrDefault();
