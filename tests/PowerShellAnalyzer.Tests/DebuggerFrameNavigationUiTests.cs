@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -23,6 +25,145 @@ public sealed class DebuggerFrameNavigationUiTests
     private static readonly string EntryPath = TestPaths.GetFixturePath("DebuggerFrameNavigation", "entry.ps1");
     private static readonly string CallerPath = TestPaths.GetFixturePath("DebuggerFrameNavigation", "caller.ps1");
     private static readonly string LeafPath = TestPaths.GetFixturePath("DebuggerFrameNavigation", "leaf.ps1");
+
+    [AvaloniaFact]
+    public async Task NarrowStoppedInspectorKeepsLongFramesNavigableAndLocalValuesReadable()
+    {
+        var sessions = new TestSessions();
+        await using var shell = await LaunchAsync(sessions);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var path = TestPaths.GetFixturePath("DebuggerFrameNavigation",
+            "stopped-with-a-long-script-name-and-long-function-names.ps1");
+        shell.Window.Width = 1080;
+        shell.Window.Height = 820;
+        shell.Window.SetInspectorPaneWidth(220);
+        await vm.OpenDocumentFromPathAsync(path, TestContext.Current.CancellationToken);
+        Assert.NotNull(await sessions[runspace].ToggleLineBreakpointAsync(path, 3,
+            cancellationToken: TestContext.Current.CancellationToken));
+
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && vm.SelectedDocument?.CurrentExecutionLine == 3);
+        await ClickAsync(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+        var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var stack = debugger.FindControl<ListBox>("CallStackList")!;
+        var grid = debugger.FindControl<DataGrid>("DebuggerLocalsList")!;
+        var button = debugger.FindControl<Button>("ViewLocalValueButton")!;
+        var scroll = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
+        var active = Assert.IsType<DebuggerCallStackFrameViewModel>(runspace.SelectedCallStackFrame);
+        var caller = Assert.Single(runspace.CallStackFrames, frame =>
+            frame.FunctionName == "Invoke-LongNamedCallerForTheNarrowDebuggerInspector");
+        ListBoxItem? FindFrameRow(DebuggerCallStackFrameViewModel frame) => stack.GetVisualDescendants().OfType<ListBoxItem>()
+            .SingleOrDefault(row => ReferenceEquals(row.DataContext, frame) && row.Bounds.Height > 0);
+        await UiTestHost.WaitForAsync(() => stack.IsEffectivelyVisible && stack.Bounds.Width > 0 &&
+            FindFrameRow(active) is not null && FindFrameRow(caller) is not null);
+
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(stack);
+        var activeRow = FindFrameRow(active)!;
+        var callerRow = FindFrameRow(caller)!;
+        Assert.True(BoundsIn(activeRow, viewport).Bottom <= BoundsIn(callerRow, viewport).Top + 1);
+        foreach (var (frame, row) in new[] { (active, activeRow), (caller, callerRow) })
+        {
+            Assert.InRange(BoundsIn(row, viewport).Bottom, 0, viewport.Bounds.Height + 1);
+            var labels = row.GetVisualDescendants().OfType<TextBlock>().ToArray();
+            Assert.Equal(2, labels.Length);
+            Assert.Equal(frame.FunctionName, labels[0].Text);
+            Assert.StartsWith($"Line {frame.FrameInfo.Line}:", labels[1].Text, StringComparison.Ordinal);
+            Assert.All(labels, label =>
+            {
+                Assert.True(Assert.Single(label.TextLayout.TextLines).HasCollapsed);
+                AssertFitsHorizontally(label, row);
+            });
+        }
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-narrow-stopped.png", shell.ContentRoot)));
+
+        var callerLocation = callerRow.GetVisualDescendants().OfType<TextBlock>().Last();
+        var pathTip = Assert.IsType<TextBlock>(ToolTip.GetTip(callerLocation));
+        shell.Window.MouseMove(BoundsIn(callerLocation, shell.Window).Center);
+        await UiTestHost.WaitForAsync(() => ToolTip.GetIsOpen(callerLocation) && pathTip.Bounds.Width > 0);
+        Assert.Equal($"{path}:{caller.FrameInfo.Line}:{caller.FrameInfo.Column}", pathTip.Text);
+        Assert.True(pathTip.TextLayout.TextLines.Count > 1);
+
+        var document = vm.SelectedDocument!;
+        await ClickAsync(shell.Window, activeRow);
+        shell.Window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedCallStackFrame, caller) && document.CaretLine == 9);
+        Assert.True(stack.IsKeyboardFocusWithin);
+        Assert.Equal(3, document.CurrentExecutionLine);
+
+        const string localName = "aaaLongLocalNameForTheNarrowDebuggerInspector";
+        var local = Assert.Single(runspace.DebuggerLocals, item => item.Name == localName);
+        Assert.NotSame(local, runspace.SelectedDebuggerLocal);
+        DataGridRow? FindLocalRow() => grid.GetVisualDescendants().OfType<DataGridRow>().SingleOrDefault(
+            row => ReferenceEquals(row.DataContext, local) && row.Bounds.Height > 0);
+        await UiTestHost.WaitForAsync(() => FindLocalRow() is not null);
+        await ClickAsync(shell.Window, FindLocalRow()!);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedDebuggerLocal, local));
+
+        var inspector = shell.Window.FindControl<Border>("InspectorPane")!;
+        foreach (var width in new[] { 220, 360, 220 })
+        {
+            shell.Window.SetInspectorPaneWidth(width);
+            await UiTestHost.WaitForAsync(() => Math.Abs(inspector.Bounds.Width - width) <= 1 && FindLocalRow() is not null);
+            Assert.True(scroll.Extent.Width <= scroll.Viewport.Width + 1);
+            AssertFitsHorizontally(button, debugger);
+            Assert.Same(local, grid.SelectedItem);
+            Assert.Same(caller, stack.SelectedItem);
+            var cells = FindLocalRow()!.GetVisualDescendants().OfType<DataGridCell>()
+                .Where(cell => cell.Content is TextBlock).OrderBy(cell => BoundsIn(cell, grid).Left).ToArray();
+            Assert.Equal(new[] { localName, local.DisplayValue, "System.String" },
+                cells.Select(cell => Assert.IsType<TextBlock>(cell.Content).Text));
+            Assert.All(cells, cell =>
+            {
+                AssertFitsHorizontally(cell, grid);
+                AssertFitsHorizontally(Assert.IsType<TextBlock>(cell.Content), cell);
+            });
+            for (var index = 1; index < cells.Length; index++)
+            {
+                var previous = BoundsIn(Assert.IsType<TextBlock>(cells[index - 1].Content), grid);
+                var current = BoundsIn(Assert.IsType<TextBlock>(cells[index].Content), grid);
+                Assert.True(previous.Right <= current.Left + 1,
+                    $"Adjacent local labels overlap with a {width}px inspector: {previous} and {current}.");
+            }
+            if (width == 220)
+            {
+                Assert.True(Assert.Single(Assert.IsType<TextBlock>(cells[0].Content).TextLayout.TextLines).HasCollapsed);
+            }
+        }
+
+        Assert.True(button.Focus());
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        var flyout = Assert.IsType<Flyout>(button.Flyout);
+        var details = Assert.IsType<StackPanel>(flyout.Content);
+        var value = Assert.Single(details.Children.OfType<TextBox>());
+        await UiTestHost.WaitForAsync(() => flyout.IsOpen && value.IsFocused);
+        Assert.Equal(new[] { localName, "System.String" }, details.Children.OfType<TextBlock>().Select(label => label.Text));
+        var expectedValue = string.Concat(Enumerable.Repeat("abcdefghij", 16)) + "\ncaller value tail";
+        Assert.Equal(expectedValue, value.Text);
+        Assert.True(value.IsReadOnly);
+        var popup = TopLevel.GetTopLevel(value)!;
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(popup, "debugger-narrow-local-value.png", shell.ContentRoot)));
+        popup.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, null);
+        popup.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
+        Assert.Equal(expectedValue, await popup.Clipboard!.TryGetTextAsync());
+        popup.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && button.IsFocused);
+
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => flyout.IsOpen);
+        await vm.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !button.IsEffectivelyVisible && !flyout.IsOpen);
+    }
+
+    private static Rect BoundsIn(Control child, Control parent) =>
+        new(child.TranslatePoint(default, parent)!.Value, child.Bounds.Size);
+
+    private static void AssertFitsHorizontally(Control child, Control parent)
+    {
+        var bounds = BoundsIn(child, parent);
+        Assert.True(bounds.Width > 0 && bounds.Left >= -1 && bounds.Right <= parent.Bounds.Width + 1,
+            $"{child} spans {bounds.Left} to {bounds.Right} within a control {parent.Bounds.Width} wide.");
+    }
 
     [AvaloniaFact]
     public async Task RevealsUnopenedStopAndCallerWithoutMovingExecutionMarkerOrLosingEdits()

@@ -111,25 +111,26 @@
         <StackPanel Margin="0,6" Spacing="8">
           <StackPanel Spacing="4">
             <Border Classes="debugger-section">
-              <TextBlock Classes="debugger-heading" Text="Call Stack"/>
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <TextBlock Classes="debugger-heading" Text="Call Stack"/>
+                <TextBlock Grid.Column="1"
+                           Classes="debugger-detail"
+                           Text="{Binding SelectedRunspace.SelectedCallStackFrame.Index, StringFormat='Frame {0} selected'}"
+                           IsVisible="{Binding SelectedRunspace.SelectedCallStackFrame, Converter={x:Static ObjectConverters.IsNotNull}}"
+                           ToolTip.Tip="{Binding SelectedRunspace.DebuggerFrameSummary}"
+                           TextAlignment="Right"/>
+              </Grid>
             </Border>
-            <StackPanel Margin="8,0" Spacing="2">
-              <TextBlock Text="{Binding SelectedRunspace.DebuggerFrameSummary}"
-                         Classes="debugger-cell"
-                         FontWeight="SemiBold"
-                         TextWrapping="Wrap"
-                         MaxLines="2"
-                         ToolTip.Tip="{Binding SelectedRunspace.DebuggerFrameSummary}"/>
-              <TextBlock Text="{Binding SelectedRunspace.DebugLocation}"
-                         Classes="debugger-detail debugger-cell"
-                         TextWrapping="Wrap"
-                         MaxLines="2"
-                         ToolTip.Tip="{Binding SelectedRunspace.DebugLocation}"/>
-            </StackPanel>
+            <TextBlock Margin="8,0"
+                       Classes="debugger-detail"
+                       Text="Select a frame to view source and locals."
+                       TextWrapping="Wrap"
+                       IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"/>
             <ListBox x:Name="CallStackList"
                      Margin="6,0"
                      Classes="compact-list debugger-list"
                      AutomationProperties.Name="Call stack"
+                     AutomationProperties.HelpText="Select a frame to view its source and locals."
                      ItemsSource="{Binding SelectedRunspace.CallStackFrames}"
                      SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame}"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -137,12 +138,16 @@
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:DebuggerCallStackFrameViewModel">
                   <StackPanel Spacing="1">
-                    <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding FunctionName}"
+                               Classes="debugger-cell"
+                               FontWeight="SemiBold"
+                               ToolTip.Tip="{Binding FunctionName}"/>
                     <TextBlock Text="{Binding SourceDetail}"
-                               Classes="debugger-detail debugger-cell"
-                               TextWrapping="Wrap"
-                               MaxLines="2"
-                               ToolTip.Tip="{Binding SourceToolTip}"/>
+                               Classes="debugger-detail debugger-cell">
+                      <ToolTip.Tip>
+                        <TextBlock Text="{Binding SourceToolTip}" MaxWidth="340" TextWrapping="Wrap"/>
+                      </ToolTip.Tip>
+                    </TextBlock>
                   </StackPanel>
                 </DataTemplate>
               </ListBox.ItemTemplate>
@@ -151,13 +156,44 @@
 
           <StackPanel Spacing="4">
             <Border Classes="debugger-section">
-              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                <TextBlock Classes="debugger-heading" Text="Locals"/>
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <TextBlock Classes="debugger-heading" Text="Locals" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="1"
                            Text="{Binding SelectedRunspace.DebuggerLocalsSummary}"
                            Classes="debugger-detail"
                            TextAlignment="Right"
+                           VerticalAlignment="Center"
                            TextWrapping="Wrap"/>
+                <Button Grid.Column="2"
+                        x:Name="ViewLocalValueButton"
+                        Classes="workbench toolbar"
+                        Content="View Value"
+                        AutomationProperties.Name="View selected local value"
+                        ToolTip.Tip="Read or copy the selected local's captured value"
+                        IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"
+                        IsEnabled="{Binding SelectedRunspace.SelectedDebuggerLocal, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <Button.Flyout>
+                    <Flyout Placement="LeftEdgeAlignedTop">
+                      <StackPanel Width="300" Spacing="4">
+                        <TextBlock Text="{Binding SelectedRunspace.SelectedDebuggerLocal.Name}"
+                                   Classes="debugger-heading"
+                                   TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding SelectedRunspace.SelectedDebuggerLocal.TypeName}"
+                                   Classes="debugger-detail"
+                                   TextWrapping="Wrap"/>
+                        <TextBox x:Name="LocalValueBox"
+                                 Classes="workbench-input"
+                                 Text="{Binding SelectedRunspace.SelectedDebuggerLocal.DisplayValue, Mode=OneWay}"
+                                 AutomationProperties.Name="Captured local value"
+                                 IsReadOnly="True"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MaxHeight="180"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
               </Grid>
             </Border>
             <DataGrid x:Name="DebuggerLocalsList"

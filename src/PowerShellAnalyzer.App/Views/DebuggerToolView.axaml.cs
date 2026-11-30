@@ -17,6 +17,14 @@ public partial class DebuggerToolView : UserControl
     public DebuggerToolView()
     {
         InitializeComponent();
+        ViewLocalValueButton.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == IsVisibleProperty && !ViewLocalValueButton.IsVisible ||
+                change.Property == IsEnabledProperty && !ViewLocalValueButton.IsEnabled)
+            {
+                ViewLocalValueButton.Flyout?.Hide();
+            }
+        };
         DataContextChanged += (_, _) =>
         {
             if (this.IsAttachedToVisualTree())

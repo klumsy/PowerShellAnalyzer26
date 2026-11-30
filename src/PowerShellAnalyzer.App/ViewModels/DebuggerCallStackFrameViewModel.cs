@@ -8,7 +8,7 @@ public sealed class DebuggerCallStackFrameViewModel : ViewModelBase
     {
         FrameInfo = frameInfo;
         Source = source;
-        _sourceDetail = source is null ? "Source unavailable" : frameInfo.DisplayText;
+        _sourceDetail = source is { } location ? FormatSourceDetail(location) : "Source unavailable";
     }
 
     public DebugCallStackFrameInfo FrameInfo { get; private set; }
@@ -21,7 +21,9 @@ public sealed class DebuggerCallStackFrameViewModel : ViewModelBase
 
     public string Location => Source?.DisplayText ?? "No source location";
 
-    public string SourceToolTip => Source?.FilePath ?? FrameInfo.DisplayText;
+    public string SourceToolTip => Source is { } source
+        ? $"{source.FilePath}:{source.Line}:{source.Column}"
+        : FrameInfo.DisplayText;
 
     public string Summary => $"{FunctionName}  {Location}";
 
@@ -34,7 +36,9 @@ public sealed class DebuggerCallStackFrameViewModel : ViewModelBase
     }
 
     internal void SetSourceAvailable(bool available) =>
-        SourceDetail = available ? FrameInfo.DisplayText : "Source unavailable";
+        SourceDetail = available && Source is { } source ? FormatSourceDetail(source) : "Source unavailable";
+
+    private static string FormatSourceDetail(DebuggerSourceLocation source) => $"Line {source.Line}: {Path.GetFileName(source.FilePath)}";
 
     internal void UpdateScope(DebugCallStackFrameInfo refreshed) =>
         FrameInfo = FrameInfo with { Locals = refreshed.Locals, DataTips = refreshed.DataTips };
