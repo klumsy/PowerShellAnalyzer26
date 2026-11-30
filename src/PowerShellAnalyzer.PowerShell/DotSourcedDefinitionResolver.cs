@@ -7,8 +7,8 @@ namespace PowerShellAnalyzer.PowerShell;
 internal static class DotSourcedDefinitionResolver
 {
     private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    private static readonly Regex SiblingName = new(
-        @"\A/[A-Za-z0-9_][A-Za-z0-9_.-]*\.ps1\z",
+    private static readonly Regex HelperSuffix = new(
+        @"\A(?:/[A-Za-z0-9_](?:[A-Za-z0-9_. -]*[A-Za-z0-9_-])?)*/[A-Za-z0-9_][A-Za-z0-9_. -]*\.ps1\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public static DotSourcedDefinitionLocation? Resolve(DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
@@ -16,31 +16,29 @@ internal static class DotSourcedDefinitionResolver
         if (FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
                 allowLocalDeclarations: false, cancellationToken) is not { } site ||
             request.CaretOffset < site.Name.Extent.StartOffset || request.CaretOffset > site.Name.Extent.EndOffset ||
-            ReadSibling(site, request.OpenScripts, cancellationToken) is not { } sibling)
+            ReadHelper(site, request.OpenScripts, cancellationToken) is not { } helper)
         {
             return null;
         }
 
-        var matches = sibling.Declarations.Where(declaration =>
+        var matches = helper.Declarations.Where(declaration =>
             declaration.Definition.Name.Equals(site.Name.Value, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         return matches is [var match]
-            ? new DotSourcedDefinitionLocation(sibling.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset)
+            ? new DotSourcedDefinitionLocation(helper.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset)
             : null;
     }
-
-    internal static bool MayReferenceSibling(string source) => source.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase);
 
     internal static CallSite? FindCallSite(string workspaceRoot, WorkspaceScriptSnapshot caller, int caret,
         bool allowLocalDeclarations, CancellationToken cancellationToken)
     {
-        if ((uint)caret > (uint)caller.Text.Length || !MayReferenceSibling(caller.Text) ||
+        if ((uint)caret > (uint)caller.Text.Length || !caller.Text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
             NormalizeLocalPath(workspaceRoot) is not { } workspace ||
             NormalizeLocalPath(caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) ||
             ParseScript(caller.Text, out var tokens, out var errors) is not { EndBlock.Statements: [var prologue, _, ..] } script ||
             GetDirectCommand(prologue) is not { InvocationOperator: TokenKind.Dot, CommandElements: [ExpandableStringExpressionAst path] } ||
-            GetSiblingName(path) is not { } sibling)
+            GetHelperRelativePath(path) is not { } relativeHelper)
         {
             return null;
         }
@@ -68,22 +66,24 @@ internal static class DotSourcedDefinitionResolver
             return null;
         }
 
-        var siblingPath = Path.Combine(Path.GetDirectoryName(callerPath)!, sibling);
-        if (Paths.Equals(callerPath, siblingPath) || !IsWithinWorkspace(workspace, siblingPath))
+        var pathFromCaller = relativeHelper.Replace('/', Path.DirectorySeparatorChar);
+        if (NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(callerPath)!, pathFromCaller)) is not { } helperPath ||
+            Paths.Equals(callerPath, helperPath) || !IsWithinWorkspace(workspace, helperPath))
         {
             return null;
         }
 
-        return new(callerPath, siblingPath, script, tokens, command, name, localNames);
+        return new(callerPath, helperPath, relativeHelper, script, tokens, command, name, localNames);
     }
 
-    internal static SiblingScript? ReadSibling(
+    internal static HelperScript? ReadHelper(
         CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots, CancellationToken cancellationToken, bool allowDisk = false)
     {
-        var targets = snapshots.Where(snapshot => Paths.Equals(site.SiblingPath, NormalizeLocalPath(snapshot.SourcePath)))
+        var targets = snapshots.Where(snapshot => Paths.Equals(site.HelperPath, NormalizeLocalPath(snapshot.SourcePath)))
             .Take(2).ToArray();
         cancellationToken.ThrowIfCancellationRequested();
-        if (targets.Length > 1 || targets.Length == 1 && !IsOrdinarySiblingPair(site.CallerPath, site.SiblingPath))
+        if (targets.Length > 1 || targets.Length == 0 && !allowDisk ||
+            !DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken))
         {
             return null;
         }
@@ -91,11 +91,14 @@ internal static class DotSourcedDefinitionResolver
         var target = targets.SingleOrDefault();
         DiskSiblingSource.Stamp? diskVersion = null;
         // A present buffer is authoritative, even if dirty, invalid, or empty.
-        if (target is null && allowDisk && DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken) &&
-            DiskSiblingSource.Read(site.SiblingPath, cancellationToken) is { } disk)
+        if (target is null && DiskSiblingSource.Read(site.HelperPath, cancellationToken) is { } disk)
         {
-            target = new(site.SiblingPath, disk.Text, 0);
+            target = new(site.HelperPath, disk.Text, 0);
             diskVersion = disk.Version;
+        }
+        else if (target is not null && !DiskSiblingSource.IsOrdinaryFile(site.HelperPath, cancellationToken))
+        {
+            return null;
         }
         if (target is null || ParseScript(target.Text, out var tokens, out var errors) is not { EndBlock: { } body } helper)
         {
@@ -124,12 +127,12 @@ internal static class DotSourcedDefinitionResolver
         CommandSignatureContext.IsRootDeclaration(script, definition, name, tokens, errors, script.Extent.EndOffset)
             ? new(definition, name) : null;
 
-    internal sealed record CallSite(string CallerPath, string SiblingPath, ScriptBlockAst Script, Token[] Tokens,
+    internal sealed record CallSite(string CallerPath, string HelperPath, string RelativeHelperPath, ScriptBlockAst Script, Token[] Tokens,
         CommandAst Command, StringConstantExpressionAst Name, IReadOnlySet<string> LocalNames);
 
     internal sealed record Declaration(FunctionDefinitionAst Definition, Token NameToken);
 
-    internal sealed record SiblingScript(WorkspaceScriptSnapshot Snapshot, IReadOnlyList<Declaration> Declarations, DiskSiblingSource.Stamp? DiskVersion);
+    internal sealed record HelperScript(WorkspaceScriptSnapshot Snapshot, IReadOnlyList<Declaration> Declarations, DiskSiblingSource.Stamp? DiskVersion);
 
     private static ScriptBlockAst? ParseScript(string source, out Token[] tokens, out ParseError[] errors)
     {
@@ -145,7 +148,7 @@ internal static class DotSourcedDefinitionResolver
     private static CommandAst? GetDirectCommand(StatementAst statement) =>
         statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;
 
-    private static string? GetSiblingName(ExpandableStringExpressionAst path)
+    private static string? GetHelperRelativePath(ExpandableStringExpressionAst path)
     {
         if (path is not
             {
@@ -156,8 +159,8 @@ internal static class DotSourcedDefinitionResolver
             return null;
         }
 
-        // Check the raw syntax too: no escapes, extra text before the variable,
-        // provider qualifiers, or second path component may reach path handling.
+        // Accept only literal descendant components: no escapes, traversal,
+        // provider qualifiers, or text before the script root.
         var raw = path.Extent.Text.AsSpan();
         var variable = root.Extent.Text.AsSpan();
         if (raw.Length < 2 || raw[0] != '"' || raw[^1] != '"' ||
@@ -169,7 +172,7 @@ internal static class DotSourcedDefinitionResolver
         }
 
         var suffix = raw[(variable.Length + 1)..^1];
-        return SiblingName.IsMatch(suffix) ? suffix[1..].ToString() : null;
+        return suffix.Length <= 4096 && HelperSuffix.IsMatch(suffix) ? suffix[1..].ToString() : null;
     }
 
     private static string? NormalizeLocalPath(string path)
@@ -197,28 +200,5 @@ internal static class DotSourcedDefinitionResolver
         var relative = Path.GetRelativePath(workspace, path);
         return relative is not ("." or "..") && !Path.IsPathRooted(relative) &&
             !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-    }
-
-    private static bool IsOrdinarySiblingPair(string callerPath, string siblingPath)
-    {
-        // Check ancestor metadata in order before looking at either leaf. Reject
-        // links/junctions rather than resolving through them. Never read file contents.
-        var directories = new Stack<string>();
-        for (var parent = Path.GetDirectoryName(callerPath); parent is not null; parent = Path.GetDirectoryName(parent))
-        {
-            directories.Push(parent);
-        }
-
-        try
-        {
-            return directories.All(path =>
-                       (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory) &&
-                (File.GetAttributes(callerPath) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 &&
-                (File.GetAttributes(siblingPath) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return false;
-        }
     }
 }

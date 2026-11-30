@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-// Only used with absolute, canonical sibling paths from the dot-source resolver.
+// Only used with absolute, canonical paths from the dot-source resolver.
 internal static class DiskSiblingSource
 {
     internal const int MaximumBytes = 128 * 1024;

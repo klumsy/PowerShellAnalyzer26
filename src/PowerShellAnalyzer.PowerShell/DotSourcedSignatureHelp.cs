@@ -15,30 +15,30 @@ internal static class DotSourcedSignatureHelp
                 Math.Min(request.CaretOffset, call.EndOffset), allowLocalDeclarations: true, cancellationToken) is not { } site ||
             site.Command.Extent.StartOffset != call.StartOffset || site.Command.Extent.EndOffset != call.EndOffset ||
             site.LocalNames.Contains(context.InvocationName) ||
-            DotSourcedDefinitionResolver.ReadSibling(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } sibling)
+            DotSourcedDefinitionResolver.ReadHelper(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } helper)
         {
             return null;
         }
 
-        var matches = sibling.Declarations.Where(declaration =>
+        var matches = helper.Declarations.Where(declaration =>
             declaration.Definition.Name.Equals(site.Name.Value, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        var source = sibling.DiskVersion is null ? CommandSignatureSource.DotSourcedDraft : CommandSignatureSource.DotSourcedDisk;
+        var source = helper.DiskVersion is null ? CommandSignatureSource.DotSourcedDraft : CommandSignatureSource.DotSourcedDisk;
         return matches is [var match] &&
             DraftFunctionSignature.Read(match.Definition, cancellationToken) is { } signature &&
             StaticCommandSignatures.ProjectDeclaration(match.Definition.Name, signature, context, moduleName: null, source) is { } help
-            ? new(help with { SourceFileName = Path.GetFileName(sibling.Snapshot.SourcePath) },
-                site.CallerPath, site.SiblingPath, sibling.DiskVersion)
+            ? new(help with { SourceFileName = site.RelativeHelperPath },
+                site.CallerPath, site.HelperPath, helper.DiskVersion)
             : null;
     }
 
-    internal sealed record Projection(CommandSignatureHelp Help, string CallerPath, string SiblingPath, DiskSiblingSource.Stamp? DiskVersion)
+    internal sealed record Projection(CommandSignatureHelp Help, string CallerPath, string HelperPath, DiskSiblingSource.Stamp? DiskVersion)
     {
         public CommandSignatureHelp? GetCurrentHelp(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return DiskVersion is not { } version ||
                 DiskSiblingSource.IsOrdinaryFile(CallerPath, cancellationToken) &&
-                DiskSiblingSource.IsCurrent(SiblingPath, version, cancellationToken)
+                DiskSiblingSource.IsCurrent(HelperPath, version, cancellationToken)
                 ? Help : null;
         }
     }

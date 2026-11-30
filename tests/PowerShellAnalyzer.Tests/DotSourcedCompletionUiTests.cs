@@ -23,11 +23,14 @@ public sealed class DotSourcedCompletionUiTests
     private const string Suffix = " # keep the caller suffix";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    [AvaloniaFact]
-    public async Task UnopenedSiblingCompletesInTheEditorAndDoesNotCreateATab()
+    [AvaloniaTheory]
+    [InlineData("Helpers.ps1")]
+    [InlineData("lib/Inventory Tools/Helpers.ps1")]
+    public async Task UnopenedSiblingCompletesInTheEditorAndDoesNotCreateATab(string relativePath)
     {
         using var files = new DotSourcedDefinitionFiles();
-        await File.WriteAllTextAsync(files.Helper, DiskSiblingCompletionTests.Declaration, Token);
+        var helper = NestedHelperPath(files, relativePath);
+        await File.WriteAllTextAsync(helper, DiskSiblingCompletionTests.Declaration, Token);
         var reads = new CountingWorkspaceFiles();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
             services.AddSingleton<IWorkspaceFileService>(reads));
@@ -40,8 +43,9 @@ public sealed class DotSourcedCompletionUiTests
         var readsBefore = reads.ReadCount;
         var runspace = owner.SelectedRunspace!;
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
-        const string command = Import + DiskSiblingCompletionTests.DiskName;
-        const string partial = Import + "Get-WorkspaceD";
+        var import = $". \"$PSScriptRoot/{relativePath}\"\n";
+        var command = import + DiskSiblingCompletionTests.DiskName;
+        var partial = import + "Get-WorkspaceD";
         var (view, editor) = await SetCallerAsync(shell, caller, partial + "Typo" + Suffix, partial.Length);
         ExplicitCompletion(shell.Window);
         await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
@@ -50,19 +54,22 @@ public sealed class DotSourcedCompletionUiTests
         Assert.Equal(command + Suffix, caller.Text);
         Assert.Equal(command.Length, editor.CaretOffset);
 
-        const string parameter = command + " -";
+        var parameter = command + " -";
         await SetCallerAsync(shell, caller, parameter + Suffix, parameter.Length);
         shell.Window.KeyTextInput("D");
         await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants()
             .OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
         Assert.Equal(["-Destination", "-Detail"], view.VisibleCompletionItems);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "dot-sourced-disk-sibling-completion.png", shell.ContentRoot)));
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(shell.Window);
+        Assert.Contains(relativePath, details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window,
+            relativePath.Contains('/') ? "dot-sourced-nested-disk-completion.png" : "dot-sourced-disk-sibling-completion.png", shell.ContentRoot)));
         Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
         Press(shell.Window, Key.Enter, PhysicalKey.Enter);
 
         Assert.Equal(parameter + "Detail" + Suffix, caller.Text);
         Assert.Equal((parameter + "Detail").Length, editor.CaretOffset);
-        Assert.DoesNotContain(owner.Documents, document => document.SourcePath == files.Helper);
+        Assert.DoesNotContain(owner.Documents, document => document.SourcePath == helper);
         Assert.Equal(readsBefore, reads.ReadCount);
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
         Assert.False(File.Exists(files.ExecutedMarker));
@@ -117,8 +124,10 @@ public sealed class DotSourcedCompletionUiTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task InsertsNamesAndParametersFromDirtySiblingWithoutOpeningOrRunningScripts()
+    [AvaloniaTheory]
+    [InlineData("Helpers.ps1")]
+    [InlineData("lib/Inventory Tools/Helpers.ps1")]
+    public async Task InsertsNamesAndParametersFromDirtySiblingWithoutOpeningOrRunningScripts(string relativePath)
     {
         using var files = new DotSourcedDefinitionFiles();
         var reads = new CountingWorkspaceFiles();
@@ -127,28 +136,37 @@ public sealed class DotSourcedCompletionUiTests
         shell.Window.Width = 1080;
         shell.Window.Height = 760;
         var owner = shell.ViewModel;
-        var (caller, sibling) = await OpenPairAsync(shell, files);
+        var helper = NestedHelperPath(files, relativePath);
+        if (helper != files.Helper)
+        {
+            File.Copy(files.Helper, helper);
+        }
+        var (caller, sibling) = await OpenPairAsync(shell, files, helper);
         sibling.Text = files.DirtyHelper.Replace("param($Name)", "param([string]$Name, [string]$Note)", StringComparison.Ordinal);
         var readCount = reads.ReadCount;
         var runspace = owner.SelectedRunspace!;
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
-        var (view, editor) = await SetCallerAsync(shell, caller, Query + "Typo -Name demo" + Suffix, Query.Length);
+        var import = $". \"$PSScriptRoot/{relativePath}\"\n";
+        var query = import + "Get-WorkspaceW";
+        var command = import + "Get-WorkspaceWidget";
+        var (view, editor) = await SetCallerAsync(shell, caller, query + "Typo -Name demo" + Suffix, query.Length);
         ExplicitCompletion(shell.Window);
         await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
         Assert.Equal(["Get-WorkspaceWidget"], view.VisibleCompletionItems);
         Press(shell.Window, Key.Tab, PhysicalKey.Tab);
-        Assert.Equal(Import + "Get-WorkspaceWidget -Name demo" + Suffix, caller.Text);
-        Assert.Equal((Import + "Get-WorkspaceWidget").Length, editor.CaretOffset);
+        Assert.Equal(command + " -Name demo" + Suffix, caller.Text);
+        Assert.Equal(command.Length, editor.CaretOffset);
 
-        const string prefix = Import + "Get-WorkspaceWidget -";
+        var prefix = command + " -";
         await SetCallerAsync(shell, caller, prefix + Suffix, prefix.Length);
         shell.Window.KeyTextInput("N");
         await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants()
             .OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
         Assert.Equal(["-Name", "-Note"], view.VisibleCompletionItems);
         var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(shell.Window);
-        Assert.Contains("Helpers.ps1", details.FindControl<TextBlock>("CandidateDetails")!.Text);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "dot-sourced-completion.png", shell.ContentRoot)));
+        Assert.Contains(relativePath, details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window,
+            relativePath.Contains('/') ? "dot-sourced-nested-draft-completion.png" : "dot-sourced-completion.png", shell.ContentRoot)));
 
         Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
         Press(shell.Window, Key.Enter, PhysicalKey.Enter);
@@ -161,6 +179,24 @@ public sealed class DotSourcedCompletionUiTests
         Assert.Equal(readCount, reads.ReadCount);
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
         Assert.False(File.Exists(files.ExecutedMarker));
+
+        if (relativePath.Contains('/'))
+        {
+            var signatureText = command + " -Note ";
+            await SetCallerAsync(shell, caller, signatureText + Suffix, signatureText.Length);
+            Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+            await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+                label.Name == "SignatureOrigin" && label.IsEffectivelyVisible && label.Text == "Dot-sourced draft | " + relativePath));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "dot-sourced-nested-signature.png", shell.ContentRoot)));
+
+            Press(shell.Window, Key.Escape, PhysicalKey.Escape);
+            editor.CaretOffset = import.Length + 2;
+            Press(shell.Window, Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(owner.SelectedDocument, sibling));
+            Assert.Equal(sibling.Text.IndexOf("Get-WorkspaceWidget", StringComparison.Ordinal), sibling.CaretOffset);
+            Assert.Equal(readCount, reads.ReadCount);
+            Assert.False(File.Exists(files.ExecutedMarker));
+        }
     }
 
     [AvaloniaFact]
@@ -266,14 +302,21 @@ public sealed class DotSourcedCompletionUiTests
         Import.Length, Query.Length - Import.Length, CompletionKind.Command);
 
     private static async Task<(DocumentTabViewModel Caller, DocumentTabViewModel Sibling)> OpenPairAsync(
-        UiShellHandle shell, DotSourcedDefinitionFiles files)
+        UiShellHandle shell, DotSourcedDefinitionFiles files, string? helper = null)
     {
         var owner = shell.ViewModel;
         await owner.OpenFolderAsync(files.Workspace, Token);
-        await owner.OpenDocumentFromPathAsync(files.Helper, Token);
+        await owner.OpenDocumentFromPathAsync(helper ?? files.Helper, Token);
         var sibling = owner.SelectedDocument!;
         await owner.OpenDocumentFromPathAsync(files.Main, Token);
         return (owner.SelectedDocument!, sibling);
+    }
+
+    private static string NestedHelperPath(DotSourcedDefinitionFiles files, string relativePath)
+    {
+        var path = Path.Combine(files.Workspace, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return path;
     }
 
     private static async Task<(DocumentEditorView View, TextEditor Editor)> SetCallerAsync(

@@ -16,7 +16,7 @@ internal static class DotSourcedCompletion
             !ReferenceEquals(slot.Command, site.Command) ||
             slot.Kind == EditorDraftCompletion.SlotKind.ParameterName && EditorDraftScope.HasUncertainParameters(site.Command) ||
             !EditorDraftCompletion.HasCompatibleSpan(slot, baseline) ||
-            DotSourcedDefinitionResolver.ReadSibling(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } sibling)
+            DotSourcedDefinitionResolver.ReadHelper(site, request.OpenScripts, cancellationToken, allowDisk: true) is not { } helper)
         {
             return baseline;
         }
@@ -24,8 +24,8 @@ internal static class DotSourcedCompletion
         var usingCommandName = slot.Kind == EditorDraftCompletion.SlotKind.CommandName;
         var seen = baseline.Select(item => item.CompletionText).ToHashSet(Names);
         var additions = new List<CompletionItem>();
-        var fileName = Path.GetFileName(sibling.Snapshot.SourcePath);
-        foreach (var group in sibling.Declarations.Where(declaration => slot.Matches(declaration.Definition.Name))
+        var helperPath = site.RelativeHelperPath;
+        foreach (var group in helper.Declarations.Where(declaration => slot.Matches(declaration.Definition.Name))
             .GroupBy(declaration => declaration.Definition.Name, Names))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -37,20 +37,20 @@ internal static class DotSourcedCompletion
 
             if (usingCommandName)
             {
-                Add(declaration.NameToken.Text, declaration.NameToken.Text, $"Dot-sourced function in {fileName}", CompletionKind.Command);
+                Add(declaration.NameToken.Text, declaration.NameToken.Text, $"Dot-sourced function in {helperPath}", CompletionKind.Command);
             }
             else
             {
                 foreach (var parameter in EditorDraftCompletion.MatchDeclaredParameters(declaration.Definition, slot, cancellationToken))
                 {
-                    Add("-" + parameter, parameter, $"Declared parameter of {group.Key} in {fileName}", CompletionKind.ParameterName);
+                    Add("-" + parameter, parameter, $"Declared parameter of {group.Key} in {helperPath}", CompletionKind.ParameterName);
                 }
             }
         }
 
-        if (additions.Count == 0 || sibling.DiskVersion is { } version &&
+        if (additions.Count == 0 || helper.DiskVersion is { } version &&
             (!DiskSiblingSource.IsOrdinaryFile(site.CallerPath, cancellationToken) ||
-             !DiskSiblingSource.IsCurrent(site.SiblingPath, version, cancellationToken)))
+             !DiskSiblingSource.IsCurrent(site.HelperPath, version, cancellationToken)))
         {
             return baseline;
         }

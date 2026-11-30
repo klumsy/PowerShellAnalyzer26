@@ -14,7 +14,7 @@ public partial class DocumentEditorView
         Action invalidate)
     {
         // No parser or filesystem work on the UI thread. The runtime resolver
-        // proves the dot-source and selects just its exact sibling snapshot.
+        // proves the dot-source and selects just its exact helper snapshot.
         if (!text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
             !Path.IsPathFullyQualified(owner.WorkspaceFolderPath) ||
             caller.SourcePath is not { } callerPath || !Path.IsPathFullyQualified(callerPath) ||
@@ -25,9 +25,10 @@ public partial class DocumentEditorView
         }
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var prefix = Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar;
         var siblings = owner.Documents.Where(document => !ReferenceEquals(document, caller) &&
                 document.SourcePath is { } path && path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(Path.GetDirectoryName(path), directory, comparison))
+                path.StartsWith(prefix, comparison))
             .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))
             .ToArray();
         return new WorkspaceIntelliSenseContext(owner, runspace, caller, text, caret, siblings, invalidate);
