@@ -54,10 +54,15 @@ public sealed class CommandTextEditServiceTests
     [Theory]
     [InlineData(CompletionKind.Method, 0, "(1) | Out-String", "Substring(1) | Out-String")]
     [InlineData(CompletionKind.Method, 0, " | Out-String", "Substring( | Out-String")]
-    [InlineData(CompletionKind.Method, 0, " (1)", "Substring( (1)")]
+    [InlineData(CompletionKind.Method, 0, " (1)", "Substring(1)")]
+    [InlineData(CompletionKind.Method, 0, " \t(1) | Out-String # keep", "Substring(1) | Out-String # keep")]
+    [InlineData(CompletionKind.Method, 0, " \n(1)", "Substring( \n(1)")]
+    [InlineData(CompletionKind.Method, 0, " <# boundary #> (1)", "Substring( <# boundary #> (1)")]
     [InlineData(CompletionKind.Method, -1, "(1)", "Substring((1)")]
+    [InlineData(CompletionKind.Method, -1, " (1)", "Substring( (1)")]
     [InlineData(CompletionKind.Text, 0, "(1)", "Substring((1)")]
-    public void ReusesAnAdjacentOpenerOnlyForAnExactMethodSpan(
+    [InlineData(CompletionKind.Text, 0, " (1)", "Substring( (1)")]
+    public void ReusesAnOpenerOnTheSameLineOnlyForAnExactMethodSpan(
         CompletionKind kind, int replacementIndex, string suffix, string expected)
     {
         var item = new CompletionItem("Substring(", "Substring", "Method", replacementIndex, 3, kind);

@@ -13,15 +13,19 @@ public sealed class MethodCompletionAcceptanceUiTests
 {
     [AvaloniaTheory]
     [InlineData("[string]::IsNullOr^Empty('') | Out-String # keep", "IsNullOrEmpty", "IsNullOrEmpty(",
-        "[string]::IsNullOrEmpty(^'') | Out-String # keep", true)]
+        "[string]::IsNullOrEmpty(^'') | Out-String # keep", "editor-method-completion-opener.png")]
     [InlineData("([string]29).Sub^(1) | Out-String # keep", "Sub", "Substring(",
-        "([string]29).Substring(^1) | Out-String # keep", false)]
+        "([string]29).Substring(^1) | Out-String # keep", null)]
+    [InlineData("('abc').Su^ (1) | Out-String # keep", "Su", "Substring(",
+        "('abc').Substring(^1) | Out-String # keep", "editor-method-completion-space-opener.png")]
+    [InlineData("('abc').Su^\t(1) | Out-String # keep", "Su", "Substring(",
+        "('abc').Substring(^1) | Out-String # keep", null)]
     [InlineData("[string]::IsNullOrE^ | Out-String # keep", "IsNullOrE", "IsNullOrEmpty(",
-        "[string]::IsNullOrEmpty(^ | Out-String # keep", false)]
+        "[string]::IsNullOrEmpty(^ | Out-String # keep", null)]
     [InlineData("[string]::IsNullOr^('') | Out-String", "IsNullOr", "IsNullOrWhiteSpace(",
-        "[string]::IsNullOrWhiteSpace(^'') | Out-String", false)]
+        "[string]::IsNullOrWhiteSpace(^'') | Out-String", null)]
     public async Task TabAcceptsAnUnmodifiedNativeMethodRowOnBothSurfaces(
-        string marked, string replacedToken, string selectedText, string expectedMarked, bool capture)
+        string marked, string replacedToken, string selectedText, string expectedMarked, string? screenshot)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         shell.Window.Width = 1080;
@@ -52,9 +56,9 @@ public sealed class MethodCompletionAcceptanceUiTests
         Assert.Equal(expectedCaret, document.CaretOffset);
         Assert.Equal(expectedCaret, editor.CaretOffset);
         Assert.False(view.IsCompletionWindowOpen);
-        if (capture)
+        if (screenshot is not null)
         {
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-method-completion-opener.png", shell.ContentRoot)));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, screenshot, shell.ContentRoot)));
         }
 
         Assert.True(commandBox.Focus());

@@ -33,13 +33,11 @@ public sealed class CommandTextEditService : ICommandTextEditService
             replacementLength = caret - start;
         }
 
-        var end = start + replacementLength;
-        var insertion = CompletionInsertion.Plan(completion, start, replacementLength,
-            end < commandText.Length ? commandText[end] : null);
+        var insertion = CompletionInsertion.Plan(completion, start, replacementLength, commandText.Length, index => commandText[index]);
         var updated = string.Concat(
             commandText.AsSpan(0, start),
             insertion.Text,
-            commandText.AsSpan(end));
+            commandText.AsSpan(start + replacementLength + insertion.FollowingCharactersToReplace));
 
         return new CommandTextEditResult(updated, insertion.CaretIndex);
     }

@@ -40,11 +40,9 @@ internal sealed class EditorCompletionData : ICompletionData
 
         var offset = completionSegment.Offset;
         var length = completionSegment.Length;
-        var end = offset + length;
         var document = textArea.Document;
-        var insertion = CompletionInsertion.Plan(Candidate.Item, offset, length,
-            end < document.TextLength ? document.GetCharAt(end) : null);
-        document.Replace(offset, length, insertion.Text);
+        var insertion = CompletionInsertion.Plan(Candidate.Item, offset, length, document.TextLength, document.GetCharAt);
+        document.Replace(offset, length + insertion.FollowingCharactersToReplace, insertion.Text);
         textArea.Caret.Offset = insertion.CaretIndex;
     }
 }
