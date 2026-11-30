@@ -4,8 +4,7 @@
              xmlns:avaloniaEdit="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
              x:Class="PowerShellAnalyzer.App.Views.DocumentEditorView"
              x:DataType="vm:DocumentTabViewModel">
-  <Border MinHeight="300"
-          Padding="6"
+  <Border Padding="6"
           Background="#05070A">
     <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
@@ -162,7 +161,7 @@
         </Grid>
       </Border>
 
-      <Border Grid.Row="3"
+      <Border x:Name="EditorDebugBanner" Grid.Row="3"
               IsVisible="{Binding HasCurrentExecutionLine}"
               Padding="6,4"
               Background="#132235"
@@ -175,15 +174,13 @@
                    TextWrapping="Wrap"/>
       </Border>
 
-      <Border Grid.Row="4"
-              MinHeight="240"
+      <Border x:Name="EditorSurface" Grid.Row="4"
               Background="#0B1020"
               BorderBrush="#2A3446"
               BorderThickness="1"
               CornerRadius="6"
               Padding="2">
         <avaloniaEdit:TextEditor x:Name="Editor"
-                                 MinHeight="236"
                                  HorizontalAlignment="Stretch"
                                  VerticalAlignment="Stretch"
                                  ShowLineNumbers="True"

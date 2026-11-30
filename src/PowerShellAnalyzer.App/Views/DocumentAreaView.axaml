@@ -3,7 +3,7 @@
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
              xmlns:views="using:PowerShellAnalyzer.App.Views"
              x:Class="PowerShellAnalyzer.App.Views.DocumentAreaView">
-  <Border MinHeight="320"
+  <Border ClipToBounds="True"
           Padding="0,2,0,0"
           Background="#0A0A0B"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"

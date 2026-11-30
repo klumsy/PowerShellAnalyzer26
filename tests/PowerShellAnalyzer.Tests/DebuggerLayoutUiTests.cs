@@ -47,6 +47,15 @@ public sealed class DebuggerLayoutUiTests
 
         shell.Window.KeyPress(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 8 && view.IsEffectivelyVisible);
+        var debuggerBanner = UiTestHost.FindRequiredDescendant<Border>(shell.Window, "EditorDebugBanner");
+        var editorSurface = UiTestHost.FindRequiredDescendant<Border>(shell.Window, "EditorSurface");
+        var statusBar = shell.Window.FindControl<Border>("MainStatusBar")!;
+        await UiTestHost.WaitForAsync(() => debuggerBanner.IsEffectivelyVisible && debuggerBanner.Bounds.Height > 0);
+        var bannerBottom = debuggerBanner.TranslatePoint(default, shell.Window)!.Value.Y + debuggerBanner.Bounds.Height;
+        var editorTop = editorSurface.TranslatePoint(default, shell.Window)!.Value.Y;
+        var statusTop = statusBar.TranslatePoint(default, shell.Window)!.Value.Y;
+        Assert.InRange(bannerBottom, 0, editorTop);
+        Assert.InRange(editorSurface.Bounds.Height, 100, statusTop - editorTop + 1);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-step-over-220.png", shell.ContentRoot)));
 
         shell.Window.KeyPress(Key.F5, RawInputModifiers.Shift, PhysicalKey.F5, null);
