@@ -196,7 +196,7 @@
             <Border Classes="debugger-section">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                 <TextBlock Classes="debugger-heading" Text="Locals" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1"
+                <TextBlock Grid.Column="1" x:Name="DebuggerLocalsCount"
                            Text="{Binding SelectedRunspace.DebuggerLocalsSummary}"
                            Classes="debugger-detail"
                            TextAlignment="Right"
@@ -252,18 +252,35 @@
                 </Button>
               </Grid>
             </Border>
+            <Grid x:Name="DebuggerLocalFilters" Margin="6,0" ColumnDefinitions="*,Auto" ColumnSpacing="4"
+                  IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}">
+              <TextBox x:Name="DebuggerLocalFilterBox" Classes="workbench-input"
+                       Text="{Binding SelectedRunspace.DebuggerLocalFilter, Mode=TwoWay}"
+                       PlaceholderText="Filter locals" AutomationProperties.Name="Filter locals by name or type"
+                       ToolTip.Tip="Filter captured local names or types. Press Esc to clear." KeyDown="OnDebuggerLocalFilterKeyDown"/>
+              <ToggleButton x:Name="ChangedDebuggerLocalsButton" Grid.Column="1" Classes="workbench toolbar"
+                            IsChecked="{Binding SelectedRunspace.ShowChangedDebuggerLocals, Mode=TwoWay}"
+                            Content="Changed" VerticalAlignment="Center"
+                            AutomationProperties.Name="Show only new or changed locals"
+                            ToolTip.Tip="Show only locals that are new or changed since the previous stop"/>
+            </Grid>
+            <TextBlock x:Name="NoMatchingDebuggerLocals" Margin="8,1" Classes="debugger-detail"
+                       Text="No matching locals." TextWrapping="Wrap"
+                       IsVisible="{Binding SelectedRunspace.HasNoMatchingDebuggerLocals}"/>
             <DataGrid x:Name="DebuggerLocalsList"
                       Margin="6,0"
                       Classes="compact-grid"
                       AutomationProperties.Name="Debugger locals"
-                      ItemsSource="{Binding SelectedRunspace.DebuggerLocals}"
+                      IsVisible="{Binding !SelectedRunspace.HasNoMatchingDebuggerLocals}"
+                      ItemsSource="{Binding SelectedRunspace.DebuggerLocalRows}"
                       SelectedItem="{Binding SelectedRunspace.SelectedDebuggerLocal}"
                       AutoGenerateColumns="False"
                       IsReadOnly="True"
                       HeadersVisibility="Column"
+                      SizeChanged="OnLocalsGridSizeChanged"
                       MaxHeight="160">
               <DataGrid.Columns>
-                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" MinWidth="48"/>
+                <DataGridTextColumn x:DataType="vm:DebuggerVariableViewModel" Header="Name" Binding="{Binding Name}" Width="*" MinWidth="48"/>
                 <DataGridTemplateColumn Header="Value" SortMemberPath="DisplayValue" Width="1.4*" MinWidth="48">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="vm:DebuggerVariableViewModel">
@@ -279,7 +296,8 @@
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="*" MinWidth="42"/>
+                <DataGridTextColumn x:DataType="vm:DebuggerVariableViewModel" Header="Type" Tag="secondary"
+                                    Binding="{Binding TypeName}" Width="*" MinWidth="65"/>
               </DataGrid.Columns>
             </DataGrid>
           </StackPanel>

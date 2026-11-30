@@ -1781,7 +1781,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.DebugLocation = debugResume.RunToCursorLine is { } cursorLine
                     ? $"Running to line {cursorLine}." : $"Debugger resumed: {debugResume.Action}.";
                 runspace.StatusText = runspace.DebugLocation;
-                runspace.DebuggerLocals.Clear();
+                runspace.ReplaceDebuggerLocals([]);
                 runspace.SetCallStackFrames([]);
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
@@ -1807,7 +1807,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     ? "Execution stopped."
                     : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.");
                 runspace.ClearProgress();
-                runspace.DebuggerLocals.Clear();
+                runspace.ReplaceDebuggerLocals([]);
                 runspace.SetCallStackFrames([]);
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
@@ -1935,19 +1935,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void PopulateDebuggerLocals(RunspaceTabViewModel runspace, IReadOnlyList<DebugVariableInfo> locals)
     {
         var selectedTarget = runspace.SelectedInspectorTarget;
-        runspace.DebuggerLocals.Clear();
-
-        foreach (var local in locals)
-        {
-            runspace.DebuggerLocals.Add(new DebuggerVariableViewModel(local));
-        }
+        runspace.ReplaceDebuggerLocals(locals);
+        var visibleLocals = runspace.DebuggerLocalRows;
 
         // Keep explicit inspector targets across a frame refresh. Restore this frame's
         // previously selected local if the Debug Console refreshed its variable value.
         runspace.SelectedDebuggerLocal = selectedTarget is { SourceKind: "Debugger local", DebuggerScope: { } scope } &&
             ReferenceEquals(scope.Stop, runspace.CurrentDebuggerStop) && scope.FrameIndex == GetSelectedDebuggerFrameIndex(runspace)
-            ? runspace.DebuggerLocals.FirstOrDefault(local => local.Name == selectedTarget.DetailText)
-            : selectedTarget is null ? runspace.DebuggerLocals.FirstOrDefault(
+            ? visibleLocals.FirstOrDefault(local => local.Name == selectedTarget.DetailText)
+            : selectedTarget is null ? visibleLocals.FirstOrDefault(
                 static local => !local.VariableInfo.IsTypeOnly && local.RawValue is not PSObject) : null;
         if (runspace.SelectedDebuggerLocal is null)
         {
@@ -2095,7 +2091,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void UpdateInspectorFromDebuggerLocal(RunspaceTabViewModel runspace)
     {
-        if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending ||
+        if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending || runspace.IsApplyingDebuggerLocalProjection ||
             runspace.CurrentDebuggerStop is not { } stop || runspace.SelectedDebuggerLocal is not { } local ||
             !runspace.DebuggerLocals.Contains(local) ||
             !(runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? stop.Locals)

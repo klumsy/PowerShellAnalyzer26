@@ -24,10 +24,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
         HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
         InspectorTargets.CollectionChanged += OnInspectorTargetsChanged;
-        DebuggerLocals.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(DebuggerLocalsSummary));
-        };
         WatchEntries.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(DebuggerWatchSummary));
@@ -140,8 +136,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal bool IsApplyingDebuggerStop { get; set; }
 
     internal bool IsWatchResumePending { get; set; }
-
-    public ObservableCollection<DebuggerVariableViewModel> DebuggerLocals { get; } = [];
 
     public ObservableCollection<string> ActiveBreakpoints { get; } = [];
 
@@ -469,9 +463,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         SelectedCallStackFrame is null
             ? "No frame selected."
             : $"Frame {SelectedCallStackFrame.Index}: {SelectedCallStackFrame.Summary}";
-
-    public string DebuggerLocalsSummary =>
-        $"{DebuggerLocals.Count} local{(DebuggerLocals.Count == 1 ? string.Empty : "s")}";
 
     public string DebuggerWatchSummary =>
         $"{WatchEntries.Count} watch expression{(WatchEntries.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned";
@@ -884,6 +875,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(DebuggerStateSummary));
                 OnPropertyChanged(nameof(DebuggerFooterStatus));
                 OnPropertyChanged(nameof(WatchInteractionHint));
+                NotifyDebuggerLocalRowsChanged();
             }
         }
     }
@@ -901,13 +893,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public DebuggerVariableViewModel? SelectedDebuggerLocal
     {
         get => _selectedDebuggerLocal;
-        set
-        {
-            if (SetProperty(ref _selectedDebuggerLocal, value))
-            {
-                OnPropertyChanged(nameof(DebuggerLocalsSummary));
-            }
-        }
+        set => SetProperty(ref _selectedDebuggerLocal, value);
     }
 
     private DebuggerWatchEntryViewModel? _selectedWatchEntry;

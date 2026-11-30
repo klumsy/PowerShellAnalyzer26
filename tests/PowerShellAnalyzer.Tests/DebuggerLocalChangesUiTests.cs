@@ -15,6 +15,93 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerLocalChangesUiTests
 {
     [AvaloniaFact]
+    public async Task NarrowLocalFiltersKeepTheExactSnapshotAndNeverRetargetProperties()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1080;
+        window.Height = 850;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(vm.Runspaces);
+        var path = DebuggerLocalChangesTests.ScriptPath;
+        await vm.OpenDocumentFromPathAsync(path, TestContext.Current.CancellationToken);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(path, DebuggerLocalChangesTests.BeforeSample,
+            cancellationToken: TestContext.Current.CancellationToken));
+
+        window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && CurrentReading() == "Warming up: 1/1");
+        Click(window, window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+        window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && CurrentReading() == "Warming up: 1/0");
+
+        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var stack = debugger.FindControl<ListBox>("CallStackList")!;
+        var grid = debugger.FindControl<DataGrid>("DebuggerLocalsList")!;
+        var input = debugger.FindControl<TextBox>("DebuggerLocalFilterBox")!;
+        var changed = debugger.FindControl<ToggleButton>("ChangedDebuggerLocalsButton")!;
+        var empty = debugger.FindControl<TextBlock>("NoMatchingDebuggerLocals")!;
+        var count = debugger.FindControl<TextBlock>("DebuggerLocalsCount")!;
+        var caller = Assert.Single(runspace.CallStackFrames, frame =>
+            frame.Index > runspace.SelectedCallStackFrame!.Index && frame.FunctionName == "Invoke-SensorCheck");
+        Click(window, stack.GetVisualDescendants().OfType<ListBoxItem>().Single(row => ReferenceEquals(row.DataContext, caller)));
+        await UiTestHost.WaitForAsync(() => CurrentReading() == "Online: 1/1" && input.Bounds.Width > 0);
+
+        var local = Assert.Single(runspace.DebuggerLocals, row => row.Name == "aReading");
+        var total = runspace.DebuggerLocals.Count;
+        Click(window, grid.GetVisualDescendants().OfType<DataGridRow>().First(row => ReferenceEquals(row.DataContext, local)));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedDebuggerLocal, local));
+        var propertyTarget = Assert.IsType<InspectorTargetViewModel>(runspace.SelectedInspectorTarget);
+        var stop = runspace.CurrentDebuggerStop;
+        Assert.False(grid.Columns.Single(column => Equals(column.Header, "Type")).IsVisible);
+        Assert.Contains(local.TypeName, local.ValueTooltip, StringComparison.Ordinal);
+
+        Assert.True(input.Focus());
+        window.KeyTextInput(" $AREADING ");
+        await UiTestHost.WaitForAsync(() => count.Text == $"1 of {total}");
+        Assert.Same(local, Assert.Single(VisibleLocals()));
+        Assert.Same(local, grid.SelectedItem);
+        Click(window, changed);
+        Assert.True(runspace.ShowChangedDebuggerLocals);
+        Assert.Same(local, grid.SelectedItem);
+
+        Assert.True(input.Focus());
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => string.IsNullOrEmpty(input.Text) && VisibleLocals().Length > 1);
+        Assert.All(VisibleLocals(), row => Assert.True(row.HasChange));
+        Assert.True(Assert.Single(count.TextLayout.TextLines).Width <= count.Bounds.Width + 1);
+        Assert.True(input.Bounds.Right + 3 <= changed.Bounds.Left && changed.Bounds.Width > 0);
+        var row = grid.GetVisualDescendants().OfType<DataGridRow>().First(item => ReferenceEquals(item.DataContext, local));
+        var nameCell = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "aReading");
+        Assert.False(Assert.Single(nameCell.TextLayout.TextLines).HasCollapsed);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-locals-filter-220.png", shell.ContentRoot)));
+
+        window.SetInspectorPaneWidth(340);
+        await UiTestHost.WaitForAsync(() => grid.Columns.Single(column => Equals(column.Header, "Type")).IsVisible);
+        Assert.Same(local, grid.SelectedItem);
+
+        window.KeyTextInput("no-matching-local");
+        await UiTestHost.WaitForAsync(() => empty.IsEffectivelyVisible && !grid.IsEffectivelyVisible);
+        Assert.Equal($"0 of {total}", count.Text);
+        Assert.Null(runspace.SelectedDebuggerLocal);
+        Assert.Same(propertyTarget, runspace.SelectedInspectorTarget);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Click(window, changed);
+        Assert.True(input.Focus());
+        window.KeyTextInput("System.Int32");
+        await UiTestHost.WaitForAsync(() => VisibleLocals().Any(row => row.Name == "bLimit"));
+        Assert.All(VisibleLocals(), row => Assert.Equal("System.Int32", row.TypeName));
+        Assert.Equal(total, runspace.DebuggerLocals.Count);
+
+        await vm.StopCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsDebuggerStopped && !input.IsEffectivelyVisible && !empty.IsEffectivelyVisible);
+
+        string? CurrentReading() => runspace.DebuggerLocals.FirstOrDefault(row => row.Name == "aReading")?.DisplayValue;
+        DebuggerVariableViewModel[] VisibleLocals() => runspace.DebuggerLocalRows.OfType<DebuggerVariableViewModel>().ToArray();
+    }
+
+    [AvaloniaFact]
     public async Task StepHistoryHighlightsChangedLocalsAndShowsThePriorCapture()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

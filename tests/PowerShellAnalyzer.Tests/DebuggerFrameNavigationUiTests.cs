@@ -110,12 +110,13 @@ public sealed class DebuggerFrameNavigationUiTests
             Assert.Same(local, grid.SelectedItem);
             Assert.Same(caller, stack.SelectedItem);
             var renderedCells = FindLocalRow()!.GetVisualDescendants().OfType<DataGridCell>()
+                .Where(cell => cell.IsEffectivelyVisible)
                 .Select(cell => (Cell: cell, Label: cell.Content as TextBlock ?? cell.GetVisualDescendants()
                     .OfType<TextBlock>().SingleOrDefault(label => label.Name == "LocalCellValue")))
                 .Where(item => item.Label is not null).OrderBy(item => BoundsIn(item.Cell, grid).Left).ToArray();
             var cells = renderedCells.Select(item => item.Cell).ToArray();
             var labels = renderedCells.Select(item => item.Label!).ToArray();
-            Assert.Equal(new[] { localName, local.DisplayValue, "System.String" },
+            Assert.Equal(width == 220 ? new[] { localName, local.DisplayValue } : new[] { localName, local.DisplayValue, "System.String" },
                 labels.Select(label => label.Text));
             for (var index = 0; index < cells.Length; index++)
             {

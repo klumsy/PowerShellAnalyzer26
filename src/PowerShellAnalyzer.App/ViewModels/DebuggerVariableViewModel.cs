@@ -34,7 +34,9 @@ public sealed class DebuggerVariableViewModel : ViewModelBase
 
     public string? PreviousValueLabel => HasPreviousValue ? $"Previous value ({VariableInfo.Change!.PreviousTypeName})" : null;
 
-    public string ValueTooltip => HasChange ? $"{ChangeLabel}. Select View Value for details." : DisplayValue;
+    public string ValueTooltip => HasChange
+        ? $"{TypeName}\n{ChangeLabel}. Select View Value for details."
+        : $"{TypeName}\n{DisplayValue}";
 
     public string Summary => $"{Name} = {DisplayValue}";
 }
