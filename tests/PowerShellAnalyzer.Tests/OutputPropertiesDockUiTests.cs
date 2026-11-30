@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -80,6 +81,10 @@ public sealed class OutputPropertiesDockUiTests
         Click(window, ObjectRow()!, 64);
         await UiTestHost.WaitForAsync(() => inspector.GetVisualDescendants().OfType<TextBlock>().Any(text =>
             text.IsEffectivelyVisible && text.Text == "North Beacon"));
+        var copy = inspector.FindControl<Button>("InspectorCopyValueButton")!;
+        await UiTestHost.WaitForAsync(() => copy.IsEffectivelyEnabled && first.SelectedInspectorEntry?.Name == "Name");
+        Click(window, copy);
+        Assert.Equal("North Beacon", await window.Clipboard!.TryGetTextAsync());
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-properties-docked.png", shell.ContentRoot)));
 
         window.Width = 700;
@@ -89,6 +94,7 @@ public sealed class OutputPropertiesDockUiTests
         Assert.True(debugger.IsEffectivelyVisible);
         Assert.True(outputs.Bounds.Width >= 270);
         Assert.Contains("Widen", ToolTip.GetTip(toggle) as string, StringComparison.Ordinal);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "output-properties-tucked.png", shell.ContentRoot)));
         window.Width = 1200;
         await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == preferredWidth);
 
