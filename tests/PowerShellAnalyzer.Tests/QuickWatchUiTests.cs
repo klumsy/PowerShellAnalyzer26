@@ -250,11 +250,14 @@ public sealed class QuickWatchUiTests
         Assert.Equal("$first", first.Expression);
         Assert.Equal("$second", second.Expression);
 
-        var pinnedEdit = debugger.GetVisualDescendants().OfType<Button>()
-            .Single(button => AutomationProperties.GetName(button) == "Edit pinned watch");
-        pinnedEdit.BringIntoView();
-        await UiTestHost.WaitForAsync(() => IsInViewport(pinnedEdit, details));
-        Click(shell.Window, pinnedEdit);
+        var pinnedActions = UiTestHost.FindRequiredDescendant<Button>(debugger, "PinnedWatchActionsButton");
+        pinnedActions.BringIntoView();
+        await UiTestHost.WaitForAsync(() => IsInViewport(pinnedActions, details));
+        Click(shell.Window, pinnedActions);
+        var pinnedFlyout = Assert.IsType<MenuFlyout>(pinnedActions.Flyout);
+        var pinnedEdit = pinnedFlyout.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Edit Watch"));
+        await UiTestHost.WaitForAsync(() => pinnedFlyout.IsOpen && TopLevel.GetTopLevel(pinnedEdit) is not null && pinnedEdit.Bounds.Width > 0);
+        Click(TopLevel.GetTopLevel(pinnedEdit)!, pinnedEdit);
         await UiTestHost.WaitForAsync(() => watchInput.IsFocused && watchInput.SelectedText == "$first");
         shell.Window.KeyTextInput("$updated");
         Press(shell.Window, Key.Enter, PhysicalKey.Enter);

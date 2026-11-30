@@ -363,7 +363,8 @@
                       Classes="compact-grid"
                       AutomationProperties.Name="Watch expressions"
                       ItemsSource="{Binding SelectedRunspace.WatchEntries}"
-                      SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
+                      SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry, Mode=OneWay}"
+                      SelectionChanged="OnWatchSelectionChanged"
                       AutoGenerateColumns="False"
                       IsReadOnly="True"
                       HeadersVisibility="Column"
@@ -449,7 +450,8 @@
                        TextWrapping="Wrap"/>
           </StackPanel>
 
-          <StackPanel Spacing="4">
+          <StackPanel x:Name="PinnedWatchSection" Spacing="4"
+                      IsVisible="{Binding !!SelectedRunspace.PinnedWatchEntries.Count}">
             <Border Classes="debugger-section">
               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                 <TextBlock Classes="debugger-heading" Text="Pinned Watches"/>
@@ -460,72 +462,46 @@
                            TextWrapping="Wrap"/>
               </Grid>
             </Border>
-            <TextBlock Margin="8,0"
-                       Text="Pinned watches keep their last captured value until reevaluated in this runspace."
-                       Classes="debugger-detail"
-                       TextWrapping="Wrap"/>
             <ListBox x:Name="PinnedWatchList"
                      Margin="6,0"
                      Classes="compact-list debugger-list"
                      AutomationProperties.Name="Pinned watches"
+                     AutomationProperties.HelpText="Pinned watches retain their last captured value. Use the row actions to refresh, edit, move, or unpin."
                      ItemsSource="{Binding SelectedRunspace.PinnedWatchEntries}"
-                     SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry}"
+                     SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry, Mode=OneWay}"
+                     SelectionChanged="OnPinnedWatchSelectionChanged"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      MaxHeight="192">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
-                  <StackPanel Margin="2,3" Spacing="3">
-                    <TextBlock Text="{Binding Expression}"
-                               Classes="debugger-cell"
-                               FontWeight="SemiBold"
-                               ToolTip.Tip="{Binding Expression}"/>
-                    <TextBlock Text="{Binding DisplayValue}"
-                               Classes="debugger-cell"
-                               ToolTip.Tip="{Binding DisplayValue}"/>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                      <TextBlock Text="{Binding SourceText}"
-                                 Classes="debugger-detail debugger-cell"
-                                 Classes.watch-stale="{Binding IsStale}"
-                                 ToolTip.Tip="{Binding SourceText}"/>
-                      <TextBlock Grid.Column="1"
-                                 Text="{Binding StateText}"
-                                 Classes="debugger-detail"/>
-                    </Grid>
-                    <WrapPanel Name="PinnedWatchActionBar" ItemSpacing="4" LineSpacing="4">
-                      <Button Classes="workbench toolbar debugger-action"
-                              Content="Refresh"
-                              AutomationProperties.Name="Refresh pinned watch"
-                              Command="{ReflectionBinding DataContext.RefreshWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
-                              CommandParameter="{Binding}"/>
-                      <Button Classes="workbench toolbar debugger-action"
-                              Content="Edit"
-                              AutomationProperties.Name="Edit pinned watch"
-                              Command="{ReflectionBinding DataContext.EditWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
-                              CommandParameter="{Binding}"/>
-                      <Button Classes="workbench toolbar debugger-action"
-                              Content="Up"
-                              AutomationProperties.Name="Move pinned watch up"
-                              ToolTip.Tip="Move pinned watch up"
-                              Command="{ReflectionBinding DataContext.MovePinnedWatchUpCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
-                              CommandParameter="{Binding}"/>
-                      <Button Classes="workbench toolbar debugger-action"
-                              Content="Down"
-                              AutomationProperties.Name="Move pinned watch down"
-                              ToolTip.Tip="Move pinned watch down"
-                              Command="{ReflectionBinding DataContext.MovePinnedWatchDownCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
-                              CommandParameter="{Binding}"/>
-                      <Button Classes="workbench toolbar debugger-action"
-                              Content="Unpin"
-                              AutomationProperties.Name="Unpin watch"
-                              Command="{ReflectionBinding DataContext.TogglePinWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
-                              CommandParameter="{Binding}"/>
-                      <Button Classes="workbench toolbar debugger-action"
-                              Content="Remove"
-                              AutomationProperties.Name="Remove pinned watch"
-                              Command="{ReflectionBinding DataContext.RemoveWatchEntryCommand, RelativeSource={RelativeSource AncestorType=views:DebuggerToolView}}"
-                              CommandParameter="{Binding}"/>
-                    </WrapPanel>
-                  </StackPanel>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" Margin="2,2">
+                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Expression}" Classes="debugger-cell"
+                                 FontWeight="SemiBold" ToolTip.Tip="{Binding Expression}"/>
+                      <TextBlock Text="{Binding DisplayValue}" Classes="debugger-cell"
+                                 ToolTip.Tip="{Binding DisplayValue}"/>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                        <TextBlock Text="{Binding SourceText}" Classes="debugger-detail debugger-cell"
+                                   Classes.watch-stale="{Binding IsStale}" ToolTip.Tip="{Binding SourceText}"/>
+                        <TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="debugger-detail"/>
+                      </Grid>
+                    </StackPanel>
+                    <Button Grid.Column="1" Name="PinnedWatchActionsButton" Classes="workbench toolbar debugger-action"
+                            Width="26" MinWidth="26" VerticalAlignment="Top" Padding="0" Content="&#x2026;"
+                            AutomationProperties.Name="{Binding Expression, StringFormat='Pinned watch actions for {0}'}"
+                            ToolTip.Tip="Pinned watch actions" Loaded="OnWatchRowActionsLoaded">
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuItem Name="RefreshWatchAction" Header="Refresh Watch"/>
+                          <MenuItem Name="EditWatchAction" Header="Edit Watch"/>
+                          <MenuItem Name="MovePinnedWatchUpAction" Header="Move Up"/>
+                          <MenuItem Name="MovePinnedWatchDownAction" Header="Move Down"/>
+                          <MenuItem Name="PinWatchAction" Header="Unpin Watch"/>
+                          <MenuItem Name="RemoveWatchAction" Header="Remove Watch"/>
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+                  </Grid>
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>

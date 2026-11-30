@@ -1251,7 +1251,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void TogglePinWatchEntry(DebuggerWatchEntryViewModel? watchEntry)
     {
         var runspace = SelectedRunspace;
-        if (runspace is null || watchEntry is null)
+        if (runspace is null || watchEntry is null || !runspace.WatchEntries.Contains(watchEntry))
         {
             return;
         }
@@ -1292,7 +1292,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void RemoveWatchEntry(DebuggerWatchEntryViewModel? watchEntry)
     {
         var runspace = SelectedRunspace;
-        if (runspace is null || watchEntry is null)
+        if (runspace is null || watchEntry is null || !runspace.WatchEntries.Contains(watchEntry))
         {
             return;
         }
@@ -1372,10 +1372,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             .ThenBy(static entry => entry.Expression, StringComparer.Ordinal)
             .ToArray();
 
-        runspace.PinnedWatchEntries.Clear();
-        foreach (var entry in orderedPinned)
+        var pins = runspace.PinnedWatchEntries;
+        var remaining = orderedPinned.ToHashSet();
+        for (var i = pins.Count - 1; i >= 0; i--)
         {
-            runspace.PinnedWatchEntries.Add(entry);
+            if (!remaining.Contains(pins[i]))
+            {
+                pins.RemoveAt(i);
+            }
+        }
+        for (var i = 0; i < orderedPinned.Length; i++)
+        {
+            var current = pins.IndexOf(orderedPinned[i]);
+            if (current < 0)
+            {
+                pins.Insert(i, orderedPinned[i]);
+            }
+            else if (current != i)
+            {
+                pins.Move(current, i);
+            }
         }
 
         runspace.NotifyDebuggerWatchStateChanged();

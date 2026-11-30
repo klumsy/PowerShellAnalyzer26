@@ -98,8 +98,8 @@ public sealed class DebuggerLayoutUiTests
                 input.Bounds.Width > 0 &&
                 grid.GetVisualDescendants().OfType<Button>().Any(button =>
                     button.Name == "WatchRowActionsButton" && button.Bounds.Width > 0) &&
-                pinnedList.GetVisualDescendants().OfType<WrapPanel>().Any(panel =>
-                    panel.Name == "PinnedWatchActionBar" && panel.Bounds.Width > 0));
+                pinnedList.GetVisualDescendants().OfType<Button>().Any(button =>
+                    button.Name == "PinnedWatchActionsButton" && button.Bounds.Width > 0));
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -108,7 +108,9 @@ public sealed class DebuggerLayoutUiTests
                 Assert.Equal("Watch expression", AutomationProperties.GetName(input));
                 AssertToolbarFits(view.FindControl<WrapPanel>("DebugActionBar")!, 4);
                 AssertToolbarFits(view.FindControl<WrapPanel>("WatchActionBar")!, 4);
-                AssertToolbarFits(UiTestHost.FindRequiredDescendant<WrapPanel>(pinnedList, "PinnedWatchActionBar"), 6);
+                var pinnedAction = UiTestHost.FindRequiredDescendant<Button>(pinnedList, "PinnedWatchActionsButton");
+                AssertFits(pinnedAction, pinnedList);
+                Assert.Equal($"Pinned watch actions for {entry.Expression}", AutomationProperties.GetName(pinnedAction));
                 Assert.Equal(width == 620 ? 7 : 3, grid.Columns.Count(column => column.IsVisible));
                 Assert.Same(entry, grid.SelectedItem);
                 var rowButton = UiTestHost.FindRequiredDescendant<Button>(grid, "WatchRowActionsButton");

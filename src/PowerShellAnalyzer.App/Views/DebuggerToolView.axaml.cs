@@ -1,6 +1,8 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -16,7 +18,9 @@ public partial class DebuggerToolView : UserControl
     private const double FullLocalsGridWidth = 280;
     private const double WideWatchGridWidth = 560;
     private MainWindowViewModel? _owner;
+    private RunspaceTabViewModel? _watchRunspace;
     private (RunspaceTabViewModel Runspace, DebugStopInfo Stop, DebuggerCallStackFrameViewModel? Frame)? _callStackMenuSnapshot;
+    private MenuFlyout? _openWatchActions;
 
     public DebuggerToolView()
     {
@@ -63,6 +67,7 @@ public partial class DebuggerToolView : UserControl
     private void TrackOwner(MainWindowViewModel? owner)
     {
         CallStackActionsButton.Flyout?.Hide();
+        _openWatchActions?.Hide();
         if (_owner is not null)
         {
             _owner.WatchEditRequested -= OnWatchEditRequested;
@@ -75,6 +80,7 @@ public partial class DebuggerToolView : UserControl
             _owner.WatchEditRequested += OnWatchEditRequested;
             _owner.PropertyChanged += OnOwnerPropertyChanged;
         }
+        TrackWatchRunspace();
     }
 
     private void OnOwnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -82,6 +88,58 @@ public partial class DebuggerToolView : UserControl
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
         {
             CallStackActionsButton.Flyout?.Hide();
+            _openWatchActions?.Hide();
+            TrackWatchRunspace();
+        }
+    }
+
+    private void TrackWatchRunspace()
+    {
+        if (_watchRunspace is not null)
+        {
+            _watchRunspace.PinnedWatchEntries.CollectionChanged -= OnPinnedWatchEntriesChanged;
+        }
+        _watchRunspace = _owner?.SelectedRunspace;
+        if (_watchRunspace is not null)
+        {
+            _watchRunspace.PinnedWatchEntries.CollectionChanged += OnPinnedWatchEntriesChanged;
+        }
+        Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
+    }
+
+    private void OnPinnedWatchEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
+
+    private void RestoreWatchSelection()
+    {
+        if (_owner?.SelectedRunspace is { } runspace &&
+            ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries) &&
+            ReferenceEquals(PinnedWatchList.ItemsSource, runspace.PinnedWatchEntries))
+        {
+            var selection = runspace.SelectedWatchEntry;
+            WatchList.SetCurrentValue(DataGrid.SelectedItemProperty, selection);
+            PinnedWatchList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty,
+                selection is { IsPinned: true } ? selection : null);
+        }
+    }
+
+    private void OnWatchSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, WatchList) && _owner?.SelectedRunspace is { } runspace &&
+            ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries) &&
+            WatchList.SelectedItem is DebuggerWatchEntryViewModel entry && runspace.WatchEntries.Contains(entry))
+        {
+            runspace.SelectedWatchEntry = entry;
+        }
+    }
+
+    private void OnPinnedWatchSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, PinnedWatchList) && _owner?.SelectedRunspace is { } runspace &&
+            ReferenceEquals(PinnedWatchList.ItemsSource, runspace.PinnedWatchEntries) &&
+            PinnedWatchList.SelectedItem is DebuggerWatchEntryViewModel entry && runspace.PinnedWatchEntries.Contains(entry))
+        {
+            runspace.SelectedWatchEntry = entry;
         }
     }
 
@@ -177,6 +235,8 @@ public partial class DebuggerToolView : UserControl
             // A recycled grid cell can be loaded more than once.
             flyout.Opening -= OnWatchActionsOpening;
             flyout.Opening += OnWatchActionsOpening;
+            flyout.Closed -= OnWatchActionsClosed;
+            flyout.Closed += OnWatchActionsClosed;
         }
     }
 
@@ -188,7 +248,8 @@ public partial class DebuggerToolView : UserControl
         }
 
         if (flyout.Target?.DataContext is not DebuggerWatchEntryViewModel entry ||
-            DataContext is not MainWindowViewModel viewModel)
+            DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } viewModel ||
+            !runspace.WatchEntries.Contains(entry))
         {
             if (e is CancelEventArgs cancelEvent)
             {
@@ -198,7 +259,9 @@ public partial class DebuggerToolView : UserControl
             return;
         }
 
-        // The presenter can already exist when Opening fires. Keep its items and bind the recycled row's commands.
+        _openWatchActions = flyout;
+        var pinnedIndex = runspace.PinnedWatchEntries.IndexOf(entry);
+        // The presenter can already exist when Opening fires. Bind the recycled row's commands.
         foreach (var item in flyout.Items.OfType<MenuItem>())
         {
             item.CommandParameter = entry;
@@ -208,12 +271,28 @@ public partial class DebuggerToolView : UserControl
                 "RefreshWatchAction" => viewModel.RefreshWatchEntryCommand,
                 "EditWatchAction" => viewModel.EditWatchEntryCommand,
                 "RemoveWatchAction" => viewModel.RemoveWatchEntryCommand,
+                "MovePinnedWatchUpAction" => viewModel.MovePinnedWatchUpCommand,
+                "MovePinnedWatchDownAction" => viewModel.MovePinnedWatchDownCommand,
                 _ => null
+            };
+            item.IsEnabled = item.Name switch
+            {
+                "MovePinnedWatchUpAction" => pinnedIndex > 0,
+                "MovePinnedWatchDownAction" => pinnedIndex >= 0 && pinnedIndex < runspace.PinnedWatchEntries.Count - 1,
+                _ => true
             };
             if (item.Name == "PinWatchAction")
             {
                 item.Header = $"{entry.PinButtonText} Watch";
             }
+        }
+    }
+
+    private void OnWatchActionsClosed(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(sender, _openWatchActions))
+        {
+            _openWatchActions = null;
         }
     }
 
