@@ -27,8 +27,11 @@ public sealed class StructuredHostPromptUiTests
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
+        window.Width = 700;
+        window.Height = 650;
         var runspace = shell.ViewModel.SelectedRunspace!;
         var (card, command, send, _) = Controls(window);
+        await UiTestHost.WaitForAsync(() => window.ClientSize == new Size(700, 650));
 
         Assert.True(command.Focus());
         runspace.CommandText = PromptScript(MixedFields, """
@@ -41,6 +44,13 @@ public sealed class StructuredHostPromptUiTests
         var token = Field<TextBox>(card, "Synthetic token");
         var publish = Field<ComboBox>(card, "Publish report");
         var pending = runspace.PendingHostPrompt;
+        var caption = Assert.Single(card.GetVisualDescendants().OfType<TextBlock>(),
+            label => label.Text == "Report title *");
+        await UiTestHost.WaitForAsync(() => title.Bounds.Width > 0 && caption.Bounds.Width > 0);
+        var labelBounds = BoundsInWindow(caption, window);
+        var inputBounds = BoundsInWindow(title, window);
+        Assert.True(labelBounds.Right <= inputBounds.Left && labelBounds.Top < inputBounds.Bottom &&
+            labelBounds.Bottom > inputBounds.Top);
 
         Assert.True(title.IsFocused);
         window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);

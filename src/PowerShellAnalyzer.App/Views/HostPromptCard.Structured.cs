@@ -44,15 +44,29 @@ public partial class HostPromptCard
         var help = string.IsNullOrWhiteSpace(field.Help) ? null : field.Help;
         var isBoolean = field.Kind == HostPromptFieldKind.Boolean;
         var isSecret = field.Kind == HostPromptFieldKind.SecureText;
-        var row = new StackPanel { Spacing = 2 };
+        var row = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(new GridLength(0.38, GridUnitType.Star)) { MaxWidth = 142 },
+                new ColumnDefinition(GridLength.Star)
+            },
+            RowDefinitions = new RowDefinitions(help is null ? "Auto" : "Auto,Auto"),
+            ColumnSpacing = 6,
+            RowSpacing = 2
+        };
         var heading = new TextBlock
         {
-            Text = field.IsRequired ? $"{label} (required)" : label,
+            Text = field.IsRequired ? $"{label} *" : label,
             FontSize = 11, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
-            MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
+            MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0)
         };
-        ToolTip.SetTip(heading, WrappedTip(heading.Text!));
+        ToolTip.SetTip(heading, WrappedTip(field.IsRequired ? $"{label} (required)" : label));
         row.Children.Add(heading);
+
+        var entry = new StackPanel { Spacing = 2 };
+        Grid.SetColumn(entry, 1);
+        row.Children.Add(entry);
         if (help is not null)
         {
             var helpText = new TextBlock
@@ -61,6 +75,8 @@ public partial class HostPromptCard
                 MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
             };
             ToolTip.SetTip(helpText, WrappedTip(help));
+            Grid.SetRow(helpText, 1);
+            Grid.SetColumnSpan(helpText, 2);
             row.Children.Add(helpText);
         }
 
@@ -87,7 +103,7 @@ public partial class HostPromptCard
             choice.Classes.Add("workbench-input");
             SetFieldAutomation(choice, $"HostPromptFieldChoice{suffix}", isBoolean ? label : $"{label} response mode",
                 help, field.IsRequired);
-            row.Children.Add(choice);
+            entry.Children.Add(choice);
         }
 
         TextBox? input = null;
@@ -96,7 +112,7 @@ public partial class HostPromptCard
         {
             var inputHint = field.Kind switch
             {
-                HostPromptFieldKind.Int32 => "Enter a 32-bit whole number",
+                HostPromptFieldKind.Int32 => "Whole number",
                 HostPromptFieldKind.SecureText => "Enter secure text",
                 _ => null
             };
@@ -106,13 +122,13 @@ public partial class HostPromptCard
                 IsUndoEnabled = false, PasswordChar = isSecret ? '\u25CF' : default, PlaceholderText = inputHint
             };
             input.Classes.Add("workbench-input");
-            var inputHelp = help ?? inputHint;
+            var inputHelp = help ?? (field.Kind == HostPromptFieldKind.Int32 ? "Enter a 32-bit whole number." : inputHint);
             SetFieldAutomation(input, $"HostPromptFieldInput{suffix}", label, inputHelp, field.IsRequired);
             if (field.Kind == HostPromptFieldKind.Int32)
             {
                 integerFeedback = new IntegerFeedback(input, $"HostPromptFieldError{suffix}", inputHelp!);
             }
-            row.Children.Add((Control?)integerFeedback?.Panel ?? input);
+            entry.Children.Add((Control?)integerFeedback?.Panel ?? input);
         }
 
         var structuredRow = new StructuredRow(choice, input, isSecret, integerFeedback);
