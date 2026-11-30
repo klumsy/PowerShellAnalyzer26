@@ -6,9 +6,12 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed class PowerShellScriptParseService : IScriptParseService
 {
-    // Automatic completion also parses to classify the typed character.
-    public static bool CanParseForEditorCompletion(string scriptText) =>
-        !EditorDraftCompletion.MayContainDeclaration(scriptText) || CommandSignatureContext.CanParseWithoutDiscovery(scriptText);
+    // The trigger's extra parse must not inherit callbacks from a previous parse
+    // on the worker. Native-only buffers still use the normal parser for DSC/using.
+    public static ScriptBlockAst? ParseEditorCompletionTrigger(string scriptText, out Token[] tokens, out ParseError[] errors) =>
+        EditorDraftCompletion.MayContainDeclaration(scriptText)
+            ? CommandSignatureContext.ParseWithoutDiscovery(scriptText, out tokens, out errors)
+            : CommandSignatureContext.ParseWithIsolatedDynamicKeywords(scriptText, out tokens, out errors);
 
     public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
         Task.Run(() =>

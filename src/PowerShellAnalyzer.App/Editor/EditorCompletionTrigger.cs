@@ -11,12 +11,12 @@ internal static class EditorCompletionTrigger
     public static bool IsEligible(string text, int caret)
     {
         var typedOffset = caret - 1;
-        if (typedOffset < 0 || typedOffset >= text.Length || !PowerShellScriptParseService.CanParseForEditorCompletion(text))
+        if (typedOffset < 0 || typedOffset >= text.Length ||
+            PowerShellScriptParseService.ParseEditorCompletionTrigger(text, out var tokens, out var errors) is not { } script)
         {
             return false;
         }
 
-        var script = Parser.ParseInput(text, out var tokens, out var errors);
         var tokenAtEdit = FindTokenAtOffset(tokens, typedOffset);
         if (tokenAtEdit?.Kind == TokenKind.Comment)
         {

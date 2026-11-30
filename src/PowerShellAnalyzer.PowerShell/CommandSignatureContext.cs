@@ -56,7 +56,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             return null;
         }
 
-        if (Parse(source, out var tokens, out var errors) is not { } script)
+        if (ParseWithIsolatedDynamicKeywords(source, out var tokens, out var errors) is not { } script)
         {
             return null;
         }
@@ -75,7 +75,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         {
             return null;
         }
-        var script = Parse(source, out _, out var errors);
+        var script = ParseWithIsolatedDynamicKeywords(source, out _, out var errors);
         return errors.Length == 0 ? script : null;
     }
 
@@ -89,7 +89,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     {
         if (CanParseWithoutDiscovery(source))
         {
-            return Parse(source, out tokens, out errors);
+            return ParseWithIsolatedDynamicKeywords(source, out tokens, out errors);
         }
 
         tokens = [];
@@ -97,7 +97,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         return null;
     }
 
-    private static ScriptBlockAst? Parse(string source, out Token[] tokens, out ParseError[] errors)
+    internal static ScriptBlockAst? ParseWithIsolatedDynamicKeywords(string source, out Token[] tokens, out ParseError[] errors)
     {
         // Dynamic keyword callbacks are thread-local. Don't inherit them on pooled workers.
         DynamicKeyword.Push();
@@ -117,7 +117,20 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         }
     }
 
-    internal static CommandSignatureContext? FindCommand(string source, int caret, bool includeDraft, ScriptBlockAst script,
+    internal static T WithIsolatedDynamicKeywords<T>(Func<T> action)
+    {
+        DynamicKeyword.Push();
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            DynamicKeyword.Pop();
+        }
+    }
+
+    private static CommandSignatureContext? FindCommand(string source, int caret, bool includeDraft, ScriptBlockAst script,
         Token[] tokens, ParseError[] errors)
     {
         // The parser reports a zero-width MissingExpression after an unfinished comma.

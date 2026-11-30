@@ -28,40 +28,52 @@ internal static class EditorDraftCompletion
             return [];
         }
 
-        var definitions = script.FindAll(static ast => ast is FunctionDefinitionAst, searchNestedScriptBlocks: true)
-            .Cast<FunctionDefinitionAst>()
-            .Select(definition => (Ast: definition, NameToken: CommandSignatureContext.GetFunctionNameToken(definition, tokens)))
-            .Where(static definition => definition.NameToken is not null)
-            .ToArray();
+        // Both original and projected SDK input can be parsed again. Keep all of
+        // this guarded path isolated, without changing the SDK's native-only path.
+        return CommandSignatureContext.WithIsolatedDynamicKeywords(() =>
+            CompleteGuarded(source, caret, complete, hasLiveCommand, cancellationToken, script, tokens, errors));
+    }
+
+    private static CompletionItem[] CompleteGuarded(string source, int caret, Func<string, int, CompletionItem[]> complete,
+        Func<string, bool> hasLiveCommand, CancellationToken cancellationToken, ScriptBlockAst script, Token[] tokens, ParseError[] errors)
+    {
         if (LineCommentHelpCompletion.Complete(source, caret, complete) is { } help)
         {
             return help;
         }
+
+        if (FindSlot(source, caret, script, tokens) is not { } slot)
+        {
+            return complete(source, caret);
+        }
+
+        var allDefinitions = script.FindAll(static ast => ast is FunctionDefinitionAst, searchNestedScriptBlocks: true)
+            .Cast<FunctionDefinitionAst>()
+            .ToArray();
+        if (slot.Kind == SlotKind.CommandArgument)
+        {
+            // Let argument completers see the original source and run exactly once.
+            // The SDK also falls back to plain name-only rows from its draft index.
+            var native = complete(source, caret);
+            var names = allDefinitions.Select(CommandSignatureContext.UnqualifiedName).Where(slot.Matches).ToHashSet(Names);
+            return names.Count == 0 ? native : native.Where(item => item.Kind != CompletionKind.Command ||
+                !names.Contains(item.ListItemText) || !Names.Equals(item.ListItemText, item.ToolTip) ||
+                !Names.Equals(item.ListItemText, item.CompletionText.Trim('\'', '"')) || hasLiveCommand(item.ListItemText)).ToArray();
+        }
+
+        var definitions = allDefinitions
+            .Where(definition => slot.Matches(CommandSignatureContext.UnqualifiedName(definition)))
+            .Select(definition => (Ast: definition, NameToken: CommandSignatureContext.GetFunctionNameToken(definition, tokens)))
+            .Where(static definition => definition.NameToken is not null)
+            .ToArray();
         if (definitions.Length == 0)
         {
             return complete(source, caret);
         }
 
-        var context = CommandSignatureContext.FindCommand(source, caret, includeDraft: false, script, tokens, errors);
-        if (tokens.FirstOrDefault(token => token.Extent.StartOffset < caret && caret <= token.Extent.EndOffset) is { } active &&
-            IsBareName(active.Text))
-        {
-            var typed = source[active.Extent.StartOffset..caret];
-            if (!definitions.Any(definition =>
-            {
-                var name = CommandSignatureContext.UnqualifiedName(definition.Ast);
-                return name.StartsWith(typed, StringComparison.OrdinalIgnoreCase) || Names.Equals(name, context?.InvocationName);
-            }))
-            {
-                // An unrelated bare token cannot complete to a draft name. Keep the
-                // original AST context so SDK inference (such as OutputType) still works.
-                return complete(source, caret);
-            }
-        }
-
         // The SDK discovers functions throughout the buffer and can bind to them before
-        // consulting live commands. Hide only declaration names, keeping all offsets,
-        // line breaks, scopes, and other input to the native completer intact.
+        // consulting live commands. Hide only names relevant to this slot, keeping the
+        // source layout and unrelated declarations available for native inference.
         const char firstMarker = '\uE000';
         const char lastMarker = '\uF8FF';
         var marker = firstMarker;
@@ -94,29 +106,21 @@ internal static class EditorDraftCompletion
             .ToArray();
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (context is null ||
-            !CommandSignatureContext.IsRootInvocation(script, context.Command) ||
-            context.Command is not { InvocationOperator: TokenKind.Unknown } command ||
+        var (command, extentToReplace, prefix, kind) = slot;
+        if (!CommandSignatureContext.IsRootInvocation(script, command) ||
+            command.InvocationOperator != TokenKind.Unknown ||
             command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
-            name.Extent.Text != name.Value || !IsBareName(name.Value))
-        {
-            return sdk;
-        }
-
-        var completingCommand = caret <= name.Extent.EndOffset;
-        var extentToReplace = completingCommand ? name.Extent : FindParameterToken(command, caret);
-        if (extentToReplace is null || caret <= extentToReplace.StartOffset ||
-            !tokens.Any(token => token.Extent.StartOffset == extentToReplace.StartOffset &&
-                token.Extent.EndOffset == extentToReplace.EndOffset) ||
+            name.Extent.Text != name.Value || !IsBareName(name.Value) ||
+            kind == SlotKind.ParameterName && HasUncertainParameters(command) ||
             sdk.Any(item => item.ReplacementIndex != extentToReplace.StartOffset ||
                 item.ReplacementLength != extentToReplace.EndOffset - extentToReplace.StartOffset))
         {
             return sdk;
         }
 
-        var prefix = source[extentToReplace.StartOffset..caret];
+        var completingCommand = kind == SlotKind.CommandName;
         var commandStart = name.Extent.StartOffset;
-        var declarationStarts = definitions.Select(definition => definition.Ast.Extent.StartOffset).ToHashSet();
+        var declarationStarts = allDefinitions.Select(definition => definition.Extent.StartOffset).ToHashSet();
         if (tokens.Any(token => token.Extent.StartOffset < commandStart &&
             token.Kind is TokenKind.Function or TokenKind.Filter or TokenKind.Workflow &&
             !declarationStarts.Contains(token.Extent.StartOffset)))
@@ -132,9 +136,9 @@ internal static class EditorDraftCompletion
             .GroupBy(definition => CommandSignatureContext.UnqualifiedName(definition.Ast), Names))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!(completingCommand ? group.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) : Names.Equals(group.Key, name.Value)) ||
-                group.Take(2).ToArray() is not [var definition] ||
+            if (group.Take(2).ToArray() is not [var definition] ||
                 !CommandSignatureContext.IsRootDeclaration(script, definition.Ast, definition.NameToken, tokens, errors, commandStart) ||
+                completingCommand && seen.Contains(definition.Ast.Name) ||
                 hasLiveCommand(definition.Ast.Name))
             {
                 continue;
@@ -170,30 +174,59 @@ internal static class EditorDraftCompletion
         }
     }
 
-    private static IScriptExtent? FindParameterToken(CommandAst command, int caret)
+    private static CompletionSlot? FindSlot(string source, int caret, ScriptBlockAst script, Token[] tokens)
     {
-        IScriptExtent? target = null;
-        foreach (var element in command.CommandElements.Skip(1))
+        // No token means no draft name slot: preserve native member inference and
+        // implicit argument completion, even when they depend on a draft declaration.
+        if (caret > source.Length ||
+            tokens.FirstOrDefault(token => token.Extent.StartOffset < caret && caret <= token.Extent.EndOffset) is not { } active ||
+            active.Kind is not (TokenKind.Generic or TokenKind.Identifier or TokenKind.Parameter or
+                TokenKind.StringLiteral or TokenKind.StringExpandable))
         {
-            if (element is VariableExpressionAst { Splatted: true } ||
-                element is CommandParameterAst { ParameterName: "-" or "--" } ||
-                element is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" })
-            {
-                return null;
-            }
-
-            if (element.Extent.StartOffset < caret && caret <= element.Extent.EndOffset &&
-                (element is CommandParameterAst { Argument: null } parameter &&
-                    parameter.Extent.Text == "-" + parameter.ParameterName && IsBareName(parameter.ParameterName) ||
-                 element is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "-" } &&
-                    element.Extent.Text == "-"))
-            {
-                target = element.Extent;
-            }
+            return null;
         }
 
-        return target;
+        var start = active.Extent.StartOffset;
+        var prefix = source[start..caret];
+        var element = script.Find(node => node.Extent.StartOffset == start &&
+            node.Extent.EndOffset == active.Extent.EndOffset &&
+            (node is CommandParameterAst { Argument: null } or StringConstantExpressionAst) &&
+            (node.Parent is CommandAst || node.Parent is CommandParameterAst { Parent: CommandAst }),
+            searchNestedScriptBlocks: true);
+
+        if (element is CommandParameterAst parameter && parameter.Parent is CommandAst parameterCommand &&
+            active.Text == "-" + parameter.ParameterName && IsBareName(parameter.ParameterName))
+        {
+            return new(parameterCommand, active.Extent, prefix, SlotKind.ParameterName);
+        }
+
+        if (element is not StringConstantExpressionAst literal ||
+            (literal.Parent as CommandAst ?? literal.Parent?.Parent as CommandAst) is not { } command)
+        {
+            return null;
+        }
+
+        var isCommandName = ReferenceEquals(command.CommandElements[0], literal);
+        if (!isCommandName && literal.Parent is CommandAst && active.Text == "-")
+        {
+            return new(command, active.Extent, prefix, SlotKind.ParameterName);
+        }
+
+        // On a literal argument PowerShell can fall back to command-name matches.
+        // Isolate only matching draft declarations, and never add draft rows here.
+        if (literal.StringConstantType is StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted)
+        {
+            prefix = prefix.TrimStart('\'', '"').TrimEnd('\'', '"');
+        }
+
+        return IsBareName(literal.Value) && IsBareName(prefix)
+            ? new(command, active.Extent, prefix, isCommandName ? SlotKind.CommandName : SlotKind.CommandArgument)
+            : null;
     }
+
+    private static bool HasUncertainParameters(CommandAst command) => command.CommandElements.Skip(1).Any(element =>
+        element is VariableExpressionAst { Splatted: true } or CommandParameterAst { ParameterName: "-" or "--" } or
+            StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" });
 
     private static HashSet<string> BoundParameters(CommandAst command, IScriptExtent target, DraftFunctionSignature declaration)
     {
@@ -219,4 +252,13 @@ internal static class EditorDraftCompletion
     private static bool IsBareName(string name) => name.Length > 0 &&
         (char.IsLetterOrDigit(name[0]) || name[0] == '_') &&
         name.All(static ch => char.IsLetterOrDigit(ch) || ch is '_' or '-');
+
+    private enum SlotKind { CommandName, ParameterName, CommandArgument }
+
+    private sealed record CompletionSlot(CommandAst Command, IScriptExtent Extent, string Prefix, SlotKind Kind)
+    {
+        public bool Matches(string name) => Kind == SlotKind.ParameterName
+            ? Names.Equals(name, Command.GetCommandName())
+            : name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
+    }
 }

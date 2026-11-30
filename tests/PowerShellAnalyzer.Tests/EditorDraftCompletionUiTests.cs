@@ -20,6 +20,32 @@ public sealed class EditorDraftCompletionUiTests
         """;
     private const string Suffix = " | Out-Null # keep this";
 
+    [AvaloniaTheory]
+    [InlineData("$value = Get-PsaDraftWidget\n$value", ".")]
+    [InlineData("Get-PsaDraftWidget | Select-Object -Property", " ")]
+    public async Task TypingIntoAnEmptyNativeSlotStillShowsInferredProperties(string expression, string typed)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        const string header = "function Get-PsaDraftWidget { [OutputType([System.IO.FileInfo])] param() }\n";
+        var draft = header + expression + typed;
+        var document = shell.ViewModel.SelectedDocument!;
+        document.Text = header + expression;
+        document.CaretOffset = document.Text.Length;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(view.FocusEditor());
+
+        var native = await shell.ViewModel.SelectedRunspace!.Session.CompleteAsync(draft, draft.Length,
+            TestContext.Current.CancellationToken);
+        Assert.Contains(native, item => item.CompletionText == "Extension");
+        shell.Window.KeyTextInput(typed);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        var visible = view.VisibleCompletionItems;
+        shell.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Assert.False(view.IsCompletionWindowOpen);
+        Assert.Equal(native.Select(item => item.CompletionText), visible);
+        Assert.Equal(draft, document.Text);
+    }
+
     [AvaloniaFact]
     public async Task KeyboardCompletionInsertsTheDraftNameAndParameterWithoutRunningIt()
     {

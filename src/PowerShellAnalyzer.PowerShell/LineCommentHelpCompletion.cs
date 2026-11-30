@@ -32,6 +32,14 @@ internal static class LineCommentHelpCompletion
             return null;
         }
 
+        var keywordStart = caret - directive.Length + 1;
+        // This includes GetHelpContent, which can reparse an AST to associate comments.
+        return CommandSignatureContext.WithIsolatedDynamicKeywords(() => CompleteDirective(text, caret, keywordStart, complete));
+    }
+
+    private static CompletionItem[]? CompleteDirective(string text, int caret, int keywordStart,
+        Func<string, int, CompletionItem[]> complete)
+    {
         Parser.ParseInput(text, out var tokens, out _);
         var index = Array.FindIndex(tokens, token =>
             token.Extent.StartOffset <= caret - 1 && token.Extent.EndOffset >= caret);
@@ -42,7 +50,6 @@ internal static class LineCommentHelpCompletion
 
         var extent = tokens[index].Extent;
         var lineEnd = extent.EndOffset;
-        var keywordStart = caret - directive.Length + 1;
         var keywordEnd = keywordStart;
         while (keywordEnd < lineEnd && char.IsAsciiLetter(text[keywordEnd]))
         {

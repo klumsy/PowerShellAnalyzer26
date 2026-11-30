@@ -25,7 +25,10 @@ public sealed class EditorDraftCompletionTests
     }
 
     [Theory]
+    [InlineData("$value = Get-PsaDraftWidget; $value.^")]
     [InlineData("$value = Get-PsaDraftWidget; $value.Ext^")]
+    [InlineData("Get-PsaDraftWidget | Select-Object -Property ^")]
+    [InlineData("Get-PsaDraftWidget | Select-Object -Property Ext*,^")]
     [InlineData("Get-PsaDraftWidget | Select-Object -Property Ext^")]
     public async Task PreservesSdkPropertyInferenceOutsideDraftNameOrParameterCompletion(string invocation)
     {
@@ -35,6 +38,48 @@ public sealed class EditorDraftCompletionTests
         var native = await session.CompleteAsync(definition + invocation.Replace("^", ""), caret, Token);
         Assert.Contains(native, item => item.CompletionText == "Extension");
         Assert.Equal(native, await EditorAsync(session, definition + invocation));
+    }
+
+    [Theory]
+    [InlineData("Get-PsaDraftWidget ^")]
+    [InlineData("Get-PsaDraftWidget -Mode ^")]
+    public async Task PreservesImplicitAndNamedNativeValuesInDraftInvocations(string invocation)
+    {
+        await using var session = new PowerShellSession("editor-draft-value-inference");
+        const string definition = "function Get-PsaDraftWidget { param([ValidateSet('Zulu','Alpha')]$Mode) }\n";
+        var caret = definition.Length + invocation.IndexOf('^');
+        var native = await session.CompleteAsync(definition + invocation.Replace("^", ""), caret, Token);
+        Assert.Equal(["Alpha", "Zulu"], native.Select(item => item.CompletionText));
+        Assert.Equal(native, await EditorAsync(session, definition + invocation));
+    }
+
+    [Fact]
+    public async Task NativeCompleterSeesOriginalSourceAndRunsOncePerRequestEvenWhenAnArgumentMatchesADraftPrefix()
+    {
+        await using var session = new PowerShellSession("editor-draft-live-completer");
+        await RunAsync(session, """
+            $global:PsaCompletionCalls = 0
+            function Invoke-PsaCompletionProbe { param($Target) }
+            Register-ArgumentCompleter -CommandName Invoke-PsaCompletionProbe -ParameterName Target -ScriptBlock {
+                param($commandName, $parameterName, $wordToComplete, $commandAst)
+                ++$global:PsaCompletionCalls
+                if ($commandAst.Extent.StartScriptPosition.GetFullScript() -notmatch 'function ZuluDraft') { return }
+                foreach ($value in 'ZuluFixture', 'AlphaFixture') {
+                    [System.Management.Automation.CompletionResult]::new($value, $value, 'ParameterValue', "Choice: $value")
+                }
+            }
+            """);
+
+        const string header = "function ZuluDraft {}\nInvoke-PsaCompletionProbe -Target ";
+        foreach (var query in new[] { header, header + "Zul" })
+        {
+            const string suffix = " | Out-Null";
+            var native = await session.CompleteAsync(query + suffix, query.Length, Token);
+            Assert.Equal(["ZuluFixture", "AlphaFixture"], native.Select(item => item.CompletionText));
+            Assert.Equal(native, await EditorAsync(session, query + "^" + suffix));
+        }
+
+        await RunAsync(session, "if ($global:PsaCompletionCalls -ne 4) { throw 'Unexpected completer call count' }");
     }
 
     [Fact]

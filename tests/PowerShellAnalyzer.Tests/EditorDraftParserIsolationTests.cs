@@ -1,0 +1,132 @@
+using System.Management.Automation.Language;
+using PowerShellAnalyzer.App.Editor;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class EditorDraftParserIsolationTests
+{
+    [Theory]
+    [InlineData("function Get-PsaDraft {}\nPsaAuditKeyword {}\nGet-PsaDr", true)]
+    [InlineData("function Get-PsaDraft {}\nPsaAuditKeyword {}\n$value.", false)]
+    public void GuardedSdkPassClearsAmbientKeywordsWithBothProjectedAndOriginalSource(string source, bool projected)
+    {
+        WithKeyword((keyword, count) =>
+        {
+            var calls = 0;
+            var caret = source.Length;
+            var result = EditorDraftCompletion.Complete(source, caret, (text, position) =>
+            {
+                calls++;
+                Assert.Equal(caret, position);
+                if (projected)
+                {
+                    Assert.NotEqual(source, text);
+                    Assert.Equal(source.Length, text.Length);
+                }
+                else
+                {
+                    Assert.Equal(source, text);
+                }
+
+                Parser.ParseInput(text, out _, out _);
+                return [];
+            }, static _ => false, TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, calls);
+            Assert.Equal(0, count());
+            Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+            if (projected)
+            {
+                Assert.Equal("Get-PsaDraft", Assert.Single(result).CompletionText);
+            }
+        });
+    }
+
+    [Fact]
+    public void AutomaticTriggerAndCommentHelpDoNotInheritAmbientKeywords()
+    {
+        WithKeyword((keyword, count) =>
+        {
+            const string source = "PsaAuditKeyword {}\nfunction Get-PsaDraft { param($Name) }\nGet-PsaDraft ";
+            Assert.True(EditorCompletionTrigger.IsEligible(source, source.Length));
+            Assert.Equal(0, count());
+
+            const string help = "PsaAuditKeyword {}\nfunction Get-PsaDraft {\n# .PARAMETER Na\nparam($Name)\n}";
+            var result = LineCommentHelpCompletion.Complete(help, help.IndexOf("Na\n", StringComparison.Ordinal) + 2,
+                static (_, _) => throw new InvalidOperationException("Parameter help does not need the SDK completer"));
+            Assert.Equal("Name", Assert.Single(result!).CompletionText);
+            Assert.Equal(0, count());
+            Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+        });
+    }
+
+    [Fact]
+    public void NativeOnlySdkPassKeepsTheOriginalParserEnvironment()
+    {
+        WithKeyword((keyword, count) =>
+        {
+            const string source = "PsaAuditKeyword {}\nusing ";
+            var calls = 0;
+            EditorDraftCompletion.Complete(source, source.Length, (text, caret) =>
+            {
+                calls++;
+                Assert.Equal(source, text);
+                Assert.Equal(source.Length, caret);
+                Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+                Parser.ParseInput(text, out _, out _);
+                return [];
+            }, static _ => false, TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, calls);
+            Assert.True(count() > 0);
+        });
+    }
+
+    [Theory]
+    [InlineData("using <# separator #> module './not-loaded.psm1'")]
+    [InlineData("using assembly './not-loaded.dll'")]
+    [InlineData("configuration PsaExample {}")]
+    [InlineData("[System.Int32, PsaAbsentAssembly]")]
+    public void PossibleDraftDiscoveryDeclinesBeforeSdkOrTriggerParsing(string discovery)
+    {
+        var source = discovery + "\nfunction Get-PsaDraft {}\nGet-PsaDr";
+        Assert.Empty(EditorDraftCompletion.Complete(source, source.Length,
+            static (_, _) => throw new InvalidOperationException("Guarded source reached the SDK"),
+            static _ => false, TestContext.Current.CancellationToken));
+        Assert.False(EditorCompletionTrigger.IsEligible(source, source.Length));
+    }
+
+    private static void WithKeyword(Action<DynamicKeyword, Func<int>> test)
+    {
+        var callbacks = 0;
+        var keyword = new DynamicKeyword
+        {
+            Keyword = "PsaAuditKeyword",
+            ResourceName = "PsaAuditKeyword",
+            ImplementingModule = "PsaAudit",
+            BodyMode = DynamicKeywordBodyMode.ScriptBlock,
+            NameMode = DynamicKeywordNameMode.NoName,
+            PreParse = _ => Count(),
+            PostParse = _ => Count(),
+            SemanticCheck = _ => Count()
+        };
+        DynamicKeyword.Push();
+        try
+        {
+            DynamicKeyword.AddKeyword(keyword);
+            test(keyword, () => callbacks);
+        }
+        finally
+        {
+            DynamicKeyword.Pop();
+        }
+
+        ParseError[] Count()
+        {
+            callbacks++;
+            return [];
+        }
+    }
+}
