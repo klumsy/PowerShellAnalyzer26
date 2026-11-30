@@ -291,7 +291,7 @@ public sealed class MainWindowUiTests
         var runspaceWorkspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(runspaceWorkspace);
         var tabs = runspaceWorkspace.FindControl<TabControl>("ResultTabControl");
-        var hierarchicalToggle = runspaceWorkspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle");
+        var hierarchicalToggle = runspaceWorkspace.FindControl<ToggleButton>("ResultHierarchicalToggle");
         var resultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("ResultsTreeGrid");
         var hierarchicalResultsTree = runspaceWorkspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid");
         var resultsTreeHost = runspaceWorkspace.FindControl<Border>("ResultsTreeHost");
@@ -845,7 +845,7 @@ public sealed class MainWindowUiTests
         var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace");
         Assert.NotNull(workspace);
         var tabs = workspace.FindControl<TabControl>("ResultTabControl");
-        var hierarchicalToggle = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle");
+        var hierarchicalToggle = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle");
         Assert.NotNull(tabs);
         Assert.NotNull(hierarchicalToggle);
 

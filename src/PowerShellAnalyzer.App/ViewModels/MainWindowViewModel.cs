@@ -3394,9 +3394,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         else
         {
             var groupingLabel = $"Grouped by {runspace.SelectedResultGrouping.Trim('(', ')')}";
+            var selectedGroupCount = runspace.SelectedResultGroup?.Items.Count ?? 0;
             runspace.ResultSummaryText = string.IsNullOrWhiteSpace(groupLabel) || runspace.SelectedResultRow is not null
                 ? $"{totalCount} row{(totalCount == 1 ? string.Empty : "s")} across {groupCount} group{(groupCount == 1 ? string.Empty : "s")}. {groupingLabel}."
-                : $"Selected group '{groupLabel}' with {runspace.SelectedResultGroup?.Items.Count ?? 0} item{((runspace.SelectedResultGroup?.Items.Count ?? 0) == 1 ? string.Empty : "s")} from {totalCount} total. {groupingLabel}.";
+                : $"Selected group: {selectedGroupCount} of {totalCount} row{(totalCount == 1 ? string.Empty : "s")}. '{groupLabel}'.";
         }
 
         if (runspace.SelectedResultExplorerMode == ResultExplorerMode.Hierarchical)

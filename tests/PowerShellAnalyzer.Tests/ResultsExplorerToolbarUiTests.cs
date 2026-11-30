@@ -1,0 +1,217 @@
+using Avalonia;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class ResultsExplorerToolbarUiTests
+{
+    private const string GroupColumn = "DeploymentTargetEnvironment";
+    private const string GroupValue = "North America Operations - Production Cluster With A Long Display Name";
+
+    [AvaloniaTheory]
+    [InlineData(280)]
+    [InlineData(350)]
+    [InlineData(700)]
+    public async Task ToolbarFitsAndControlsStayDirectAtPaneWidth(int paneWidth)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        var toolbar = workspace.FindControl<Grid>("ResultsExplorerToolbar")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var summary = workspace.FindControl<TextBlock>("ResultsExplorerSummary")!;
+        var group = workspace.FindControl<ComboBox>("ResultGroupingComboBox")!;
+        var sort = workspace.FindControl<ComboBox>("ResultSortComboBox")!;
+        var direction = workspace.FindControl<ToggleButton>("ResultSortDirectionToggle")!;
+        var hierarchy = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
+        var trace = workspace.FindControl<ToggleButton>("TraceResultsToggle")!;
+        Control[] controls = [group, sort, direction, hierarchy, trace];
+        await SetPaneWidthAsync(shell, toolbar, paneWidth);
+
+        runspace.CommandText = $$"""
+            [pscustomobject]@{ {{GroupColumn}} = '{{GroupValue}}'; Name = 'Alpha'; Count = 3 }
+            [pscustomobject]@{ {{GroupColumn}} = '{{GroupValue}}'; Name = 'Beta'; Count = 7 }
+            [pscustomobject]@{ {{GroupColumn}} = 'Testing'; Name = 'Gamma'; Count = 11 }
+            """;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 3);
+        Assert.Equal(ResultExplorerMode.Grouped, runspace.SelectedResultExplorerMode);
+        Assert.True(grid.IsEffectivelyVisible);
+        Assert.Equal(RunspaceTabViewModel.TypeResultGrouping, group.SelectedItem);
+        AssertToolbarFits(toolbar, controls);
+        AssertLabelFits(group, "Group");
+        AssertLabelFits(sort, "Sort");
+        if (paneWidth >= 350)
+        {
+            AssertLabelFits(group, ": Type");
+            AssertLabelFits(sort, ": Type");
+        }
+
+        runspace.SelectedResultGrouping = GroupColumn;
+        runspace.SelectedResultSortColumn = GroupColumn;
+        TreeDataGridRow? groupRow = null;
+        await UiTestHost.WaitForAsync(() =>
+            (groupRow = grid.GetVisualDescendants().OfType<TreeDataGridRow>().FirstOrDefault(row =>
+                row.Bounds.Height > 0 && row.Model is ResultTreeNodeViewModel { IsGroup: true, GroupKey: GroupValue })) is not null);
+        Click(Assert.IsType<TreeDataGridRow>(groupRow), 80);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedResultGroup?.Name == GroupValue);
+
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(
+            shell.Window, $"results-toolbar-after-{paneWidth}.png", shell.ContentRoot)));
+        AssertToolbarFits(toolbar, controls);
+        Assert.InRange(summary.Bounds.Width, paneWidth - 5, paneWidth);
+        Assert.True(summary.TranslatePoint(default, toolbar)!.Value.Y >= toolbar.Bounds.Height);
+        Assert.InRange(summary.TextLayout.TextLines.Count, 1, paneWidth >= 700 ? 1 : 2);
+        Assert.StartsWith("Selected group: 2 of 3 rows.", summary.Text);
+        Assert.False(summary.TextLayout.TextLines[0].HasCollapsed);
+        if (paneWidth >= 350)
+        {
+            Assert.All(summary.TextLayout.TextLines, line => Assert.False(line.HasCollapsed));
+        }
+
+        ToolTip.SetIsOpen(summary, true);
+        try
+        {
+            var summaryTip = Assert.IsType<StackPanel>(ToolTip.GetTip(summary));
+            var tipLines = summaryTip.Children.OfType<TextBlock>().ToArray();
+            await UiTestHost.WaitForAsync(() => summaryTip.IsEffectivelyVisible &&
+                tipLines[0].Text?.Contains(GroupValue, StringComparison.Ordinal) == true);
+            Assert.Contains(tipLines, text => text.Text?.Contains("Shift+F10", StringComparison.Ordinal) == true);
+        }
+        finally
+        {
+            ToolTip.SetIsOpen(summary, false);
+        }
+        Assert.Equal("Group results by", new ComboBoxAutomationPeer(group).GetName());
+        Assert.Equal($"Group by: {GroupColumn}", new ComboBoxAutomationPeer(group).GetHelpText());
+        Assert.Equal("Sort results by", new ComboBoxAutomationPeer(sort).GetName());
+        Assert.Equal($"Sort by: {GroupColumn}", new ComboBoxAutomationPeer(sort).GetHelpText());
+        var directionPeer = new ToggleButtonAutomationPeer(direction);
+        var hierarchyPeer = new ToggleButtonAutomationPeer(hierarchy);
+        var tracePeer = new ToggleButtonAutomationPeer(trace);
+        Assert.Equal("Descending sort", directionPeer.GetName());
+        Assert.Equal("Hierarchy", hierarchyPeer.GetName());
+        Assert.Equal(ToggleState.Off, ((IToggleProvider)hierarchyPeer).ToggleState);
+
+        var fullGroupOption = group.SelectedIndex;
+        var nextGroupIndex = fullGroupOption + 1;
+        var nextGroup = Assert.IsType<string>(group.Items[nextGroupIndex]);
+        Click(group);
+        await UiTestHost.WaitForAsync(() => group.IsDropDownOpen &&
+            group.ContainerFromIndex(nextGroupIndex)?.Bounds.Width > 0);
+        AssertLabelFits(group.ContainerFromIndex(fullGroupOption)!, GroupColumn);
+        Click(group.ContainerFromIndex(nextGroupIndex)!);
+        await UiTestHost.WaitForAsync(() => !group.IsDropDownOpen && runspace.SelectedResultGrouping == nextGroup);
+        Assert.True(group.Focus());
+        Press(Key.Up, PhysicalKey.ArrowUp);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedResultGrouping == GroupColumn);
+        await TabToAsync(sort);
+        var nextSort = Assert.IsType<string>(sort.Items[sort.SelectedIndex + 1]);
+        Press(Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedResultSortColumn == nextSort);
+        await TabToAsync(direction);
+        Space();
+        await UiTestHost.WaitForAsync(() => runspace.IsResultSortDescending);
+        Assert.Equal(ToggleState.On, ((IToggleProvider)directionPeer).ToggleState);
+        AssertLabelFits(direction, "Desc");
+        await TabToAsync(hierarchy);
+        Space();
+        var hierarchyGrid = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
+        await UiTestHost.WaitForAsync(() => hierarchyGrid.IsEffectivelyVisible && !grid.IsEffectivelyVisible);
+        Assert.Equal(ToggleState.On, ((IToggleProvider)hierarchyPeer).ToggleState);
+
+        runspace.RecordTracepointHit(new TracepointHitEvent(
+            new TracepointHit(4, 1, string.Empty, 0, "Toolbar fixture", []), DateTimeOffset.UtcNow));
+        await UiTestHost.WaitForAsync(() => tracePeer.GetName() == "Trace (1)");
+        await TabToAsync(trace);
+        AssertToolbarFits(toolbar, controls);
+        AssertLabelFits(trace, "Trace (1)");
+        Space();
+        var traceSummary = workspace.FindControl<TextBlock>("TraceExplorerSummary")!;
+        await UiTestHost.WaitForAsync(() => traceSummary.IsEffectivelyVisible && !summary.IsEffectivelyVisible);
+        Assert.Equal(ToggleState.On, ((IToggleProvider)tracePeer).ToggleState);
+        Assert.True(trace.IsFocused);
+        Assert.False(hierarchy.IsEffectivelyVisible);
+        Assert.False(hierarchyGrid.IsEffectivelyVisible);
+        Space();
+        await UiTestHost.WaitForAsync(() => hierarchyGrid.IsEffectivelyVisible && !traceSummary.IsEffectivelyVisible);
+        Assert.Equal(ToggleState.Off, ((IToggleProvider)tracePeer).ToggleState);
+        Assert.True(trace.IsFocused);
+        Assert.Equal(GroupColumn, runspace.SelectedResultGrouping);
+        Assert.Equal(nextSort, runspace.SelectedResultSortColumn);
+        Assert.True(runspace.IsResultSortDescending);
+        Assert.Equal(3, runspace.ResultRows.Count);
+        Assert.Single(runspace.TraceCaptures);
+
+        void Click(Control control, double? x = null)
+        {
+            var topLevel = TopLevel.GetTopLevel(control)!;
+            var point = control.TranslatePoint(new Point(x ?? control.Bounds.Width / 2, control.Bounds.Height / 2), topLevel)!.Value;
+            topLevel.MouseDown(point, MouseButton.Left);
+            topLevel.MouseUp(point, MouseButton.Left);
+        }
+
+        void Press(Key key, PhysicalKey physicalKey, string? text = null)
+        {
+            shell.Window.KeyPress(key, RawInputModifiers.None, physicalKey, text);
+            shell.Window.KeyRelease(key, RawInputModifiers.None, physicalKey, text);
+        }
+
+        void Space() => Press(Key.Space, PhysicalKey.Space, " ");
+
+        Task TabToAsync(Control control)
+        {
+            Press(Key.Tab, PhysicalKey.Tab);
+            return UiTestHost.WaitForAsync(() => control.IsFocused);
+        }
+    }
+
+    private static void AssertToolbarFits(Grid toolbar, Control[] controls)
+    {
+        Assert.InRange(toolbar.Bounds.Height, 22, 28);
+        var previousRight = 0d;
+        foreach (var control in controls)
+        {
+            Assert.True(control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.Focusable);
+            var origin = control.TranslatePoint(default, toolbar)!.Value;
+            Assert.InRange(origin.X, previousRight - 0.5, toolbar.Bounds.Width);
+            Assert.InRange(origin.Y, -0.5, 2);
+            Assert.InRange(control.Bounds.Width, 22, toolbar.Bounds.Width);
+            Assert.InRange(origin.Y + control.Bounds.Height, 22, toolbar.Bounds.Height + 0.5);
+            previousRight = origin.X + control.Bounds.Width;
+            Assert.InRange(previousRight, 22, toolbar.Bounds.Width + 0.5);
+        }
+    }
+
+    private static void AssertLabelFits(Control control, string text)
+    {
+        var label = Assert.Single(control.GetVisualDescendants().OfType<TextBlock>(),
+            block => block.IsEffectivelyVisible && block.Text == text);
+        var line = Assert.Single(label.TextLayout.TextLines);
+        Assert.False(line.HasCollapsed, $"'{text}' collapsed in {control.Name} at {control.Bounds.Width} DIP.");
+        Assert.InRange(line.Width, 1, label.Bounds.Width + 1);
+    }
+
+    private static async Task SetPaneWidthAsync(UiShellHandle shell, Control toolbar, int width)
+    {
+        shell.ViewModel.IsFileExplorerVisible = true;
+        shell.ViewModel.IsPropertyPaneVisible = true;
+        shell.Window.SetSidebarPaneWidth(180);
+        shell.Window.SetInspectorPaneWidth(220);
+        await UiTestHost.WaitForAsync(() => toolbar.IsEffectivelyVisible && toolbar.Bounds.Width > 0);
+        shell.Window.Width += width - toolbar.Bounds.Width;
+        await UiTestHost.WaitForAsync(() => Math.Abs(toolbar.Bounds.Width - width) <= 1);
+    }
+}

@@ -25,10 +25,10 @@ public sealed class ExplorerGridLayoutUiTests
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
         var tabs = workspace.FindControl<TabControl>("ResultTabControl")!;
-        var toolbar = workspace.FindControl<WrapPanel>("ResultsExplorerToolbar")!;
+        var toolbar = workspace.FindControl<Grid>("ResultsExplorerToolbar")!;
         var grouped = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
         var hierarchical = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
-        var mode = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle")!;
+        var mode = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
         var summary = workspace.FindControl<TextBlock>("ResultsExplorerSummary")!;
 
         runspace.CommandText = """
@@ -46,9 +46,7 @@ public sealed class ExplorerGridLayoutUiTests
         await UiTestHost.WaitForAsync(() => Math.Abs(workspace.Bounds.Width - width) < 0.5 &&
             toolbar.IsEffectivelyVisible && toolbar.Bounds.Height > 0 && HasTreeHeader(grouped));
 
-        AssertWrapPanelFits(toolbar, 4);
-        Assert.True(toolbar.Children[^1].Bounds.Top < toolbar.Children[0].Bounds.Bottom,
-            $"Toolbar {toolbar.Bounds}, controls: {string.Join("; ", toolbar.Children.Select(control => control.Bounds))}");
+        Assert.InRange(toolbar.Bounds.Height, 22, 28);
         Assert.InRange(summary.Bounds.Height, 1, 18);
         AssertGridHeader(grouped);
         await CaptureAsync($"explorer-grid-results-{width}.png");
@@ -110,10 +108,10 @@ public sealed class ExplorerGridLayoutUiTests
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = shell.ViewModel.SelectedRunspace!;
         var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
-        var toolbar = workspace.FindControl<WrapPanel>("ResultsExplorerToolbar")!;
+        var toolbar = workspace.FindControl<Grid>("ResultsExplorerToolbar")!;
         var hierarchy = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
         var summary = workspace.FindControl<TextBlock>("ResultsExplorerSummary")!;
-        var mode = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle")!;
+        var mode = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
 
         shell.ViewModel.IsFileExplorerVisible = true;
         shell.Window.Width = 800;
@@ -125,8 +123,7 @@ public sealed class ExplorerGridLayoutUiTests
         await UiTestHost.WaitForAsync(() => Math.Abs(workspace.Bounds.Width - 280) < 0.5 &&
             mode.IsEffectivelyVisible && !runspace.IsBusy && runspace.VisibleResultRows.Count == 1);
 
-        AssertWrapPanelFits(toolbar, 4);
-        Assert.InRange(toolbar.Bounds.Height, 1, 62);
+        Assert.InRange(toolbar.Bounds.Height, 22, 28);
         Assert.InRange(summary.Bounds.Height, 1, 18);
         Assert.True(mode.Focus());
         shell.Window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");

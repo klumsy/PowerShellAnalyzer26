@@ -54,6 +54,12 @@
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
     </Style>
+    <Style Selector="Grid#ResultsExplorerToolbar ToggleButton.toolbar">
+      <Setter Property="MinHeight" Value="24"/>
+      <Setter Property="Padding" Value="5,2"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
   </UserControl.Styles>
   <Grid x:DataType="vm:MainWindowViewModel"
         RowDefinitions="Auto,*,Auto">
@@ -271,89 +277,93 @@
 
         <TabItem Header="Results Explorer">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="0,3,0,4">
-            <WrapPanel x:Name="ResultsExplorerToolbar" ItemSpacing="3" LineSpacing="3"
-                       IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
-              <ComboBox x:Name="ResultGroupingComboBox"
-                        Classes="workbench-input"
-                        Width="92"
-                        Padding="5,1,0,1"
-                        VerticalAlignment="Center"
-                        AutomationProperties.Name="Group results by"
-                        ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group by: {0}'}"
-                        ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
-                        SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}">
-                <ComboBox.SelectionBoxItemTemplate>
-                  <DataTemplate x:DataType="x:String">
-                    <TextBlock FontSize="10" TextTrimming="CharacterEllipsis"
-                               Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group {0}'}"/>
-                  </DataTemplate>
-                </ComboBox.SelectionBoxItemTemplate>
-              </ComboBox>
-              <ComboBox x:Name="ResultSortComboBox"
-                        Classes="workbench-input"
-                        Width="86"
-                        Padding="5,1,0,1"
-                        VerticalAlignment="Center"
-                        AutomationProperties.Name="Sort results by"
-                        ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn, StringFormat='Sort by: {0}'}"
-                        ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
-                        SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}">
-                <ComboBox.SelectionBoxItemTemplate>
-                  <DataTemplate x:DataType="x:String">
-                    <TextBlock FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding StringFormat='Sort: {0}'}"/>
-                  </DataTemplate>
-                </ComboBox.SelectionBoxItemTemplate>
-              </ComboBox>
-              <ToggleButton x:Name="ResultSortDirectionToggle"
-                            Classes="workbench"
-                            Width="26"
-                            MinWidth="0"
-                            MinHeight="24"
-                            Padding="0"
-                            VerticalAlignment="Center"
-                            HorizontalContentAlignment="Center"
-                            FontSize="10"
-                            AutomationProperties.Name="Descending sort"
-                            ToolTip.Tip="Toggle ascending or descending sort"
-                            IsChecked="{Binding SelectedRunspace.IsResultSortDescending}">
-                <Panel>
-                  <TextBlock Text="Asc" IsVisible="{Binding !SelectedRunspace.IsResultSortDescending}"/>
-                  <TextBlock Text="Desc" IsVisible="{Binding SelectedRunspace.IsResultSortDescending}"/>
-                </Panel>
-              </ToggleButton>
-              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="Hierarchy" VerticalAlignment="Center" FontSize="11"/>
-                <ToggleSwitch x:Name="ResultHierarchicalToggle"
-                              Classes="workbench-input"
-                              OnContent=""
-                              OffContent=""
-                              AutomationProperties.Name="Hierarchical results"
-                              ToolTip.Tip="Switch between grouped and hierarchical results"
+            <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <Grid ColumnDefinitions="1.07*,*,Auto,Auto" ColumnSpacing="3"
+                    MaxWidth="630" HorizontalAlignment="Left"
+                    IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
+                <ComboBox x:Name="ResultGroupingComboBox"
+                          Classes="workbench-input"
+                          MinWidth="0"
+                          Padding="5,1,0,1"
+                          VerticalAlignment="Center"
+                          AutomationProperties.Name="Group results by"
+                          AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group by: {0}'}"
+                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultGrouping, Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat='Group by: {0}'}"
+                          ItemsSource="{Binding SelectedRunspace.ResultGroupingOptions}"
+                          SelectedItem="{Binding SelectedRunspace.SelectedResultGrouping}">
+                  <ComboBox.SelectionBoxItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Text="Group" FontSize="10"/>
+                        <TextBlock FontSize="10" TextTrimming="CharacterEllipsis"
+                                   Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat=': {0}'}"/>
+                      </DockPanel>
+                    </DataTemplate>
+                  </ComboBox.SelectionBoxItemTemplate>
+                </ComboBox>
+                <ComboBox x:Name="ResultSortComboBox" Grid.Column="1"
+                          Classes="workbench-input"
+                          MinWidth="0"
+                          Padding="5,1,0,1"
+                          VerticalAlignment="Center"
+                          AutomationProperties.Name="Sort results by"
+                          AutomationProperties.HelpText="{Binding SelectedRunspace.SelectedResultSortColumn, StringFormat='Sort by: {0}'}"
+                          ToolTip.Tip="{Binding SelectedRunspace.SelectedResultSortColumn, StringFormat='Sort by: {0}'}"
+                          ItemsSource="{Binding SelectedRunspace.ResultSortColumns}"
+                          SelectedItem="{Binding SelectedRunspace.SelectedResultSortColumn}">
+                  <ComboBox.SelectionBoxItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Text="Sort" FontSize="10"/>
+                        <TextBlock FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding StringFormat=': {0}'}"/>
+                      </DockPanel>
+                    </DataTemplate>
+                  </ComboBox.SelectionBoxItemTemplate>
+                </ComboBox>
+                <ToggleButton x:Name="ResultSortDirectionToggle" Grid.Column="2"
+                              Classes="workbench toolbar" MinWidth="30" FontSize="10"
+                              AutomationProperties.Name="Descending sort"
+                              AutomationProperties.HelpText="Off sorts ascending; on sorts descending."
+                              ToolTip.Tip="Off sorts ascending; on sorts descending."
+                              IsChecked="{Binding SelectedRunspace.IsResultSortDescending}">
+                  <Panel>
+                    <TextBlock Text="Asc" IsVisible="{Binding !SelectedRunspace.IsResultSortDescending}"/>
+                    <TextBlock Text="Desc" IsVisible="{Binding SelectedRunspace.IsResultSortDescending}"/>
+                  </Panel>
+                </ToggleButton>
+                <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="3"
+                              Classes="workbench toolbar" Content="Hierarchy"
+                              AutomationProperties.Name="Hierarchy"
+                              AutomationProperties.HelpText="Off shows grouped results; on shows hierarchical results."
+                              ToolTip.Tip="Off shows grouped results; on shows hierarchical results."
                               IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}"/>
-              </StackPanel>
-            </WrapPanel>
-            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
-              <TextBlock x:Name="ResultsExplorerSummary"
+              </Grid>
+              <ToggleButton Grid.Column="1" x:Name="TraceResultsToggle" Classes="workbench toolbar"
+                            MinWidth="42"
+                            AutomationProperties.Name="{Binding SelectedRunspace.TraceToggleLabel}"
+                            AutomationProperties.HelpText="Switch between pipeline results and tracepoint captures."
+                            ToolTip.Tip="Switch between pipeline results and tracepoint captures."
+                            Content="{Binding SelectedRunspace.TraceToggleLabel}"
+                            IsChecked="{Binding SelectedRunspace.IsTraceResultsMode}"/>
+            </Grid>
+            <Panel Grid.Row="1">
+              <TextBlock x:Name="ResultsExplorerSummary" TextWrapping="Wrap" MaxLines="2"
                          Classes="explorer-meta" Text="{Binding SelectedRunspace.ResultSummaryText}"
                          FontWeight="SemiBold" Margin="2,0" VerticalAlignment="Center"
                          IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
                 <ToolTip.Tip>
-                  <StackPanel Spacing="4">
-                    <TextBlock Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
-                    <TextBlock Text="Right-click a row or press Shift+F10 for row actions."/>
+                  <StackPanel Spacing="4" MaxWidth="420">
+                    <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.ResultSummaryText}"/>
+                    <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
+                    <TextBlock TextWrapping="Wrap" Text="Right-click a row or press Shift+F10 for row actions."/>
                   </StackPanel>
                 </ToolTip.Tip>
               </TextBlock>
-              <TextBlock Classes="explorer-meta" Text="{Binding SelectedRunspace.TraceSummary}"
+              <TextBlock x:Name="TraceExplorerSummary" Classes="explorer-meta"
+                         Text="{Binding SelectedRunspace.TraceSummary}" TextWrapping="Wrap" MaxLines="2"
                          Margin="2,0" VerticalAlignment="Center"
                          IsVisible="{Binding SelectedRunspace.IsTraceResultsMode}"/>
-              <ToggleButton Grid.Column="1" x:Name="TraceResultsToggle" Classes="workbench toolbar"
-                            MinWidth="54" MinHeight="23" Padding="6,2" FontSize="11"
-                            AutomationProperties.Name="Show trace captures"
-                            ToolTip.Tip="Switch between pipeline results and tracepoint captures"
-                            Content="{Binding SelectedRunspace.TraceToggleLabel}"
-                            IsChecked="{Binding SelectedRunspace.IsTraceResultsMode}"/>
-            </Grid>
+            </Panel>
             <Border x:Name="ResultsTreeHost"
                     Grid.Row="2"
                     IsVisible="{Binding SelectedRunspace.ShowGroupedResults}">

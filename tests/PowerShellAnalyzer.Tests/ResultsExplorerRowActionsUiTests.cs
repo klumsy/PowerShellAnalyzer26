@@ -24,7 +24,7 @@ public sealed class ResultsExplorerRowActionsUiTests
         var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
         var grouped = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
         var hierarchical = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
-        var mode = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle")!;
+        var mode = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         runspace.CommandText = """
             $row = [pscustomobject]@{

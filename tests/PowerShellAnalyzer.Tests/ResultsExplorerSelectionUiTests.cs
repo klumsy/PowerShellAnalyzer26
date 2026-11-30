@@ -68,7 +68,7 @@ public sealed class ResultsExplorerSelectionUiTests
         var tabs = workspace.FindControl<TabControl>("ResultTabControl")!;
         var grouped = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
         var hierarchy = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
-        var mode = workspace.FindControl<ToggleSwitch>("ResultHierarchicalToggle")!;
+        var mode = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
         var direction = workspace.FindControl<ToggleButton>("ResultSortDirectionToggle")!;
         var picker = UiTestHost.FindRequiredDescendant<ComboBox>(shell.Window, "InspectorTargetPicker");
 
