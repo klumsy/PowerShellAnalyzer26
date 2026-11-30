@@ -64,7 +64,7 @@
           <TextBox Grid.Column="1"
                    x:Name="FindTextBox"
                    Classes="workbench-input"
-                   Watermark="Find text"/>
+                   PlaceholderText="Find text"/>
           <Button Grid.Column="2"
                   x:Name="FindPreviousButton"
                   Classes="workbench toolbar"
@@ -98,7 +98,7 @@
                    Grid.Column="1"
                    x:Name="ReplaceTextBox"
                    Classes="workbench-input"
-                   Watermark="Replace with"
+                   PlaceholderText="Replace with"
                    IsVisible="False"/>
           <Button Grid.Row="1"
                   Grid.Column="2"
@@ -142,7 +142,7 @@
           <TextBox Grid.Column="1"
                    x:Name="GotoLineTextBox"
                    Classes="workbench-input"
-                   Watermark="Line"/>
+                   PlaceholderText="Line"/>
           <Button Grid.Column="2"
                   x:Name="GotoLineButton"
                   Classes="workbench toolbar"

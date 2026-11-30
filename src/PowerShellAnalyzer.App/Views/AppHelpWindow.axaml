@@ -8,7 +8,7 @@
         MinHeight="360"
         CanResize="True"
         ShowInTaskbar="False"
-        SystemDecorations="Full"
+        WindowDecorations="Full"
         WindowStartupLocation="CenterOwner"
         Title="App Help">
   <views:AppHelpContentView/>

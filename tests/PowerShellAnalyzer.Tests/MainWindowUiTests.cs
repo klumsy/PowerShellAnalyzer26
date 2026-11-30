@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
-using AvaloniaWebView;
 using AvaloniaEdit;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -408,17 +407,14 @@ public sealed class MainWindowUiTests
 
         var htmlPaneHost = runspaceWorkspace.FindControl<ContentControl>("HtmlPaneHost");
         Assert.NotNull(htmlPaneHost);
-        await UiTestHost.WaitForAsync(() => htmlPaneHost.Content is not null || runspace.ShowInlineHtmlFallback);
+        var inlineHtml = runspaceWorkspace.FindControl<TabControl>("InlineHtmlFallback");
+        Assert.NotNull(inlineHtml);
+        await UiTestHost.WaitForAsync(() => runspace.ShowInlineHtmlFallback && inlineHtml.IsEffectivelyVisible);
+        Assert.Null(htmlPaneHost.Content);
 
         Assert.DoesNotContain(
             runspaceWorkspace.GetVisualDescendants().OfType<Expander>(),
             expander => string.Equals(expander.Header?.ToString(), "Fallback", StringComparison.Ordinal));
-
-        if (htmlPaneHost.Content is WebView webView)
-        {
-            Assert.Equal(runspace.HtmlDocumentContent, webView.HtmlContent);
-            Assert.Null(webView.Url);
-        }
 
         var htmlScreenshotPath = await UiTestHost.CaptureAsync(shell.Window, "html-surface.png", shell.ContentRoot);
         Assert.True(File.Exists(htmlScreenshotPath));
@@ -458,7 +454,7 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() => string.Equals(runspace.HelpStatusText, "Load help for a command or press F1 on a cmdlet to populate this surface.", StringComparison.Ordinal));
 
         Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(box =>
-            string.Equals(box.Watermark?.ToString(), "Command or topic, e.g. Get-Process or about_Profiles", StringComparison.Ordinal)));
+            string.Equals(box.PlaceholderText?.ToString(), "Command or topic, e.g. Get-Process or about_Profiles", StringComparison.Ordinal)));
         Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
             string.Equals(button.Content?.ToString(), "Load Help", StringComparison.Ordinal)));
         Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>

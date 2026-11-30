@@ -6,9 +6,9 @@ using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Selection;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
-using AvaloniaWebView;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
 
@@ -21,13 +21,14 @@ public partial class RunspaceWorkspaceView : UserControl
     private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _trackedGroupedResultsSource;
     private HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>? _trackedHierarchicalResultsSource;
     private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _trackedProviderSource;
-    private WebView? _htmlWebView;
+    private NativeWebView? _htmlWebView;
     private bool _htmlWebViewUnavailable;
 
     public RunspaceWorkspaceView()
     {
         InitializeComponent();
         ConfigureXmlViewer();
+        HtmlPaneHost.AttachedToVisualTree += (_, _) => SyncHtmlSurface();
         CommandBox.KeyDown += OnCommandBoxKeyDown;
         CommandBox.GetObservable(TextBox.CaretIndexProperty).Subscribe(OnCommandBoxCaretIndexChanged);
         TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
@@ -45,36 +46,6 @@ public partial class RunspaceWorkspaceView : UserControl
         XmlEditor.Options.HighlightCurrentLine = true;
     }
 
-    private void EnsureHtmlSurface()
-    {
-        if (_htmlWebViewUnavailable || HtmlPaneHost.Content is not null)
-        {
-            return;
-        }
-
-        try
-        {
-            _htmlWebView = new WebView();
-            HtmlPaneHost.Content = _htmlWebView;
-            if (_trackedRunspace is not null)
-            {
-                _trackedRunspace.PreferEmbeddedHtml = true;
-            }
-
-            SyncHtmlSurface();
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            _htmlWebViewUnavailable = true;
-            if (_trackedRunspace is not null)
-            {
-                _trackedRunspace.PreferEmbeddedHtml = false;
-            }
-
-            HtmlPaneHost.Content = null;
-        }
-    }
-
     private void SyncXmlSurface()
     {
         var text = _trackedRunspace?.XmlText ?? string.Empty;
@@ -86,15 +57,44 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void SyncHtmlSurface()
     {
-        EnsureHtmlSurface();
-        if (_htmlWebView is null || _trackedRunspace is null)
+        if (_trackedRunspace is not { } runspace || TopLevel.GetTopLevel(HtmlPaneHost) is not { } topLevel)
         {
             return;
         }
 
-        _trackedRunspace.PreferEmbeddedHtml = !_htmlWebViewUnavailable;
-        _htmlWebView.Url = null;
-        _htmlWebView.HtmlContent = _trackedRunspace.HtmlDocumentContent;
+        if (_htmlWebViewUnavailable || topLevel.TryGetPlatformHandle() is not { Handle: var handle } || handle == IntPtr.Zero)
+        {
+            runspace.PreferEmbeddedHtml = false;
+            return;
+        }
+
+        runspace.PreferEmbeddedHtml = true;
+        if (_htmlWebView is null)
+        {
+            _htmlWebView = new NativeWebView();
+            _htmlWebView.PropertyChanged += OnHtmlWebViewPropertyChanged;
+            HtmlPaneHost.Content = _htmlWebView;
+        }
+
+        if (!_htmlWebViewUnavailable)
+        {
+            _htmlWebView.NavigateToString(runspace.HtmlDocumentContent);
+        }
+    }
+
+    private void OnHtmlWebViewPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != NativeWebView.AdapterInfoProperty ||
+            _htmlWebView?.AdapterInfo is not DetailedWebViewAdapterInfo { UnavailableReason: not null })
+        {
+            return;
+        }
+
+        _htmlWebViewUnavailable = true;
+        if (_trackedRunspace is not null)
+        {
+            _trackedRunspace.PreferEmbeddedHtml = false;
+        }
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -178,9 +178,7 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (e.PropertyName is nameof(RunspaceTabViewModel.HtmlDocumentContent)
-            or nameof(RunspaceTabViewModel.HtmlDocumentUri)
-            or nameof(RunspaceTabViewModel.HtmlSurfaceVersion))
+        if (e.PropertyName == nameof(RunspaceTabViewModel.HtmlSurfaceVersion))
         {
             SyncHtmlSurface();
             return;

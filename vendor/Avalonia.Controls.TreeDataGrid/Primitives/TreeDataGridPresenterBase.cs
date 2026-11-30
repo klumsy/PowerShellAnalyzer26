@@ -456,8 +456,8 @@ namespace Avalonia.Controls.Primitives
             var newViewportStart = vertical ? Viewport.Top : Viewport.Left;
             var newViewportEnd = vertical ? Viewport.Bottom : Viewport.Right;
 
-            if (!MathUtilities.AreClose(oldViewportStart, newViewportStart) ||
-                !MathUtilities.AreClose(oldViewportEnd, newViewportEnd))
+            if (!GridMath.AreClose(oldViewportStart, newViewportStart) ||
+                !GridMath.AreClose(oldViewportEnd, newViewportEnd))
             {
                 InvalidateMeasure();
             }

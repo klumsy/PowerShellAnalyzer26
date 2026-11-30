@@ -405,7 +405,7 @@
             <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,6">
               <TextBox Classes="workbench-input"
                        Text="{Binding SelectedRunspace.HelpQuery}"
-                       Watermark="Command or topic, e.g. Get-Process or about_Profiles"/>
+                       PlaceholderText="Command or topic, e.g. Get-Process or about_Profiles"/>
               <Button Grid.Column="1" Classes="workbench" Content="Load Help" Command="{Binding LoadHelpCommand}"/>
               <Button Grid.Column="2" Classes="workbench compact" Content="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"/>
             </Grid>
@@ -652,7 +652,8 @@
               <ContentControl x:Name="HtmlPaneHost"/>
             </Border>
 
-            <TabControl IsVisible="{Binding SelectedRunspace.ShowInlineHtmlFallback}"
+            <TabControl x:Name="InlineHtmlFallback"
+                        IsVisible="{Binding SelectedRunspace.ShowInlineHtmlFallback}"
                         Classes="tool-tabs">
               <TabItem Header="Structured">
                 <ScrollViewer>
@@ -789,7 +790,7 @@
         <TextBox x:Name="CommandBox"
                  Classes="workbench-input"
                  Grid.Column="1"
-                 Watermark="{Binding SelectedRunspace.CommandInputWatermark}"
+                 PlaceholderText="{Binding SelectedRunspace.CommandInputWatermark}"
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Column="2" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
         <Button Classes="compact" Grid.Column="3" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>

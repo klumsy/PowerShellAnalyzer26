@@ -2,7 +2,7 @@
  in the folder /mshanalyzser there is a 20 year old reference application we want you to reimplmeent.
  - USE THE ORGINAL PROJECTG FOR FUNCTIONAL AND GENERAL UI LAYOUT , but DO NOT USE ITS CODE , NOR COPY ITS BAD CODE STYLES.
  - The old is dotnet 2/3 with Poweshell 2, using propriatary winforms controls  and windows only
- - Use Dotnet 9 with the latest stable crossplatform PowerShell 7.5.x, with the UI in Avalonia.
+ - Use .NET 11 with stable cross-platform PowerShell 7.7.x, with the UI in Avalonia 12.
  - Avalonia Accelerate Community Edition is allowed for this OSS rewrite.
  - The app should include the official Avalonia Developer Tools diagnostics support integration so `F12` can attach Developer Tools during development and UI verification.
  - You should make sure to decouple functionality from the UX
@@ -24,6 +24,7 @@
  - Treat splitter-resizable panes as a hard requirement, not a polish item. The sidebar, runspace/results area, editor area, and inspector/details area must all reclaim and yield space cleanly through visible splitters.
  - Results, providers, and object inspection should default to useful grid/details presentations rather than sparse text dumps. The property host should read like an actual property grid.
  - Where an official Avalonia commercial component still requires an `AvaloniaUILicenseKey` that is not configured in the repo, use an OSS-safe fallback that preserves behavior and document the reason rather than blocking the project on an unavailable key.
+ - Use the MIT-licensed Avalonia WebView for HTML output, with the inline renderer when a native adapter is unavailable. Keep the vendored open-source TreeDataGrid for grouped results and provider views.
  - Preserve the `#region @1..@9` hotkey execution feature from the original.
  - Add a classic IDE debugging experience using the newer PowerShell debugger APIs. This must include step by step debugging rather than just running scripts.
  - Hard acceptance criterion: the UI must be built and verified in a way that the agent can inspect it directly, generate screenshots/artifacts, and exercise it through UI automation tests rather than relying only on manual inspection.

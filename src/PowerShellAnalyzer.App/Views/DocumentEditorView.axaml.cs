@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia;
@@ -266,7 +267,7 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        var text = await clipboard.GetTextAsync().ConfigureAwait(true);
+        var text = await clipboard.TryGetTextAsync().ConfigureAwait(true);
         if (string.IsNullOrEmpty(text))
         {
             return;

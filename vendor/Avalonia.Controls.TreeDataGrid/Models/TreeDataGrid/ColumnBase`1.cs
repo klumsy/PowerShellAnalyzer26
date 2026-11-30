@@ -118,7 +118,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
 
             var width = (availableWidth / totalStars) * Width.Value;
             _starWidth = CoerceActualWidth(width);
-            _starWidthWasConstrained = !MathUtilities.AreClose(_starWidth, width);
+            _starWidthWasConstrained = !GridMath.AreClose(_starWidth, width);
         }
 
         bool IUpdateColumnLayout.CommitActualWidth()
@@ -146,7 +146,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
                 return false;
             }
             
-            return !MathUtilities.AreClose(oldWidth, ActualWidth);
+            return !GridMath.AreClose(oldWidth, ActualWidth);
         }
 
         void IUpdateColumnLayout.SetWidth(GridLength width) => SetWidth(width);

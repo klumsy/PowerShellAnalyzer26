@@ -70,7 +70,7 @@
                      Classes="workbench-input"
                      MinHeight="18"
                      Text="{Binding SelectedRunspace.InspectorSearchText}"
-                     Watermark="Filter"/>
+                     PlaceholderText="Filter"/>
           </Grid>
 
           <ListBox Grid.Row="1"

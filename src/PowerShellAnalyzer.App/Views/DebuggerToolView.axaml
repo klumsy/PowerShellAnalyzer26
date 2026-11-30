@@ -111,7 +111,7 @@
             <TextBox Classes="workbench-input"
                      x:Name="WatchExpressionInputBox"
                      Text="{Binding SelectedRunspace.WatchExpressionInput}"
-                     Watermark="Debugger expression"
+                     PlaceholderText="Debugger expression"
                      KeyDown="OnWatchExpressionInputKeyDown"/>
             <Button Grid.Column="1"
                     Classes="workbench toolbar"

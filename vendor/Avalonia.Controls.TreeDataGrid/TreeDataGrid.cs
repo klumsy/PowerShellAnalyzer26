@@ -449,7 +449,7 @@ namespace Avalonia.Controls
             }
         }
 
-        internal void RaiseRowDragStarted(PointerEventArgs trigger)
+        internal async Task RaiseRowDragStartedAsync(PointerPressedEventArgs trigger)
         {
             if (_source is null || RowSelection is null)
                 return;
@@ -469,10 +469,10 @@ namespace Avalonia.Controls
 
             if (allowedEffects != DragDropEffects.None)
             {
-                var data = new DataObject();
+                var data = new DataTransfer();
                 var info = new DragInfo(_source, RowSelection.SelectedIndexes.ToList());
-                data.Set(DragInfo.DataFormat, info);
-                DragDrop.DoDragDrop(trigger, data, allowedEffects);
+                data.Add(DataTransferItem.Create(DragInfo.DataFormat, info));
+                await DragDrop.DoDragDropAsync(trigger, data, allowedEffects);
             }
         }
 
@@ -613,7 +613,7 @@ namespace Avalonia.Controls
             out TreeDataGridRowDropPosition position)
         {
             if (!AutoDragDropRows ||
-                e.Data.Get(DragInfo.DataFormat) is not DragInfo di ||
+                e.DataTransfer.TryGetValue(DragInfo.DataFormat) is not DragInfo di ||
                 _source is null ||
                 _source.IsSorted ||
                 targetRow is null ||
@@ -719,13 +719,13 @@ namespace Avalonia.Controls
 
         private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
         {
-            if (Scroll is not null && _headerScroll is not null && !MathUtilities.IsZero(e.OffsetDelta.X))
+            if (Scroll is not null && _headerScroll is not null && !GridMath.IsZero(e.OffsetDelta.X))
                 _headerScroll.Offset = _headerScroll.Offset.WithX(Scroll.Offset.X);
         }
 
         private void OnHeaderScrollChanged(object? sender, ScrollChangedEventArgs e)
         {
-            if (Scroll is not null && _headerScroll is not null && !MathUtilities.IsZero(e.OffsetDelta.X))
+            if (Scroll is not null && _headerScroll is not null && !GridMath.IsZero(e.OffsetDelta.X))
                 Scroll.Offset = Scroll.Offset.WithX(_headerScroll.Offset.X);
         }
 
