@@ -11,7 +11,7 @@ internal static class DraftEnumValueCompletion
         ScriptBlockAst script, Token[] tokens, ParseError[] errors, Func<string, bool> hasLiveCommand,
         CancellationToken cancellationToken)
     {
-        if (source.Length > 32_768 || errors.Length != 0 || caret <= 0 || caret > source.Length ||
+        if (source.Length > 32_768 || errors.Length > 1 || caret <= 0 || caret > source.Length ||
             source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
             !tokens.Any(static token => token.Kind == TokenKind.Enum))
         {
@@ -27,16 +27,17 @@ internal static class DraftEnumValueCompletion
         var start = caret;
         var length = 0;
         var prefix = string.Empty;
-        if (source[caret - 1] is ' ' or '\t' &&
+        if (source[caret - 1] is ' ' or '\t' or ':' &&
+            (caret == source.Length || source[caret] != '`') &&
             !tokens.Any(token => token.Kind == TokenKind.Comment && token.Extent.StartOffset == caret) &&
             baseline.All(item => item.ReplacementIndex == caret && item.ReplacementLength == 0 &&
                 item.Kind is CompletionKind.ProviderItem or CompletionKind.ProviderContainer) &&
-            FindEmptyNamedArgument(source, caret, script) is { Parent: CommandAst emptyCommand } parameterSlot)
+            FindEmptyNamedArgument(source, caret, script, tokens, errors) is { Parent: CommandAst emptyCommand } parameterSlot)
         {
             emptyParameter = parameterSlot;
             command = emptyCommand;
         }
-        else if (baseline.Length == 0 &&
+        else if (errors.Length == 0 && baseline.Length == 0 &&
             script.Find(node => node is StringConstantExpressionAst literal &&
                 literal.Extent.StartOffset < caret && caret <= literal.Extent.EndOffset &&
                 GetLiteralQuote(literal) is not null, searchNestedScriptBlocks: true) is StringConstantExpressionAst value &&
@@ -111,7 +112,8 @@ internal static class DraftEnumValueCompletion
             declaredEnums.TryGetValue(simpleName.Name, out var found) ? found.Name : null;
     }
 
-    private static CommandParameterAst? FindEmptyNamedArgument(string source, int caret, ScriptBlockAst script)
+    private static CommandParameterAst? FindEmptyNamedArgument(string source, int caret, ScriptBlockAst script,
+        Token[] tokens, ParseError[] errors)
     {
         // Inspect the complete command, not just text before the caret: an
         // argument or another parameter on the right makes this slot ambiguous.
@@ -121,10 +123,28 @@ internal static class DraftEnumValueCompletion
             end--;
         }
 
-        return script.Find(node => node is CommandAst command && command.Extent.EndOffset == end &&
+        if (script.Find(node => node is CommandAst command && command.Extent.EndOffset == end &&
             command.CommandElements[^1] is CommandParameterAst { Argument: null } parameter &&
             parameter.Extent.EndOffset == end, searchNestedScriptBlocks: true)
-            is CommandAst matching ? (CommandParameterAst)matching.CommandElements[^1] : null;
+            is not CommandAst matching)
+        {
+            return null;
+        }
+
+        var slot = (CommandParameterAst)matching.CommandElements[^1];
+        var spelling = "-" + slot.ParameterName;
+        if (slot.Extent.Text == spelling)
+        {
+            return end < caret && errors.Length == 0 ? slot : null;
+        }
+
+        // The only permitted parser recovery is the missing value on this exact colon.
+        return slot.Extent.Text == spelling + ":" &&
+            errors is [{ ErrorId: "ParameterRequiresArgument", IncompleteInput: false, Extent: var extent }] &&
+            extent.StartOffset == end && extent.EndOffset == end &&
+            tokens.Any(token => token is ParameterToken { UsedColon: true } &&
+                token.Extent.StartOffset == slot.Extent.StartOffset && token.Extent.EndOffset == end)
+            ? slot : null;
     }
 
     private static bool MayWriteDraftAlias(CommandAst command, string target)
@@ -256,13 +276,6 @@ internal static class DraftEnumValueCompletion
                 return null;
             }
 
-            var spelling = "-" + named.ParameterName;
-            if (named.Argument is null ? named.Extent.Text != spelling :
-                !named.Extent.Text.StartsWith(spelling + ":", StringComparison.Ordinal))
-            {
-                return null;
-            }
-
             if (ReferenceEquals(named, emptyParameter))
             {
                 if (signature.IsSwitchParameter(canonical))
@@ -271,6 +284,13 @@ internal static class DraftEnumValueCompletion
                 }
                 selected = canonical;
                 continue;
+            }
+
+            var spelling = "-" + named.ParameterName;
+            if (named.Argument is null ? named.Extent.Text != spelling :
+                !named.Extent.Text.StartsWith(spelling + ":", StringComparison.Ordinal))
+            {
+                return null;
             }
 
             var value = named.Argument;
