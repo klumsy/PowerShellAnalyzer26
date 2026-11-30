@@ -470,7 +470,11 @@ public sealed class PowerShellSessionIntegrationTests
     public async Task ConsoleFormattingMatchesPwshForProcessTable()
     {
         await using var session = new PowerShellSession("parity-process-table");
-        var script = "Get-Process | Select-Object -First 3 Name, Id";
+        const string script = """
+            [pscustomobject]@{ PSTypeName = 'Selected.System.Diagnostics.Process'; Name = 'editor'; Id = 1102 }
+            [pscustomobject]@{ PSTypeName = 'Selected.System.Diagnostics.Process'; Name = 'background-worker'; Id = 24004 }
+            [pscustomobject]@{ PSTypeName = 'Selected.System.Diagnostics.Process'; Name = ''; Id = 0 }
+            """;
 
         var actual = await CaptureDisplayTextAsync(session, new ExecutionRequest(script));
         var expected = await RunPwshAndCaptureFormattedOutputAsync(script);
