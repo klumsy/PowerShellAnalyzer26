@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -19,6 +20,71 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class LiveEditorDiagnosticsUiTests
 {
+    [AvaloniaFact]
+    public async Task ParseIssuesKeepEditorHeightUntilTheUserOpensTheirDocumentList()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var vm = shell.ViewModel;
+        var first = Assert.Single(vm.Documents);
+        var editor = Find<TextEditor>(shell, "Editor");
+        const string broken = "# Diagnostics layout\nWrite-Output @; Write-Output @";
+        editor.Text = "# Diagnostics layout\nWrite-Output 'valid'";
+        await UiTestHost.WaitForAsync(() => first.ParseSummary == "Parse succeeded." &&
+            window.Bounds.Width == window.MinWidth && window.Bounds.Height == window.MinHeight && editor.Bounds.Height > 0);
+        var cleanHeight = editor.Bounds.Height;
+        editor.Text = broken;
+        await UiTestHost.WaitForAsync(() => first.ParseIssues.Count == 2 &&
+            Find<ToggleButton>(shell, "EditorProblemsToggle").Bounds.Height > 0);
+        var issues = Find<ListBox>(shell, "ParseIssueList");
+        var toggle = Find<ToggleButton>(shell, "EditorProblemsToggle");
+        Assert.False(issues.IsEffectivelyVisible);
+        Assert.False(toggle.IsChecked);
+        Assert.InRange(editor.Bounds.Height, cleanHeight - 2, cleanHeight + 2);
+
+        Click(Find<Button>(shell, "NextParseIssueButton"));
+        Assert.Same(first.ParseIssues[0], first.ActiveParseIssue);
+        Assert.Equal(first.ParseIssues[0].StartOffset, editor.CaretOffset);
+        Assert.False(issues.IsEffectivelyVisible);
+        await CaptureAsync("editor-problems-collapsed-700.png");
+
+        ToggleWithSpace(toggle);
+        await UiTestHost.WaitForAsync(() => issues is { IsEffectivelyVisible: true, Bounds.Height: > 0 });
+        Assert.True(first.IsParseIssueListOpen);
+        Assert.InRange(editor.Bounds.Height, 60, cleanHeight - 30);
+        Assert.Equal(first.ParseIssues[0].StartOffset, editor.CaretOffset);
+        await CaptureAsync("editor-problems-expanded-700.png");
+
+        vm.NewDocumentCommand.Execute(null);
+        var second = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+        Assert.NotSame(first, second);
+        second.Text = broken;
+        await UiTestHost.WaitForAsync(() => second.ParseIssues.Count == 2 &&
+            Find<ToggleButton>(shell, "EditorProblemsToggle").DataContext == second);
+        Assert.False(Find<ListBox>(shell, "ParseIssueList").IsEffectivelyVisible);
+        Assert.False(second.IsParseIssueListOpen);
+
+        vm.SelectedDocument = first;
+        await UiTestHost.WaitForAsync(() => Find<ListBox>(shell, "ParseIssueList") is
+            { IsEffectivelyVisible: true, Bounds.Height: > 0 } list && ReferenceEquals(list.DataContext, first));
+        ToggleWithSpace(Find<ToggleButton>(shell, "EditorProblemsToggle"));
+        await UiTestHost.WaitForAsync(() => !Find<ListBox>(shell, "ParseIssueList").IsEffectivelyVisible);
+        Assert.False(first.IsParseIssueListOpen);
+        Assert.InRange(Find<TextEditor>(shell, "Editor").Bounds.Height, cleanHeight - 2, cleanHeight + 2);
+
+        void ToggleWithSpace(ToggleButton button)
+        {
+            Assert.True(button.Focus(NavigationMethod.Tab));
+            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        }
+
+        async Task CaptureAsync(string name) =>
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, name, shell.ContentRoot)));
+    }
+
     [AvaloniaTheory]
     [InlineData(700)]
     [InlineData(900)]

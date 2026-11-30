@@ -148,12 +148,23 @@
           <Canvas x:Name="SignatureHelpOverlay" ClipToBounds="True"/>
         </Grid>
       </Border>
-      <Grid x:Name="EditorStatusBar" Grid.Row="4" Margin="4,1" MinHeight="16"
+      <Grid x:Name="EditorStatusBar" Grid.Row="4" Margin="4,1" Height="20"
             ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
         <TextBlock x:Name="ParseStatusText"
                    Text="{Binding ParseSummary}" ToolTip.Tip="{Binding ParseSummary}"
+                   IsVisible="{Binding !HasParseIssues}"
                    TextTrimming="CharacterEllipsis"
                    VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
+        <ToggleButton x:Name="EditorProblemsToggle" Classes="workbench toolbar"
+                      IsVisible="{Binding HasParseIssues}" IsChecked="{Binding IsParseIssueListOpen, Mode=TwoWay}"
+                      Height="18" MinHeight="18" Padding="4,0" VerticalAlignment="Center"
+                      ToolTip.Tip="Show or hide parse issues" AutomationProperties.Name="Show or hide parse issues">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <PathIcon Width="10" Height="10" Foreground="#F5AD82"
+                      Data="M5,0 L10,10 H0 Z M4.4,3 V6.5 H5.6 V3 Z M4.4,7.5 V8.7 H5.6 V7.5 Z"/>
+            <TextBlock Text="{Binding ParseSummary}" FontSize="11" VerticalAlignment="Center"/>
+          </StackPanel>
+        </ToggleButton>
         <TextBlock Grid.Column="1" x:Name="SnippetModeStatus" IsVisible="False"
                    Text="Snippet: Tab fields" Foreground="#65C9C5" FontSize="10.5"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
@@ -177,7 +188,7 @@
         </Border>
         <Button Grid.Column="3"
                 x:Name="PreviousParseIssueButton"
-                Classes="workbench icon" Width="24" Padding="0"
+                Classes="workbench icon" Width="24" Height="18" MinHeight="18" Padding="0"
                 AutomationProperties.Name="Previous parse issue"
                 ToolTip.Tip="Go to the previous parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
@@ -186,7 +197,7 @@
         </Button>
         <Button Grid.Column="4"
                 x:Name="NextParseIssueButton"
-                Classes="workbench icon" Width="24" Padding="0"
+                Classes="workbench icon" Width="24" Height="18" MinHeight="18" Padding="0"
                 AutomationProperties.Name="Next parse issue"
                 ToolTip.Tip="Go to the next parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
@@ -200,7 +211,7 @@
                    Foreground="#94A3B8"/>
       </Grid>
       <Border Grid.Row="5"
-              IsVisible="{Binding HasParseIssues}"
+              IsVisible="{Binding ShowParseIssueList}"
               Padding="6"
               Background="#2B1F1F"
               CornerRadius="6">

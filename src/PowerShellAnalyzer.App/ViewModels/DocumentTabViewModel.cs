@@ -110,6 +110,22 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public bool HasParseIssues => ParseIssues.Count > 0;
 
+    private bool _isParseIssueListOpen;
+
+    public bool IsParseIssueListOpen
+    {
+        get => _isParseIssueListOpen;
+        set
+        {
+            if (SetProperty(ref _isParseIssueListOpen, value))
+            {
+                OnPropertyChanged(nameof(ShowParseIssueList));
+            }
+        }
+    }
+
+    public bool ShowParseIssueList => HasParseIssues && IsParseIssueListOpen;
+
     private DocumentOutline? _outline;
 
     internal DocumentOutline? Outline => _outline;
@@ -125,6 +141,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         if (SetProperty(ref _parseIssues, issues, nameof(ParseIssues)))
         {
             OnPropertyChanged(nameof(HasParseIssues));
+            OnPropertyChanged(nameof(ShowParseIssueList));
             OnPropertyChanged(nameof(StateSummary));
         }
 
