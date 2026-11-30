@@ -92,12 +92,22 @@ public sealed partial class PowerShellSession
         }
 
         var previousCondition = GetBreakpointCondition(breakpoint);
+        condition = string.IsNullOrWhiteSpace(condition) ? null : condition.Trim();
+        if (GetTracepointRegistration(breakpoint) is not null)
+        {
+            if (condition is null)
+            {
+                return true;
+            }
+
+            throw new InvalidOperationException("Clear the tracepoint before adding a condition.");
+        }
+
         if (breakpoint.Action is not null && previousCondition is null)
         {
             throw new InvalidOperationException("This breakpoint has a custom PowerShell action. Edit it in PowerShell.");
         }
 
-        condition = string.IsNullOrWhiteSpace(condition) ? null : condition.Trim();
         if (string.Equals(previousCondition, condition, StringComparison.Ordinal))
         {
             return true;
@@ -285,12 +295,14 @@ public sealed partial class PowerShellSession
     private BreakpointInfo ToLineBreakpointInfo(LineBreakpoint breakpoint)
     {
         var condition = GetBreakpointCondition(breakpoint);
+        var tracepoint = GetTracepointRegistration(breakpoint)?.Info;
         var suppressed = _suppressedLineBreakpoints.TryGetValue(breakpoint.Id, out var desiredEnabled);
         return new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, breakpoint.Line, breakpoint.Column,
             suppressed ? desiredEnabled : breakpoint.Enabled)
         {
             Condition = condition,
-            HasCustomAction = breakpoint.Action is not null && condition is null,
+            Tracepoint = tracepoint,
+            HasCustomAction = breakpoint.Action is not null && condition is null && tracepoint is null,
             IsBindingSuppressed = suppressed,
             HitCount = breakpoint.HitCount
         };

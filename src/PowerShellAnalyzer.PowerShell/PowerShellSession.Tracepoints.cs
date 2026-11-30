@@ -1,0 +1,185 @@
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
+using System.Runtime.CompilerServices;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public sealed partial class PowerShellSession
+{
+    private const int TracepointHitLimit = 1000;
+    private const int TracepointVariableLimit = 16;
+    private const int TracepointNameLimit = 128;
+    private const int TracepointTextLimit = 512;
+    private readonly ConditionalWeakTable<ScriptBlock, TracepointRegistration> _tracepointActions = new();
+    private int _tracepointHits;
+
+    public Task<bool> SetLineBreakpointTracepointAsync(
+        int breakpointId, TracepointInfo? tracepoint, CancellationToken cancellationToken = default) =>
+        RunBreakpointOperationAsync(() => SetLineBreakpointTracepoint(breakpointId, tracepoint), cancellationToken);
+
+    private bool SetLineBreakpointTracepoint(int breakpointId, TracepointInfo? tracepoint)
+    {
+        if (_runspace.Debugger.GetBreakpoint(breakpointId) is not LineBreakpoint breakpoint)
+        {
+            return false;
+        }
+
+        var previous = GetTracepointRegistration(breakpoint);
+        if (tracepoint is null)
+        {
+            return previous is null || ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, null, breakpoint.Enabled);
+        }
+
+        if (breakpoint.Action is not null && previous is null)
+        {
+            throw new InvalidOperationException(GetBreakpointCondition(breakpoint) is not null
+                ? "Clear the breakpoint condition before adding a tracepoint."
+                : "This breakpoint has a custom PowerShell action. Edit it in PowerShell.");
+        }
+
+        ArgumentNullException.ThrowIfNull(tracepoint.Message);
+        ArgumentNullException.ThrowIfNull(tracepoint.Variables);
+        if (tracepoint.Message.Length > TracepointTextLimit)
+        {
+            throw new ArgumentException($"The tracepoint message cannot exceed {TracepointTextLimit} characters.", nameof(tracepoint));
+        }
+
+        var variableCount = tracepoint.Variables.Count;
+        if (variableCount > TracepointVariableLimit)
+        {
+            throw new ArgumentException($"A tracepoint can capture at most {TracepointVariableLimit} variables.", nameof(tracepoint));
+        }
+
+        var names = new string[variableCount];
+        var lookupNames = new string[variableCount];
+        for (var index = 0; index < variableCount; index++)
+        {
+            var name = tracepoint.Variables[index];
+            if (string.IsNullOrWhiteSpace(name) || name.Length > TracepointNameLimit)
+            {
+                throw new ArgumentException(
+                    $"Enter a variable name of 1 to {TracepointNameLimit} characters for capture {index + 1}.", nameof(tracepoint));
+            }
+
+            var normalized = NormalizeVariableBreakpointTarget(name);
+            names[index] = name;
+            lookupNames[index] = normalized.Equals("PSItem", StringComparison.OrdinalIgnoreCase) ? "_" : normalized;
+        }
+
+        if (previous is not null && previous.Info.Message == tracepoint.Message && previous.Info.Variables.SequenceEqual(names))
+        {
+            return true;
+        }
+
+        // The engine supplies the native breakpoint as $_. The action is not bound to a module
+        // and never contains user inputs or invokes commands in the runspace. Keep the call
+        // inside a pure condition: a standalone expression statement would overwrite $?.
+        var action = ScriptBlock.Create("""
+            if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
+                [PowerShellAnalyzer.PowerShell.PowerShellSession+TracepointAction]::Capture($_, $ExecutionContext.SessionState, $?)) {}
+            """);
+        action.DebuggerHidden = true;
+        _tracepointActions.Add(action, new TracepointRegistration(breakpointId,
+            new TracepointInfo(tracepoint.Message, Array.AsReadOnly(names)), lookupNames));
+        TracepointAction.Register(this);
+        return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action, breakpoint.Enabled);
+    }
+
+    private TracepointRegistration? GetTracepointRegistration(LineBreakpoint breakpoint) =>
+        breakpoint.Action is { } action && _tracepointActions.TryGetValue(action, out var registration) &&
+        registration.BreakpointId == breakpoint.Id ? registration : null;
+
+    private void CaptureTracepoint(LineBreakpoint breakpoint, SessionState hitSessionState, bool executionStatus)
+    {
+        if (_activeEventWriter is not { } writer || _tracepointHits > TracepointHitLimit ||
+            GetTracepointRegistration(breakpoint) is not { } registration ||
+            !ReferenceEquals(_runspace.Debugger.GetBreakpoint(breakpoint.Id), breakpoint))
+        {
+            return;
+        }
+
+        var timestamp = DateTimeOffset.UtcNow;
+        if (_tracepointHits++ == TracepointHitLimit)
+        {
+            WriteEvent(writer, new TracepointLimitReachedEvent(TracepointHitLimit, timestamp));
+            return;
+        }
+
+        var values = new TracepointValue[registration.LookupNames.Length];
+        if (values.Length != 0)
+        {
+            var frameVariables = _runspace.Debugger.GetCallStack()
+                .FirstOrDefault(frame => SameBreakpointPath(frame.ScriptName, breakpoint.Script))?.GetFrameVariables();
+            for (var index = 0; index < values.Length; index++)
+            {
+                var name = registration.Info.Variables[index];
+                var lookup = registration.LookupNames[index];
+                if (lookup == "?")
+                {
+                    values[index] = new TracepointValue(name, "System.Boolean", executionStatus.ToString(), true);
+                    continue;
+                }
+
+                var variable = frameVariables?.GetValueOrDefault(lookup);
+                // The action has a child scope. Its own automatic variables are not hit values.
+                if (variable is null && !ActionAutomaticVariables.Contains(lookup))
+                {
+                    variable = hitSessionState.PSVariable.Get(lookup);
+                }
+
+                if (variable is null || !IsStoredDebuggerVariable(variable))
+                {
+                    values[index] = new TracepointValue(name, string.Empty, "<unavailable>", false);
+                    continue;
+                }
+
+                var (typeName, display) = DebuggerLocalPreview.Describe(variable.Value);
+                values[index] = new TracepointValue(name, LimitTracepointText(typeName),
+                    display is null ? "<type only>" : LimitTracepointText(display), true);
+            }
+        }
+
+        WriteEvent(writer, new TracepointHitEvent(new TracepointHit(breakpoint.Id, breakpoint.HitCount,
+            breakpoint.Script, breakpoint.Line, registration.Info.Message, Array.AsReadOnly(values)), timestamp));
+    }
+
+    private static readonly HashSet<string> ActionAutomaticVariables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "_", "args", "input", "MyInvocation", "PSScriptRoot", "PSCommandPath"
+    };
+
+    private static string LimitTracepointText(string text)
+    {
+        if (text.Length <= TracepointTextLimit)
+        {
+            return text;
+        }
+
+        var length = char.IsSurrogatePair(text, TracepointTextLimit - 1) ? TracepointTextLimit - 1 : TracepointTextLimit;
+        return text[..length];
+    }
+
+    private sealed record TracepointRegistration(int BreakpointId, TracepointInfo Info, string[] LookupNames);
+
+    // Public only so the native action can call it. The weak mapping adds no runspace commands or variables.
+    public static class TracepointAction
+    {
+        private static readonly ConditionalWeakTable<Runspace, PowerShellSession> Sessions = new();
+
+        internal static void Register(PowerShellSession session) => Sessions.TryAdd(session._runspace, session);
+
+        internal static void Unregister(PowerShellSession session) => Sessions.Remove(session._runspace);
+
+        public static bool Capture(LineBreakpoint breakpoint, SessionState hitSessionState, bool executionStatus)
+        {
+            if (breakpoint is not null && hitSessionState is not null && Runspace.DefaultRunspace is { } runspace &&
+                runspace.Debugger.InBreakpoint && Sessions.TryGetValue(runspace, out var session))
+            {
+                session.CaptureTracepoint(breakpoint, hitSessionState, executionStatus);
+            }
+
+            return false;
+        }
+    }
+}

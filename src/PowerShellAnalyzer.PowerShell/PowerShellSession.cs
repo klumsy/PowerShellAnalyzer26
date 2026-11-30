@@ -111,6 +111,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         var errors = new List<string>();
         var powerShell = System.Management.Automation.PowerShell.Create();
+        _tracepointHits = 0;
         _activeEventWriter = channel.Writer;
         powerShell.Runspace = _runspace;
         // Record the submitted source, not the wrapper used for formatting and debugging.
@@ -963,6 +964,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         try
         {
+            TracepointAction.Unregister(this);
             _runspace.Debugger.DebuggerStop -= HandleDebuggerStop;
             _runspace.Debugger.BreakpointUpdated -= HandleBreakpointUpdated;
             await Task.Run(() => _runspace.Dispose()).ConfigureAwait(false);

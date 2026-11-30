@@ -8,6 +8,12 @@ internal static class DebuggerLocalPreview
 {
     public static DebugVariableInfo Capture(string name, object? rawValue)
     {
+        var (typeName, display) = Describe(rawValue);
+        return new DebugVariableInfo(name, typeName, display ?? "<type only>", rawValue, IsTypeOnly: display is null);
+    }
+
+    internal static (string TypeName, string? DisplayValue) Describe(object? rawValue)
+    {
         // BaseObject bypasses ETS members, including script properties and methods.
         var value = rawValue is PSObject wrapper ? wrapper.BaseObject : rawValue;
         var type = value?.GetType();
@@ -27,6 +33,6 @@ internal static class DebuggerLocalPreview
             _ => null
         };
 
-        return new DebugVariableInfo(name, typeName, display ?? "<type only>", rawValue, IsTypeOnly: display is null);
+        return (typeName, display);
     }
 }
