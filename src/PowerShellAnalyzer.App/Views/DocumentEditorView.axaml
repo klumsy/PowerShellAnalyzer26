@@ -8,81 +8,53 @@
     <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
       <Border x:Name="FindReplacePanel" Grid.Row="0" Margin="0,0,0,2"
               IsVisible="False"
-              Padding="6"
+              Padding="4,3"
               Background="#101721"
               BorderBrush="#2A3446"
               BorderThickness="1"
               CornerRadius="6">
-        <Grid RowDefinitions="Auto,Auto"
-              ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto"
-              ColumnSpacing="6"
-              RowSpacing="6">
-          <TextBlock Text="Find"
-                     VerticalAlignment="Center"
-                     FontWeight="SemiBold"
-                     Foreground="#D5DCE6"/>
-          <TextBox Grid.Column="1"
-                   x:Name="FindTextBox"
-                   Classes="workbench-input"
-                   PlaceholderText="Find text"/>
-          <Button Grid.Column="2"
-                  x:Name="FindPreviousButton"
-                  Classes="workbench toolbar"
-                  Content="Prev"
-                  Click="OnFindPreviousClicked"/>
-          <Button Grid.Column="3"
-                  x:Name="FindNextButton"
-                  Classes="workbench toolbar"
-                  Content="Next"
-                  Click="OnFindNextClicked"/>
-          <TextBlock Grid.Column="4"
-                     x:Name="FindStatusText"
-                     VerticalAlignment="Center"
-                     Foreground="#94A3B8"
-                     FontSize="10.5"
-                     TextTrimming="CharacterEllipsis"/>
-          <Button Grid.Column="5"
-                  x:Name="CloseFindReplaceButton"
-                  Classes="workbench toolbar"
-                  Content="Close"
-                  Click="OnCloseFindReplaceClicked"/>
-
-          <TextBlock Grid.Row="1"
-                     x:Name="ReplaceLabel"
-                     Text="Replace"
-                     VerticalAlignment="Center"
-                     FontWeight="SemiBold"
-                     Foreground="#D5DCE6"
-                     IsVisible="False"/>
-          <TextBox Grid.Row="1"
-                   Grid.Column="1"
-                   x:Name="ReplaceTextBox"
-                   Classes="workbench-input"
-                   PlaceholderText="Replace with"
-                   IsVisible="False"/>
-          <Button Grid.Row="1"
-                  Grid.Column="2"
-                  x:Name="ReplaceButton"
-                  Classes="workbench toolbar"
-                  Content="Replace"
-                  IsVisible="False"
-                  Click="OnReplaceClicked"/>
-          <Button Grid.Row="1"
-                  Grid.Column="3"
-                  x:Name="ReplaceAllButton"
-                  Classes="workbench toolbar"
-                  Content="Replace All"
-                  IsVisible="False"
-                  Click="OnReplaceAllClicked"/>
-          <TextBlock Grid.Row="1"
-                     Grid.Column="4"
-                     Grid.ColumnSpan="2"
-                     x:Name="ReplaceStatusText"
-                     VerticalAlignment="Center"
-                     Foreground="#94A3B8"
-                     FontSize="10.5"
-                     TextTrimming="CharacterEllipsis"
-                     IsVisible="False"/>
+        <Grid RowDefinitions="Auto,Auto" RowSpacing="3">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4">
+            <TextBox x:Name="FindTextBox" Classes="workbench-input" MinWidth="0"
+                     Text="{Binding FindQuery, Mode=TwoWay}"
+                     AutomationProperties.Name="Find in this document" PlaceholderText="Find text"/>
+            <Button Grid.Column="1" x:Name="FindPreviousButton" Classes="workbench toolbar"
+                    Width="23" MinWidth="23" Padding="0" HorizontalContentAlignment="Center"
+                    AutomationProperties.Name="Find previous match" ToolTip.Tip="Find previous match (Shift+F3)"
+                    Click="OnFindPreviousClicked">
+              <PathIcon Width="11" Height="11" Data="M0,7 L5.5,1.5 11,7 9.5,8.5 5.5,4.5 1.5,8.5 Z"/>
+            </Button>
+            <Button Grid.Column="2" x:Name="FindNextButton" Classes="workbench toolbar"
+                    Width="23" MinWidth="23" Padding="0" HorizontalContentAlignment="Center"
+                    AutomationProperties.Name="Find next match" ToolTip.Tip="Find next match (F3)"
+                    Click="OnFindNextClicked">
+              <PathIcon Width="11" Height="11" Data="M0,4 L1.5,2.5 5.5,6.5 9.5,2.5 11,4 5.5,9.5 Z"/>
+            </Button>
+            <TextBlock Grid.Column="3" x:Name="FindStatusText" MaxWidth="76"
+                       VerticalAlignment="Center" Foreground="#94A3B8" FontSize="10.5"
+                       TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
+                       ToolTip.Tip="{Binding #FindStatusText.Text}"/>
+            <Button Grid.Column="4" x:Name="CloseFindReplaceButton" Classes="workbench toolbar"
+                    Width="23" MinWidth="23" Padding="0" HorizontalContentAlignment="Center"
+                    AutomationProperties.Name="Close find and replace" ToolTip.Tip="Close find and replace (Esc)"
+                    Click="OnCloseFindReplaceClicked">
+              <PathIcon Width="10" Height="10" Data="M0,1 L1,0 5,4 9,0 10,1 6,5 10,9 9,10 5,6 1,10 0,9 4,5 Z"/>
+            </Button>
+          </Grid>
+          <Grid Grid.Row="1" x:Name="ReplaceRow" IsVisible="False"
+                ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
+            <TextBox x:Name="ReplaceTextBox" Classes="workbench-input" MinWidth="0"
+                     Text="{Binding ReplacementDraft, Mode=TwoWay}"
+                     AutomationProperties.Name="Replace with" PlaceholderText="Replace with"/>
+            <Button Grid.Column="1" x:Name="ReplaceButton" Classes="workbench toolbar"
+                    Content="Replace" Click="OnReplaceClicked"/>
+            <Button Grid.Column="2" x:Name="ReplaceAllButton" Classes="workbench toolbar"
+                    Content="Replace All" Click="OnReplaceAllClicked"/>
+            <TextBlock Grid.Column="3" x:Name="ReplaceStatusText" MaxWidth="72"
+                       VerticalAlignment="Center" Foreground="#94A3B8" FontSize="10.5"
+                       TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
+                       ToolTip.Tip="{Binding #ReplaceStatusText.Text}"/>
+          </Grid>
         </Grid>
       </Border>
 

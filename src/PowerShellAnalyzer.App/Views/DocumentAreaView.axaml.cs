@@ -213,6 +213,17 @@ public partial class DocumentAreaView : UserControl
 
     public void ShowFindInActiveEditor() => GetActiveEditorView()?.ShowFindBar(withReplace: false);
 
+    internal bool NavigateFindInActiveEditor(bool forward)
+    {
+        if (DataContext is not MainWindowViewModel { SelectedDocument: { } document } ||
+            GetActiveEditorView() is not { } editor || !ReferenceEquals(editor.DataContext, document))
+        {
+            return false;
+        }
+        editor.NavigateFindMatch(forward);
+        return true;
+    }
+
     public void ShowReplaceInActiveEditor() => GetActiveEditorView()?.ShowFindBar(withReplace: true);
 
     public void ShowGotoLineInActiveEditor() => GetActiveEditorView()?.ShowGotoLineBar();

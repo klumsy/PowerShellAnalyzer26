@@ -60,6 +60,7 @@ public partial class DocumentEditorView : UserControl
         WireSignatureHelp();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
+        FindReplacePanel.AddHandler(KeyDownEvent, OnFindPanelKeyDown, RoutingStrategies.Tunnel);
         DataContextChanged += OnDataContextChanged;
         AddHandler(KeyDownEvent, OnEditorPreviewKeyDown, RoutingStrategies.Tunnel);
     }
@@ -73,6 +74,8 @@ public partial class DocumentEditorView : UserControl
         DismissCompletion(deferHide: true);
         DismissSignatureHelp();
         DismissDataTip();
+        FindReplacePanel.IsVisible = false;
+        GotoLinePanel.IsVisible = false;
         AttachToDocument(DataContext as DocumentTabViewModel);
         SyncFromViewModel();
         ApplyOutline();
@@ -434,21 +437,36 @@ public partial class DocumentEditorView : UserControl
 
     public void ShowFindBar(bool withReplace)
     {
+        var document = DataContext as DocumentTabViewModel;
+        if ((!FindReplacePanel.IsVisible || Editor.TextArea.IsFocused) && document is not null &&
+            Editor.SelectedText is { Length: > 0 } selected && selected.AsSpan().IndexOfAny('\r', '\n') < 0)
+        {
+            document.FindQuery = selected;
+        }
         GotoLinePanel.IsVisible = false;
         FindReplacePanel.IsVisible = true;
-        ReplaceLabel.IsVisible = withReplace;
-        ReplaceTextBox.IsVisible = withReplace;
-        ReplaceButton.IsVisible = withReplace;
-        ReplaceAllButton.IsVisible = withReplace;
-        ReplaceStatusText.IsVisible = withReplace;
+        ReplaceRow.IsVisible = withReplace;
         FindStatusText.Text = string.Empty;
         ReplaceStatusText.Text = string.Empty;
-        FindTextBox.Text ??= Editor.SelectedText;
         Dispatcher.UIThread.Post(() =>
         {
-            FindTextBox.Focus();
-            FindTextBox.SelectAll();
+            if (document is not null && ReferenceEquals(DataContext, document) && FindReplacePanel.IsEffectivelyVisible)
+            {
+                FindTextBox.Focus();
+                FindTextBox.SelectAll();
+            }
         }, DispatcherPriority.Input);
+    }
+
+    internal void NavigateFindMatch(bool forward)
+    {
+        if (string.IsNullOrEmpty(FindTextBox.Text))
+        {
+            ShowFindBar(withReplace: false);
+            return;
+        }
+
+        FindMatch(forward, focusEditor: !FindTextBox.IsKeyboardFocusWithin);
     }
 
     public void ShowGotoLineBar()
@@ -610,6 +628,14 @@ public partial class DocumentEditorView : UserControl
         if (TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDefinitionKey(e) ||
             TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
+            return;
+        }
+
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && FindReplacePanel.IsVisible &&
+            _completionWindow is null && _completionRefresh is null && _aliasExpansion is null)
+        {
+            e.Handled = true;
+            CloseFindBar();
             return;
         }
 
@@ -1222,7 +1248,24 @@ public partial class DocumentEditorView : UserControl
         FindMatch(forward: true);
     }
 
-    private void OnCloseFindReplaceClicked(object? sender, RoutedEventArgs e)
+    private void OnFindPanelKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None })
+        {
+            e.Handled = true;
+            CloseFindBar();
+        }
+        else if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
+            FindTextBox.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            FindMatch(forward: e.KeyModifiers == KeyModifiers.None, focusEditor: false);
+        }
+    }
+
+    private void OnCloseFindReplaceClicked(object? sender, RoutedEventArgs e) => CloseFindBar();
+
+    private void CloseFindBar()
     {
         FindReplacePanel.IsVisible = false;
         FocusEditor();
@@ -1327,7 +1370,7 @@ public partial class DocumentEditorView : UserControl
         FocusEditor();
     }
 
-    private bool FindMatch(bool forward)
+    private bool FindMatch(bool forward, bool focusEditor = true)
     {
         var query = FindTextBox.Text ?? string.Empty;
         if (string.IsNullOrEmpty(query))
@@ -1344,8 +1387,8 @@ public partial class DocumentEditorView : UserControl
         }
 
         var comparison = StringComparison.OrdinalIgnoreCase;
-        var selectionStart = Editor.SelectionStart;
         var selectionLength = Editor.SelectionLength;
+        var selectionStart = selectionLength > 0 ? Editor.SelectionStart : Editor.CaretOffset;
         var matchIndex = forward
             ? text.IndexOf(query, selectionStart + selectionLength, comparison)
             : text.AsSpan(0, selectionStart).LastIndexOf(query.AsSpan(), comparison);
@@ -1370,10 +1413,13 @@ public partial class DocumentEditorView : UserControl
         if (line is not null)
         {
             var column = matchIndex - line.Offset + 1;
-            FindStatusText.Text = $"Line {line.LineNumber}, column {column}.";
+            FindStatusText.Text = $"Ln {line.LineNumber}, Col {column}";
         }
 
-        FocusEditor();
+        if (focusEditor)
+        {
+            FocusEditor();
+        }
         return true;
     }
 

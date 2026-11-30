@@ -7,6 +7,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 {
     private string _text;
     private string _title;
+    private string? _findQuery;
+    private string? _replacementDraft;
 
     public DocumentTabViewModel(string title, string text, string? sourcePath = null)
     {
@@ -66,6 +68,18 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
 
     public string DisplayTitle => IsDirty ? $"{Title}*" : Title;
+
+    public string? FindQuery
+    {
+        get => _findQuery;
+        set => SetProperty(ref _findQuery, value);
+    }
+
+    public string? ReplacementDraft
+    {
+        get => _replacementDraft;
+        set => SetProperty(ref _replacementDraft, value);
+    }
 
     internal event Action<string, string, IReadOnlyList<SourceTextEdit>?>? SourceTextEdited;
     internal long TextRevision { get; private set; }

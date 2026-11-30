@@ -435,6 +435,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void OnSearchShortcutKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F3 && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
+            DocumentArea.NavigateFindInActiveEditor(e.KeyModifiers == KeyModifiers.None))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (DataContext is not MainWindowViewModel { SelectedDocument: not null } ||
             e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta))
         {
@@ -458,6 +465,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         }
         e.Handled = true;
     }
+
+    private void OnFindNextInEditorClick(object? sender, RoutedEventArgs e) =>
+        DocumentArea.NavigateFindInActiveEditor(forward: true);
+
+    private void OnFindPreviousInEditorClick(object? sender, RoutedEventArgs e) =>
+        DocumentArea.NavigateFindInActiveEditor(forward: false);
 
     private bool HandleTranscriptShortcut(MainWindowViewModel viewModel, Key key, bool shiftPressed)
     {
