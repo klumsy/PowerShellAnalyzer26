@@ -617,6 +617,7 @@ public partial class DocumentEditorView : UserControl
 
         DismissCompletion();
         DismissSignatureHelp();
+        DismissDataTip();
         if (!Editor.TextArea.IsFocused || DataContext is not DocumentTabViewModel document)
         {
             return;

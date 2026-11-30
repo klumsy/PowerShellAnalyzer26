@@ -71,13 +71,19 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
 
     internal static ScriptBlockAst? ParseStaticDeclaration(string source)
     {
-        if (DiscoveryKeyword.IsMatch(source) || MayProbeAssembly(source))
+        if (!CanParseWithoutDiscovery(source))
         {
             return null;
         }
         var script = Parse(source, out _, out var errors);
         return errors.Length == 0 ? script : null;
     }
+
+    internal static bool CanParseWithoutDiscovery(string source) =>
+        !DiscoveryKeyword.IsMatch(source) && !MayProbeAssembly(source);
+
+    internal static ScriptBlockAst? ParseWithoutDiscovery(string source) =>
+        CanParseWithoutDiscovery(source) ? Parse(source, out _, out _) : null;
 
     private static ScriptBlockAst? Parse(string source, out Token[] tokens, out ParseError[] errors)
     {

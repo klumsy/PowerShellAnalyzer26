@@ -33,11 +33,12 @@ public partial class DocumentEditorView
     {
         var textView = Editor.TextArea.TextView;
         ToolTip.SetShouldUseOverlayLayer(textView, true);
-        textView.PointerHover += OnDataTipHover;
+        textView.PointerHover += OnEditorHover;
         textView.PointerMoved += (_, _) => DismissDataTip();
         textView.PointerExited += (_, _) => DismissDataTip();
         textView.PointerPressed += (_, _) => DismissDataTip();
         textView.ScrollOffsetChanged += (_, _) => DismissDataTip();
+        Editor.DocumentChanged += (_, _) => DismissDataTip();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -62,12 +63,20 @@ public partial class DocumentEditorView
 
     private void OnDataTipsInvalidated(object? sender, EventArgs e) => DismissDataTip();
 
-    private void OnDataTipHover(object? sender, PointerEventArgs e)
+    private void OnEditorHover(object? sender, PointerEventArgs e)
+    {
+        if (!TryShowDataTip(e))
+        {
+            _ = ShowCommandHoverAsync(e);
+        }
+    }
+
+    private bool TryShowDataTip(PointerEventArgs e)
     {
         if (_completionWindow is not null || HasSignatureHelp || DataContext is not DocumentTabViewModel document ||
             _dataTipOwner?.GetDebuggerDataTips(document) is not { } snapshot || Editor.Document is not { } text)
         {
-            return;
+            return false;
         }
 
         var textView = Editor.TextArea.TextView;
@@ -77,7 +86,7 @@ public partial class DocumentEditorView
             textView.GetPositionFloor(pointer.Position + textView.ScrollOffset) is not { } position ||
             snapshot.FindAtOffset(text.GetOffset(position.Location)) is not { } tip)
         {
-            return;
+            return false;
         }
 
         var value = tip.ScalarValue;
@@ -91,10 +100,18 @@ public partial class DocumentEditorView
             value = $"\"{value}\"";
         }
 
+        ShowEditorHoverTip("DebuggerDataTipText",
+            value is null ? $"{tip.Expression}  [{tip.TypeName}]" : $"{tip.Expression}  [{tip.TypeName}] = {value}");
+        return true;
+    }
+
+    private void ShowEditorHoverTip(string name, string text)
+    {
+        var textView = Editor.TextArea.TextView;
         ToolTip.SetTip(textView, new TextBlock
         {
-            Name = "DebuggerDataTipText",
-            Text = value is null ? $"{tip.Expression}  [{tip.TypeName}]" : $"{tip.Expression}  [{tip.TypeName}] = {value}",
+            Name = name,
+            Text = text,
             MaxWidth = 440,
             MaxLines = 4,
             TextWrapping = TextWrapping.Wrap,
@@ -105,6 +122,8 @@ public partial class DocumentEditorView
 
     private void DismissDataTip()
     {
+        // The text view has one tooltip slot shared by both kinds of hover.
+        CancelCommandHover();
         var textView = Editor.TextArea.TextView;
         if (ToolTip.GetTip(textView) is not null)
         {

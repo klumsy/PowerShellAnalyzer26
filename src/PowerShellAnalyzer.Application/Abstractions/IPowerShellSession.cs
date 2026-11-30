@@ -29,6 +29,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<AliasExpansion?> GetAliasExpansionAsync(
         string scriptText, int caretOffset, CancellationToken cancellationToken = default);
 
+    Task<string?> GetEditorCommandSynopsisAsync(
+        string scriptText, int hoverOffset, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
     Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);

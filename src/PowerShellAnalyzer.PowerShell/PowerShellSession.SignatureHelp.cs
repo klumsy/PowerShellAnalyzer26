@@ -88,7 +88,7 @@ public sealed partial class PowerShellSession
         try
         {
             // Use the existing engine context. The runspace proxy rejects access during a pipeline.
-            var command = ResolveSignatureCommand(_watchSessionState.InvokeCommand, context.InvocationName,
+            var command = ResolveLoadedCommand(_watchSessionState.InvokeCommand, context.InvocationName,
                 cancellationToken, out _);
             return command switch
             {
@@ -190,7 +190,7 @@ public sealed partial class PowerShellSession
             }
 
             // An unresolved or cyclic live alias still masks a same-name draft declaration.
-            var command = ResolveSignatureCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
+            var command = ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
                 cancellationToken, out var isAlias);
             var help = !isAlias && context.DraftFunction is { } draft &&
                 DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
@@ -214,7 +214,7 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private static CommandInfo? ResolveSignatureCommand(CommandInvocationIntrinsics commands, string name,
+    private static CommandInfo? ResolveLoadedCommand(CommandInvocationIntrinsics commands, string name,
         CancellationToken cancellationToken, out bool isAlias)
     {
         isAlias = false;
