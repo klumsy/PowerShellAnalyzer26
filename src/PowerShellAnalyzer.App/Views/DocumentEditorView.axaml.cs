@@ -59,6 +59,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CancelAliasExpansion();
         DismissCompletion();
         DismissDataTip();
         AttachToDocument(DataContext as DocumentTabViewModel);
@@ -67,6 +68,7 @@ public partial class DocumentEditorView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        CancelAliasExpansion();
         DismissCompletion();
         DetachDataTips();
         base.OnDetachedFromVisualTree(e);
@@ -76,6 +78,7 @@ public partial class DocumentEditorView : UserControl
     {
         Editor.TextChanged -= OnEditorTextChanged;
         Editor.TextArea.Caret.PositionChanged -= OnCaretPositionChanged;
+        Editor.TextArea.SelectionChanged -= OnEditorSelectionChanged;
         Editor.TextArea.TextEntered -= OnTextEntered;
         Editor.TextArea.LostFocus -= OnEditorLostFocus;
         Editor.TextArea.KeyDown -= OnEditorKeyDown;
@@ -103,6 +106,7 @@ public partial class DocumentEditorView : UserControl
         _foldingManager ??= FoldingManager.Install(Editor.TextArea);
         Editor.TextChanged += OnEditorTextChanged;
         Editor.TextArea.Caret.PositionChanged += OnCaretPositionChanged;
+        Editor.TextArea.SelectionChanged += OnEditorSelectionChanged;
         Editor.TextArea.TextEntered += OnTextEntered;
         Editor.TextArea.LostFocus += OnEditorLostFocus;
         Editor.TextArea.KeyDown += OnEditorKeyDown;
@@ -425,6 +429,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
+        CancelAliasExpansion();
         DismissCompletion();
         DismissDataTip();
         if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
@@ -449,6 +454,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
     {
+        CancelAliasExpansion();
         DismissCompletion();
         if (DataContext is not DocumentTabViewModel document)
         {
@@ -480,6 +486,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
     {
+        CancelAliasExpansion();
         // AvaloniaEdit owns focus transitions into a displayed popup.
         if (_completionWindow is null)
         {
@@ -507,6 +514,14 @@ public partial class DocumentEditorView : UserControl
 
     private async void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.L && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift)
+                                               or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            await ExpandAliasAtCaretAsync();
+            return;
+        }
+
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && TryGetRegionHotkeyNumber(e.Key, out var hotkeyNumber))
         {
             e.Handled = true;
@@ -536,9 +551,10 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (e.Key == Key.Escape && _completionRefresh is not null)
+        if (e.Key == Key.Escape && (_completionRefresh is not null || _aliasExpansion is not null))
         {
             e.Handled = true;
+            CancelAliasExpansion();
             DismissCompletion();
         }
         else if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
@@ -547,6 +563,8 @@ public partial class DocumentEditorView : UserControl
             await ShowCompletionAsync();
         }
     }
+
+    private void OnEditorSelectionChanged(object? sender, EventArgs e) => CancelAliasExpansion();
 
     private async Task ShowCompletionAsync(bool automatic = false)
     {

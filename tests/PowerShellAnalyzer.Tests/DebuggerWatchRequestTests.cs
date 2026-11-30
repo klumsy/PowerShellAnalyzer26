@@ -567,6 +567,7 @@ public sealed class DebuggerWatchRequestTests
         public Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<CompletionItem>> CompleteAsync(string scriptText, int cursorIndex, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<CompletionItem>>([]);
+        public Task<AliasExpansion?> GetAliasExpansionAsync(string scriptText, int caretOffset, CancellationToken cancellationToken = default) => Task.FromResult<AliasExpansion?>(null);
         public Task<IReadOnlyList<CompletionItem>> CompletePausedDebuggerAsync(DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<CompletionItem>>([]);
         public Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default) => throw new NotSupportedException();

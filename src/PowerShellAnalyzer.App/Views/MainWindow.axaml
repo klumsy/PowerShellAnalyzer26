@@ -126,6 +126,8 @@
                 <MenuItem Header="Outdent Selection" Click="OnOutdentMenuItemClick" InputGesture="Shift+Tab"/>
                 <MenuItem Header="Comment Selection" Click="OnCommentMenuItemClick"/>
                 <MenuItem Header="Uncomment Selection" Click="OnUncommentMenuItemClick"/>
+                <MenuItem x:Name="ExpandAliasMenuItem" Header="Expand Alias at Caret"
+                          Click="OnExpandAliasMenuItemClick" InputGesture="Ctrl+Shift+L"/>
                 <Separator/>
                 <MenuItem Header="Toggle Bookmark" Command="{Binding ToggleBookmarkCommand}" InputGesture="Ctrl+F2"/>
                 <MenuItem Header="Next Bookmark" Command="{Binding NextBookmarkCommand}" InputGesture="F2"/>

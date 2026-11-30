@@ -74,6 +74,11 @@ public partial class DocumentAreaView : UserControl
 
     public void UncommentActiveSelection() => GetActiveEditorView()?.UncommentSelection();
 
+    internal Task ExpandActiveEditorAliasAsync() =>
+        GetActiveEditorView() is { } editor && editor.FocusEditor()
+            ? editor.ExpandAliasAtCaretAsync()
+            : Task.CompletedTask;
+
     public void ShowFindInActiveEditor() => GetActiveEditorView()?.ShowFindBar(withReplace: false);
 
     public void ShowReplaceInActiveEditor() => GetActiveEditorView()?.ShowFindBar(withReplace: true);

@@ -575,6 +575,11 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         DocumentArea.UncommentActiveSelection();
     }
 
+    private async void OnExpandAliasMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        await DocumentArea.ExpandActiveEditorAliasAsync();
+    }
+
     private void OnFindMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         DocumentArea.ShowFindInActiveEditor();

@@ -20,6 +20,9 @@ public interface IPowerShellSession : IAsyncDisposable
         int cursorIndex,
         CancellationToken cancellationToken = default);
 
+    Task<AliasExpansion?> GetAliasExpansionAsync(
+        string scriptText, int caretOffset, CancellationToken cancellationToken = default);
+
     // Uses the engine's stopped frame, not a selected caller. The stop must be the
     // original snapshot from DebuggerStoppedEvent; expired stops return no candidates.
     Task<IReadOnlyList<CompletionItem>> CompletePausedDebuggerAsync(
