@@ -22,6 +22,161 @@ public sealed class CommandSignatureHelpIntegrationTests
         """;
 
     [Fact]
+    public async Task EditorUsesUnexecutedDeclarationsAndReplacesStaleLiveFunctionMetadata()
+    {
+        await using var session = new PowerShellSession("draft-signature");
+        await RunAsync(session, "$global:psaDraftEffects = 0");
+        const string definition = """
+            $global:psaDraftEffects++
+            function Get-PsaDraft {
+                param([string]$Name = 'literal', [switch]$Force, [int[]]$Count)
+                $global:psaDraftEffects++
+                throw 'Do not run the function'
+            }
+            """;
+        var named = definition + "\nget-psadraft -Na ^$($global:psaDraftEffects++) | Out-Null";
+        Assert.Null(await RequestAsync(session, named));
+
+        var help = Assert.IsType<CommandSignatureHelp>(await RequestAsync(session, named, editor: true));
+        Assert.Equal(CommandSignatureSource.EditorDraft, help.Source);
+        Assert.Equal("Get-PsaDraft", help.CommandName);
+        Assert.Null(help.ModuleName);
+        var set = Assert.Single(help.Signatures);
+        Assert.Equal("Name", set.ActiveParameter);
+        Assert.Equal("Get-PsaDraft [[-Name] <String>] [-Force] [[-Count] <Int32[]>]", set.Syntax);
+        Assert.Equal(
+            [new("Name", "String", false, 0, false), new("Force", "SwitchParameter", false, null, false),
+                new("Count", "Int32[]", false, 1, false)],
+            set.Parameters);
+
+        var positional = await RequestAsync(session, definition + "\nGet-PsaDraft first -Force ^", editor: true);
+        Assert.Equal("Count", Assert.Single(positional!.Signatures).ActiveParameter);
+        var uncertain = await RequestAsync(session, definition + "\nGet-PsaDraft @args ^", editor: true);
+        Assert.Null(Assert.Single(uncertain!.Signatures).ActiveParameter);
+
+        await RunAsync(session, """
+            if ($global:psaDraftEffects -ne 0 -or (Get-Command Get-PsaDraft -CommandType Function -ErrorAction Ignore)) {
+                throw 'Signature help executed the draft or installed the function'
+            }
+            function Get-PsaDraft { param([int]$OldName) }
+            """);
+        var edited = Assert.IsType<CommandSignatureHelp>(await RequestAsync(session, named, editor: true));
+        Assert.Equal(CommandSignatureSource.EditorDraft, edited.Source);
+        Assert.Equal(set.Syntax, Assert.Single(edited.Signatures).Syntax);
+        Assert.Equal("Name", Assert.Single(edited.Signatures).ActiveParameter);
+        var live = await RequestAsync(session, named, editor: false);
+        Assert.Equal(CommandSignatureSource.Runspace, live!.Source);
+        Assert.Equal("OldName", Assert.Single(Assert.Single(live.Signatures).Parameters).Name);
+
+        var inline = await RequestAsync(session,
+            "function Get-PsaInline([string]$Label = 'literal', $Id = $null) {}\nGet-PsaInline -Id ^", editor: true);
+        Assert.Equal(CommandSignatureSource.EditorDraft, inline!.Source);
+        Assert.Equal("Id", Assert.Single(inline.Signatures).ActiveParameter);
+    }
+
+    [Fact]
+    public async Task DraftResolutionDoesNotOverrideLiveAliasesOrFollowThemIntoTheDraft()
+    {
+        await using var session = new PowerShellSession("draft-signature-aliases");
+        await RunAsync(session, """
+            function Get-PsaLiveTarget { param([string]$LiveName) }
+            Set-Alias Get-PsaDraft Get-PsaLiveTarget
+            Set-Alias Get-PsaDraftChain Get-PsaDraft
+            Set-Alias Get-PsaDraftMissing Get-PsaDraftUnloaded
+            Set-Alias Get-PsaCycle Get-PsaCycleEnd
+            Set-Alias Get-PsaCycleEnd Get-PsaCycle
+            """);
+        const string definition = "function Get-PsaDraft { param([int]$DraftName) }\n";
+        foreach (var name in new[] { "Get-PsaDraft", "Get-PsaDraftChain" })
+        {
+            var help = await RequestAsync(session, definition + name + " -LiveName ^", editor: true);
+            Assert.Equal(CommandSignatureSource.Runspace, help!.Source);
+            Assert.Equal("Get-PsaLiveTarget", help.CommandName);
+            Assert.Equal("LiveName", Assert.Single(help.Signatures).ActiveParameter);
+        }
+
+        Assert.Null(await RequestAsync(session,
+            "function Get-PsaDraftUnloaded {}\nGet-PsaDraftMissing ^", editor: true));
+        Assert.Null(await RequestAsync(session,
+            "function Get-PsaDraftMissing {}\nGet-PsaDraftMissing ^", editor: true));
+        Assert.Null(await RequestAsync(session, "function Get-PsaCycle {}\nGet-PsaCycle ^", editor: true));
+    }
+
+    [Theory]
+    [InlineData("Get-PsaDraft ^\nfunction Get-PsaDraft {}")]
+    [InlineData("function Get-PsaDraft {}\nfunction GET-PSADRAFT {}\nGet-PsaDraft ^")]
+    [InlineData("function Get-PsaDraft {}\nif ($true) { function Get-PsaDraft {} }; Get-PsaDraft ^")]
+    [InlineData("function Get-PsaDraft {}; function script:Get-PsaDraft {}; Get-PsaDraft ^")]
+    [InlineData("function Outer { function Get-PsaDraft {} }; Get-PsaDraft ^")]
+    [InlineData("if ($true) { function Get-PsaDraft {} }; Get-PsaDraft ^")]
+    [InlineData("end { function Get-PsaDraft {}; Get-PsaDraft ^ }")]
+    [InlineData("function Get-PsaDraft {}; & { Get-PsaDraft ^ }")]
+    [InlineData("function Get-PsaDraft {}; & 'Get-PsaDraft' ^")]
+    [InlineData("function Get-PsaDraft {}; NoSuchModule\\Get-PsaDraft ^")]
+    [InlineData("function Get-PsaDra`ft {}; Get-PsaDraft ^")]
+    [InlineData("function Get-PsaDraft {}; Get-PsaDra`ft ^")]
+    [InlineData("function script:Get-PsaDraft {}; Get-PsaDraft ^")]
+    [InlineData("filter Get-PsaDraft {}; Get-PsaDraft ^")]
+    [InlineData("function Get-PsaDraft { param($Name, $Name) }; Get-PsaDraft ^")]
+    public async Task EditorRejectsDeclarationsAndCallsOutsideTheUnambiguousBareTopLevelCase(string source)
+    {
+        await using var session = new PowerShellSession("draft-signature-boundaries");
+        Assert.Null(await RequestAsync(session, source, editor: true));
+    }
+
+    [Theory]
+    [InlineData("param([PsaUnknown()][string]$Name)")]
+    [InlineData("param([ValidateScript({ throw 'do not invoke' })]$Name)")]
+    [InlineData("param([PsaUnknown]$Name)")]
+    [InlineData("param([System.String, PsaAbsentAssembly]$Name)")]
+    [InlineData("param($Name = $(++$global:psaDraftEffects))")]
+    [InlineData("param($Name = \"$($global:psaDraftEffects++)\")")]
+    [InlineData("param($Name) dynamicparam { ++$global:psaDraftEffects }")]
+    public async Task UnsupportedMetadataIsNotEvaluatedOrOfferedAsDraftSyntax(string body)
+    {
+        await using var session = new PowerShellSession("draft-signature-unsafe");
+        await RunAsync(session, "$global:psaDraftEffects = 0");
+        Assert.Null(await RequestAsync(session, $"function Get-PsaDraft {{ {body} }}; Get-PsaDraft -Name ^", editor: true));
+        await RunAsync(session, "if ($global:psaDraftEffects -ne 0) { throw 'Draft metadata was evaluated' }");
+    }
+
+    [Fact]
+    public async Task ASecondDefinitionAfterTheCallDoesNotCountAsPreceding()
+    {
+        await using var session = new PowerShellSession("draft-signature-preceding");
+        var help = await RequestAsync(session, """
+            function Get-PsaDraft { param($First) }
+            Get-PsaDraft -First ^
+            function Get-PsaDraft { param($Second) }
+            """, editor: true);
+        Assert.Equal("First", Assert.Single(help!.Signatures).ActiveParameter);
+    }
+
+    [Fact]
+    public async Task EditorDoesNotImportAnExistingModuleDuringParserDiscovery()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-draft-signature-");
+        try
+        {
+            var module = Path.Combine(directory.FullName, "PsaDraftDiscovery.psm1");
+            var marker = Path.Combine(directory.FullName, "imported");
+            static string Quote(string path) => "'" + path.Replace("'", "''", StringComparison.Ordinal) + "'";
+            await File.WriteAllTextAsync(module, $"[System.IO.File]::WriteAllText({Quote(marker)}, 'imported')", token);
+
+            await using var session = new PowerShellSession("draft-signature-parser-discovery");
+            var draft = $"using <# separator #> module {Quote(module)}\nfunction Get-PsaDraft {{}}; Get-PsaDraft ^";
+            Assert.Null(await RequestAsync(session, draft, editor: true));
+            Assert.False(File.Exists(marker));
+            await RunAsync(session, "if (Get-Module PsaDraftDiscovery) { throw 'The draft imported a module' }");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UsesLiveRunspaceMetadataAndFollowsAliasesAndModuleQualification()
     {
         await using var origin = new PowerShellSession("signature-origin");
@@ -248,6 +403,7 @@ public sealed class CommandSignatureHelpIntegrationTests
     [Fact]
     public async Task DoesNotWaitBehindRunningOrDebugStoppedExecutionAndHonorsLifetime()
     {
+        const string draft = "function Get-PsaDraft { param([string]$Name) }; Get-PsaDraft -Name ^";
         using var barrier = new PipelineTestBarrier();
         var token = TestContext.Current.CancellationToken;
         await using var session = new PowerShellSession("signature-busy");
@@ -256,6 +412,7 @@ public sealed class CommandSignatureHelpIntegrationTests
         {
             await barrier.WaitUntilReachedAsync(token);
             Assert.Null(await RequestAsync(session, "Get-Process ^").WaitAsync(TimeSpan.FromSeconds(2), token));
+            Assert.Null(await RequestAsync(session, draft, editor: true).WaitAsync(TimeSpan.FromSeconds(2), token));
             Assert.False(events.Completion.IsCompleted);
         }
         finally
@@ -284,6 +441,7 @@ public sealed class CommandSignatureHelpIntegrationTests
 
             Assert.NotNull(stopped);
             Assert.Null(await RequestAsync(session, "Get-Process ^").WaitAsync(TimeSpan.FromSeconds(2), token));
+            Assert.Null(await RequestAsync(session, draft, editor: true).WaitAsync(TimeSpan.FromSeconds(2), token));
             Assert.False(events.Completion.IsCompleted);
         }
         finally
@@ -308,10 +466,14 @@ public sealed class CommandSignatureHelpIntegrationTests
         return help;
     }
 
-    private static Task<CommandSignatureHelp?> RequestAsync(PowerShellSession session, string source)
+    private static Task<CommandSignatureHelp?> RequestAsync(PowerShellSession session, string source, bool editor = false)
     {
         var caret = source.IndexOf('^');
-        return session.GetCommandSignatureHelpAsync(source.Remove(caret, 1), caret, TestContext.Current.CancellationToken);
+        var text = source.Remove(caret, 1);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        return editor
+            ? session.GetEditorCommandSignatureHelpAsync(text, caret, cancellationToken)
+            : session.GetCommandSignatureHelpAsync(text, caret, cancellationToken);
     }
 
     private static async Task RunAsync(PowerShellSession session, string script)

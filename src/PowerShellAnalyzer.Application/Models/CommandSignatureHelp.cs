@@ -5,7 +5,14 @@ public sealed record CommandSignatureHelp(
     string? InvocationName,
     string? ModuleName,
     IReadOnlyList<CommandSignatureSet> Signatures,
-    int SelectedIndex = 0);
+    int SelectedIndex = 0,
+    CommandSignatureSource Source = CommandSignatureSource.Runspace);
+
+public enum CommandSignatureSource
+{
+    Runspace,
+    EditorDraft
+}
 
 public sealed record CommandSignatureSet(
     string Name,

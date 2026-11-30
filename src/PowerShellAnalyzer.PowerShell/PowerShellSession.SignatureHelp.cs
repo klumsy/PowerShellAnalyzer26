@@ -8,7 +8,15 @@ namespace PowerShellAnalyzer.PowerShell;
 public sealed partial class PowerShellSession
 {
     public Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
-        string scriptText, int cursorIndex, CancellationToken cancellationToken = default)
+        string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
+        GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: false, cancellationToken);
+
+    public Task<CommandSignatureHelp?> GetEditorCommandSignatureHelpAsync(
+        string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
+        GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: true, cancellationToken);
+
+    private Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
+        string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scriptText);
         cancellationToken.ThrowIfCancellationRequested();
@@ -21,13 +29,13 @@ public sealed partial class PowerShellSession
             }
         }
 
-        return Task.Run(() => GetCommandSignatureHelp(scriptText, cursorIndex, cancellationToken), cancellationToken);
+        return Task.Run(() => GetCommandSignatureHelp(scriptText, cursorIndex, includeDraft, cancellationToken), cancellationToken);
     }
 
     private async Task<CommandSignatureHelp?> GetCommandSignatureHelp(
-        string scriptText, int cursorIndex, CancellationToken cancellationToken)
+        string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken)
     {
-        var context = CommandSignatureContext.Find(scriptText, cursorIndex);
+        var context = CommandSignatureContext.Find(scriptText, cursorIndex, includeDraft);
         cancellationToken.ThrowIfCancellationRequested();
         if (context is null)
         {
@@ -69,8 +77,12 @@ public sealed partial class PowerShellSession
                 return null;
             }
 
-            var command = ResolveSignatureCommand(context.InvocationName, cancellationToken);
-            var help = command is null ? null : StaticCommandSignatures.Project(command, context, cancellationToken);
+            // An unresolved or cyclic live alias still masks a same-name draft declaration.
+            var command = ResolveSignatureCommand(context.InvocationName, cancellationToken, out var isAlias);
+            var help = !isAlias && context.DraftFunction is { } draft &&
+                DraftFunctionSignature.TryRead(draft, cancellationToken, out var parameters)
+                ? StaticCommandSignatures.ProjectDraft(draft.Name, parameters, context)
+                : command is null ? null : StaticCommandSignatures.Project(command, context, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)
             {
@@ -89,8 +101,9 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private CommandInfo? ResolveSignatureCommand(string name, CancellationToken cancellationToken)
+    private CommandInfo? ResolveSignatureCommand(string name, CancellationToken cancellationToken, out bool isAlias)
     {
+        isAlias = false;
         const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter |
             CommandTypes.Cmdlet | CommandTypes.Configuration;
         var commands = _runspace.SessionStateProxy.InvokeCommand;
@@ -105,6 +118,7 @@ public sealed partial class PowerShellSession
                 .FirstOrDefault(static candidate => candidate.Visibility == SessionStateEntryVisibility.Public);
             if (command is AliasInfo alias)
             {
+                isAlias = true;
                 name = alias.Definition;
             }
             else

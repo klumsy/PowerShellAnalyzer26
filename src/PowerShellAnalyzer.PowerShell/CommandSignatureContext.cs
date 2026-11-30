@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed record CommandSignatureContext(string InvocationName, CommandAst Command, int Caret, int? PendingArrayEnd)
+internal sealed record CommandSignatureContext(string InvocationName, CommandAst Command, int Caret,
+    int? PendingArrayEnd, FunctionDefinitionAst? DraftFunction)
 {
     // The public parser can inspect modules/assemblies or load DSC keywords. This is
     // intentionally conservative: it also rejects these spellings in comments/strings.
@@ -13,7 +14,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         @"(?:^|[^\p{L}\p{Nd}_])(?:configuration(?:$|[^\p{L}\p{Nd}_])|using(?:\s|<#[\s\S]*?#>|`(?:\r\n?|\n))+(?:module|assembly))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    public static CommandSignatureContext? Find(string source, int caret)
+    public static CommandSignatureContext? Find(string source, int caret, bool includeDraft)
     {
         if ((uint)caret > (uint)source.Length || DiscoveryKeyword.IsMatch(source))
         {
@@ -66,7 +67,58 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             return null;
         }
 
-        return new CommandSignatureContext(name.Value, command, caret, pendingArrayEnd);
+        var draftFunction = includeDraft && command.InvocationOperator == TokenKind.Unknown &&
+            name.StringConstantType == StringConstantType.BareWord && name.Extent.Text == name.Value &&
+            IsSimpleName(name.Value.AsSpan(), allowDots: false)
+                ? FindDraftFunction(script, command, name.Value, tokens, errors)
+                : null;
+        return new CommandSignatureContext(name.Value, command, caret, pendingArrayEnd, draftFunction);
+    }
+
+    private static FunctionDefinitionAst? FindDraftFunction(
+        ScriptBlockAst script, CommandAst command, string name, Token[] tokens, ParseError[] errors)
+    {
+        if (script.EndBlock is not { Unnamed: true } end)
+        {
+            return null;
+        }
+
+        // A nested script block can have its own command shadowing rules. This slice
+        // only describes declarations and invocations in the root script's scope.
+        var scope = command.Parent;
+        while (scope is not null and not ScriptBlockAst)
+        {
+            scope = scope.Parent;
+        }
+
+        if (!ReferenceEquals(scope, script))
+        {
+            return null;
+        }
+
+        var commandStart = command.Extent.StartOffset;
+        var matches = script.FindAll(node => node is FunctionDefinitionAst function &&
+            function.Extent.StartOffset < commandStart &&
+            string.Equals(function.Name[(function.Name.LastIndexOf(':') + 1)..], name, StringComparison.OrdinalIgnoreCase),
+            searchNestedScriptBlocks: true).Take(2).ToArray();
+        if (matches is not [FunctionDefinitionAst { IsFilter: false, IsWorkflow: false } definition] ||
+            !ReferenceEquals(definition.Parent, end) ||
+            !string.Equals(definition.Name, name, StringComparison.OrdinalIgnoreCase) ||
+            definition.Extent.EndOffset > commandStart ||
+            errors.Any(error => error.Extent.StartOffset < definition.Extent.EndOffset &&
+                error.Extent.EndOffset >= definition.Extent.StartOffset))
+        {
+            return null;
+        }
+
+        // The name on the AST is decoded; require the literal bare spelling in source.
+        var keyword = Array.FindIndex(tokens, token => token.Extent.StartOffset == definition.Extent.StartOffset);
+        return keyword >= 0 && tokens[keyword].Kind == TokenKind.Function &&
+            keyword + 1 < tokens.Length &&
+            string.Equals(tokens[keyword + 1].Text, definition.Name, StringComparison.OrdinalIgnoreCase) &&
+            tokens.Any(token => token.Kind == TokenKind.RCurly && token.Extent.EndOffset == definition.Extent.EndOffset)
+            ? definition
+            : null;
     }
 
     public static bool IsCommandName(string name)

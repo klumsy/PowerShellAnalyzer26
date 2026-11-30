@@ -22,7 +22,7 @@ internal static class StaticCommandSignatures
             .Where(static parameter => !parameter.IsDynamic)
             .DistinctBy(static parameter => parameter.Name, NameComparer)
             .ToArray();
-        var draft = ReadArguments(context, parameters);
+        var draft = ReadArguments(context, parameters.Select(ToBindingParameter).ToArray());
         var compatible = new List<CommandSignatureSet>();
 
         foreach (var set in sets)
@@ -36,7 +36,8 @@ internal static class StaticCommandSignatures
             }
 
             var active = draft.ActiveName;
-            if (!draft.PositionUnknown && !TryReadPositions(members, draft, context, acceptsUnmappedArguments, ref active))
+            if (!draft.PositionUnknown && !TryReadPositions(
+                members.Select(ToBindingParameter).ToArray(), draft, context, acceptsUnmappedArguments, ref active))
             {
                 continue;
             }
@@ -64,7 +65,30 @@ internal static class StaticCommandSignatures
             compatible.AsReadOnly(), Math.Max(0, selected));
     }
 
-    private static DraftArguments ReadArguments(CommandSignatureContext context, CommandParameterInfo[] parameters)
+    public static CommandSignatureHelp? ProjectDraft(
+        string name, CommandSignatureParameter[] models, CommandSignatureContext context)
+    {
+        var parameters = models.Select(static parameter => new BindingParameter(
+            parameter.Name, parameter.TypeName == nameof(SwitchParameter), parameter.Position, [])).ToArray();
+        var draft = ReadArguments(context, parameters);
+        var active = draft.ActiveName;
+        if (draft.HasDuplicate ||
+            !draft.PositionUnknown && !TryReadPositions(parameters, draft, context, acceptsUnmappedArguments: true, ref active))
+        {
+            return null;
+        }
+
+        return new CommandSignatureHelp(name, context.InvocationName, null,
+            [new CommandSignatureSet("__AllParameterSets", FormatSyntax(name, models), true, active, models)],
+            Source: CommandSignatureSource.EditorDraft);
+    }
+
+    private static BindingParameter ToBindingParameter(CommandParameterInfo parameter) =>
+        new(parameter.Name, parameter.ParameterType == typeof(SwitchParameter),
+            parameter.Position < 0 ? null : parameter.Position, parameter.Aliases,
+            parameter.ValueFromRemainingArguments);
+
+    private static DraftArguments ReadArguments(CommandSignatureContext context, BindingParameter[] parameters)
     {
         var draft = new DraftArguments();
         var elements = context.Command.CommandElements;
@@ -99,7 +123,7 @@ internal static class StaticCommandSignatures
                 draft.HasDuplicate |= !draft.BoundNames.Add(match.Name);
                 var activeEnd = named.Extent.EndOffset;
                 var waitingForValue = false;
-                if (named.Argument is null && match.ParameterType != typeof(SwitchParameter))
+                if (named.Argument is null && !match.IsSwitch)
                 {
                     if (i + 1 < elements.Count && elements[i + 1] is not
                         (CommandParameterAst or VariableExpressionAst { Splatted: true }))
@@ -136,7 +160,7 @@ internal static class StaticCommandSignatures
         return draft;
     }
 
-    private static CommandParameterInfo? ResolveParameter(CommandParameterInfo[] parameters, string name)
+    private static BindingParameter? ResolveParameter(BindingParameter[] parameters, string name)
     {
         var exact = Array.Find(parameters, parameter => NameComparer.Equals(parameter.Name, name));
         if (exact is not null)
@@ -156,13 +180,13 @@ internal static class StaticCommandSignatures
             .Take(2).ToArray() is [var only] ? only : null;
     }
 
-    private static bool TryReadPositions(CommandParameterInfo[] members, DraftArguments draft,
+    private static bool TryReadPositions(BindingParameter[] members, DraftArguments draft,
         CommandSignatureContext context, bool acceptsUnmappedArguments, ref string? active)
     {
         // PowerShell binds all named arguments before stepping through the remaining
         // positional parameters. Gaps in declared positions do not consume arguments.
         var unbound = members.Where(parameter => !draft.BoundNames.Contains(parameter.Name)).ToArray();
-        var positions = unbound.Where(static parameter => parameter.Position >= 0)
+        var positions = unbound.Where(static parameter => parameter.Position is not null)
             .GroupBy(static parameter => parameter.Position).OrderBy(static group => group.Key).ToArray();
         var remaining = unbound.Where(static parameter => parameter.ValueFromRemainingArguments).Take(2).ToArray();
         var caretPosition = -1;
@@ -200,7 +224,7 @@ internal static class StaticCommandSignatures
             {
                 active = positions[index].First().Name;
             }
-            else if (remaining is [var tail] && (tail.Position < 0 || NameComparer.Equals(positions[^1].First().Name, tail.Name)))
+            else if (remaining is [var tail] && (tail.Position is null || NameComparer.Equals(positions[^1].First().Name, tail.Name)))
             {
                 active = tail.Name;
             }
@@ -239,6 +263,9 @@ internal static class StaticCommandSignatures
         type.IsArray ? DisplayType(type.GetElementType()!) + "[" + new string(',', type.GetArrayRank() - 1) + "]" :
         type.IsGenericType ? type.Name.Split('`')[0] + "[" + string.Join(", ", type.GetGenericArguments().Select(DisplayType)) + "]" :
         type.Name;
+
+    private sealed record BindingParameter(string Name, bool IsSwitch, int? Position, IReadOnlyList<string> Aliases,
+        bool ValueFromRemainingArguments = false);
 
     private sealed class DraftArguments
     {

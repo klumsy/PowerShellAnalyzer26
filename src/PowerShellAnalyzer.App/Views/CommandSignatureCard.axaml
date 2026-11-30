@@ -26,7 +26,7 @@
           <StackPanel>
             <TextBlock x:Name="SignatureCommandName" Text="{Binding CommandName}" FontWeight="SemiBold"
                        TextTrimming="CharacterEllipsis" FontSize="13"/>
-            <TextBlock Classes="signature-meta" Text="{Binding Origin}"
+            <TextBlock x:Name="SignatureOrigin" Classes="signature-meta" Text="{Binding Origin}"
                        IsVisible="{Binding Origin, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center"

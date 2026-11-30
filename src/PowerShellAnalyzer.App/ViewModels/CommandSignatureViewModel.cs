@@ -29,6 +29,11 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     {
         get
         {
+            if (_help.Source == CommandSignatureSource.EditorDraft)
+            {
+                return "Editor draft";
+            }
+
             var alias = string.IsNullOrWhiteSpace(_help.InvocationName) ||
                 string.Equals(_help.InvocationName, CommandName, StringComparison.OrdinalIgnoreCase)
                 ? null : $"Invoked as {_help.InvocationName}";

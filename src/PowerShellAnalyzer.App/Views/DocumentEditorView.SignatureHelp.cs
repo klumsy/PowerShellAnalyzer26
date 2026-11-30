@@ -72,8 +72,9 @@ public partial class DocumentEditorView
 
         if (DataContext is not DocumentTabViewModel document || Editor.Document is not { } textDocument ||
             this.FindAncestorOfType<MainWindow>() is not { } window ||
-            window.DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } owner ||
-            !ReferenceEquals(owner.SelectedDocument, document))
+            window.DataContext is not MainWindowViewModel
+                { SelectedRunspace: { IsBusy: false, IsDebuggerStopped: false } runspace } owner ||
+            !ReferenceEquals(owner.SelectedDocument, document) || string.IsNullOrWhiteSpace(textDocument.Text))
         {
             return;
         }
@@ -92,7 +93,7 @@ public partial class DocumentEditorView
         var caret = Editor.CaretOffset;
         try
         {
-            var help = await owner.GetSignatureHelpAsync(runspace, textDocument.Text, caret, request.Token);
+            var help = await runspace.Session.GetEditorCommandSignatureHelpAsync(textDocument.Text, caret, request.Token);
             // The request is the generation marker, even if the editor returns to the same state.
             if (help is not { Signatures.Count: > 0 } ||
                 !ReferenceEquals(_signatureHelpRequest, request) || request.IsCancellationRequested ||
