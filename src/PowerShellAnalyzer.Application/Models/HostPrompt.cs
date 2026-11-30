@@ -7,7 +7,10 @@ public enum HostPromptKind { Text, SecureText, Choice, Credential, Structured }
 public enum HostPromptFieldKind { Text, Int32, Boolean, SecureText, Credential }
 
 public sealed record HostPromptField(string Name, string Label, string Help, HostPromptFieldKind Kind,
-    bool HasDefault, bool IsRequired);
+    bool HasDefault, bool IsRequired)
+{
+    public bool IsCollection { get; init; }
+}
 
 public sealed record HostPromptChoice(int Index, string Label, string Help);
 
@@ -47,6 +50,7 @@ public sealed record HostPromptRequest(Guid Id, HostPromptKind Kind, string Titl
 {
     public const int MaximumInputLength = 4096;
     public const int MaximumUserNameLength = 256;
+    public const int MaximumCollectionItems = 32;
 
     public HostPromptCredential? Credential { get; init; }
     public IReadOnlyList<HostPromptField> Fields { get; init; } = [];
@@ -73,6 +77,7 @@ public abstract record HostPromptFieldValue
     public sealed record Boolean(bool Value) : HostPromptFieldValue;
     public sealed record Secret(SecureString Value) : HostPromptFieldValue;
     public sealed record Credential(string UserName, SecureString Password) : HostPromptFieldValue;
+    public sealed record Items(IReadOnlyList<HostPromptFieldValue> Values) : HostPromptFieldValue;
     public sealed record Default : HostPromptFieldValue;
     public sealed record Omit : HostPromptFieldValue;
 }

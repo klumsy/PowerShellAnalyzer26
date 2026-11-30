@@ -15,18 +15,18 @@ public partial class HostPromptCard
         private readonly TextBlock _error;
         private readonly string _userNameHelp;
 
-        public CredentialEntry(string label, string suffix, string? help, bool required)
+        public CredentialEntry(string label, string idPrefix, string suffix, string? help, bool required)
         {
             _userNameHelp = help ?? UserNameHint;
             UserName = CreateInput("User name", HostPromptRequest.MaximumUserNameLength);
             Password = CreateInput("Password (can be empty)", HostPromptRequest.MaximumInputLength);
             Password.PasswordChar = '\u25CF';
 
-            SetFieldAutomation(UserName, $"HostPromptFieldUserName{suffix}", $"{label} user name", _userNameHelp, required);
-            SetFieldAutomation(Password, $"HostPromptFieldPassword{suffix}", $"{label} password",
+            SetFieldAutomation(UserName, $"{idPrefix}UserName{suffix}", $"{label} user name", _userNameHelp, required);
+            SetFieldAutomation(Password, $"{idPrefix}Password{suffix}", $"{label} password",
                 "Password can be empty.", false);
 
-            var errorId = $"HostPromptFieldError{suffix}";
+            var errorId = $"{idPrefix}Error{suffix}";
             _error = new TextBlock
             {
                 Name = errorId, Text = UserNameHint, FontSize = 10.5, TextWrapping = TextWrapping.Wrap,

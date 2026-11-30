@@ -1,4 +1,4 @@
-# In PowerShell Analyzer, use Ctrl+1 through Ctrl+7 to run a single example.
+# In PowerShell Analyzer, use Ctrl+1 through Ctrl+8 to run a single example.
 # Use made-up input for this demo.
 
 #region @1 Label a report
@@ -121,4 +121,25 @@ function New-SyntheticReviewBatch {
     }
 }
 New-SyntheticReviewBatch
+#endregion
+
+#region @8 Supply ordered stops and reading counts
+function New-HarborRoute {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, HelpMessage = 'Add one stop per row. Try Pier, East as a single item.')]
+        [string[]] $Stops,
+
+        [Parameter(Mandatory, HelpMessage = 'Add the individual counts as whole numbers.')]
+        [int[]] $Readings
+    )
+
+    [pscustomobject]@{
+        Stops         = $Stops -join ' > '
+        StopCount     = $Stops.Length
+        ReadingCount  = $Readings.Length
+        TotalReadings = ($Readings | Measure-Object -Sum).Sum
+    }
+}
+New-HarborRoute
 #endregion

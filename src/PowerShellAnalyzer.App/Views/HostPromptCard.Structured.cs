@@ -42,8 +42,8 @@ public partial class HostPromptCard
         var suffix = index.ToString(CultureInfo.InvariantCulture);
         var label = string.IsNullOrWhiteSpace(field.Label) ? field.Name : field.Label;
         var help = string.IsNullOrWhiteSpace(field.Help) ? null : field.Help;
-        var isBoolean = field.Kind == HostPromptFieldKind.Boolean;
-        var isSecret = field.Kind == HostPromptFieldKind.SecureText;
+        var isBoolean = !field.IsCollection && field.Kind == HostPromptFieldKind.Boolean;
+        var hasChoice = isBoolean || field.HasDefault || !field.IsRequired;
         var row = new Grid
         {
             ColumnDefinitions =
@@ -51,7 +51,12 @@ public partial class HostPromptCard
                 new ColumnDefinition(new GridLength(2, GridUnitType.Star)) { MaxWidth = 142 },
                 new ColumnDefinition(new GridLength(3, GridUnitType.Star))
             },
-            RowDefinitions = new RowDefinitions(help is null ? "Auto" : "Auto,Auto"),
+            RowDefinitions = new RowDefinitions((field.IsCollection, help is not null) switch
+            {
+                (true, true) => "Auto,Auto,Auto",
+                (false, false) => "Auto",
+                _ => "Auto,Auto"
+            }),
             ColumnSpacing = 6,
             RowSpacing = 2
         };
@@ -62,11 +67,22 @@ public partial class HostPromptCard
             MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0)
         };
         ToolTip.SetTip(heading, WrappedTip(field.IsRequired ? $"{label} (required)" : label));
+        if (field.IsCollection && !hasChoice)
+        {
+            Grid.SetColumnSpan(heading, 2);
+        }
         row.Children.Add(heading);
 
         var entry = new StackPanel { Spacing = 2 };
-        Grid.SetColumn(entry, 1);
-        row.Children.Add(entry);
+        if (field.IsCollection)
+        {
+            Grid.SetRow(entry, 1);
+            Grid.SetColumnSpan(entry, 2);
+        }
+        else
+        {
+            Grid.SetColumn(entry, 1);
+        }
         if (help is not null)
         {
             var helpText = new TextBlock
@@ -75,13 +91,13 @@ public partial class HostPromptCard
                 MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
             };
             ToolTip.SetTip(helpText, WrappedTip(help));
-            Grid.SetRow(helpText, 1);
+            Grid.SetRow(helpText, field.IsCollection ? 2 : 1);
             Grid.SetColumnSpan(helpText, 2);
             row.Children.Add(helpText);
         }
 
         ComboBox? choice = null;
-        if (isBoolean || field.HasDefault || !field.IsRequired)
+        if (hasChoice)
         {
             List<string> options = isBoolean ? [FalseValue, TrueValue] : [EnterValue];
             if (field.HasDefault)
@@ -93,30 +109,79 @@ public partial class HostPromptCard
                 options.Add(OmitValue);
             }
 
-            choice = new ComboBox
-            {
-                ItemsSource = options, SelectedIndex = isBoolean ? -1 : 0,
-                PlaceholderText = "Choose True or False", FontSize = 11,
-                Padding = new Thickness(4, 1), MinWidth = 0, MaxDropDownHeight = 136,
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            choice.Classes.Add("workbench-input");
-            SetFieldAutomation(choice, $"HostPromptFieldChoice{suffix}", isBoolean ? label : $"{label} response mode",
+            choice = CreateStructuredChoice(options, isBoolean, $"HostPromptFieldChoice{suffix}",
+                isBoolean ? label : $"{label} response mode",
                 help, field.IsRequired);
-            entry.Children.Add(choice);
+            if (field.IsCollection)
+            {
+                Grid.SetColumn(choice, 1);
+                row.Children.Add(choice);
+            }
+            else
+            {
+                entry.Children.Add(choice);
+            }
         }
 
+        var collection = field.IsCollection ? new CollectionEntry(field.Kind, label, suffix, help, UpdatePromptActions) : null;
+        var scalar = collection is null
+            ? CreateStructuredValueEntry(field.Kind, label, "HostPromptField", suffix, help, field.IsRequired,
+                isBoolean ? choice : null)
+            : null;
+        var editor = (Control?)collection?.Panel ?? scalar?.Editor;
+        if (!isBoolean && editor is not null)
+        {
+            entry.Children.Add(editor);
+        }
+        row.Children.Add(entry);
+
+        var structuredRow = new StructuredRow(choice, scalar, collection);
+        _structuredRows.Add(structuredRow);
+        if (choice is not null)
+        {
+            choice.SelectionChanged += (_, _) =>
+            {
+                structuredRow.UpdateInputVisibility();
+                UpdatePromptActions();
+            };
+        }
+        HostPromptStructuredFields.Children.Add(row);
+    }
+
+    private static ComboBox CreateStructuredChoice(IReadOnlyList<string> options, bool isBoolean, string id,
+        string label, string? help, bool required)
+    {
+        var choice = new ComboBox
+        {
+            ItemsSource = options, SelectedIndex = isBoolean ? -1 : 0,
+            PlaceholderText = isBoolean ? "Choose True or False" : null, FontSize = 11,
+            Padding = new Thickness(4, 1), MinWidth = 0, MaxDropDownHeight = 136,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        choice.Classes.Add("workbench-input");
+        SetFieldAutomation(choice, id, label, help, required);
+        return choice;
+    }
+
+    private static StructuredValueEntry CreateStructuredValueEntry(HostPromptFieldKind kind, string label,
+        string idPrefix, string suffix, string? help, bool required, ComboBox? booleanChoice = null)
+    {
+        var isSecret = kind == HostPromptFieldKind.SecureText;
         TextBox? input = null;
         IntegerFeedback? integerFeedback = null;
         CredentialEntry? credential = null;
-        if (field.Kind == HostPromptFieldKind.Credential)
+        if (kind == HostPromptFieldKind.Boolean)
         {
-            credential = new CredentialEntry(label, suffix, help, field.IsRequired);
-            entry.Children.Add(credential.Panel);
+            booleanChoice ??= CreateStructuredChoice([FalseValue, TrueValue], true, $"{idPrefix}Choice{suffix}",
+                label, help, required);
         }
-        else if (!isBoolean)
+        else if (kind == HostPromptFieldKind.Credential)
         {
-            var inputHint = field.Kind switch
+            credential = new CredentialEntry(label, idPrefix, suffix, help, required);
+        }
+        else
+        {
+            var inputHint = kind switch
             {
                 HostPromptFieldKind.Int32 => "Whole number",
                 HostPromptFieldKind.SecureText => "Enter secure text",
@@ -128,26 +193,15 @@ public partial class HostPromptCard
                 IsUndoEnabled = false, PasswordChar = isSecret ? '\u25CF' : default, PlaceholderText = inputHint
             };
             input.Classes.Add("workbench-input");
-            var inputHelp = help ?? (field.Kind == HostPromptFieldKind.Int32 ? "Enter a 32-bit whole number." : inputHint);
-            SetFieldAutomation(input, $"HostPromptFieldInput{suffix}", label, inputHelp, field.IsRequired);
-            if (field.Kind == HostPromptFieldKind.Int32)
+            var inputHelp = help ?? (kind == HostPromptFieldKind.Int32 ? "Enter a 32-bit whole number." : inputHint);
+            SetFieldAutomation(input, $"{idPrefix}Input{suffix}", label, inputHelp, required);
+            if (kind == HostPromptFieldKind.Int32)
             {
-                integerFeedback = new IntegerFeedback(input, $"HostPromptFieldError{suffix}", inputHelp!);
+                integerFeedback = new IntegerFeedback(input, $"{idPrefix}Error{suffix}", inputHelp!);
             }
-            entry.Children.Add((Control?)integerFeedback?.Panel ?? input);
         }
 
-        var structuredRow = new StructuredRow(choice, input, isSecret, integerFeedback, credential);
-        _structuredRows.Add(structuredRow);
-        if (choice is not null)
-        {
-            choice.SelectionChanged += (_, _) =>
-            {
-                structuredRow.UpdateInputVisibility();
-                UpdatePromptActions();
-            };
-        }
-        HostPromptStructuredFields.Children.Add(row);
+        return new StructuredValueEntry(booleanChoice, input, isSecret, integerFeedback, credential);
     }
 
     private static TextBlock WrappedTip(string text) => new()
@@ -172,18 +226,23 @@ public partial class HostPromptCard
         for (var index = 0; index < _structuredRows.Count; index++)
         {
             var row = _structuredRows[index];
-            if (row.Credential is { UserName.IsFocused: true } credential)
+            if (row.Scalar is { } scalar && scalar.AdvanceCredential())
             {
-                credential.Password.Focus(NavigationMethod.Tab);
                 return true;
             }
-            if (row.Input is not { IsFocused: true } && row.Credential is not { Password.IsFocused: true })
+            var collectionAdvance = row.Collection?.AdvanceInput();
+            if (collectionAdvance == CollectionAdvance.Moved)
+            {
+                return true;
+            }
+            if (!(row.Scalar?.IsTextEndFocused ?? collectionAdvance == CollectionAdvance.Leave))
             {
                 continue;
             }
 
             var next = index + 1 < _structuredRows.Count ? _structuredRows[index + 1].FirstControl :
-                HostPromptSend.IsEnabled ? HostPromptSend : _structuredRows.FirstOrDefault(row => !row.HasAnswer)?.FirstControl;
+                HostPromptSend.IsEnabled ? HostPromptSend :
+                    _structuredRows.Select(candidate => candidate.UnansweredControl).FirstOrDefault(control => control is not null);
             next?.Focus(NavigationMethod.Tab);
             return true;
         }
@@ -243,13 +302,27 @@ public partial class HostPromptCard
             // The broker copies secure answers synchronously; the card owns these originals.
             foreach (var value in values)
             {
-                (value switch
-                {
-                    HostPromptFieldValue.Secret secret => secret.Value,
-                    HostPromptFieldValue.Credential credential => credential.Password,
-                    _ => null
-                })?.Dispose();
+                DisposeStructuredValue(value);
             }
+        }
+    }
+
+    private static void DisposeStructuredValue(HostPromptFieldValue? value)
+    {
+        switch (value)
+        {
+            case HostPromptFieldValue.Secret secret:
+                secret.Value.Dispose();
+                break;
+            case HostPromptFieldValue.Credential credential:
+                credential.Password.Dispose();
+                break;
+            case HostPromptFieldValue.Items items:
+                foreach (var item in items.Values)
+                {
+                    DisposeStructuredValue(item);
+                }
+                break;
         }
     }
 
@@ -280,23 +353,79 @@ public partial class HostPromptCard
         }
     }
 
-    private sealed record StructuredRow(ComboBox? Choice, TextBox? Input, bool IsSecret, IntegerFeedback? Number,
-        CredentialEntry? Credential)
+    private sealed record StructuredRow(ComboBox? Choice, StructuredValueEntry? Scalar, CollectionEntry? Collection)
     {
-        private bool HasTextEntry => Input is not null || Credential is not null;
-        public Control FirstControl => (Control?)Choice ?? Credential?.UserName ?? Input!;
-        public bool HasAnswer => HasTextEntry || Choice?.SelectedIndex >= 0;
-        public bool UsesInput => Choice?.SelectedItem is not (UseDefault or OmitValue);
+        public Control FirstControl => (Control?)Choice ?? Collection?.FirstControl ?? Scalar!.FirstControl;
+        public Control? UnansweredControl => !UsesInput ? null : Collection?.UnansweredControl ?? Scalar?.UnansweredControl;
+        public bool HasAnswer => UnansweredControl is null;
+        private bool UsesInput => Choice?.SelectedItem is not (UseDefault or OmitValue);
 
         public void UpdateInputVisibility()
         {
-            Credential?.UpdateVisibility(UsesInput);
+            Collection?.SetInputMode(UsesInput, Choice);
+            Scalar?.UpdateInputVisibility(UsesInput);
+        }
+
+        public HostPromptFieldValue ReadValue() => Choice?.SelectedItem switch
+        {
+            UseDefault => new HostPromptFieldValue.Default(),
+            OmitValue => new HostPromptFieldValue.Omit(),
+            _ => Collection?.ReadValue() ?? Scalar!.ReadValue()
+        };
+
+        public bool Validate() => !UsesInput || (Collection?.Validate() ?? Scalar!.Validate(true));
+
+        public void FocusError()
+        {
+            Collection?.FocusError();
+            Scalar?.FocusError();
+        }
+
+        public void ClearSecret()
+        {
+            Collection?.ClearSecrets();
+            Scalar?.ClearSecret();
+        }
+
+        public void Reset()
+        {
+            if (Choice is not null)
+            {
+                Choice.IsDropDownOpen = false;
+                Choice.SelectedIndex = Scalar?.BooleanChoice is not null ? -1 : 0;
+            }
+            Collection?.Clear();
+            Scalar?.ClearDraft();
+        }
+    }
+
+    private sealed record StructuredValueEntry(ComboBox? BooleanChoice, TextBox? Input, bool IsSecret,
+        IntegerFeedback? Number, CredentialEntry? Credential)
+    {
+        public Control Editor => (Control?)BooleanChoice ?? Credential?.Panel ?? (Control?)Number?.Panel ?? Input!;
+        public Control FirstControl => (Control?)BooleanChoice ?? Credential?.UserName ?? Input!;
+        public Control? UnansweredControl => BooleanChoice is { SelectedItem: not (FalseValue or TrueValue) } ? BooleanChoice : null;
+        public bool IsTextEndFocused => Input is { IsFocused: true } || Credential is { Password.IsFocused: true };
+
+        public bool AdvanceCredential()
+        {
+            if (Credential is not { UserName.IsFocused: true } credential)
+            {
+                return false;
+            }
+            credential.Password.Focus(NavigationMethod.Tab);
+            return true;
+        }
+
+        public void UpdateInputVisibility(bool usesInput)
+        {
+            Credential?.UpdateVisibility(usesInput);
             if (Input is not { } input)
             {
                 return;
             }
 
-            input.IsVisible = UsesInput;
+            input.IsVisible = usesInput;
             if (Number is { } number)
             {
                 number.Panel.IsVisible = input.IsVisible;
@@ -304,14 +433,12 @@ public partial class HostPromptCard
             }
             if (IsSecret && !input.IsVisible)
             {
-                ClearTextBox(input);
+                ClearSecret();
             }
         }
 
-        public HostPromptFieldValue ReadValue() => Choice?.SelectedItem switch
+        public HostPromptFieldValue ReadValue() => BooleanChoice?.SelectedItem switch
         {
-            UseDefault => new HostPromptFieldValue.Default(),
-            OmitValue => new HostPromptFieldValue.Omit(),
             FalseValue => new HostPromptFieldValue.Boolean(false),
             TrueValue => new HostPromptFieldValue.Boolean(true),
             _ when Credential is { } credential => credential.ReadValue(),
@@ -319,12 +446,14 @@ public partial class HostPromptCard
             _ => new HostPromptFieldValue.Text(Input?.Text ?? string.Empty)
         };
 
-        public bool Validate() => Number?.Validate(UsesInput) ?? Credential?.Validate(UsesInput) ?? true;
+        public bool Validate(bool usesInput) => Number?.Validate(usesInput) ??
+            Credential?.Validate(usesInput) ?? UnansweredControl is null;
 
         public void FocusError()
         {
             Number?.FocusError();
             Credential?.FocusError();
+            UnansweredControl?.Focus(NavigationMethod.Tab);
         }
 
         public void ClearSecret()
@@ -333,19 +462,21 @@ public partial class HostPromptCard
             if (IsSecret && Input is { } input)
             {
                 ClearTextBox(input);
+                input.RevealPassword = false;
             }
         }
 
-        public void Reset()
+        public void ClearDraft()
         {
-            if (Choice is not null)
+            if (BooleanChoice is not null)
             {
-                Choice.IsDropDownOpen = false;
-                Choice.SelectedIndex = HasTextEntry ? 0 : -1;
+                BooleanChoice.IsDropDownOpen = false;
+                BooleanChoice.SelectedIndex = -1;
             }
             if (Input is not null)
             {
                 ClearTextBox(Input);
+                Input.RevealPassword = false;
             }
             Number?.ClearError();
             Credential?.ClearDraft();

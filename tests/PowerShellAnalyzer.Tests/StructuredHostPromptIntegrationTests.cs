@@ -254,7 +254,7 @@ public sealed class StructuredHostPromptIntegrationTests
         const string script = """
             $fields = [System.Collections.ObjectModel.Collection[System.Management.Automation.Host.FieldDescription]]::new()
             $field = [System.Management.Automation.Host.FieldDescription]::new('ArrayValues')
-            $field.SetParameterType([int[]])
+            $field.SetParameterType([datetime[]])
             $fields.Add($field)
             $Host.UI.Prompt('Unsupported', '', $fields)
             """;

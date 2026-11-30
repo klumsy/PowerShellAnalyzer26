@@ -22,6 +22,7 @@ public sealed partial class PowerShellSession
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var descriptors = new HostPromptField[fields.Count];
         var defaults = new object?[fields.Count];
+        var collectionTypes = new Type?[fields.Count];
         for (var index = 0; index < fields.Count; index++)
         {
             var field = fields[index];
@@ -31,28 +32,36 @@ public sealed partial class PowerShellSession
                 throw new HostException("The host received an invalid or duplicate input field name.");
             }
 
-            // Only these scalar types are resolved; a field description cannot load an arbitrary CLR type.
-            var kind = field.ParameterTypeFullName switch
+            // Resolve only known types; a field description cannot request arbitrary CLR type loading.
+            (HostPromptFieldKind kind, Type? collectionType) = field.ParameterTypeFullName switch
             {
-                "System.String" => HostPromptFieldKind.Text,
-                "System.Int32" => HostPromptFieldKind.Int32,
-                "System.Boolean" => HostPromptFieldKind.Boolean,
-                "System.Security.SecureString" => HostPromptFieldKind.SecureText,
-                "System.Management.Automation.PSCredential" => HostPromptFieldKind.Credential,
+                "System.String" => (HostPromptFieldKind.Text, null),
+                "System.Int32" => (HostPromptFieldKind.Int32, null),
+                "System.Boolean" => (HostPromptFieldKind.Boolean, null),
+                "System.Security.SecureString" => (HostPromptFieldKind.SecureText, null),
+                "System.Management.Automation.PSCredential" => (HostPromptFieldKind.Credential, null),
+                "System.String[]" => (HostPromptFieldKind.Text, typeof(string[])),
+                "System.Object[]" => (HostPromptFieldKind.Text, typeof(object[])),
+                "System.Int32[]" => (HostPromptFieldKind.Int32, typeof(int[])),
+                "System.Boolean[]" => (HostPromptFieldKind.Boolean, typeof(bool[])),
+                "System.Security.SecureString[]" => (HostPromptFieldKind.SecureText, typeof(SecureString[])),
+                "System.Management.Automation.PSCredential[]" => (HostPromptFieldKind.Credential, typeof(PSCredential[])),
                 _ => throw new HostException($"The host does not support the type of input field '{field.Name}'.")
             };
             var defaultValue = field.DefaultValue?.BaseObject;
-            if (field.DefaultValue is not null && !IsSupportedHostFieldDefault(kind, defaultValue))
+            if (field.DefaultValue is not null && !IsSupportedHostFieldDefault(kind, defaultValue, collectionType))
             {
                 throw new HostException($"Input field '{field.Name}' has an unsupported default value.");
             }
             defaults[index] = defaultValue;
+            collectionTypes[index] = collectionType;
 
             var label = field.Label.Replace("&&", "\0", StringComparison.Ordinal)
                 .Replace("&", "", StringComparison.Ordinal).Replace('\0', '&');
             descriptors[index] = new HostPromptField(field.Name,
                 string.IsNullOrWhiteSpace(label) ? field.Name : LimitHostText(label, 256),
-                LimitHostText(field.HelpMessage, 512), kind, field.DefaultValue is not null, field.IsMandatory);
+                LimitHostText(field.HelpMessage, 512), kind, field.DefaultValue is not null, field.IsMandatory)
+                { IsCollection = collectionType is not null };
         }
 
         if (descriptors.Length == 0)
@@ -77,13 +86,8 @@ public sealed partial class PowerShellSession
                 object value = answer switch
                 {
                     HostPromptFieldValue.Default => ReadHostFieldDefault(defaults[index]!, selectedSecrets),
-                    HostPromptFieldValue.Text text when field.Kind == HostPromptFieldKind.Int32 =>
-                        int.Parse(text.Value, NumberStyles.Integer, CultureInfo.InvariantCulture),
-                    HostPromptFieldValue.Text text => text.Value,
-                    HostPromptFieldValue.Boolean boolean => boolean.Value,
-                    HostPromptFieldValue.Secret secret => secret.Value,
-                    HostPromptFieldValue.Credential credential => new PSCredential(credential.UserName, credential.Password),
-                    _ => throw new HostException("The host received an invalid input field reply.")
+                    HostPromptFieldValue.Items items => ReadHostFieldItems(collectionTypes[index]!, field.Kind, items.Values),
+                    _ => ReadHostFieldValue(field.Kind, answer)
                 };
                 result.Add(field.Name, PSObject.AsPSObject(value));
             }
@@ -100,7 +104,60 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private static bool IsSupportedHostFieldDefault(HostPromptFieldKind kind, object? value) => kind switch
+    private static object ReadHostFieldValue(HostPromptFieldKind kind, HostPromptFieldValue answer) => answer switch
+    {
+        HostPromptFieldValue.Text text when kind == HostPromptFieldKind.Int32 =>
+            int.Parse(text.Value, NumberStyles.Integer, CultureInfo.InvariantCulture),
+        HostPromptFieldValue.Text text => text.Value,
+        HostPromptFieldValue.Boolean boolean => boolean.Value,
+        HostPromptFieldValue.Secret secret => secret.Value,
+        HostPromptFieldValue.Credential credential => new PSCredential(credential.UserName, credential.Password),
+        _ => throw new HostException("The host received an invalid input field reply.")
+    };
+
+    private static Array ReadHostFieldItems(Type collectionType, HostPromptFieldKind kind, IReadOnlyList<HostPromptFieldValue> items)
+    {
+        var values = Array.CreateInstance(collectionType.GetElementType()!, items.Count);
+        for (var index = 0; index < items.Count; index++)
+        {
+            values.SetValue(ReadHostFieldValue(kind, items[index]), index);
+        }
+        return values;
+    }
+
+    private static bool IsSupportedHostFieldDefault(HostPromptFieldKind kind, object? value, Type? collectionType)
+    {
+        if (collectionType is null)
+        {
+            return IsSupportedHostScalarDefault(kind, value);
+        }
+
+        if (value is not Array array || array.GetType() != collectionType ||
+            array.Length > HostPromptRequest.MaximumCollectionItems)
+        {
+            return false;
+        }
+        var objectArray = collectionType == typeof(object[]);
+        foreach (var element in array)
+        {
+            if (element is not null && !(objectArray ? IsSupportedHostObjectDefault(element) : IsSupportedHostScalarDefault(kind, element)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool IsSupportedHostObjectDefault(object value) => value switch
+    {
+        string text => IsHostFieldLine(text),
+        bool or char or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal => true,
+        SecureString => true,
+        PSCredential => IsSupportedHostScalarDefault(HostPromptFieldKind.Credential, value),
+        _ => false
+    };
+
+    private static bool IsSupportedHostScalarDefault(HostPromptFieldKind kind, object? value) => kind switch
     {
         HostPromptFieldKind.Text => value is string text && IsHostFieldLine(text),
         HostPromptFieldKind.Int32 => value is int,
@@ -125,6 +182,23 @@ public sealed partial class PowerShellSession
             selectedSecrets.Add(copy);
             return new PSCredential(credential.UserName, copy);
         }
+        if (value is Array array)
+        {
+            // Clone before processing elements so user code cannot swap in unvalidated default objects mid-copy.
+            var copy = (Array)array.Clone();
+            for (var index = 0; index < copy.Length; index++)
+            {
+                if (copy.GetValue(index) is { } element)
+                {
+                    if (!IsSupportedHostObjectDefault(element))
+                    {
+                        throw new HostException("An input field's default array is no longer valid.");
+                    }
+                    copy.SetValue(ReadHostFieldDefault(element, selectedSecrets), index);
+                }
+            }
+            return copy;
+        }
         return value;
     }
 
@@ -143,23 +217,7 @@ public sealed partial class PowerShellSession
         {
             for (var index = 0; index < fields.Count; index++)
             {
-                var field = fields[index];
-                HostPromptFieldValue? value = values[index] switch
-                {
-                    HostPromptFieldValue.Default selected when field.HasDefault => selected,
-                    HostPromptFieldValue.Omit omitted when !field.IsRequired && !field.HasDefault => omitted,
-                    HostPromptFieldValue.Text text when field.Kind == HostPromptFieldKind.Text && IsHostFieldLine(text.Value) => text,
-                    HostPromptFieldValue.Text text when field.Kind == HostPromptFieldKind.Int32 && IsHostFieldLine(text.Value) &&
-                        int.TryParse(text.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) => text,
-                    HostPromptFieldValue.Boolean boolean when field.Kind == HostPromptFieldKind.Boolean => boolean,
-                    HostPromptFieldValue.Secret { Value: { } secret } when field.Kind == HostPromptFieldKind.SecureText =>
-                        new HostPromptFieldValue.Secret(CopyHostFieldSecret(secret)),
-                    HostPromptFieldValue.Credential { Password: { } password } credential
-                        when field.Kind == HostPromptFieldKind.Credential &&
-                             HostPromptCredential.IsValidUserName(credential.UserName, validateSyntax: true) =>
-                        new HostPromptFieldValue.Credential(credential.UserName, CopyHostFieldSecret(password)),
-                    _ => null
-                };
+                var value = CopyHostFieldValue(fields[index], values[index]);
                 if (value is null)
                 {
                     return false;
@@ -183,6 +241,64 @@ public sealed partial class PowerShellSession
         }
     }
 
+    private static HostPromptFieldValue? CopyHostFieldValue(HostPromptField field, HostPromptFieldValue answer)
+    {
+        if (answer is HostPromptFieldValue.Default)
+        {
+            return field.HasDefault ? answer : null;
+        }
+        if (answer is HostPromptFieldValue.Omit)
+        {
+            return !field.IsRequired && !field.HasDefault ? answer : null;
+        }
+        if (!field.IsCollection)
+        {
+            return CopyHostScalar(field.Kind, answer);
+        }
+        if (answer is not HostPromptFieldValue.Items { Values: { Count: var count } items } ||
+            count is < 0 or > HostPromptRequest.MaximumCollectionItems)
+        {
+            return null;
+        }
+
+        var copies = new List<HostPromptFieldValue>(count);
+        var completed = false;
+        try
+        {
+            foreach (var item in items)
+            {
+                if (copies.Count == HostPromptRequest.MaximumCollectionItems || CopyHostScalar(field.Kind, item) is not { } copy)
+                {
+                    return null;
+                }
+                copies.Add(copy);
+            }
+            completed = true;
+            return new HostPromptFieldValue.Items(copies.AsReadOnly());
+        }
+        finally
+        {
+            if (!completed)
+            {
+                DisposeHostFieldSecrets(copies);
+            }
+        }
+    }
+
+    private static HostPromptFieldValue? CopyHostScalar(HostPromptFieldKind kind, HostPromptFieldValue answer) => answer switch
+    {
+        HostPromptFieldValue.Text text when kind == HostPromptFieldKind.Text && IsHostFieldLine(text.Value) => text,
+        HostPromptFieldValue.Text text when kind == HostPromptFieldKind.Int32 && IsHostFieldLine(text.Value) &&
+            int.TryParse(text.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) => text,
+        HostPromptFieldValue.Boolean boolean when kind == HostPromptFieldKind.Boolean => boolean,
+        HostPromptFieldValue.Secret { Value: { } secret } when kind == HostPromptFieldKind.SecureText =>
+            new HostPromptFieldValue.Secret(CopyHostFieldSecret(secret)),
+        HostPromptFieldValue.Credential { Password: { } password } credential when kind == HostPromptFieldKind.Credential &&
+            HostPromptCredential.IsValidUserName(credential.UserName, validateSyntax: true) =>
+            new HostPromptFieldValue.Credential(credential.UserName, CopyHostFieldSecret(password)),
+        _ => null
+    };
+
     private static bool IsHostFieldLine(string? text) => text is { Length: <= HostPromptRequest.MaximumInputLength } &&
         !text.AsSpan().ContainsAny('\r', '\n', '\0');
 
@@ -190,13 +306,16 @@ public sealed partial class PowerShellSession
     {
         try
         {
-            var copy = secret.Copy();
-            if (copy.Length <= HostPromptRequest.MaximumInputLength)
+            if (secret.Length <= HostPromptRequest.MaximumInputLength)
             {
-                copy.MakeReadOnly();
-                return copy;
+                var copy = secret.Copy();
+                if (copy.Length <= HostPromptRequest.MaximumInputLength)
+                {
+                    copy.MakeReadOnly();
+                    return copy;
+                }
+                copy.Dispose();
             }
-            copy.Dispose();
         }
         catch (ObjectDisposedException)
         {
@@ -216,6 +335,9 @@ public sealed partial class PowerShellSession
                     break;
                 case HostPromptFieldValue.Credential credential:
                     credential.Password.Dispose();
+                    break;
+                case HostPromptFieldValue.Items items:
+                    DisposeHostFieldSecrets(items.Values);
                     break;
             }
         }
