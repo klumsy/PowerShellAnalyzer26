@@ -23,6 +23,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         Closed += (_, _) => SetReviewOwner(null);
         Activated += (_, _) => RetryReviewFocus();
         AddHandler(KeyDownEvent, OnReviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnStopNavigationKeyDown, RoutingStrategies.Tunnel);
     }
 
     private void SetReviewOwner(OwnedScriptDebuggerViewModel? debugger)
@@ -121,6 +122,40 @@ public partial class OwnedScriptDebuggerWindow : Window
     private void OnApproveConditionsClick(object? sender, RoutedEventArgs e) => (DataContext as OwnedScriptDebuggerViewModel)?.DecideConditionReview(true);
     private void OnCancelConditionsClick(object? sender, RoutedEventArgs e) => (DataContext as OwnedScriptDebuggerViewModel)?.DecideConditionReview(false);
     private void OnHideClick(object? sender, RoutedEventArgs e) => Hide();
+
+    private void OnGoToExecutionClick(object? sender, RoutedEventArgs e) => GoToExecution();
+
+    private void OnStopNavigationKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e is { Key: Key.Home, KeyModifiers: KeyModifiers.Alt })
+        {
+            e.Handled = GoToExecution();
+        }
+    }
+
+    private bool GoToExecution()
+    {
+        if (DataContext is not OwnedScriptDebuggerViewModel debugger || debugger.GoToExecutionFrame() is not { } frame)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(DataContext, debugger) && frame.StopId == debugger.StopId &&
+            ReferenceEquals(debugger.SelectedFrame, frame))
+        {
+            if (ReferenceEquals(OwnedDebugFrames.ItemsSource, debugger.Frames))
+            {
+                OwnedDebugFrames.ScrollIntoView(frame, column: null);
+            }
+            if (frame.Excerpt is null || !ReferenceEquals(OwnedDebugSource.Excerpt, frame.Excerpt) ||
+                !OwnedDebugSource.TextArea.Focus(NavigationMethod.Tab))
+            {
+                // Missing source must not lose the keyboard route back into the captured stack.
+                OwnedDebugFrames.Focus(NavigationMethod.Tab);
+            }
+        }
+        return true;
+    }
 
     private void OnFrameSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {

@@ -55,6 +55,7 @@ public sealed class OwnedScriptDebuggerViewModel(
             OnPropertyChanged(nameof(IsCapturedSourceUnavailable));
             OnPropertyChanged(nameof(InspectedLocation));
             OnPropertyChanged(nameof(IsInspectingCaller));
+            OnPropertyChanged(nameof(CanGoToExecutionFrame));
             OnPropertyChanged(nameof(Locals));
             OnPropertyChanged(nameof(LocalsHeading));
             OnPropertyChanged(nameof(LocalsAvailability));
@@ -96,9 +97,25 @@ public sealed class OwnedScriptDebuggerViewModel(
     public bool CanLaunch => !_closing && _phase == Phase.Ready;
     public bool CanPause => !_closing && !_actionPending && !_pausePending && _phase == Phase.Running && _verifiedEntry;
     public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
+    public bool CanGoToExecutionFrame => ExecutionFrameToRestore is not null;
     public bool CanDetach => !_closing && !_actionPending && (CanResume || _phase == Phase.Running && _verifiedEntry);
     internal bool CanReplace => _execution?.IsCompleted ?? true;
     internal bool IsCleanupPending => !CanReplace || _disposal is { IsCompleted: false };
+
+    private Frame? ExecutionFrameToRestore =>
+        CanResume && SelectedFrame is { IsActive: false } caller && caller.StopId == StopId &&
+        ActiveFrame is { } active && active.StopId == StopId ? active : null;
+
+    internal Frame? GoToExecutionFrame()
+    {
+        if (ExecutionFrameToRestore is not { } active)
+        {
+            return null;
+        }
+
+        SelectedFrame = active;
+        return ReferenceEquals(SelectedFrame, active) ? active : null;
+    }
 
     internal void Launch()
     {

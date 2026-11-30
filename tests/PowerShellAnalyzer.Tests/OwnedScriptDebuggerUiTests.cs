@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -521,6 +522,30 @@ public sealed class OwnedScriptDebuggerUiTests
         Click(window, callerRow);
         Assert.Same(caller, debugger.SelectedFrame);
 
+        var callerLocal = Assert.Single(caller.Locals, local => local.Name.Equals("label", StringComparison.OrdinalIgnoreCase));
+        DataGridRow? callerLocalRow = null;
+        await UiTestHost.WaitForAsync(() => (callerLocalRow = grid.GetVisualDescendants().OfType<DataGridRow>()
+            .SingleOrDefault(row => ReferenceEquals(row.DataContext, callerLocal) && row.Bounds.Height > 0)) is not null);
+        Click(window, callerLocalRow!);
+        Assert.True(grid.IsKeyboardFocusWithin);
+        Assert.Same(callerLocal, grid.SelectedItem);
+        var outputBeforeNavigation = debugger.Output;
+        Press(window, Key.Home, PhysicalKey.Home, RawInputModifiers.Alt);
+        AssertRestoredExecutionFrame();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-return-execution-640x480.png", shell.ContentRoot)));
+
+        Click(window, callerRow);
+        var goToExecution = Button(window, "OwnedDebugGoToExecution");
+        await UiTestHost.WaitForAsync(() => goToExecution.IsEffectivelyVisible && goToExecution.Bounds.Width > 0);
+        Assert.True(goToExecution.Bounds.Width < stack.Bounds.Width);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-go-to-execution-640x480.png", shell.ContentRoot)));
+        Assert.True(goToExecution.Focus(NavigationMethod.Tab));
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        AssertRestoredExecutionFrame();
+        Assert.False(goToExecution.IsEffectivelyVisible);
+
+        Click(window, callerRow);
+        Assert.Same(caller, debugger.SelectedFrame);
         Click(window, Button(window, "OwnedDebugStepOver"));
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != stopped);
         Assert.Contains(":4:", debugger.Location);
@@ -536,6 +561,20 @@ public sealed class OwnedScriptDebuggerUiTests
 
         string ReadLabel() => Assert.Single(grid.ItemsSource!.Cast<OwnedScriptDebuggerViewModel.Local>(),
             local => local.Name.Equals("label", StringComparison.OrdinalIgnoreCase)).Value;
+
+        void AssertRestoredExecutionFrame()
+        {
+            Assert.Same(active, debugger.SelectedFrame);
+            Assert.Same(active, stack.SelectedItem);
+            Assert.Same(active.Excerpt, source.Excerpt);
+            Assert.Same(active.Locals, grid.ItemsSource);
+            Assert.Equal("leaf-scope", ReadLabel());
+            Assert.True(source.TextArea.IsFocused);
+            Assert.False(inspection.IsEffectivelyVisible);
+            Assert.Equal(stopped, debugger.StopId);
+            Assert.Equal(location, debugger.Location);
+            Assert.Equal(outputBeforeNavigation, debugger.Output);
+        }
     }
 
     [AvaloniaTheory]
@@ -555,9 +594,10 @@ public sealed class OwnedScriptDebuggerUiTests
 
         var activeLocal = new DebugVariableInfo("label", "String", "active", "active");
         var active = new DebugCallStackFrameInfo(0, "Leaf", files.Path, 1, 1, "", [activeLocal]) { HasVerifiedLocalScope = true };
-        var caller = new DebugCallStackFrameInfo(1, "Caller", files.Path, 2, 1, "",
+        var callers = Enumerable.Range(1, 20).Select(index => new DebugCallStackFrameInfo(index, $"Caller {index}", files.Path, 2, 1, "", []));
+        var caller = new DebugCallStackFrameInfo(21, "Caller", files.Path, 2, 1, "",
             hasStoredValues ? [new DebugVariableInfo("label", "String", "stored in caller", "stored in caller")] : []);
-        launcher.SendStop(new DebugStopInfo(files.Path, 1, 1, "Leaf", "Leaf", 0, [], [active, caller], [activeLocal])
+        launcher.SendStop(new DebugStopInfo(files.Path, 1, 1, "Leaf", "Leaf", 0, [], [active, .. callers, caller], [activeLocal])
             { StopId = 42 });
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Locals.Count == 1);
         var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
@@ -565,8 +605,11 @@ public sealed class OwnedScriptDebuggerUiTests
         var source = window.FindControl<OwnedCapturedSourceEditor>("OwnedDebugSource")!;
         var sourceUnavailable = window.FindControl<TextBlock>("OwnedDebugSourceUnavailable")!;
         var callerFrame = Assert.Single(debugger.Frames, frame => frame.Name == "Caller");
+        var activeFrame = Assert.Single(debugger.Frames, frame => frame.IsActive);
         stack.SelectedItem = callerFrame;
         await UiTestHost.WaitForAsync(() => ReferenceEquals(debugger.SelectedFrame, callerFrame) && availability.IsEffectivelyVisible);
+        stack.ScrollIntoView(callerFrame, column: null);
+        await UiTestHost.WaitForAsync(() => IsStackRowVisible(callerFrame) && !IsStackRowVisible(activeFrame));
         Assert.Equal(hasStoredValues ? "Stored values from this frame." : "No captured locals for this frame.", availability.Text);
         Assert.True(sourceUnavailable.IsEffectivelyVisible);
         Assert.Equal("No captured source for this frame.", sourceUnavailable.Text);
@@ -580,6 +623,16 @@ public sealed class OwnedScriptDebuggerUiTests
             Assert.Empty(debugger.Locals);
         }
 
+        Assert.True(Button(window, "OwnedDebugGoToExecution").Focus(NavigationMethod.Tab));
+        Press(window, Key.Home, PhysicalKey.Home, RawInputModifiers.Alt);
+        Assert.Equal(activeLocal.Name, Assert.Single(debugger.Locals).Name);
+        Assert.Same(activeFrame, stack.SelectedItem);
+        await UiTestHost.WaitForAsync(() => IsStackRowVisible(activeFrame));
+        Assert.True(stack.IsKeyboardFocusWithin);
+        Assert.True(sourceUnavailable.IsEffectivelyVisible);
+        Assert.Equal(42L, debugger.StopId);
+        stack.SelectedItem = callerFrame;
+
         launcher.SendResume(DebugResumeActionKind.Continue);
         await UiTestHost.WaitForAsync(() => debugger.StopId is null && debugger.Status == "Running");
         Assert.Null(debugger.SelectedFrame);
@@ -590,6 +643,15 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.False(availability.IsEffectivelyVisible);
         debugger.SelectedFrame = callerFrame;
         Assert.Null(debugger.SelectedFrame);
+
+        bool IsStackRowVisible(OwnedScriptDebuggerViewModel.Frame frame)
+        {
+            var viewport = stack.GetVisualDescendants().OfType<DataGridRowsPresenter>().SingleOrDefault();
+            return viewport is not null && stack.GetVisualDescendants().OfType<DataGridRow>().Any(row =>
+                ReferenceEquals(row.DataContext, frame) && row.Bounds.Height > 0 &&
+                row.TranslatePoint(default, viewport) is { Y: var top } && top >= -0.5 &&
+                top + row.Bounds.Height <= viewport.Bounds.Height + 0.5);
+        }
     }
 
     [AvaloniaFact]
@@ -773,6 +835,11 @@ public sealed class OwnedScriptDebuggerUiTests
             Assert.Null(source.Excerpt);
             Assert.Empty(source.Text);
             Assert.True(source.TextArea.Selection.IsEmpty);
+            Assert.False(Button(window, "OwnedDebugGoToExecution").IsEffectivelyVisible);
+            Assert.True(output.Focus());
+            Press(window, Key.Home, PhysicalKey.Home, RawInputModifiers.Alt);
+            Assert.True(output.IsFocused);
+            Assert.Null(debugger.StopId);
             Assert.True(Button(window, "OwnedDebugDetach").IsEnabled);
         }
         Click(window, Button(window, "OwnedDebugDetach"));

@@ -130,7 +130,15 @@
       <Grid Grid.Column="1" RowDefinitions="*,1.3*" RowSpacing="8">
         <Border Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
-            <TextBlock Text="Call Stack" Classes="owned-label" Margin="8,5"/>
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="Call Stack" Classes="owned-label" Margin="8,5" VerticalAlignment="Center"/>
+              <Button Grid.Column="1" x:Name="OwnedDebugGoToExecution" Content="Go to Execution"
+                      Classes="workbench toolbar" MinHeight="20" Padding="6,1" Margin="0,2,6,2"
+                      IsVisible="{Binding IsInspectingCaller}" IsEnabled="{Binding CanGoToExecutionFrame}"
+                      AutomationProperties.AcceleratorKey="Alt+Home"
+                      AutomationProperties.HelpText="Show the stopped frame's captured source and locals without resuming."
+                      ToolTip.Tip="Go to the stopped frame without resuming (Alt+Home)" Click="OnGoToExecutionClick"/>
+            </Grid>
             <DataGrid Grid.Row="1" x:Name="OwnedDebugFrames" Classes="compact-grid"
                       ItemsSource="{Binding Frames}" SelectedItem="{Binding SelectedFrame, Mode=OneWay}"
                       SelectionChanged="OnFrameSelectionChanged"
