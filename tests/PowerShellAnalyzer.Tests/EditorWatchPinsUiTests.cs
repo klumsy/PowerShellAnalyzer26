@@ -76,7 +76,8 @@ public sealed class EditorWatchPinsUiTests
             console.CaretIndex = ConsoleCaret;
             var firstTranscript = owner.ConsoleTranscript;
             PlaceCaret(FirstLine);
-            Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+            window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+            window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
             Click(await FindMenuItemAsync(Pin));
 
             var wideBadge = await WaitForBadgeAsync("$reading = 42");

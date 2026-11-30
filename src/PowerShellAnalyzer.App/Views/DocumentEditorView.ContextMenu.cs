@@ -20,8 +20,7 @@ public partial class DocumentEditorView
     private void WireEditorMenu()
     {
         Editor.TextArea.ContextRequested += OnEditorContextRequested;
-        Editor.TextArea.AddHandler(KeyUpEvent, OnEditorContextKeyUp, RoutingStrategies.Tunnel);
-        Editor.TextArea.AddHandler(KeyDownEvent, CancelPendingEditorMenu, RoutingStrategies.Tunnel);
+        Editor.TextArea.AddHandler(KeyDownEvent, OnEditorContextKeyDown, RoutingStrategies.Tunnel);
         Editor.TextArea.AddHandler(PointerPressedEvent, CancelPendingEditorMenu, RoutingStrategies.Tunnel);
     }
 
@@ -41,8 +40,9 @@ public partial class DocumentEditorView
         }
     }
 
-    private void OnEditorContextKeyUp(object? sender, KeyEventArgs e)
+    private void OnEditorContextKeyDown(object? sender, KeyEventArgs e)
     {
+        CancelPendingEditorMenu(sender, e);
         if ((e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
             (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None))
         {
