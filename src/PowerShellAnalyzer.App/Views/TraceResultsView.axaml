@@ -34,8 +34,8 @@
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,*" RowSpacing="3" ClipToBounds="True">
     <Border IsVisible="{Binding HasTraceLimitNotice}" Background="#302619" BorderBrush="#7F6536"
-            BorderThickness="1" CornerRadius="4" Padding="8,5">
-      <TextBlock Text="{Binding TraceLimitNotice}" Foreground="#F3CB89" FontSize="11" TextWrapping="Wrap"/>
+            BorderThickness="1" CornerRadius="4" Padding="7,2" ToolTip.Tip="{Binding TraceLimitNotice}">
+      <TextBlock Text="{Binding TraceLimitNotice}" Foreground="#F3CB89" FontSize="11" TextTrimming="CharacterEllipsis"/>
     </Border>
     <Border Grid.Row="1" IsVisible="{Binding !HasTraceCaptures}" Background="#101923"
             BorderBrush="#263344" BorderThickness="1" CornerRadius="4" Padding="12">
@@ -47,10 +47,20 @@
     </Border>
     <Grid Grid.Row="1" x:Name="TraceCaptureLayout" IsVisible="{Binding HasTraceCaptures}"
           RowDefinitions="*,6,*" ColumnDefinitions="*" SizeChanged="OnTraceLayoutSizeChanged">
+      <Grid x:Name="TraceCompactSelector" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="4" Margin="0,0,0,3" IsVisible="False">
+        <ToggleButton x:Name="TraceShowHits" Classes="workbench toolbar" Content="Hits"
+                      AutomationProperties.Name="Show trace hits" Click="OnTracePaneClick"/>
+        <ToggleButton Grid.Column="1" x:Name="TraceShowValues" Classes="workbench toolbar" Content="Values"
+                      AutomationProperties.Name="Show captured values" Click="OnTracePaneClick"/>
+        <TextBlock Grid.Column="2" Classes="trace-meta" Text="{Binding SelectedTraceCapture.Number, StringFormat='Hit {0}'}"
+                   ToolTip.Tip="{Binding SelectedTraceCapture.HitDetails}" VerticalAlignment="Center"/>
+        <Button Grid.Column="3" x:Name="TraceCompactGoToSource" Classes="workbench toolbar" Content="Go to Source"
+                IsEnabled="{Binding SelectedTraceCapture.CanNavigate, FallbackValue=False}" Click="OnTraceGoToSource"/>
+      </Grid>
       <Border x:Name="TraceCaptureList" Background="#101923" BorderBrush="#263344"
               BorderThickness="1" CornerRadius="4" ClipToBounds="True">
         <Grid RowDefinitions="Auto,*">
-          <Border Padding="8,6" Background="#162731">
+          <Border x:Name="TraceCaptureListHeader" Padding="8,6" Background="#162731">
             <TextBlock Classes="trace-heading" Text="Trace hits"/>
           </Border>
           <DataGrid Grid.Row="1" x:Name="TraceCaptureGrid" Classes="compact-grid trace-grid"
@@ -84,13 +94,14 @@
         </Grid>
       </Border>
       <GridSplitter Grid.Row="1" x:Name="TraceCaptureSplitter" ResizeDirection="Rows"
+                    Classes="workbench-splitter horizontal" ResizeBehavior="PreviousAndNext"
                     Background="#263344" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                     AutomationProperties.Name="Resize trace hits and captured values"
                     Focusable="True" ShowsPreview="True"/>
       <Border Grid.Row="2" x:Name="TraceCaptureDetails" Background="#101923" BorderBrush="#263344"
               BorderThickness="1" CornerRadius="4" ClipToBounds="True">
         <Grid RowDefinitions="Auto,*">
-          <Border Padding="8,6" Background="#162731">
+          <Border x:Name="TraceCaptureDetailsHeader" Padding="8,6" Background="#162731">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
               <StackPanel Spacing="1">
                 <TextBlock Classes="trace-heading" Text="Captured values"/>

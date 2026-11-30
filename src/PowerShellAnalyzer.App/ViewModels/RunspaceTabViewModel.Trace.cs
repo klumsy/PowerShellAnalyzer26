@@ -31,6 +31,7 @@ public sealed partial class RunspaceTabViewModel
 
     public bool ShowGroupedResults => !IsTraceResultsMode && IsGroupedResultsMode;
     public bool ShowHierarchicalResults => !IsTraceResultsMode && IsHierarchicalResultsMode;
+    internal bool PrefersTraceValuesPane { get; set; }
     public bool HasTraceCaptures => TraceCaptures.Count > 0;
     public string TraceToggleLabel => HasTraceCaptures ? $"Trace ({TraceCaptures.Count})" : "Trace";
     public string TraceSummary => HasTraceCaptures

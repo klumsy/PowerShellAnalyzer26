@@ -21,6 +21,8 @@ public sealed class TraceResultsUiTests
     public async Task TraceLimitIsVisibleAndClosingTracePreservesTheHierarchy()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 700;
+        shell.Window.Height = 560;
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         runspace.SelectedResultExplorerMode = ResultExplorerMode.Hierarchical;
@@ -31,6 +33,8 @@ public sealed class TraceResultsUiTests
         await ToggleTraceAsync(shell);
         await UiTestHost.WaitForAsync(() => view.GetVisualDescendants().OfType<TextBlock>().Any(block =>
             block.IsEffectivelyVisible && block.Text?.StartsWith("Capture limit reached", StringComparison.Ordinal) == true));
+        var hits = view.FindControl<DataGrid>("TraceCaptureGrid")!;
+        await UiTestHost.WaitForAsync(() => IsFullyVisibleRow(hits, row => row is TracepointHitViewModel { Number: 1 }));
         Assert.False(view.FindControl<Button>("TraceGoToSource")!.IsEffectivelyEnabled);
         Assert.False(view.FindControl<DataGrid>("TraceValuesGrid")!.IsEffectivelyVisible);
         await ToggleTraceAsync(shell);
@@ -146,10 +150,146 @@ public sealed class TraceResultsUiTests
         Assert.InRange(values.Columns.Sum(column => column.ActualWidth), 195, values.Bounds.Width + 1);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-trace-compact.png", shell.ContentRoot)));
 
+        var splitter = view.FindControl<GridSplitter>("TraceCaptureSplitter")!;
+        var hitsTab = view.FindControl<ToggleButton>("TraceShowHits")!;
+        var valuesTab = view.FindControl<ToggleButton>("TraceShowValues")!;
+        var compactSource = view.FindControl<Button>("TraceCompactGoToSource")!;
+        Assert.True(splitter.Focus());
+        for (var index = 0; index < 40; index++)
+        {
+            Press(shell.Window, Key.Up, PhysicalKey.ArrowUp);
+        }
+        await UiTestHost.WaitForAsync(() => list.Bounds.Height <= 100 &&
+            IsFullyVisibleRow(captures, row => row is TracepointHitViewModel { Number: 3 }));
+        Assert.InRange(list.Bounds.Height, 90, 100);
+        Assert.True(IsFullyVisibleRow(values, row => row is TracepointValue));
+        var preferredHeight = layout.RowDefinitions[0].Height;
+        shell.Window.Width = 700;
+        shell.Window.Height = 560;
+        await UiTestHost.WaitForAsync(() => shell.Window.ClientSize == new Size(700, 560) &&
+            hitsTab.IsFocused && !splitter.IsEffectivelyVisible && !details.IsEffectivelyVisible);
+        Assert.True(hitsTab.IsChecked);
+        Assert.False(valuesTab.IsChecked);
+        await UiTestHost.WaitForAsync(() => IsFullyVisibleRow(captures, row => row is TracepointHitViewModel { Number: 3 }));
+        Assert.True(captures.Focus());
+        Press(shell.Window, Key.Up, PhysicalKey.ArrowUp);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedTraceCapture?.Number == 2);
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedTraceCapture?.Number == 3 &&
+            IsFullyVisibleRow(captures, row => row is TracepointHitViewModel { Number: 3 }));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-trace-hits-minimum.png", shell.ContentRoot)));
+
+        Assert.True(compactSource.Focus());
+        shell.Window.Height = 960;
+        await UiTestHost.WaitForAsync(() => source.IsFocused && details.IsEffectivelyVisible &&
+            layout.RowDefinitions.Count == 3);
+        Assert.Equal(preferredHeight, layout.RowDefinitions[0].Height);
+        Assert.InRange(list.Bounds.Height, 90, 100);
+        shell.Window.Height = 560;
+        await UiTestHost.WaitForAsync(() => compactSource.IsFocused && hitsTab.IsChecked == true &&
+            captures.IsEffectivelyVisible && !details.IsEffectivelyVisible);
+        Assert.Equal(3, runspace.SelectedTraceCapture?.Number);
+
+        Assert.True(hitsTab.Focus());
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.True(valuesTab.IsFocused);
+        Press(shell.Window, Key.Space, PhysicalKey.Space);
+        await UiTestHost.WaitForAsync(() => valuesTab.IsChecked == true && values.IsEffectivelyVisible && !list.IsEffectivelyVisible);
+        Assert.True(values.Focus());
+        for (var index = 0; index < runspace.SelectedTraceCapture!.Values.Count &&
+            values.SelectedItem is not TracepointValue { Name: "latencyMs" }; index++)
+        {
+            Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        }
+        await UiTestHost.WaitForAsync(() => values.SelectedItem is TracepointValue { Name: "latencyMs", DisplayValue: "146" } &&
+            IsFullyVisibleRow(values, row => row is TracepointValue { Name: "latencyMs" }));
+        Assert.Same(runspace.TraceCaptures[2], runspace.SelectedTraceCapture);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-trace-values-minimum.png", shell.ContentRoot)));
+
+        document.CaretLine = 2;
+        Assert.True(compactSource.Focus());
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => document.CaretLine == traceLine);
+        await ToggleTraceAsync(shell);
+        await ToggleTraceAsync(shell);
+        await UiTestHost.WaitForAsync(() => view.IsEffectivelyVisible && valuesTab.IsChecked == true &&
+            ReferenceEquals(captures.SelectedItem, runspace.TraceCaptures[2]));
+        shell.Window.SetSidebarPaneWidth(236);
+        shell.Window.SetInspectorPaneWidth(240);
+        shell.Window.Width = 1440;
+        shell.Window.Height = 960;
+        await UiTestHost.WaitForAsync(() => !valuesTab.IsEffectivelyVisible && captures.IsEffectivelyVisible &&
+            values.IsEffectivelyVisible && Grid.GetColumn(details) == 2 && runspace.SelectedTraceCapture?.Number == 3);
+        Assert.True(splitter.Focus());
+        Press(shell.Window, Key.Left, PhysicalKey.ArrowLeft);
+        await UiTestHost.WaitForAsync(() => layout.ColumnDefinitions.Count == 3 &&
+            layout.ColumnDefinitions[0].Width != new GridLength(6, GridUnitType.Star));
+        var preferredWidth = layout.ColumnDefinitions[0].Width;
+        shell.Window.Width = 700;
+        shell.Window.Height = 560;
+        await UiTestHost.WaitForAsync(() => valuesTab.IsFocused && valuesTab.IsChecked == true);
+        shell.Window.Width = 1440;
+        shell.Window.Height = 960;
+        await UiTestHost.WaitForAsync(() => !valuesTab.IsEffectivelyVisible && layout.ColumnDefinitions.Count == 3 &&
+            values.IsKeyboardFocusWithin);
+        Assert.Equal(preferredWidth, layout.ColumnDefinitions[0].Width);
+
         await ToggleTraceAsync(shell);
         await UiTestHost.WaitForAsync(() => !view.IsEffectivelyVisible);
         Assert.Equal(3, runspace.ResultRows.Count);
         Assert.Equal(3, runspace.TraceCaptures.Count);
+    }
+
+    [AvaloniaFact]
+    public async Task CompactTraceRemembersItsPanePerRunspace()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 700;
+        window.Height = 560;
+        var vm = shell.ViewModel;
+        var first = Assert.Single(vm.Runspaces);
+        first.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        AddCapture(first, "first");
+        await ToggleTraceAsync(shell);
+        var view = FindView(shell);
+        var hits = view.FindControl<ToggleButton>("TraceShowHits")!;
+        var values = view.FindControl<ToggleButton>("TraceShowValues")!;
+        await UiTestHost.WaitForAsync(() => values.IsEffectivelyVisible && values.Bounds.Width > 0);
+        Assert.True(values.Focus());
+        Press(window, Key.Space, PhysicalKey.Space);
+        await UiTestHost.WaitForAsync(() => values.IsChecked == true);
+
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var second = vm.SelectedRunspace!;
+        second.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        AddCapture(second, "second");
+        await ToggleTraceAsync(shell);
+        await UiTestHost.WaitForAsync(() => hits.IsEffectivelyVisible && hits.IsChecked == true);
+        Assert.Equal("second", second.SelectedTraceCapture!.Description);
+
+        vm.SelectedRunspace = first;
+        await UiTestHost.WaitForAsync(() => values.IsEffectivelyVisible && values.IsChecked == true);
+        Assert.Equal("first", first.SelectedTraceCapture!.Description);
+
+        static void AddCapture(RunspaceTabViewModel runspace, string text) =>
+            runspace.RecordTracepointHit(new TracepointHitEvent(new TracepointHit(4, 1, string.Empty, 0,
+                text, [new TracepointValue("reading", "System.String", text, true)]), DateTimeOffset.UtcNow));
+    }
+
+    private static bool IsFullyVisibleRow(DataGrid grid, Func<object?, bool> matches)
+    {
+        var presenter = grid.GetVisualDescendants().OfType<DataGridRowsPresenter>().SingleOrDefault();
+        return presenter is not null && grid.GetVisualDescendants().OfType<DataGridRow>().Any(row =>
+            matches(row.DataContext) && row is { IsEffectivelyVisible: true, Bounds.Height: > 0 } &&
+            row.TranslatePoint(default, presenter) is { Y: var top } &&
+            top >= -0.5 && top + row.Bounds.Height <= presenter.Bounds.Height + 0.5);
+    }
+
+    private static void Press(Window window, Key key, PhysicalKey physical)
+    {
+        window.KeyPress(key, RawInputModifiers.None, physical, null);
+        window.KeyRelease(key, RawInputModifiers.None, physical, null);
     }
 
     private static TraceResultsView FindView(UiShellHandle shell) =>
