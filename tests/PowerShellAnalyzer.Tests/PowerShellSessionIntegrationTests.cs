@@ -1118,7 +1118,8 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.DoesNotContain(events, item => item is not ExecutionCompletedEvent &&
             privateText.Any(text => item.ToString()!.Contains(text, StringComparison.Ordinal)));
         Assert.Equal(["pre-break", "hello-Debugger", "post-break"],
-            Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
+            Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects.Select(item =>
+                Assert.IsType<string>(item is PSObject wrapper ? wrapper.BaseObject : item)));
     }
 
     [Fact]
