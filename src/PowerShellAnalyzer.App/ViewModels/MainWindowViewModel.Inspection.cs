@@ -14,7 +14,8 @@ public sealed partial class MainWindowViewModel
     private static bool CanInspectTargetLive(RunspaceTabViewModel runspace, InspectorTargetViewModel target) =>
         target.DebuggerScope is { } scope
             ? scope.IsLocal && runspace.CurrentDebuggerStop is { IsAttachedRunspace: false } stop && ReferenceEquals(stop, scope.Stop) &&
-              scope.FrameIndex == stop.ActiveFrameIndex && GetSelectedDebuggerFrameIndex(runspace) == stop.ActiveFrameIndex
+              scope.FrameIndex == stop.ActiveFrameIndex && runspace.SelectedCallStackFrame is { FrameInfo.HasVerifiedLocalScope: true } selected &&
+              selected.Index == stop.ActiveFrameIndex
             : !runspace.IsBusy && !runspace.IsDebuggerStopped && runspace.CurrentDebuggerStop is null;
 
     private void UpdateInspectorFromTarget(RunspaceTabViewModel runspace,
@@ -90,6 +91,8 @@ public sealed partial class MainWindowViewModel
                         { IsPreview: true } when stopAtRequest.IsAttachedRunspace => "Read-only: attached runspace.",
                         { IsPreview: true } when target.DebuggerScope is null => "Read-only: captured output.",
                         { IsPreview: true } when !target.DebuggerScope.IsLocal || target.DebuggerScope.FrameIndex is null => "Read-only: captured debugger value.",
+                        { IsPreview: true } when target.DebuggerScope.FrameIndex == frameAtRequest &&
+                            frameAtRequest == stopAtRequest.ActiveFrameIndex => "Read-only: scope not confirmed.",
                         { IsPreview: true } => "Read-only: another frame.",
                         { HasDeferredReads: true } => "Some reads can run code.",
                         _ => string.Empty

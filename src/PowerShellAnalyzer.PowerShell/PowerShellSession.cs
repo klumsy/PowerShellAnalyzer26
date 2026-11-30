@@ -1280,15 +1280,25 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var callStack = owner.GetCallStack().ToArray();
         var callStackFrames = new List<DebugCallStackFrameInfo>(callStack.Length);
         var frameLocals = new IReadOnlyList<DebugVariableInfo>[callStack.Length];
+        var verifiedScopes = new bool[callStack.Length];
         var dataTipSources = new Dictionary<string, DebuggerDataTipSource>(StringComparer.Ordinal);
 
         for (var index = 0; index < callStack.Length; index++)
         {
-            frameLocals[index] = attachedDebugger is null
-                ? RunWithoutBreakpoints(() => CaptureDebuggerLocalsForScope(index + 1))
-                : CaptureStoredFrameLocals(callStack[index]);
+            var frame = callStack[index];
+            if (attachedDebugger is null)
+            {
+                var scoped = RunWithoutBreakpoints(() => CaptureDebuggerLocalsForScope(index + 1, frame));
+                frameLocals[index] = scoped ?? CaptureStoredFrameLocals(frame);
+                verifiedScopes[index] = scoped is not null;
+            }
+            else
+            {
+                frameLocals[index] = CaptureStoredFrameLocals(frame);
+                verifiedScopes[index] = true;
+            }
         }
-        _debuggerLocalChanges.Annotate(owner, callStack, frameLocals, newStop);
+        _debuggerLocalChanges.Annotate(owner, callStack, frameLocals, verifiedScopes, newStop);
 
         for (var index = 0; index < callStack.Length; index++)
         {
@@ -1313,7 +1323,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 frame.ScriptLineNumber,
                 frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
                 frame.GetScriptLocation(),
-                locals) { DataTips = dataTips });
+                locals) { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
         }
 
         var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
@@ -1344,14 +1354,20 @@ public sealed partial class PowerShellSession : IPowerShellSession
             activeLocals) { IsAttachedRunspace = attachedDebugger is not null };
     }
 
-    private IReadOnlyList<DebugVariableInfo> CaptureDebuggerLocalsForScope(int scopeIndex)
+    private IReadOnlyList<DebugVariableInfo>? CaptureDebuggerLocalsForScope(int scopeIndex, CallStackFrame frame)
     {
         using var output = new PSDataCollection<PSObject>();
         var command = new PSCommand().AddScript(
             $@"Microsoft.PowerShell.Utility\Get-Variable -Scope {scopeIndex}", useLocalScope: true);
         _runspace.Debugger.ProcessCommand(command, output);
 
-        return CaptureStoredLocals(output.Select(item => item.BaseObject).OfType<PSVariable>());
+        var variables = output.Select(static item => item.BaseObject).OfType<PSVariable>().ToArray();
+        // Call stack depth is not scope depth across dot-sourced blocks and module boundaries.
+        var invocation = variables.FirstOrDefault(static variable =>
+            string.Equals(variable.Name, "MyInvocation", StringComparison.OrdinalIgnoreCase) && IsStoredDebuggerVariable(variable));
+        return invocation is not null && ReferenceEquals(invocation.Value, frame.InvocationInfo)
+            ? CaptureStoredLocals(variables)
+            : null;
     }
 
     private static IReadOnlyList<DebugVariableInfo> CaptureStoredFrameLocals(CallStackFrame frame) =>

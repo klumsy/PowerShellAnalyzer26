@@ -10,4 +10,5 @@ public sealed record DebugCallStackFrameInfo(
     IReadOnlyList<DebugVariableInfo> Locals)
 {
     public DebugDataTipSnapshot? DataTips { get; init; }
+    public bool HasVerifiedLocalScope { get; init; }
 }

@@ -19,7 +19,8 @@ internal sealed class DebuggerLocalChangeTracker
         _invocations.Clear();
     }
 
-    public void Annotate(Debugger owner, CallStackFrame[] stack, IReadOnlyList<DebugVariableInfo>[] frameLocals, bool newStop)
+    public void Annotate(Debugger owner, CallStackFrame[] stack, IReadOnlyList<DebugVariableInfo>[] frameLocals,
+        bool[] verifiedScopes, bool newStop)
     {
         if (!ReferenceEquals(_owner, owner))
         {
@@ -39,13 +40,18 @@ internal sealed class DebuggerLocalChangeTracker
                 frames[key] = null;
                 continue;
             }
+            if (!verifiedScopes[index])
+            {
+                frames.Add(key, null);
+                continue;
+            }
 
             var values = new Dictionary<string, ScalarValue?>(StringComparer.OrdinalIgnoreCase);
             foreach (var local in frameLocals[index])
             {
                 values[local.Name] = local.IsTypeOnly ? null : new(local.TypeName, local.DisplayValue);
             }
-            frames.Add(key, new(frame.FunctionName, frame.ScriptName, values));
+            frames.Add(key, new(frame.ScriptName, values));
         }
 
         if (newStop)
@@ -63,7 +69,7 @@ internal sealed class DebuggerLocalChangeTracker
         {
             var key = frameKeys[index];
             if (frames[key] is not { } current || !_previousStop.TryGetValue(key, out var previous) || previous is null ||
-                previous.FunctionName != current.FunctionName || previous.ScriptPath != current.ScriptPath)
+                previous.ScriptPath != current.ScriptPath)
             {
                 continue;
             }
@@ -102,5 +108,5 @@ internal sealed class DebuggerLocalChangeTracker
     }
 
     private readonly record struct ScalarValue(string Type, string Display);
-    private sealed record FrameSnapshot(string FunctionName, string? ScriptPath, Dictionary<string, ScalarValue?> Values);
+    private sealed record FrameSnapshot(string? ScriptPath, Dictionary<string, ScalarValue?> Values);
 }

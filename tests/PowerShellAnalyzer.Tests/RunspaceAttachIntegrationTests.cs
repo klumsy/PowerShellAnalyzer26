@@ -31,7 +31,9 @@ public sealed class RunspaceAttachIntegrationTests
             Assert.Equal("Invoke-AttachChildProbe", activeFrame.FunctionName);
             Assert.Equal(child.ScriptPath, activeFrame.ScriptPath);
             var caller = Assert.Single(initial.CallStack, frame => frame.Index > activeFrame.Index);
-            Assert.Contains(initial.Locals, local => local.Name == "childValue" && Equals(local.RawValue, 41));
+            var firstValue = Assert.Single(initial.Locals, local => local.Name == "childValue");
+            Assert.Equal(41, firstValue.RawValue);
+            Assert.Null(firstValue.Change);
             var passiveWatch = await controller.EvaluatePausedWatchAsync("$childValue", activeFrame.Index,
                 DebuggerWatchEvaluationMode.Automatic, token);
             Assert.Equal(41, Assert.Single(passiveWatch.OutputObjects));
@@ -69,7 +71,9 @@ public sealed class RunspaceAttachIntegrationTests
             var stepped = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
             Assert.Equal(child.ScriptPath, stepped.ScriptPath);
             Assert.Equal(7, stepped.Line);
-            Assert.Contains(stepped.Locals, local => local.Name == "childValue" && Equals(local.RawValue, 42));
+            var steppedValue = Assert.Single(stepped.Locals, local => local.Name == "childValue");
+            Assert.Equal(42, steppedValue.RawValue);
+            Assert.Equal(new DebugVariableChange("System.Int32", "41"), steppedValue.Change);
             await Assert.ThrowsAsync<InvalidOperationException>(() => controller.DetachDebuggerAsync(initial, token));
 
             if (exit == "stop")

@@ -10,6 +10,7 @@ function Invoke-SensorCheck([int]$Depth, [int]$Sample) {
     Set-Variable -Name eSignal -Value 'Strong'
     if ($Depth -gt 0) { Invoke-SensorCheck ($Depth - 1) $Sample }
     $null = $aReading # after sample
+    $null = $dStatus
 }
 
 foreach ($sample in 1,2) { Invoke-SensorCheck 1 $sample }

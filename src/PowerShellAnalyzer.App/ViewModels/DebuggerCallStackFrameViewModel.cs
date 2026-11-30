@@ -41,7 +41,10 @@ public sealed class DebuggerCallStackFrameViewModel : ViewModelBase
     private static string FormatSourceDetail(DebuggerSourceLocation source) => $"Line {source.Line}: {Path.GetFileName(source.FilePath)}";
 
     internal void UpdateScope(DebugCallStackFrameInfo refreshed) =>
-        FrameInfo = FrameInfo with { Locals = refreshed.Locals, DataTips = refreshed.DataTips };
+        FrameInfo = FrameInfo with
+        {
+            Locals = refreshed.Locals, DataTips = refreshed.DataTips, HasVerifiedLocalScope = refreshed.HasVerifiedLocalScope
+        };
 
     private bool _isSelected;
 
