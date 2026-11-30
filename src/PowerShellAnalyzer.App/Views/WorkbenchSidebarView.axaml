@@ -18,6 +18,7 @@
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
       <Setter Property="Padding" Value="0,0,4,0"/>
       <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="IsExpanded" Value="{ReflectionBinding IsExpanded, Mode=TwoWay}"/>
     </Style>
     <!-- Tighten Fluent's gutter without replacing its disclosure control. -->
     <Style Selector="TreeView.explorer-tree TreeViewItem /template/ Panel#PART_ExpandCollapseChevronContainer">

@@ -106,6 +106,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         }
 
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        viewModel.FileExplorerRevealRequested += WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.DocumentFileInteraction = this;
     }
 
@@ -117,6 +118,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         }
 
         viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        viewModel.FileExplorerRevealRequested -= WorkbenchSidebar.BringRevealedFileIntoView;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
             viewModel.DocumentFileInteraction = null;

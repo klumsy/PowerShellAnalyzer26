@@ -6,6 +6,7 @@ using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 
@@ -23,8 +24,6 @@ public partial class WorkbenchSidebarView : UserControl
     public WorkbenchSidebarView()
     {
         InitializeComponent();
-        SidebarExplorerTree.AddHandler(TreeViewItem.ExpandedEvent, OnTreeItemExpanded, RoutingStrategies.Bubble);
-        SidebarExplorerTree.AddHandler(TreeViewItem.CollapsedEvent, OnTreeItemCollapsed, RoutingStrategies.Bubble);
         SidebarExplorerTree.AddHandler(KeyDownEvent, OnExplorerKeyDown, RoutingStrategies.Tunnel);
         SidebarExplorerTree.ContextRequested += OnExplorerContextRequested;
     }
@@ -120,23 +119,18 @@ public partial class WorkbenchSidebarView : UserControl
     private static TreeViewItem? FindRow(object? source) =>
         source as TreeViewItem ?? (source as Control)?.FindAncestorOfType<TreeViewItem>();
 
-    private static void OnTreeItemExpanded(object? sender, RoutedEventArgs e)
+    internal void BringRevealedFileIntoView(FileExplorerItemViewModel item, Func<bool> isCurrent)
     {
-        if (e.Source is TreeViewItem treeViewItem &&
-            treeViewItem.DataContext is FileExplorerItemViewModel item &&
-            !item.IsPlaceholder)
+        // Let the newly shown sidebar and expanded ancestors realize and arrange their rows.
+        Dispatcher.UIThread.Post(() =>
         {
-            item.IsExpanded = true;
-        }
-    }
-
-    private static void OnTreeItemCollapsed(object? sender, RoutedEventArgs e)
-    {
-        if (e.Source is TreeViewItem treeViewItem &&
-            treeViewItem.DataContext is FileExplorerItemViewModel item &&
-            !item.IsPlaceholder)
-        {
-            item.IsExpanded = false;
-        }
+            if (isCurrent() && SidebarExplorerTree.IsEffectivelyVisible &&
+                ReferenceEquals(SidebarExplorerTree.SelectedItem, item))
+            {
+                SidebarExplorerTree.GetVisualDescendants().OfType<TreeViewItem>()
+                    .FirstOrDefault(row => ReferenceEquals(row.DataContext, item) && row.IsEffectivelyVisible)
+                    ?.BringIntoView();
+            }
+        }, DispatcherPriority.Loaded);
     }
 }

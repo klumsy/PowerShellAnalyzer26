@@ -37,6 +37,8 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
 
     public ObservableCollection<FileExplorerItemViewModel> Children { get; } = [];
 
+    internal Task? ChildrenLoadTask { get; set; }
+
     public bool IsPlaceholder { get; init; }
 
     public static FileExplorerItemViewModel CreatePlaceholder(string name)

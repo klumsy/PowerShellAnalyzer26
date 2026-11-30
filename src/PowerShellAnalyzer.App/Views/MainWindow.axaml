@@ -52,6 +52,8 @@
     <Window.KeyBindings>
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewDocumentCommand}" />
         <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseSelectedDocumentCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+R" Command="{Binding RevealActiveFileInExplorerCommand}" />
+        <KeyBinding Gesture="Meta+Shift+R" Command="{Binding RevealActiveFileInExplorerCommand}" />
         <KeyBinding Gesture="F5" Command="{Binding StartOrContinueDebugCommand}" />
         <KeyBinding Gesture="Ctrl+F5" Command="{Binding RunDocumentCommand}" />
         <KeyBinding Gesture="F6" Command="{Binding RunParagraphCommand}" />
@@ -88,6 +90,8 @@
                 <MenuItem Header="New File" Command="{Binding NewDocumentCommand}" InputGesture="Ctrl+N"/>
                 <MenuItem Header="Open File..." Click="OnOpenFileMenuItemClick" InputGesture="Ctrl+O"/>
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
+                <MenuItem x:Name="RevealActiveFileMenuItem" Header="Reveal Active File in Explorer"
+                          Command="{Binding RevealActiveFileInExplorerCommand}" InputGesture="Ctrl+Shift+R"/>
                 <MenuItem x:Name="OpenFolderMenuItem" Header="Open Folder..." Click="OnOpenFolderMenuItemClick" InputGesture="Ctrl+Shift+O"/>
                 <MenuItem x:Name="CloseFileMenuItem" Header="Close File" Command="{Binding CloseSelectedDocumentCommand}" InputGesture="Ctrl+W"/>
                 <MenuItem x:Name="CloseOtherFilesMenuItem" Header="Close Other Files"
