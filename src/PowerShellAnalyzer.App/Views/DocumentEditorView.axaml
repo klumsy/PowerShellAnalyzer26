@@ -177,21 +177,23 @@
         </Border>
         <Button Grid.Column="3"
                 x:Name="PreviousParseIssueButton"
-                Classes="workbench toolbar"
-                Content="Prev Issue"
+                Classes="workbench icon" Width="24" Padding="0"
                 AutomationProperties.Name="Previous parse issue"
                 ToolTip.Tip="Go to the previous parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
-                Click="OnPreviousParseIssueClicked"/>
+                Click="OnPreviousParseIssueClicked">
+          <PathIcon Width="11" Height="10" Data="M1,7 L5.5,2 10,7 8.7,8.2 5.5,4.7 2.3,8.2 Z"/>
+        </Button>
         <Button Grid.Column="4"
                 x:Name="NextParseIssueButton"
-                Classes="workbench toolbar"
-                Content="Next Issue"
+                Classes="workbench icon" Width="24" Padding="0"
                 AutomationProperties.Name="Next parse issue"
                 ToolTip.Tip="Go to the next parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
-                Click="OnNextParseIssueClicked"/>
-        <TextBlock Grid.Column="5"
+                Click="OnNextParseIssueClicked">
+          <PathIcon Width="11" Height="10" Data="M1,3 L5.5,8 10,3 8.7,1.8 5.5,5.3 2.3,1.8 Z"/>
+        </Button>
+        <TextBlock Grid.Column="5" x:Name="EditorCaretStatus"
                    Text="{Binding CaretSummary}"
                    VerticalAlignment="Center"
                    FontSize="10.5"

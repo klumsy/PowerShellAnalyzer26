@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
@@ -115,6 +116,17 @@ public partial class DocumentEditorView : UserControl
         }
 
         _markerMargin.ToggleBreakpointRequested = ToggleBreakpointAtLineAsync;
+        Editor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
+        {
+            _markerMargin.ClearHover();
+            _markerMargin.InvalidateVisual();
+        };
+        Editor.TextArea.TextView.VisualLinesChanged += (_, _) =>
+        {
+            _markerMargin.ClearRetiredHover();
+            _markerMargin.InvalidateVisual();
+            UpdateCaretMarkerDescription();
+        };
 
         InstallOutlining();
         Editor.TextChanged += OnEditorTextChanged;
@@ -244,8 +256,12 @@ public partial class DocumentEditorView : UserControl
     private void InvalidateEditorMarkers()
     {
         Editor.TextArea.TextView.Redraw();
-        _markerMargin.InvalidateVisual();
+        _markerMargin.Refresh();
+        UpdateCaretMarkerDescription();
     }
+
+    private void UpdateCaretMarkerDescription() => AutomationProperties.SetHelpText(EditorCaretStatus,
+        _markerMargin.DescribeCaretLine(Editor.TextArea.Caret.Line));
 
     private void OnParseIssueDoubleTapped(object? sender, TappedEventArgs e)
     {
@@ -474,6 +490,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
     {
+        UpdateCaretMarkerDescription();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
@@ -1296,28 +1313,45 @@ public partial class DocumentEditorView : UserControl
 
     private sealed class DocumentMarkerMargin : AbstractMargin
     {
-        private static readonly IBrush BreakpointBrush = new SolidColorBrush(Color.Parse("#C94F4F"));
-        private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#D6A100"));
-        private static readonly IBrush BookmarkBrush = new SolidColorBrush(Color.Parse("#2563EB"));
-        private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#2F855A"));
+        private const string GutterHelp = "Editor markers. Hover on a line for details, or click to toggle a line breakpoint.";
+        private static readonly IBrush BreakpointBrush = new SolidColorBrush(Color.Parse("#E06767"));
+        private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#F2BF51"));
+        private static readonly IBrush BookmarkBrush = new SolidColorBrush(Color.Parse("#659AF9"));
+        private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#66D398"));
         private static readonly IBrush CurrentExecutionFillBrush = new SolidColorBrush(Color.Parse("#1B3B2A"));
-        private static readonly IPen BreakpointPen = new Pen(new SolidColorBrush(Color.Parse("#7D2020")), 1);
-        private static readonly IPen DisabledBreakpointPen = new Pen(BreakpointBrush, 1.5);
+        private static readonly IBrush FoldedMarkerBrush = new SolidColorBrush(Color.Parse("#8293AA"));
+        private static readonly IPen BreakpointPen = new Pen(BreakpointBrush, 1.5);
         private static readonly IPen PendingBreakpointPen = new Pen(new SolidColorBrush(Color.Parse("#E9BD82")), 1.5);
         private static readonly IBrush TracepointBrush = new SolidColorBrush(Color.Parse("#65C9C5"));
-        private static readonly IPen TracepointPen = new Pen(TracepointBrush, 1);
-        private static readonly Geometry TracepointDiamond = Geometry.Parse("M7,-5 L12,0 7,5 2,0 Z");
-        private static readonly IPen ParseIssuePen = new Pen(new SolidColorBrush(Color.Parse("#7D5E00")), 1);
-        private static readonly IPen BookmarkPen = new Pen(new SolidColorBrush(Color.Parse("#173E99")), 1);
-        private static readonly IPen CurrentExecutionPen = new Pen(new SolidColorBrush(Color.Parse("#1E5A3C")), 1);
+        private static readonly IPen TracepointPen = new Pen(TracepointBrush, 1.5);
+        private static readonly IPen ParseIssuePen = new Pen(ParseIssueBrush, 1.5);
+        private static readonly IPen BookmarkPen = new Pen(BookmarkBrush, 1.5);
+        private static readonly IPen CurrentExecutionPen = new Pen(CurrentExecutionBrush, 1.5);
+        private static readonly Geometry TracepointDiamond = Geometry.Parse("M0,-4.5 L4.5,0 0,4.5 -4.5,0 Z");
+        private static readonly Geometry BookmarkFlag = Geometry.Parse("M-3.5,-4.5 L3.5,-4.5 3.5,4.5 0,2 -3.5,4.5 Z");
+        private static readonly Geometry ExecutionArrow = Geometry.Parse("M-4.5,-4.5 L4.5,0 -4.5,4.5 Z");
+        private static readonly Geometry DiagnosticTriangle = Geometry.Parse("M0,-4.5 L4.5,4 -4.5,4 Z");
+        private EditorGutterMarkers _markers = EditorGutterMarkers.Capture(null);
+        private VisualLine? _hoveredLine;
 
         public DocumentTabViewModel? MarkerDocument { get; set; }
 
         public Func<int, Task>? ToggleBreakpointRequested { get; set; }
 
-        protected override Size MeasureOverride(Size availableSize)
+        public DocumentMarkerMargin()
         {
-            return new Size(14, 0);
+            AutomationProperties.SetName(this, "Editor marker gutter");
+            AutomationProperties.SetHelpText(this, GutterHelp);
+            ToolTip.SetShouldUseOverlayLayer(this, true);
+        }
+
+        protected override Size MeasureOverride(Size availableSize) => new(EditorGutterMarkers.Width, 0);
+
+        public void Refresh()
+        {
+            _markers = EditorGutterMarkers.Capture(MarkerDocument);
+            ClearHover();
+            InvalidateVisual();
         }
 
         public override void Render(DrawingContext drawingContext)
@@ -1326,86 +1360,109 @@ public partial class DocumentEditorView : UserControl
             // Keep the empty gutter hit-testable before its first marker is drawn.
             drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
 
-            if (TextView is null || MarkerDocument is null)
+            if (TextView is not { VisualLinesValid: true } view)
             {
                 return;
             }
 
-            TextView.EnsureVisualLines();
-            if (!TextView.VisualLinesValid)
+            using var clip = drawingContext.PushClip(new Rect(Bounds.Size));
+            Span<EditorGutterGlyph> glyphs = stackalloc EditorGutterGlyph[4];
+            foreach (var visualLine in view.VisualLines)
+            {
+                var row = DescribeLine(visualLine);
+                var height = visualLine.TextLines[0].Height;
+                var top = visualLine.VisualTop - view.VerticalOffset;
+                if (row.HasExecution)
+                {
+                    drawingContext.DrawRectangle(CurrentExecutionFillBrush, null, new Rect(0, top, Bounds.Width, height));
+                }
+                var count = row.CopyGlyphs(height, glyphs);
+                foreach (var glyph in glyphs[..count])
+                {
+                    DrawGlyph(drawingContext, glyph, top);
+                }
+                if (row.HasFoldedMarkers)
+                {
+                    drawingContext.DrawRectangle(FoldedMarkerBrush, null, new Rect(3, top + height - 2, 3, 1));
+                    drawingContext.DrawRectangle(FoldedMarkerBrush, null, new Rect(8, top + height - 2, 3, 1));
+                }
+            }
+        }
+
+        private static void DrawGlyph(DrawingContext context, EditorGutterGlyph glyph, double top)
+        {
+            if (glyph.Bounds.Width <= 0)
             {
                 return;
             }
 
-            foreach (var visualLine in TextView.VisualLines)
+            var (brush, pen, shape) = glyph.Marker switch
             {
-                var lineNumber = visualLine.FirstDocumentLine.LineNumber;
-                var top = TextView.GetVisualTopByDocumentLine(lineNumber) - TextView.VerticalOffset;
-                var centerY = top + (TextView.DefaultLineHeight / 2);
-
-                if (MarkerDocument.BreakpointLines.Contains(lineNumber))
-                {
-                    var disabled = MarkerDocument.DisabledBreakpointLines.Contains(lineNumber);
-                    var pending = MarkerDocument.PendingBreakpointLines.Contains(lineNumber);
-                    if (MarkerDocument.TracepointLines.Contains(lineNumber))
-                    {
-                        using var transform = drawingContext.PushTransform(Matrix.CreateTranslation(0, centerY));
-                        drawingContext.DrawGeometry(disabled || pending ? null : TracepointBrush,
-                            pending ? PendingBreakpointPen : TracepointPen, TracepointDiamond);
-                    }
-                    else
-                    {
-                        drawingContext.DrawEllipse(disabled || pending ? null : BreakpointBrush,
-                            pending ? PendingBreakpointPen : disabled ? DisabledBreakpointPen : BreakpointPen,
-                            new Point(7, centerY), 4.5, 4.5);
-                    }
-                }
-
-                if (MarkerDocument.BookmarkLines.Contains(lineNumber))
-                {
-                    var geometry = new StreamGeometry();
-                    using (var context = geometry.Open())
-                    {
-                        context.BeginFigure(new Point(7, centerY - 5), true);
-                        context.LineTo(new Point(11, centerY - 1));
-                        context.LineTo(new Point(9, centerY + 5));
-                        context.LineTo(new Point(5, centerY + 5));
-                        context.LineTo(new Point(3, centerY - 1));
-                        context.EndFigure(true);
-                    }
-
-                    drawingContext.DrawGeometry(BookmarkBrush, BookmarkPen, geometry);
-                }
-
-                if (MarkerDocument.CurrentExecutionLine == lineNumber)
-                {
-                    drawingContext.DrawRectangle(CurrentExecutionFillBrush, null, new Rect(0, top + 1, Bounds.Width, Math.Max(2, TextView.DefaultLineHeight - 2)));
-                    var geometry = new StreamGeometry();
-                    using (var context = geometry.Open())
-                    {
-                        context.BeginFigure(new Point(3, centerY - 5), true);
-                        context.LineTo(new Point(11, centerY));
-                        context.LineTo(new Point(3, centerY + 5));
-                        context.EndFigure(true);
-                    }
-
-                    drawingContext.DrawGeometry(CurrentExecutionBrush, CurrentExecutionPen, geometry);
-                }
-
-                if (MarkerDocument.ParseIssues.Any(issue => issue.Line == lineNumber))
-                {
-                    var geometry = new StreamGeometry();
-                    using (var context = geometry.Open())
-                    {
-                        context.BeginFigure(new Point(7, centerY - 5), true);
-                        context.LineTo(new Point(2, centerY + 4));
-                        context.LineTo(new Point(12, centerY + 4));
-                        context.EndFigure(true);
-                    }
-
-                    drawingContext.DrawGeometry(ParseIssueBrush, ParseIssuePen, geometry);
-                }
+                EditorGutterMarker.Execution => (CurrentExecutionBrush, CurrentExecutionPen, ExecutionArrow),
+                EditorGutterMarker.Bookmark => (BookmarkBrush, BookmarkPen, BookmarkFlag),
+                EditorGutterMarker.Diagnostic => (ParseIssueBrush, ParseIssuePen, DiagnosticTriangle),
+                _ when glyph.IsTracepoint => (TracepointBrush, TracepointPen, TracepointDiamond),
+                _ => (BreakpointBrush, BreakpointPen, (Geometry?)null)
+            };
+            var outline = glyph.IsFolded || glyph.Marker == EditorGutterMarker.Breakpoint &&
+                glyph.BreakpointState != EditorGutterBreakpointState.Enabled;
+            var fill = outline ? null : brush;
+            var stroke = glyph.Marker == EditorGutterMarker.Breakpoint && glyph.BreakpointState == EditorGutterBreakpointState.Pending
+                ? PendingBreakpointPen : outline ? pen : null;
+            var scale = glyph.Bounds.Width / 11;
+            var center = glyph.Bounds.Center;
+            using var transform = context.PushTransform(new Matrix(scale, 0, 0, scale, center.X, top + center.Y));
+            if (shape is null)
+            {
+                context.DrawEllipse(fill, stroke, default, 4.5, 4.5);
             }
+            else
+            {
+                context.DrawGeometry(fill, stroke, shape);
+            }
+        }
+
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            base.OnPointerMoved(e);
+            var line = FindLine(e.GetPosition(this).Y);
+            if (ReferenceEquals(line, _hoveredLine))
+            {
+                return;
+            }
+            ClearHover();
+            _hoveredLine = line;
+            if (line is not null && DescribeLine(line).Describe() is { } description)
+            {
+                AutomationProperties.SetHelpText(this, description);
+                ToolTip.SetTip(this, new TextBlock { Text = description, MaxWidth = 340, TextWrapping = TextWrapping.Wrap });
+            }
+        }
+
+        protected override void OnPointerExited(PointerEventArgs e)
+        {
+            base.OnPointerExited(e);
+            ClearHover();
+        }
+
+        public void ClearRetiredHover()
+        {
+            if (_hoveredLine?.IsDisposed == true)
+            {
+                ClearHover();
+            }
+        }
+
+        public void ClearHover()
+        {
+            _hoveredLine = null;
+            if (ToolTip.GetTip(this) is null)
+            {
+                return;
+            }
+            ToolTip.SetIsOpen(this, false);
+            ToolTip.SetTip(this, null);
+            AutomationProperties.SetHelpText(this, GutterHelp);
         }
 
         protected override async void OnPointerPressed(PointerPressedEventArgs e)
@@ -1419,22 +1476,20 @@ public partial class DocumentEditorView : UserControl
             }
 
             e.Handled = true;
-            if (TextView is not { VisualLinesValid: true } view)
-            {
-                return;
-            }
-
-            var y = pointer.Position.Y + view.VerticalOffset;
-            var visualLine = view.VisualLines.FirstOrDefault(line => y >= line.VisualTop && y < line.VisualTop + line.Height);
-            if (visualLine is null)
-            {
-                return;
-            }
-
-            if (ToggleBreakpointRequested is not null)
+            if (FindLine(pointer.Position.Y) is { } visualLine && ToggleBreakpointRequested is not null)
             {
                 await ToggleBreakpointRequested(visualLine.FirstDocumentLine.LineNumber).ConfigureAwait(true);
             }
         }
+
+        private VisualLine? FindLine(double relativeY) => TextView is { VisualLinesValid: true } view
+            ? view.VisualLines.FirstOrDefault(line => relativeY + view.VerticalOffset >= line.VisualTop &&
+                relativeY + view.VerticalOffset < line.VisualTop + line.Height) : null;
+
+        private EditorGutterMarkers.Row DescribeLine(VisualLine line) =>
+            _markers.ForVisualLine(line.FirstDocumentLine.LineNumber, line.LastDocumentLine.LineNumber);
+
+        public string? DescribeCaretLine(int line) => TextView is { VisualLinesValid: true } view &&
+            view.GetVisualLine(line) is { } visualLine ? DescribeLine(visualLine).Describe() : _markers.ForVisualLine(line, line).Describe();
     }
 }
