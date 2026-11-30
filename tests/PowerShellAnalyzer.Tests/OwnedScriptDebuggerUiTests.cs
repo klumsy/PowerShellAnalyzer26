@@ -41,6 +41,8 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(sourcePoints[8].Id, null,
             new BreakpointHitFilter(BreakpointHitMode.Multiple, 2), token));
         var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
         Assert.True(await runspace.Session.SetBreakpointEnabledAsync(sourcePoints[2].Id, false, token));
 
         Click(window, Button(window, "OwnedDebugLaunch"));
@@ -64,6 +66,7 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Contains("reading 1", debugger.Output);
         Assert.DoesNotContain("reading 2", debugger.Output);
         Assert.All(runspace.Session.GetBreakpointSnapshot(), point => Assert.Equal(0, point.HitCount));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-owned-breakpoint-hit-rule.png", shell.ContentRoot)));
         Click(window, Button(window, "OwnedDebugContinue"));
         await UiTestHost.WaitForAsync(() => debugger.Status == "Completed" && debugger.Output.Contains("tail"));
         Assert.False(File.Exists(files.ReleasePath));
