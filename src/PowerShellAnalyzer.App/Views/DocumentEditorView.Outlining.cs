@@ -231,6 +231,8 @@ public partial class DocumentEditorView
         var location = Editor.Document.GetLocation(offset);
         Editor.CaretOffset = offset;
         Editor.ScrollTo(location.Line, location.Column);
+        // AvaloniaEdit's ScrollTo can reset the horizontal offset for a distant column.
+        Editor.TextArea.Caret.BringCaretToView();
     }
 }
 

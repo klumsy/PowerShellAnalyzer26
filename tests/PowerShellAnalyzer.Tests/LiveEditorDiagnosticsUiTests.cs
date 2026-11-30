@@ -19,6 +19,36 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class LiveEditorDiagnosticsUiTests
 {
+    [AvaloniaFact]
+    public async Task NextIssueRevealsItsColumnEvenWhenTheLineExtendsPastTheViewport()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 900;
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editor = Find<TextEditor>(shell, "Editor");
+        var view = editor.TextArea.TextView;
+        editor.Text = "$padding = '" + new string('a', 160) + "'; Write-Output @\nWrite-Output @";
+        Assert.True(editor.TextArea.Focus());
+        await UiTestHost.WaitForAsync(() => document.ParseIssues.Count == 2 && view.VisualLinesValid);
+        var offscreen = document.ParseIssues[0];
+        var nearby = document.ParseIssues[1];
+        Assert.True(Position(offscreen).X >= view.Bounds.Width);
+
+        Click(Find<Button>(shell, "NextParseIssueButton"));
+        Assert.Same(offscreen, document.ActiveParseIssue);
+        Assert.Equal(offscreen.StartOffset, editor.CaretOffset);
+        await UiTestHost.WaitForAsync(() => view.VisualLinesValid && new Rect(view.Bounds.Size).Contains(Position(offscreen)));
+        Assert.True(view.HorizontalOffset > 0);
+
+        Click(Find<Button>(shell, "NextParseIssueButton"));
+        Assert.Same(nearby, document.ActiveParseIssue);
+        Assert.Equal(nearby.StartOffset, editor.CaretOffset);
+        await UiTestHost.WaitForAsync(() => view.VisualLinesValid && new Rect(view.Bounds.Size).Contains(Position(nearby)));
+
+        Point Position(ParseIssueViewModel issue) => view.GetVisualPosition(
+            new TextViewPosition(issue.Line, issue.Column), VisualYPosition.TextMiddle) - view.ScrollOffset;
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
