@@ -251,6 +251,18 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Contains(children, static child => child.Name.Equals("src", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(children, static child => child.IsContainer);
         Assert.Contains(children, static child => child.RawValue is not null);
+
+        var folder = Assert.Single(children, child => child.Name == "src");
+        var folderRecord = Assert.IsType<PSObject>(folder.RawValue);
+        Assert.Null(folder.SizeBytes);
+        Assert.Null(folderRecord.Properties["SizeBytes"].Value);
+        var snapshot = await session.InspectObjectAsync(folderRecord, previewOnly: true, debuggerStop: null, debuggerFrame: 0);
+        Assert.Equal("<null>", Assert.Single(snapshot!.SummaryEntries, property => property.Name == "SizeBytes").Value);
+
+        var solution = Assert.Single(children, child => child.Name == "PowerShellAnalyzer26.sln");
+        Assert.Equal(new FileInfo(solution.DisplayPath).Length, solution.SizeBytes);
+        var fileSize = Assert.IsType<PSObject>(solution.RawValue).Properties["SizeBytes"].Value;
+        Assert.Equal(solution.SizeBytes, Assert.IsType<long>(PSObject.AsPSObject(fileSize).BaseObject));
     }
 
     [Fact]
@@ -263,6 +275,13 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.NotEmpty(children);
         Assert.Contains(children, static child => !string.IsNullOrWhiteSpace(child.Name));
         Assert.All(children, static child => Assert.Equal("Alias", child.ProviderName, ignoreCase: true));
+
+        var alias = children[0];
+        var record = Assert.IsType<PSObject>(alias.RawValue);
+        Assert.Null(alias.LastModifiedUtc);
+        Assert.Null(record.Properties["LastModifiedUtc"].Value);
+        var snapshot = await session.InspectObjectAsync(record, previewOnly: true, debuggerStop: null, debuggerFrame: 0);
+        Assert.Equal("<null>", Assert.Single(snapshot!.SummaryEntries, property => property.Name == "LastModifiedUtc").Value);
     }
 
     [Fact]

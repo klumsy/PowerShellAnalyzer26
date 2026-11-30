@@ -753,8 +753,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             "Microsoft.PowerShell.Management\\Get-ChildItem -Force -ErrorAction Stop -LiteralPath " + EscapeSingleQuoted(path) +
             " | Microsoft.PowerShell.Utility\\Select-Object Name, FullName, PSPath, PSIsContainer," +
             " @{Name='ProviderName';Expression={$_.PSProvider.Name}}," +
-            " @{Name='SizeBytes';Expression={if ($_ -is [System.IO.FileInfo]) { $_.Length }}}," +
-            " @{Name='LastModifiedUtc';Expression={if ($_ -is [System.IO.FileSystemInfo]) { $_.LastWriteTimeUtc }}}";
+            " @{Name='SizeBytes';Expression={if ($_ -is [System.IO.FileInfo]) { $_.Length } else { $null }}}," +
+            " @{Name='LastModifiedUtc';Expression={if ($_ -is [System.IO.FileSystemInfo]) { $_.LastWriteTimeUtc } else { $null }}}";
 
         var records = await InvokeObjectsAsync(
             scriptText,
