@@ -38,6 +38,7 @@ public sealed partial class PowerShellSession
                 "System.Int32" => HostPromptFieldKind.Int32,
                 "System.Boolean" => HostPromptFieldKind.Boolean,
                 "System.Security.SecureString" => HostPromptFieldKind.SecureText,
+                "System.Management.Automation.PSCredential" => HostPromptFieldKind.Credential,
                 _ => throw new HostException($"The host does not support the type of input field '{field.Name}'.")
             };
             var defaultValue = field.DefaultValue?.BaseObject;
@@ -75,19 +76,15 @@ public sealed partial class PowerShellSession
 
                 object value = answer switch
                 {
-                    HostPromptFieldValue.Default when defaults[index] is SecureString secret => CopyHostFieldSecret(secret),
-                    HostPromptFieldValue.Default => defaults[index]!,
+                    HostPromptFieldValue.Default => ReadHostFieldDefault(defaults[index]!, selectedSecrets),
                     HostPromptFieldValue.Text text when field.Kind == HostPromptFieldKind.Int32 =>
                         int.Parse(text.Value, NumberStyles.Integer, CultureInfo.InvariantCulture),
                     HostPromptFieldValue.Text text => text.Value,
                     HostPromptFieldValue.Boolean boolean => boolean.Value,
                     HostPromptFieldValue.Secret secret => secret.Value,
+                    HostPromptFieldValue.Credential credential => new PSCredential(credential.UserName, credential.Password),
                     _ => throw new HostException("The host received an invalid input field reply.")
                 };
-                if (answer is HostPromptFieldValue.Default && value is SecureString defaultCopy)
-                {
-                    selectedSecrets.Add(defaultCopy);
-                }
                 result.Add(field.Name, PSObject.AsPSObject(value));
             }
             return result;
@@ -109,8 +106,27 @@ public sealed partial class PowerShellSession
         HostPromptFieldKind.Int32 => value is int,
         HostPromptFieldKind.Boolean => value is bool,
         HostPromptFieldKind.SecureText => value is SecureString,
+        HostPromptFieldKind.Credential => ReferenceEquals(value, PSCredential.Empty) ||
+            value is PSCredential { UserName.Length: > 0, Password: not null },
         _ => false
     };
+
+    private static object ReadHostFieldDefault(object value, List<SecureString> selectedSecrets)
+    {
+        if (value is SecureString secret)
+        {
+            var copy = CopyHostFieldSecret(secret);
+            selectedSecrets.Add(copy);
+            return copy;
+        }
+        if (value is PSCredential credential && !ReferenceEquals(credential, PSCredential.Empty))
+        {
+            var copy = CopyHostFieldSecret(credential.Password);
+            selectedSecrets.Add(copy);
+            return new PSCredential(credential.UserName, copy);
+        }
+        return value;
+    }
 
     // A reply either validates and transfers all values, or none. The UI owns its originals throughout.
     private static bool TryAcceptHostFields(PendingHostPrompt pending, HostPromptResponse.Fields response)
@@ -138,6 +154,10 @@ public sealed partial class PowerShellSession
                     HostPromptFieldValue.Boolean boolean when field.Kind == HostPromptFieldKind.Boolean => boolean,
                     HostPromptFieldValue.Secret { Value: { } secret } when field.Kind == HostPromptFieldKind.SecureText =>
                         new HostPromptFieldValue.Secret(CopyHostFieldSecret(secret)),
+                    HostPromptFieldValue.Credential { Password: { } password } credential
+                        when field.Kind == HostPromptFieldKind.Credential &&
+                             HostPromptCredential.IsValidUserName(credential.UserName, validateSyntax: true) =>
+                        new HostPromptFieldValue.Credential(credential.UserName, CopyHostFieldSecret(password)),
                     _ => null
                 };
                 if (value is null)
@@ -189,7 +209,15 @@ public sealed partial class PowerShellSession
     {
         foreach (var value in values)
         {
-            (value as HostPromptFieldValue.Secret)?.Value.Dispose();
+            switch (value)
+            {
+                case HostPromptFieldValue.Secret secret:
+                    secret.Value.Dispose();
+                    break;
+                case HostPromptFieldValue.Credential credential:
+                    credential.Password.Dispose();
+                    break;
+            }
         }
     }
 }

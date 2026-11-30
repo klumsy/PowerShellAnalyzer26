@@ -4,7 +4,7 @@ namespace PowerShellAnalyzer.Application.Models;
 
 public enum HostPromptKind { Text, SecureText, Choice, Credential, Structured }
 
-public enum HostPromptFieldKind { Text, Int32, Boolean, SecureText }
+public enum HostPromptFieldKind { Text, Int32, Boolean, SecureText, Credential }
 
 public sealed record HostPromptField(string Name, string Label, string Help, HostPromptFieldKind Kind,
     bool HasDefault, bool IsRequired);
@@ -12,7 +12,35 @@ public sealed record HostPromptField(string Name, string Label, string Help, Hos
 public sealed record HostPromptChoice(int Index, string Label, string Help);
 
 public sealed record HostPromptCredential(string UserName, string TargetName, bool IsUserNameReadOnly,
-    bool ValidateUserNameSyntax, bool AllowsGeneric, bool AllowsDomain);
+    bool ValidateUserNameSyntax, bool AllowsGeneric, bool AllowsDomain)
+{
+    public static bool IsValidUserName(string? userName, bool validateSyntax)
+    {
+        if (userName is not { Length: > 0 and <= HostPromptRequest.MaximumUserNameLength } ||
+            string.IsNullOrWhiteSpace(userName) || userName.Any(char.IsControl))
+        {
+            return false;
+        }
+        if (!validateSyntax)
+        {
+            return true;
+        }
+
+        // Check the shape of a bare name, DOMAIN\user, or user@domain, not account or DNS rules.
+        var name = userName.AsSpan();
+        var separator = name.IndexOfAny('\\', '@');
+        if (separator < 0)
+        {
+            return IsNamePart(name);
+        }
+
+        var suffix = name[(separator + 1)..];
+        return IsNamePart(name[..separator]) && IsNamePart(suffix) && !suffix.ContainsAny('\\', '@');
+    }
+
+    private static bool IsNamePart(ReadOnlySpan<char> part) =>
+        !part.IsEmpty && !char.IsWhiteSpace(part[0]) && !char.IsWhiteSpace(part[^1]);
+}
 
 public sealed record HostPromptRequest(Guid Id, HostPromptKind Kind, string Title, string Message,
     IReadOnlyList<HostPromptChoice> Choices, int? DefaultChoice)
@@ -44,6 +72,7 @@ public abstract record HostPromptFieldValue
     public sealed record Text(string Value) : HostPromptFieldValue;
     public sealed record Boolean(bool Value) : HostPromptFieldValue;
     public sealed record Secret(SecureString Value) : HostPromptFieldValue;
+    public sealed record Credential(string UserName, SecureString Password) : HostPromptFieldValue;
     public sealed record Default : HostPromptFieldValue;
     public sealed record Omit : HostPromptFieldValue;
 }

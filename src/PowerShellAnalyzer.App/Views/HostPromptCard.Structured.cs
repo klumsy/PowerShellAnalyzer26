@@ -108,7 +108,13 @@ public partial class HostPromptCard
 
         TextBox? input = null;
         IntegerFeedback? integerFeedback = null;
-        if (!isBoolean)
+        CredentialEntry? credential = null;
+        if (field.Kind == HostPromptFieldKind.Credential)
+        {
+            credential = new CredentialEntry(label, suffix, help, field.IsRequired);
+            entry.Children.Add(credential.Panel);
+        }
+        else if (!isBoolean)
         {
             var inputHint = field.Kind switch
             {
@@ -131,7 +137,7 @@ public partial class HostPromptCard
             entry.Children.Add((Control?)integerFeedback?.Panel ?? input);
         }
 
-        var structuredRow = new StructuredRow(choice, input, isSecret, integerFeedback);
+        var structuredRow = new StructuredRow(choice, input, isSecret, integerFeedback, credential);
         _structuredRows.Add(structuredRow);
         if (choice is not null)
         {
@@ -165,7 +171,13 @@ public partial class HostPromptCard
     {
         for (var index = 0; index < _structuredRows.Count; index++)
         {
-            if (_structuredRows[index].Input is not { IsFocused: true })
+            var row = _structuredRows[index];
+            if (row.Credential is { UserName.IsFocused: true } credential)
+            {
+                credential.Password.Focus(NavigationMethod.Tab);
+                return true;
+            }
+            if (row.Input is not { IsFocused: true } && row.Credential is not { Password.IsFocused: true })
             {
                 continue;
             }
@@ -181,12 +193,12 @@ public partial class HostPromptCard
     private void SendStructuredPrompt(HostPromptRequest prompt)
     {
         HostPromptStructuredError.IsVisible = false;
-        IntegerFeedback? firstInvalid = null;
+        StructuredRow? firstInvalid = null;
         foreach (var row in _structuredRows)
         {
-            if (row.Number is { } number && !number.Validate(row.UsesInput))
+            if (!row.Validate())
             {
-                firstInvalid ??= number;
+                firstInvalid ??= row;
             }
         }
         if (firstInvalid is not null)
@@ -202,10 +214,7 @@ public partial class HostPromptCard
             {
                 var row = _structuredRows[index];
                 values[index] = row.ReadValue();
-                if (row.IsSecret && row.Input is { } input)
-                {
-                    ClearTextBox(input);
-                }
+                row.ClearSecret();
             }
 
             var submitted = SubmitPrompt?.Invoke(prompt, new HostPromptResponse.Fields(values)) == true;
@@ -234,7 +243,12 @@ public partial class HostPromptCard
             // The broker copies secure answers synchronously; the card owns these originals.
             foreach (var value in values)
             {
-                (value as HostPromptFieldValue.Secret)?.Value.Dispose();
+                (value switch
+                {
+                    HostPromptFieldValue.Secret secret => secret.Value,
+                    HostPromptFieldValue.Credential credential => credential.Password,
+                    _ => null
+                })?.Dispose();
             }
         }
     }
@@ -248,14 +262,35 @@ public partial class HostPromptCard
         }
     }
 
-    private sealed record StructuredRow(ComboBox? Choice, TextBox? Input, bool IsSecret, IntegerFeedback? Number)
+    private static SecureString ReadStructuredSecret(TextBox input)
     {
-        public Control FirstControl => (Control?)Choice ?? Input!;
-        public bool HasAnswer => Input is not null || Choice?.SelectedIndex >= 0;
+        var secret = new SecureString();
+        try
+        {
+            foreach (var character in input.Text ?? string.Empty)
+            {
+                secret.AppendChar(character);
+            }
+            return secret;
+        }
+        catch
+        {
+            secret.Dispose();
+            throw;
+        }
+    }
+
+    private sealed record StructuredRow(ComboBox? Choice, TextBox? Input, bool IsSecret, IntegerFeedback? Number,
+        CredentialEntry? Credential)
+    {
+        private bool HasTextEntry => Input is not null || Credential is not null;
+        public Control FirstControl => (Control?)Choice ?? Credential?.UserName ?? Input!;
+        public bool HasAnswer => HasTextEntry || Choice?.SelectedIndex >= 0;
         public bool UsesInput => Choice?.SelectedItem is not (UseDefault or OmitValue);
 
         public void UpdateInputVisibility()
         {
+            Credential?.UpdateVisibility(UsesInput);
             if (Input is not { } input)
             {
                 return;
@@ -279,40 +314,41 @@ public partial class HostPromptCard
             OmitValue => new HostPromptFieldValue.Omit(),
             FalseValue => new HostPromptFieldValue.Boolean(false),
             TrueValue => new HostPromptFieldValue.Boolean(true),
-            _ when IsSecret => ReadSecret(),
+            _ when Credential is { } credential => credential.ReadValue(),
+            _ when IsSecret => new HostPromptFieldValue.Secret(ReadStructuredSecret(Input!)),
             _ => new HostPromptFieldValue.Text(Input?.Text ?? string.Empty)
         };
+
+        public bool Validate() => Number?.Validate(UsesInput) ?? Credential?.Validate(UsesInput) ?? true;
+
+        public void FocusError()
+        {
+            Number?.FocusError();
+            Credential?.FocusError();
+        }
+
+        public void ClearSecret()
+        {
+            Credential?.ClearPassword();
+            if (IsSecret && Input is { } input)
+            {
+                ClearTextBox(input);
+            }
+        }
 
         public void Reset()
         {
             if (Choice is not null)
             {
                 Choice.IsDropDownOpen = false;
-                Choice.SelectedIndex = Input is null ? -1 : 0;
+                Choice.SelectedIndex = HasTextEntry ? 0 : -1;
             }
             if (Input is not null)
             {
                 ClearTextBox(Input);
             }
             Number?.ClearError();
-        }
-
-        private HostPromptFieldValue.Secret ReadSecret()
-        {
-            var secret = new SecureString();
-            try
-            {
-                foreach (var character in Input?.Text ?? string.Empty)
-                {
-                    secret.AppendChar(character);
-                }
-                return new HostPromptFieldValue.Secret(secret);
-            }
-            catch
-            {
-                secret.Dispose();
-                throw;
-            }
+            Credential?.ClearDraft();
         }
     }
 

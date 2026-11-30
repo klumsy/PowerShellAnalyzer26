@@ -1562,7 +1562,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var steppedTrace = ownedInvocation is not null && parameterStop is null
             ? SnapshotSteppedTrace(ownedInvocation, eventArgs, writer)
             : null;
-        var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
+        var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id,
+            readOnlySnapshot: ownedInvocation is not null);
         if (reachedCursor)
         {
             var runningSource = stopInfo.CallStack.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex)?.DataTips?.SourceText;
@@ -1902,7 +1903,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     }
 
     private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs, Debugger? attachedDebugger, bool newStop = true,
-        int? hiddenBreakpointId = null)
+        int? hiddenBreakpointId = null, bool readOnlySnapshot = false)
     {
         var owner = attachedDebugger ?? _runspace.Debugger;
         var callStack = owner.GetCallStack().ToArray();
@@ -1951,7 +1952,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 frame.ScriptLineNumber,
                 frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
                 frame.GetScriptLocation(),
-                locals) { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
+                readOnlySnapshot ? SnapshotOwnedLocals(locals) : locals)
+                { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
         }
 
         MarkHostCallStackFrames(attachedDebugger, callStack, callStackFrames);
@@ -1959,6 +1961,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var activeLocals = activeFrameIndex >= 0 && activeFrameIndex < frameLocals.Length
             ? frameLocals[activeFrameIndex]
             : Array.Empty<DebugVariableInfo>();
+        var publishedLocals = activeFrameIndex >= 0 && activeFrameIndex < callStackFrames.Count
+            ? callStackFrames[activeFrameIndex].Locals
+            : activeLocals;
         var values = activeLocals
             .GroupBy(static local => local.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(static group => group.Key, static group => group.Last().RawValue, StringComparer.OrdinalIgnoreCase);
@@ -1981,7 +1986,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             eventArgs.Breakpoints.Where(breakpoint => breakpoint.Id != hiddenBreakpointId)
                 .Select(breakpoint => ToBreakpointInfo(breakpoint, includeWorkspaceMetadata: attachedDebugger is null)).ToArray(),
             callStackFrames,
-            activeLocals) { IsAttachedRunspace = attachedDebugger is not null };
+            publishedLocals) { IsAttachedRunspace = attachedDebugger is not null };
     }
 
     private IReadOnlyList<DebugVariableInfo>? CaptureDebuggerLocalsForScope(int scopeIndex, CallStackFrame frame)

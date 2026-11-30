@@ -21,11 +21,11 @@ public sealed partial class PowerShellSession
         var readOnly = (options & PSCredentialUIOptions.ReadOnlyUserName) == PSCredentialUIOptions.ReadOnlyUserName;
         var validateSyntax = (options & PSCredentialUIOptions.ValidateUserNameSyntax) != 0;
         var initialUserName = userName ?? string.Empty;
-        if (!IsUsableCredentialUserName(initialUserName))
+        if (!HostPromptCredential.IsValidUserName(initialUserName, validateSyntax: false))
         {
             initialUserName = string.Empty;
         }
-        if (readOnly && (initialUserName.Length == 0 || (validateSyntax && !HasCredentialUserNameSyntax(initialUserName))))
+        if (readOnly && !HostPromptCredential.IsValidUserName(initialUserName, validateSyntax))
         {
             throw new HostException("This credential prompt requires a valid read-only username.");
         }
@@ -51,9 +51,8 @@ public sealed partial class PowerShellSession
     private static bool TryAcceptHostCredential(HostInteraction owner, PendingHostPrompt pending, HostPromptResponse.Credential response)
     {
         if (pending.Request.Credential is not { } fields || response.Password is not { } password ||
-            !IsUsableCredentialUserName(response.UserName) ||
-            (fields.IsUserNameReadOnly && !string.Equals(fields.UserName, response.UserName, StringComparison.Ordinal)) ||
-            (fields.ValidateUserNameSyntax && !HasCredentialUserNameSyntax(response.UserName)))
+            !HostPromptCredential.IsValidUserName(response.UserName, fields.ValidateUserNameSyntax) ||
+            (fields.IsUserNameReadOnly && !string.Equals(fields.UserName, response.UserName, StringComparison.Ordinal)))
         {
             return false;
         }
@@ -91,26 +90,4 @@ public sealed partial class PowerShellSession
             copy?.Dispose();
         }
     }
-
-    private static bool IsUsableCredentialUserName(string? userName) =>
-        userName is { Length: > 0 and <= HostPromptRequest.MaximumUserNameLength } &&
-        !string.IsNullOrWhiteSpace(userName) && !userName.Any(char.IsControl);
-
-    // Check the shape of a bare name, DOMAIN\user, or user@domain, not account or DNS rules.
-    // Delimiters must be unique and each component must be nonempty without edge whitespace.
-    private static bool HasCredentialUserNameSyntax(string userName)
-    {
-        var name = userName.AsSpan();
-        var separator = name.IndexOfAny('\\', '@');
-        if (separator < 0)
-        {
-            return IsCredentialNamePart(name);
-        }
-
-        var suffix = name[(separator + 1)..];
-        return IsCredentialNamePart(name[..separator]) && IsCredentialNamePart(suffix) && !suffix.ContainsAny('\\', '@');
-    }
-
-    private static bool IsCredentialNamePart(ReadOnlySpan<char> part) =>
-        !part.IsEmpty && !char.IsWhiteSpace(part[0]) && !char.IsWhiteSpace(part[^1]);
 }

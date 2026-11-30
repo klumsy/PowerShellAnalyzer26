@@ -1,4 +1,4 @@
-# In PowerShell Analyzer, use Ctrl+1 through Ctrl+6 to run a single example.
+# In PowerShell Analyzer, use Ctrl+1 through Ctrl+7 to run a single example.
 # Use made-up input for this demo.
 
 #region @1 Label a report
@@ -94,4 +94,31 @@ $answers = $Host.UI.Prompt('Schedule the next reading', 'Configure the synthetic
     NoteSupplied    = $answers.ContainsKey('Note')
     Note            = $answers['Note']
 }
+#endregion
+
+#region @7 Bind a credential beside other mandatory parameters
+function New-SyntheticReviewBatch {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, HelpMessage = 'Use a made-up account and password. This does not sign in anywhere.')]
+        [pscredential] $Reviewer,
+
+        [Parameter(Mandatory, HelpMessage = 'How many reports are in this batch?')]
+        [ValidateRange(1, 20)]
+        [int] $ReportCount
+    )
+
+    try {
+        [pscustomobject]@{
+            Source             = 'Harbor review demo'
+            Reports            = $ReportCount
+            CredentialType     = $Reviewer.GetType().Name
+            PasswordCharacters = $Reviewer.Password.Length
+        }
+    }
+    finally {
+        $Reviewer.Password.Dispose()
+    }
+}
+New-SyntheticReviewBatch
 #endregion
