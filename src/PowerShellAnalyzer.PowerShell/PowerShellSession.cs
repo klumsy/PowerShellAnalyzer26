@@ -444,7 +444,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         using var output = new PSDataCollection<PSObject>();
         try
         {
-            _runspace.Debugger.ProcessCommand(command, output);
+            RunWithoutBreakpoints(() => _runspace.Debugger.ProcessCommand(command, output));
             return output.Count == 1 && output[0].BaseObject is CommandCompletion completion
                 ? ProjectCompletions(completion)
                 : [];
@@ -704,7 +704,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             powerShell.Runspace = _runspace;
             powerShell.AddScript("$PSStyle.OutputRendering = 'PlainText'; & prompt", useLocalScope: false);
 
-            var result = await Task.Run(() => powerShell.Invoke(), cancellationToken).ConfigureAwait(false);
+            var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
             var promptText = string.Concat(result.Select(static item => item?.BaseObject?.ToString() ?? string.Empty));
             promptText = NormalizePromptText(promptText);
 
@@ -928,7 +928,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             powerShell.Runspace = _runspace;
             powerShell.AddScript(BuildWatchExpressionCommand(expression), useLocalScope: true);
 
-            var result = await Task.Run(() => powerShell.Invoke(), cancellationToken).ConfigureAwait(false);
+            var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
             outputObjects.AddRange(result.Select(UnwrapPsObject));
             errors.AddRange(powerShell.Streams.Error.Select(static error => error.ToString()));
         }
@@ -987,7 +987,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             powerShell.Runspace = _runspace;
             powerShell.AddScript(scriptText, useLocalScope: true);
 
-            var result = await Task.Run(() => powerShell.Invoke(), cancellationToken).ConfigureAwait(false);
+            var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
             return result;
         }
         finally
@@ -1014,8 +1014,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
             using var completionPowerShell = System.Management.Automation.PowerShell.Create();
             completionPowerShell.Runspace = _runspace;
 
-            var items = (editor ? LineCommentHelpCompletion.Complete(scriptText, cursorIndex, Complete) : null)
-                ?? Complete(scriptText, cursorIndex);
+            var items = RunWithoutBreakpoints(() =>
+                (editor ? LineCommentHelpCompletion.Complete(scriptText, cursorIndex, Complete) : null)
+                    ?? Complete(scriptText, cursorIndex));
 
             cancellationToken.ThrowIfCancellationRequested();
             return items;
@@ -1216,7 +1217,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         for (var index = 0; index < callStack.Length; index++)
         {
             var frame = callStack[index];
-            var locals = CaptureDebuggerLocalsForScope(index + 1);
+            var scope = index + 1;
+            var locals = RunWithoutBreakpoints(() => CaptureDebuggerLocalsForScope(scope));
             frameLocals.Add(locals);
             DebugDataTipSnapshot? dataTips = null;
             if (!string.IsNullOrEmpty(frame.ScriptName) && frame.Position is { } position &&

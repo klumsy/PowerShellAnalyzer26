@@ -22,7 +22,9 @@ public sealed class TypedBreakpointUiTests
         shell.Window.SetInspectorPaneWidth(360);
         var vm = shell.ViewModel;
         var runspace = Assert.Single(vm.Runspaces);
-        var path = Path.Combine(shell.ContentRoot, "scripts", "96-Breakpoints-Demo.ps1");
+        var scriptsFolder = Path.Combine(shell.ContentRoot, "scripts");
+        await vm.OpenFolderAsync(scriptsFolder);
+        var path = Path.Combine(scriptsFolder, "96-Breakpoints-Demo.ps1");
         await vm.OpenDocumentFromPathAsync(path);
         var document = vm.SelectedDocument!;
         document.CaretLine = 13;

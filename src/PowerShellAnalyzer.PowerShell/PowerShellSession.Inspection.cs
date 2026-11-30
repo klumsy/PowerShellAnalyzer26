@@ -57,7 +57,6 @@ public sealed partial class PowerShellSession
     {
         var previous = Runspace.DefaultRunspace;
         var wasIgnoringBreaks = _suppressInspectorBreakpoint;
-        var previousMode = _runspace.Debugger.DebugMode;
         bool wasSuppressed;
         lock (_consoleSync)
         {
@@ -69,18 +68,30 @@ public sealed partial class PowerShellSession
         {
             Runspace.DefaultRunspace = _runspace;
             _suppressInspectorBreakpoint = true;
-            _runspace.Debugger.SetDebugMode(DebugModes.None);
-            return operation();
+            return RunWithoutBreakpoints(operation);
         }
         finally
         {
             Runspace.DefaultRunspace = previous;
             _suppressInspectorBreakpoint = wasIgnoringBreaks;
-            _runspace.Debugger.SetDebugMode(previousMode);
             lock (_consoleSync)
             {
                 _suppressWatchHostOutput = wasSuppressed;
             }
+        }
+    }
+
+    private T RunWithoutBreakpoints<T>(Func<T> operation)
+    {
+        var previousMode = _runspace.Debugger.DebugMode;
+        try
+        {
+            _runspace.Debugger.SetDebugMode(DebugModes.None);
+            return operation();
+        }
+        finally
+        {
+            _runspace.Debugger.SetDebugMode(previousMode);
         }
     }
 

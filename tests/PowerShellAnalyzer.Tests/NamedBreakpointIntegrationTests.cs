@@ -169,7 +169,7 @@ public sealed class NamedBreakpointIntegrationTests
     }
 
     [Fact]
-    public async Task GlobalCommandBreakpointDoesNotLeaveBackgroundPromptWaitingOnAnUnobservableStop()
+    public async Task GlobalCommandBreakpointOnlyHitsWhenTheUserRunsThePrompt()
     {
         using var timeout = CreateTimeout();
         var ct = timeout.Token;
@@ -177,11 +177,31 @@ public sealed class NamedBreakpointIntegrationTests
         var command = await session.AddNamedBreakpointAsync(BreakpointKind.Command, "prompt", cancellationToken: ct);
 
         Assert.NotEmpty(await session.GetPromptTextAsync(ct).WaitAsync(ct));
-        Assert.Equal(command with { HitCount = 1 }, Assert.Single(session.GetBreakpointSnapshot()));
+        Assert.Equal(command, Assert.Single(session.GetBreakpointSnapshot()));
         var events = await session.ExecuteAsync(new ExecutionRequest("prompt"), ct);
-        Assert.Equal(command with { HitCount = 2 }, Assert.Single((await ReadStopAsync(events, ct)).Breakpoints));
+        Assert.Equal(command with { HitCount = 1 }, Assert.Single((await ReadStopAsync(events, ct)).Breakpoints));
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
         await AssertCompletedAsync(events, ct);
+    }
+
+    [Fact]
+    public async Task BackgroundQueriesDoNotRunConsoleAuthoredBreakpointActions()
+    {
+        using var timeout = CreateTimeout();
+        var ct = timeout.Token;
+        await using var session = new PowerShellSession("background-action-breakpoint");
+        var setup = await session.ExecuteAsync(new ExecutionRequest("""
+            $global:psaPromptHits = 0
+            $null = Set-PSBreakpoint -Command prompt -Action { $global:psaPromptHits++ }
+            """), ct);
+        await AssertCompletedAsync(setup, ct);
+
+        Assert.NotEmpty(await session.GetPromptTextAsync(ct).WaitAsync(ct));
+        Assert.Equal(0, Assert.Single(session.GetBreakpointSnapshot()).HitCount);
+        var events = await session.ExecuteAsync(new ExecutionRequest("prompt; $global:psaPromptHits"), ct);
+        var completed = await AssertCompletedAsync(events, ct);
+        Assert.Equal(1, completed.OutputObjects[^1]);
+        Assert.Equal(1, Assert.Single(session.GetBreakpointSnapshot()).HitCount);
     }
 
     private static CancellationTokenSource CreateTimeout()
