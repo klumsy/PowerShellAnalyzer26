@@ -19,8 +19,9 @@ internal static class EditorCompletionTrigger
         var typed = text[typedOffset];
         var possibleLoopLabel = typed == ' ' &&
             FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
+        var firstSpaceAfterComma = typed == ' ' && typedOffset > 0 && text[typedOffset - 1] == ',';
         // These passive triggers do not opt into module or assembly discovery.
-        var script = possibleLoopLabel || typed is ',' or '>'
+        var script = possibleLoopLabel || firstSpaceAfterComma || typed is ',' or '>'
             ? PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors)
             : PowerShellScriptParseService.ParseEditorCompletionTrigger(text, out tokens, out errors);
         if (script is null)
@@ -33,6 +34,10 @@ internal static class EditorCompletionTrigger
         if (typed == ',')
         {
             return tokenAtEdit?.Kind == TokenKind.Comma && OpensCommandArraySlot(script, errors, caret);
+        }
+        if (firstSpaceAfterComma && FindTokenAtOffset(tokens, typedOffset - 1)?.Kind == TokenKind.Comma)
+        {
+            return tokenAtEdit is null && OpensCommandArraySlot(script, errors, typedOffset);
         }
 
         if (tokenAtEdit?.Kind == TokenKind.Comment)
@@ -236,14 +241,14 @@ internal static class EditorCompletionTrigger
             searchNestedScriptBlocks: true) is not null;
     }
 
-    private static bool OpensCommandArraySlot(ScriptBlockAst script, ParseError[] errors, int caret)
+    private static bool OpensCommandArraySlot(ScriptBlockAst script, ParseError[] errors, int commaEnd)
     {
         // A complete array (including an existing next item) has no recovery
         // node. Require the SDK parser's zero-width gap at the typed comma.
         return errors is [{ ErrorId: "MissingExpression" } missing] &&
-            missing.Extent.StartOffset == caret && missing.Extent.EndOffset == caret &&
+            missing.Extent.StartOffset == commaEnd && missing.Extent.EndOffset == commaEnd &&
             script.Find(node => node is ErrorExpressionAst { NestedAst.Count: > 0 } argument &&
-                argument.Extent.EndOffset == caret && argument.NestedAst.All(item => item is ConstantExpressionAst) &&
+                argument.Extent.EndOffset == commaEnd && argument.NestedAst.All(item => item is ConstantExpressionAst) &&
                 IsLastLiteralCommandArgument(script, argument), searchNestedScriptBlocks: true) is not null;
     }
 

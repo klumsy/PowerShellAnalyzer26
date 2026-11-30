@@ -133,4 +133,32 @@ public sealed class EditorCompletionTriggerTests
         Assert.True(EditorCompletionTrigger.IsCandidate(','));
         Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
     }
+
+    [Theory]
+    [InlineData("Get-Date | Select-Object -Property Day, ^ | Out-Null", true)]
+    [InlineData("Get-Command -CommandType:Alias, ^", true)]
+    [InlineData("Select-Object -Property 'Name',Id, ^# keep", true)]
+    [InlineData("function Outer { Select-Object -Property Name, ^ }", true)]
+    [InlineData("Select-Object -Property Name,  ^", false)]
+    [InlineData("Select-Object -Property Name, ^Id", false)]
+    [InlineData("Select-Object -Property Name, ^ -Unique", false)]
+    [InlineData("Select-Object -Property Name, ^ # keep\nId", false)]
+    [InlineData("Select-Object -Property $names, ^", false)]
+    [InlineData("Select-Object @splat -Property Name, ^", false)]
+    [InlineData("Select-Object -Property 'Name, ^Id'", false)]
+    [InlineData("# Select-Object -Property Name, ^", false)]
+    [InlineData("Write-Output \"$(Select-Object -Property Name, ^)\"", false)]
+    [InlineData("$names = 'Name', ^", false)]
+    [InlineData("Write-Output @(1, ^)", false)]
+    [InlineData("& $command -Property Name, ^", false)]
+    [InlineData("Write-Output 'first', ^; function script:Write-Output {}", false)]
+    [InlineData("using <# guard #> module './not-loaded.psm1'\nSelect-Object -Property Name, ^", false)]
+    [InlineData("[System.Int32, PsaAbsentAssembly]\nSelect-Object -Property Name, ^", false)]
+    [InlineData("#requires -Modules PsaAbsentModule\nSelect-Object -Property Name, ^", false)]
+    public void TriggersTheFirstSpaceAfterAProvenEmptyLiteralCommandArrayComma(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.Equal(' ', marked[caret - 1]);
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
 }
