@@ -65,6 +65,18 @@ public sealed class EditorDraftParserIsolationTests
     }
 
     [Fact]
+    public void LoopLabelTriggerDoesNotInheritAmbientKeywords()
+    {
+        WithKeyword((keyword, count) =>
+        {
+            const string prefix = "PsaAuditKeyword {}\n:outer while (1) { break ";
+            Assert.True(EditorCompletionTrigger.IsEligible(prefix + "}", prefix.Length));
+            Assert.Equal(0, count());
+            Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+        });
+    }
+
+    [Fact]
     public void AutomaticTriggerAndCommentHelpDoNotInheritAmbientKeywords()
     {
         WithKeyword((keyword, count) =>

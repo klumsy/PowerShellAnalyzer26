@@ -11,8 +11,18 @@ internal static class EditorCompletionTrigger
     public static bool IsEligible(string text, int caret)
     {
         var typedOffset = caret - 1;
-        if (typedOffset < 0 || typedOffset >= text.Length ||
-            PowerShellScriptParseService.ParseEditorCompletionTrigger(text, out var tokens, out var errors) is not { } script)
+        if (typedOffset < 0 || typedOffset >= text.Length)
+        {
+            return false;
+        }
+
+        var possibleLoopLabel = text[typedOffset] == ' ' &&
+            FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
+        // This new passive trigger does not opt into module or assembly discovery.
+        var script = possibleLoopLabel
+            ? PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors)
+            : PowerShellScriptParseService.ParseEditorCompletionTrigger(text, out tokens, out errors);
+        if (script is null)
         {
             return false;
         }
@@ -44,7 +54,7 @@ internal static class EditorCompletionTrigger
 
         return text[typedOffset] switch
         {
-            ' ' => tokenAtEdit is null && OpensArgumentSlot(script, typedOffset),
+            ' ' => tokenAtEdit is null && OpensSpaceSlot(script, typedOffset, possibleLoopLabel),
             '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset),
             '{' => tokenAtEdit?.Kind == TokenKind.AtCurly,
             ';' => tokenAtEdit?.Kind == TokenKind.Semi && OpensHashtableKey(script, errors, text, typedOffset),
@@ -99,11 +109,48 @@ internal static class EditorCompletionTrigger
         return true;
     }
 
-    private static bool OpensArgumentSlot(ScriptBlockAst script, int offset) =>
+    private static bool OpensSpaceSlot(ScriptBlockAst script, int offset, bool possibleLoopLabel) =>
         // Only the first space opening a slot, not whitespace inside or before existing arguments.
-        script.Find(node => node is CommandAst command && command.CommandElements[^1].Extent.EndOffset == offset &&
-            (command.CommandElements.Count == 1 || command.CommandElements[^1] is CommandParameterAst { Argument: null }),
-            searchNestedScriptBlocks: true) is not null;
+        script.Find(node => node switch
+        {
+            CommandAst command => command.CommandElements[^1].Extent.EndOffset == offset &&
+                (command.CommandElements.Count == 1 || command.CommandElements[^1] is CommandParameterAst { Argument: null }),
+            BreakStatementAst { Label: null } or ContinueStatementAst { Label: null } when possibleLoopLabel =>
+                node.Extent.EndOffset == offset && IsInLabeledLoopBody(node),
+            _ => false
+        }, searchNestedScriptBlocks: true) is not null;
+
+    private static bool FollowsLoopControlKeyword(ReadOnlySpan<char> prefix) =>
+        EndsWithKeyword(prefix, "break") || EndsWithKeyword(prefix, "continue");
+
+    private static bool EndsWithKeyword(ReadOnlySpan<char> prefix, string keyword)
+    {
+        if (!prefix.EndsWith(keyword, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var start = prefix.Length - keyword.Length;
+        return start == 0 || char.IsWhiteSpace(prefix[start - 1]) || prefix[start - 1] is '{' or ';';
+    }
+
+    private static bool IsInLabeledLoopBody(Ast statement)
+    {
+        // Require a labeled loop body in the statement's own scope. Let the SDK
+        // produce and order the candidates instead of guessing at runtime targets.
+        for (var child = statement; child.Parent is { } parent; child = parent)
+        {
+            if (parent is ScriptBlockAst or FunctionDefinitionAst or TrapStatementAst)
+            {
+                break;
+            }
+            if (parent is LoopStatementAst { Label.Length: > 0 } loop && ReferenceEquals(child, loop.Body))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static bool IsCommandPath(ScriptBlockAst script, Token? token, int offset) =>
         token?.Kind is TokenKind.Generic or TokenKind.Identifier or TokenKind.StringLiteral or TokenKind.StringExpandable &&
