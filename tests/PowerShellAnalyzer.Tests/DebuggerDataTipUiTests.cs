@@ -35,6 +35,10 @@ public sealed class DebuggerDataTipUiTests
         var trap = Assert.IsType<DebuggerDataTipTrap>(runspace.DebuggerLocals.Single(local => local.Name == "aTrap").RawValue);
 
         await ShowAsync("        $Shared", 8, "$Shared  [System.String] = \"inner\"");
+        // Capture the settled tooltip rather than an early frame of Fluent's fade-in.
+        await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
+        Assert.NotNull(VisibleTip(shell.Window));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-datatip.png", shell.ContentRoot)));
         await ShowAsync("; $aTrap;", 2, "$aTrap  [PowerShellAnalyzer.Tests.DebuggerDataTipTrap]");
         Assert.Equal(0, trap.Calls);
