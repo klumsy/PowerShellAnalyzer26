@@ -151,7 +151,8 @@ public sealed class LiveEditorDiagnosticsUiTests
         var editor = Find<TextEditor>(shell, "Editor");
         var toggle = Assert.IsType<MenuItem>(shell.Window.FindControl<MenuItem>("AutoParseMenuItem"));
         var runspace = Assert.Single(vm.Runspaces);
-        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0 &&
+            runspace.StatusText.StartsWith("Loaded", StringComparison.Ordinal));
         var status = runspace.StatusText;
 
         Assert.True(toggle.IsChecked);
