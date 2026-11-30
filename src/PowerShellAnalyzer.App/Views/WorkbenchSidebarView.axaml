@@ -10,6 +10,7 @@
     <StreamGeometry x:Key="ExplorerFolderIcon">M1,3 H6 L7.5,5 H15 V13 H1 Z M2.5,4.5 V11.5 H13.5 V6.5 H6.7 L5.2,4.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerFileIcon">M3,1 H9 L13,5 V15 H3 Z M4.5,2.5 V13.5 H11.5 V6 H8 V2.5 Z M9.5,3.5 V4.5 H10.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerCollapseIcon">M2,3 H14 V13 H2 Z M3.5,4.5 V11.5 H6 V4.5 Z M7.5,4.5 V11.5 H12.5 V4.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerRefreshIcon">M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5 L8.5,5 V6.5 H14 V1 H12.5 V4.5 Z</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -54,15 +55,23 @@
                      FontWeight="SemiBold"
                      FontSize="12"
                      VerticalAlignment="Center"/>
-          <Button Grid.Column="1"
-                  Classes="workbench icon"
-                  Background="Transparent"
-                  BorderBrush="Transparent"
-                  AutomationProperties.Name="Collapse explorer"
-                  Command="{Binding ToggleFileExplorerCommand}"
-                  ToolTip.Tip="Collapse explorer">
-            <PathIcon Data="{StaticResource ExplorerCollapseIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
-          </Button>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+            <Button x:Name="ExplorerRefreshButton" Classes="workbench icon"
+                    Background="Transparent" BorderBrush="Transparent"
+                    AutomationProperties.Name="Refresh Explorer"
+                    Command="{Binding RefreshFileExplorerCommand}"
+                    GettingFocus="OnRefreshGettingFocus"
+                    ToolTip.Tip="Refresh Explorer (Ctrl+R / Cmd+R)">
+              <PathIcon Data="{StaticResource ExplorerRefreshIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+            </Button>
+            <Button x:Name="ExplorerCollapseButton" Classes="workbench icon"
+                    Background="Transparent" BorderBrush="Transparent"
+                    AutomationProperties.Name="Collapse explorer"
+                    Command="{Binding ToggleFileExplorerCommand}"
+                    ToolTip.Tip="Collapse explorer">
+              <PathIcon Data="{StaticResource ExplorerCollapseIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+            </Button>
+          </StackPanel>
           <TextBlock x:Name="ExplorerWorkspacePath"
                      Grid.Row="1"
                      Grid.ColumnSpan="2"

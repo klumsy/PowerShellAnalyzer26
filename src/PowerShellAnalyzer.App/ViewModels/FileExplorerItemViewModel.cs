@@ -39,6 +39,8 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
 
     internal Task? ChildrenLoadTask { get; set; }
 
+    internal long ChildrenLoadRevision { get; set; }
+
     public bool IsPlaceholder { get; init; }
 
     public static FileExplorerItemViewModel CreatePlaceholder(string name)

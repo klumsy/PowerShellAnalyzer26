@@ -141,6 +141,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RefreshDebuggerStateCommand = new AsyncRelayCommand(RefreshSelectedDebuggerFrameAsync, CanResumeDebugger);
         ExportChartCommand = new AsyncRelayCommand(ExportChartAsync, CanExportChart);
         ToggleFileExplorerCommand = new RelayCommand(ToggleFileExplorer);
+        RefreshFileExplorerCommand = new AsyncRelayCommand(
+            RefreshFileExplorerAsync, CanRefreshFileExplorer, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         RevealActiveFileInExplorerCommand = new AsyncRelayCommand(
             RevealActiveFileInExplorerAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         OpenSelectedProviderItemCommand = new AsyncRelayCommand(OpenSelectedProviderItemAsync, CanOpenSelectedProviderItem);
@@ -256,6 +258,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public IRelayCommand ToggleFileExplorerCommand { get; }
 
+    public IAsyncRelayCommand RefreshFileExplorerCommand { get; }
+
     public IAsyncRelayCommand RevealActiveFileInExplorerCommand { get; }
 
     public IAsyncRelayCommand OpenSelectedProviderItemCommand { get; }
@@ -356,7 +360,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public string WorkspaceFolderPath
     {
         get => _workspaceFolderPath;
-        set => SetProperty(ref _workspaceFolderPath, value);
+        set
+        {
+            if (SetProperty(ref _workspaceFolderPath, value))
+            {
+                RefreshFileExplorerCommand.NotifyCanExecuteChanged();
+            }
+        }
     }
 
     private FileExplorerItemViewModel? _selectedFileExplorerItem;
@@ -498,12 +508,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested)
+            if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested)
             {
                 return;
             }
 
             _fileExplorerRevealRevision++;
+            _workspaceTreeRevision++;
+            RefreshFileExplorerCommand.Cancel();
             WorkspaceFolderPath = folderPath;
             IsFileExplorerVisible = true;
             SelectedFileExplorerItem = null;
@@ -2829,6 +2841,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task LoadFileExplorerChildrenAsync(FileExplorerItemViewModel item)
     {
+        var loadRevision = ++item.ChildrenLoadRevision;
+        var treeRevision = _workspaceTreeRevision;
         item.LoadErrorText = null;
         item.LoadState = FileExplorerLoadState.Loading;
         item.Children.Clear();
@@ -2839,6 +2853,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var entries = await _workspaceFileService.GetEntriesAsync(item.FullPath).ConfigureAwait(false);
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (!IsCurrent())
+                {
+                    return;
+                }
+
                 item.Children.Clear();
                 foreach (var entry in entries)
                 {
@@ -2856,6 +2875,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (!IsCurrent())
+                {
+                    return;
+                }
+
                 item.Children.Clear();
                 item.Children.Add(FileExplorerItemViewModel.CreatePlaceholder("<failed to load>"));
                 item.ChildrenLoaded = false;
@@ -2863,6 +2887,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 item.LoadErrorText = ex.Message;
             });
         }
+
+        bool IsCurrent() => !_isDisposing && treeRevision == _workspaceTreeRevision && loadRevision == item.ChildrenLoadRevision;
     }
 
     public async Task ActivateFileExplorerItemAsync(FileExplorerItemViewModel item)
@@ -2911,6 +2937,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var existing = siblings.FirstOrDefault(item => PathsEqual(item.FullPath, currentPath));
             if (existing is null)
             {
+                // A listing already in flight may predate this save.
+                RefreshFileExplorerCommand.Cancel();
                 var added = CreateFileExplorerItem(new WorkspaceFileEntry(segments[i], currentPath, isDirectory, isDirectory));
                 var position = 0;
                 while (position < siblings.Count && (siblings[position].IsDirectory != isDirectory

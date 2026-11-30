@@ -33,6 +33,15 @@ public partial class WorkbenchSidebarView : UserControl
 
     private void OnOpenFolderClick(object? sender, RoutedEventArgs e) => OpenFolderRequested?.Invoke(this, e);
 
+    private void OnRefreshGettingFocus(object? sender, FocusChangingEventArgs e)
+    {
+        // A mouse click refreshes in place; keyboard navigation can still focus the button.
+        if (e.NavigationMethod == NavigationMethod.Pointer && e.OldFocusedElement is not null)
+        {
+            e.TryCancel();
+        }
+    }
+
     private static void OnExplorerRowLoaded(object? sender, RoutedEventArgs e)
     {
         if (sender is not Grid row || row.GetVisualAncestors().OfType<Grid>()
@@ -110,7 +119,14 @@ public partial class WorkbenchSidebarView : UserControl
         };
 
         e.Handled = true;
-        var menu = new ContextMenu { ItemsSource = new[] { open, copyPath } };
+        var menu = new ContextMenu
+        {
+            ItemsSource = new Control[]
+            {
+                open, copyPath, new Separator(),
+                new MenuItem { Header = "Refresh Explorer", Command = viewModel.RefreshFileExplorerCommand }
+            }
+        };
         menu.Closed += (_, _) => row.ClearValue(ContextMenuProperty);
         row.ContextMenu = menu;
         menu.Open(row);

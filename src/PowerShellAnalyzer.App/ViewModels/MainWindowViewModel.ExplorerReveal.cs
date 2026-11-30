@@ -47,7 +47,7 @@ public sealed partial class MainWindowViewModel
                 !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, path));
             if (item is null)
             {
-                StatusText = $"Could not find {Path.GetFileName(sourcePath)} in Explorer. Reopen the workspace folder to refresh it.";
+                StatusText = $"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.";
                 return;
             }
 
