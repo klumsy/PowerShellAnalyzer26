@@ -47,15 +47,22 @@ copy_runtime_notices() {
 }
 
 make_mac_bundle() {
-    local contents=$1 library
+    local contents=$1 item name
     cp eng/macos/Info.plist "$contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$contents/Info.plist"
 
-    # Some upstream native libraries are unsigned. Sign those before sealing the bundle.
-    for library in "$contents/MacOS/"*.dylib; do
-        if ! codesign --verify "$library" 2>/dev/null; then
-            codesign --force --sign - "$library"
+    # Keep .NET's app-relative paths while separating native code and managed resources.
+    mkdir "$contents/Resources"
+    for item in "$contents/MacOS/"*; do
+        if [[ -f $item && $(file -b "$item") == Mach-O* ]]; then
+            if [[ ${item##*/} != "$assembly" ]] && ! codesign --verify "$item" 2>/dev/null; then
+                codesign --force --sign - "$item"
+            fi
+        else
+            name=${item##*/}
+            mv "$item" "$contents/Resources/"
+            ln -s "../Resources/$name" "$item"
         fi
     done
     codesign --force --sign - "${contents%/Contents}"
