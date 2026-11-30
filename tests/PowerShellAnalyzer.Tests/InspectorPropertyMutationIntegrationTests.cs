@@ -32,8 +32,9 @@ public sealed class InspectorPropertyMutationIntegrationTests
         Assert.Equal("two", Assert.Single(secondSnapshot.SummaryEntries, entry => entry.Name == "Owner").Value);
         Assert.Equal(1, Assert.Single((await RunAsync(first, "$global:psaReadCount", token)).OutputObjects));
         Assert.Equal(1, Assert.Single((await RunAsync(second, "$global:psaReadCount", token)).OutputObjects));
-        Assert.Equal(new object?[] {0, 0},
-            (await RunAsync(first, "$global:psaReadBreakpointHits; (Get-PSBreakpoint | Select-Object -First 1).HitCount", token)).OutputObjects.ToArray());
+        var hits = await RunAsync(first, "$global:psaReadBreakpointHits; (Get-PSBreakpoint | Select-Object -First 1).HitCount", token);
+        Assert.Equal(new[] { 0, 0 }, hits.OutputObjects.Select(value =>
+            Assert.IsType<int>(value is PSObject wrapper ? wrapper.BaseObject : value)));
 
         Task<ExecutionSummary> ConfigureAsync(PowerShellSession session, string label) => RunAsync(session, $$"""
             $global:psaReadCount = 0
