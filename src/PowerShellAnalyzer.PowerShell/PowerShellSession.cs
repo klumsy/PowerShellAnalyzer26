@@ -1206,13 +1206,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             var items = RunWithoutBreakpoints(() =>
             {
-                if (!editor)
+                var baseline = editor
+                    ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
+                    : Complete(scriptText, cursorIndex);
+                if (editor && workspace is not null)
                 {
-                    return Complete(scriptText, cursorIndex);
+                    baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
                 }
 
-                var baseline = EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken);
-                return workspace is null ? baseline : DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
+                return LiveModuleQualifierCompletion.CompleteIfMissing(
+                    scriptText, cursorIndex, baseline, ReadLoadedModules, cancellationToken);
             });
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
@@ -1223,6 +1226,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             CompletionItem[] Complete(string text, int caret) =>
                 ProjectCompletions(CommandCompletion.CompleteInput(text, caret, options: null, completionPowerShell));
+
+            IEnumerable<PSModuleInfo> ReadLoadedModules()
+            {
+                using var query = System.Management.Automation.PowerShell.Create();
+                query.Runspace = _runspace;
+                // A CmdletInfo bypasses user command lookup. Without -ListAvailable this only enumerates imports.
+                query.AddCommand(new CmdletInfo("Get-Module", typeof(Microsoft.PowerShell.Commands.GetModuleCommand)));
+                return query.Invoke<PSModuleInfo>();
+            }
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
 
