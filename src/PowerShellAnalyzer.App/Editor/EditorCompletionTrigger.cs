@@ -5,7 +5,7 @@ namespace PowerShellAnalyzer.App.Editor;
 internal static class EditorCompletionTrigger
 {
     public static bool IsCandidate(char character) =>
-        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\';
+        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';';
 
     public static bool IsEligible(string text, int caret)
     {
@@ -15,7 +15,7 @@ internal static class EditorCompletionTrigger
             return false;
         }
 
-        var script = Parser.ParseInput(text, out var tokens, out _);
+        var script = Parser.ParseInput(text, out var tokens, out var errors);
         var tokenAtEdit = FindTokenAtOffset(tokens, typedOffset);
         if (tokenAtEdit?.Kind == TokenKind.Comment)
         {
@@ -45,6 +45,8 @@ internal static class EditorCompletionTrigger
         {
             ' ' => tokenAtEdit is null && OpensArgumentSlot(script, typedOffset),
             '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset),
+            '{' => tokenAtEdit?.Kind == TokenKind.AtCurly,
+            ';' => tokenAtEdit?.Kind == TokenKind.Semi && OpensHashtableKey(script, errors, text, typedOffset),
             var character => IsCandidate(character)
         };
     }
@@ -107,6 +109,21 @@ internal static class EditorCompletionTrigger
         script.Find(node => node is StringConstantExpressionAst or ExpandableStringExpressionAst &&
             node.Parent is CommandAst or CommandParameterAst && ContainsOffset(node.Extent, offset),
             searchNestedScriptBlocks: true) is not null;
+
+    private static bool OpensHashtableKey(ScriptBlockAst script, ParseError[] errors, string text, int offset)
+    {
+        return script.Find(node => node is HashtableAst table && ContainsOffset(table.Extent, offset) &&
+            table.KeyValuePairs.Any(pair => EndsBeforeSeparator(pair.Item2)), searchNestedScriptBlocks: true) is not null;
+
+        bool EndsBeforeSeparator(StatementAst value)
+        {
+            var extent = value.Extent;
+            // Recovery can end an unfinished nested value just before its internal semicolon.
+            return value is not ErrorStatementAst && extent.EndOffset <= offset &&
+                text.AsSpan(extent.EndOffset, offset - extent.EndOffset).Trim().IsEmpty &&
+                !errors.Any(error => error.Extent.StartOffset >= extent.StartOffset && error.Extent.StartOffset <= offset);
+        }
+    }
 
     private static Token? FindTokenAtOffset(IReadOnlyList<Token> tokens, int offset)
     {

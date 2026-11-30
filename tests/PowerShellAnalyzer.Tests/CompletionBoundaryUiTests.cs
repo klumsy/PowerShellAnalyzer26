@@ -114,6 +114,38 @@ public sealed class CompletionBoundaryUiTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData("@", "{", "} | Out-String", "Name", "Expression", true)]
+    [InlineData("@", "{", "", "Name", "Expression", false)]
+    [InlineData("@{Name='Label' ", ";", "} | Out-String", "Expression", null, false)]
+    [InlineData("@{Name='Label'", ";", "", "Expression", null, false)]
+    public async Task TypingHashtableKeyBoundaryOpensNativeCalculatedPropertyKeys(
+        string before, string typed, string after, string first, string? second, bool capturePopup)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        const string header = "# Keep this line\nGet-ChildItem | Select-Object ";
+        var prefix = header + before;
+        SetEditorDraft(shell, editorView, prefix + after, prefix.Length);
+
+        shell.Window.KeyTextInput(typed);
+
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
+        Assert.Equal(second is null ? [first] : new[] { first, second }, editorView.VisibleCompletionItems);
+        Assert.Equal(prefix + typed + after, document.Text);
+        if (capturePopup)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "calculated-property-key-completion.png", shell.ContentRoot)));
+        }
+
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(prefix + typed + first + after, document.Text);
+        Assert.Equal((prefix + typed + first).Length, editor.CaretOffset);
+        Assert.False(editorView.IsCompletionWindowOpen);
+    }
+
     [AvaloniaFact]
     public async Task SwitchingRunspacesDismissesEditorPopupAndDoesNotLeakImportedCompleter()
     {
@@ -188,6 +220,8 @@ public sealed class CompletionBoundaryUiTests
             ("1 ", "/", " 2"),
             ("# Prose mentions .SYNOPSI", "S", ""),
             ("<# Get-Item ./nested", "/", " #>"),
+            ("# Select-Object @", "{", "}"),
+            ("Write-Output \"Select-Object @{Name='Label'", ";", "}\""),
             ("", "Get-Item ./", "")
         })
         {
