@@ -1,0 +1,250 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class PausedEditorMemberOverlayUiTests
+{
+    private const int StopLine = 3;
+    private const string Leaf = "Invoke-PsaPausedOverlayLeaf";
+    private const string Receiver = "$psaOverlayValue.";
+    private const string SavedPrefix = "In";
+    private const string DirtyPrefix = "InnerO";
+    private const string Member = "InnerOverlay";
+    private const string Comment = "  # keep exactly: $value; .In";
+    private const string EarlierCode = "$psaOverlayValue = $value";
+    private const string LaterCode = "Write-Output 'after the overlay stop'";
+    private const string ConsoleDraft = "Write-Output 'unsubmitted overlay draft'";
+    private const int ConsoleCaret = 14;
+    private const string Source = $$"""
+        function {{Leaf}}($value) {
+            {{EarlierCode}}
+            {{Receiver}}{{SavedPrefix}}{{Comment}}
+            {{LaterCode}}
+        }
+
+        {{Leaf}} ([pscustomobject]@{ {{Member}} = 42 })
+        """;
+
+    [AvaloniaTheory]
+    [InlineData(DirtyPrefix)]
+    [InlineData("")]
+    public Task CtrlSpaceAndTabCompleteOnlyTheDirtyMember(string prefix) => WithStoppedEditorAsync(async ui =>
+    {
+        var window = ui.Shell.Window;
+        var start = ui.PlaceMemberCaret(SavedPrefix);
+        ui.Editor.Select(start, SavedPrefix.Length);
+        if (prefix.Length == 0)
+        {
+            Press(window, Key.Back, PhysicalKey.Backspace);
+        }
+        else
+        {
+            window.KeyTextInput(prefix);
+        }
+
+        var draft = SourceWithMember(prefix);
+        var caret = start + prefix.Length;
+        ui.AssertEditorState(draft, caret, dirty: true);
+        Assert.True(ui.Editor.TextArea.Selection.IsEmpty);
+
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => ui.View.IsCompletionWindowOpen &&
+            window.GetVisualDescendants().OfType<CompletionCandidateDetails>()
+                .Any(details => details.IsEffectivelyVisible && details.Bounds.Height > 0));
+
+        if (prefix.Length != 0)
+        {
+            Assert.Equal(Member, Assert.Single(ui.View.VisibleCompletionItems));
+        }
+        else
+        {
+            // The SDK also offers methods for a bare dot. Select the fixture property by keyboard.
+            var index = Array.IndexOf(ui.View.VisibleCompletionItems.ToArray(), Member);
+            Assert.True(index >= 0, $"Expected {Member} at the empty member slot.");
+            for (var i = 0; i < index; i++)
+            {
+                Press(window, Key.Down, PhysicalKey.ArrowDown);
+            }
+        }
+
+        var selected = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        var item = Assert.IsType<CompletionSuggestionViewModel>(selected.DataContext).Item;
+        Assert.Equal(Member, item.CompletionText);
+        Assert.Equal(CompletionKind.Property, item.Kind);
+        Assert.Equal(start, item.ReplacementIndex);
+        Assert.Equal(prefix.Length, item.ReplacementLength);
+        ui.AssertEditorState(draft, caret, dirty: true);
+        ui.AssertStillParked();
+
+        if (prefix.Length != 0)
+        {
+            var screenshot = await UiTestHost.CaptureAsync(window,
+                $"paused-editor-member-overlay-dirty-{Guid.NewGuid():N}.png", ui.Shell.ContentRoot);
+            Assert.True(new FileInfo(screenshot).Length > 0);
+            TestContext.Current.TestOutputHelper?.WriteLine($"Headless screenshot: {screenshot}");
+        }
+
+        Press(window, Key.Tab, PhysicalKey.Tab);
+
+        ui.AssertNoPopup();
+        ui.AssertEditorState(SourceWithMember(Member), start + Member.Length, dirty: true);
+        ui.AssertStillParked();
+        await ui.AssertSavedBytesAsync();
+    });
+
+    [AvaloniaTheory]
+    [InlineData(EarlierCode, "$psaOverlayValue = $null", SavedPrefix)]
+    [InlineData(EarlierCode, "$psaOverlayValue = $null", DirtyPrefix)]
+    [InlineData(LaterCode, "Write-Output 'different code after the stop'", SavedPrefix)]
+    [InlineData(LaterCode, "Write-Output 'different code after the stop'", DirtyPrefix)]
+    public Task RejectsUnrelatedCodeEditsEvenWithAMemberEdit(string original, string changed, string prefix) =>
+        WithStoppedEditorAsync(async ui =>
+        {
+            var start = ui.PlaceMemberCaret(SavedPrefix);
+            await ui.View.ShowCompletionForTestingAsync();
+            Assert.True(ui.View.IsCompletionWindowOpen);
+            Assert.Equal(Member, Assert.Single(ui.View.VisibleCompletionItems));
+            ui.AssertStillParked();
+            Press(ui.Shell.Window, Key.Escape, PhysicalKey.Escape);
+            ui.AssertNoPopup();
+
+            if (prefix != SavedPrefix)
+            {
+                ui.Editor.Document.Replace(start, SavedPrefix.Length, prefix);
+            }
+            var unrelatedOffset = ui.Editor.Text.IndexOf(original, StringComparison.Ordinal);
+            Assert.True(unrelatedOffset >= 0);
+            ui.Editor.Document.Replace(unrelatedOffset, original.Length, changed);
+            var caret = ui.PlaceMemberCaret(prefix) + prefix.Length;
+            var draft = SourceWithMember(prefix).Replace(original, changed, StringComparison.Ordinal);
+            ui.AssertEditorState(draft, caret, dirty: true);
+
+            // Await the same explicit request as Ctrl+Space so a slow reply cannot pass this assertion.
+            await ui.View.ShowCompletionForTestingAsync();
+
+            ui.AssertNoPopup();
+            ui.AssertEditorState(draft, caret, dirty: true);
+            ui.AssertStillParked();
+            await ui.AssertSavedBytesAsync();
+        });
+
+    private static async Task WithStoppedEditorAsync(Func<StoppedEditor, Task> test)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-paused-editor-member-overlay-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "paused-editor-overlay.ps1");
+            await File.WriteAllTextAsync(path, Source, token);
+            var bytes = await File.ReadAllBytesAsync(path, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(artifactRoot: directory.FullName);
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            Assert.IsType<PowerShellSession>(runspace.Session);
+            await vm.OpenDocumentFromPathAsync(path, token);
+            var document = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+            Assert.False(document.IsDirty);
+            var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+            Assert.Equal(Source, editor.Text);
+            editor.CaretOffset = editor.Document.GetLineByNumber(StopLine).Offset + 4;
+            Assert.True(view.FocusEditor());
+
+            Press(shell.Window, Key.F9, PhysicalKey.F9);
+            await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(StopLine));
+            Press(shell.Window, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped &&
+                document.CurrentExecutionLine == StopLine && runspace.SelectedCallStackFrame is not null);
+
+            var stop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+            var frame = Assert.IsType<DebuggerCallStackFrameViewModel>(runspace.SelectedCallStackFrame);
+            Assert.Equal(path, document.SourcePath);
+            Assert.Equal(path, stop.ScriptPath);
+            Assert.Equal(StopLine, stop.Line);
+            Assert.True(stop.StopId > 0);
+            Assert.False(stop.IsAttachedRunspace);
+            Assert.False(stop.WasOwnedScriptBreakpoint);
+            Assert.Equal(0, stop.ActiveFrameIndex);
+            Assert.Equal(stop.ActiveFrameIndex, frame.Index);
+            Assert.Equal(Leaf, frame.FunctionName);
+            Assert.True(frame.FrameInfo.HasVerifiedLocalScope);
+            Assert.Equal(Source, frame.FrameInfo.DataTips?.SourceText);
+
+            var command = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+            command.Text = ConsoleDraft;
+            command.CaretIndex = ConsoleCaret;
+            await test(new(shell, runspace, document, view, editor, command, stop, frame,
+                runspace.ConsoleTranscript, path, bytes));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static string SourceWithMember(string member) =>
+        Source.Replace(Receiver + SavedPrefix + Comment, Receiver + member + Comment, StringComparison.Ordinal);
+
+    private static void Press(Window window, Key key, PhysicalKey physicalKey,
+        RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physicalKey, null);
+        window.KeyRelease(key, modifiers, physicalKey, null);
+    }
+
+    private sealed record StoppedEditor(UiShellHandle Shell, RunspaceTabViewModel Runspace, DocumentTabViewModel Document,
+        DocumentEditorView View, TextEditor Editor, TextBox Command, DebugStopInfo Stop,
+        DebuggerCallStackFrameViewModel Frame, string Transcript, string Path, byte[] SavedBytes)
+    {
+        public int PlaceMemberCaret(string prefix)
+        {
+            var line = Editor.Document.GetLineByNumber(StopLine);
+            Assert.Equal("    " + Receiver + prefix + Comment, Editor.Document.GetText(line.Offset, line.Length));
+            var start = line.Offset + 4 + Receiver.Length;
+            Editor.CaretOffset = start + prefix.Length;
+            Assert.True(View.FocusEditor());
+            return start;
+        }
+
+        public void AssertEditorState(string expected, int caret, bool dirty)
+        {
+            Assert.Equal(expected, Editor.Text);
+            Assert.Equal(expected, Document.Text);
+            Assert.Equal(caret, Editor.CaretOffset);
+            Assert.True(Editor.TextArea.IsFocused);
+            Assert.Equal(dirty, Document.IsDirty);
+        }
+
+        public void AssertNoPopup()
+        {
+            Assert.False(View.IsCompletionWindowOpen);
+            Assert.Empty(View.VisibleCompletionItems);
+        }
+
+        public void AssertStillParked()
+        {
+            Assert.Same(Document, Shell.ViewModel.SelectedDocument);
+            Assert.True(Runspace.IsBusy);
+            Assert.True(Runspace.IsDebuggerStopped);
+            Assert.Same(Stop, Runspace.CurrentDebuggerStop);
+            Assert.Same(Frame, Runspace.SelectedCallStackFrame);
+            Assert.Equal(Transcript, Runspace.ConsoleTranscript);
+            Assert.Equal(ConsoleDraft, Runspace.CommandText);
+            Assert.Equal(ConsoleDraft, Command.Text);
+            Assert.Equal(ConsoleCaret, Runspace.CommandCaretIndex);
+            Assert.Equal(ConsoleCaret, Command.CaretIndex);
+        }
+
+        public async Task AssertSavedBytesAsync() =>
+            Assert.Equal(SavedBytes, await File.ReadAllBytesAsync(Path, TestContext.Current.CancellationToken));
+    }
+}

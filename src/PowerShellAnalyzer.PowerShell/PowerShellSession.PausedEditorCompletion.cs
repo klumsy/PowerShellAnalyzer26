@@ -6,20 +6,23 @@ namespace PowerShellAnalyzer.PowerShell;
 public sealed partial class PowerShellSession
 {
     public async Task<IReadOnlyList<CompletionItem>> CompletePausedEditorAsync(DebugStopInfo stop, string sourcePath,
-        string sourceText, int caretOffset, CancellationToken cancellationToken = default)
+        string editorText, int caretOffset, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         long revision;
+        string frozenSource;
         lock (_debugSync)
         {
-            if (!MatchesPausedEditorSource(stop, sourcePath, sourceText))
+            if (GetPausedEditorSourceLocked(stop, sourcePath) is not { } source)
             {
                 return [];
             }
+            frozenSource = source;
             revision = _pausedSignatureRevision;
         }
 
-        var slice = await Task.Run(() => PausedEditorMemberSlice.TryCreate(sourceText, caretOffset, stop.Line, stop.Column),
+        var slice = await Task.Run(() => PausedEditorMemberSlice.TryCreateOverlay(frozenSource, editorText,
+                caretOffset, stop.Line, stop.Column),
             cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (slice is null)
@@ -27,14 +30,14 @@ public sealed partial class PowerShellSession
             return [];
         }
 
-        var fragment = sourceText[slice.ReceiverStart..slice.MemberEnd];
+        var fragment = editorText[slice.ReceiverStart..slice.MemberEnd];
         var cursor = caretOffset - slice.ReceiverStart;
         var memberStart = slice.MemberStart - slice.ReceiverStart;
         var receiver = new VariablePath(slice.ReceiverName);
         Task<IReadOnlyList<CompletionItem>>? request;
         lock (_debugSync)
         {
-            if (revision != _pausedSignatureRevision || !MatchesPausedEditorSource(stop, sourcePath, sourceText))
+            if (!IsCurrentLocked())
             {
                 return [];
             }
@@ -54,11 +57,14 @@ public sealed partial class PowerShellSession
         cancellationToken.ThrowIfCancellationRequested();
         return IsCurrent() ? items : [];
 
+        bool IsCurrentLocked() => revision == _pausedSignatureRevision &&
+            ReferenceEquals(frozenSource, GetPausedEditorSourceLocked(stop, sourcePath));
+
         bool IsCurrent()
         {
             lock (_debugSync)
             {
-                return revision == _pausedSignatureRevision && MatchesPausedEditorSource(stop, sourcePath, sourceText);
+                return IsCurrentLocked();
             }
         }
 
@@ -76,12 +82,12 @@ public sealed partial class PowerShellSession
         }
     }
 
-    // Caller holds _debugSync. Match the executing file and active native frame, not just the line.
-    private bool MatchesPausedEditorSource(DebugStopInfo stop, string sourcePath, string sourceText) =>
+    // Caller holds _debugSync. Only the exact native stop may authorize its executing source.
+    private string? GetPausedEditorSourceLocked(DebugStopInfo stop, string sourcePath) =>
         !_disposed && stop is { StopId: > 0, ActiveFrameIndex: 0, IsAttachedRunspace: false, WasOwnedScriptBreakpoint: false } &&
         _attachedStopDebugger is null && IsCompletionStopCurrentLocked(stop) &&
         Path.IsPathFullyQualified(sourcePath) && SameCursorSourcePath(stop.ScriptPath, sourcePath) &&
         _currentDebugStopInfo?.CallStack.FirstOrDefault() is
             { Index: 0, HasVerifiedLocalScope: true, IsHostInfrastructure: false, DataTips.SourceText: { } captured } frame &&
-        SameCursorSourcePath(frame.ScriptPath, sourcePath) && string.Equals(captured, sourceText, StringComparison.Ordinal);
+        SameCursorSourcePath(frame.ScriptPath, sourcePath) ? captured : null;
 }

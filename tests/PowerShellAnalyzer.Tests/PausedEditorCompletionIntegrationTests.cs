@@ -9,6 +9,7 @@ public sealed class PausedEditorCompletionIntegrationTests
 {
     private const string Receiver = "$frameVar.";
     private const string Prefix = "In";
+    private const string DraftPrefix = "InnerF";
     private const string Fragment = Receiver + Prefix;
     private const int StopLine = 3;
     private const string Source = """
@@ -43,6 +44,14 @@ public sealed class PausedEditorCompletionIntegrationTests
 
         var first = await ReadStopAsync(reader, file.Path, token);
         AssertProperty("InnerFirst", await session.CompletePausedEditorAsync(first, file.Path, Source, Caret, token));
+        var draft = Source.Remove(MemberIndex, Prefix.Length).Insert(MemberIndex, DraftPrefix);
+        AssertProperty("InnerFirst",
+            await session.CompletePausedEditorAsync(first, file.Path, draft, MemberIndex + DraftPrefix.Length, token),
+            DraftPrefix.Length);
+        var empty = Source.Remove(MemberIndex, Prefix.Length);
+        var emptyItems = await session.CompletePausedEditorAsync(first, file.Path, empty, MemberIndex, token);
+        AssertProperty("InnerFirst", emptyItems.Where(item => item.CompletionText == "InnerFirst").ToArray(), 0);
+        Assert.DoesNotContain(emptyItems, item => item.CompletionText == "InnerCaller");
         Assert.Empty(await session.CompletePausedEditorAsync(first, otherPath, Source, Caret, token));
         Assert.Empty(await session.CompletePausedEditorAsync(first, file.Path, Source + "\n# unsaved", Caret, token));
         Assert.Equal(savedBytes, await File.ReadAllBytesAsync(file.Path, token));
@@ -72,8 +81,8 @@ public sealed class PausedEditorCompletionIntegrationTests
             function global:TabExpansion2 {
                 param([string]$InputScript, [int]$CursorColumn)
                 $ErrorActionPreference = 'Stop'
-                $index = $CursorColumn - 2
-                $length = 2
+                $index = $InputScript.LastIndexOf('.') + 1
+                $length = $InputScript.Length - $index
                 switch ($global:psaEditorExpansionInputs.Count + 1) {
                     2 { $index = -1 }
                     3 { $index = 0; $length = $CursorColumn }
@@ -101,6 +110,14 @@ public sealed class PausedEditorCompletionIntegrationTests
         var commentCaret = Source.LastIndexOf(Fragment, StringComparison.Ordinal) + Fragment.Length;
         Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, Source, laterStatementCaret, token));
         Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, Source, commentCaret, token));
+        var draft = Source.Remove(MemberIndex, Prefix.Length).Insert(MemberIndex, DraftPrefix);
+        Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, draft + "\n# unrelated",
+            MemberIndex + DraftPrefix.Length, token));
+        AssertProperty("InnerHook",
+            await session.CompletePausedEditorAsync(stop, file.Path, draft, MemberIndex + DraftPrefix.Length, token),
+            DraftPrefix.Length);
+        var empty = Source.Remove(MemberIndex, Prefix.Length);
+        AssertProperty("InnerHook", await session.CompletePausedEditorAsync(stop, file.Path, empty, MemberIndex, token), 0);
         Assert.False(reader.TryPeek(out _));
         Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, stop.StopId, token));
         var second = await ReadStopAsync(reader, file.Path, token);
@@ -111,8 +128,10 @@ public sealed class PausedEditorCompletionIntegrationTests
             new ExecutionRequest("$global:psaEditorExpansionInputs"), token), token);
         (int Index, int Length)[] expectedSpans =
             [(Receiver.Length, 2), (-1, 2), (0, Fragment.Length), (Receiver.Length, 1), (Receiver.Length, 3)];
-        Assert.Equal(expectedSpans.Select(span => $"{span.Index}:{span.Length}|{Fragment.Length}|{Fragment}"),
-            captures.OutputObjects.Cast<string>());
+        var expected = expectedSpans.Select(span => $"{span.Index}:{span.Length}|{Fragment.Length}|{Fragment}")
+            .Append($"{Receiver.Length}:{DraftPrefix.Length}|{Receiver.Length + DraftPrefix.Length}|{Receiver}{DraftPrefix}")
+            .Append($"{Receiver.Length}:0|{Receiver.Length}|{Receiver}");
+        Assert.Equal(expected, captures.OutputObjects.Cast<string>());
     }
 
     private static CancellationTokenSource CreateTimeout()
@@ -153,10 +172,10 @@ public sealed class PausedEditorCompletionIntegrationTests
         throw new InvalidOperationException("The saved script did not reach its line breakpoint.");
     }
 
-    private static void AssertProperty(string name, IReadOnlyList<CompletionItem> items)
+    private static void AssertProperty(string name, IReadOnlyList<CompletionItem> items, int? length = null)
     {
         var item = Assert.Single(items);
-        Assert.Equal((name, CompletionKind.Property, MemberIndex, Prefix.Length),
+        Assert.Equal((name, CompletionKind.Property, MemberIndex, length ?? Prefix.Length),
             (item.CompletionText, item.Kind, item.ReplacementIndex, item.ReplacementLength));
     }
 

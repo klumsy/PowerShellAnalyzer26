@@ -4,12 +4,12 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal sealed class PausedEditorMemberSlice
 {
-    private PausedEditorMemberSlice(VariableExpressionAst receiver, IScriptExtent member)
+    private PausedEditorMemberSlice(VariableExpressionAst receiver, int memberStart, int memberEnd)
     {
         ReceiverName = receiver.VariablePath.UserPath;
         ReceiverStart = receiver.Extent.StartOffset;
-        MemberStart = member.StartOffset;
-        MemberEnd = member.EndOffset;
+        MemberStart = memberStart;
+        MemberEnd = memberEnd;
     }
 
     internal string ReceiverName { get; }
@@ -19,22 +19,76 @@ internal sealed class PausedEditorMemberSlice
 
     internal static PausedEditorMemberSlice? TryCreate(string source, int caret, int line, int column)
     {
-        if ((uint)caret > (uint)source.Length || line < 1 || column < 1 ||
-            source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
-            CommandSignatureContext.ParseWithoutDiscovery(source, out _, out var errors) is not { } script || errors.Length != 0)
+        if ((uint)caret > (uint)source.Length)
         {
             return null;
         }
 
-        foreach (var node in script.FindAll(ast => ast is MemberExpressionAst &&
-            ast.Extent.StartOffset < caret && caret <= ast.Extent.EndOffset, searchNestedScriptBlocks: true))
+        foreach (var (receiver, start, end) in FindSlots(source, line, column))
+        {
+            if (start <= caret && caret <= end)
+            {
+                return new PausedEditorMemberSlice(receiver, start, end);
+            }
+        }
+
+        return null;
+    }
+
+    internal static PausedEditorMemberSlice? TryCreateOverlay(string frozenSource, string editorText, int caret, int line, int column)
+    {
+        if ((uint)caret > (uint)editorText.Length)
+        {
+            return null;
+        }
+
+        PausedEditorMemberSlice? match = null;
+        var lengthDelta = editorText.Length - frozenSource.Length;
+        foreach (var (receiver, start, frozenEnd) in FindSlots(frozenSource, line, column))
+        {
+            // The entire length change must fit in this slot, leaving the dot and all other text intact.
+            var draftEnd = frozenEnd + lengthDelta;
+            if (caret < start || caret > draftEnd ||
+                !editorText.AsSpan(0, start).SequenceEqual(frozenSource.AsSpan(0, start)) ||
+                !editorText.AsSpan(draftEnd).SequenceEqual(frozenSource.AsSpan(frozenEnd)))
+            {
+                continue;
+            }
+
+            var draft = editorText.AsSpan(start, draftEnd - start);
+            if (!draft.IsEmpty && !CommandSignatureContext.IsBareName(draft))
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                return null;
+            }
+
+            match = new PausedEditorMemberSlice(receiver, start, draftEnd);
+        }
+
+        return match;
+    }
+
+    private static IEnumerable<(VariableExpressionAst Receiver, int Start, int End)> FindSlots(string source, int line, int column)
+    {
+        if (line < 1 || column < 1 ||
+            source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
+            CommandSignatureContext.ParseWithoutDiscovery(source, out _, out var errors) is not { } script || errors.Length != 0)
+        {
+            yield break;
+        }
+
+        foreach (var node in script.FindAll(ast => ast is MemberExpressionAst, searchNestedScriptBlocks: true))
         {
             if (node is not MemberExpressionAst
                 {
                     Static: false, NullConditional: false,
                     Expression: VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } receiver,
                     Member: StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } member
-                } || caret < member.Extent.StartOffset || caret > member.Extent.EndOffset ||
+                } ||
                 GetStatement(node) is not { StartLineNumber: var startLine, StartColumnNumber: var startColumn } ||
                 startLine != line || startColumn != column)
             {
@@ -49,11 +103,9 @@ internal sealed class PausedEditorMemberSlice
                 member.Extent.StartOffset == receiver.Extent.EndOffset + 1 && source[receiver.Extent.EndOffset] == '.' &&
                 CommandSignatureContext.IsBareName(memberText) && memberText.SequenceEqual(member.Value))
             {
-                return new PausedEditorMemberSlice(receiver, member.Extent);
+                yield return (receiver, member.Extent.StartOffset, member.Extent.EndOffset);
             }
         }
-
-        return null;
     }
 
     private static IScriptExtent? GetStatement(Ast member)

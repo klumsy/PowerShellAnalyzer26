@@ -76,7 +76,7 @@ public interface IPowerShellSession : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<CompletionItem>> CompletePausedEditorAsync(DebugStopInfo stop, string sourcePath,
-        string sourceText, int caretOffset, CancellationToken cancellationToken = default) =>
+        string editorText, int caretOffset, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<CompletionItem>>([]);
 
     Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default);

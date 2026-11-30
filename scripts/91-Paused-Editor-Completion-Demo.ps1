@@ -1,5 +1,6 @@
 # Set a breakpoint on the $station.Ne line with F9, then start this saved file with F5.
 # At the stop, place the editor caret just after Ne and press Ctrl+Space.
+# You can also replace Ne with a shorter prefix or erase it after the dot.
 # PowerShell suggests NextReport from this frame. Tab edits the buffer only.
 # To see NextInspection on the second visit, close the first popup without editing and continue.
 function Invoke-StationPreview($record) {
