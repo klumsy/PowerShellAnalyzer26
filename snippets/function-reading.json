@@ -1,0 +1,6 @@
+{
+  "Name": "ReadingFunction",
+  "Description": "Define and call a function with linked editable names.",
+  "ScriptText": "function Get-StationReading {\n    param([string]$StationName)\n\n    [pscustomobject]@{\n        Station = $StationName\n        Signal  = 76\n    }\n}\n\nGet-StationReading -StationName 'North Ridge'",
+  "EditableFields": ["Get-StationReading", "StationName", "North Ridge"]
+}

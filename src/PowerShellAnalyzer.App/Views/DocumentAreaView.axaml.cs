@@ -208,7 +208,7 @@ public partial class DocumentAreaView : UserControl
             return;
         }
 
-        GetActiveEditorView()?.InsertSnippet(snippet.ScriptText);
+        GetActiveEditorView()?.InsertSnippet(snippet);
     }
 
     internal ContextHelpSource? GetActiveEditorHelpSource() => GetActiveEditorView()?.GetHelpSource();

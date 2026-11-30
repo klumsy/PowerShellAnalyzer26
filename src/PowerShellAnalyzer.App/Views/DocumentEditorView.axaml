@@ -151,12 +151,16 @@
         </Grid>
       </Border>
       <Grid x:Name="EditorStatusBar" Grid.Row="4" Margin="4,1" MinHeight="16"
-            ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
+            ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
         <TextBlock x:Name="ParseStatusText"
                    Text="{Binding ParseSummary}" ToolTip.Tip="{Binding ParseSummary}"
                    TextTrimming="CharacterEllipsis"
                    VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
-        <Border Grid.Column="1"
+        <TextBlock Grid.Column="1" x:Name="SnippetModeStatus" IsVisible="False"
+                   Text="Snippet: Tab fields" Foreground="#65C9C5" FontSize="10.5"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="Tab or Shift+Tab to move between fields. Enter finishes. Esc leaves the snippet as it is."/>
+        <Border Grid.Column="2"
                 Background="#3B1F1F"
                 BorderBrush="#7F1D1D"
                 BorderThickness="1"
@@ -173,7 +177,7 @@
                      TextTrimming="CharacterEllipsis"
                      Foreground="#FDE68A"/>
         </Border>
-        <Button Grid.Column="2"
+        <Button Grid.Column="3"
                 x:Name="PreviousParseIssueButton"
                 Classes="workbench toolbar"
                 Content="Prev Issue"
@@ -181,7 +185,7 @@
                 ToolTip.Tip="Go to the previous parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
                 Click="OnPreviousParseIssueClicked"/>
-        <Button Grid.Column="3"
+        <Button Grid.Column="4"
                 x:Name="NextParseIssueButton"
                 Classes="workbench toolbar"
                 Content="Next Issue"
@@ -189,7 +193,7 @@
                 ToolTip.Tip="Go to the next parse issue (wraps)"
                 IsVisible="{Binding HasParseIssues}"
                 Click="OnNextParseIssueClicked"/>
-        <TextBlock Grid.Column="4"
+        <TextBlock Grid.Column="5"
                    Text="{Binding CaretSummary}"
                    VerticalAlignment="Center"
                    FontSize="10.5"

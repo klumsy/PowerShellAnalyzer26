@@ -60,6 +60,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
@@ -73,6 +74,7 @@ public partial class DocumentEditorView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
@@ -427,17 +429,6 @@ public partial class DocumentEditorView : UserControl
         }, DispatcherPriority.Input);
     }
 
-    public void InsertSnippet(string snippetText)
-    {
-        if (string.IsNullOrEmpty(snippetText))
-        {
-            return;
-        }
-
-        ReplaceSelection(snippetText);
-        FocusEditor();
-    }
-
     internal ContextHelpSource GetHelpSource() => new(Editor.Text, Editor.CaretOffset, Editor.SelectedText);
 
     private readonly List<SourceTextEdit> _sourceEdits = [];
@@ -507,7 +498,7 @@ public partial class DocumentEditorView : UserControl
     {
         var aliasInput = _aliasSpaceInput;
         _aliasSpaceInput = null;
-        if (e.Text is not { Length: 1 } || !EditorCompletionTrigger.IsCandidate(e.Text[0]))
+        if (_activeSnippet is not null || e.Text is not { Length: 1 } || !EditorCompletionTrigger.IsCandidate(e.Text[0]))
         {
             return;
         }
@@ -524,6 +515,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
     {
+        EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissSignatureHelp();
@@ -552,7 +544,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!Editor.TextArea.IsFocused || TryHandleDotSourcedDefinitionKey(e) ||
+        if (!Editor.TextArea.IsFocused || TryHandleSnippetKey(e) || TryHandleDotSourcedDefinitionKey(e) ||
             TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
             return;
