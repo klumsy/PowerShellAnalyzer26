@@ -126,6 +126,7 @@ public sealed partial class PowerShellSession
             }
             invocation.Pipeline = null;
             invocation.EntryExecutionThread = null;
+            invocation.ParameterDefaultStop = null;
             invocation.OwnerCancellation = default;
             invocation.RetireCondition();
             invocation.Lease?.Retire(OwnedDebugLeaseEnd.InvocationRetired);
@@ -135,6 +136,33 @@ public sealed partial class PowerShellSession
     private bool OwnsBoundInvocation(OwnedDebugInvocation invocation, NativePowerShell pipeline) =>
         ReferenceEquals(_activeOwnedDebugInvocation, invocation) && ReferenceEquals(invocation.Pipeline, pipeline) &&
         ReferenceEquals(_activePowerShell, pipeline);
+
+    private static DebugStopInfo? TryBuildOwnedParameterDefaultStop(OwnedDebugInvocation invocation, DebuggerStopEventArgs stop)
+    {
+        var info = stop.InvocationInfo;
+        var expected = invocation.Request.ExpectedSavedFileText;
+        // A compiled parameter default has a native sequence point but no separate
+        // FunctionContext on the debugger call stack during parameter binding.
+        if (stop.Breakpoints.Count != 0 || expected is null ||
+            OwnedDebuggerNativeContext.GetSequencePoint(info) is not { File: { Length: > 0 } file } point ||
+            !SameCursorSourcePath(file, invocation.Request.SourcePath) || !SameCursorSourcePath(info.ScriptName, file) ||
+            (point.StartLineNumber, point.StartColumnNumber) != (info.ScriptLineNumber, info.OffsetInLine) ||
+            !string.Equals(point.StartScriptPosition.GetFullScript(), expected, StringComparison.Ordinal) ||
+            CommandSignatureContext.ParseWithoutDiscovery(expected, out _, out var errors)?.ParamBlock is not { } parameters || errors.Length != 0 ||
+            !parameters.Parameters.Any(parameter => parameter.DefaultValue is { } initial &&
+                (initial.Extent.StartOffset, initial.Extent.EndOffset) == (point.StartOffset, point.EndOffset)))
+        {
+            return null;
+        }
+
+        // Show the proved location without assigning an unproven scope or the caller's locals.
+        const string name = "Parameter default";
+        var frame = new DebugCallStackFrameInfo(0, name, file, point.StartLineNumber, point.StartColumnNumber, name, [])
+        {
+            DataTips = new DebugDataTipSnapshot(expected, [])
+        };
+        return new DebugStopInfo(frame.ScriptPath, frame.Line, frame.Column, name, info.InvocationName, frame.Index, [], [frame], []);
+    }
 
     private bool OwnsRunningInvocation(OwnedDebugLease lease) => !_disposed &&
         !OwnedLaunchDisposalRequested && !lease.Invocation.OwnerCancellation.IsCancellationRequested &&
@@ -193,6 +221,7 @@ public sealed partial class PowerShellSession
         internal ExecutionRequest Request { get; } = request;
         internal OwnedDebugLease? Lease { get; set; }
         internal bool EntryPublished { get; set; }
+        internal InvocationInfo? ParameterDefaultStop { get; set; } // _debugSync
         internal Thread? EntryExecutionThread { get; set; } // _debugSync
         internal CancellationToken OwnerCancellation { get; set; } // _debugSync
         internal bool LaunchCommitted { get; set; } // _ownedLaunchSync

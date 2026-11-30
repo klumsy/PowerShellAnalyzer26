@@ -103,14 +103,18 @@ public sealed partial class PowerShellSession
             try {
                 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { break }
                 try {
-                    if ({{OwnedHitBridge}}::TryEnterCondition($_) -and (
-                        {{spec.Condition}}
-                    )) {
-                        if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage' -or
-                            {{OwnedHitBridge}}::AcceptCondition('{{key}}')) { break }
+                    if ({{OwnedHitBridge}}::TryEnterCondition($_, '{{key}}')) {
+                        if ((
+                            {{spec.Condition}}
+                        )) {
+                            if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage' -or
+                                {{OwnedHitBridge}}::AcceptCondition('{{key}}')) { break }
+                        }
+                        if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { break }
+                    } elseif ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage' -or
+                        {{OwnedHitBridge}}::NeedsConditionFault($_)) {
+                        break
                     }
-                    if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage' -or
-                        {{OwnedHitBridge}}::NeedsConditionFault($_)) { break }
                 } finally {
                     if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and
                         {{OwnedHitBridge}}::ReleaseCondition('{{key}}')) {}
@@ -199,8 +203,10 @@ public sealed partial class PowerShellSession
         // exactly the next frame, never a matching caller farther down the stack.
         using var frames = debugger.GetCallStack().GetEnumerator();
         var point = binding.Point;
-        var verified = frames.MoveNext() && IsOwnedActionFrame(binding, frames.Current) &&
-            frames.MoveNext() && IsOwnedHitFrame(binding, frames.Current) && (!evaluateCondition || Runspace.CanUseDefaultRunspace);
+        var action = frames.MoveNext() && IsOwnedActionFrame(binding, frames.Current) ? frames.Current : null;
+        var verified = action is not null && frames.MoveNext() && IsOwnedHitFrame(binding, frames.Current) &&
+            (!evaluateCondition || (action.Position?.StartLineNumber == binding.EnterLine && Runspace.CanUseDefaultRunspace));
+        var injectedSlot = evaluateCondition && verified ? OwnedDebuggerNativeContext.FindInjectedBreakpointSlot(action!, point) : null;
 
         lock (_debugSync)
         {
@@ -234,6 +240,11 @@ public sealed partial class PowerShellSession
             }
             if (evaluateCondition)
             {
+                if (injectedSlot is null)
+                {
+                    binding.UnverifiedConditionHitCount = count;
+                    return false;
+                }
                 if (binding.Invocation.EvaluatingCondition is not null || binding.Invocation.Pipeline is not { } pipeline)
                 {
                     return false;
@@ -244,6 +255,9 @@ public sealed partial class PowerShellSession
                     return false;
                 }
                 binding.Invocation.EvaluatingCondition = admission;
+                // Unset only the engine-injected action variable. Native lookup then supplies the
+                // caller's item (including inheritance, $PSItem aliasing, or a genuinely unset value).
+                injectedSlot[0] = false;
             }
             else
             {
@@ -292,6 +306,7 @@ public sealed partial class PowerShellSession
         internal BreakpointHitFilter? HitFilter { get; } = hitFilter;
         internal string? ActionSource { get; } = actionSource;
         internal string? ConditionKey { get; } = conditionKey;
+        internal int EnterLine { get; } = FindBridgePredicateLine(point.Action, conditionKey, nameof(OwnedBreakpointHitAction.TryEnterCondition));
         internal int AcceptLine { get; } = FindBridgePredicateLine(point.Action, conditionKey, nameof(OwnedBreakpointHitAction.AcceptCondition));
         internal int ReleaseLine { get; } = FindBridgePredicateLine(point.Action, conditionKey, nameof(OwnedBreakpointHitAction.ReleaseCondition));
         internal int? AdmittedHitCount { get; set; } // _debugSync
@@ -300,7 +315,7 @@ public sealed partial class PowerShellSession
         private static int FindBridgePredicateLine(ScriptBlock? action, string? key, string method)
         {
             if (key is null || action?.Ast.Find(node => node is InvokeMemberExpressionAst { Static: true,
-                    Member: StringConstantExpressionAst member, Arguments: [StringConstantExpressionAst argument] } &&
+                    Member: StringConstantExpressionAst member, Arguments: [.., StringConstantExpressionAst argument] } &&
                 member.Value == method && argument.Value == key, searchNestedScriptBlocks: true) is not { } call)
             {
                 return 0;
@@ -346,7 +361,8 @@ public sealed partial class PowerShellSession
         public static bool ShouldBreak(LineBreakpoint point) => point is not null && GetRegisteredBinding(point) is { ConditionKey: null } binding &&
             binding.Invocation.Owner.TryAdmitOwnedHit(binding, evaluateCondition: false);
 
-        public static bool TryEnterCondition(LineBreakpoint point) => point is not null && GetRegisteredBinding(point) is { ConditionKey: not null } binding &&
+        public static bool TryEnterCondition(LineBreakpoint point, string key) => point is not null &&
+            GetRegisteredBinding(point) is { ConditionKey: not null } binding && binding.ConditionKey == key &&
             binding.Invocation.Owner.TryAdmitOwnedHit(binding, evaluateCondition: true);
 
         public static bool NeedsConditionFault(object? point)

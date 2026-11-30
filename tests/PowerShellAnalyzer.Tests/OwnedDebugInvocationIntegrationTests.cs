@@ -10,6 +10,149 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Theory]
+    [InlineData("42", 2)]
+    [InlineData("[Math]::Abs(-42)", 1)]
+    public async Task OwnedEntryUsesTheFirstNativeSequencePointForASavedParameterDefault(string expression, int expectedLine)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script($"param($value = {expression})\n$value\n");
+        await using var owner = new PowerShellSession("owned-default-sequence-point");
+        var invocation = Prepare(owner, script);
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+
+        var entry = await ReadEntryAsync(events, token);
+        Assert.Equal((script.Path, expectedLine), (entry.ScriptPath, entry.Line));
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var result = await FinishAsync(events, token);
+        Assert.Empty(result.Errors);
+        Assert.Equal(42, Assert.Single(result.OutputObjects));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CompiledParameterDefaultPublishesEntryBeforeEvaluatingTheDefault(bool advanced, bool stopAtEntry)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        var prefix = advanced ? "[CmdletBinding()]\n" : "";
+        using var script = new Script(prefix + "param($value = $([IO.File]::WriteAllText((Join-Path $PSScriptRoot 'initializer'), 'ran'); [Math]::Abs(-42)))\n$value\n");
+        var marker = Path.Combine(Path.GetDirectoryName(script.Path)!, "initializer");
+        await using var owner = new PowerShellSession("owned-parameter-default");
+        var invocation = Prepare(owner, script);
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+
+        var entry = await ReadEntryAsync(events, token);
+        Assert.Equal((script.Path, advanced ? 2 : 1), (entry.ScriptPath, entry.Line));
+        Assert.Equal("param($value = ".Length + 1, entry.Column);
+        Assert.Empty(entry.Locals);
+        var frame = Assert.Single(entry.CallStack);
+        Assert.False(frame.HasVerifiedLocalScope);
+        Assert.Equal(script.Text, frame.DataTips?.SourceText);
+        Assert.False(File.Exists(marker));
+        Assert.True(lease.TryResume(entry.StopId, stopAtEntry ? DebugResumeActionKind.Stop : DebugResumeActionKind.Continue));
+        var result = await FinishAsync(events, token);
+        if (stopAtEntry)
+        {
+            Assert.True(result.WasStopped);
+            Assert.Empty(result.OutputObjects);
+            Assert.False(File.Exists(marker));
+            return;
+        }
+        Assert.Empty(result.Errors);
+        Assert.Equal(42, Assert.Single(result.OutputObjects));
+        Assert.Equal("ran", File.ReadAllText(marker));
+    }
+
+    [Fact]
+    public async Task StepBetweenCompiledDefaultsKeepsOnlyTheProvedSource()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("param(\n    $first = [Math]::Abs(-21),\n    $second = [Math]::Abs(-2)\n)\n$first * $second\n");
+        await using var owner = new PowerShellSession("owned-step-across-defaults");
+        var invocation = Prepare(owner, script);
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+
+        var entry = await ReadEntryAsync(events, token);
+        Assert.Equal((script.Path, 2), (entry.ScriptPath, entry.Line));
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.StepInto));
+        var next = await ReadStopAsync(events, token);
+        Assert.Equal((script.Path, 3), (next.ScriptPath, next.Line));
+        var active = Assert.Single(next.CallStack);
+        Assert.False(active.HasVerifiedLocalScope);
+        Assert.Equal(script.Text, active.DataTips?.SourceText);
+        Assert.Empty(next.Locals);
+        Assert.False(lease.TryResume(entry.StopId, DebugResumeActionKind.Stop));
+        Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.Continue));
+        Assert.Equal(42, Assert.Single((await FinishAsync(events, token)).OutputObjects));
+    }
+
+    [Theory]
+    [InlineData("$_ -eq 2")]
+    [InlineData("$PSItem -eq 2")]
+    [InlineData("$($before = $_; $_ = 'condition local'; $before -eq 2 -and $PSItem -eq 'condition local')")]
+    public async Task OwnedPipelineConditionSeesTheCurrentItemWithoutChangingThePipeline(string condition)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n1,2 | ForEach-Object {\n    $_\n}\n'after'\n");
+        await using var owner = new PowerShellSession("owned-condition-pipeline-item");
+        var invocation = Prepare(owner, script, new(3, Condition: condition));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var hit = await ReadStopAsync(events, token);
+        Assert.True(hit.WasOwnedScriptBreakpoint);
+        Assert.Equal(3, hit.Line);
+        Assert.Equal(2, Assert.Single(hit.Breakpoints).HitCount);
+        Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
+        Assert.Equal(new object[] { "entry", 1, 2, "after" }, (await FinishAsync(events, token)).OutputObjects);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnedConditionUsesNativeLookupForInheritedOrUnsetCurrentItem(bool inherited)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\nfunction Show-Current {\n" +
+            (inherited ? "    $_\n" : "    $null -eq $_\n") + "}\n" +
+            (inherited ? "1,2 | ForEach-Object { Show-Current }\n" : "Show-Current\n") + "'after'\n");
+        await using var owner = new PowerShellSession("owned-condition-native-item-lookup");
+        var condition = inherited ? "$PSItem -eq 2" : "$null -eq $_ -and $null -eq $PSItem";
+        var invocation = Prepare(owner, script, new(3, Condition: condition));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        var hit = await ReadStopAsync(events, token);
+        Assert.Equal(3, hit.Line);
+        Assert.True(hit.WasOwnedScriptBreakpoint);
+        Assert.Equal(inherited ? 2 : 1, Assert.Single(hit.Breakpoints).HitCount);
+        Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
+        var result = await FinishAsync(events, token);
+        Assert.Empty(result.Errors);
+        if (inherited)
+        {
+            Assert.Equal(new object[] { "entry", 1, 2, "after" }, result.OutputObjects);
+        }
+        else
+        {
+            Assert.Equal(new object[] { "entry", true, "after" }, result.OutputObjects);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task FalseConditionRedirectRestoresTheDefaultBeforeTheNextHitRule(bool redirectToPeer)
@@ -115,7 +258,7 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var token = deadline.Token;
         using var script = new Script("'entry'\n'unverified target'\n");
         await using var owner = new PowerShellSession("owned-condition-removes-binding");
-        var condition = $"$([runspace]::DefaultRunspace.Debugger.RemoveBreakpoint($_) > $null; {outcome})";
+        var condition = $"$($debugger = [runspace]::DefaultRunspace.Debugger; $debugger.RemoveBreakpoint($debugger.GetBreakpoints()[0]) > $null; {outcome})";
         var invocation = Prepare(owner, script, new(2, Condition: condition));
         var lease = Acquire(owner, invocation);
         var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
@@ -438,7 +581,7 @@ public sealed class OwnedDebugInvocationIntegrationTests
         using var gate = new DebuggerPauseTestGate();
         using var script = new Script($"$global:observed = 'none'\n{(detachFirst ? gate.Call : "'before'")}\n'condition target'\n$global:observed\n");
         var attemptRelease = "[PowerShellAnalyzer.PowerShell.PowerShellSession+OwnedBreakpointHitAction]::ReleaseCondition(" +
-            "[regex]::Match($_.Action.ToString(), 'Private condition guard ([0-9a-f]+)').Groups[1].Value) > $null";
+            "[regex]::Match([runspace]::DefaultRunspace.Debugger.GetBreakpoints()[0].Action.ToString(), 'Private condition guard ([0-9a-f]+)').Groups[1].Value) > $null";
         var condition = $"$($global:observed = 'evaluated'; {(detachFirst ? "" : attemptRelease + "; " + gate.Call + ";")} $false)";
         await using var owner = new PowerShellSession("owned-condition-detach");
         var invitation = Prepare(owner, script, new(3, Condition: condition));

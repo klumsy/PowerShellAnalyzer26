@@ -1508,7 +1508,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
             SameCursorSourcePath(eventArgs.InvocationInfo.ScriptName, cursor.Script) &&
             eventArgs.Breakpoints.Any(breakpoint => breakpoint.Id == cursor.Id);
         ClearRunToCursorBreakpoint();
-        var stopInfo = BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
+        var parameterStop = ownedInvocation is { EntryPublished: false } or { ParameterDefaultStop: not null }
+            ? TryBuildOwnedParameterDefaultStop(ownedInvocation, eventArgs) : null;
+        var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
         if (reachedCursor)
         {
             var runningSource = stopInfo.CallStack.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex)?.DataTips?.SourceText;
@@ -1590,6 +1592,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     ownedInvocation.EntryExecutionThread = Thread.CurrentThread;
                     ownedInvocation.EntryPublished = true;
                 }
+                ownedInvocation.ParameterDefaultStop = parameterStop is not null ? eventArgs.InvocationInfo : null;
             }
 
             stopInfo = stopInfo with
@@ -1598,6 +1601,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 WasPauseRequested = _debuggerPauseRequested
             };
             _debuggerPauseRequested = false;
+            if (parameterStop is not null)
+            {
+                _debugVariableValues.Clear();
+            }
             _debugResumeSource = resumeSource;
             _isDebuggerStopped = true;
             _currentDebugStopInfo = stopInfo;
@@ -2592,6 +2599,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
         if (stopArgs is null)
         {
             return null;
+        }
+
+        lock (_debugSync)
+        {
+            if (ReferenceEquals(_activeOwnedDebugInvocation?.ParameterDefaultStop, stopArgs.InvocationInfo))
+            {
+                return _completionDebugStop; // There is no verified scope to refresh at this sequence point.
+            }
         }
 
         var stopInfo = BuildDebugStopInfo(stopArgs, _attachedStopDebugger, newStop: false);
