@@ -17,6 +17,7 @@ public sealed partial class PowerShellSession
         string runningSource;
         int currentColumn;
         int currentLine;
+        bool isCurrentSource;
         lock (_debugSync)
         {
             if (_disposed || _debugResumeSource?.Task.IsCompleted != false ||
@@ -25,13 +26,22 @@ public sealed partial class PowerShellSession
                 return RunToCursorResult.StopChanged;
             }
 
-            var frame = stop.CallStack.FirstOrDefault(frame => frame.Index == stop.ActiveFrameIndex);
-            if (frame is not { IsHostInfrastructure: false, DataTips: { } snapshot } || !Path.IsPathFullyQualified(request.SourcePath) ||
-                !SameCursorSourcePath(stop.ScriptPath, request.SourcePath) || !SameCursorSourcePath(frame.ScriptPath, request.SourcePath))
+            if (!Path.IsPathFullyQualified(request.SourcePath))
             {
                 return RunToCursorResult.SourceChanged;
             }
-            runningSource = snapshot.SourceText;
+
+            isCurrentSource = SameCursorSourcePath(stop.ScriptPath, request.SourcePath);
+            // Keep the active frame authoritative for its own path. All captured callers
+            // on another target path must agree on the running buffer.
+            var sources = stop.CallStack.Where(frame => !frame.IsHostInfrastructure &&
+                    (!isCurrentSource || frame.Index == stop.ActiveFrameIndex) && SameCursorSourcePath(frame.ScriptPath, request.SourcePath))
+                .Select(frame => frame.DataTips?.SourceText).Distinct(StringComparer.Ordinal).Take(2).ToArray();
+            if (sources is not [{ Length: > 0 } source])
+            {
+                return RunToCursorResult.SourceChanged;
+            }
+            runningSource = source;
             currentColumn = stop.Column;
             currentLine = stop.Line;
         }
@@ -44,7 +54,7 @@ public sealed partial class PowerShellSession
         {
             return RunToCursorResult.SourceChanged;
         }
-        if (target.Column is not { } column || (request.Line, column) == (currentLine, currentColumn))
+        if (target.Column is not { } column || (isCurrentSource && (request.Line, column) == (currentLine, currentColumn)))
         {
             return RunToCursorResult.NotExecutable;
         }

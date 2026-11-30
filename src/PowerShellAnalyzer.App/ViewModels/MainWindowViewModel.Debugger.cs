@@ -100,9 +100,14 @@ public sealed partial class MainWindowViewModel
     {
         { IsBusy: false, IsDebuggerStopped: false } => true,
         { IsDebuggerStopped: true, IsWatchResumePending: false, CurrentDebuggerStop: { StopId: > 0, IsAttachedRunspace: false } stop } =>
-            IsBreakpointForDocument(document, stop.ScriptPath),
+            GetRunToCursorSourcePath(stop, document) is not null,
         _ => false
     });
+
+    private static string? GetRunToCursorSourcePath(DebugStopInfo stop, DocumentTabViewModel document) =>
+        IsBreakpointForDocument(document, stop.ScriptPath) ? stop.ScriptPath :
+            stop.CallStack.FirstOrDefault(frame => !frame.IsHostInfrastructure && frame.DataTips?.SourceText is { Length: > 0 } &&
+                Path.IsPathFullyQualified(frame.ScriptPath) && IsBreakpointForDocument(document, frame.ScriptPath))?.ScriptPath;
 
     private async Task RunToCursorAsync()
     {
@@ -117,12 +122,12 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        if (runspace.CurrentDebuggerStop is not { } stop)
+        if (runspace.CurrentDebuggerStop is not { } stop || GetRunToCursorSourcePath(stop, document) is not { } path)
         {
             return;
         }
 
-        var request = new RunToCursorRequest(stop.StopId, stop.ScriptPath, document.Text, document.CaretLine, document.CaretColumn);
+        var request = new RunToCursorRequest(stop.StopId, path, document.Text, document.CaretLine, document.CaretColumn);
         var result = RunToCursorResult.StopChanged;
         await LeaveWatchDebuggerStopAsync(runspace, async () =>
         {

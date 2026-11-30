@@ -66,6 +66,47 @@ public sealed class RunToCursorIntegrationTests
     }
 
     [Fact]
+    public async Task RunsToAnExecutableStatementInAVerifiedCallerFile()
+    {
+        const string caller = "& (Join-Path $PSScriptRoot 'leaf.ps1')\n$callerResult = 'assigned'\n'caller after'";
+        const string leaf = "'leaf before'\n'leaf after'";
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        using var script = new Script(caller);
+        var leafPath = Path.Combine(Path.GetDirectoryName(script.Path)!, "leaf.ps1");
+        var unrelatedPath = Path.Combine(Path.GetDirectoryName(script.Path)!, "other.ps1");
+        await File.WriteAllTextAsync(leafPath, leaf, token);
+        await File.WriteAllTextAsync(unrelatedPath, caller, token);
+        await using var session = new PowerShellSession("run-to-caller");
+        var normal = await session.AddLineBreakpointAsync(leafPath, 2, token);
+        var events = await session.ExecuteAsync(script.Request(source: caller) with { StepAtEntry = false }, token);
+        var first = (await ReadToStopAsync(events, token)).Stop;
+        Assert.Equal((leafPath, 2, 1), (first.ScriptPath, first.Line, first.Column));
+        Assert.Contains(first.CallStack, frame => frame.ScriptPath == script.Path && frame.DataTips?.SourceText == caller);
+
+        var request = new RunToCursorRequest(first.StopId, script.Path, caller, 2);
+        Assert.Equal(RunToCursorResult.SourceChanged, await session.RunToCursorAsync(request with { SourcePath = unrelatedPath }, token));
+        Assert.Equal(RunToCursorResult.SourceChanged, await session.RunToCursorAsync(request with { SourceText = "# changed\n" + caller }, token));
+        await File.WriteAllTextAsync(script.Path, "throw 'do not read from disk again'", token);
+        Assert.Equal(RunToCursorResult.Started, await session.RunToCursorAsync(request, token));
+
+        var next = (await ReadToStopAsync(events, token)).Stop;
+        Assert.Equal((script.Path, 2, 1), (next.ScriptPath, next.Line, next.Column));
+        Assert.True(next.WasRunToCursor);
+        Assert.NotEqual(first.StopId, next.StopId);
+        Assert.DoesNotContain(next.Locals, local => local.Name == "callerResult" && local.DisplayValue == "assigned");
+        Assert.Empty(next.Breakpoints);
+        Assert.Equal(normal.Id, Assert.Single(session.GetBreakpointSnapshot()).Id);
+        Assert.Equal(RunToCursorResult.StopChanged, await session.RunToCursorAsync(request, token));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, next.StopId, token));
+        var summary = await FinishAsync(events, token);
+        Assert.Empty(summary.Errors);
+        Assert.Equal(new object[] { "leaf before", "leaf after", "caller after" }, summary.OutputObjects);
+        await AssertNativeBreakpointCountAsync(session, 1, token);
+    }
+
+    [Fact]
     public async Task SelectsTheSecondStatementByColumnOnTheCurrentLine()
     {
         const string source = "$value = 1; $value += 2\n$value";
