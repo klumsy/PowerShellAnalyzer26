@@ -357,12 +357,25 @@ public sealed partial class PowerShellSession : IPowerShellSession
     public Task<IReadOnlyList<CompletionItem>> CompleteAsync(
         string scriptText,
         int cursorIndex,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CompleteAsync(scriptText, cursorIndex, editor: false, cancellationToken);
+
+    public Task<IReadOnlyList<CompletionItem>> CompleteEditorAsync(
+        string scriptText,
+        int cursorIndex,
+        CancellationToken cancellationToken = default) =>
+        CompleteAsync(scriptText, cursorIndex, editor: true, cancellationToken);
+
+    private Task<IReadOnlyList<CompletionItem>> CompleteAsync(
+        string scriptText,
+        int cursorIndex,
+        bool editor,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         // The gate can be acquired synchronously, so it does not by itself move completion off the caller's thread.
-        return Task.Run(() => CompleteInternalAsync(scriptText, cursorIndex, cancellationToken), cancellationToken);
+        return Task.Run(() => CompleteInternalAsync(scriptText, cursorIndex, editor, cancellationToken), cancellationToken);
     }
 
     public async Task<IReadOnlyList<CompletionItem>> CompletePausedDebuggerAsync(
@@ -951,6 +964,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private async Task<IReadOnlyList<CompletionItem>> CompleteInternalAsync(
         string scriptText,
         int cursorIndex,
+        bool editor,
         CancellationToken cancellationToken)
     {
         if (_isDebuggerStopped)
@@ -965,14 +979,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
             using var completionPowerShell = System.Management.Automation.PowerShell.Create();
             completionPowerShell.Runspace = _runspace;
 
-            var completion = CommandCompletion.CompleteInput(
-                scriptText,
-                cursorIndex,
-                options: null,
-                completionPowerShell);
+            var items = (editor ? LineCommentHelpCompletion.Complete(scriptText, cursorIndex, Complete) : null)
+                ?? Complete(scriptText, cursorIndex);
 
             cancellationToken.ThrowIfCancellationRequested();
-            return ProjectCompletions(completion);
+            return items;
+
+            CompletionItem[] Complete(string text, int caret) =>
+                ProjectCompletions(CommandCompletion.CompleteInput(text, caret, options: null, completionPowerShell));
         }
         finally
         {

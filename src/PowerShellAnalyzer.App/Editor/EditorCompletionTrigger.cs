@@ -20,8 +20,13 @@ internal static class EditorCompletionTrigger
         if (tokenAtEdit?.Kind == TokenKind.Comment)
         {
             var start = tokenAtEdit.Extent.StartOffset;
-            return text.AsSpan(start).StartsWith("<#", StringComparison.Ordinal) &&
-                IsCommentHelpPosition(text, start, caret);
+            if (text.AsSpan(start).StartsWith("<#", StringComparison.Ordinal))
+            {
+                return IsBlockCommentHelpPosition(text, start, caret);
+            }
+
+            // The editor completion service validates the line-comment help owner.
+            return IsDirectivePosition(text.AsSpan(start, caret - start).TrimStart('#'));
         }
 
         // Comments inside string interpolations do not opt into automatic comment help.
@@ -44,7 +49,7 @@ internal static class EditorCompletionTrigger
         };
     }
 
-    private static bool IsCommentHelpPosition(string text, int commentStart, int caret)
+    private static bool IsBlockCommentHelpPosition(string text, int commentStart, int caret)
     {
         var lineStart = caret;
         while (lineStart > commentStart && text[lineStart - 1] is not ('\r' or '\n'))
@@ -52,7 +57,12 @@ internal static class EditorCompletionTrigger
             lineStart--;
         }
 
-        var prefix = text.AsSpan(lineStart, caret - lineStart).TrimStart();
+        return IsDirectivePosition(text.AsSpan(lineStart, caret - lineStart));
+    }
+
+    private static bool IsDirectivePosition(ReadOnlySpan<char> prefix)
+    {
+        prefix = prefix.TrimStart();
         if (prefix.IsEmpty || prefix[0] != '.')
         {
             return false;

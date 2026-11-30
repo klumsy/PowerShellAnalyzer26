@@ -186,7 +186,7 @@ public sealed class CompletionBoundaryUiTests
             ("Get-Item ./known", " ", ""),
             ("Write-Output 'two", " ", "words'"),
             ("1 ", "/", " 2"),
-            ("# .SYNOPSI", "S", ""),
+            ("# Prose mentions .SYNOPSI", "S", ""),
             ("<# Get-Item ./nested", "/", " #>"),
             ("", "Get-Item ./", "")
         })

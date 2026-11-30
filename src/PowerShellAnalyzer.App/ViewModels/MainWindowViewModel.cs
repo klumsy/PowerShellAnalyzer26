@@ -2583,7 +2583,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var runspace = SelectedRunspace;
         return runspace is null
             ? Task.FromResult<IReadOnlyList<CompletionItem>>([])
-            : runspace.Session.CompleteAsync(text, caretIndex, cancellationToken);
+            : runspace.Session.CompleteEditorAsync(text, caretIndex, cancellationToken);
     }
 
     private static string GetCurrentLine(DocumentTabViewModel document)
