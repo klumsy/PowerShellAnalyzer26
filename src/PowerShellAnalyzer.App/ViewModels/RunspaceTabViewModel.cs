@@ -51,6 +51,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public string Name { get; }
 
+    internal long ExecutionDeliveryId { get; set; }
+
     private HostPromptRequest? _pendingHostPrompt;
 
     public HostPromptRequest? PendingHostPrompt

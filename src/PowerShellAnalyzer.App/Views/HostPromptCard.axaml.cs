@@ -9,6 +9,9 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class HostPromptCard : UserControl
 {
+    private readonly HashSet<PhysicalKey> _heldEnterKeys = [];
+    private Window? _keyboardWindow;
+    private KeyEventArgs? _repeatedEnter;
     private HostPromptRequest? _shown;
     private bool _submitted;
 
@@ -21,7 +24,12 @@ public partial class HostPromptCard : UserControl
         HostPromptInput.MaxLength = HostPromptRequest.MaximumInputLength;
         AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         HostPromptChoices.SelectionChanged += (_, _) => UpdatePromptActions();
-        DetachedFromVisualTree += (_, _) => ShowPrompt(null);
+        AttachedToVisualTree += (_, _) => AttachEnterTracking();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            DetachEnterTracking();
+            ShowPrompt(null);
+        };
     }
 
     internal void ShowPrompt(HostPromptRequest? prompt)
@@ -31,7 +39,7 @@ public partial class HostPromptCard : UserControl
         ClearInput();
         HostPromptChoices.IsDropDownOpen = false;
         HostPromptChoices.ItemsSource = prompt?.Choices;
-        // An Enter key repeat from launching the script must never accept a default.
+        // A suggested default is not a selection.
         HostPromptChoices.SelectedIndex = -1;
         HostPromptChoices.PlaceholderText = prompt?.DefaultChoice is { } suggested
             ? $"Default: {prompt.Choices[suggested].Label}"
@@ -57,9 +65,71 @@ public partial class HostPromptCard : UserControl
         HostPromptStop.IsEnabled = _shown is not null && !_submitted;
     }
 
+    private void AttachEnterTracking()
+    {
+        if (TopLevel.GetTopLevel(this) is not Window window)
+        {
+            return;
+        }
+
+        // Launch, prompt focus, and key release can each happen on different controls.
+        _keyboardWindow = window;
+        window.AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        window.AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
+        window.Deactivated += OnWindowDeactivated;
+    }
+
+    private void DetachEnterTracking()
+    {
+        if (_keyboardWindow is { } window)
+        {
+            window.RemoveHandler(KeyDownEvent, OnWindowKeyDown);
+            window.RemoveHandler(KeyUpEvent, OnWindowKeyUp);
+            window.Deactivated -= OnWindowDeactivated;
+            _keyboardWindow = null;
+        }
+        ResetEnterTracking();
+    }
+
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _repeatedEnter = _heldEnterKeys.Add(e.PhysicalKey) ? null : e;
+        }
+    }
+
+    private void OnWindowKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _heldEnterKeys.Remove(e.PhysicalKey);
+            _repeatedEnter = null;
+        }
+    }
+
+    private void OnWindowDeactivated(object? sender, EventArgs e) => ResetEnterTracking();
+
+    private void ResetEnterTracking()
+    {
+        _heldEnterKeys.Clear();
+        _repeatedEnter = null;
+    }
+
     private void OnPromptKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Enter &&
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(e, _repeatedEnter))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (e.KeyModifiers == KeyModifiers.None && HostPromptSend.IsEnabled &&
             (HostPromptInput.IsFocused || HostPromptChoices.IsFocused && !HostPromptChoices.IsDropDownOpen))
         {
             e.Handled = true;

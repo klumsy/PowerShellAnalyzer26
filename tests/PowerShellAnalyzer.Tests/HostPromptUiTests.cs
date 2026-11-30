@@ -68,6 +68,42 @@ public sealed class HostPromptUiTests
     }
 
     [AvaloniaTheory]
+    [InlineData(PhysicalKey.Enter)]
+    [InlineData(PhysicalKey.NumPadEnter)]
+    public async Task HeldEnterCannotAnswerThePromptItLaunchedOrTheNextPrompt(PhysicalKey enterKey)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var (card, input, command) = Controls(window);
+        var send = card.FindControl<Button>("HostPromptSend")!;
+
+        Assert.True(command.Focus());
+        runspace.CommandText = "$a = Read-Host -Prompt 'First answer'; $b = Read-Host -Prompt 'Second answer'; \"answers:$a/$b\"";
+        window.KeyPress(Key.Enter, RawInputModifiers.None, enterKey, null);
+        await UiTestHost.WaitForAsync(() => input.IsFocused && runspace.PendingHostPrompt?.Title == "First answer");
+
+        window.KeyPress(Key.Enter, RawInputModifiers.None, enterKey, null);
+        Assert.True(send.IsEnabled);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, enterKey, null);
+        Assert.True(send.IsEnabled);
+
+        window.KeyTextInput("first");
+        window.KeyPress(Key.Enter, RawInputModifiers.None, enterKey, null);
+        await UiTestHost.WaitForAsync(() => input.IsFocused && runspace.PendingHostPrompt?.Title == "Second answer");
+
+        window.KeyPress(Key.Enter, RawInputModifiers.None, enterKey, null);
+        Assert.True(send.IsEnabled);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, enterKey, null);
+        Assert.True(send.IsEnabled);
+
+        window.KeyTextInput("second");
+        Press(window, Key.Enter, enterKey);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !card.IsVisible &&
+            runspace.ConsoleTranscript.Contains("answers:first/second", StringComparison.Ordinal));
+    }
+
+    [AvaloniaTheory]
     [InlineData(-1)]
     [InlineData(0)]
     public async Task ChoiceRequiresDeliberateSelectionAndASeparatePromptCanBeStopped(int suggested)
@@ -89,8 +125,12 @@ public sealed class HostPromptUiTests
         Assert.Equal(suggested == -1 ? "Select an option" : "Default: Yes", choices.PlaceholderText);
         Assert.False(send.IsEnabled);
         Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.True(choices.IsDropDownOpen);
+        Assert.Equal(-1, choices.SelectedIndex);
         Assert.Equal(HostPromptKind.Choice, runspace.PendingHostPrompt?.Kind);
         Assert.True(runspace.IsBusy);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.False(choices.IsDropDownOpen);
         Press(window, Key.Down, PhysicalKey.ArrowDown);
         Press(window, Key.Down, PhysicalKey.ArrowDown);
         Assert.Equal(1, choices.SelectedIndex);

@@ -1527,6 +1527,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
+    private long _executionDeliverySequence;
+
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null)
     {
         Interlocked.Increment(ref _sourceRunIntent);
@@ -1536,10 +1538,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
         runspace.LastExecutionScriptText = request.ScriptText;
+        var deliveryId = Interlocked.Increment(ref _executionDeliverySequence);
         var reader = await runspace.Session.ExecuteAsync(request with { AllowHostInteraction = true }).ConfigureAwait(false);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            if (deliveryId < runspace.ExecutionDeliveryId)
+            {
+                return;
+            }
+
+            // Invocation is serialized by the runspace, but the old event reader may still be draining.
+            runspace.ExecutionDeliveryId = deliveryId;
+            runspace.PendingHostPrompt = null;
             BeginTranscriptCommandBlock(runspace, request.ScriptText);
             runspace.IsBusy = true;
             runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
@@ -1550,10 +1561,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
         });
 
-        _ = Task.Run(() => ConsumeEventsAsync(runspace, reader));
+        _ = Task.Run(() => ConsumeEventsAsync(runspace, deliveryId, reader));
     }
 
-    private async Task ConsumeEventsAsync(RunspaceTabViewModel runspace, ChannelReader<SessionEvent> reader)
+    private async Task ConsumeEventsAsync(RunspaceTabViewModel runspace, long deliveryId, ChannelReader<SessionEvent> reader)
     {
         var batch = new List<SessionEvent>(EventBatchSize);
         var batchAge = new Stopwatch();
@@ -1569,7 +1580,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 if (remaining <= TimeSpan.Zero ||
                     await Task.WhenAny(pendingRead, Task.Delay(remaining)).ConfigureAwait(false) != pendingRead)
                 {
-                    await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
+                    await FlushEventBatchAsync(runspace, deliveryId, batch).ConfigureAwait(false);
                 }
 
                 available = new ValueTask<bool>(pendingRead);
@@ -1592,18 +1603,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     batchAge.Elapsed >= EventBatchInterval ||
                     IsSessionEventBoundary(sessionEvent))
                 {
-                    await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
+                    await FlushEventBatchAsync(runspace, deliveryId, batch).ConfigureAwait(false);
                 }
             }
         }
 
         if (batch.Count > 0)
         {
-            await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
+            await FlushEventBatchAsync(runspace, deliveryId, batch).ConfigureAwait(false);
         }
     }
 
-    private async Task FlushEventBatchAsync(RunspaceTabViewModel runspace, List<SessionEvent> batch)
+    private async Task FlushEventBatchAsync(RunspaceTabViewModel runspace, long deliveryId, List<SessionEvent> batch)
     {
         if (batch.Count == 0)
         {
@@ -1621,7 +1632,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 if (!_isDisposing)
                 {
-                    ApplyEventBatch(runspace, pending);
+                    ApplyEventBatch(runspace, deliveryId, pending);
                 }
             }, priority);
         }
@@ -1631,7 +1642,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent or
             DebuggerCommandStartedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent or HostPromptRequestedEvent or HostPromptClosedEvent;
 
-    private void ApplyEventBatch(RunspaceTabViewModel runspace, IReadOnlyList<SessionEvent> sessionEvents)
+    private void ApplyEventBatch(RunspaceTabViewModel runspace, long deliveryId, IReadOnlyList<SessionEvent> sessionEvents)
     {
         var transcriptBuilder = new StringBuilder();
         var pendingOutputs = new List<OutputReceivedEvent>();
@@ -1735,7 +1746,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 default:
                     FlushPendingOutputs();
-                    ApplyEvent(runspace, sessionEvent, transcriptBuilder);
+                    ApplyEvent(runspace, deliveryId, sessionEvent, transcriptBuilder);
                     break;
             }
         }
@@ -1754,8 +1765,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         UpdateCommandStates();
     }
 
-    private void ApplyEvent(RunspaceTabViewModel runspace, SessionEvent sessionEvent, StringBuilder transcriptBuilder)
+    private void ApplyEvent(RunspaceTabViewModel runspace, long deliveryId, SessionEvent sessionEvent, StringBuilder transcriptBuilder)
     {
+        if (deliveryId != runspace.ExecutionDeliveryId && sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or
+            HostPromptRequestedEvent or HostPromptClosedEvent)
+        {
+            return;
+        }
+
         switch (sessionEvent)
         {
             case HostPromptRequestedEvent prompt:
