@@ -115,12 +115,17 @@ public partial class BreakpointsWindow : Window
 
     private async void OnEditConditionClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel { SelectedRunspace: { CanManageBreakpoints: true } runspace } viewModel &&
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { CanEditBreakpointActions: true } runspace } viewModel &&
             BreakpointGrid.SelectedItem is BreakpointViewModel { CanEditCondition: true } breakpoint &&
             runspace.Breakpoints.Contains(breakpoint))
         {
+            if (viewModel.CaptureBreakpointEditContext(runspace) is not { } context)
+            {
+                runspace.StatusText = MainWindowViewModel.BreakpointEditorContextChanged;
+                return;
+            }
             var dialog = new BreakpointConditionWindow(runspace, breakpoint,
-                (expression, hits) => viewModel.ApplyBreakpointPolicyAsync(runspace, breakpoint, expression, hits));
+                (expression, hits) => viewModel.ApplyBreakpointPolicyAsync(runspace, breakpoint, expression, hits, context));
             await dialog.ShowDialog(this);
             if (IsVisible)
             {
@@ -131,12 +136,17 @@ public partial class BreakpointsWindow : Window
 
     private async void OnEditTracepointClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel { SelectedRunspace: { CanManageBreakpoints: true } runspace } viewModel &&
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { CanEditBreakpointActions: true } runspace } viewModel &&
             BreakpointGrid.SelectedItem is BreakpointViewModel { CanEditTracepoint: true } breakpoint &&
             runspace.Breakpoints.Contains(breakpoint))
         {
+            if (viewModel.CaptureBreakpointEditContext(runspace) is not { } context)
+            {
+                runspace.StatusText = MainWindowViewModel.BreakpointEditorContextChanged;
+                return;
+            }
             var dialog = new TracepointWindow(runspace, breakpoint,
-                tracepoint => viewModel.ApplyBreakpointTracepointAsync(runspace, breakpoint, tracepoint));
+                tracepoint => viewModel.ApplyBreakpointTracepointAsync(runspace, breakpoint, tracepoint, context));
             await dialog.ShowDialog(this);
             if (IsVisible && !EditTracepointButton.Focus())
             {

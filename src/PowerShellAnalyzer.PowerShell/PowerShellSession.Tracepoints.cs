@@ -18,6 +18,10 @@ public sealed partial class PowerShellSession
         int breakpointId, TracepointInfo? tracepoint, CancellationToken cancellationToken = default) =>
         RunBreakpointOperationAsync(() => SetLineBreakpointTracepoint(breakpointId, tracepoint), cancellationToken);
 
+    public Task<bool> TrySetLineBreakpointTracepointAsync(int breakpointId, TracepointInfo? tracepoint,
+        BreakpointEditContext context, CancellationToken cancellationToken = default) =>
+        TryEditBreakpointAsync(() => SetLineBreakpointTracepoint(breakpointId, tracepoint), context, cancellationToken);
+
     private bool SetLineBreakpointTracepoint(int breakpointId, TracepointInfo? tracepoint)
     {
         if (_runspace.Debugger.GetBreakpoint(breakpointId) is not LineBreakpoint breakpoint)

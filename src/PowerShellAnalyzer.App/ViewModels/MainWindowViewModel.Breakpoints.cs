@@ -6,6 +6,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    internal const string BreakpointEditorContextChanged = "The breakpoint or its debugger context changed. Close and reopen this editor.";
+
     public IAsyncRelayCommand<BreakpointViewModel?> ToggleBreakpointEnabledCommand { get; }
 
     public IAsyncRelayCommand ToggleWorkspaceBreakpointMuteCommand { get; }
@@ -14,10 +16,7 @@ public sealed partial class MainWindowViewModel
 
     private bool CanToggleLineBreakpoint() =>
         !_documentFileOperationInProgress && SelectedDocument is not null &&
-        SelectedRunspace is { IsUpdatingReloadedBreakpoints: false, IsWatchResumePending: false } runspace &&
-        (runspace.IsDebuggerStopped
-            ? runspace.CurrentDebuggerStop is { StopId: > 0, IsAttachedRunspace: false }
-            : !runspace.IsBusy && runspace.CurrentDebuggerStop is null);
+        SelectedRunspace is { IsUpdatingReloadedBreakpoints: false, CanEditBreakpointActions: true };
 
     private bool CanToggleWorkspaceBreakpointMute() => !_isDisposing &&
         SelectedRunspace is { IsBusy: false, IsDebuggerStopped: false, IsUpdatingReloadedBreakpoints: false };
@@ -122,17 +121,27 @@ public sealed partial class MainWindowViewModel
         RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition) =>
         ApplyBreakpointPolicyAsync(runspace, breakpoint, condition, breakpoint.HitFilter);
 
+    internal BreakpointEditContext? CaptureBreakpointEditContext(RunspaceTabViewModel runspace) =>
+        !_isDisposing && Runspaces.Contains(runspace) && runspace.CanEditBreakpointActions
+            ? runspace.Session.CaptureBreakpointEditContext(runspace.CurrentDebuggerStop?.StopId)
+            : null;
+
+    internal Task<string?> ApplyBreakpointPolicyAsync(
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition, BreakpointHitFilter? hitFilter) =>
+        ApplyBreakpointPolicyAsync(runspace, breakpoint, condition, hitFilter, CaptureBreakpointEditContext(runspace));
+
     internal async Task<string?> ApplyBreakpointPolicyAsync(
-        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition, BreakpointHitFilter? hitFilter)
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition, BreakpointHitFilter? hitFilter,
+        BreakpointEditContext? context)
     {
         if (!Runspaces.Contains(runspace) || !runspace.Breakpoints.Contains(breakpoint))
         {
             return "That breakpoint no longer exists.";
         }
 
-        if (!runspace.CanManageBreakpoints)
+        if (_isDisposing || !runspace.CanEditBreakpointActions || context is null)
         {
-            return "Pause or finish the script before changing breakpoints.";
+            return BreakpointEditorContextChanged;
         }
 
         if (breakpoint.IsTracepoint)
@@ -143,9 +152,9 @@ public sealed partial class MainWindowViewModel
         try
         {
             var usesHitFilter = hitFilter is not null || breakpoint.HitFilter is not null;
-            if (!await runspace.Session.SetLineBreakpointPolicyAsync(breakpoint.Id, condition, hitFilter).ConfigureAwait(false))
+            if (!await runspace.Session.TrySetLineBreakpointPolicyAsync(breakpoint.Id, condition, hitFilter, context).ConfigureAwait(false))
             {
-                return "That breakpoint no longer exists.";
+                return BreakpointEditorContextChanged;
             }
 
             var action = string.IsNullOrWhiteSpace(condition) ? "cleared" : "updated";
@@ -160,16 +169,20 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    internal Task<string?> ApplyBreakpointTracepointAsync(
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, TracepointInfo? tracepoint) =>
+        ApplyBreakpointTracepointAsync(runspace, breakpoint, tracepoint, CaptureBreakpointEditContext(runspace));
+
     internal async Task<string?> ApplyBreakpointTracepointAsync(
-        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, TracepointInfo? tracepoint)
+        RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, TracepointInfo? tracepoint, BreakpointEditContext? context)
     {
         if (!Runspaces.Contains(runspace) || !runspace.Breakpoints.Contains(breakpoint))
         {
             return "That breakpoint no longer exists.";
         }
-        if (!runspace.CanManageBreakpoints)
+        if (_isDisposing || !runspace.CanEditBreakpointActions || context is null)
         {
-            return "Pause or finish the script before changing breakpoints.";
+            return BreakpointEditorContextChanged;
         }
         if (!breakpoint.CanEditTracepoint)
         {
@@ -178,9 +191,9 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            if (!await runspace.Session.SetLineBreakpointTracepointAsync(breakpoint.Id, tracepoint).ConfigureAwait(false))
+            if (!await runspace.Session.TrySetLineBreakpointTracepointAsync(breakpoint.Id, tracepoint, context).ConfigureAwait(false))
             {
-                return "That breakpoint no longer exists.";
+                return BreakpointEditorContextChanged;
             }
 
             var message = tracepoint is null

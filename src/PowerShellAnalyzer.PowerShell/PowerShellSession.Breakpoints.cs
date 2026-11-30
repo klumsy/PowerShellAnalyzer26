@@ -98,8 +98,15 @@ public sealed partial class PowerShellSession
 
     public Task<bool> SetLineBreakpointPolicyAsync(int breakpointId, string? condition, BreakpointHitFilter? hitFilter,
         CancellationToken cancellationToken = default) =>
-        RunBreakpointOperationAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is LineBreakpoint breakpoint &&
-            SetLineBreakpointPolicy(breakpoint, condition, hitFilter), cancellationToken);
+        RunBreakpointOperationAsync(() => SetLineBreakpointPolicy(breakpointId, condition, hitFilter), cancellationToken);
+
+    public Task<bool> TrySetLineBreakpointPolicyAsync(int breakpointId, string? condition, BreakpointHitFilter? hitFilter,
+        BreakpointEditContext context, CancellationToken cancellationToken = default) =>
+        TryEditBreakpointAsync(() => SetLineBreakpointPolicy(breakpointId, condition, hitFilter), context, cancellationToken);
+
+    private bool SetLineBreakpointPolicy(int breakpointId, string? condition, BreakpointHitFilter? hitFilter) =>
+        _runspace.Debugger.GetBreakpoint(breakpointId) is LineBreakpoint breakpoint &&
+        SetLineBreakpointPolicy(breakpoint, condition, hitFilter);
 
     private bool SetLineBreakpointPolicy(LineBreakpoint breakpoint, string? condition, BreakpointHitFilter? hitFilter)
     {

@@ -6,22 +6,50 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
+    private sealed record BreakpointEditAdmission(PowerShellSession Owner, long? StopId, long? IdleVersion)
+        : BreakpointEditContext;
+
     public Task<BreakpointInfo?> TryAddEditorLineBreakpointAsync(string sourcePath, int line, long? expectedStopId,
         bool deferBinding = false, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(line);
-        return TryEditEditorBreakpointAsync<BreakpointInfo?>(() => AddOwnedLineBreakpoint(sourcePath, line, 0, deferBinding),
+        return TryEditBreakpointAsync<BreakpointInfo?>(() => AddOwnedLineBreakpoint(sourcePath, line, 0, deferBinding),
             expectedStopId, cancellationToken);
     }
 
     public Task<bool> TryRemoveEditorLineBreakpointAsync(int breakpointId, long? expectedStopId,
         CancellationToken cancellationToken = default) =>
-        TryEditEditorBreakpointAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is LineBreakpoint native &&
+        TryEditBreakpointAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is LineBreakpoint native &&
             GetWorkspaceBreakpointState(native) is not null && _runspace.Debugger.RemoveBreakpoint(native),
             expectedStopId, cancellationToken);
 
-    private async Task<T> TryEditEditorBreakpointAsync<T>(Func<T> edit, long? expectedStopId, CancellationToken cancellationToken)
+    public BreakpointEditContext? CaptureBreakpointEditContext(long? expectedStopId)
+    {
+        if (expectedStopId is { } stopId)
+        {
+            lock (_debugSync)
+            {
+                return IsExpectedLocalBreakpointStop(stopId) ? new BreakpointEditAdmission(this, stopId, null) : null;
+            }
+        }
+
+        lock (_pipelineSync)
+        {
+            return _disposed || _executionRequests != 0 ? null : new BreakpointEditAdmission(this, null, _executionRequestVersion);
+        }
+    }
+
+    private Task<bool> TryEditBreakpointAsync(Func<bool> edit, BreakpointEditContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return context is BreakpointEditAdmission admission && ReferenceEquals(admission.Owner, this)
+            ? TryEditBreakpointAsync(edit, admission.StopId, cancellationToken, admission.IdleVersion)
+            : Task.FromResult(false);
+    }
+
+    private async Task<T> TryEditBreakpointAsync<T>(Func<T> edit, long? expectedStopId, CancellationToken cancellationToken,
+        long? expectedIdleVersion = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (expectedStopId is { } stopId)
@@ -29,7 +57,7 @@ public sealed partial class PowerShellSession
             Task<T>? request;
             lock (_debugSync)
             {
-                if (!IsExpectedEditorBreakpointStop(stopId))
+                if (!IsExpectedLocalBreakpointStop(stopId))
                 {
                     return default!;
                 }
@@ -42,7 +70,7 @@ public sealed partial class PowerShellSession
             {
                 lock (_debugSync)
                 {
-                    if (!IsExpectedEditorBreakpointStop(stopId))
+                    if (!IsExpectedLocalBreakpointStop(stopId))
                     {
                         return default!;
                     }
@@ -59,7 +87,7 @@ public sealed partial class PowerShellSession
         lock (_pipelineSync)
         {
             // A script can be waiting for the gate before it publishes _activePowerShell.
-            if (_disposed || _executionRequests != 0)
+            if (_disposed || _executionRequests != 0 || (expectedIdleVersion is { } version && version != _executionRequestVersion))
             {
                 return default!;
             }
@@ -93,7 +121,7 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private bool IsExpectedEditorBreakpointStop(long stopId) =>
+    private bool IsExpectedLocalBreakpointStop(long stopId) =>
         stopId > 0 && !_disposed && _debugResumeSource?.Task.IsCompleted == false &&
         _completionDebugStop is { IsAttachedRunspace: false } stop && stop.StopId == stopId;
 }

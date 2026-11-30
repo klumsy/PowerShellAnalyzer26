@@ -231,8 +231,18 @@ public sealed class TracepointManagerUiTests
         public List<(int Id, TracepointInfo? Tracepoint)> Requests { get; } = [];
         public ArgumentException? NextError { get; set; }
 
-        public Task<bool> SetLineBreakpointTracepointAsync(int breakpointId, TracepointInfo? tracepoint, CancellationToken cancellationToken = default)
+        private sealed record EditContext(ManagerSession Owner) : BreakpointEditContext;
+
+        public BreakpointEditContext? CaptureBreakpointEditContext(long? expectedStopId) =>
+            expectedStopId is null ? new EditContext(this) : null;
+
+        public Task<bool> TrySetLineBreakpointTracepointAsync(int breakpointId, TracepointInfo? tracepoint,
+            BreakpointEditContext context, CancellationToken cancellationToken = default)
         {
+            if (context is not EditContext edit || !ReferenceEquals(edit.Owner, this))
+            {
+                return Task.FromResult(false);
+            }
             Requests.Add((breakpointId, tracepoint));
             if (NextError is { } error)
             {

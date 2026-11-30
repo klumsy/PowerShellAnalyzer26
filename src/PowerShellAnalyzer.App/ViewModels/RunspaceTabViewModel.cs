@@ -135,7 +135,19 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     internal bool IsApplyingDebuggerStop { get; set; }
 
-    internal bool IsWatchResumePending { get; set; }
+    private bool _isWatchResumePending;
+    internal bool IsWatchResumePending
+    {
+        get => _isWatchResumePending;
+        set
+        {
+            if (_isWatchResumePending != value)
+            {
+                _isWatchResumePending = value;
+                OnPropertyChanged(nameof(CanEditBreakpointActions));
+            }
+        }
+    }
 
     public ObservableCollection<string> ActiveBreakpoints { get; } = [];
 
@@ -150,7 +162,20 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal Dictionary<int, TrackedSourceBreakpoint> SourceBreakpointAnchors { get; } = [];
     internal volatile bool IsUpdatingReloadedBreakpoints;
 
-    internal DebugStopInfo? CurrentDebuggerStop { get; set; }
+    private DebugStopInfo? _currentDebuggerStop;
+    internal DebugStopInfo? CurrentDebuggerStop
+    {
+        get => _currentDebuggerStop;
+        set
+        {
+            var wasEditable = CanEditBreakpointActions;
+            _currentDebuggerStop = value;
+            if (wasEditable != CanEditBreakpointActions)
+            {
+                OnPropertyChanged(nameof(CanEditBreakpointActions));
+            }
+        }
+    }
 
     private string _debuggerStopReason = string.Empty;
     public string DebuggerStopReason
@@ -832,6 +857,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _isBusy, value))
             {
                 OnPropertyChanged(nameof(CanManageBreakpoints));
+                OnPropertyChanged(nameof(CanEditBreakpointActions));
                 OnPropertyChanged(nameof(IsDebuggerRunning));
                 OnPropertyChanged(nameof(DebuggerStateSummary));
                 OnPropertyChanged(nameof(DebuggerFooterStatus));
@@ -840,6 +866,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     public bool CanManageBreakpoints => !IsBusy || IsDebuggerStopped;
+
+    public bool CanEditBreakpointActions => !IsWatchResumePending && (IsDebuggerStopped
+        ? CurrentDebuggerStop is { StopId: > 0, IsAttachedRunspace: false }
+        : !IsBusy && CurrentDebuggerStop is null);
 
     public bool IsDebuggerRunning => IsBusy && !IsDebuggerStopped;
 
@@ -868,6 +898,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _isDebuggerStopped, value))
             {
                 OnPropertyChanged(nameof(CanManageBreakpoints));
+                OnPropertyChanged(nameof(CanEditBreakpointActions));
                 OnPropertyChanged(nameof(IsDebuggerRunning));
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));

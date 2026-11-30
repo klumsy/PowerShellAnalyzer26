@@ -161,7 +161,7 @@
           <Button.IsEnabled>
             <MultiBinding Converter="{x:Static BoolConverters.And}">
               <MultiBinding.FallbackValue><sys:Boolean>False</sys:Boolean></MultiBinding.FallbackValue>
-              <Binding Path="SelectedRunspace.CanManageBreakpoints"/>
+              <Binding Path="SelectedRunspace.CanEditBreakpointActions"/>
               <Binding Path="#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanEditCondition"/>
             </MultiBinding>
           </Button.IsEnabled>
@@ -172,7 +172,7 @@
           <Button.IsEnabled>
             <MultiBinding Converter="{x:Static BoolConverters.And}">
               <MultiBinding.FallbackValue><sys:Boolean>False</sys:Boolean></MultiBinding.FallbackValue>
-              <Binding Path="SelectedRunspace.CanManageBreakpoints"/>
+              <Binding Path="SelectedRunspace.CanEditBreakpointActions"/>
               <Binding Path="#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanEditTracepoint"/>
             </MultiBinding>
           </Button.IsEnabled>
