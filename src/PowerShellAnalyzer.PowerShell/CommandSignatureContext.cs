@@ -174,7 +174,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         return new CommandSignatureContext(name.Value, command, caret, pendingArrayEnd, draftFunction);
     }
 
-    private static FunctionDefinitionAst? FindDraftFunction(
+    internal static FunctionDefinitionAst? FindDraftFunction(
         ScriptBlockAst script, CommandAst command, string name, Token[] tokens, ParseError[] errors)
     {
         var scopeNodes = EditorDraftScope.FindScopeNodes(script);

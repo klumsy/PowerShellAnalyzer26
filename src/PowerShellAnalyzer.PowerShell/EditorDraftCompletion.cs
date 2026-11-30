@@ -40,7 +40,7 @@ internal static class EditorDraftCompletion
 
         if (FindSlot(source, caret, script, tokens) is not { } slot)
         {
-            return complete(source, caret);
+            return WithEnumValues(complete(source, caret));
         }
 
         var scopeNodes = EditorDraftScope.FindScopeNodes(script);
@@ -50,6 +50,10 @@ internal static class EditorDraftCompletion
             // Let argument completers see the original source and run exactly once.
             // The SDK also falls back to plain name-only rows from its draft index.
             var native = complete(source, caret);
+            if (native.Length == 0)
+            {
+                return WithEnumValues(native);
+            }
             var names = allDefinitions.Select(CommandSignatureContext.UnqualifiedName).Where(slot.Matches).ToHashSet(Names);
             return names.Count == 0 ? native : native.Where(item => item.Kind != CompletionKind.Command ||
                 !names.Contains(item.ListItemText) || !Names.Equals(item.ListItemText, item.ToolTip) ||
@@ -144,6 +148,9 @@ internal static class EditorDraftCompletion
         }
 
         return draft.Count == 0 ? sdk : [.. sdk, .. draft];
+
+        CompletionItem[] WithEnumValues(CompletionItem[] native) => DraftEnumValueCompletion.CompleteIfMissing(
+            source, caret, native, script, tokens, errors, hasLiveCommand, cancellationToken);
 
         void Add(string text, string label, string details, CompletionKind kind)
         {

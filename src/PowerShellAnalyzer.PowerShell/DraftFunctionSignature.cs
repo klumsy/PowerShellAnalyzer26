@@ -25,11 +25,12 @@ internal sealed record DraftFunctionSignature(
         ["switch"] = nameof(SwitchParameter)
     };
 
-    public static DraftFunctionSignature? Read(FunctionDefinitionAst definition, CancellationToken cancellationToken) =>
-        Read(definition.Body, definition.Parameters, cancellationToken);
+    public static DraftFunctionSignature? Read(FunctionDefinitionAst definition, CancellationToken cancellationToken,
+        Func<TypeName, string?>? describeDeclaredType = null) =>
+        Read(definition.Body, definition.Parameters, cancellationToken, describeDeclaredType);
 
     public static DraftFunctionSignature? Read(ScriptBlockAst body, IEnumerable<ParameterAst>? inlineParameters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<TypeName, string?>? describeDeclaredType = null)
     {
         var paramBlock = body.ParamBlock;
         if (body.DynamicParamBlock is not null || body.Attributes.Count > 0 ||
@@ -72,7 +73,7 @@ internal sealed record DraftFunctionSignature(
         foreach (var ast in (paramBlock?.Parameters ?? inlineParameters) ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var parameter = ReadParameter(ast);
+            var parameter = ReadParameter(ast, describeDeclaredType);
             if (parameter is null || !spellings.Add(parameter.Name) || !parameter.Aliases.All(spellings.Add))
             {
                 return null;
@@ -145,7 +146,7 @@ internal sealed record DraftFunctionSignature(
         Cmdlet.CommonParameters.Concat(CommonParameterAliases)
             .Any(name => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
-    private static DeclaredParameter? ReadParameter(ParameterAst parameter)
+    private static DeclaredParameter? ReadParameter(ParameterAst parameter, Func<TypeName, string?>? describeDeclaredType)
     {
         var name = parameter.Name.VariablePath;
         if (!name.IsUnqualified || !IsLiteralDefault(parameter.DefaultValue))
@@ -160,7 +161,8 @@ internal sealed record DraftFunctionSignature(
         {
             switch (attribute)
             {
-                case TypeConstraintAst constraint when type is null && DescribeType(constraint.TypeName) is { } described:
+                case TypeConstraintAst constraint when type is null &&
+                    DescribeType(constraint.TypeName, describeDeclaredType) is { } described:
                     type = described;
                     break;
                 case AttributeAst declaration when IsAttribute(declaration, "Parameter") &&
@@ -238,10 +240,11 @@ internal sealed record DraftFunctionSignature(
     private static bool IsSimpleAlias(string value) => value.Length != 0 && char.IsLetter(value[0]) &&
         value.All(static ch => char.IsLetterOrDigit(ch) || ch is '_' or '-');
 
-    private static string? DescribeType(ITypeName typeName) => typeName switch
+    private static string? DescribeType(ITypeName typeName, Func<TypeName, string?>? describeDeclaredType) => typeName switch
     {
-        TypeName { AssemblyName: null or "" } simple when BuiltInTypes.TryGetValue(simple.Name, out var type) => type,
-        ArrayTypeName { Rank: 1, AssemblyName: null or "" } array when DescribeType(array.ElementType) is { } element
+        TypeName { AssemblyName: null or "" } simple =>
+            describeDeclaredType?.Invoke(simple) ?? BuiltInTypes.GetValueOrDefault(simple.Name),
+        ArrayTypeName { Rank: 1, AssemblyName: null or "" } array when DescribeType(array.ElementType, describeDeclaredType) is { } element
             => element + "[]",
         _ => null
     };
