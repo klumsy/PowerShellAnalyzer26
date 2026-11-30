@@ -13,7 +13,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     // intentionally conservative: it also rejects these spellings in comments/strings.
     // Using directives can separate the keywords with block comments or continuations.
     private static readonly Regex DiscoveryKeyword = new(
-        @"(?:^|[^\p{L}\p{Nd}_])(?:configuration(?:$|[^\p{L}\p{Nd}_])|using(?:\s|<#[\s\S]*?#>|`(?:\r\n?|\n))+(?:module|assembly))",
+        @"(?:^|[^\p{L}\p{Nd}_])(?:(?<variableName>configuration)(?:$|[^\p{L}\p{Nd}_])|using(?:\s|<#[\s\S]*?#>|`(?:\r\n?|\n))+(?:module|assembly))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // The public parser runs symbol resolution over the entire buffer, not just the caret expression.
@@ -53,7 +53,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
 
     public static CommandSignatureContext? Find(string source, int caret, bool includeDraft)
     {
-        if ((uint)caret > (uint)source.Length || DiscoveryKeyword.IsMatch(source))
+        if ((uint)caret > (uint)source.Length || MayDiscoverFromKeyword(source))
         {
             return null;
         }
@@ -84,7 +84,116 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     internal static bool CanParseWithoutDiscovery(string source) =>
         !MayDiscoverFromKeyword(source) && !MayProbeAssembly(source);
 
-    internal static bool MayDiscoverFromKeyword(string source) => DiscoveryKeyword.IsMatch(source);
+    internal static bool MayDiscoverFromKeyword(string source)
+    {
+        var verifiedThrough = 0;
+        for (var match = DiscoveryKeyword.Match(source); match.Success;)
+        {
+            var word = match.Groups["variableName"];
+            var dollar = word.Index - 1;
+            var end = word.Index + word.Length;
+            if (!word.Success || dollar < 0 || source[dollar] != '$' ||
+                !StartsLiteralVariable(source, dollar) ||
+                end < source.Length && source[end] is not (' ' or '\t' or '\r' or '\n' or '.' or ')' or '}' or ';' or ',' or '|') ||
+                !ReachesOrdinaryCode(source.AsSpan(0, dollar), verifiedThrough))
+            {
+                return true;
+            }
+
+            // Rescan the trailing delimiter: it can also introduce a real discovery keyword.
+            verifiedThrough = end;
+            match = DiscoveryKeyword.Match(source, end);
+        }
+        return false;
+    }
+
+    private static bool StartsLiteralVariable(string source, int offset)
+    {
+        if (StartsOrdinaryToken(source.AsSpan(), offset))
+        {
+            return true;
+        }
+
+        // A simple bracketed type can abut the variable at an expression start.
+        // Inside a command argument the same spelling can be a generic token.
+        if (source[offset - 1] != ']')
+        {
+            return false;
+        }
+        var type = offset - 2;
+        while (type >= 0 && (char.IsAsciiLetterOrDigit(source[type]) || source[type] is '.' or '_'))
+        {
+            type--;
+        }
+        if (type < 0 || source[type] != '[' || !char.IsAsciiLetter(source[type + 1]))
+        {
+            return false;
+        }
+        while (type > 0 && source[type - 1] is ' ' or '\t')
+        {
+            type--;
+        }
+        return type == 0 || source[type - 1] is '\r' or '\n' or '(' or '{' or ';';
+    }
+
+    private static bool StartsOrdinaryToken(ReadOnlySpan<char> source, int offset) =>
+        offset == 0 || source[offset - 1] is ' ' or '\t' or '\r' or '\n' or '(' or '{' or ';' or ',' or '|';
+
+    // A limited lexical proof, not a PowerShell parse. Only cross plain code, ordinary
+    // line comments and simple quoted literals to reach the dollar in code context.
+    private static bool ReachesOrdinaryCode(ReadOnlySpan<char> prefix, int cursor)
+    {
+        while (cursor < prefix.Length)
+        {
+            var start = cursor++;
+            var ch = prefix[start];
+            if (ch is not (>= ' ' and <= '~' or '\t' or '\r' or '\n') || ch == '`')
+            {
+                return false;
+            }
+            var rest = prefix[start..];
+            if (rest.StartsWith("<#", StringComparison.Ordinal) || rest.StartsWith("${", StringComparison.Ordinal) ||
+                rest.StartsWith("--%", StringComparison.Ordinal))
+            {
+                return false;
+            }
+            if (ch == '#')
+            {
+                var newline = rest.IndexOfAny('\r', '\n');
+                if (newline < 0 || !StartsOrdinaryToken(prefix, start) || rest.StartsWith("#requires", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+                cursor = start + newline + 1;
+            }
+            else if (ch is '\'' or '"' && (!StartsOrdinaryToken(prefix, start) || !SkipOrdinaryQuotedLiteral(prefix, ch, ref cursor)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool SkipOrdinaryQuotedLiteral(ReadOnlySpan<char> prefix, char quote, ref int cursor)
+    {
+        while (cursor < prefix.Length)
+        {
+            var ch = prefix[cursor++];
+            if (ch == quote)
+            {
+                if (cursor == prefix.Length || prefix[cursor] != quote)
+                {
+                    return true;
+                }
+                cursor++;
+            }
+            else if (ch is not (>= ' ' and <= '~' or '\t') || quote == '"' && ch is '$' or '`')
+            {
+                return false;
+            }
+        }
+        return false;
+    }
 
     internal static ScriptBlockAst? ParseWithoutDiscovery(string source) =>
         ParseWithoutDiscovery(source, out _, out _);
