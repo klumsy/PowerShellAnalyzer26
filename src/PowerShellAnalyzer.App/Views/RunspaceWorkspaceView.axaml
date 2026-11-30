@@ -445,6 +445,7 @@
                     <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.ResultSummaryText}"/>
                     <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
                     <TextBlock TextWrapping="Wrap" Text="Right-click a row or press Shift+F10 for row actions."/>
+                    <TextBlock TextWrapping="Wrap" Text="Right-click a grouped column header to choose which columns are shown."/>
                   </StackPanel>
                 </ToolTip.Tip>
               </TextBlock>
@@ -459,7 +460,7 @@
               <TreeDataGrid x:Name="ResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Grouped results"
-                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions. Alt+Left/Right resizes the focused column."
+                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions or column choices. Alt+Left/Right resizes the focused column."
                             Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>

@@ -6,7 +6,50 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class RunspaceTabViewModel
 {
     private const int MaxRememberedResultColumnWidths = 128;
+    private const int MaxHiddenResultColumns = 128;
     private readonly Dictionary<string, GridLength> _groupedResultColumnWidths = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _hiddenGroupedResultColumns = new(StringComparer.Ordinal);
+
+    internal string[] GetDisplayedGroupedResultColumns()
+    {
+        var displayed = VisibleResultColumns.Where(column => !_hiddenGroupedResultColumns.Contains(column)).ToArray();
+        // A different output schema can contain only names hidden in a prior result.
+        return displayed.Length == 0 && VisibleResultColumns.Count > 0 ? [VisibleResultColumns[0]] : displayed;
+    }
+
+    internal bool SetGroupedResultColumnVisible(string name, bool visible)
+    {
+        if (!VisibleResultColumns.Contains(name))
+        {
+            return false;
+        }
+
+        if (visible)
+        {
+            return _hiddenGroupedResultColumns.Remove(name);
+        }
+
+        if (_hiddenGroupedResultColumns.Contains(name) || GetDisplayedGroupedResultColumns().Length <= 1)
+        {
+            return false;
+        }
+
+        if (_hiddenGroupedResultColumns.Count == MaxHiddenResultColumns)
+        {
+            _hiddenGroupedResultColumns.Remove(_hiddenGroupedResultColumns.First());
+        }
+        return _hiddenGroupedResultColumns.Add(name);
+    }
+
+    internal bool ShowAllGroupedResultColumns()
+    {
+        if (_hiddenGroupedResultColumns.Count == 0)
+        {
+            return false;
+        }
+        _hiddenGroupedResultColumns.Clear();
+        return true;
+    }
 
     internal static GridLength DefaultResultColumnWidth(bool hierarchical, int index) =>
         new(hierarchical ? index switch { 0 => 0.8, 2 => 1.5, _ => 1 } : index == 0 ? 1.45 : 1, GridUnitType.Star);

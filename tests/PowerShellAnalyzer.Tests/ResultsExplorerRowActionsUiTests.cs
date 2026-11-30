@@ -131,8 +131,11 @@ public sealed class ResultsExplorerRowActionsUiTests
         Assert.True(second.IsSelected);
         var header = UiTestHost.FindRequiredDescendant<TreeDataGridColumnHeader>(grid);
         Click(window, header, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
         Assert.Null(first.ContextMenu);
         Assert.Null(second.ContextMenu);
+        grid.ContextMenu!.Close();
+        await UiTestHost.WaitForAsync(() => grid.ContextMenu is null);
         Click(window, first);
         runspace.GroupedResultsTreeSource.RowSelection.SelectedIndex = new IndexPath(1);
         Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);

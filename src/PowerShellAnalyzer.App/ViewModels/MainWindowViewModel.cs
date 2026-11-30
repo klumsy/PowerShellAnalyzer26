@@ -3981,11 +3981,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private IEnumerable<ResultTreeNodeViewModel> BuildResultTreeNodes(
         RunspaceTabViewModel runspace,
-        IReadOnlyList<ResultTableRow> sortedRows)
+        IReadOnlyList<ResultTableRow> sortedRows,
+        string firstColumn)
     {
-        var columnNames = runspace.VisibleResultColumns.ToArray();
-        var firstColumn = columnNames.FirstOrDefault() ?? "Result";
-
         if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
         {
             return sortedRows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));

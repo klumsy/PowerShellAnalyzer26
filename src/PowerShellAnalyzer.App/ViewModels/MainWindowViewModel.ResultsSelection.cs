@@ -308,6 +308,32 @@ public sealed partial class MainWindowViewModel
         runspace.ResultHistory.Dispose();
     }
 
+    internal void SetGroupedResultColumnVisible(RunspaceTabViewModel runspace, string name, bool visible)
+    {
+        if (CanChangeGroupedColumns(runspace) && runspace.SetGroupedResultColumnVisible(name, visible))
+        {
+            RefreshGroupedResultColumns(runspace);
+        }
+    }
+
+    internal void ShowAllGroupedResultColumns(RunspaceTabViewModel runspace)
+    {
+        if (CanChangeGroupedColumns(runspace) && runspace.ShowAllGroupedResultColumns())
+        {
+            RefreshGroupedResultColumns(runspace);
+        }
+    }
+
+    private bool CanChangeGroupedColumns(RunspaceTabViewModel runspace) =>
+        ReferenceEquals(SelectedRunspace, runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ResultsExplorer &&
+        runspace.ShowGroupedResults && runspace.VisibleResultRows.Count > 0;
+
+    private void RefreshGroupedResultColumns(RunspaceTabViewModel runspace)
+    {
+        RefreshGroupedResultsTree(runspace, runspace.VisibleResultRows);
+        ApplyActiveResultSelection(runspace, inspect: false);
+    }
+
     private void RefreshGroupedResultsTree(RunspaceTabViewModel runspace, IReadOnlyList<ResultTableRow> sortedRows)
     {
         var prior = runspace.GroupedResultsTreeSource;
@@ -320,9 +346,10 @@ public sealed partial class MainWindowViewModel
                 .Where(row => row.Model.IsGroup && row.IsExpanded)
                 .Select(row => row.Model.GroupKey).ToHashSet(StringComparer.Ordinal)
             : null;
-        var nodes = BuildResultTreeNodes(runspace, sortedRows).ToArray();
+        var displayed = runspace.GetDisplayedGroupedResultColumns();
+        var nodes = BuildResultTreeNodes(runspace, sortedRows, displayed.FirstOrDefault() ?? "Result").ToArray();
         runspace.RememberGroupedResultColumnWidths();
-        var source = CreateResultsTreeSource(runspace.VisibleResultColumns, nodes);
+        var source = CreateResultsTreeSource(displayed, nodes);
         runspace.RestoreGroupedResultColumnWidths(source.Columns);
         var selectedPath = default(IndexPath);
 
