@@ -59,20 +59,28 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public string DisplayTitle => IsDirty ? $"{Title}*" : Title;
 
+    internal event Action<string, string, IReadOnlyList<SourceTextEdit>?>? SourceTextEdited;
+
     public string Text
     {
         get => _text;
-        set
-        {
-            if (SetProperty(ref _text, value))
-            {
-                if (!IsDirty)
-                {
-                    IsDirty = true;
-                }
+        set => SetEditorText(value, null);
+    }
 
-                OnPropertyChanged(nameof(DisplayTitle));
+    internal void SetEditorText(string value, IReadOnlyList<SourceTextEdit>? edits)
+    {
+        if (!string.Equals(_text, value, StringComparison.Ordinal))
+        {
+            var previous = _text;
+            _text = value;
+            SourceTextEdited?.Invoke(previous, value, edits);
+            OnPropertyChanged(nameof(Text));
+            if (!IsDirty)
+            {
+                IsDirty = true;
             }
+
+            OnPropertyChanged(nameof(DisplayTitle));
         }
     }
 
@@ -113,6 +121,14 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         internal set => SetProperty(ref _disabledBreakpointLines, value);
     }
 
+    private IReadOnlyList<int> _pendingBreakpointLines = [];
+
+    public IReadOnlyList<int> PendingBreakpointLines
+    {
+        get => _pendingBreakpointLines;
+        internal set => SetProperty(ref _pendingBreakpointLines, value);
+    }
+
     public bool HasBreakpoints => BreakpointLines.Count > 0;
 
     public ObservableCollection<int> BookmarkLines { get; } = [];
@@ -129,6 +145,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             if (SetProperty(ref _currentExecutionLine, value))
             {
                 OnPropertyChanged(nameof(HasCurrentExecutionLine));
+                OnPropertyChanged(nameof(ShowDebuggerBanner));
                 OnPropertyChanged(nameof(StateSummary));
                 OnPropertyChanged(nameof(DebugLocationSummary));
             }
@@ -137,10 +154,28 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public bool HasCurrentExecutionLine => CurrentExecutionLine.HasValue;
 
+    private bool _executionSourceMismatch;
+    public bool ExecutionSourceMismatch
+    {
+        get => _executionSourceMismatch;
+        internal set
+        {
+            if (SetProperty(ref _executionSourceMismatch, value))
+            {
+                OnPropertyChanged(nameof(ShowDebuggerBanner));
+                OnPropertyChanged(nameof(DebugLocationSummary));
+            }
+        }
+    }
+
+    public bool ShowDebuggerBanner => ExecutionSourceMismatch || HasCurrentExecutionLine;
+
     internal void RevealDebuggerCaret() => OnPropertyChanged(nameof(CaretOffset));
 
     public string DebugLocationSummary =>
-        CurrentExecutionLine is int line
+        ExecutionSourceMismatch
+            ? "The editor has changed since this script started. The running source differs from this buffer."
+            : CurrentExecutionLine is int line
             ? $"Debugger stopped at line {line}. Use F10/F11/Shift+F11 or the debugger pane controls to continue."
             : "Debugger is not currently stopped in this document.";
 
@@ -237,10 +272,15 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     public void LoadPersistedText(string text, string? sourcePath = null)
     {
+        var previous = _text;
         _text = text;
         _sourcePath = sourcePath ?? _sourcePath;
         _workingCopyPath = null;
         _isDirty = false;
+        if (!string.Equals(previous, text, StringComparison.Ordinal))
+        {
+            SourceTextEdited?.Invoke(previous, text, null);
+        }
         OnPropertyChanged(nameof(Text));
         OnPropertyChanged(nameof(SourcePath));
         OnPropertyChanged(nameof(WorkingCopyPath));

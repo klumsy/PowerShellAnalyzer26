@@ -161,17 +161,60 @@ public sealed partial class MainWindowViewModel
 
     private void RefreshDebuggerExecutionMarker()
     {
-        var location = SelectedRunspace?.CurrentDebuggerStop is { } stop ? DebuggerSourceLocation.FromStop(stop) : null;
+        var stop = SelectedRunspace?.CurrentDebuggerStop;
+        var location = stop is not null ? DebuggerSourceLocation.FromStop(stop) : null;
         var document = location is { } source ? FindDocumentForPath(source.FilePath) : null;
         if (!ReferenceEquals(_executionMarkerDocument, document))
         {
-            _executionMarkerDocument?.CurrentExecutionLine = null;
+            if (_executionMarkerDocument is { } oldDocument)
+            {
+                oldDocument.CurrentExecutionLine = null;
+                oldDocument.ExecutionSourceMismatch = false;
+            }
             _executionMarkerDocument = document;
         }
 
-        if (document is not null)
+        if (document is not null && stop is not null && location is { } activeLocation)
         {
-            document.CurrentExecutionLine = location?.Line;
+            var matchingSource = SameDebuggerBuffer(stop, activeLocation, document);
+            document.CurrentExecutionLine = matchingSource ? activeLocation.Line : null;
+            document.ExecutionSourceMismatch = !matchingSource;
+        }
+    }
+
+    private static bool SameDebuggerBuffer(DebugStopInfo stop, DebuggerSourceLocation source,
+        DocumentTabViewModel document, DebugCallStackFrameInfo? selectedFrame = null)
+    {
+        var frame = selectedFrame ?? stop.CallStack.FirstOrDefault(item =>
+            item.Index == stop.ActiveFrameIndex && PathsEqual(item.ScriptPath, source.FilePath));
+        if (frame?.DataTips?.SourceText is not { } runningText || runningText == document.Text)
+        {
+            return true;
+        }
+
+        // A change below the invoked statement doesn't invalidate its coordinates.
+        return ThroughLine(runningText, source.Line).SequenceEqual(ThroughLine(document.Text, source.Line));
+
+        static ReadOnlySpan<char> ThroughLine(string text, int line)
+        {
+            var currentLine = 1;
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (text[i] is not ('\r' or '\n'))
+                {
+                    continue;
+                }
+                if (currentLine == line)
+                {
+                    return text.AsSpan(0, i);
+                }
+                if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+                {
+                    i++;
+                }
+                currentLine++;
+            }
+            return text.AsSpan();
         }
     }
 
@@ -241,6 +284,10 @@ public sealed partial class MainWindowViewModel
         {
             frame?.SetSourceAvailable(true);
             SelectedDocument = document;
+            if (!SameDebuggerBuffer(stop, source, document, frame?.FrameInfo))
+            {
+                return;
+            }
             var previousOffset = document.CaretOffset;
             MoveCaretToLine(document, source.Line, source.Column);
             if (document.CaretOffset == previousOffset)

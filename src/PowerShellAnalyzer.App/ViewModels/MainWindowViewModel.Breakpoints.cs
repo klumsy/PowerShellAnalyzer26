@@ -49,6 +49,11 @@ public sealed partial class MainWindowViewModel
 
     internal async Task<bool> GoToBreakpointAsync(LineBreakpointViewModel breakpoint)
     {
+        if (!breakpoint.CanNavigate)
+        {
+            return false;
+        }
+
         try
         {
             if (FindDocumentForPath(breakpoint.Path) is null)
@@ -99,6 +104,86 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    private void TrackDocumentBreakpoints(DocumentTabViewModel document)
+    {
+        foreach (var runspace in Runspaces)
+        {
+            foreach (var tracked in runspace.SourceBreakpointAnchors.Values.Where(item =>
+                         !Documents.Contains(item.Document) && PathsEqual(item.Document.SourcePath, document.SourcePath)))
+            {
+                if (tracked.Document.Text != document.Text)
+                {
+                    tracked.Anchor.Apply(tracked.Document.Text, document.Text,
+                        SourceTextEdit.Between(tracked.Document.Text, document.Text));
+                }
+                tracked.Document = document;
+            }
+        }
+
+        document.SourceTextEdited += (oldText, newText, edits) =>
+        {
+            if (document.ShowDebuggerBanner)
+            {
+                RefreshDebuggerExecutionMarker();
+            }
+            var owners = Runspaces.Select(runspace => (Runspace: runspace, Anchors: runspace.SourceBreakpointAnchors.Values
+                .Where(item => ReferenceEquals(item.Document, document)).ToArray()))
+                .Where(item => item.Anchors.Length > 0).ToArray();
+            if (owners.Length == 0)
+            {
+                return;
+            }
+
+            var changes = ComposeSourceEdits(oldText, newText, edits);
+            foreach (var (runspace, anchors) in owners)
+            {
+                foreach (var (before, after, edit) in changes)
+                {
+                    foreach (var tracked in anchors)
+                    {
+                        tracked.Anchor.Apply(before, after, edit);
+                    }
+                }
+                RefreshBreakpointDisplay(runspace);
+            }
+        };
+    }
+
+    private static IReadOnlyList<(string Before, string After, SourceTextEdit Edit)> ComposeSourceEdits(
+        string oldText, string newText, IReadOnlyList<SourceTextEdit>? edits)
+    {
+        if (edits is { Count: > 0 })
+        {
+            var text = oldText;
+            var changes = new List<(string, string, SourceTextEdit)>(edits.Count);
+            foreach (var edit in edits)
+            {
+                if (edit.Offset < 0 || edit.OldEnd > text.Length ||
+                    !text.AsSpan(edit.Offset, edit.Removed.Length).SequenceEqual(edit.Removed))
+                {
+                    break;
+                }
+                var next = string.Concat(text.AsSpan(0, edit.Offset), edit.Inserted, text.AsSpan(edit.OldEnd));
+                changes.Add((text, next, edit));
+                text = next;
+            }
+            if (changes.Count == edits.Count && text == newText)
+            {
+                return changes;
+            }
+        }
+        return [(oldText, newText, SourceTextEdit.Between(oldText, newText))];
+    }
+
+    private void RefreshDocumentBreakpointPaths(DocumentTabViewModel document)
+    {
+        foreach (var runspace in Runspaces.Where(runspace => runspace.SourceBreakpointAnchors.Values.Any(anchor =>
+                     ReferenceEquals(anchor.Document, document))))
+        {
+            RefreshBreakpointDisplay(runspace);
+        }
+    }
+
     private async Task PublishBreakpointChangeAsync(RunspaceTabViewModel runspace, string message)
     {
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -116,13 +201,18 @@ public sealed partial class MainWindowViewModel
     {
         var breakpoints = runspace.Session.GetBreakpointSnapshot()
             .Where(static breakpoint => breakpoint.Line > 0)
-            .OrderBy(static breakpoint => breakpoint.Path, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(static breakpoint => breakpoint.Line)
-            .ThenBy(static breakpoint => breakpoint.Column)
-            .ThenBy(static breakpoint => breakpoint.Id)
+            .Select(breakpoint => (Native: breakpoint, Anchor: runspace.SourceBreakpointAnchors.GetValueOrDefault(breakpoint.Id)))
+            .OrderBy(static entry => entry.Anchor?.TargetPath ?? entry.Native.Path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static entry => entry.Anchor is { } tracked ? tracked.Anchor.Line ?? int.MaxValue : entry.Native.Line)
+            .ThenBy(static entry => entry.Native.Column)
+            .ThenBy(static entry => entry.Native.Id)
             .ToArray();
 
-        var ids = breakpoints.Select(static breakpoint => breakpoint.Id).ToHashSet();
+        var ids = breakpoints.Select(static entry => entry.Native.Id).ToHashSet();
+        foreach (var id in runspace.SourceBreakpointAnchors.Keys.Where(id => !ids.Contains(id)).ToArray())
+        {
+            runspace.SourceBreakpointAnchors.Remove(id);
+        }
         var rows = runspace.LineBreakpoints;
         for (var i = rows.Count - 1; i >= 0; i--)
         {
@@ -134,19 +224,29 @@ public sealed partial class MainWindowViewModel
 
         for (var i = 0; i < breakpoints.Length; i++)
         {
-            var breakpoint = breakpoints[i];
-            if (i < rows.Count && rows[i].Id == breakpoint.Id)
+            var (breakpoint, tracked) = breakpoints[i];
+            var row = rows.FirstOrDefault(row => row.Id == breakpoint.Id);
+            if (row is null)
             {
-                rows[i].Update(breakpoint);
+                row = new LineBreakpointViewModel(breakpoint);
+                rows.Insert(i, row);
             }
             else
             {
-                rows.Insert(i, new LineBreakpointViewModel(breakpoint));
+                var index = rows.IndexOf(row);
+                if (index != i)
+                {
+                    rows.Move(index, i);
+                }
             }
+
+            var pending = tracked?.Anchor.Line is { } line && (line != breakpoint.Line ||
+                !PathsEqual(tracked.TargetPath, breakpoint.Path) || breakpoint.IsBindingSuppressed);
+            row.Update(breakpoint, tracked, pending);
         }
 
-        var labels = breakpoints.Select(static breakpoint =>
-            $"{Path.GetFileName(breakpoint.Path)}:{breakpoint.Line}{(breakpoint.Enabled ? "" : " (disabled)")}");
+        var labels = rows.Select(static breakpoint => $"{breakpoint.FileName}:{breakpoint.Location}" +
+            (breakpoint.IsPending ? " (pending)" : breakpoint.Enabled ? "" : " (disabled)"));
         if (!runspace.ActiveBreakpoints.SequenceEqual(labels))
         {
             runspace.ActiveBreakpoints.Clear();
@@ -158,15 +258,15 @@ public sealed partial class MainWindowViewModel
 
         if (ReferenceEquals(SelectedRunspace, runspace))
         {
-            ApplyBreakpointLinesToDocuments(breakpoints);
+            ApplyBreakpointLinesToDocuments(rows);
         }
     }
 
-    private void ApplyBreakpointLinesToDocuments(IReadOnlyList<BreakpointInfo> breakpoints)
+    private void ApplyBreakpointLinesToDocuments(IReadOnlyList<LineBreakpointViewModel> breakpoints)
     {
         foreach (var document in Documents)
         {
-            var lines = breakpoints.Where(breakpoint => IsBreakpointForDocument(document, breakpoint.Path))
+            var lines = breakpoints.Where(breakpoint => breakpoint.CanNavigate && IsBreakpointForDocument(document, breakpoint.Path))
                 .GroupBy(static breakpoint => breakpoint.Line)
                 .OrderBy(static group => group.Key)
                 .ToArray();
@@ -176,6 +276,12 @@ public sealed partial class MainWindowViewModel
             if (!document.DisabledBreakpointLines.SequenceEqual(disabled))
             {
                 document.DisabledBreakpointLines = disabled;
+            }
+
+            var pending = lines.Where(static group => group.All(static bp => bp.IsPending)).Select(static group => group.Key).ToArray();
+            if (!document.PendingBreakpointLines.SequenceEqual(pending))
+            {
+                document.PendingBreakpointLines = pending;
             }
 
             if (!document.BreakpointLines.SequenceEqual(lines.Select(static group => group.Key)))

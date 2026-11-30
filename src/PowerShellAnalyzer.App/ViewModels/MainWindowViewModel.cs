@@ -759,19 +759,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
-        if (runspace is null || document is null || (stepAtEntry && runspace.IsBusy))
+        if (runspace is null || document is null || runspace.IsBusy)
         {
             return;
         }
 
         var debugSourcePath = GetExecutableSourcePath(document);
+        var launchText = document.Text;
+        var targets = runspace.SourceBreakpointAnchors
+            .Where(entry => ReferenceEquals(entry.Value.Document, document))
+            .Select(entry => new LineBreakpointTarget(entry.Key, entry.Value.Anchor.Line))
+            .ToArray();
         string? fileTextOverride = null;
         if (string.IsNullOrWhiteSpace(document.SourcePath))
         {
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(debugSourcePath)!);
-                await File.WriteAllTextAsync(debugSourcePath, document.Text).ConfigureAwait(false);
+                await File.WriteAllTextAsync(debugSourcePath, launchText).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -781,7 +786,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else if (document.IsDirty)
         {
-            fileTextOverride = document.Text;
+            fileTextOverride = launchText;
         }
 
         var escapedPath = debugSourcePath.Replace("'", "''", StringComparison.Ordinal);
@@ -797,7 +802,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 AddToHistory: true,
                 StartInDebugger: true,
                 FileTextOverride: fileTextOverride,
-                StepAtEntry: stepAtEntry)).ConfigureAwait(false);
+                StepAtEntry: stepAtEntry,
+                LineBreakpointTargets: targets)).ConfigureAwait(false);
     }
 
     private async Task StartOrContinueDebugAsync()
@@ -856,13 +862,53 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var line = Math.Max(document.CaretLine, 1);
         try
         {
-            var sourcePath = runspace.CurrentDebuggerStop is { ScriptPath: var stoppedPath } && IsBreakpointForDocument(document, stoppedPath)
-                ? stoppedPath
-                : GetExecutableSourcePath(document);
-            var breakpoint = await runspace.Session.ToggleLineBreakpointAsync(sourcePath, line).ConfigureAwait(false);
-            await PublishBreakpointChangeAsync(runspace, breakpoint is null
-                ? $"Breakpoint removed from line {line}."
-                : $"Breakpoint set at line {line}.").ConfigureAwait(false);
+            var tracked = runspace.SourceBreakpointAnchors.FirstOrDefault(entry =>
+                ReferenceEquals(entry.Value.Document, document) && entry.Value.Anchor.Line == line);
+            if (tracked.Value is not null)
+            {
+                var removed = await runspace.Session.RemoveBreakpointAsync(tracked.Key).ConfigureAwait(false);
+                await PublishBreakpointChangeAsync(runspace, removed
+                    ? $"Breakpoint removed from line {line}." : "That breakpoint no longer exists.").ConfigureAwait(false);
+                return;
+            }
+
+            var text = document.Text;
+            if (SourceBreakpointAnchor.Create(text, line) is not { } anchor)
+            {
+                await PublishBreakpointChangeAsync(runspace, "Set a breakpoint on a source line with content.").ConfigureAwait(false);
+                return;
+            }
+
+            var stop = runspace.CurrentDebuggerStop;
+            var matchesStop = stop is not null && IsBreakpointForDocument(document, stop.ScriptPath);
+            if (runspace.IsDebuggerStopped &&
+                ((document.IsDirty && document.SourcePath is not null) ||
+                 (matchesStop && !stop!.CallStack.Any(frame => IsBreakpointForDocument(document, frame.ScriptPath) &&
+                     frame.DataTips?.SourceText == text))))
+            {
+                await PublishBreakpointChangeAsync(runspace,
+                    "Finish debugging before setting a breakpoint in edited source.").ConfigureAwait(false);
+                return;
+            }
+
+            var sourcePath = matchesStop ? stop!.ScriptPath : GetExecutableSourcePath(document);
+            if (runspace.Session.GetBreakpointSnapshot().Any(bp => bp.Line == line && bp.Column == 0 &&
+                PathsEqual(bp.Path, sourcePath) && !runspace.SourceBreakpointAnchors.ContainsKey(bp.Id)))
+            {
+                await PublishBreakpointChangeAsync(runspace, "Use Breakpoint Manager to change this existing breakpoint.").ConfigureAwait(false);
+                return;
+            }
+            var breakpoint = await runspace.Session.AddLineBreakpointAsync(sourcePath, line,
+                deferBinding: document.IsDirty && document.SourcePath is not null).ConfigureAwait(false);
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (text != document.Text)
+                {
+                    anchor.Apply(text, document.Text, SourceTextEdit.Between(text, document.Text));
+                }
+                runspace.SourceBreakpointAnchors[breakpoint.Id] = new(document, anchor);
+            });
+            await PublishBreakpointChangeAsync(runspace, $"Breakpoint set at line {line}.").ConfigureAwait(false);
         }
         catch (InvalidOperationException exception)
         {
@@ -2659,6 +2705,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private DocumentTabViewModel CreateDocumentTab(string title, string text, string? sourcePath = null)
     {
         var document = new DocumentTabViewModel(title, text, sourcePath);
+        TrackDocumentBreakpoints(document);
         document.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.SourcePath))
@@ -2669,6 +2716,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath) && ReferenceEquals(document, SelectedDocument))
             {
                 RevertSelectedDocumentCommand.NotifyCanExecuteChanged();
+            }
+            if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath))
+            {
+                RefreshDocumentBreakpointPaths(document);
             }
         };
 

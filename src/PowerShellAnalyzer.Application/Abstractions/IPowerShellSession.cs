@@ -45,6 +45,9 @@ public interface IPowerShellSession : IAsyncDisposable
         int column = 0,
         CancellationToken cancellationToken = default);
 
+    Task<BreakpointInfo> AddLineBreakpointAsync(
+        string sourcePath, int line, CancellationToken cancellationToken = default, bool deferBinding = false);
+
     IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot();
 
     Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default);

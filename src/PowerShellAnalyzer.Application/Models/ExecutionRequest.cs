@@ -8,4 +8,5 @@ public sealed record ExecutionRequest(
     bool AddToHistory = true,
     bool StartInDebugger = false,
     string? FileTextOverride = null,
-    bool StepAtEntry = false);
+    bool StepAtEntry = false,
+    IReadOnlyList<LineBreakpointTarget>? LineBreakpointTargets = null);

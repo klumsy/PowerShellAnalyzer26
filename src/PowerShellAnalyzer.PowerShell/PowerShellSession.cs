@@ -73,7 +73,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
             throw new ArgumentException("Stepping at entry requires a file execution.", nameof(request));
         }
 
-        if (request.FileTextOverride is not null || request.StepAtEntry)
+        if (request.LineBreakpointTargets is { Count: > 0 } && request.Kind != ExecutionKind.File)
+        {
+            throw new ArgumentException("Source breakpoint bindings require a file execution.", nameof(request));
+        }
+
+        if (request.FileTextOverride is not null || request.StepAtEntry || request.LineBreakpointTargets is { Count: > 0 })
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
         }
@@ -172,6 +177,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         _ = Task.Run(() => ProjectExecutionEventsAsync(channel.Reader, projected.Writer));
         _ = Task.Run(() =>
         {
+            IReadOnlyList<BreakpointInfo>? previousBindings = null;
             try
             {
                 using var entryCancellation = debuggerEntry is null ? default :
@@ -204,6 +210,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         return;
                     }
 
+                    if (request.LineBreakpointTargets is { Count: > 0 } targets)
+                    {
+                        if (request.FileTextOverride is not null)
+                        {
+                            previousBindings = CaptureTrackedLineBindings(targets);
+                        }
+                        BindTrackedLineBreakpoints(request.SourcePath!, targets);
+                    }
+
                     if (debuggerEntry is not null)
                     {
                         _runspace.Debugger.SetDebuggerStepMode(true);
@@ -232,6 +247,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
             finally
             {
                 _runspace.Debugger.SetDebuggerStepMode(false);
+
+                if (previousBindings is not null)
+                {
+                    try
+                    {
+                        RestoreTrackedLineBindings(previousBindings);
+                    }
+                    catch (Exception error)
+                    {
+                        errors.Add(error.Message);
+                        WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+                    }
+                }
 
                 FlushPendingConsoleBuffer();
 
@@ -696,9 +724,29 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return null;
             }
 
-            var breakpoint = _runspace.Debugger.SetLineBreakpoint(sourcePath, line, column, action: null);
-            return ToBreakpointInfo(breakpoint);
+            return AddOwnedLineBreakpoint(sourcePath, line, column);
         }, cancellationToken);
+    }
+
+    public Task<BreakpointInfo> AddLineBreakpointAsync(string sourcePath, int line, CancellationToken cancellationToken = default,
+        bool deferBinding = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(line);
+        return RunBreakpointOperationAsync(() => AddOwnedLineBreakpoint(sourcePath, line, 0, deferBinding), cancellationToken);
+    }
+
+    private BreakpointInfo AddOwnedLineBreakpoint(string sourcePath, int line, int column, bool deferBinding = false)
+    {
+        var breakpoint = _runspace.Debugger.SetLineBreakpoint(sourcePath, line, column, action: null);
+        _ownedLineBreakpoints.Add(breakpoint.Id);
+        if (deferBinding)
+        {
+            _suppressedLineBreakpoints[breakpoint.Id] = true;
+            HoldSuppressedLineBreakpoint(breakpoint);
+            PublishLineBreakpoint(breakpoint);
+        }
+        return ToBreakpointInfo(breakpoint);
     }
 
     public IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot()
@@ -710,9 +758,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     }
 
     public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) =>
-        RunBreakpointOperationAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is { } breakpoint &&
-            (enabled ? _runspace.Debugger.EnableBreakpoint(breakpoint) : _runspace.Debugger.DisableBreakpoint(breakpoint)) is not null,
-            cancellationToken);
+        RunBreakpointOperationAsync(() => SetBreakpointEnabled(breakpointId, enabled), cancellationToken);
 
     public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) =>
         RunBreakpointOperationAsync(() => _runspace.Debugger.GetBreakpoint(breakpointId) is { } breakpoint &&
@@ -1080,6 +1126,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
+        if (eventArgs.UpdateType == BreakpointUpdateType.Enabled && eventArgs.Breakpoint is LineBreakpoint line &&
+            _suppressedLineBreakpoints.ContainsKey(line.Id))
+        {
+            _suppressedLineBreakpoints[line.Id] = true;
+            HoldSuppressedLineBreakpoint(line);
+            PublishLineBreakpoint(line);
+            return;
+        }
+
         var breakpoint = ToBreakpointInfo(eventArgs.Breakpoint);
         var removed = eventArgs.UpdateType == BreakpointUpdateType.Removed;
         lock (_breakpointSync)
@@ -1087,6 +1142,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             if (removed)
             {
                 _breakpoints.Remove(breakpoint.Id);
+                _ownedLineBreakpoints.Remove(breakpoint.Id);
+                _suppressedLineBreakpoints.Remove(breakpoint.Id);
             }
             else
             {

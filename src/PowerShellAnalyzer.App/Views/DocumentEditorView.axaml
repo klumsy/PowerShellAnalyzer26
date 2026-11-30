@@ -162,7 +162,7 @@
       </Border>
 
       <Border x:Name="EditorDebugBanner" Grid.Row="3"
-              IsVisible="{Binding HasCurrentExecutionLine}"
+              IsVisible="{Binding ShowDebuggerBanner}"
               Padding="6,4"
               Background="#132235"
               BorderBrush="#1D4ED8"

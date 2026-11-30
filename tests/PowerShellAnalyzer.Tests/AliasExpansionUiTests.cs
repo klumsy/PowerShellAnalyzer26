@@ -263,6 +263,9 @@ public sealed class AliasExpansionUiTests
         public Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<BreakpointInfo?> ToggleLineBreakpointAsync(string sourcePath, int line, int column, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+        public Task<BreakpointInfo> AddLineBreakpointAsync(string sourcePath, int line, CancellationToken cancellationToken,
+            bool deferBinding) =>
+            throw new NotSupportedException();
         public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> SetLineBreakpointConditionAsync(int breakpointId, string? condition, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken) => throw new NotSupportedException();

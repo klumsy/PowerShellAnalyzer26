@@ -52,7 +52,7 @@
     <TextBlock Grid.Row="2" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" FontSize="11"/>
     <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
       <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
-              IsEnabled="{Binding #BreakpointGrid.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+              IsEnabled="{Binding #BreakpointGrid.((vm:LineBreakpointViewModel)SelectedItem).CanNavigate, FallbackValue=False}"/>
       <Button x:Name="EditBreakpointConditionButton" Classes="workbench" Content="Condition..." Click="OnEditConditionClick">
         <Button.IsEnabled>
           <MultiBinding Converter="{x:Static BoolConverters.And}">
