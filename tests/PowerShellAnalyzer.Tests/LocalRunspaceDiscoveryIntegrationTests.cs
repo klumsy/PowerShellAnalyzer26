@@ -97,4 +97,33 @@ public sealed class LocalRunspaceDiscoveryIntegrationTests
             gate.Release();
         }
     }
+
+    [Fact]
+    public async Task ASessionBeingDisposedIsNotAnAvailableOwner()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        var token = timeout.Token;
+        await using var manager = new PowerShellSessionManager(new ObjectInspectionService());
+        using var gate = new DebuggerPauseTestGate();
+        var session = await manager.CreateSessionAsync("retiring tab", token);
+        var id = Assert.IsType<Guid>(session.ActiveLocalRunspaceId);
+        _ = await session.ExecuteAsync(new ExecutionRequest(gate.Call), token);
+        await gate.Entered.WaitAsync(token);
+
+        var disposal = session.DisposeAsync().AsTask();
+        try
+        {
+            Assert.Null(session.ActiveLocalRunspaceId);
+            var row = Assert.Single(await manager.DiscoverLocalRunspacesAsync(token), row => row.InstanceId == id);
+            Assert.Equal(LocalRunspaceOwnership.ClosingTab, row.Ownership);
+            Assert.Equal("retiring tab", row.OwnerName);
+        }
+        finally
+        {
+            gate.Release();
+            await disposal.WaitAsync(token);
+        }
+        Assert.DoesNotContain(await manager.DiscoverLocalRunspacesAsync(token), row => row.InstanceId == id);
+    }
 }
