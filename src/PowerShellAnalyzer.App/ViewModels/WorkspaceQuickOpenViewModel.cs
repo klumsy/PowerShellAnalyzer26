@@ -20,12 +20,15 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         Func<string, CancellationToken, Task<bool>> open)
     {
         Root = root;
+        var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
+        WorkspaceName = string.IsNullOrEmpty(folderName) ? root : folderName;
         _discovery = discovery;
         _isCurrent = isCurrent;
         _open = open;
     }
 
     public string Root { get; }
+    public string WorkspaceName { get; }
     internal bool IsCurrent => _isCurrent();
 
     public string Query

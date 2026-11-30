@@ -9,8 +9,9 @@
   <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="6">
     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
       <TextBlock Text="Workspace files" FontWeight="SemiBold"/>
-      <TextBlock Grid.Column="1" Text="{Binding Root}" TextAlignment="Right" Opacity="0.72"
-                 FontSize="11" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"/>
+      <TextBlock x:Name="QuickOpenWorkspaceName" Grid.Column="1" Text="{Binding WorkspaceName}"
+                 TextAlignment="Right" Foreground="#AEBBCD" FontSize="11"
+                 TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"/>
     </Grid>
     <TextBox x:Name="QuickOpenQuery" Grid.Row="1" Classes="workbench-input" MaxLength="160"
              Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Type a file name or relative path"
@@ -18,7 +19,7 @@
              AutomationProperties.HelpText="Use Up and Down to select a file, Enter to open, or Escape to cancel."/>
     <ListBox x:Name="QuickOpenResults" Grid.Row="2" ItemsSource="{Binding Matches}"
              SelectedItem="{Binding SelectedFile, Mode=TwoWay}" DoubleTapped="OnResultDoubleTapped"
-             BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+             Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Matching workspace files">
       <ListBox.Styles>
         <Style Selector="ListBoxItem">

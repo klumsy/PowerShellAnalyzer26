@@ -74,6 +74,9 @@ public sealed class WorkspaceQuickOpenUiTests
         Assert.Equal(width, window.ClientSize.Width);
         Assert.InRange(dialog.ClientSize.Width, 380, 560);
         Assert.InRange(dialog.ClientSize.Height, 260, 360);
+        var scopeLabel = dialog.FindControl<TextBlock>("QuickOpenWorkspaceName")!;
+        Assert.Equal("automation-workspace", scopeLabel.Text);
+        Assert.Equal(model.Root, ToolTip.GetTip(scopeLabel));
         Assert.InRange(query.Bounds.Height, 24, 40);
         Assert.InRange(results.Bounds.Height, 140, 270);
         Assert.InRange(open.Bounds.Height, 22, 36);
