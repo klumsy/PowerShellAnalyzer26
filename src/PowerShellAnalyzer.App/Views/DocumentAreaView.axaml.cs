@@ -185,6 +185,14 @@ public partial class DocumentAreaView : UserControl
 
     public void UncommentActiveSelection() => GetActiveEditorView()?.UncommentSelection();
 
+    internal void ApplyOutlineAction(EditorOutlineAction action)
+    {
+        if (GetActiveEditorView() is { } editor && editor.ApplyOutlineAction(action))
+        {
+            editor.FocusEditor();
+        }
+    }
+
     internal Task ExpandActiveEditorAliasAsync() =>
         GetActiveEditorView() is { } editor && editor.FocusEditor()
             ? editor.ExpandAliasAtCaretAsync()

@@ -114,6 +114,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     internal DocumentOutline? Outline => _outline;
 
+    internal DocumentOutlineViewState? OutlineViewState { get; set; }
+
     internal void SetOutline(ScriptParseResult result) => SetProperty(ref _outline,
         new DocumentOutline(TextRevision, result.Folds, result.HasIncompleteInput), nameof(Outline));
 
@@ -344,3 +346,5 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 }
 
 internal sealed record DocumentOutline(long Revision, IReadOnlyList<ScriptFold> Folds, bool HasIncompleteInput);
+
+internal sealed record DocumentOutlineViewState(long Revision, IReadOnlySet<(int Offset, ScriptFoldKind Kind)> Collapsed);

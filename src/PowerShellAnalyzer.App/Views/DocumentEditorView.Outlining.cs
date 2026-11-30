@@ -1,5 +1,7 @@
+using Avalonia.Input;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Folding;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -8,13 +10,41 @@ public partial class DocumentEditorView
 {
     private FoldingManager? _foldingManager;
     private readonly List<(TextAnchor Start, ScriptFoldKind Kind)> _unresolvedCollapses = [];
+    private bool _restoreOutlineViewState = true;
 
-    private void InstallOutlining() => _foldingManager ??= FoldingManager.Install(Editor.TextArea);
+    private void InstallOutlining()
+    {
+        if (_foldingManager is null)
+        {
+            _foldingManager = FoldingManager.Install(Editor.TextArea);
+            if (Editor.TextArea.LeftMargins.OfType<FoldingMargin>().FirstOrDefault() is { } margin)
+            {
+                margin.FoldingMarkerBrush = EditorLineNumberBrush;
+                margin.FoldingMarkerBackgroundBrush = EditorCurrentLineBrush;
+                margin.SelectedFoldingMarkerBrush = EditorForegroundBrush;
+                margin.SelectedFoldingMarkerBackgroundBrush = EditorSelectionBrush;
+            }
+        }
+    }
 
     private void ResetOutline()
     {
         _foldingManager?.Clear();
         _unresolvedCollapses.Clear();
+        _restoreOutlineViewState = true;
+    }
+
+    private void StashOutlineViewState()
+    {
+        if (!_restoreOutlineViewState && _foldingManager is { } manager &&
+            _attachedDocument is { } document && Editor.Text == document.Text)
+        {
+            var collapsed = manager.AllFoldings.Where(static section => section.IsFolded)
+                .Select(section => (section.StartOffset, (ScriptFoldKind)section.Tag!)).ToHashSet();
+            collapsed.UnionWith(_unresolvedCollapses.Where(item => !item.Start.IsDeleted)
+                .Select(item => (item.Start.Offset, item.Kind)));
+            document.OutlineViewState = new(document.TextRevision, collapsed);
+        }
     }
 
     private void ApplyOutline()
@@ -31,6 +61,9 @@ public partial class DocumentEditorView
             .ToLookup(item => (item.Start.Offset, item.Kind));
         var retained = new HashSet<FoldingSection>();
         var restored = new HashSet<TextAnchor>();
+        var stashed = _restoreOutlineViewState && document.OutlineViewState is { } state && state.Revision == outline.Revision
+            ? state.Collapsed.ToHashSet() : null;
+        _restoreOutlineViewState = false;
 
         foreach (var fold in outline.Folds)
         {
@@ -45,6 +78,10 @@ public partial class DocumentEditorView
                 {
                     restored.Add(saved);
                     // Don't re-hide the code the user is editing.
+                    section.IsFolded = Editor.CaretOffset <= fold.StartOffset || Editor.CaretOffset >= fold.EndOffset;
+                }
+                else if (stashed?.Remove(key) == true)
+                {
                     section.IsFolded = Editor.CaretOffset <= fold.StartOffset || Editor.CaretOffset >= fold.EndOffset;
                 }
             }
@@ -70,12 +107,101 @@ public partial class DocumentEditorView
             {
                 // An unfinished quoted token can temporarily hide a real opener from the parser.
                 // Remember the choice, not a stale visible fold that could hide unrelated text.
-                var anchor = Editor.Document.CreateAnchor(old.StartOffset);
-                anchor.MovementType = AnchorMovementType.AfterInsertion;
-                _unresolvedCollapses.Add((anchor, (ScriptFoldKind)old.Tag!));
+                RememberUnresolvedCollapse(old.StartOffset, (ScriptFoldKind)old.Tag!);
             }
 
             manager.RemoveFolding(old);
+        }
+
+        if (outline.HasIncompleteInput && stashed is not null)
+        {
+            foreach (var (offset, kind) in stashed)
+            {
+                RememberUnresolvedCollapse(offset, kind);
+            }
+        }
+    }
+
+    private void RememberUnresolvedCollapse(int offset, ScriptFoldKind kind)
+    {
+        var anchor = Editor.Document.CreateAnchor(offset);
+        anchor.MovementType = AnchorMovementType.AfterInsertion;
+        _unresolvedCollapses.Add((anchor, kind));
+    }
+
+    private bool TryHandleOutlineKey(KeyEventArgs e)
+    {
+        if (e.Key != Key.J || e.KeyModifiers is not ((KeyModifiers.Control | KeyModifiers.Shift) or
+                                                    (KeyModifiers.Meta | KeyModifiers.Shift)))
+        {
+            return false;
+        }
+
+        e.Handled = true;
+        ApplyOutlineAction(EditorOutlineAction.ToggleAtCaret);
+        return true;
+    }
+
+    internal bool ApplyOutlineAction(EditorOutlineAction action)
+    {
+        if (_foldingManager is not { } manager || _attachedDocument is not { Outline: { } outline } document ||
+            outline.Revision != document.TextRevision || Editor.Text != document.Text)
+        {
+            return false;
+        }
+
+        if (action == EditorOutlineAction.ExpandAll)
+        {
+            _unresolvedCollapses.Clear();
+            foreach (var section in manager.AllFoldings)
+            {
+                section.IsFolded = false;
+            }
+            return true;
+        }
+
+        var caret = Editor.CaretOffset;
+        var containing = manager.GetFoldingsContaining(caret)
+            .Where(fold => caret < fold.EndOffset).OrderBy(fold => fold.StartOffset).ThenByDescending(fold => fold.EndOffset)
+            .ToArray();
+        if (action == EditorOutlineAction.CollapseAll)
+        {
+            EndEditorSnippet();
+            if (containing.FirstOrDefault() is { } outer)
+            {
+                MoveCaretOutOfFold(outer);
+            }
+            foreach (var section in manager.AllFoldings)
+            {
+                section.IsFolded = true;
+            }
+            return true;
+        }
+
+        // A caret can still belong to hidden text after mouse-folding. Reveal the visible ancestor first.
+        var target = containing.FirstOrDefault(fold => fold.IsFolded) ?? containing.MinBy(fold => fold.Length) ??
+            manager.GetNextFolding(caret);
+        if (target is null || (target.StartOffset > caret &&
+            target.StartOffset > Editor.Document.GetLineByOffset(caret).EndOffset))
+        {
+            return false;
+        }
+
+        EndEditorSnippet();
+        if (!target.IsFolded)
+        {
+            MoveCaretOutOfFold(target);
+        }
+        target.IsFolded = !target.IsFolded;
+        return true;
+    }
+
+    private void MoveCaretOutOfFold(FoldingSection fold)
+    {
+        if (Editor.CaretOffset > fold.StartOffset && Editor.CaretOffset < fold.EndOffset)
+        {
+            Editor.CaretOffset = fold.StartOffset;
+            Editor.Select(fold.StartOffset, 0);
         }
     }
 
@@ -106,4 +232,11 @@ public partial class DocumentEditorView
         Editor.CaretOffset = offset;
         Editor.ScrollTo(location.Line, location.Column);
     }
+}
+
+internal enum EditorOutlineAction
+{
+    ToggleAtCaret,
+    CollapseAll,
+    ExpandAll
 }

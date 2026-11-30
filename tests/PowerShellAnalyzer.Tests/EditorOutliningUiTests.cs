@@ -15,6 +15,108 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class EditorOutliningUiTests
 {
     [AvaloniaFact]
+    public async Task KeyboardTogglesTheInnermostFoldAndMenuActionsRestoreTheCaretAndKeepChoicesPerTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var first = Assert.Single(vm.Documents);
+        const string source = """
+            # Keyboard outline demo
+            #region @1 Reading sample
+            function Get-Reading {
+                $reading = @{
+                    Station = 'North Beacon'
+                    Sample = 42
+                }
+                $reading
+            }
+            #endregion
+
+            'End of sample'
+            """;
+        var editor = Editor(shell);
+        editor.Text = source;
+        await UiTestHost.WaitForAsync(() => Folds(editor).Length == 3);
+        var field = source.IndexOf("Station", StringComparison.Ordinal);
+        var table = Folds(editor)[2];
+        Assert.True(editor.TextArea.Focus());
+        editor.CaretOffset = field;
+        Press(shell, Key.J, PhysicalKey.J, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(4, Assert.Single(FoldedLines(editor)));
+        Assert.Equal(table.StartOffset, editor.CaretOffset);
+        Assert.Equal(source, editor.Text);
+        Press(shell, Key.J, PhysicalKey.J, RawInputModifiers.Meta | RawInputModifiers.Shift);
+        Assert.Empty(FoldedLines(editor));
+
+        // Collapsing from inside a nested block leaves the caret at a visible boundary.
+        editor.CaretOffset = field;
+        InvokeMenu("CollapseEditorFoldsMenuItem");
+        Assert.Equal(new[] { 2, 3, 4 }, FoldedLines(editor));
+        Assert.Equal(Folds(editor)[0].StartOffset, editor.CaretOffset);
+        await UiTestHost.WaitForAsync(() => IsLineVisible(editor, 2) && !IsLineVisible(editor, 5));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-folding-commands.png", shell.ContentRoot)));
+
+        vm.NewDocumentCommand.Execute(null);
+        var second = vm.SelectedDocument!;
+        Assert.NotSame(first, second);
+        second.Text = source;
+        await UiTestHost.WaitForAsync(() => Folds(Editor(shell)).Length == 3 && second.Outline?.Revision == second.TextRevision);
+        Assert.Empty(FoldedLines(Editor(shell)));
+        vm.SelectedDocument = first;
+        await UiTestHost.WaitForAsync(() => Folds(Editor(shell)).Length == 3 && FoldedLines(Editor(shell)).Length == 3);
+        editor = Editor(shell);
+        Assert.Equal(new[] { 2, 3, 4 }, FoldedLines(editor));
+        var caret = editor.CaretOffset;
+        InvokeMenu("ExpandEditorFoldsMenuItem");
+        Assert.Empty(FoldedLines(editor));
+        Assert.Equal(caret, editor.CaretOffset);
+        Assert.Equal(source, first.Text);
+
+        var command = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
+        Assert.True(command.Focus());
+        Press(shell, Key.J, PhysicalKey.J, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.True(command.IsFocused);
+        Assert.Empty(FoldedLines(editor));
+
+        void InvokeMenu(string name) => shell.Window.FindControl<MenuItem>(name)!
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    }
+
+    [AvaloniaFact]
+    public async Task SearchWrapsFromTheFirstCharacterAndRevealsAFoldedMatch()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var editor = Editor(shell);
+        editor.Text = """
+            A
+            #region Hidden
+            a
+            #endregion
+            """;
+        await UiTestHost.WaitForAsync(() => Folds(editor).Length == 1);
+        Assert.True(editor.TextArea.Focus());
+        editor.CaretOffset = 0;
+        var hiddenMatch = editor.Document.GetLineByNumber(3).Offset;
+        await ToggleFoldAsync(shell, editor, 2);
+        await UiTestHost.WaitForAsync(() => !IsLineVisible(editor, 3));
+
+        Press(shell, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        var find = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "FindTextBox");
+        await UiTestHost.WaitForAsync(() => find.IsFocused);
+        shell.Window.KeyTextInput("a");
+        ClickFind("FindNextButton");
+        Assert.Equal((0, "A"), (editor.SelectionStart, editor.SelectedText));
+        ClickFind("FindPreviousButton");
+        Assert.Equal((hiddenMatch, "a"), (editor.SelectionStart, editor.SelectedText));
+        await UiTestHost.WaitForAsync(() => IsLineVisible(editor, 3));
+        ClickFind("FindNextButton");
+        Assert.Equal((0, "A"), (editor.SelectionStart, editor.SelectedText));
+
+        void ClickFind(string name) => UiTestHost.FindRequiredDescendant<Button>(shell.Window, name)
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    [AvaloniaFact]
     public async Task GutterFoldsBlocksAndHotkeyRegionsAndKeepsCollapseChoicesThroughIncompleteTyping()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -60,6 +162,14 @@ public sealed class EditorOutliningUiTests
         Assert.Equal("\"" + complete, editor.Text);
         await UiTestHost.WaitForAsync(() => Folds(editor).Length == 0);
         Assert.NotEmpty(document.ParseIssues);
+        shell.ViewModel.NewDocumentCommand.Execute(null);
+        Assert.NotSame(document, shell.ViewModel.SelectedDocument);
+        await UiTestHost.WaitForAsync(() => Editor(shell).Text == string.Empty);
+        shell.ViewModel.SelectedDocument = document;
+        await UiTestHost.WaitForAsync(() => Editor(shell).Text == "\"" + complete);
+        editor = Editor(shell);
+        Assert.True(editor.TextArea.Focus());
+        editor.CaretOffset = 1;
         Press(shell, Key.Back, PhysicalKey.Backspace);
         Assert.Equal(complete, editor.Text);
         await UiTestHost.WaitForAsync(() => Folds(editor).Length == 3);
@@ -117,6 +227,11 @@ public sealed class EditorOutliningUiTests
             Assert.True(Volatile.Read(ref callbacks) > 0); // Positive control: F8 uses the default SDK parser.
             Assert.Equal(document.TextRevision, document.Outline?.Revision);
             Assert.Equal(new[] { "#region @1 example", "{...}" }, Folds(editor).Select(fold => fold.Title));
+            editor.Document.Insert(editor.Document.TextLength, "# change after F8");
+            shell.Window.FindControl<MenuItem>("CollapseEditorFoldsMenuItem")!
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Empty(FoldedLines(editor));
+            Assert.NotEqual(document.TextRevision, document.Outline?.Revision);
         }
         finally
         {

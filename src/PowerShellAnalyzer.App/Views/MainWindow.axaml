@@ -139,6 +139,14 @@
                 <MenuItem Header="Outdent Selection" Click="OnOutdentMenuItemClick" InputGesture="Shift+Tab"/>
                 <MenuItem Header="Comment Selection" Click="OnCommentMenuItemClick"/>
                 <MenuItem Header="Uncomment Selection" Click="OnUncommentMenuItemClick"/>
+                <MenuItem Header="Folding">
+                    <MenuItem x:Name="ToggleEditorFoldMenuItem" Header="Toggle Fold at Caret" InputGesture="Ctrl+Shift+J"
+                              Tag="{x:Static views:EditorOutlineAction.ToggleAtCaret}" Click="OnEditorOutlineMenuClick"/>
+                    <MenuItem x:Name="CollapseEditorFoldsMenuItem" Header="Collapse All"
+                              Tag="{x:Static views:EditorOutlineAction.CollapseAll}" Click="OnEditorOutlineMenuClick"/>
+                    <MenuItem x:Name="ExpandEditorFoldsMenuItem" Header="Expand All"
+                              Tag="{x:Static views:EditorOutlineAction.ExpandAll}" Click="OnEditorOutlineMenuClick"/>
+                </MenuItem>
                 <MenuItem x:Name="ExpandAliasMenuItem" Header="Expand Alias at Caret"
                           Click="OnExpandAliasMenuItemClick" InputGesture="Ctrl+Shift+L"/>
                 <MenuItem x:Name="AutoExpandAliasesMenuItem" Header="Auto-expand Aliases"

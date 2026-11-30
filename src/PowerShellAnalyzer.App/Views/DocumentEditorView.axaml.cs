@@ -74,6 +74,7 @@ public partial class DocumentEditorView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        StashOutlineViewState();
         EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
@@ -162,6 +163,7 @@ public partial class DocumentEditorView : UserControl
 
         if (_attachedDocument is not null)
         {
+            StashOutlineViewState();
             _attachedDocument.PropertyChanged -= OnAttachedDocumentPropertyChanged;
             _attachedDocument.DebuggerCaretRevealRequested -= RevealDebuggerCaret;
             _attachedDocument.BreakpointLines.CollectionChanged -= OnMarkerCollectionChanged;
@@ -544,7 +546,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!Editor.TextArea.IsFocused || TryHandleSnippetKey(e) || TryHandleDotSourcedDefinitionKey(e) ||
+        if (!Editor.TextArea.IsFocused || TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDotSourcedDefinitionKey(e) ||
             TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
             return;
@@ -1152,8 +1154,7 @@ public partial class DocumentEditorView : UserControl
 
         lineNumber = Math.Clamp(lineNumber, 1, Editor.Document.LineCount);
         var line = Editor.Document.GetLineByNumber(lineNumber);
-        Editor.CaretOffset = line.Offset;
-        Editor.ScrollTo(lineNumber, 1);
+        RevealOffset(line.Offset);
         GotoLineStatusText.Text = $"Moved to line {lineNumber}.";
         FocusEditor();
     }
@@ -1183,13 +1184,9 @@ public partial class DocumentEditorView : UserControl
         var comparison = StringComparison.OrdinalIgnoreCase;
         var selectionStart = Editor.SelectionStart;
         var selectionLength = Editor.SelectionLength;
-        var searchStart = forward
-            ? Math.Clamp(selectionStart + Math.Max(selectionLength, 0), 0, text.Length)
-            : Math.Clamp(selectionStart - 1, 0, text.Length);
-
         var matchIndex = forward
-            ? text.IndexOf(query, searchStart, comparison)
-            : text.LastIndexOf(query, searchStart, comparison);
+            ? text.IndexOf(query, selectionStart + selectionLength, comparison)
+            : text.AsSpan(0, selectionStart).LastIndexOf(query.AsSpan(), comparison);
 
         if (matchIndex < 0)
         {
@@ -1204,13 +1201,13 @@ public partial class DocumentEditorView : UserControl
             return false;
         }
 
+        RevealOffset(matchIndex);
         Editor.Select(matchIndex, query.Length);
         Editor.CaretOffset = matchIndex + query.Length;
         var line = Editor.Document?.GetLineByOffset(matchIndex);
         if (line is not null)
         {
             var column = matchIndex - line.Offset + 1;
-            Editor.ScrollTo(line.LineNumber, column);
             FindStatusText.Text = $"Line {line.LineNumber}, column {column}.";
         }
 
