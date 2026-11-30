@@ -1029,6 +1029,7 @@ public partial class DocumentEditorView : UserControl
 
         var offset = Math.Clamp(issue.StartOffset, 0, source.TextLength);
         RevealOffset(offset);
+        RevealDiagnosticSpan(source, offset, issue);
         document.ActiveParseIssue = issue;
 
         if (focusEditor)

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Input;
+using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.ViewModels;
@@ -9,6 +10,27 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class DocumentEditorView
 {
     private VisualLine? _diagnosticHoverLine;
+
+    private void RevealDiagnosticSpan(TextDocument source, int offset, ParseIssueViewModel issue)
+    {
+        var view = Editor.TextArea.TextView;
+        if (Editor.WordWrap || view.Bounds.Width <= 0 || view.Bounds.Height <= 0 ||
+            GetDiagnosticSpan(source.GetLineByOffset(offset), issue) is not { } span)
+        {
+            return;
+        }
+
+        view.EnsureVisualLines();
+        var start = view.GetVisualPosition(new TextViewPosition(source.GetLocation(span.Offset)), VisualYPosition.TextMiddle);
+        var end = view.GetVisualPosition(new TextViewPosition(source.GetLocation(span.EndOffset)), VisualYPosition.TextMiddle);
+        // Caret navigation can leave the first character just past the right edge.
+        // If the diagnostic is wider than the viewport, keep its start visible.
+        var margin = Math.Min(6, view.Bounds.Width / 8);
+        var left = Math.Max(0, start.X - margin);
+        var width = Math.Min(view.Bounds.Width, Math.Max(start.X + 1, end.X) + margin - left);
+        var top = Math.Max(0, start.Y - view.DefaultLineHeight / 2);
+        view.MakeVisible(new Rect(left, top, width, view.DefaultLineHeight));
+    }
 
     private bool TryShowDiagnosticHover(PointerEventArgs e)
     {

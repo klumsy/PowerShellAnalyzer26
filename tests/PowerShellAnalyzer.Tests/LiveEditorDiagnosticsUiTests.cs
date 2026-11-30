@@ -19,34 +19,50 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class LiveEditorDiagnosticsUiTests
 {
-    [AvaloniaFact]
-    public async Task NextIssueRevealsItsColumnEvenWhenTheLineExtendsPastTheViewport()
+    [AvaloniaTheory]
+    [InlineData(700)]
+    [InlineData(900)]
+    public async Task NextIssueRevealsTheUnderlinedTokenNotJustItsCaret(int width)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
-        shell.Window.Width = 900;
+        shell.Window.Width = width;
         var document = Assert.Single(shell.ViewModel.Documents);
         var editor = Find<TextEditor>(shell, "Editor");
         var view = editor.TextArea.TextView;
-        editor.Text = "$padding = '" + new string('a', 160) + "'; Write-Output @\nWrite-Output @";
+        editor.Text = "$padding = '" + new string('a', 128) + "'; Write-Output @; Write-Output @\nWrite-Output @";
         Assert.True(editor.TextArea.Focus());
-        await UiTestHost.WaitForAsync(() => document.ParseIssues.Count == 2 && view.VisualLinesValid);
+        await UiTestHost.WaitForAsync(() => document.ParseIssues.Count == 3 && view.VisualLinesValid);
         var offscreen = document.ParseIssues[0];
-        var nearby = document.ParseIssues[1];
-        Assert.True(Position(offscreen).X >= view.Bounds.Width);
+        Assert.True(Position(offscreen.StartOffset).X >= view.Bounds.Width);
 
-        Click(Find<Button>(shell, "NextParseIssueButton"));
-        Assert.Same(offscreen, document.ActiveParseIssue);
-        Assert.Equal(offscreen.StartOffset, editor.CaretOffset);
-        await UiTestHost.WaitForAsync(() => view.VisualLinesValid && new Rect(view.Bounds.Size).Contains(Position(offscreen)));
-        Assert.True(view.HorizontalOffset > 0);
+        foreach (var issue in document.ParseIssues)
+        {
+            Click(Find<Button>(shell, "NextParseIssueButton"));
+            Assert.Same(issue, document.ActiveParseIssue);
+            Assert.Equal(issue.StartOffset, editor.CaretOffset);
+            await UiTestHost.WaitForAsync(() => view.VisualLinesValid && new Rect(view.Bounds.Size).Contains(Position(issue.StartOffset)));
+            var end = Position(Math.Max(issue.EndOffset, issue.StartOffset + 1));
+            Assert.True(end.X <= view.Bounds.Width,
+                $"Diagnostic ends at {end.X:F1} in a {view.Bounds.Width:F1}-DIP text viewport (line {issue.Line}, column {issue.Column}).");
+            if (ReferenceEquals(issue, offscreen))
+            {
+                Assert.True(view.HorizontalOffset > 0);
+                var start = Position(issue.StartOffset);
+                var overGlyph = new Point((start.X + end.X) / 2, start.Y);
+                shell.Window.MouseMove(view.TranslatePoint(overGlyph, shell.Window)!.Value);
+                await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants().OfType<TextBlock>().Any(text =>
+                    text.Name == "EditorDiagnosticTipText" && text.IsEffectivelyVisible && text.Text == issue.DisplayText));
+                Assert.Equal(issue.StartOffset, editor.CaretOffset);
+                if (width == 700)
+                {
+                    Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window,
+                        "editor-diagnostic-token-revealed-700.png", shell.ContentRoot)));
+                }
+            }
+        }
 
-        Click(Find<Button>(shell, "NextParseIssueButton"));
-        Assert.Same(nearby, document.ActiveParseIssue);
-        Assert.Equal(nearby.StartOffset, editor.CaretOffset);
-        await UiTestHost.WaitForAsync(() => view.VisualLinesValid && new Rect(view.Bounds.Size).Contains(Position(nearby)));
-
-        Point Position(ParseIssueViewModel issue) => view.GetVisualPosition(
-            new TextViewPosition(issue.Line, issue.Column), VisualYPosition.TextMiddle) - view.ScrollOffset;
+        Point Position(int offset) => view.GetVisualPosition(new TextViewPosition(editor.Document.GetLocation(offset)),
+            VisualYPosition.TextMiddle) - view.ScrollOffset;
     }
 
     [AvaloniaTheory]
