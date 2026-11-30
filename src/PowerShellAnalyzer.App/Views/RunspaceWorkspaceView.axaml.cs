@@ -275,7 +275,8 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnProviderSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ProviderItemViewModel> e)
     {
-        if (_trackedRunspace is null || _trackedProviderSource?.RowSelection?.SelectedItem is not ProviderItemViewModel item || item.IsPlaceholder)
+        if (_trackedRunspace is null || ReferenceEquals(_trackedProviderSource, _expandingProviderNavigationSource) ||
+            _trackedProviderSource?.RowSelection?.SelectedItem is not ProviderItemViewModel item || item.IsPlaceholder)
         {
             return;
         }
@@ -285,7 +286,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnProviderRowExpanded(object? sender, RowEventArgs<HierarchicalRow<ProviderItemViewModel>> e)
     {
-        if (_trackedRunspace is null)
+        if (_trackedRunspace is not { } runspace || !ReferenceEquals(sender, _trackedProviderSource))
         {
             return;
         }
@@ -297,7 +298,11 @@ public partial class RunspaceWorkspaceView : UserControl
         }
 
         item.IsExpanded = true;
-        _trackedRunspace.SelectedProvider = item;
+        if (!ReferenceEquals(sender, _expandingProviderNavigationSource) &&
+            ReferenceEquals(_trackedRunspace, runspace) && ReferenceEquals(sender, _trackedProviderSource))
+        {
+            runspace.SelectedProvider = item;
+        }
     }
 
     private static void OnProviderRowCollapsed(object? sender, RowEventArgs<HierarchicalRow<ProviderItemViewModel>> e)

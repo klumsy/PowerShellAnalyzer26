@@ -12,6 +12,95 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ProviderChildrenGridUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ActivatingChildFolderRevealsAndSelectsItsTreeRowAt800Dip(bool pointer)
+    {
+        var root = Directory.CreateTempSubdirectory("psa-provider-navigation-");
+        try
+        {
+            var nested = root.CreateSubdirectory("Nested");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "child.ps1"), "# nested child", TestContext.Current.CancellationToken);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var window = shell.Window;
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            window.Width = 800;
+            window.Height = 700;
+            runspace.CommandText = $"New-PSDrive -Name Navigation -PSProvider FileSystem -Root '{root.FullName.Replace("'", "''", StringComparison.Ordinal)}' -Scope Global | Out-Null";
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            await vm.RefreshProvidersCommand.ExecuteAsync(null);
+            var drive = Assert.Single(runspace.ProviderItems, item => item.Name == "Navigation");
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+            var childGrid = workspace.FindControl<DataGrid>("ProviderChildGrid")!;
+            var source = runspace.ProviderTreeSource!;
+            await UiTestHost.WaitForAsync(() => window.ClientSize.Width == 800 && TreeLabel(drive) is not null);
+            Click(TreeLabel(drive)!);
+            workspace.FindControl<TabControl>("ProviderDetailsTabs")!.SelectedIndex = 1;
+            await UiTestHost.WaitForAsync(() => childGrid.IsEffectivelyVisible && ChildLabel("Nested") is not null);
+            var child = Assert.Single(runspace.ProviderChildren);
+            Assert.Same(drive, runspace.SelectedProvider);
+            Assert.Same(drive, source.RowSelection!.SelectedItem);
+            Assert.False(drive.IsExpanded);
+            Assert.Null(TreeLabel(child));
+
+            if (pointer)
+            {
+                var label = ChildLabel("Nested")!;
+                Click(label);
+                Click(label);
+            }
+            else
+            {
+                Click(ChildLabel("Nested")!);
+                Assert.Same(child, runspace.SelectedProviderChild);
+                Assert.Same(drive, runspace.SelectedProvider);
+                window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            }
+
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, child) && ChildLabel("child.ps1") is not null);
+            Assert.Same(child, source.RowSelection.SelectedItem);
+            Assert.True(drive.IsExpanded);
+            await UiTestHost.WaitForAsync(() => TreeRow(child) is { IsSelected: true, IsEffectivelyVisible: true } &&
+                TreeLabel(child) is not null);
+            Assert.False(TreeRow(drive)!.IsSelected);
+            Assert.Single(vm.Documents);
+            if (!pointer)
+            {
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-child-navigation-800.png", shell.ContentRoot)));
+            }
+
+            Click(TreeLabel(drive)!);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, drive) &&
+                ReferenceEquals(source.RowSelection.SelectedItem, drive) && ChildLabel("Nested") is not null);
+
+            TreeDataGridRow? TreeRow(ProviderItemViewModel model) => tree.GetVisualDescendants().OfType<TreeDataGridRow>()
+                .FirstOrDefault(row => ReferenceEquals(row.Model, model) && row.IsEffectivelyVisible && row.Bounds.Height > 0);
+
+            TextBlock? TreeLabel(ProviderItemViewModel model) => TreeRow(model)?.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(label => label.Text == model.Name && label.IsEffectivelyVisible && label.Bounds.Width > 0);
+
+            TextBlock? ChildLabel(string name) => childGrid.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(label => label.Text == name && label.IsEffectivelyVisible && label.Bounds.Width > 0);
+
+            void Click(Control control)
+            {
+                var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task FilesSortByTypedMetadataAndSelectingSiblingsDoesNotNavigate()
     {
