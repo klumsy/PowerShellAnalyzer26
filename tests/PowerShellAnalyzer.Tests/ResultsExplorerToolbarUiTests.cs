@@ -38,9 +38,10 @@ public sealed class ResultsExplorerToolbarUiTests
         var group = workspace.FindControl<ComboBox>("ResultGroupingComboBox")!;
         var sort = workspace.FindControl<ComboBox>("ResultSortComboBox")!;
         var direction = workspace.FindControl<ToggleButton>("ResultSortDirectionToggle")!;
+        var sortKeys = workspace.FindControl<Button>("ResultSortKeysButton")!;
         var hierarchy = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
         var trace = workspace.FindControl<ToggleButton>("TraceResultsToggle")!;
-        Control[] controls = [group, sort, direction, hierarchy, trace];
+        Control[] controls = [group, sort, direction, sortKeys, hierarchy, trace];
         var minimumWindow = paneWidth == 0;
         if (minimumWindow)
         {
@@ -199,6 +200,8 @@ public sealed class ResultsExplorerToolbarUiTests
         await UiTestHost.WaitForAsync(() => runspace.IsResultSortDescending);
         Assert.Equal(ToggleState.On, ((IToggleProvider)directionPeer).ToggleState);
         AssertLabelFits(direction, "Desc");
+        await TabToAsync(sortKeys);
+        Assert.Equal("Result sort keys", new ButtonAutomationPeer(sortKeys).GetName());
         await TabToAsync(hierarchy);
         Space();
         var hierarchyGrid = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
@@ -209,7 +212,8 @@ public sealed class ResultsExplorerToolbarUiTests
             new TracepointHit(4, 1, string.Empty, 0, "Toolbar fixture", []), DateTimeOffset.UtcNow));
         await UiTestHost.WaitForAsync(() => tracePeer.GetName() == "Trace (1)");
         await TabToAsync(trace);
-        AssertToolbarFits(toolbar, controls);
+        Assert.False(sortKeys.IsEffectivelyVisible);
+        AssertToolbarFits(toolbar, [group, sort, direction, hierarchy, trace]);
         AssertLabelFits(trace, compact ? "1" : "Trace (1)");
         if (compact)
         {

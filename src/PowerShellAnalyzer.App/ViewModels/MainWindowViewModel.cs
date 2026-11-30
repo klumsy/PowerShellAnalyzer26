@@ -760,8 +760,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 PublishRichOutputPresentation(runspace, forceChart: true);
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.SelectedResultGrouping)
-                or nameof(RunspaceTabViewModel.SelectedResultSortColumn)
-                or nameof(RunspaceTabViewModel.IsResultSortDescending))
+                or nameof(RunspaceTabViewModel.ActiveResultSort))
             {
                 if (_resultPresentationSync.Contains(runspace))
                 {
@@ -3640,7 +3639,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         EnsureResultPresentationOptions(runspace, projection);
 
         ReplaceCollection(runspace.VisibleResultColumns, projection.Columns);
-        var rows = ResultTableSorting.Sort(projection.Rows, runspace.SelectedResultSortColumn, runspace.IsResultSortDescending).ToArray();
+        var rows = ResultTableSorting.Sort(projection.Rows, runspace.ActiveResultSort).ToArray();
         RebuildResultGroups(runspace, rows);
 
         runspace.VisibleResultRows.Clear();
@@ -4210,7 +4209,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             var selectedGrouping = runspace.SelectedResultGrouping;
-            var selectedSort = runspace.SelectedResultSortColumn;
             var groupingOptions = new List<string> { RunspaceTabViewModel.NoResultGrouping, RunspaceTabViewModel.TypeResultGrouping };
             groupingOptions.AddRange(projection.Columns.Where(static column => !string.Equals(column, "Type", StringComparison.Ordinal)));
 
@@ -4218,9 +4216,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.SelectedResultGrouping = groupingOptions.Contains(selectedGrouping, StringComparer.Ordinal)
                 ? selectedGrouping : RunspaceTabViewModel.TypeResultGrouping;
 
-            ReplaceCollection(runspace.ResultSortColumns, projection.Columns);
-            runspace.SelectedResultSortColumn = projection.Columns.Contains(selectedSort, StringComparer.Ordinal)
-                ? selectedSort : projection.Columns.FirstOrDefault() ?? "Type";
+            runspace.UpdateResultSortColumns(projection.Columns);
         }
         finally
         {

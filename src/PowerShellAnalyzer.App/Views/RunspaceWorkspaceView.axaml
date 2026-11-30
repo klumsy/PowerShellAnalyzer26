@@ -13,6 +13,7 @@
     <StreamGeometry x:Key="ProviderOpenInEditorGlyph">M2,4 H7 V5.5 H3.5 V12.5 H10.5 V9 H12 V14 H2 Z M8,2 H14 V8 H12.5 V4.56 L7.53,9.53 L6.47,8.47 L11.44,3.5 H8 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsGroupGlyph">M1,1 H5 V6 H1 Z M7,1 H15 V2.5 H7 Z M7,4.5 H13 V6 H7 Z M1,9 H5 V14 H1 Z M7,9 H15 V10.5 H7 Z M7,12.5 H13 V14 H7 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsSortGlyph">M1,2 H9 V3.5 H1 Z M1,6 H7 V7.5 H1 Z M1,10 H5 V11.5 H1 Z M11,2 H12.5 V10.5 L15,8 V10 L11.75,13.25 L8.5,10 V8 L11,10.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ResultsSortKeysGlyph">M2,2 H4 V4 H2 Z M2,7 H4 V9 H2 Z M2,12 H4 V14 H2 Z M6,2 H14 V4 H6 Z M6,7 H14 V9 H6 Z M6,12 H14 V14 H6 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsHierarchyGlyph">M1,1 H6 V5 H1 Z M3,5 H4.5 V8 H10 V6 H15 V10 H10 V9.5 H4.5 V12 H10 V11 H15 V15 H10 V13.5 H3 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsTraceGlyph">M1,7 H4 L6,3 L9,11 L11,7 H15 V9 H12 L8.75,14 L5.75,6.75 L5,9 H1 Z</StreamGeometry>
     <DataTemplate x:Key="ResultsHierarchyIndexCell" x:DataType="vm:HierarchicalResultNodeViewModel">
@@ -210,12 +211,13 @@
       <Setter Property="IsVisible" Value="False"/>
     </Style>
     <!-- Keep Fluent's popup and focus handling, but reclaim the unused part of its arrow column. -->
-    <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ComboBox.workbench-input /template/ ContentControl#ContentPresenter">
+    <Style Selector="Grid#ResultsExplorerToolbar ComboBox.result-field /template/ ContentControl#ContentPresenter">
       <Setter Property="Grid.ColumnSpan" Value="2"/>
-      <Setter Property="Margin" Value="4,1,19,1"/>
+      <Setter Property="Margin" Value="3,1,14,1"/>
     </Style>
-    <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ComboBox.workbench-input /template/ PathIcon#DropDownGlyph">
-      <Setter Property="Margin" Value="0,0,4,0"/>
+    <Style Selector="Grid#ResultsExplorerToolbar ComboBox.result-field /template/ PathIcon#DropDownGlyph">
+      <Setter Property="Width" Value="8"/>
+      <Setter Property="Margin" Value="0,0,3,0"/>
     </Style>
     <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ToggleButton.results-mode">
       <Setter Property="MinWidth" Value="28"/>
@@ -555,11 +557,11 @@
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="0,3,0,4">
             <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto" ColumnSpacing="4"
                   SizeChanged="OnResultsToolbarSizeChanged">
-              <Grid ColumnDefinitions="1.07*,*,Auto,Auto" ColumnSpacing="3"
+              <Grid ColumnDefinitions="*,*,Auto,Auto,Auto" ColumnSpacing="3"
                     MaxWidth="630" HorizontalAlignment="Left"
                     IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
                 <ComboBox x:Name="ResultGroupingComboBox"
-                          Classes="workbench-input"
+                          Classes="workbench-input result-field"
                           MinWidth="0"
                           Padding="5,1,0,1"
                           VerticalAlignment="Center"
@@ -573,7 +575,7 @@
                       <DockPanel>
                         <TextBlock DockPanel.Dock="Left" Classes="results-wide-content" Text="Group" FontSize="10"/>
                         <PathIcon DockPanel.Dock="Left" Classes="results-compact-content" Data="{StaticResource ResultsGroupGlyph}"
-                                  Width="11" Height="11" Margin="0,0,4,0"/>
+                                  Width="10" Height="10" Margin="0,0,2,0"/>
                         <Panel ClipToBounds="True">
                           <TextBlock Classes="results-wide-content" FontSize="10" TextTrimming="CharacterEllipsis"
                                      Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ResultGroupingLabel}, StringFormat=': {0}'}"/>
@@ -585,7 +587,7 @@
                   </ComboBox.SelectionBoxItemTemplate>
                 </ComboBox>
                 <ComboBox x:Name="ResultSortComboBox" Grid.Column="1"
-                          Classes="workbench-input"
+                          Classes="workbench-input result-field"
                           MinWidth="0"
                           Padding="5,1,0,1"
                           VerticalAlignment="Center"
@@ -599,7 +601,7 @@
                       <DockPanel>
                         <TextBlock DockPanel.Dock="Left" Classes="results-wide-content" Text="Sort" FontSize="10"/>
                         <PathIcon DockPanel.Dock="Left" Classes="results-compact-content" Data="{StaticResource ResultsSortGlyph}"
-                                  Width="11" Height="11" Margin="0,0,4,0"/>
+                                  Width="10" Height="10" Margin="0,0,2,0"/>
                         <Panel ClipToBounds="True">
                           <TextBlock Classes="results-wide-content" FontSize="10" TextTrimming="CharacterEllipsis" Text="{Binding StringFormat=': {0}'}"/>
                           <TextBlock Classes="results-compact-content" FontSize="11" TextTrimming="CharacterEllipsis" Text="{Binding}"/>
@@ -619,7 +621,60 @@
                     <TextBlock Text="Desc" IsVisible="{Binding SelectedRunspace.IsResultSortDescending}"/>
                   </Panel>
                 </ToggleButton>
-                <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="3"
+                <Button x:Name="ResultSortKeysButton" Grid.Column="3" Classes="workbench toolbar"
+                        Width="24" Padding="4,2"
+                        AutomationProperties.Name="Result sort keys"
+                        ToolTip.Tip="Sort keys and priority (Then by)"
+                        IsVisible="{Binding SelectedRunspace.ShowGroupedResults}"
+                        IsEnabled="{Binding SelectedRunspace.GroupedResultsTreeSource, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <PathIcon Data="{StaticResource ResultsSortKeysGlyph}" Width="13" Height="13"/>
+                  <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedLeft" Opening="OnResultSortOpening" Opened="OnResultSortOpened"
+                            Closed="OnResultSortClosed">
+                      <StackPanel Width="230" Spacing="5" KeyboardNavigation.TabNavigation="Cycle">
+                        <TextBlock Text="Sort keys" FontWeight="SemiBold"/>
+                        <ListBox x:Name="ResultSortKeyList" MinHeight="32" MaxHeight="116"
+                                 AutomationProperties.Name="Sort priority"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 SelectionChanged="OnResultSortSelectionChanged">
+                          <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                              <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}"/>
+                            </DataTemplate>
+                          </ListBox.ItemTemplate>
+                        </ListBox>
+                        <StackPanel Orientation="Horizontal" Spacing="3">
+                          <Button x:Name="ResultSortKeyDirection" Classes="compact" Content="Asc"
+                                  AutomationProperties.Name="Change selected key direction" Click="OnResultSortDirectionClick"/>
+                          <Button x:Name="ResultSortKeyUp" Classes="compact" Content="Up"
+                                  AutomationProperties.Name="Move selected key earlier" Click="OnResultSortMoveClick"/>
+                          <Button x:Name="ResultSortKeyDown" Classes="compact" Content="Down"
+                                  AutomationProperties.Name="Move selected key later" Click="OnResultSortMoveClick"/>
+                          <Button x:Name="ResultSortKeyRemove" Classes="compact" Content="Remove"
+                                  AutomationProperties.Name="Remove selected key" Click="OnResultSortRemoveClick"/>
+                        </StackPanel>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                          <ComboBox x:Name="ResultThenByComboBox" Classes="workbench-input" MinWidth="0"
+                                    MaxDropDownHeight="160" PlaceholderText="Then by"
+                                    AutomationProperties.Name="Then by"
+                                    SelectionChanged="OnResultSortSelectionChanged">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate x:DataType="x:String">
+                                <TextBlock Text="{Binding}" MaxWidth="175" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding}"/>
+                              </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
+                          <Button x:Name="ResultSortKeyAdd" Grid.Column="1" Classes="compact" Content="Add"
+                                  AutomationProperties.Name="Add secondary sort key" Click="OnResultSortAddClick"/>
+                        </Grid>
+                        <Button x:Name="ResultSortClearSecondary" Classes="compact" Content="Clear secondary keys"
+                                Click="OnResultSortClearClick"/>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+                <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="4"
                               Classes="workbench toolbar results-mode"
                               AutomationProperties.Name="Hierarchy"
                               AutomationProperties.HelpText="Off shows grouped results; on shows hierarchical results."
@@ -671,7 +726,7 @@
               <TreeDataGrid x:Name="ResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Grouped results"
-                            AutomationProperties.HelpText="Right-click or press Shift+F10 for row actions or column choices. Alt+Left/Right resizes the focused column."
+                            AutomationProperties.HelpText="Shift-click a column header to add a sort key. Right-click or press Shift+F10 for row actions or column choices. Alt+Left/Right resizes the focused column."
                             Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>

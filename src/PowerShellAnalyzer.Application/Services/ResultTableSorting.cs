@@ -10,7 +10,20 @@ public static class ResultTableSorting
         (left, right) => ResultSortKey.Compare(left, right, descending: true));
 
     public static IEnumerable<ResultTableRow> Sort(IEnumerable<ResultTableRow> rows, string? column, bool descending) =>
-        string.IsNullOrWhiteSpace(column) ? rows : rows
-            .OrderBy(row => row.GetSortKey(column), descending ? Descending : Ascending)
-            .ThenBy(row => row.OutputIndex);
+        string.IsNullOrWhiteSpace(column) ? rows : Sort(rows, [new ResultSortCriterion(column, descending)]);
+
+    public static IEnumerable<ResultTableRow> Sort(
+        IEnumerable<ResultTableRow> rows, IReadOnlyList<ResultSortCriterion> criteria)
+    {
+        IOrderedEnumerable<ResultTableRow>? ordered = null;
+        foreach (var criterion in criteria)
+        {
+            var comparer = criterion.Descending ? Descending : Ascending;
+            ordered = ordered is null
+                ? rows.OrderBy(row => row.GetSortKey(criterion.Column), comparer)
+                : ordered.ThenBy(row => row.GetSortKey(criterion.Column), comparer);
+        }
+
+        return ordered?.ThenBy(row => row.OutputIndex) ?? rows;
+    }
 }

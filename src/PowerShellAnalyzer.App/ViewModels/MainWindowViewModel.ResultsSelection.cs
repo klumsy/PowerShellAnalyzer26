@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
@@ -327,6 +328,7 @@ public sealed partial class MainWindowViewModel
         try
         {
             runspace.RememberGroupedResultColumnWidths();
+            // Sort preferences belong to the runspace; row identities belong to this result history.
             runspace.GroupedResultsTreeSource = null;
             runspace.HierarchicalResultRoots.Clear();
             runspace.RenderedResultGrouping = null;
@@ -334,12 +336,6 @@ public sealed partial class MainWindowViewModel
             runspace.VisibleResultRows.Clear();
             runspace.VisibleResultColumns.Clear();
             runspace.ResultGroups.Clear();
-            ReplaceCollection(runspace.ResultGroupingOptions,
-                [RunspaceTabViewModel.NoResultGrouping, RunspaceTabViewModel.TypeResultGrouping]);
-            ReplaceCollection(runspace.ResultSortColumns, ["Type"]);
-            runspace.SelectedResultGrouping = RunspaceTabViewModel.TypeResultGrouping;
-            runspace.SelectedResultSortColumn = "Type";
-            runspace.IsResultSortDescending = false;
         }
         finally
         {
@@ -397,6 +393,14 @@ public sealed partial class MainWindowViewModel
         var nodes = BuildResultTreeNodes(runspace, sortedRows, displayed.FirstOrDefault() ?? "Result").ToArray();
         runspace.RememberGroupedResultColumnWidths();
         var source = CreateResultsTreeSource(displayed, nodes);
+        var sortByColumn = runspace.ActiveResultSort.ToDictionary(key => key.Column, StringComparer.Ordinal);
+        foreach (var column in source.Columns)
+        {
+            if (column.Header is string name && sortByColumn.TryGetValue(name, out var key))
+            {
+                column.SortDirection = key.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+            }
+        }
         runspace.RestoreGroupedResultColumnWidths(source.Columns);
         var selectedPath = default(IndexPath);
 
@@ -405,7 +409,7 @@ public sealed partial class MainWindowViewModel
             var node = nodes[i];
             if (!node.IsGroup)
             {
-                if (selectedRow is not null && node.Row?.OutputIndex == selectedRow.OutputIndex)
+                if (selectedRow is not null && ReferenceEquals(node.Row, selectedRow))
                 {
                     selectedPath = new IndexPath(i);
                 }
@@ -421,7 +425,7 @@ public sealed partial class MainWindowViewModel
             {
                 for (var j = 0; j < node.Children.Count; j++)
                 {
-                    if (node.Children[j].Row?.OutputIndex == selectedRow.OutputIndex)
+                    if (ReferenceEquals(node.Children[j].Row, selectedRow))
                     {
                         source.Expand(i);
                         selectedPath = new IndexPath(i, j);

@@ -47,6 +47,9 @@ namespace Avalonia.Controls.Primitives
 
         public int ColumnIndex { get; private set; }
 
+        // Only valid while a routed Click is being raised by Button's pointer release.
+        public KeyModifiers? PointerClickModifiers { get; private set; }
+
         public object? Header
         {
             get => _header;
@@ -193,6 +196,19 @@ namespace Avalonia.Controls.Primitives
             _resize = null;
             if (resize is not null && resize.Pointer.Captured == _resizer)
                 resize.Pointer.Capture(null);
+        }
+
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            PointerClickModifiers = e.InitialPressMouseButton == MouseButton.Left ? e.KeyModifiers : null;
+            try
+            {
+                base.OnPointerReleased(e);
+            }
+            finally
+            {
+                PointerClickModifiers = null;
+            }
         }
 
         protected override Size MeasureOverride(Size availableSize)

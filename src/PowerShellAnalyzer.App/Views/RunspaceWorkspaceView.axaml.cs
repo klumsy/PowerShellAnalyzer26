@@ -34,6 +34,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureResultRowActions(HierarchicalResultsTreeGrid);
         ConfigureHierarchyViewportHeadings();
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
+        ConfigureResultSortHeaders();
         ResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         ConfigureProviderRowActions(ProviderTreeGrid);
@@ -171,6 +172,8 @@ public partial class RunspaceWorkspaceView : UserControl
             }
         }
 
+        _resultHeaderFocusRequest++;
+        ResultSortKeysButton.Flyout?.Hide();
         InvalidateProviderRowActions();
         AttachProviderSource(null);
         ResetCommandSuggestionPopup();
@@ -198,6 +201,18 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults))
+        {
+            _resultHeaderFocusRequest++;
+        }
+
+        if (_resultSortOwner is not null && e.PropertyName is nameof(RunspaceTabViewModel.ActiveResultSort)
+            or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.SelectedWorkspaceTab)
+            or nameof(RunspaceTabViewModel.ShowGroupedResults))
+        {
+            RefreshResultSortFlyout();
+        }
+
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ProviderTreeSource))
         {
             InvalidateProviderRowActions();

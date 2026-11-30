@@ -1121,22 +1121,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool IsResultGroupingActive =>
         !string.Equals(SelectedResultGrouping, NoResultGrouping, StringComparison.Ordinal);
 
-    private string _selectedResultSortColumn = "Type";
-
-    public string SelectedResultSortColumn
-    {
-        get => _selectedResultSortColumn;
-        set => SetProperty(ref _selectedResultSortColumn, value);
-    }
-
-    private bool _isResultSortDescending;
-
-    public bool IsResultSortDescending
-    {
-        get => _isResultSortDescending;
-        set => SetProperty(ref _isResultSortDescending, value);
-    }
-
     private string _inspectorSearchText = string.Empty;
 
     public string InspectorSearchText
