@@ -3,12 +3,26 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     private long _fileExplorerRevealRevision;
+    private long _fileExplorerSelectionRevision;
 
     internal event Action<FileExplorerItemViewModel, Func<bool>>? FileExplorerRevealRequested;
+
+    private long SetFileExplorerSelection(FileExplorerItemViewModel? item)
+    {
+        if (ReferenceEquals(_selectedFileExplorerItem, item))
+        {
+            return _fileExplorerSelectionRevision;
+        }
+
+        var revision = ++_fileExplorerSelectionRevision;
+        SetProperty(ref _selectedFileExplorerItem, item, nameof(SelectedFileExplorerItem));
+        return revision;
+    }
 
     private async Task RevealActiveFileInExplorerAsync()
     {
         var revision = ++_fileExplorerRevealRevision;
+        var selectionRevision = _fileExplorerSelectionRevision;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var workspacePath = WorkspaceFolderPath;
         var sourcePath = SelectedDocument?.SourcePath;
@@ -53,14 +67,33 @@ public sealed partial class MainWindowViewModel
 
             if (!isDirectory)
             {
+                if (!IsCurrent())
+                {
+                    return;
+                }
+
                 // Resolve the whole path before changing disclosure, selection, or pane visibility.
                 foreach (var ancestor in ancestors)
                 {
                     ancestor.IsExpanded = true;
+                    if (!IsCurrent())
+                    {
+                        return;
+                    }
                 }
 
                 IsFileExplorerVisible = true;
-                SelectedFileExplorerItem = item;
+                if (!IsCurrent())
+                {
+                    return;
+                }
+
+                // Accept only this reveal's own selection change, not any later change during notification or layout.
+                selectionRevision = SetFileExplorerSelection(item);
+                if (!IsCurrent())
+                {
+                    return;
+                }
                 StatusText = $"Revealed {item.Name} in Explorer.";
                 FileExplorerRevealRequested?.Invoke(item, IsCurrent);
                 return;
@@ -82,7 +115,7 @@ public sealed partial class MainWindowViewModel
             siblings = item.Children;
         }
 
-        bool IsCurrent() => !_isDisposing && revision == _fileExplorerRevealRevision &&
+        bool IsCurrent() => !_isDisposing && revision == _fileExplorerRevealRevision && selectionRevision == _fileExplorerSelectionRevision &&
             workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && workspacePath == WorkspaceFolderPath;
     }
 

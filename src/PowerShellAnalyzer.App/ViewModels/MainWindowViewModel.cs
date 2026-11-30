@@ -386,7 +386,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public FileExplorerItemViewModel? SelectedFileExplorerItem
     {
         get => _selectedFileExplorerItem;
-        set => SetProperty(ref _selectedFileExplorerItem, value);
+        set => SetFileExplorerSelection(value);
     }
 
     public async Task InitializeAsync()

@@ -8,6 +8,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Media.TextFormatting;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
@@ -102,6 +103,33 @@ public sealed class ExplorerWorkspaceUiTests
         Assert.Same(focused, shell.Window.FocusManager.GetFocusedElement());
         Assert.True(editor.ActiveEditorHasFocus());
 
+        var queuedScrollIsCurrent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.FileExplorerRevealRequested += SupersedeQueuedScroll;
+        try
+        {
+            await PressReveal(shell);
+            Assert.False(await queuedScrollIsCurrent.Task.WaitAsync(TimeSpan.FromSeconds(5), token));
+            Assert.Same(target, tree.SelectedItem);
+            Assert.Same(focused, shell.Window.FocusManager.GetFocusedElement());
+            Assert.Equal("'unsaved'", document.Text);
+        }
+        finally
+        {
+            vm.FileExplorerRevealRequested -= SupersedeQueuedScroll;
+        }
+
+        void SupersedeQueuedScroll(FileExplorerItemViewModel item, Func<bool> isCurrent)
+        {
+            Assert.Same(target, item);
+            Assert.True(isCurrent());
+            // Even returning to the same item before Loaded must not revive the earlier scroll.
+            tree.SelectedItem = scriptsItem;
+            Assert.Same(scriptsItem, vm.SelectedFileExplorerItem);
+            tree.SelectedItem = target;
+            Assert.Same(target, vm.SelectedFileExplorerItem);
+            Dispatcher.UIThread.Post(() => queuedScrollIsCurrent.TrySetResult(isCurrent()), DispatcherPriority.Loaded);
+        }
+
         bool TargetIsInViewport()
         {
             var row = tree.GetVisualDescendants().OfType<TreeViewItem>().SingleOrDefault(item =>
@@ -175,6 +203,82 @@ public sealed class ExplorerWorkspaceUiTests
             files.Release.TrySetResult();
             await stale.WaitAsync(TimeSpan.FromSeconds(5), token);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task LateRevealLeavesNewerTreeSelectionAloneAt180Dip()
+    {
+        using var paths = new WorkspacePaths();
+        var scripts = paths.Root.CreateSubdirectory("scripts");
+        var nested = scripts.CreateSubdirectory("nested");
+        var tests = paths.Root.CreateSubdirectory("tests");
+        var targetPath = Path.Combine(nested.FullName, "target.ps1");
+        var firstPath = Path.Combine(tests.FullName, "alpha.ps1");
+        var nextPath = Path.Combine(tests.FullName, "beta.ps1");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(targetPath, "'on disk'", token);
+        await File.WriteAllTextAsync(firstPath, "", token);
+        await File.WriteAllTextAsync(nextPath, "", token);
+        var files = new GatedFileService(scripts.FullName);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(files));
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        window.Width = 800;
+        window.SetSidebarPaneWidth(180);
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        await vm.OpenDocumentFromPathAsync(targetPath, token);
+        var document = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+        document.Text = "'unsaved'";
+        var sidebar = UiTestHost.FindRequiredDescendant<WorkbenchSidebarView>(window, "WorkbenchSidebar");
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(sidebar, "SidebarExplorerTree");
+        var editor = UiTestHost.FindRequiredDescendant<DocumentAreaView>(window, "DocumentArea");
+        var testsItem = Assert.Single(vm.FileExplorerItems, item => item.FullPath == tests.FullName);
+        var scriptsItem = Assert.Single(vm.FileExplorerItems, item => item.FullPath == scripts.FullName);
+        await vm.ActivateFileExplorerItemAsync(testsItem);
+        await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width == 180 && Row(firstPath) is not null && Row(nextPath) is not null);
+        tree.SelectedItem = Row(firstPath)!.DataContext;
+        await UiTestHost.WaitForAsync(() => vm.SelectedFileExplorerItem?.FullPath == firstPath);
+        await UiTestHost.WaitForAsync(editor.FocusActiveEditor);
+        Assert.Equal(FileExplorerLoadState.NotLoaded, scriptsItem.LoadState);
+        var postedScroll = false;
+        vm.FileExplorerRevealRequested += (_, _) => postedScroll = true;
+
+        var reveal = PressReveal(shell);
+        try
+        {
+            await files.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.False(reveal.IsCompleted);
+            Assert.True(Row(firstPath)!.Focus(NavigationMethod.Directional));
+            window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            await UiTestHost.WaitForAsync(() => Row(nextPath) is { IsSelected: true } && vm.SelectedFileExplorerItem?.FullPath == nextPath);
+            var selection = vm.SelectedFileExplorerItem;
+            var focus = window.FocusManager!.GetFocusedElement();
+            var status = vm.StatusText;
+
+            files.Release.TrySetResult();
+            await reveal.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.Same(selection, tree.SelectedItem);
+            Assert.Same(selection, vm.SelectedFileExplorerItem);
+            Assert.Same(focus, window.FocusManager.GetFocusedElement());
+            Assert.Same(document, vm.SelectedDocument);
+            Assert.True(document.IsDirty);
+            Assert.Equal("'unsaved'", document.Text);
+            Assert.Equal(status, vm.StatusText);
+            Assert.False(postedScroll);
+            Assert.False(scriptsItem.IsExpanded);
+            Assert.DoesNotContain(nested.FullName, files.EntryRequests);
+        }
+        finally
+        {
+            files.Release.TrySetResult();
+            await reveal.WaitAsync(TimeSpan.FromSeconds(5), token);
+        }
+
+        TreeViewItem? Row(string path) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+            .FirstOrDefault(row => row.DataContext is FileExplorerItemViewModel item && item.FullPath == path &&
+                row.IsEffectivelyVisible && row.Bounds.Height > 0);
     }
 
     [AvaloniaFact]
