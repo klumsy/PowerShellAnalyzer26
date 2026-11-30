@@ -604,7 +604,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var session = await _sessionManager.CreateSessionAsync(name).ConfigureAwait(false);
         var runspace = new RunspaceTabViewModel(name, session);
         runspace.GroupedResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, Array.Empty<ResultTreeNodeViewModel>());
-        runspace.HierarchicalResultsTreeSource = CreateHierarchicalResultsTreeSource(Array.Empty<HierarchicalResultNodeViewModel>());
         runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
         runspace.ChartTypeChanged += (_, _) => RefreshChartVisuals(runspace);
         runspace.PropertyChanged += (_, args) =>
@@ -645,16 +644,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 UpdateCommandStates();
                 OnWatchFrameChanged(runspace);
-            }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultRow))
-            {
-                UpdateResultPresentationSummary(runspace);
-                UpdateInspectorFromResultRow(runspace);
-            }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedHierarchicalResultNode))
-            {
-                UpdateResultPresentationSummary(runspace);
-                UpdateInspectorFromHierarchicalResultNode(runspace);
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedInspectorTarget))
             {
@@ -709,11 +698,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultExplorerMode))
             {
-                UpdateResultPresentationSummary(runspace);
-            }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedResultGroup))
-            {
-                UpdateResultPresentationSummary(runspace);
+                ApplyActiveResultSelection(runspace, inspect: true);
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.SelectedResultGrouping)
                 or nameof(RunspaceTabViewModel.SelectedResultSortColumn)
@@ -724,14 +709,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     return;
                 }
 
-                RebuildResultGroups(runspace);
                 RefreshVisibleResultRows(runspace);
-                RefreshChartProjection(runspace);
             }
         };
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            var hierarchy = CreateHierarchicalResultsTreeSource(runspace.HierarchicalResultRoots);
+            TrackResultSelection(runspace, hierarchy, ResultExplorerMode.Hierarchical);
+            runspace.HierarchicalResultsTreeSource = hierarchy;
             Runspaces.Add(runspace);
             SelectedRunspace = runspace;
         });
@@ -1548,7 +1534,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 TrackInspectorTarget(runspace, output.Value);
             }
 
-            RebuildResultGroups(runspace);
             RefreshVisibleResultRows(runspace);
             RefreshChartProjection(runspace);
             pendingOutputs.Clear();
@@ -1635,18 +1620,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ClearActiveDebugLineIndicators();
                 runspace.StatusText = $"Started {started.CommandText}.";
                 runspace.CurrentProgress = string.Empty;
-                runspace.ResultRows.Clear();
-                runspace.VisibleResultRows.Clear();
-                runspace.VisibleResultColumns.Clear();
-                runspace.ResultGroups.Clear();
-                runspace.ResultGroupingOptions.Clear();
-                runspace.ResultGroupingOptions.Add(RunspaceTabViewModel.NoResultGrouping);
-                runspace.ResultGroupingOptions.Add(RunspaceTabViewModel.TypeResultGrouping);
-                runspace.ResultSortColumns.Clear();
-                runspace.ResultSortColumns.Add("Type");
-                runspace.SelectedResultGrouping = RunspaceTabViewModel.TypeResultGrouping;
-                runspace.SelectedResultSortColumn = "Type";
-                runspace.IsResultSortDescending = false;
+                ClearResultPresentation(runspace);
                 runspace.ClearChart();
                 runspace.InspectorTargets.Clear();
                 runspace.PropertyTree.Clear();
@@ -1666,9 +1640,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.SelectedPropertyName = "Select a property node to inspect it.";
                 runspace.SelectedPropertyTypeName = string.Empty;
                 runspace.SelectedPropertyValue = string.Empty;
-                runspace.SelectedResultGroup = null;
-                runspace.SelectedResultRow = null;
-                runspace.SelectedHierarchicalResultNode = null;
                 runspace.SelectedOutput = null;
                 runspace.HtmlDocumentUri = null;
                 runspace.HtmlFallbackText = "HTML output will appear here.";
@@ -2094,17 +2065,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         UpdateInspectorFromValue(runspace, runspace.SelectedInspectorTarget.RawValue);
     }
 
-    private void UpdateInspectorFromResultRow(RunspaceTabViewModel runspace)
-    {
-        if (runspace.IsDebuggerStopped || runspace.SelectedResultRow?.Source is null)
-        {
-            return;
-        }
-
-        UpdateInspectorFromValue(runspace, runspace.SelectedResultRow.Source);
-        EnsureInspectorTarget(runspace, runspace.SelectedResultRow.Source, "Results grid", "Selected result row");
-    }
-
     private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue)
     {
         if (rawValue is null)
@@ -2115,7 +2075,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         EnsureInspectorTarget(runspace, rawValue, "Output", _objectDisplayTextService.DescribeIdentity(rawValue));
     }
 
-    private void EnsureInspectorTarget(RunspaceTabViewModel runspace, object rawValue, string sourceKind, string detailText)
+    private void EnsureInspectorTarget(
+        RunspaceTabViewModel runspace, object rawValue, string sourceKind, string detailText, bool select = false)
     {
         var existing = runspace.InspectorTargets.FirstOrDefault(target => ReferenceEquals(target.RawValue, rawValue));
         if (existing is null)
@@ -2130,10 +2091,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.InspectorTargets.Add(existing);
         }
 
-        if (runspace.SelectedInspectorTarget is null)
+        if ((select || runspace.SelectedInspectorTarget is null) &&
+            !ReferenceEquals(runspace.SelectedInspectorTarget, existing))
         {
             runspace.SelectedInspectorTarget = existing;
-            UpdateInspectorFromValue(runspace, rawValue);
+            if (runspace.IsDebuggerStopped)
+            {
+                UpdateInspectorFromValue(runspace, rawValue);
+            }
+        }
+        else if (select && !ReferenceEquals(runspace.CurrentInspectorRawValue, rawValue))
+        {
+            UpdateInspectorFromTarget(runspace);
         }
     }
 
@@ -3291,21 +3260,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await ReportArtifactStatusAsync(runspace, $"Opened HTML preview: {filePath}").ConfigureAwait(false);
     }
 
-    private void RebuildResultGroups(RunspaceTabViewModel runspace)
+    private static void RebuildResultGroups(RunspaceTabViewModel runspace, IReadOnlyList<ResultTableRow> rows)
     {
-        var projection = _resultTableProjectionService.Project(runspace.ResultRows);
-        EnsureResultPresentationOptions(runspace, projection);
-
-        var previousSelection = runspace.SelectedResultGroup?.Name;
         runspace.ResultGroups.Clear();
 
         if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
         {
-            runspace.SelectedResultGroup = null;
             return;
         }
 
-        var groups = projection.Rows
+        var groups = rows
             .GroupBy(row => GetGroupKey(runspace.SelectedResultGrouping, row), StringComparer.Ordinal)
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
 
@@ -3319,24 +3283,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             runspace.ResultGroups.Add(viewModel);
         }
-
-        runspace.SelectedResultGroup = runspace.ResultGroups.FirstOrDefault(group =>
-            string.Equals(group.Name, previousSelection, StringComparison.Ordinal))
-            ?? runspace.ResultGroups.FirstOrDefault();
     }
 
     private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)
     {
-        var overallProjection = _resultTableProjectionService.Project(runspace.ResultRows);
-        var projection = overallProjection;
+        var projection = _resultTableProjectionService.Project(runspace.ResultRows);
+        EnsureResultPresentationOptions(runspace, projection);
+        RebuildResultGroups(runspace, projection.Rows);
 
-        runspace.VisibleResultColumns.Clear();
-        foreach (var column in overallProjection.Columns)
-        {
-            runspace.VisibleResultColumns.Add(column);
-        }
-
-        var rows = ApplyResultSort(runspace, projection.Rows);
+        ReplaceCollection(runspace.VisibleResultColumns, projection.Columns);
+        var rows = ApplyResultSort(runspace, projection.Rows).ToArray();
 
         runspace.VisibleResultRows.Clear();
         foreach (var item in rows)
@@ -3344,14 +3300,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.VisibleResultRows.Add(item);
         }
 
-        if (runspace.SelectedResultRow is null || !runspace.VisibleResultRows.Contains(runspace.SelectedResultRow))
-        {
-            runspace.SelectedResultRow = runspace.VisibleResultRows.FirstOrDefault();
-        }
-
-        runspace.GroupedResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, BuildResultTreeNodes(runspace, overallProjection.Rows));
-        runspace.HierarchicalResultsTreeSource = CreateHierarchicalResultsTreeSource(BuildHierarchicalResultTreeNodes(runspace.ResultRows));
-        UpdateResultPresentationSummary(runspace);
+        RefreshGroupedResultsTree(runspace, rows);
+        AppendHierarchicalResults(runspace);
+        ApplyActiveResultSelection(runspace, inspect: false);
     }
 
     private void UpdateResultPresentationSummary(RunspaceTabViewModel runspace)
@@ -3359,18 +3310,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var totalCount = runspace.ResultRows.Count;
         var visibleCount = runspace.VisibleResultRows.Count;
         var groupCount = runspace.ResultGroups.Count;
-        var groupingLabel = string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal)
-            ? "Ungrouped"
-            : $"Grouped by {runspace.SelectedResultGrouping}";
         var groupLabel = runspace.SelectedResultGroup?.Name;
 
-        if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
+        if (runspace.IsHierarchicalResultsMode)
         {
-            runspace.ResultSummaryText = $"{visibleCount} row{(visibleCount == 1 ? string.Empty : "s")} visible. {groupingLabel}.";
+            runspace.ResultSummaryText = $"{totalCount} output row{(totalCount == 1 ? string.Empty : "s")}. Hierarchical.";
+        }
+        else if (runspace.SelectedResultGrouping == RunspaceTabViewModel.NoResultGrouping)
+        {
+            runspace.ResultSummaryText = $"{visibleCount} row{(visibleCount == 1 ? string.Empty : "s")} visible. Ungrouped.";
         }
         else
         {
-            runspace.ResultSummaryText = string.IsNullOrWhiteSpace(groupLabel)
+            var groupingLabel = $"Grouped by {runspace.SelectedResultGrouping.Trim('(', ')')}";
+            runspace.ResultSummaryText = string.IsNullOrWhiteSpace(groupLabel) || runspace.SelectedResultRow is not null
                 ? $"{totalCount} row{(totalCount == 1 ? string.Empty : "s")} across {groupCount} group{(groupCount == 1 ? string.Empty : "s")}. {groupingLabel}."
                 : $"Selected group '{groupLabel}' with {runspace.SelectedResultGroup?.Items.Count ?? 0} item{((runspace.SelectedResultGroup?.Items.Count ?? 0) == 1 ? string.Empty : "s")} from {totalCount} total. {groupingLabel}.";
         }
@@ -3671,10 +3624,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return source;
     }
 
-    private HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel> CreateHierarchicalResultsTreeSource(
+    private static HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel> CreateHierarchicalResultsTreeSource(
         IEnumerable<HierarchicalResultNodeViewModel> nodes)
     {
-        var source = new HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>(nodes.ToArray());
+        var source = new HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>(nodes);
         source.Columns.Add(
             new HierarchicalExpanderColumn<HierarchicalResultNodeViewModel>(
                 new TextColumn<HierarchicalResultNodeViewModel, string>(
@@ -3760,11 +3713,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private IEnumerable<ResultTreeNodeViewModel> BuildResultTreeNodes(
         RunspaceTabViewModel runspace,
-        IEnumerable<ResultTableRow> rows)
+        IReadOnlyList<ResultTableRow> sortedRows)
     {
         var columnNames = runspace.VisibleResultColumns.ToArray();
         var firstColumn = columnNames.FirstOrDefault() ?? "Result";
-        var sortedRows = ApplyResultSort(runspace, rows).ToArray();
 
         if (string.Equals(runspace.SelectedResultGrouping, RunspaceTabViewModel.NoResultGrouping, StringComparison.Ordinal))
         {
@@ -3778,16 +3730,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 $"{runspace.SelectedResultGrouping.Trim('(', ')')} : {group.Key} ({group.Count()} item{(group.Count() == 1 ? string.Empty : "s")})",
                 groupKey: group.Key,
                 children: group.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row))));
-    }
-
-    private IEnumerable<HierarchicalResultNodeViewModel> BuildHierarchicalResultTreeNodes(IEnumerable<object?> values)
-    {
-        var index = 0;
-        foreach (var value in values)
-        {
-            yield return BuildHierarchicalResultTreeNode(index.ToString(), value, depth: 0, maxDepth: 4, maxChildren: 24, new HashSet<object>(ReferenceEqualityComparer.Instance));
-            index++;
-        }
     }
 
     private HierarchicalResultNodeViewModel BuildHierarchicalResultTreeNode(
@@ -3901,17 +3843,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         type == typeof(Guid) ||
         type == typeof(decimal);
 
-    private void UpdateInspectorFromHierarchicalResultNode(RunspaceTabViewModel runspace)
-    {
-        if (runspace.SelectedHierarchicalResultNode?.RawValue is null)
-        {
-            return;
-        }
-
-        UpdateInspectorFromValue(runspace, runspace.SelectedHierarchicalResultNode.RawValue);
-        EnsureInspectorTarget(runspace, runspace.SelectedHierarchicalResultNode.RawValue, "Results hierarchy", runspace.SelectedHierarchicalResultNode.Name);
-    }
-
     private static IEnumerable<ResultTableRow> ApplyResultSort(RunspaceTabViewModel runspace, IEnumerable<ResultTableRow> rows)
     {
         if (string.IsNullOrWhiteSpace(runspace.SelectedResultSortColumn))
@@ -4021,20 +3952,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _resultPresentationSync.Add(runspace);
         try
         {
+            var selectedGrouping = runspace.SelectedResultGrouping;
+            var selectedSort = runspace.SelectedResultSortColumn;
             var groupingOptions = new List<string> { RunspaceTabViewModel.NoResultGrouping, RunspaceTabViewModel.TypeResultGrouping };
             groupingOptions.AddRange(projection.Columns.Where(static column => !string.Equals(column, "Type", StringComparison.Ordinal)));
 
             ReplaceCollection(runspace.ResultGroupingOptions, groupingOptions);
-            if (!runspace.ResultGroupingOptions.Contains(runspace.SelectedResultGrouping, StringComparer.Ordinal))
-            {
-                runspace.SelectedResultGrouping = RunspaceTabViewModel.TypeResultGrouping;
-            }
+            runspace.SelectedResultGrouping = groupingOptions.Contains(selectedGrouping, StringComparer.Ordinal)
+                ? selectedGrouping : RunspaceTabViewModel.TypeResultGrouping;
 
             ReplaceCollection(runspace.ResultSortColumns, projection.Columns);
-            if (!runspace.ResultSortColumns.Contains(runspace.SelectedResultSortColumn, StringComparer.Ordinal))
-            {
-                runspace.SelectedResultSortColumn = runspace.ResultSortColumns.FirstOrDefault() ?? "Type";
-            }
+            runspace.SelectedResultSortColumn = projection.Columns.Contains(selectedSort, StringComparer.Ordinal)
+                ? selectedSort : projection.Columns.FirstOrDefault() ?? "Type";
         }
         finally
         {

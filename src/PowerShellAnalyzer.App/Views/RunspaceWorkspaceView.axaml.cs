@@ -19,8 +19,6 @@ public partial class RunspaceWorkspaceView : UserControl
 {
     private MainWindowViewModel? _viewModel;
     private RunspaceTabViewModel? _trackedRunspace;
-    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? _trackedGroupedResultsSource;
-    private HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>? _trackedHierarchicalResultsSource;
     private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _trackedProviderSource;
     private NativeWebView? _htmlWebView;
     private bool _htmlWebViewUnavailable;
@@ -145,8 +143,6 @@ public partial class RunspaceWorkspaceView : UserControl
             }
         }
 
-        AttachGroupedResultsSource(null);
-        AttachHierarchicalResultsSource(null);
         AttachProviderSource(null);
         ResetCommandSuggestionPopup();
         _trackedRunspace = runspace;
@@ -160,8 +156,6 @@ public partial class RunspaceWorkspaceView : UserControl
                 AttachTranscriptBlock(block);
             }
 
-            AttachGroupedResultsSource(_trackedRunspace.GroupedResultsTreeSource);
-            AttachHierarchicalResultsSource(_trackedRunspace.HierarchicalResultsTreeSource);
             AttachProviderSource(_trackedRunspace.ProviderTreeSource);
         }
 
@@ -209,61 +203,9 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (e.PropertyName == nameof(RunspaceTabViewModel.GroupedResultsTreeSource))
-        {
-            AttachGroupedResultsSource(_trackedRunspace?.GroupedResultsTreeSource);
-            return;
-        }
-
-        if (e.PropertyName == nameof(RunspaceTabViewModel.HierarchicalResultsTreeSource))
-        {
-            AttachHierarchicalResultsSource(_trackedRunspace?.HierarchicalResultsTreeSource);
-            return;
-        }
-
         if (e.PropertyName == nameof(RunspaceTabViewModel.ProviderTreeSource))
         {
             AttachProviderSource(_trackedRunspace?.ProviderTreeSource);
-        }
-    }
-
-    private void AttachGroupedResultsSource(HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source)
-    {
-        if (ReferenceEquals(_trackedGroupedResultsSource, source))
-        {
-            return;
-        }
-
-        if (_trackedGroupedResultsSource?.RowSelection is not null)
-        {
-            _trackedGroupedResultsSource.RowSelection.SelectionChanged -= OnGroupedResultsSelectionChanged;
-        }
-
-        _trackedGroupedResultsSource = source;
-
-        if (_trackedGroupedResultsSource?.RowSelection is not null)
-        {
-            _trackedGroupedResultsSource.RowSelection.SelectionChanged += OnGroupedResultsSelectionChanged;
-        }
-    }
-
-    private void AttachHierarchicalResultsSource(HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel>? source)
-    {
-        if (ReferenceEquals(_trackedHierarchicalResultsSource, source))
-        {
-            return;
-        }
-
-        if (_trackedHierarchicalResultsSource?.RowSelection is not null)
-        {
-            _trackedHierarchicalResultsSource.RowSelection.SelectionChanged -= OnHierarchicalResultsSelectionChanged;
-        }
-
-        _trackedHierarchicalResultsSource = source;
-
-        if (_trackedHierarchicalResultsSource?.RowSelection is not null)
-        {
-            _trackedHierarchicalResultsSource.RowSelection.SelectionChanged += OnHierarchicalResultsSelectionChanged;
         }
     }
 
@@ -297,40 +239,6 @@ public partial class RunspaceWorkspaceView : UserControl
             _trackedProviderSource.RowExpanded += OnProviderRowExpanded;
             _trackedProviderSource.RowCollapsed += OnProviderRowCollapsed;
         }
-    }
-
-    private void OnGroupedResultsSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ResultTreeNodeViewModel> e)
-    {
-        if (_trackedRunspace is null || _trackedGroupedResultsSource?.RowSelection?.SelectedItem is not ResultTreeNodeViewModel node)
-        {
-            return;
-        }
-
-        _trackedRunspace.SelectedHierarchicalResultNode = null;
-
-        if (node.IsGroup)
-        {
-            _trackedRunspace.SelectedResultGroup = _trackedRunspace.ResultGroups.FirstOrDefault(
-                group => string.Equals(group.Name, node.GroupKey, StringComparison.Ordinal));
-            _trackedRunspace.SelectedResultRow = null;
-            return;
-        }
-
-        _trackedRunspace.SelectedResultGroup = _trackedRunspace.ResultGroups.FirstOrDefault(
-            group => group.Items.Any(item => ReferenceEquals(item, node.Row?.Source)));
-        _trackedRunspace.SelectedResultRow = node.Row;
-    }
-
-    private void OnHierarchicalResultsSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<HierarchicalResultNodeViewModel> e)
-    {
-        if (_trackedRunspace is null || _trackedHierarchicalResultsSource?.RowSelection?.SelectedItem is not HierarchicalResultNodeViewModel node)
-        {
-            return;
-        }
-
-        _trackedRunspace.SelectedResultGroup = null;
-        _trackedRunspace.SelectedResultRow = null;
-        _trackedRunspace.SelectedHierarchicalResultNode = node;
     }
 
     private void OnProviderSelectionChanged(object? sender, TreeSelectionModelSelectionChangedEventArgs<ProviderItemViewModel> e)

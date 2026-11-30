@@ -33,7 +33,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 }
             }
 
-            rows.Add(new ResultTableRow(value, cells));
+            rows.Add(new ResultTableRow(value, cells, rows.Count));
         }
 
         if (columns.Count == 1)

@@ -98,6 +98,9 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<ResultGroupViewModel> ResultGroups { get; } = [];
 
+    internal ObservableCollection<HierarchicalResultNodeViewModel> HierarchicalResultRoots { get; } = [];
+    internal string? RenderedResultGrouping { get; set; }
+
     public ObservableCollection<string> ResultGroupingOptions { get; } = [];
 
     public ObservableCollection<string> ResultSortColumns { get; } = [];

@@ -832,8 +832,8 @@ public sealed class MainWindowUiTests
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() =>
             !runspace.IsBusy &&
-            runspace.VisibleResultRows.Count == 5 &&
-            runspace.SelectedResultRow is not null);
+            runspace.VisibleResultRows.Count == 5);
+        Assert.Null(runspace.SelectedResultRow);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
