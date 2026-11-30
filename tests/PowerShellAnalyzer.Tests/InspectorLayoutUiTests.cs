@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -25,19 +26,20 @@ public sealed class InspectorLayoutUiTests
         var sheet = UiTestHost.FindRequiredDescendant<Border>(inspector, "InspectorPropertyGridHost");
         var toggle = UiTestHost.FindRequiredDescendant<ToggleButton>(inspector, "InspectorDetailsToggle");
         var details = UiTestHost.FindRequiredDescendant<Border>(inspector, "InspectorDetailsPanel");
+        var property = new PropertyEntryViewModel("Property" + new string('N', 240), new string('V', 480));
+        var fixture = new PSObject();
+        fixture.Properties.Add(new PSNoteProperty(property.Name, property.DisplayValue));
         var target = new InspectorTargetViewModel(
             "(1) Output: " + new string('A', 240),
-            "sample",
+            fixture,
             "Output",
             "Example.VeryLongPowerShellType." + new string('T', 240),
             "Selected from the live output");
-        var property = new PropertyEntryViewModel("Property" + new string('N', 240), new string('V', 480));
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             runspace.InspectorTargets.Add(target);
             runspace.SelectedInspectorTarget = target;
-            runspace.InspectorEntries.Insert(0, property);
         });
         await UiTestHost.WaitForAsync(() =>
             picker.SelectedItem == target && picker.Bounds.Width > 0 &&

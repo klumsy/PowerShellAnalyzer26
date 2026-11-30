@@ -53,7 +53,8 @@ public sealed class ResultsExplorerSelectionUiTests
             barrier.Release();
         }
 
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 2);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 2 &&
+            runspace.CurrentInspectorSnapshot is { IsPreview: false });
         Assert.Equal(0, runspace.SelectedResultRow?.OutputIndex);
         Assert.Same(runspace.ResultRows[0], runspace.CurrentInspectorRawValue);
     }
@@ -145,6 +146,7 @@ public sealed class ResultsExplorerSelectionUiTests
         Assert.Empty(runspace.InspectorEntries);
 
         bool SameInspected(object? expected) => ReferenceEquals(expected, runspace.CurrentInspectorRawValue) &&
+            runspace.CurrentInspectorSnapshot is { IsPreview: false } &&
             picker.SelectedItem is InspectorTargetViewModel target && ReferenceEquals(expected, target.RawValue);
 
         async Task<TreeDataGridRow> RowAsync(TreeDataGrid grid, Func<object?, bool> match)

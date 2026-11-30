@@ -1077,6 +1077,24 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     private ObjectInspectionSnapshot? _currentInspectorSnapshot;
+    internal CancellationTokenSource? InspectionRequest { get; set; }
+    internal string? InspectorSourceOverride { get; set; }
+
+    private string _inspectionStatus = string.Empty;
+
+    public string InspectionStatus
+    {
+        get => _inspectionStatus;
+        set
+        {
+            if (SetProperty(ref _inspectionStatus, value))
+            {
+                OnPropertyChanged(nameof(HasInspectionStatus));
+            }
+        }
+    }
+
+    public bool HasInspectionStatus => !string.IsNullOrEmpty(InspectionStatus);
 
     public ObjectInspectionSnapshot? CurrentInspectorSnapshot
     {

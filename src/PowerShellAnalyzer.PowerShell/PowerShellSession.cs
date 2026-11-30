@@ -12,10 +12,11 @@ using System.Text.Json;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-public sealed class PowerShellSession : IPowerShellSession
+public sealed partial class PowerShellSession : IPowerShellSession
 {
     private static readonly Regex AnsiSequenceRegex = new(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
     private static readonly JsonSerializerOptions HelpJsonOptions = new()
@@ -32,8 +33,10 @@ public sealed class PowerShellSession : IPowerShellSession
     private readonly StringBuilder _pendingConsoleLine = new();
     private List<string>? _capturedConsoleLines;
     private bool _suppressWatchHostOutput;
+    private volatile bool _suppressInspectorBreakpoint;
     private readonly SessionPsHost _host;
     private readonly Runspace _runspace;
+    private readonly IObjectInspectionService _objectInspection;
     private Dictionary<string, object?> _debugVariableValues = new(StringComparer.OrdinalIgnoreCase);
     private DebugStopInfo? _currentDebugStopInfo;
     private DebugStopInfo? _completionDebugStop;
@@ -44,9 +47,10 @@ public sealed class PowerShellSession : IPowerShellSession
     private bool _isDebuggerStopped;
     private bool _disposed;
 
-    public PowerShellSession(string name)
+    public PowerShellSession(string name, IObjectInspectionService? objectInspection = null)
     {
         Name = name;
+        _objectInspection = objectInspection ?? new ObjectInspectionService();
         _host = new SessionPsHost(this);
         _runspace = RunspaceFactory.CreateRunspace(_host, InitialSessionState.CreateDefault2());
         _runspace.Open();
@@ -847,61 +851,6 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private static string BuildWatchExpressionCommand(string expression) => $"Write-Output ({expression})";
 
-    public async Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentException.ThrowIfNullOrWhiteSpace(propertyName);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        bool WriteProperty()
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var previousRunspace = Runspace.DefaultRunspace;
-            try
-            {
-                Runspace.DefaultRunspace = _runspace;
-                var property = PSObject.AsPSObject(target).Properties[propertyName];
-                if (property is not { IsSettable: true })
-                {
-                    throw new InvalidOperationException("This property is no longer writable.");
-                }
-
-                property.Value = value;
-                return true;
-            }
-            finally
-            {
-                Runspace.DefaultRunspace = previousRunspace;
-            }
-        }
-
-        if (TryQueueDebuggerOperation(WriteProperty, cancellationToken) is { } debuggerWrite)
-        {
-            await debuggerWrite.ConfigureAwait(false);
-            return;
-        }
-
-        // Never defer an edit until an unrelated running pipeline has finished.
-        if (!await _executionGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
-        {
-            throw new InvalidOperationException("Pause or finish the running command before editing values.");
-        }
-
-        try
-        {
-            lock (_pipelineSync)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-            }
-            await Task.Run(WriteProperty, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _executionGate.Release();
-        }
-    }
-
     public async ValueTask DisposeAsync()
     {
         lock (_pipelineSync)
@@ -995,6 +944,13 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private void HandleDebuggerStop(object? sender, DebuggerStopEventArgs eventArgs)
     {
+        // Breakpoints in a private property accessor have no user execution to resume.
+        if (_suppressInspectorBreakpoint)
+        {
+            eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            return;
+        }
+
         var entry = _debuggerEntry;
         if (entry?.TryApplyRequestedStop(eventArgs) == true)
         {

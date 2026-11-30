@@ -3,7 +3,7 @@ using PowerShellAnalyzer.Application.Abstractions;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-public sealed class PowerShellSessionManager : IPowerShellSessionManager
+public sealed class PowerShellSessionManager(IObjectInspectionService objectInspection) : IPowerShellSessionManager
 {
     private readonly ConcurrentBag<IPowerShellSession> _sessions = [];
 
@@ -11,7 +11,7 @@ public sealed class PowerShellSessionManager : IPowerShellSessionManager
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var session = new PowerShellSession(name);
+        var session = new PowerShellSession(name, objectInspection);
         _sessions.Add(session);
         return Task.FromResult<IPowerShellSession>(session);
     }

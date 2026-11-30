@@ -99,8 +99,8 @@ public sealed partial class MainWindowViewModel
                 }
             }
 
-            PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? refreshedStop.Locals);
             InvalidateWatchContext(runspace);
+            PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? refreshedStop.Locals);
             _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
         }
 

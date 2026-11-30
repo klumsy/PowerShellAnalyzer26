@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Collections.Specialized;
+using System.Globalization;
 using System.Management.Automation;
 using System.Xml;
 using PowerShellAnalyzer.Application.Abstractions;
@@ -8,132 +10,186 @@ namespace PowerShellAnalyzer.Application.Services;
 
 public sealed class ObjectInspectionService : IObjectInspectionService
 {
-    public ObjectInspectionSnapshot Inspect(object value, int maxDepth = 3, int maxChildren = 20)
+    public ObjectInspectionSnapshot Inspect(object value, int maxDepth = 3, int maxChildren = 20,
+        bool previewOnly = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(value);
-
-        var summaryEntries = BuildSummaryEntries(value, maxChildren);
-        var tree = BuildTree(value, value.GetType().Name, depth: 0, maxDepth, maxChildren, new HashSet<object>(ReferenceEqualityComparer.Instance));
-        var detailsText = SafeToString(value);
-
-        return new ObjectInspectionSnapshot(detailsText, summaryEntries, tree);
+        var projection = new Projection(maxDepth, maxChildren, previewOnly, cancellationToken);
+        var target = PSObject.AsPSObject(value);
+        var entries = projection.ReadProperties(target);
+        var details = target.BaseObject is PSCustomObject
+            ? DescribePropertyBag(entries)
+            : DescribeValue(value, previewOnly);
+        var tree = projection.BuildNode(value, target.BaseObject.GetType().Name, details, 0, entries);
+        var typeName = target.TypeNames.FirstOrDefault() ?? target.BaseObject.GetType().FullName ?? tree.TypeName;
+        var raw = !previewOnly && target.BaseObject is XmlNode xml ? xml.OuterXml : details;
+        return new ObjectInspectionSnapshot(details, entries, [tree], typeName, raw, previewOnly);
     }
 
-    private static IReadOnlyList<ObjectInspectionEntry> BuildSummaryEntries(object value, int maxChildren)
+    private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, CancellationToken cancellationToken)
     {
-        var entries = new List<ObjectInspectionEntry>();
-        foreach (var property in GetPowerShellProperties(value).Take(maxChildren))
-        {
-            string text;
+        private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
 
-            try
+        public IReadOnlyList<ObjectInspectionEntry> ReadProperties(PSObject target, int? limit = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // While another pipeline owns the session, only read direct ETS notes from property bags.
+            if (previewOnly && target.BaseObject is not PSCustomObject)
             {
-                text = SafeToString(property.Value);
-            }
-            catch (Exception exception)
-            {
-                text = $"<error: {exception.Message}>";
+                return [];
             }
 
-            entries.Add(new ObjectInspectionEntry(property.Name, text));
-        }
-
-        return entries;
-    }
-
-    private static IReadOnlyList<ObjectInspectionNode> BuildTree(
-        object? value,
-        string name,
-        int depth,
-        int maxDepth,
-        int maxChildren,
-        HashSet<object> visited)
-    {
-        if (value is null)
-        {
-            return [new ObjectInspectionNode(name, "null", "<null>", [])];
-        }
-
-        var type = value.GetType();
-        var displayValue = SafeToString(value);
-
-        if (depth >= maxDepth || IsLeafValue(type))
-        {
-            return [new ObjectInspectionNode(name, type.Name, displayValue, [])];
-        }
-
-        if (!type.IsValueType)
-        {
-            if (!visited.Add(value))
+            var result = new List<ObjectInspectionEntry>();
+            foreach (var property in target.Properties)
             {
-                return [new ObjectInspectionNode(name, type.Name, "<cycle>", [])];
-            }
-        }
-
-        var children = new List<ObjectInspectionNode>();
-
-        if (value is IDictionary dictionary)
-        {
-            foreach (DictionaryEntry entry in dictionary.Cast<DictionaryEntry>().Take(maxChildren))
-            {
-                children.AddRange(BuildTree(entry.Value, entry.Key?.ToString() ?? "<key>", depth + 1, maxDepth, maxChildren, visited));
-            }
-        }
-        else if (value is not string && value is not XmlNode && value is IEnumerable enumerable)
-        {
-            var index = 0;
-            foreach (var item in enumerable.Cast<object?>().Take(maxChildren))
-            {
-                children.AddRange(BuildTree(item, $"[{index}]", depth + 1, maxDepth, maxChildren, visited));
-                index++;
-            }
-        }
-        else
-        {
-            foreach (var property in GetPowerShellProperties(value).Take(maxChildren))
-            {
-                object? childValue;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == limit)
+                {
+                    break;
+                }
 
                 try
                 {
-                    childValue = property.Value;
+                    if (previewOnly && property.GetType() != typeof(PSNoteProperty) || !property.IsGettable)
+                    {
+                        continue;
+                    }
+                    var raw = property.Value;
+                    var unwrapped = raw is PSObject { BaseObject: not PSCustomObject } wrapper ? wrapper.BaseObject : raw;
+                    var type = ResolveValueType(target, property, unwrapped);
+                    result.Add(new ObjectInspectionEntry(property.Name, DescribeValue(raw, previewOnly),
+                        raw, type, !previewOnly && property.IsSettable));
                 }
-                catch (Exception exception)
+                catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    children.Add(new ObjectInspectionNode(property.Name, property.TypeNameOfValue ?? property.MemberType.ToString(), $"<error: {exception.Message}>", []));
-                    continue;
+                    result.Add(new ObjectInspectionEntry(property.Name, $"<error: {error.Message}>", IsError: true));
                 }
+            }
 
-                children.AddRange(BuildTree(childValue, property.Name, depth + 1, maxDepth, maxChildren, visited));
+            return result.AsReadOnly();
+        }
+
+        public ObjectInspectionNode BuildNode(object? value, string name, string display, int depth,
+            IReadOnlyList<ObjectInspectionEntry>? knownProperties = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (value is null)
+            {
+                return new(name, "null", "<null>", []);
+            }
+
+            var target = PSObject.AsPSObject(value);
+            var raw = target.BaseObject;
+            var type = raw.GetType();
+            if (depth >= maxDepth || IsScalar(type))
+            {
+                return new(name, type.Name, display, []);
+            }
+
+            // All PSCustomObject wrappers share a base marker, so those use the wrapper as identity.
+            var identity = raw is PSCustomObject ? target : raw;
+            if (!_ancestors.Add(identity))
+            {
+                return new(name, type.Name, "<cycle>", []);
+            }
+
+            var children = new List<ObjectInspectionNode>();
+            try
+            {
+                if (raw is IDictionary dictionary && (!previewOnly || type == typeof(Hashtable) || type == typeof(OrderedDictionary)))
+                {
+                    foreach (DictionaryEntry entry in dictionary.Cast<DictionaryEntry>().Take(maxChildren))
+                    {
+                        var key = DescribeValue(entry.Key, previewOnly);
+                        children.Add(BuildNode(entry.Value, key, DescribeValue(entry.Value, previewOnly), depth + 1));
+                    }
+                }
+                else if (raw is IEnumerable enumerable && raw is not XmlNode && (!previewOnly || raw is Array))
+                {
+                    foreach (var item in enumerable.Cast<object?>().Take(maxChildren))
+                    {
+                        children.Add(BuildNode(item, $"[{children.Count}]", DescribeValue(item, previewOnly), depth + 1));
+                    }
+                }
+                else
+                {
+                    var properties = knownProperties ?? ReadProperties(target, maxChildren);
+                    foreach (var entry in properties.Take(maxChildren))
+                    {
+                        children.Add(entry.IsError
+                            ? new(entry.Name, entry.ValueType?.Name ?? string.Empty, entry.Value, [])
+                            : BuildNode(entry.RawValue, entry.Name, entry.Value, depth + 1));
+                    }
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                children.Add(new("(read failed)", string.Empty, $"<error: {error.Message}>", []));
+            }
+            finally
+            {
+                _ancestors.Remove(identity);
+            }
+
+            return new(name, type.Name, display, children.AsReadOnly());
+        }
+    }
+
+    private static Type? ResolveValueType(PSObject target, PSPropertyInfo property, object? value)
+    {
+        if (property is PSProperty && property.IsSettable)
+        {
+            var declared = target.BaseObject.GetType().GetProperties().FirstOrDefault(member =>
+                member.Name == property.Name && member.GetSetMethod() is not null && member.GetIndexParameters().Length == 0)?.PropertyType;
+            if (declared is not null && declared != typeof(object))
+            {
+                return declared;
             }
         }
 
-        return [new ObjectInspectionNode(name, type.Name, displayValue, children)];
+        return value?.GetType();
     }
 
-    private static IEnumerable<PSPropertyInfo> GetPowerShellProperties(object value) =>
-        PSObject.AsPSObject(value).Properties
-            .Where(static property => property is not null && property.IsGettable);
+    private static bool IsScalar(Type type) =>
+        type.IsPrimitive || type.IsEnum || type == typeof(string) ||
+        type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) ||
+        type == typeof(Guid) || type == typeof(decimal);
 
-    private static bool IsLeafValue(Type type) =>
-        type.IsPrimitive ||
-        type.IsEnum ||
-        type == typeof(string) ||
-        type == typeof(DateTime) ||
-        type == typeof(DateTimeOffset) ||
-        type == typeof(TimeSpan) ||
-        type == typeof(Guid) ||
-        type == typeof(decimal);
+    private static string DescribePropertyBag(IReadOnlyList<ObjectInspectionEntry> entries) =>
+        entries.Count == 0 ? "PSCustomObject" : $"@{{{string.Join("; ", entries.Take(4).Select(entry => $"{entry.Name}={entry.Value}"))}}}";
 
-    private static string SafeToString(object? value)
+    private static string DescribeValue(object? value, bool previewOnly)
     {
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        if (raw is null)
+        {
+            return "<null>";
+        }
+
+        if (raw is PSCustomObject)
+        {
+            return "PSCustomObject";
+        }
+
+        if (raw is Array array)
+        {
+            return $"[{array.Length} items]";
+        }
+
+        if (previewOnly && !IsScalar(raw.GetType()))
+        {
+            return raw.GetType().Name;
+        }
+
         try
         {
-            return value?.ToString() ?? "<null>";
+            return raw is IFormattable formattable
+                ? formattable.ToString(null, CultureInfo.InvariantCulture) ?? string.Empty
+                : raw.ToString() ?? string.Empty;
         }
-        catch (Exception exception)
+        catch (Exception error)
         {
-            return $"<error: {exception.Message}>";
+            return $"<error: {error.Message}>";
         }
     }
 }

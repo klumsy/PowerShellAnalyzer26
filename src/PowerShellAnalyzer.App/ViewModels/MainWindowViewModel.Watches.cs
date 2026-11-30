@@ -30,6 +30,11 @@ public sealed partial class MainWindowViewModel
 
     private void InvalidateWatchContext(RunspaceTabViewModel runspace)
     {
+        if (runspace.IsDebuggerStopped || runspace.InspectorSourceOverride is { } source &&
+            (source.StartsWith("Debugger local ", StringComparison.Ordinal) || source.StartsWith("Watch ", StringComparison.Ordinal)))
+        {
+            InvalidateDebuggerInspection(runspace);
+        }
         runspace.WatchContextVersion++;
         if (QuickWatch is { } quickWatch && ReferenceEquals(quickWatch.Runspace, runspace))
         {

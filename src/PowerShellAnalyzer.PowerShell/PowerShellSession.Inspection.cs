@@ -1,0 +1,143 @@
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public sealed partial class PowerShellSession
+{
+    public async Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewIfBusy, DebugStopInfo? debuggerStop, int debuggerFrame,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        ObjectInspectionSnapshot InspectOwnedObject() =>
+            RunPrivateInspectorOperation(() => _objectInspection.Inspect(target, cancellationToken: cancellationToken));
+
+        ObjectInspectionSnapshot InspectPreview() =>
+            _objectInspection.Inspect(target, previewOnly: true, cancellationToken: cancellationToken);
+
+        if (debuggerStop is not null)
+        {
+            var queued = TryQueueDebuggerOperation<ObjectInspectionSnapshot?>(() =>
+            {
+                if (!ReferenceEquals(_completionDebugStop, debuggerStop))
+                {
+                    return null;
+                }
+                // A debugger thread is not automatically the caller's execution context.
+                return debuggerFrame == debuggerStop.ActiveFrameIndex ? InspectOwnedObject() : InspectPreview();
+            }, cancellationToken);
+            return queued is null ? null : await queued.ConfigureAwait(false);
+        }
+
+        if (!await _executionGate.WaitAsync(previewIfBusy ? 0 : Timeout.Infinite, cancellationToken).ConfigureAwait(false))
+        {
+            return await Task.Run(InspectPreview, cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            lock (_pipelineSync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+            }
+            return await Task.Run(InspectOwnedObject, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+
+    private T RunPrivateInspectorOperation<T>(Func<T> operation)
+    {
+        var previous = Runspace.DefaultRunspace;
+        var wasIgnoringBreaks = _suppressInspectorBreakpoint;
+        bool wasSuppressed;
+        lock (_consoleSync)
+        {
+            wasSuppressed = _suppressWatchHostOutput;
+            _suppressWatchHostOutput = true;
+        }
+
+        try
+        {
+            Runspace.DefaultRunspace = _runspace;
+            _suppressInspectorBreakpoint = true;
+            return operation();
+        }
+        finally
+        {
+            Runspace.DefaultRunspace = previous;
+            _suppressInspectorBreakpoint = wasIgnoringBreaks;
+            lock (_consoleSync)
+            {
+                _suppressWatchHostOutput = wasSuppressed;
+            }
+        }
+    }
+
+    public async Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
+        CancellationToken cancellationToken = default, DebugStopInfo? debuggerStop = null, int debuggerFrame = 0)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentException.ThrowIfNullOrWhiteSpace(propertyName);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        bool WriteProperty()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return RunPrivateInspectorOperation(() =>
+            {
+                var property = PSObject.AsPSObject(target).Properties[propertyName];
+                if (property is not { IsSettable: true })
+                {
+                    throw new InvalidOperationException("This property is no longer writable.");
+                }
+
+                property.Value = value;
+                return true;
+            });
+        }
+
+        if (debuggerStop is not null)
+        {
+            if (debuggerFrame != debuggerStop.ActiveFrameIndex)
+            {
+                throw new InvalidOperationException("Select the active debugger frame to edit properties.");
+            }
+
+            var debuggerWrite = TryQueueDebuggerOperation(() =>
+            {
+                if (!ReferenceEquals(_completionDebugStop, debuggerStop))
+                {
+                    throw new InvalidOperationException("The selected debugger stop has changed.");
+                }
+                return WriteProperty();
+            }, cancellationToken) ?? throw new InvalidOperationException("The selected debugger stop is no longer active.");
+            await debuggerWrite.ConfigureAwait(false);
+            return;
+        }
+
+        // Never defer an edit until an unrelated running pipeline has finished.
+        if (!await _executionGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("Pause or finish the running command before editing values.");
+        }
+
+        try
+        {
+            lock (_pipelineSync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+            }
+            await Task.Run(WriteProperty, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }
+}

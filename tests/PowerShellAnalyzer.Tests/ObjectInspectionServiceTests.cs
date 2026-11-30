@@ -76,6 +76,24 @@ public sealed class ObjectInspectionServiceTests
     }
 
     [Fact]
+    public void PreviewSkipsCustomGettersStringificationAndEnumeration()
+    {
+        var trap = new TrappedEnumerable();
+        var target = new PSObject();
+        target.Properties.Add(new PSNoteProperty("Identity", "Known"));
+        target.Properties.Add(new PSNoteProperty("Children", trap));
+        target.Properties.Add(new PSScriptProperty("Name", ScriptBlock.Create("throw 'must not run'")));
+
+        var preview = _service.Inspect(target, previewOnly: true);
+        Assert.True(preview.IsPreview);
+        Assert.All(preview.SummaryEntries, entry => Assert.False(entry.IsWritable));
+        Assert.DoesNotContain(preview.SummaryEntries, entry => entry.Name == "Name");
+        Assert.Equal(nameof(TrappedEnumerable), Assert.Single(preview.SummaryEntries, entry => entry.Name == "Children").Value);
+        Assert.Equal("Identity=Known", new ObjectDisplayTextService().DescribePassiveIdentity(target));
+        Assert.Equal(0, trap.Calls);
+    }
+
+    [Fact]
     public void InspectsXmlDocumentsAsObjectGraphs()
     {
         var xml = new XmlDocument();
@@ -98,5 +116,20 @@ public sealed class ObjectInspectionServiceTests
         public string Stable => "ok";
 
         public string Broken => throw new InvalidOperationException("boom");
+    }
+
+    private sealed class TrappedEnumerable : IEnumerable
+    {
+        public int Calls { get; private set; }
+        public IEnumerator GetEnumerator()
+        {
+            Calls++;
+            throw new InvalidOperationException("must not enumerate");
+        }
+        public override string ToString()
+        {
+            Calls++;
+            throw new InvalidOperationException("must not format");
+        }
     }
 }

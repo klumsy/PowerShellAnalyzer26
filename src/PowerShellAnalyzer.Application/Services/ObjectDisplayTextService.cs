@@ -18,6 +18,72 @@ public sealed class ObjectDisplayTextService : IObjectDisplayTextService
         "Value"
     ];
 
+    public string DescribePassiveIdentity(object? value)
+    {
+        if (value is null)
+        {
+            return "<null>";
+        }
+
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        if (FormatPassiveValue(raw) is { } text)
+        {
+            return text;
+        }
+
+        if (raw is FileInfo file)
+        {
+            return file.Name;
+        }
+        if (raw is DirectoryInfo directory)
+        {
+            return directory.FullName;
+        }
+
+        if (value is PSObject bag && raw is PSCustomObject)
+        {
+            // A direct note already contains its value. Looking up an adapted property and
+            // then calling ToString could run arbitrary code while rendering a picker.
+            foreach (var name in PreferredIdentityProperties)
+            {
+                if (bag.Properties[name] is PSNoteProperty note && note.GetType() == typeof(PSNoteProperty) &&
+                    FormatPassiveValue(note.Value) is { Length: > 0 } label)
+                {
+                    return label;
+                }
+            }
+
+            var summary = bag.Properties.OfType<PSNoteProperty>()
+                .Where(note => note.GetType() == typeof(PSNoteProperty))
+                .Select(note => (note.Name, Value: FormatPassiveValue(note.Value)))
+                .Where(note => !string.IsNullOrWhiteSpace(note.Value))
+                .Take(2)
+                .Select(note => $"{note.Name}={note.Value}");
+            var display = string.Join("; ", summary);
+            if (display.Length > 0)
+            {
+                return display;
+            }
+        }
+
+        return raw?.GetType().Name ?? "<null>";
+    }
+
+    private static string? FormatPassiveValue(object? value)
+    {
+        if (value is PSObject wrapper)
+        {
+            value = wrapper.BaseObject;
+        }
+        return value switch
+        {
+            string text => text,
+            DateTime or DateTimeOffset or TimeSpan or Guid or decimal or Enum => FormatPropertyValue(value),
+            not null when value.GetType().IsPrimitive => FormatPropertyValue(value),
+            _ => null
+        };
+    }
+
     public string DescribeIdentity(object? value)
     {
         if (value is null)

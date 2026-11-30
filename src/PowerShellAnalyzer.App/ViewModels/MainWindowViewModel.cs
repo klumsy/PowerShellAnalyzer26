@@ -34,7 +34,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly ICommandTextEditService _commandTextEditService;
     private readonly IHtmlPresentationService _htmlPresentationService;
     private readonly IObjectDisplayTextService _objectDisplayTextService;
-    private readonly IObjectInspectionService _objectInspectionService;
     private readonly IOnlineHelpEnrichmentService _onlineHelpEnrichmentService;
     private readonly Dictionary<RunspaceTabViewModel, ConsoleTranscriptBlockViewModel> _activeTranscriptBlocks = [];
     private readonly HashSet<RunspaceTabViewModel> _resultPresentationSync = [];
@@ -54,7 +53,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IHtmlPresentationService htmlPresentationService,
         IOnlineHelpEnrichmentService onlineHelpEnrichmentService,
         IObjectDisplayTextService objectDisplayTextService,
-        IObjectInspectionService objectInspectionService,
         IResultTableProjectionService resultTableProjectionService,
         IRegionExecutionService regionExecutionService,
         ISnippetCatalog snippetCatalog,
@@ -68,7 +66,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _htmlPresentationService = htmlPresentationService;
         _onlineHelpEnrichmentService = onlineHelpEnrichmentService;
         _objectDisplayTextService = objectDisplayTextService;
-        _objectInspectionService = objectInspectionService;
         _resultTableProjectionService = resultTableProjectionService;
         _regionExecutionService = regionExecutionService;
         _snippetCatalog = snippetCatalog;
@@ -402,6 +399,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         foreach (var runspace in Runspaces)
         {
             runspace.HelpRequest?.Cancel();
+            CancelInspectorInspection(runspace);
             CancelRichOutputTimer(runspace);
         }
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
@@ -1566,7 +1564,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _ = TryCaptureHtmlSurfaceAsync(runspace, output.Value, output.Text, runspace.LastExecutionScriptText);
 
                 runspace.ResultRows.Add(output.Value ?? output.Text);
-                TrackInspectorTarget(runspace, output.Value);
+                TrackInspectorTarget(runspace, output.Value, output.Text);
             }
 
             QueueRichOutputPresentation(runspace);
@@ -1658,6 +1656,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.ClearProgress();
                 ClearResultPresentation(runspace);
                 runspace.ClearChart();
+                CancelInspectorInspection(runspace);
                 runspace.InspectorTargets.Clear();
                 runspace.PropertyTree.Clear();
                 CancelInspectorEdits(runspace);
@@ -1723,6 +1722,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ClearDebuggerSourceStop(runspace);
                 runspace.IsBusy = false;
                 runspace.IsDebuggerStopped = false;
+                RefreshLiveInspectorPreview(runspace);
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
                 runspace.StatusText = completed.Summary.WasStopped
@@ -1998,8 +1998,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        runspace.InspectorEntries.Clear();
-
         if (runspace.SelectedOutput?.RawValue is null)
         {
             runspace.DetailsText = "Select output or break in the debugger to inspect state.";
@@ -2016,8 +2014,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        UpdateInspectorFromValue(runspace, runspace.SelectedDebuggerLocal.RawValue ?? runspace.SelectedDebuggerLocal.DisplayValue);
-        runspace.InspectorSourceLabel = $"Debugger local {runspace.SelectedDebuggerLocal.Name}";
+        UpdateInspectorFromValue(runspace, runspace.SelectedDebuggerLocal.RawValue ?? runspace.SelectedDebuggerLocal.DisplayValue,
+            sourceLabel: $"Debugger local {runspace.SelectedDebuggerLocal.Name}");
         if (runspace.SelectedDebuggerLocal.RawValue is not null)
         {
             EnsureInspectorTarget(runspace, runspace.SelectedDebuggerLocal.RawValue, "Debugger local", runspace.SelectedDebuggerLocal.Name);
@@ -2032,8 +2030,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        UpdateInspectorFromValue(runspace, entry.RawValue ?? entry.DisplayValue);
-        runspace.InspectorSourceLabel = $"Watch {entry.Expression}";
+        UpdateInspectorFromValue(runspace, entry.RawValue ?? entry.DisplayValue, sourceLabel: $"Watch {entry.Expression}");
         if (entry.RawValue is not null)
         {
             EnsureInspectorTarget(runspace, entry.RawValue, "Watch", entry.Expression);
@@ -2055,23 +2052,34 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         UpdateInspectorFromValue(runspace, runspace.SelectedInspectorTarget.RawValue);
     }
 
-    private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue)
+    private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue, string capturedDisplayText)
     {
         if (rawValue is null)
         {
             return;
         }
 
-        EnsureInspectorTarget(runspace, rawValue, "Output", detailText: null);
+        EnsureInspectorTarget(runspace, rawValue, "Output", detailText: null, capturedDisplayText: capturedDisplayText);
     }
 
     private void EnsureInspectorTarget(
-        RunspaceTabViewModel runspace, object rawValue, string sourceKind, string? detailText, bool select = false)
+        RunspaceTabViewModel runspace, object rawValue, string sourceKind, string? detailText, bool select = false,
+        string? capturedDisplayText = null)
     {
         var existing = runspace.FindInspectorTarget(rawValue);
         if (existing is null)
         {
-            var identity = _objectDisplayTextService.DescribeIdentity(rawValue);
+            var identity = _objectDisplayTextService.DescribePassiveIdentity(rawValue);
+            var baseValue = rawValue is PSObject wrapper ? wrapper.BaseObject : rawValue;
+            if (identity == baseValue.GetType().Name && !string.IsNullOrWhiteSpace(capturedDisplayText))
+            {
+                var lineEnd = capturedDisplayText.AsSpan().IndexOfAny('\r', '\n');
+                var visibleLength = Math.Min(lineEnd < 0 ? capturedDisplayText.Length : lineEnd, 140);
+                if (visibleLength > 0)
+                {
+                    identity = capturedDisplayText[..visibleLength].Trim();
+                }
+            }
             var displayName = $"({runspace.InspectorTargets.Count + 1}) {sourceKind}: {identity}";
             existing = new InspectorTargetViewModel(
                 displayName,
@@ -2096,25 +2104,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             UpdateInspectorFromTarget(runspace);
         }
     }
-
-    private void UpdateInspectorFromValue(RunspaceTabViewModel runspace, object rawValue)
-    {
-        var selectedProperty = ReferenceEquals(runspace.CurrentInspectorRawValue, rawValue)
-            ? runspace.SelectedInspectorEntry?.Name : null;
-        runspace.CurrentInspectorRawValue = rawValue;
-        runspace.CurrentInspectorSnapshot = _objectInspectionService.Inspect(rawValue);
-        runspace.InspectorTypeName = DescribeInspectorType(rawValue);
-        runspace.InspectorPreviewText = runspace.CurrentInspectorSnapshot.DetailsText;
-        runspace.InspectorRawText = BuildInspectorRawText(rawValue, runspace.CurrentInspectorSnapshot.DetailsText);
-        RefreshInspectorPresentation(runspace, selectedProperty);
-    }
-
-    private static PropertyNodeViewModel ToPropertyNodeViewModel(ObjectInspectionNode node) =>
-        new(
-            node.Name,
-            node.TypeName,
-            node.DisplayValue,
-            node.Children.Select(ToPropertyNodeViewModel).ToArray());
 
     private static void CancelInspectorEdits(RunspaceTabViewModel runspace)
     {
@@ -2197,41 +2186,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             yield break;
         }
 
-        var psObject = PSObject.AsPSObject(rawValue);
-        foreach (var property in psObject.Properties
-                     .Where(static property => property is not null && property.IsGettable))
+        var stop = runspace.CurrentDebuggerStop;
+        var frame = GetSelectedDebuggerFrameIndex(runspace);
+        foreach (var property in runspace.CurrentInspectorSnapshot?.SummaryEntries ?? [])
         {
-            object? propertyValue;
-            string displayValue;
-            var readSucceeded = true;
-
-            try
-            {
-                propertyValue = property.Value;
-                displayValue = FormatInspectorPropertyValue(propertyValue);
-            }
-            catch (Exception exception)
-            {
-                readSucceeded = false;
-                propertyValue = null;
-                displayValue = $"<error: {exception.Message}>";
-            }
-
-            var type = ResolveInspectorPropertyType(psObject, property, propertyValue);
-            var typeName = type?.Name ?? property.TypeNameOfValue ?? string.Empty;
-
-            if (!MatchesInspectorFilter(filter, property.Name, displayValue, typeName))
+            var type = property.ValueType;
+            var typeName = type?.Name ?? string.Empty;
+            if (!MatchesInspectorFilter(filter, property.Name, property.Value, typeName))
             {
                 continue;
             }
 
-            var isEditable = readSucceeded && property.IsSettable && IsSupportedInspectorEditType(type);
+            var isEditable = !property.IsError && property.IsWritable && IsSupportedInspectorEditType(type);
             var enumOptions = type is not null && ResolveUnderlyingInspectorType(type)?.IsEnum == true
                 ? Enum.GetNames(ResolveUnderlyingInspectorType(type)!)
                 : null;
 
             PropertyEntryViewModel? entry = null;
             bool IsCurrentEntry() => ReferenceEquals(SelectedRunspace, runspace) &&
+                !runspace.IsWatchResumePending && ReferenceEquals(runspace.CurrentDebuggerStop, stop) &&
+                (stop is null || GetSelectedDebuggerFrameIndex(runspace) == frame) &&
                 ReferenceEquals(runspace.CurrentInspectorRawValue, rawValue) &&
                 entry is not null && runspace.InspectorEntries.Contains(entry);
 
@@ -2247,7 +2221,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         throw new InvalidOperationException("The selected property has changed.");
                     }
 
-                    return runspace.Session.SetInspectablePropertyAsync(rawValue, propertyName, value, cancellationToken);
+                    return runspace.Session.SetInspectablePropertyAsync(rawValue, propertyName, value, cancellationToken, stop, frame);
                 };
                 refresh = () =>
                 {
@@ -2256,21 +2230,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         return;
                     }
 
-                    try
-                    {
-                        UpdateInspectorFromValue(runspace, rawValue);
-                        runspace.CachedResultProjection = null;
-                    }
-                    catch (Exception exception)
-                    {
-                        StatusText = $"Value saved, but Properties could not refresh: {exception.Message}";
-                    }
+                    UpdateInspectorFromValue(runspace, rawValue, runspace.InspectorSourceOverride, force: true);
+                    runspace.CachedResultProjection = null;
                 };
             }
 
             entry = new PropertyEntryViewModel(
                 property.Name,
-                displayValue,
+                property.Value,
                 typeName,
                 isEditable,
                 type,
@@ -2278,28 +2245,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 commit,
                 refresh);
 
-            if (readSucceeded)
+            if (isEditable)
             {
-                entry.UpdateCurrentValue(propertyValue);
+                entry.UpdateCurrentValue(property.RawValue is PSObject wrapper ? wrapper.BaseObject : property.RawValue);
             }
             yield return entry;
         }
-    }
-
-    private static Type? ResolveInspectorPropertyType(PSObject target, PSPropertyInfo property, object? value)
-    {
-        if (property is PSProperty && property.IsSettable && target.BaseObject is { } baseObject)
-        {
-            var declared = baseObject.GetType().GetProperties()
-                .FirstOrDefault(member => member.Name == property.Name && member.GetSetMethod() is not null &&
-                    member.GetIndexParameters().Length == 0)?.PropertyType;
-            if (declared is not null && declared != typeof(object))
-            {
-                return declared;
-            }
-        }
-
-        return value?.GetType();
     }
 
     private static Type? ResolveUnderlyingInspectorType(Type? type) =>
@@ -2329,15 +2280,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                underlyingType == typeof(decimal) ||
                underlyingType == typeof(char);
     }
-
-    private static string FormatInspectorPropertyValue(object? value) =>
-        value switch
-        {
-            null => string.Empty,
-            bool boolValue => boolValue ? "True" : "False",
-            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-            _ => value.ToString() ?? string.Empty
-        };
 
     private static PropertyNodeViewModel? ToFilteredPropertyNodeViewModel(ObjectInspectionNode node, string filter)
     {
@@ -2389,6 +2331,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void ApplyInspectorSourceMetadata(RunspaceTabViewModel runspace)
     {
+        if (runspace.InspectorSourceOverride is { } source)
+        {
+            runspace.InspectorSourceLabel = source;
+            runspace.InspectorSourceDetailText = source;
+            return;
+        }
+
         var selectedTarget = runspace.SelectedInspectorTarget;
         if (selectedTarget is not null && ReferenceEquals(selectedTarget.RawValue, runspace.CurrentInspectorRawValue))
         {
@@ -2420,22 +2369,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         return rawValue.GetType().FullName ?? rawValue.GetType().Name;
-    }
-
-    private static string BuildInspectorRawText(object rawValue, string fallbackText)
-    {
-        if (rawValue is XmlNode xmlNode)
-        {
-            return xmlNode.OuterXml;
-        }
-
-        if (rawValue is System.Management.Automation.PSObject psObject &&
-            psObject.BaseObject is XmlNode psXmlNode)
-        {
-            return psXmlNode.OuterXml;
-        }
-
-        return fallbackText;
     }
 
     private static string DescribeObjectType(object? rawValue)
@@ -3319,8 +3252,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        UpdateInspectorFromValue(runspace, runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider);
-        runspace.DetailsText = runspace.SelectedProvider.DisplayPath;
         runspace.ProviderRootText = runspace.SelectedProvider.Root;
         runspace.ProviderDescriptionText = string.IsNullOrWhiteSpace(runspace.SelectedProvider.Description)
             ? "No provider description available."
@@ -3337,7 +3268,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace,
             runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider,
             "Provider",
-            _objectDisplayTextService.DescribeIdentity(runspace.SelectedProvider.RawValue ?? runspace.SelectedProvider));
+            runspace.SelectedProvider.DisplayPath,
+            select: true);
     }
 
     private static string BuildProviderSummary(ProviderItemViewModel provider)
@@ -3497,7 +3429,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         runspace.SelectedResultSummaryText =
-            $"Selected {_objectDisplayTextService.DescribeIdentity(runspace.SelectedResultRow.Source)} ({DescribeObjectType(runspace.SelectedResultRow.Source)}).";
+            $"Selected {_objectDisplayTextService.DescribePassiveIdentity(runspace.SelectedResultRow.Source)} ({DescribeObjectType(runspace.SelectedResultRow.Source)}).";
     }
 
     private void RefreshChartProjection(RunspaceTabViewModel runspace)

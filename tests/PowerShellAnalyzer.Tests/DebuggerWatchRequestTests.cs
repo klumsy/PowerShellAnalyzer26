@@ -535,8 +535,12 @@ public sealed class DebuggerWatchRequestTests
         public Task<BreakpointInfo?> ToggleLineBreakpointAsync(string sourcePath, int line, int column = 0, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewIfBusy, DebugStopInfo? debuggerStop, int debuggerFrame,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<ObjectInspectionSnapshot?>(new PowerShellAnalyzer.Application.Services.ObjectInspectionService().Inspect(target));
         public Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            CancellationToken cancellationToken = default, DebugStopInfo? debuggerStop = null, int debuggerFrame = 0) =>
+            throw new NotSupportedException();
 
         public ValueTask DisposeAsync()
         {

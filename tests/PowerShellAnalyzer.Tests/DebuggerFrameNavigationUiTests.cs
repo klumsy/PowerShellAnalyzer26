@@ -272,7 +272,7 @@ public sealed class DebuggerFrameNavigationUiTests
 
     private sealed class TestSessions : IPowerShellSessionManager
     {
-        private readonly PowerShellSessionManager _manager = new();
+        private readonly PowerShellSessionManager _manager = new(new PowerShellAnalyzer.Application.Services.ObjectInspectionService());
         private readonly Dictionary<string, IPowerShellSession> _sessions = [];
 
         public IPowerShellSession this[RunspaceTabViewModel runspace] => _sessions[runspace.Name];

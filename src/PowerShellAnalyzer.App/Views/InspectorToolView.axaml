@@ -6,6 +6,10 @@
              HorizontalAlignment="Stretch"
              VerticalAlignment="Stretch"
              ClipToBounds="True">
+  <UserControl.Resources>
+    <SolidColorBrush x:Key="InspectorGridHeaderBrush" Color="#1A2330"/>
+    <SolidColorBrush x:Key="InspectorGridRuleBrush" Color="#263242"/>
+  </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="TextBlock.inspector-line">
       <Setter Property="FontSize" Value="{DynamicResource WorkbenchContentFontSize}"/>
@@ -102,13 +106,14 @@
             Background="{DynamicResource ThemeControlLowBrush}"
             ClipToBounds="True"
             SizeChanged="OnInspectorPropertyGridHostSizeChanged">
-      <Grid RowDefinitions="Auto,*,Auto">
-        <Border Background="{DynamicResource ThemeControlMidBrush}"
-                BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+      <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <Border x:Name="InspectorColumnHeader"
+                Background="{StaticResource InspectorGridHeaderBrush}"
+                BorderBrush="{StaticResource InspectorGridRuleBrush}"
                 BorderThickness="0,0,0,1">
-          <Grid ColumnDefinitions="Auto,*" MinHeight="22">
+          <Grid ColumnDefinitions="Auto,*" MinHeight="20">
             <Border Width="{Binding #InspectorPropertyGridControl.NameColumnWidth}"
-                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                    BorderBrush="{StaticResource InspectorGridRuleBrush}"
                     BorderThickness="0,0,1,0"
                     Padding="7,0">
               <TextBlock Classes="inspector-line" Text="Name" FontWeight="SemiBold"/>
@@ -121,7 +126,16 @@
           </Grid>
         </Border>
 
-        <ListBox Grid.Row="1"
+        <Border Grid.Row="1" Padding="7,3" Background="{DynamicResource ThemeControlLowBrush}"
+                BorderBrush="{StaticResource InspectorGridRuleBrush}" BorderThickness="0,0,0,1"
+                IsVisible="{Binding SelectedRunspace.HasInspectionStatus}">
+          <TextBlock x:Name="InspectorLoadStatus" Classes="inspector-line secondary"
+                     AutomationProperties.LiveSetting="Polite"
+                     Text="{Binding SelectedRunspace.InspectionStatus}"
+                     ToolTip.Tip="{Binding SelectedRunspace.InspectionStatus}"/>
+        </Border>
+
+        <ListBox Grid.Row="2"
                  x:Name="InspectorPropertySheetList"
                  AutomationProperties.Name="Properties"
                  Background="Transparent"
@@ -133,11 +147,11 @@
                  SelectedItem="{Binding SelectedRunspace.SelectedInspectorEntry}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:PropertyEntryViewModel">
-              <Border BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+              <Border BorderBrush="{StaticResource InspectorGridRuleBrush}"
                       BorderThickness="0,0,0,1">
-                <Grid ColumnDefinitions="Auto,*" MinHeight="23">
+                <Grid ColumnDefinitions="Auto,*" MinHeight="20">
                   <Border Width="{Binding #InspectorPropertyGridControl.NameColumnWidth}"
-                          BorderBrush="{DynamicResource ThemeBorderLowBrush}"
+                          BorderBrush="{StaticResource InspectorGridRuleBrush}"
                           BorderThickness="0,0,1,0"
                           Padding="7,0">
                     <TextBlock Classes="inspector-line"
@@ -213,7 +227,7 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <Border Grid.Row="2"
+        <Border Grid.Row="3"
                 IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.HasError, FallbackValue=False}"
                 BorderBrush="#6A4135" BorderThickness="0,1,0,0"
                 Background="#281C18" Padding="7,4">
