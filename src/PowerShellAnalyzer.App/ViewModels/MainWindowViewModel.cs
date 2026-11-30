@@ -2847,13 +2847,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return null;
         }
 
-        var suggestion = runspace.SelectedCommandSuggestion;
-        if (suggestion is null || !runspace.CommandSuggestions.Contains(suggestion))
-        {
-            suggestion = runspace.CommandSuggestions.FirstOrDefault();
-        }
-
-        if (suggestion is null || suggestion.Item.IsBlockedAtCaret(Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length)))
+        if (runspace.SelectedCommandSuggestion is not { } suggestion || !runspace.CommandSuggestions.Contains(suggestion) ||
+            suggestion.Item.IsBlockedAtCaret(Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length)))
         {
             return null;
         }
@@ -3349,23 +3344,39 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var completions = stop is null
                 ? await runspace.Session.CompleteAsync(text, cursor, refresh.Token)
                 : await runspace.Session.CompletePausedDebuggerAsync(stop, text, cursor, refresh.Token);
-            if (refresh.IsCancellationRequested || !ReferenceEquals(SelectedRunspace, runspace) ||
-                !ReferenceEquals(runspace.CurrentDebuggerStop, stop) || runspace.IsDebuggerStopped != isStopped ||
-                (isStopped && runspace.IsWatchResumePending) ||
-                runspace.CommandText != text || runspace.CommandCaretIndex != caret)
+            if (!CanPublish() || completions.Count == 0)
             {
                 return;
             }
 
-            foreach (var completion in completions)
+            var token = refresh.Token;
+            var rows = await Task.Run(() =>
             {
-                if (!completion.IsBlockedAtCaret(cursor))
+                var projected = new List<CompletionSuggestionViewModel>(completions.Count);
+                foreach (var item in completions)
                 {
-                    runspace.CommandSuggestions.Add(new CompletionSuggestionViewModel(completion));
+                    token.ThrowIfCancellationRequested();
+                    if (!item.IsBlockedAtCaret(cursor))
+                    {
+                        projected.Add(new CompletionSuggestionViewModel(item));
+                    }
                 }
-            }
+                return projected.AsReadOnly();
+            }, token);
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (rows.Count == 0 || !CanPublish())
+                {
+                    return;
+                }
 
-            runspace.SelectedCommandSuggestion = runspace.CommandSuggestions.FirstOrDefault();
+                // Let the virtualized list bind one complete ordered snapshot, not individual row additions.
+                runspace.CommandSuggestions = rows;
+                if (CanPublish() && ReferenceEquals(runspace.CommandSuggestions, rows))
+                {
+                    runspace.SelectedCommandSuggestion = rows[0];
+                }
+            });
         }
         catch (OperationCanceledException) when (refresh.IsCancellationRequested)
         {
@@ -3377,6 +3388,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _commandCompletionRefresh = null;
             }
         }
+
+        bool CanPublish() => ReferenceEquals(_commandCompletionRefresh, refresh) && !refresh.IsCancellationRequested &&
+            ReferenceEquals(SelectedRunspace, runspace) && ReferenceEquals(runspace.CurrentDebuggerStop, stop) &&
+            runspace.IsDebuggerStopped == isStopped && (!isStopped || !runspace.IsWatchResumePending) &&
+            runspace.CommandText == text && runspace.CommandCaretIndex == caret;
     }
 
     private void InvalidateCommandSuggestions(RunspaceTabViewModel runspace)
@@ -3394,7 +3410,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.SelectedCommandSuggestion = null;
         if (runspace.CommandSuggestions.Count > 0)
         {
-            runspace.CommandSuggestions.Clear();
+            runspace.CommandSuggestions = [];
         }
     }
 

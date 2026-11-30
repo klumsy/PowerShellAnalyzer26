@@ -225,7 +225,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<HtmlBlockViewModel> HtmlBlocks { get; } = [];
 
-    public ObservableCollection<CompletionSuggestionViewModel> CommandSuggestions { get; } = [];
+    private IReadOnlyList<CompletionSuggestionViewModel> _commandSuggestions = [];
+
+    public IReadOnlyList<CompletionSuggestionViewModel> CommandSuggestions
+    {
+        get => _commandSuggestions;
+        internal set => SetProperty(ref _commandSuggestions, value);
+    }
 
     private readonly List<string> _commandHistory = [];
     private int _historyIndex = -1;

@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -180,6 +181,90 @@ public sealed class CommandCompletionPopupUiTests
 
         bool IsFullyVisible(int index) => list.ContainerFromIndex(index) is { IsEffectivelyVisible: true, Bounds.Height: > 0 } row &&
             row.TranslatePoint(default, viewport) is { Y: var top } && top >= -0.5 && top + row.Bounds.Height <= viewport.Bounds.Height + 0.5;
+    }
+
+    [AvaloniaFact]
+    public async Task LargeNativeResultSetPublishesOnceInItsOriginalOrder()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        runspace.CommandText = """
+            function Get-PsaMany { param([string]$Name) $Name }
+            Register-ArgumentCompleter -CommandName Get-PsaMany -ParameterName Name -ScriptBlock {
+                1200..1 | ForEach-Object {
+                    $name = 'node-{0:d4}' -f $_
+                    [System.Management.Automation.CompletionResult]::new($name, $name, 'ParameterValue', $name)
+                }
+            }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+
+        const string prefix = "Get-PsaMany -Name no";
+        const string suffix = " | Out-String # untouched";
+        const string draft = prefix + suffix;
+        var expected = await runspace.Session.CompleteAsync(draft, prefix.Length, TestContext.Current.CancellationToken);
+        Assert.Equal(1200, expected.Count);
+
+        var publishedCounts = new List<int>();
+        void Observe()
+        {
+            if (runspace.CommandSuggestions.Count > 0) publishedCounts.Add(runspace.CommandSuggestions.Count);
+        }
+        runspace.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(RunspaceTabViewModel.CommandSuggestions)) Observe();
+        };
+        if ((object)runspace.CommandSuggestions is INotifyCollectionChanged collection)
+        {
+            collection.CollectionChanged += (_, _) => Observe();
+        }
+
+        SetDraft(commandBox, draft, prefix.Length);
+        RequestCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Count == expected.Count);
+
+        Assert.Equal([expected.Count], publishedCounts);
+        Assert.Equal(expected, runspace.CommandSuggestions.Select(item => item.Item));
+        Press(shell.Window, Key.End, PhysicalKey.End);
+        var last = expected[^1];
+        Assert.Equal(last, runspace.SelectedCommandSuggestion?.Item);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(draft[..last.ReplacementIndex] + last.CompletionText + draft[(last.ReplacementIndex + last.ReplacementLength)..], commandBox.Text);
+        Assert.True(commandBox.IsFocused);
+        Assert.False(popup.IsOpen);
+    }
+
+    [AvaloniaFact]
+    public async Task ReplacingTheDraftDuringPublicationCannotSelectARetiredCandidate()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        var replaced = false;
+        runspace.PropertyChanged += OnPropertyChanged;
+        SetDraft(commandBox, "[string]::IsNullOr");
+        RequestCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => replaced && commandBox.Text == string.Empty);
+        Assert.Empty(runspace.CommandSuggestions);
+        Assert.Null(runspace.SelectedCommandSuggestion);
+        Assert.Null(vm.ApplySelectedCommandSuggestion(commandBox.CaretIndex));
+        Assert.False(popup.IsOpen);
+        Assert.True(commandBox.IsFocused);
+
+        void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (!replaced && args.PropertyName == nameof(RunspaceTabViewModel.CommandSuggestions) && runspace.CommandSuggestions.Count > 0)
+            {
+                replaced = true;
+                runspace.PropertyChanged -= OnPropertyChanged;
+                commandBox.Text = string.Empty;
+                commandBox.CaretIndex = 0;
+            }
+        }
     }
 
     [AvaloniaFact]
