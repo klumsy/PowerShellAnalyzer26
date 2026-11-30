@@ -5,12 +5,81 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
+using AvaloniaEdit.Document;
 using PowerShellAnalyzer.App.Views;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class EditorCompletionPopupUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShiftHomeAndEndSelectTextInsteadOfMovingTheCompletionHighlight(bool end)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window);
+        const string prefix = "[string]::IsNullOr";
+        const string suffix = " | Out-String";
+        const string draft = prefix + suffix;
+        document.Text = draft;
+        document.CaretOffset = prefix.Length;
+        Assert.True(editorView.FocusEditor());
+
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen && editorView.VisibleCompletionItems.Count == 2);
+        try
+        {
+            window.KeyPress(end ? Key.End : Key.Home, RawInputModifiers.Shift,
+                end ? PhysicalKey.End : PhysicalKey.Home, null);
+
+            Assert.Equal(end ? suffix : prefix, editor.SelectedText);
+            Assert.Equal(end ? draft.Length : 0, editor.CaretOffset);
+            Assert.Equal(draft, document.Text);
+            Assert.False(editorView.IsCompletionWindowOpen);
+            Assert.True(editorView.IsEditorFocused);
+        }
+        finally
+        {
+            if (editorView.IsCompletionWindowOpen)
+            {
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WorkbenchContextCanRetireAnOpenEditorPopupWithoutEditingTheDraft()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window);
+        const string draft = "[string]::IsNullOr | Out-String";
+        document.Text = draft;
+        document.CaretOffset = "[string]::IsNullOr".Length;
+        Assert.True(editorView.FocusEditor());
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen && editorView.VisibleCompletionItems.Count == 2);
+        var completion = UiTestHost.FindRequiredDescendant<CompletionList>(window);
+        var retiredCandidate = completion.SelectedItem;
+        var replace = new AnchorSegment(editor.Document, "[string]::".Length, "IsNullOr".Length);
+
+        Assert.Null(Record.Exception(() => window.DataContext = null));
+        Assert.False(editorView.IsCompletionWindowOpen);
+        completion.RequestInsertion(EventArgs.Empty);
+        retiredCandidate.Complete(editor.TextArea, replace, EventArgs.Empty);
+        Assert.Equal(draft, document.Text);
+        Assert.Equal(draft, editor.Text);
+        await UiTestHost.WaitForAsync(() => !window.GetVisualDescendants().Contains(completion));
+    }
+
     [AvaloniaFact]
     public async Task SelectedEditorCandidateShowsDetailsAndInsertsNativeTextAtTheCaret()
     {

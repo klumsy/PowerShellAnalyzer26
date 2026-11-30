@@ -7,6 +7,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia;
@@ -65,7 +66,7 @@ public partial class DocumentEditorView : UserControl
         EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
-        DismissCompletion();
+        DismissCompletion(deferHide: true);
         DismissSignatureHelp();
         DismissDataTip();
         AttachToDocument(DataContext as DocumentTabViewModel);
@@ -80,7 +81,7 @@ public partial class DocumentEditorView : UserControl
         EndEditorSnippet();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
-        DismissCompletion();
+        DismissCompletion(deferHide: true);
         DismissSignatureHelp();
         DetachDataTips();
         base.OnDetachedFromVisualTree(e);
@@ -588,9 +589,12 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (_completionWindow is not null && e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.Shift)
+        if (_completionWindow is not null && e.KeyModifiers != KeyModifiers.None &&
+            (e.Key is Key.Home or Key.End or Key.Up or Key.Down or Key.PageUp or Key.PageDown ||
+                e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.Shift))
         {
-            // AvaloniaEdit accepts either Tab chord in the popup; keep Shift+Tab for outdent.
+            // AvaloniaEdit forwards these keys to its list without modifiers. Keep text movement,
+            // selection and Shift+Tab outdent on the text surface instead.
             DismissCompletion();
         }
     }
@@ -723,8 +727,12 @@ public partial class DocumentEditorView : UserControl
                 return;
             }
 
-            ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength,
-                workspace is null ? null : workspace.IsCurrent);
+            ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength, () =>
+                ReferenceEquals(DataContext, document) && ReferenceEquals(owner.SelectedDocument, document) &&
+                ReferenceEquals(owner.SelectedRunspace, runspace) &&
+                ReferenceEquals(this.FindAncestorOfType<MainWindow>()?.DataContext, owner) &&
+                Editor.CaretOffset == caret && string.Equals(Editor.Text, text, StringComparison.Ordinal) &&
+                workspace?.IsCurrent() != false);
         }
         catch (OperationCanceledException) when (refresh.IsCancellationRequested)
         {
@@ -742,7 +750,7 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
-    private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length, Func<bool>? canInsert)
+    private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length, Func<bool> canInsert)
     {
         DismissDataTip();
         var textView = Editor.TextArea.TextView;
@@ -771,6 +779,11 @@ public partial class DocumentEditorView : UserControl
                     PopupPositionerConstraintAdjustment.FlipY;
             }
         };
+        // The toolkit parents completion to the top-level by default. A tab being unbound
+        // can synchronously close it while that same top-level walks its inherited children.
+        var popupParent = (ISetLogicalParent)window;
+        popupParent.SetParent(null);
+        popupParent.SetParent(this);
         // PowerShell has already filtered and ranked these matches for the current snapshot.
         var list = window.CompletionList;
         list.IsFiltering = false;
@@ -813,7 +826,9 @@ public partial class DocumentEditorView : UserControl
         list.SelectedItem = list.CompletionData[0];
     }
 
-    private void DismissCompletion()
+    private void DismissCompletion() => DismissCompletion(deferHide: false);
+
+    private void DismissCompletion(bool deferHide)
     {
         _completionIsExplicit = false;
         _workspaceCompletion?.Dispose();
@@ -834,7 +849,18 @@ public partial class DocumentEditorView : UserControl
         refresh?.Cancel();
         var window = _completionWindow;
         _completionWindow = null;
-        window?.Hide();
+        if (window is not null)
+        {
+            if (deferHide)
+            {
+                // Removing an overlay during inherited-property propagation can invalidate Avalonia's child iteration.
+                Dispatcher.UIThread.Post(window.Hide, DispatcherPriority.Input);
+            }
+            else
+            {
+                window.Hide();
+            }
+        }
     }
 
     private async Task ToggleBreakpointAtLineAsync(int lineNumber)
