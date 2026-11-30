@@ -591,6 +591,7 @@ public partial class RunspaceWorkspaceView : UserControl
         CommandSuggestionPopup.PlacementRect = new Rect(anchorX, 0, 1, CommandBox.Bounds.Height);
         CommandSuggestionPopup.Width = Math.Min(320, topLevel.ClientSize.Width);
         CommandSuggestionPopup.MaxHeight = Math.Clamp(Math.Max(spaceAbove, spaceBelow), 0, 168);
+        CommandSuggestionDetails.IsVisible = CommandSuggestionPopup.MaxHeight >= CommandSuggestionDetails.MaxHeight + 24;
         CommandSuggestionPopup.IsOpen = CommandSuggestionPopup.Width > 0 && CommandSuggestionPopup.MaxHeight >= 28;
     }
 

@@ -226,7 +226,10 @@ public sealed class PowerShellSessionIntegrationTests
 
         var completions = await session.CompleteAsync("Get-Pro", "Get-Pro".Length);
 
-        Assert.Contains(completions, static item => item.CompletionText.Contains("Get-Process", StringComparison.OrdinalIgnoreCase));
+        var command = Assert.Single(completions, static item => item.CompletionText == "Get-Process");
+        Assert.Equal(CompletionKind.Command, command.Kind);
+        Assert.Equal("Get-Process", command.ListItemText);
+        Assert.Contains("-InputObject", command.ToolTip);
     }
 
     [Fact]
@@ -330,18 +333,21 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Theory]
-    [InlineData("psaprob", "psaprob", "psaprobe")]
-    [InlineData("psaprobe -Tem", "-Tem", "-Temperature")]
-    [InlineData("psaprobe -Temperature Wa", "Wa", "Warm")]
-    [InlineData("$completionRow.Uni", "Uni", "UniqueMember")]
-    [InlineData("$completionBuilder.AppendL", "AppendL", "AppendLine(")]
-    [InlineData("$completionBuilder.Cap", "Cap", "Capacity")]
-    [InlineData("$completionTimer.El", "El", "Elapsed")]
-    [InlineData("[string]::Em", "Em", "Empty")]
-    public async Task CompletionUsesLiveRunspaceAndReturnsExactNativeInsertion(
+    [InlineData("psaprob", "psaprob", "psaprobe", CompletionKind.Command, "Get-PsaCompletionProbe")]
+    [InlineData("psaprobe -Tem", "-Tem", "-Temperature", CompletionKind.ParameterName, "[string] Temperature")]
+    [InlineData("psaprobe -Temperature Wa", "Wa", "Warm", CompletionKind.ParameterValue, "Warm")]
+    [InlineData("$completionRo", "$completionRo", "$completionRow", CompletionKind.Variable, "completionRow")]
+    [InlineData("$completionRow.Uni", "Uni", "UniqueMember", CompletionKind.Property, "UniqueMember")]
+    [InlineData("$completionBuilder.AppendL", "AppendL", "AppendLine(", CompletionKind.Method, "AppendLine()")]
+    [InlineData("$completionBuilder.Cap", "Cap", "Capacity", CompletionKind.Property, "Capacity")]
+    [InlineData("$completionTimer.El", "El", "Elapsed", CompletionKind.Property, "ElapsedEventHandler")]
+    [InlineData("[string]::Em", "Em", "Empty", CompletionKind.Property, "static string Empty")]
+    public async Task CompletionUsesLiveRunspaceAndReturnsNativeInsertionAndMetadata(
         string prefix,
         string replacedText,
-        string expectedInsertion)
+        string expectedInsertion,
+        CompletionKind expectedKind,
+        string expectedDetails)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var session = new PowerShellSession("integration-live-completion");
@@ -359,6 +365,43 @@ public sealed class PowerShellSessionIntegrationTests
         var item = Assert.Single(completions, item => item.CompletionText == expectedInsertion);
         Assert.Equal(prefix.Length - replacedText.Length, item.ReplacementIndex);
         Assert.Equal(replacedText.Length, item.ReplacementLength);
+        Assert.Equal(expectedKind, item.Kind);
+        Assert.Contains(expectedDetails, item.ToolTip);
+    }
+
+    [Fact]
+    public async Task CompletionPreservesProviderItemAndContainerKindsAndPaths()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("psa-completion-");
+        try
+        {
+            const string fileName = "Probe.txt";
+            const string folderName = "Probe Directory";
+            await File.WriteAllTextAsync(Path.Combine(temp.FullName, fileName), "", cancellationToken);
+            temp.CreateSubdirectory(folderName);
+            await using var session = new PowerShellSession("integration-provider-completion");
+            var location = temp.FullName.Replace("'", "''", StringComparison.Ordinal);
+            var setup = await session.ExecuteAsync(new ExecutionRequest($"Set-Location -LiteralPath '{location}'"), cancellationToken);
+            Assert.Empty((await ReadRemainingAsync(setup)).OfType<ErrorReceivedEvent>());
+
+            const string script = "Get-Item ./Probe";
+            var completions = await session.CompleteAsync(script, script.Length, cancellationToken);
+            var file = Assert.Single(completions, item => item.ListItemText == fileName);
+            var folder = Assert.Single(completions, item => item.ListItemText == folderName);
+
+            Assert.Equal(CompletionKind.ProviderItem, file.Kind);
+            Assert.Equal(CompletionKind.ProviderContainer, folder.Kind);
+            Assert.Contains(fileName, file.ToolTip);
+            Assert.Contains(folderName, folder.ToolTip);
+            Assert.Contains(folderName, folder.CompletionText);
+            Assert.Equal("Get-Item ".Length, folder.ReplacementIndex);
+            Assert.Equal("./Probe".Length, folder.ReplacementLength);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
     }
 
     [Fact]

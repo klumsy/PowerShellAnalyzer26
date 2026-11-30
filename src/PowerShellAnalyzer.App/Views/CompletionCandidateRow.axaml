@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             x:Class="PowerShellAnalyzer.App.Views.CompletionCandidateRow"
+             x:DataType="vm:CompletionSuggestionViewModel">
+  <Grid ColumnDefinitions="14,*,Auto" ColumnSpacing="6">
+    <PathIcon x:Name="CandidateIcon" Width="12" Height="12"/>
+    <TextBlock Grid.Column="1" Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
+               VerticalAlignment="Center" FontSize="11"/>
+    <TextBlock x:Name="CandidateKind" Grid.Column="2" Text="{Binding KindName}"
+               VerticalAlignment="Center" FontSize="10" Opacity="0.8"/>
+  </Grid>
+</UserControl>

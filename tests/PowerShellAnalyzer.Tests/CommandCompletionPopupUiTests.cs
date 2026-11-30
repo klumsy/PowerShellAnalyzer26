@@ -77,14 +77,22 @@ public sealed class CommandCompletionPopupUiTests
         var caret = "[string]::IsNullOr".Length;
         SetDraft(commandBox, draft, caret);
         RequestCompletion(shell.Window);
-        await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Count == 2);
+        var list = UiTestHost.FindRequiredDescendant<ListBox>(popup.Child!, "SuggestionList");
+        await UiTestHost.WaitForAsync(() =>
+            popup.IsOpen && runspace.CommandSuggestions.Count == 2 && list.ContainerFromIndex(0)?.Bounds.Height > 0);
         var first = runspace.CommandSuggestions[0];
         var second = runspace.CommandSuggestions[1];
-        var list = Assert.IsType<ListBox>(popup.Child);
+        var row = UiTestHost.FindRequiredDescendant<CompletionCandidateRow>(list.ContainerFromIndex(0)!);
+        var details = UiTestHost.FindRequiredDescendant<TextBlock>(popup.Child!, "CandidateDetails");
+        Assert.Equal("Method", row.FindControl<TextBlock>("CandidateKind")!.Text);
+        Assert.NotNull(row.FindControl<PathIcon>("CandidateIcon")!.Data);
         Assert.Same(first, list.SelectedItem);
+        Assert.Contains("IsNullOrEmpty", details.Text);
 
         Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
         Assert.Same(second, list.SelectedItem);
+        Assert.Contains("IsNullOrWhiteSpace", details.Text);
+        Assert.DoesNotContain("IsNullOrEmpty", details.Text);
         Assert.Equal(draft, commandBox.Text);
         Press(shell.Window, Key.Up, PhysicalKey.ArrowUp);
         Assert.Same(first, list.SelectedItem);
@@ -110,6 +118,30 @@ public sealed class CommandCompletionPopupUiTests
         Press(shell.Window, Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() =>
             !runspace.IsBusy && runspace.TranscriptBlocks.Any(block => block.CommandText == "'newer'"));
+    }
+
+    [AvaloniaFact]
+    public async Task LongCommandDetailsScrollWithoutCrowdingOutCandidates()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (commandBox, popup) = GetCommandControls(shell.Window);
+        shell.Window.Width = 720;
+        SetDraft(commandBox, "Get-Process");
+        RequestCompletion(shell.Window);
+
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && popup.Child!.Bounds.Height > 0);
+        var list = UiTestHost.FindRequiredDescendant<ListBox>(popup.Child!, "SuggestionList");
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(popup.Child!);
+        var scroller = details.FindControl<ScrollViewer>("DetailsScroller")!;
+        var detailText = details.FindControl<TextBlock>("CandidateDetails")!;
+
+        Assert.Contains("-InputObject", detailText.Text);
+        Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
+        Assert.InRange(details.Bounds.Height, 1, 64);
+        Assert.True(list.ContainerFromIndex(0)?.Bounds.Height > 0);
+        AssertPopupFits(GetWindowBounds(popup.Child!, shell.Window), shell.Window.ClientSize);
+        Assert.True(commandBox.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "command-intellisense-details.png", shell.ContentRoot)));
     }
 
     [AvaloniaFact]
@@ -139,7 +171,7 @@ public sealed class CommandCompletionPopupUiTests
         var (commandBox, popup) = GetCommandControls(shell.Window);
         SetDraft(commandBox, "[string]::IsNullOr");
         RequestCompletion(shell.Window);
-        var list = Assert.IsType<ListBox>(popup.Child);
+        var list = UiTestHost.FindRequiredDescendant<ListBox>(popup.Child!, "SuggestionList");
         await UiTestHost.WaitForAsync(() => popup.IsOpen && list.ContainerFromIndex(1)?.Bounds.Height > 0);
         var second = runspace.CommandSuggestions[1];
         var itemBounds = GetWindowBounds(Assert.IsType<ListBoxItem>(list.ContainerFromIndex(1)), shell.Window);

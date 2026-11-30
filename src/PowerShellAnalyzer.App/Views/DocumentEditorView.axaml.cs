@@ -1,9 +1,12 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia;
 using Avalonia.Threading;
@@ -606,7 +609,9 @@ public partial class DocumentEditorView : UserControl
         var window = new CompletionWindow(Editor.TextArea)
         {
             StartOffset = start,
-            EndOffset = start + length
+            EndOffset = start + length,
+            Width = 320,
+            MaxHeight = 168
         };
         // PowerShell has already filtered and ranked these matches for the current snapshot.
         var list = window.CompletionList;
@@ -616,15 +621,37 @@ public partial class DocumentEditorView : UserControl
             list.CompletionData.Add(new EditorCompletionData(completion));
         }
 
+        var details = new CompletionCandidateDetails();
+        var content = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
+        var border = new Border { Child = content, BorderThickness = new Thickness(1) };
+        border.Bind(Border.BackgroundProperty, new DynamicResourceExtension("ToolTipBackground"));
+        border.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("ToolTipBorderBrush"));
+        window.Child = border;
+        content.Children.Add(list);
+        content.Children.Add(details);
+        Grid.SetRow(details, 1);
+        list.SelectionChanged += OnSelectionChanged;
+
+        void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+        {
+            details.DataContext = (list.SelectedItem as EditorCompletionData)?.Candidate;
+            details.IsVisible = details.DataContext is not null;
+        }
+
         _completionWindow = window;
         window.Closed += (_, _) =>
         {
+            list.SelectionChanged -= OnSelectionChanged;
             if (ReferenceEquals(_completionWindow, window))
             {
                 DismissCompletion();
             }
         };
         window.Show();
+        var listBox = list.ListBox;
+        listBox.ItemTemplate = new FuncDataTemplate<EditorCompletionData>(
+            (item, _) => item is null ? null : new CompletionCandidateRow { DataContext = item.Candidate });
+        ScrollViewer.SetHorizontalScrollBarVisibility(listBox, ScrollBarVisibility.Disabled);
         list.SelectedItem = list.CompletionData[0];
     }
 

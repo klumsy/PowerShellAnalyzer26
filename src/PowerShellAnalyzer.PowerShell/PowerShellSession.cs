@@ -808,7 +808,8 @@ public sealed class PowerShellSession : IPowerShellSession
                     item.ListItemText,
                     item.ToolTip,
                     completion.ReplacementIndex,
-                    completion.ReplacementLength))
+                    completion.ReplacementLength,
+                    (CompletionKind)item.ResultType))
                 .ToArray();
         }
         finally

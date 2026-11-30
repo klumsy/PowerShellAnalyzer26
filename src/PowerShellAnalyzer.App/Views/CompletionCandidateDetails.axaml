@@ -1,0 +1,16 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             x:Class="PowerShellAnalyzer.App.Views.CompletionCandidateDetails"
+             x:DataType="vm:CompletionSuggestionViewModel"
+             MaxHeight="64">
+  <Border Background="{DynamicResource ToolTipBackground}"
+          BorderBrush="{DynamicResource ToolTipBorderBrush}" BorderThickness="0,1,0,0">
+    <ScrollViewer x:Name="DetailsScroller" Focusable="False"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <TextBlock x:Name="CandidateDetails" Text="{Binding DetailsText}" Padding="7,4"
+                 TextWrapping="Wrap" FontSize="11" LineHeight="14"
+                 AutomationProperties.Name="Selected completion details"/>
+    </ScrollViewer>
+  </Border>
+</UserControl>
