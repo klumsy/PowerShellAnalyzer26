@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
@@ -22,7 +23,7 @@ public sealed class BreakpointHitFilterIntegrationTests
         var run = await RunAsync(session, script.Request(), token);
 
         AssertStops(run.Stops, breakpoint, filter, HitScript.TargetLine, expectedHits);
-        Assert.Equal(new object[] { 1, 2, 3, 4, 5 }, run.Summary.OutputObjects);
+        Assert.Equal(new[] { 1, 2, 3, 4, 5 }, run.Summary.OutputObjects.Select(value => Assert.IsType<int>(ScalarValue(value))));
         var snapshot = Assert.Single(session.GetBreakpointSnapshot());
         Assert.Equal(5, snapshot.HitCount);
         Assert.Equal(filter, snapshot.HitFilter);
@@ -55,7 +56,10 @@ public sealed class BreakpointHitFilterIntegrationTests
         var run = await RunAsync(session, script.Request(), token);
 
         AssertStops(run.Stops, breakpoint, filter, line: 3, expectedHits);
-        Assert.Equal(new object[] { 1, 2, 3, 4, 5, expectedConditionVisits }, run.Summary.OutputObjects);
+        var output = run.Summary.OutputObjects;
+        Assert.Equal(6, output.Count);
+        Assert.Equal(new[] { 1, 2, 3, 4, 5 }, output.Take(5).Select(value => Assert.IsType<int>(ScalarValue(value))));
+        Assert.Equal(expectedConditionVisits, Assert.IsType<string>(ScalarValue(output[5])));
         var snapshot = Assert.Single(session.GetBreakpointSnapshot());
         Assert.Equal(5, snapshot.HitCount);
         Assert.Equal(condition, snapshot.Condition);
@@ -153,6 +157,9 @@ public sealed class BreakpointHitFilterIntegrationTests
         Assert.Equal("$item -gt 0", restored.Condition);
         AssertStops((await RunAsync(session, script.Request(), token)).Stops, breakpoint, filter, HitScript.TargetLine, [2]);
     }
+
+    // Hit policy does not depend on whether the capture keeps PowerShell's ETS wrapper.
+    private static object? ScalarValue(object? value) => value is PSObject wrapper ? wrapper.BaseObject : value;
 
     private static void AssertStops(IReadOnlyList<DebugStopInfo> stops, BreakpointInfo breakpoint,
         BreakpointHitFilter filter, int line, int[] expectedHits)
