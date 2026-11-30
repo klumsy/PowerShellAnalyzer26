@@ -1522,13 +1522,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
-        var imported = ownedInvocation?.NativeBreakpoints.FirstOrDefault(binding => !binding.IsTracepoint &&
-            eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point)));
-        if (ownedInvocation is not null && imported is { ActionSource: not null })
+        var imported = ownedInvocation?.NativeBreakpoints.Where(binding => !binding.IsTracepoint &&
+            eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point))).ToArray() ?? [];
+        if (ownedInvocation is not null && Array.Exists(imported, static point => point.ActionSource is not null))
         {
             lock (_debugSync)
             {
-                if (ownedInvocation.EvaluatingCondition is not null || imported.AdmittedHitCount != imported.Point.HitCount)
+                if (Array.Find(imported, point => point.ActionSource is not null &&
+                    (ownedInvocation.EvaluatingCondition is not null || point.AdmittedHitCount != point.Point.HitCount)) is { } unadmitted)
                 {
                     // Guard failures do not need a locals snapshot. In particular, a condition may have
                     // changed language mode so the SDK can no longer run debugger commands.
@@ -1543,7 +1544,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     }
                     else
                     {
-                        RejectOwnedBreakpoint(ownedInvocation, imported.Point.Line);
+                        RejectOwnedBreakpoint(ownedInvocation, unadmitted.Point.Line);
                     }
                     return;
                 }
@@ -1627,16 +1628,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     return;
                 }
 
-                if (imported is not null)
+                foreach (var point in imported)
                 {
-                    if (!IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported.Point))
+                    if (!IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, eventArgs, point.Point))
                     {
                         // A native path match can be a different version loaded by this script.
                         // Fail this owned run explicitly rather than losing a concurrent Step or parking on stale text.
-                        RejectOwnedBreakpoint(ownedInvocation, imported.Point.Line);
+                        RejectOwnedBreakpoint(ownedInvocation, point.Point.Line);
                         return;
                     }
-                    imported.AdmittedHitCount = null;
+                }
+                if (imported.Length != 0)
+                {
+                    foreach (var point in imported)
+                    {
+                        point.AdmittedHitCount = null;
+                    }
                     stopInfo = stopInfo with { WasOwnedScriptBreakpoint = true };
                 }
 

@@ -23,11 +23,28 @@ public sealed partial class PowerShellSession
         {
             throw new DebugSourceVerificationException("Invalid or duplicate owned breakpoint locations or hit rules.");
         }
-        var columnsByLine = FindExecutableStatementStarts(invocation.Request.ExpectedSavedFileText!)
-            .ToLookup(position => position.StartLineNumber, position => position.StartColumnNumber);
+        var source = invocation.Request.ExpectedSavedFileText!;
+        var sourceLineCount = 0;
+        foreach (var _ in source.AsSpan().EnumerateLines())
+        {
+            sourceLineCount++;
+        }
+        ILookup<int, int>? columnsByLine = null;
         var locations = new List<(OwnedScriptBreakpoint Spec, int Column)>();
         foreach (var spec in invocation.Breakpoints.OrderBy(point => point.Line))
         {
+            if (spec is { Condition: null, HitFilter: null, Tracepoint: null })
+            {
+                // F9 describes a line, not a statement. Let the engine bind it in the executing block.
+                if (spec.Line <= sourceLineCount)
+                {
+                    locations.Add((spec, 0));
+                }
+                continue;
+            }
+
+            columnsByLine ??= FindExecutableStatementStarts(source).ToLookup(
+                position => position.StartLineNumber, position => position.StartColumnNumber);
             var columns = columnsByLine[spec.Line].Distinct().Take(2).ToArray();
             if (columns is [var column])
             {
@@ -304,14 +321,26 @@ public sealed partial class PowerShellSession
         (hit.StartLineNumber, hit.StartColumnNumber) == (binding.Point.Line, binding.Point.Column) &&
         string.Equals(hit.StartScriptPosition.GetFullScript(), binding.Invocation.Request.ExpectedSavedFileText, StringComparison.Ordinal);
 
-    private static bool IsVerifiedOwnedBreakpoint(OwnedDebugInvocation invocation, DebugStopInfo stop, LineBreakpoint point)
+    private bool IsVerifiedOwnedBreakpoint(OwnedDebugInvocation invocation, DebugStopInfo stop,
+        DebuggerStopEventArgs nativeStop, LineBreakpoint point)
     {
         // Match the innermost live user frame, not a caller or a fresh read of the current file.
         var frame = stop.CallStack.FirstOrDefault(frame => !frame.IsHostInfrastructure);
-        return frame is not null && frame.Index == stop.ActiveFrameIndex &&
-            SameCursorSourcePath(stop.ScriptPath, point.Script) && SameCursorSourcePath(frame.ScriptPath, point.Script) &&
-            (stop.Line, stop.Column) == (point.Line, point.Column) && (frame.Line, frame.Column) == (point.Line, point.Column) &&
-            string.Equals(frame.DataTips?.SourceText, invocation.Request.ExpectedSavedFileText, StringComparison.Ordinal);
+        var expected = invocation.Request.ExpectedSavedFileText;
+        if (frame is null || frame.Index != stop.ActiveFrameIndex ||
+            !SameCursorSourcePath(stop.ScriptPath, point.Script) || !SameCursorSourcePath(frame.ScriptPath, point.Script) ||
+            (frame.Line, frame.Column) != (stop.Line, stop.Column) || stop.Line < 1 || stop.Column < 1 ||
+            !string.Equals(frame.DataTips?.SourceText, expected, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return point.Column == 0
+            ? OwnedDebuggerNativeContext.GetBoundPlainLineHit(_runspace.Debugger, nativeStop, point) is { } position &&
+                (stop.Line, stop.Column) == (position.StartLineNumber, position.StartColumnNumber) &&
+                SameCursorSourcePath(position.File, point.Script) &&
+                string.Equals(position.StartScriptPosition.GetFullScript(), expected, StringComparison.Ordinal)
+            : (stop.Line, stop.Column) == (point.Line, point.Column);
     }
 
     internal sealed class OwnedScriptBreakpointBinding(OwnedDebugInvocation invocation, LineBreakpoint point,

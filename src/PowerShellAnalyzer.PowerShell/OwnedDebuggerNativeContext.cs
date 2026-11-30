@@ -95,6 +95,29 @@ internal static class OwnedDebuggerNativeContext
         }
     }
 
+    internal static IScriptExtent? GetBoundPlainLineHit(Debugger debugger, DebuggerStopEventArgs stop, LineBreakpoint point)
+    {
+        try
+        {
+            // Column zero can bind a continuation or comment to a different physical line.
+            // Prove the actual native binding, not merely that the stop occurred in the same file.
+            if (point is not { Column: 0, Action: null, HitCount: > 0 } || NativeDebugger != debugger.GetType() ||
+                !stop.Breakpoints.Any(hit => ReferenceEquals(hit, point)) ||
+                !ReferenceEquals(NativeCurrentStop?.GetValue(debugger), stop.InvocationInfo) ||
+                GetSequencePoint(stop.InvocationInfo) is not { } position ||
+                debugger.GetCallStack().FirstOrDefault() is not { } frame || !ReferenceEquals(frame.Position, position) ||
+                GetBoundPoint(point, frame) is not { } hit || !ReferenceEquals(hit.Position, position))
+            {
+                return null;
+            }
+            return position;
+        }
+        catch (Exception error) when (IsTupleLookupFailure(error))
+        {
+            return null;
+        }
+    }
+
     private static (CallStackFrame Frame, IScriptExtent Position)? GetBoundPoint(LineBreakpoint point, CallStackFrame frame,
         bool requireTuple = false) =>
         point.Enabled && FrameContext?.GetValue(frame) is { } context &&
