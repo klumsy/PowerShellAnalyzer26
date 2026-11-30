@@ -213,37 +213,63 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    internal async Task<bool> GoToBreakpointAsync(BreakpointViewModel breakpoint)
+    internal async Task<bool> GoToBreakpointAsync(BreakpointViewModel breakpoint, Func<bool>? isStillSelected = null)
     {
-        if (!breakpoint.CanNavigate)
+        if (_isDisposing || SelectedRunspace is not { IsWatchResumePending: false } runspace ||
+            !breakpoint.CanNavigate || string.IsNullOrWhiteSpace(breakpoint.Path) ||
+            !runspace.Breakpoints.Contains(breakpoint) || isStillSelected?.Invoke() == false)
         {
             return false;
         }
 
+        var (path, line, column) = (breakpoint.Path, breakpoint.Line, breakpoint.Column);
+        // Share the editor reveal order with stop, frame, and tab changes.
+        var revision = ++_debuggerSourceRevision;
         try
         {
-            if (FindDocumentForPath(breakpoint.Path) is null)
-            {
-                await OpenDocumentFromPathAsync(breakpoint.Path).ConfigureAwait(false);
-            }
-
+            var text = FindDocumentForPath(path) is null
+                ? await Task.Run(() => _workspaceFileService.ReadAllTextAsync(path)).ConfigureAwait(false)
+                : null;
             return await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (FindDocumentForPath(breakpoint.Path) is not { } document)
+                if (!IsCurrent())
                 {
                     return false;
                 }
 
-                MoveCaretToLine(document, breakpoint.Line, breakpoint.Column);
+                var document = FindDocumentForPath(path);
+                if (document is null)
+                {
+                    if (text is null)
+                    {
+                        return false;
+                    }
+
+                    document = CreateDocumentTab(Path.GetFileName(path), text, path);
+                    Documents.Add(document);
+                    StatusText = $"Opened {document.Title}";
+                }
+
+                MoveCaretToLine(document, line, column);
                 SelectedDocument = document;
                 return true;
             });
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (IsWorkspaceFileError(exception))
         {
-            await Dispatcher.UIThread.InvokeAsync(() => StatusText = $"Cannot open breakpoint source: {exception.Message}");
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (IsCurrent())
+                {
+                    StatusText = $"Cannot open breakpoint source: {exception.Message}";
+                }
+            });
             return false;
         }
+
+        bool IsCurrent() => !_isDisposing && revision == _debuggerSourceRevision && ReferenceEquals(SelectedRunspace, runspace) &&
+            !runspace.IsWatchResumePending && runspace.Breakpoints.Contains(breakpoint) && breakpoint.CanNavigate &&
+            breakpoint.Path == path && breakpoint.Line == line && breakpoint.Column == column && isStillSelected?.Invoke() != false;
     }
 
     private async Task ChangeBreakpointAsync(BreakpointViewModel? breakpoint, bool remove)

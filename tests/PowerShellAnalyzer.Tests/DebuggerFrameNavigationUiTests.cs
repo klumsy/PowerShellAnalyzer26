@@ -408,6 +408,73 @@ public sealed class DebuggerFrameNavigationUiTests
         window.MouseUp(point, MouseButton.Left);
     }).GetTask();
 
+    [AvaloniaTheory]
+    [InlineData("current")]
+    [InlineData("removed")]
+    [InlineData("next stop")]
+    public async Task DelayedGoToBreakpointOnlyOpensTheCurrentSourceRequest(string change)
+    {
+        var targetPath = TestPaths.GetFixturePath("debug-script.ps1");
+        var files = new DelayedWorkspaceFiles(targetPath);
+        var sessions = new TestSessions();
+        await using var shell = await LaunchAsync(sessions, files);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var token = TestContext.Current.CancellationToken;
+        await OpenEntryWithBreakpointsAsync(vm, sessions[runspace], 2, 3);
+        var native = Assert.IsType<BreakpointInfo>(await sessions[runspace].ToggleLineBreakpointAsync(targetPath, 6, column: 5,
+            cancellationToken: token));
+
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument is { CurrentExecutionLine: 2 } doc && doc.SourcePath == LeafPath);
+        var leaf = vm.SelectedDocument!;
+        var firstStop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+        var target = Assert.Single(runspace.Breakpoints, row => row.Id == native.Id);
+        var navigation = vm.GoToBreakpointAsync(target);
+        await files.WaitForReadAsync();
+        Assert.False(navigation.IsCompleted);
+        Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == targetPath);
+
+        if (change == "removed")
+        {
+            await vm.RemoveBreakpointCommand.ExecuteAsync(target);
+            await UiTestHost.WaitForAsync(() => !runspace.Breakpoints.Contains(target));
+            Assert.DoesNotContain(sessions[runspace].GetBreakpointSnapshot(), breakpoint => breakpoint.Id == native.Id);
+        }
+        else if (change == "next stop")
+        {
+            await vm.StepOverCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => leaf is { CurrentExecutionLine: 3, CaretLine: 3 });
+            Assert.NotEqual(firstStop.StopId, runspace.CurrentDebuggerStop?.StopId);
+        }
+
+        var stopId = runspace.CurrentDebuggerStop?.StopId;
+        var caret = leaf.CaretOffset;
+        var status = vm.StatusText;
+        await files.ReleaseReadAsync();
+        Assert.Equal(change == "current", await navigation);
+        Assert.Equal(stopId, runspace.CurrentDebuggerStop?.StopId);
+        Assert.Equal(caret, leaf.CaretOffset);
+        if (change == "current")
+        {
+            Assert.Equal(targetPath, vm.SelectedDocument?.SourcePath);
+            Assert.Equal((6, 5), (vm.SelectedDocument!.CaretLine, vm.SelectedDocument.CaretColumn));
+        }
+        else
+        {
+            Assert.Same(leaf, vm.SelectedDocument);
+            Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == targetPath);
+            Assert.Equal(status, vm.StatusText);
+        }
+        if (change == "next stop")
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-breakpoint-navigation-retired.png", shell.ContentRoot)));
+        }
+
+        await sessions[runspace].ResumeDebuggerAsync(DebugResumeActionKind.Stop, token);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+    }
+
     [AvaloniaFact]
     public async Task MissingCallerSourceRemainsSelectableAndReportsUnavailableSource()
     {

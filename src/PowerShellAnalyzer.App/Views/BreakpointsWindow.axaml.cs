@@ -158,10 +158,15 @@ public partial class BreakpointsWindow : Window
     private async void OnGoToSourceClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel &&
-            BreakpointGrid.SelectedItem is BreakpointViewModel breakpoint &&
-            await viewModel.GoToBreakpointAsync(breakpoint))
+            BreakpointGrid.SelectedItem is BreakpointViewModel breakpoint)
         {
-            Owner?.Activate();
+            if (await viewModel.GoToBreakpointAsync(breakpoint, IsStillSelected) && IsStillSelected())
+            {
+                Owner?.Activate();
+            }
+
+            bool IsStillSelected() => IsVisible && ReferenceEquals(DataContext, viewModel) &&
+                ReferenceEquals(BreakpointGrid.SelectedItem, breakpoint);
         }
     }
 
