@@ -17,6 +17,111 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorCategoriesUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PropertySheetPagesThroughFocusedRows(bool categorized)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = new CategoryWorkbench(shell);
+        var runspace = await view.RunAsync("""
+            $data = [ordered]@{}
+            1..64 | ForEach-Object { $data[('Field{0:00}' -f $_)] = "Reading $_" }
+            [pscustomobject]$data
+            """, 64);
+        if (categorized)
+        {
+            view.Click(view.Layout);
+            await view.WaitForMenuAsync();
+            view.Click(view.Choice("Categorized"));
+            await UiTestHost.WaitForAsync(() => runspace.IsInspectorCategorized);
+        }
+
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(view.List, "PART_ContentPresenter");
+        var first = runspace.InspectorEntries[0];
+        var target = runspace.SelectedInspectorTarget;
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        await UiTestHost.WaitForAsync(() => view.TryRow(first.Name) is { Bounds.Height: > 0 });
+        if (categorized)
+        {
+            Assert.True(view.Row("#Misc").Focus(NavigationMethod.Tab));
+        }
+        else
+        {
+            view.Click(view.Row(first.Name));
+        }
+
+        view.Press(Key.PageDown, PhysicalKey.PageDown);
+        await SettleAsync();
+        var paged = Assert.IsType<PropertyEntryViewModel>(view.List.SelectedItem);
+        var last = runspace.InspectorEntries[^1];
+        Assert.NotSame(first, paged);
+        Assert.NotSame(last, paged);
+        Assert.True(view.Bounds(view.Row(paged.Name)).Top > view.Bounds(viewport).Top);
+        AssertSelected(paged);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(view.Window,
+            $"inspector-paging-{(categorized ? "categorized" : "flat")}.png", shell.ContentRoot)));
+
+        view.Press(Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(paged.DisplayValue, await view.Window.Clipboard!.TryGetTextAsync());
+
+        view.Press(Key.Enter, PhysicalKey.Enter);
+        var editor = Assert.Single(view.Row(paged.Name).GetVisualDescendants().OfType<TextBox>(),
+            textBox => textBox.Classes.Contains("inspector-text-editor"));
+        await UiTestHost.WaitForAsync(() => editor.IsFocused);
+        view.Window.KeyTextInput("unsaved draft");
+        view.Press(Key.PageDown, PhysicalKey.PageDown);
+        await SettleAsync();
+        Assert.True(editor.IsFocused && paged.IsEditing);
+        Assert.Equal("unsaved draft", editor.Text);
+        Assert.Same(paged, runspace.ActiveInspectorEntry);
+        view.Press(Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => view.TryRow(paged.Name) is { IsFocused: true });
+        AssertSelected(paged);
+
+        for (var page = 0; page < 64 && !ReferenceEquals(view.List.SelectedItem, last); page++)
+        {
+            view.Press(Key.PageDown, PhysicalKey.PageDown);
+            await SettleAsync();
+        }
+        AssertSelected(last);
+        view.Press(Key.PageUp, PhysicalKey.PageUp);
+        await SettleAsync();
+        var previous = Assert.IsType<PropertyEntryViewModel>(view.List.SelectedItem);
+        Assert.NotSame(last, previous);
+        AssertSelected(previous);
+
+        if (categorized)
+        {
+            for (var page = 0; page < 64 && view.TryRow("#Misc")?.IsFocused != true; page++)
+            {
+                previous = Assert.IsType<PropertyEntryViewModel>(view.List.SelectedItem);
+                view.Press(Key.PageUp, PhysicalKey.PageUp);
+                await SettleAsync();
+            }
+            Assert.True(view.Row("#Misc").IsFocused);
+            Assert.True(view.Bounds(viewport).Contains(view.Bounds(view.Row("#Misc"))));
+            Assert.Same(previous, runspace.ActiveInspectorEntry);
+            Assert.Same(previous, view.List.SelectedItem);
+            await view.Window.Clipboard!.SetTextAsync("category sentinel");
+            view.Press(Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+            Assert.Equal("category sentinel", await view.Window.Clipboard!.TryGetTextAsync());
+        }
+
+        void AssertSelected(PropertyEntryViewModel entry)
+        {
+            var row = view.Row(entry.Name);
+            Assert.True(row.IsFocused && row.IsSelected);
+            Assert.True(view.Bounds(viewport).Contains(view.Bounds(row)));
+            Assert.Same(entry, runspace.ActiveInspectorEntry);
+            Assert.Equal("$." + entry.Name, runspace.SelectedPropertyPath);
+            Assert.Same(target, runspace.SelectedInspectorTarget);
+            Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+        }
+
+        static Task SettleAsync() => Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background).GetTask();
+    }
+
     [AvaloniaFact]
     public async Task CompactCategoriesPreserveRealSelectionAndRunspaceState()
     {

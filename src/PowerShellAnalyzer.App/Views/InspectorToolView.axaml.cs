@@ -250,7 +250,7 @@ public partial class InspectorToolView : UserControl
 
     private async void OnPropertySheetKeyDown(object? sender, KeyEventArgs e)
     {
-        if (HandleInspectorCategoryKey(e))
+        if (HandlePropertySheetPaging(e) || HandleInspectorCategoryKey(e))
         {
             return;
         }
