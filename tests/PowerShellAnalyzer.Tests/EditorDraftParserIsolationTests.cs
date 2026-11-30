@@ -79,6 +79,40 @@ public sealed class EditorDraftParserIsolationTests
     }
 
     [Fact]
+    public void ProviderInvocationProofDoesNotInheritAmbientKeywords()
+    {
+        WithKeyword((keyword, count) =>
+        {
+            const string source = "PsaAuditKeyword {}\n& ./Sam -Verbose";
+            CompletionItem[] rows =
+            [
+                new("& './Sample With Space.ps1'", "Sample With Space.ps1", "Path", source.IndexOf("./Sam", StringComparison.Ordinal),
+                    "./Sam".Length, CompletionKind.ProviderItem)
+            ];
+            InvocationOperatorCompletion.MarkVerifiedTargets(source, rows, TestContext.Current.CancellationToken);
+            Assert.True(Assert.Single(rows).ReuseExistingInvocationOperator);
+            Assert.Equal(0, count());
+            Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+        });
+    }
+
+    [Theory]
+    [InlineData("using <# separator #> module './not-loaded.psm1'\n& ./Sam -Verbose")]
+    [InlineData("[System.Int32, PsaAbsentAssembly]\n& ./Sam -Verbose")]
+    [InlineData("#requires -Modules PsaAbsentModule\n& ./Sam -Verbose")]
+    [InlineData("Write-Output 'prefix & ./Sam -Verbose'")]
+    [InlineData("Write-Output --% & ./Sam -Verbose")]
+    [InlineData("function Outer { & ./Sam -Verbose")]
+    public void UnprovenProviderTargetsKeepTheirRawAcceptance(string source)
+    {
+        var original = new CompletionItem("& './Sample With Space.ps1'", "Sample With Space.ps1", "Path",
+            source.IndexOf("./Sam", StringComparison.Ordinal), "./Sam".Length, CompletionKind.ProviderItem);
+        CompletionItem[] rows = [original];
+        InvocationOperatorCompletion.MarkVerifiedTargets(source, rows, TestContext.Current.CancellationToken);
+        Assert.Same(original, Assert.Single(rows));
+    }
+
+    [Fact]
     public void AutomaticTriggerAndCommentHelpDoNotInheritAmbientKeywords()
     {
         WithKeyword((keyword, count) =>

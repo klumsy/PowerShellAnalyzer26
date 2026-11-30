@@ -1215,6 +1215,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return workspace is null ? baseline : DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
             });
 
+            InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return items;
 

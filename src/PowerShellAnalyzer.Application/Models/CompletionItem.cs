@@ -25,6 +25,9 @@ public sealed record CompletionItem(
     string ToolTip,
     int ReplacementIndex = -1,
     int ReplacementLength = -1,
-    CompletionKind Kind = CompletionKind.Text);
+    CompletionKind Kind = CompletionKind.Text)
+{
+    public bool ReuseExistingInvocationOperator { get; init; }
+}
 
 public sealed record CommandTextEditResult(string Text, int CaretIndex);

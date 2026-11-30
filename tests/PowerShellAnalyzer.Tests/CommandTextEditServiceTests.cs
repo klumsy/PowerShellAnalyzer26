@@ -76,4 +76,21 @@ public sealed class CommandTextEditServiceTests
         Assert.Equal("Substring(", insertion.Text);
         Assert.Equal(11 + "Substring(".Length, insertion.CaretIndex);
     }
+
+    [Fact]
+    public void ARebasedSpanCannotReuseTheOldInvocationOperatorProof()
+    {
+        const string sdkText = "& './Sample With Space.ps1'";
+        var item = new CompletionItem(sdkText, "Sample With Space.ps1", "Path", 2, 5, CompletionKind.ProviderItem)
+        {
+            ReuseExistingInvocationOperator = true
+        };
+        var exact = CompletionInsertion.Plan(item, start: 2, replacementLength: 5, followingCharacter: ' ');
+        var rebased = CompletionInsertion.Plan(item, start: 3, replacementLength: 5, followingCharacter: ' ');
+
+        Assert.Equal(sdkText[2..], exact.Text);
+        Assert.Equal(sdkText.Length, exact.CaretIndex);
+        Assert.Equal(sdkText, rebased.Text);
+        Assert.Equal(3 + sdkText.Length, rebased.CaretIndex);
+    }
 }
