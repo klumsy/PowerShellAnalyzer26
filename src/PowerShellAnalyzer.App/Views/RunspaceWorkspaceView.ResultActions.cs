@@ -18,6 +18,7 @@ public partial class RunspaceWorkspaceView
 {
     private const double CompactResultsActionsWidth = 320;
     private long _groupChildRevealRequest;
+    private ContextMenu? _resultRowMenu;
 
     private void OnResultsToolbarSizeChanged(object? sender, SizeChangedEventArgs e) =>
         ResultsExplorerToolbar.Classes.Set("compact-actions", e.NewSize.Width is > 0 and < CompactResultsActionsWidth);
@@ -61,7 +62,7 @@ public partial class RunspaceWorkspaceView
 
     private void OnResultRowContextRequested(object? sender, ContextRequestedEventArgs e)
     {
-        if (sender is not TreeDataGrid grid || _trackedRunspace is not { } runspace)
+        if (sender is not TreeDataGrid grid || _trackedRunspace is not { } runspace || !IsCurrentResultActionGrid(grid, runspace))
         {
             return;
         }
@@ -70,7 +71,7 @@ public partial class RunspaceWorkspaceView
         if (FindResultActionRow(grid, e.Source, allowGridSelection: !fromPointer) is { } target)
         {
             e.Handled = true;
-            OpenResultRowMenu(grid, runspace, target, fromPointer);
+            OpenResultRowMenu(grid, runspace, target, e.Source, fromPointer);
         }
     }
 
@@ -84,17 +85,27 @@ public partial class RunspaceWorkspaceView
         }
 
         var copy = e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
+        var copyCell = e.Key == Key.C &&
+            e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift);
         var drill = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None;
         var menu = (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
                    (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None);
-        if ((!copy && !drill && !menu) || sender is not TreeDataGrid grid ||
-            _trackedRunspace is not { } runspace ||
+        if ((!copy && !copyCell && !drill && !menu) || sender is not TreeDataGrid grid ||
+            _trackedRunspace is not { } runspace || !IsCurrentResultActionGrid(grid, runspace) ||
             FindResultActionRow(grid, e.Source, allowGridSelection: true) is not { } target)
         {
             return;
         }
 
-        if (copy)
+        if (copyCell)
+        {
+            e.Handled = true;
+            if (FindResultClipboardCell(grid, target, e.Source) is { } cell)
+            {
+                await CopyCapturedRowTextAsync(cell.Text);
+            }
+        }
+        else if (copy)
         {
             e.Handled = true;
             if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
@@ -105,7 +116,7 @@ public partial class RunspaceWorkspaceView
         else if (menu)
         {
             e.Handled = true;
-            OpenResultRowMenu(grid, runspace, target, fromPointer: false);
+            OpenResultRowMenu(grid, runspace, target, e.Source, fromPointer: false);
         }
         else if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
         {
@@ -246,44 +257,112 @@ public partial class RunspaceWorkspaceView
             : null;
     }
 
-    private void OpenResultRowMenu(
-        TreeDataGrid grid, RunspaceTabViewModel runspace, (TreeDataGridRow Control, IRow Row) target, bool fromPointer)
+    private static (int Index, IColumn Column, string Text)? FindResultClipboardCell(
+        TreeDataGrid grid, (TreeDataGridRow Control, IRow Row) target, object? origin)
     {
-        if (target.Control.ContextMenu?.IsOpen == true)
+        if (!grid.TryGetCell(origin as Control, out var cell) || cell.IsEditing ||
+            cell.RowIndex != target.Control.RowIndex || grid.Source?.Columns is not { } columns ||
+            cell.ColumnIndex >= columns.Count ||
+            target.Control.TryGetCell(cell.ColumnIndex) is not TreeDataGridCell { IsEffectivelyVisible: true, Bounds.Width: > 0 } slot ||
+            (!ReferenceEquals(slot, cell) && !slot.IsVisualAncestorOf(cell)))
+        {
+            return null;
+        }
+
+        var column = columns[cell.ColumnIndex];
+        return CapturedRowClipboardText.FormatCell(target.Row.Model!, column.Tag as string, cell.ColumnIndex) is { } text
+            ? (cell.ColumnIndex, column, text)
+            : null;
+    }
+
+    private void OpenResultRowMenu(
+        TreeDataGrid grid, RunspaceTabViewModel runspace, (TreeDataGridRow Control, IRow Row) target, object? origin, bool fromPointer)
+    {
+        if (_resultRowMenu?.IsOpen == true || grid.Source is not { } source || grid.Rows is not { } rows)
         {
             return;
         }
 
+        var history = runspace.ResultHistory;
+        var model = target.Row.Model!;
+        var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var menu = new ContextMenu
         {
             Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom,
         };
         if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
         {
-            // Capture the row, not its container or the selection at invocation time.
-            var text = CapturedRowClipboardText.Format(target.Row.Model!, grid.Source!);
-            var copy = new MenuItem
+            AddCopyAction("Copy Row", CapturedRowClipboardText.Format(model, source), new KeyGesture(Key.C, primary));
+            if (FindResultClipboardCell(grid, target, origin) is { } cell)
             {
-                Header = "Copy Row",
-                InputGesture = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
-            };
-            copy.Click += async (_, _) => await CopyCapturedRowTextAsync(text);
-            menu.Items.Add(copy);
+                AddCopyAction("Copy Cell", cell.Text, new KeyGesture(Key.C, primary | KeyModifiers.Shift),
+                    () => cell.Index < source.Columns.Count && ReferenceEquals(source.Columns[cell.Index], cell.Column));
+            }
         }
         if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
         {
-            var drill = new MenuItem { Header = action.Label, InputGesture = new KeyGesture(Key.Enter) };
-            drill.Click += (_, _) => action.Run();
+            var drill = new MenuItem { Header = action.Label, InputGesture = new KeyGesture(Key.Enter), StaysOpenOnClick = true };
+            drill.Click += (_, _) =>
+            {
+                if (IsCurrent())
+                {
+                    action.Run();
+                }
+                menu.Close();
+            };
             menu.Items.Add(drill);
         }
 
         if (menu.Items.Count > 0)
         {
-            menu.Closed += (_, _) => target.Control.ClearValue(ContextMenuProperty);
+            _resultRowMenu = menu;
+            menu.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_resultRowMenu, menu))
+                {
+                    _resultRowMenu = null;
+                }
+                if (ReferenceEquals(target.Control.ContextMenu, menu))
+                {
+                    target.Control.ClearValue(ContextMenuProperty);
+                }
+            };
             target.Control.ContextMenu = menu;
             menu.Open(target.Control);
         }
+
+        bool IsCurrent() => ReferenceEquals(_resultRowMenu, menu) && menu.IsOpen &&
+            IsCurrentResultActionGrid(grid, runspace) && ReferenceEquals(runspace.ResultHistory, history) &&
+            ReferenceEquals(grid.Source, source) && ReferenceEquals(grid.Rows, rows) &&
+            FindResultActionRow(grid, target.Control, allowGridSelection: false) is { } current &&
+            ReferenceEquals(current.Row.Model, model);
+
+        void AddCopyAction(string label, string text, KeyGesture gesture, Func<bool>? isCurrentColumn = null)
+        {
+            var item = new MenuItem { Header = label, InputGesture = gesture, StaysOpenOnClick = true };
+            item.Click += async (_, _) =>
+            {
+                var copy = IsCurrent() && isCurrentColumn?.Invoke() != false ? CopyCapturedRowTextAsync(text) : Task.CompletedTask;
+                menu.Close();
+                await copy;
+            };
+            menu.Items.Add(item);
+        }
     }
+
+    private void InvalidateResultRowActions()
+    {
+        var menu = _resultRowMenu;
+        _resultRowMenu = null;
+        menu?.Close();
+    }
+
+    private bool IsCurrentResultActionGrid(TreeDataGrid grid, RunspaceTabViewModel runspace) =>
+        IsActiveResultGrid(grid, runspace) && ReferenceEquals(_viewModel?.SelectedRunspace, runspace) &&
+        runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ResultsExplorer &&
+        (ReferenceEquals(grid, ResultsTreeGrid) && runspace.ShowGroupedResults && ReferenceEquals(grid.Source, runspace.GroupedResultsTreeSource) ||
+         ReferenceEquals(grid, HierarchicalResultsTreeGrid) && runspace.ShowHierarchicalResults &&
+         ReferenceEquals(grid.Source, runspace.HierarchicalResultsTreeSource));
 
     private (string Label, Action Run)? GetResultRowDrillAction(TreeDataGrid grid, RunspaceTabViewModel runspace, IRow row)
     {

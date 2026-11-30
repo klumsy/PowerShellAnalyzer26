@@ -813,7 +813,7 @@
                   <StackPanel Spacing="4" MaxWidth="420">
                     <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.ResultSummaryText}"/>
                     <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
-                    <TextBlock TextWrapping="Wrap" Text="Right-click a row or press Shift+F10 for row actions."/>
+                    <TextBlock TextWrapping="Wrap" Text="Right-click a cell or press Shift+F10 for copy and row actions."/>
                     <TextBlock TextWrapping="Wrap" Text="Right-click a grouped column header to choose which columns are shown."/>
                   </StackPanel>
                 </ToolTip.Tip>
@@ -829,7 +829,7 @@
               <TreeDataGrid x:Name="ResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Grouped results"
-                            AutomationProperties.HelpText="Shift-click a column header to add a sort key. Right-click or press Shift+F10 for row actions or column choices. Alt+Left/Right resizes the focused column."
+                            AutomationProperties.HelpText="Shift-click a header to add a sort key. Right-click or press Shift+F10 for row actions or column choices. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
                             Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>
@@ -840,7 +840,7 @@
               <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Hierarchical results grid"
-                            AutomationProperties.HelpText="Expanded branches have headings for their own data shape. Right-click or press Shift+F10 for row actions. Alt+Left/Right resizes the focused column."
+                            AutomationProperties.HelpText="Expanded branches have headings for their own data shape. Right-click or press Shift+F10 for row actions. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
                             Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>

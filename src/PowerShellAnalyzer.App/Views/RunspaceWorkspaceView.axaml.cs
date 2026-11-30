@@ -177,6 +177,7 @@ public partial class RunspaceWorkspaceView : UserControl
         _groupChildRevealRequest++;
         ResultSortKeysButton.Flyout?.Hide();
         ResultGroupKeysButton.Flyout?.Hide();
+        InvalidateResultRowActions();
         InvalidateProviderRowActions();
         AttachProviderSource(null);
         ResetCommandSuggestionPopup();
@@ -208,6 +209,11 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             _resultHeaderFocusRequest++;
             _groupChildRevealRequest++;
+            InvalidateResultRowActions();
+        }
+        else if (e.PropertyName is nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.HierarchicalResultsTreeSource))
+        {
+            InvalidateResultRowActions();
         }
 
         if (_resultSortOwner is not null && e.PropertyName is nameof(RunspaceTabViewModel.ActiveResultSort)

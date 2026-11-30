@@ -6,6 +6,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
@@ -41,6 +42,13 @@ public sealed class ResultsExplorerRowActionsUiTests
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 3);
         runspace.SelectedResultSortColumn = "Name";
         var group = await FindRowAsync(grouped, model => model is ResultTreeNodeViewModel { IsGroup: true });
+        var groupModel = Assert.IsType<ResultTreeNodeViewModel>(group.Model);
+        Click(window, group.TryGetCell(0)!);
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(groupModel.Label, await clipboard.TryGetTextAsync());
+        Click(window, group.TryGetCell(1)!);
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(groupModel.Label, await clipboard.TryGetTextAsync());
         Click(window, group, MouseButton.Right);
         await ClickMenuItemAsync(group, "Expand Group");
 
@@ -103,6 +111,67 @@ public sealed class ResultsExplorerRowActionsUiTests
         Task WaitForInspectedNameAsync(int index, string name) => UiTestHost.WaitForAsync(() =>
             ReferenceEquals(runspace.ResultRows[index], runspace.CurrentInspectorRawValue) &&
             runspace.InspectorEntries.Any(entry => entry.Name == "Name" && entry.DisplayValue == name));
+    }
+
+    [AvaloniaFact]
+    public async Task CopyCellUsesTheFocusedOrPointedCapturedColumnAndRetiresOnRebuild()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1240;
+        window.Height = 780;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var clipboard = window.Clipboard!;
+        const string value = "line one\tline \"two\"\nnext";
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            [pscustomobject]@{ Name = 'Zulu'; Type = 'station'; Note = "line one`tline `"two`"`nnext" }
+            [pscustomobject]@{ Name = 'Alpha'; Type = 'sensor'; Note = 'another cell' }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 2);
+        runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+        var first = await FindRowAsync(grid, model => model is ResultTreeNodeViewModel { Row.OutputIndex: 0 });
+        var source = runspace.GroupedResultsTreeSource!;
+        var noteIndex = Enumerable.Range(0, source.Columns.Count).Single(index => Equals(source.Columns[index].Tag, "Note"));
+        await UiTestHost.WaitForAsync(() => first.TryGetCell(noteIndex) is { Bounds.Width: > 0 } &&
+            first.TryGetCell(noteIndex - 1) is { Bounds.Width: > 0 });
+        var cell = Assert.IsAssignableFrom<TreeDataGridCell>(first.TryGetCell(noteIndex));
+        Click(window, first.TryGetCell(noteIndex - 1)!);
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => cell.IsKeyboardFocusWithin);
+        source.RowSelection!.SelectedIndex = new IndexPath(1);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedResultRow?.OutputIndex == 1 &&
+            ReferenceEquals(runspace.CurrentInspectorRawValue, runspace.ResultRows[1]));
+        await clipboard.SetTextAsync("before cell copy");
+
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(value, await clipboard.TryGetTextAsync());
+        Assert.Equal(1, runspace.SelectedResultRow?.OutputIndex);
+        Assert.True(cell.IsKeyboardFocusWithin);
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+        Assert.EndsWith("\t\"line one\tline \"\"two\"\"\nnext\"", await clipboard.TryGetTextAsync(), StringComparison.Ordinal);
+
+        Click(window, cell, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => first.ContextMenu?.IsOpen == true);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-copy-cell-menu.png", shell.ContentRoot)));
+        await ClickMenuItemAsync(first, "Copy Cell");
+        Assert.Equal(value, await clipboard.TryGetTextAsync());
+
+        Click(window, cell, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => first.ContextMenu?.IsOpen == true);
+        var retiredMenu = first.ContextMenu!;
+        var retiredCopy = Assert.Single(retiredMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Copy Cell"));
+        var retiredRowCopy = Assert.Single(retiredMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Copy Row"));
+        runspace.SelectedResultSortColumn = "Name";
+        await UiTestHost.WaitForAsync(() => !ReferenceEquals(grid.Source, source) && !retiredMenu.IsOpen);
+        await clipboard.SetTextAsync("before retired copy");
+        retiredCopy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        retiredRowCopy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal("before retired copy", await clipboard.TryGetTextAsync());
     }
 
     [AvaloniaFact]

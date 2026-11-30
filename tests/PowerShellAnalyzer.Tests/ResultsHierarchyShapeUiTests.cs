@@ -68,6 +68,8 @@ public sealed class ResultsHierarchyShapeUiTests
             ReferenceEquals(runspace.CurrentInspectorRawValue, ((HierarchicalResultNodeViewModel)leaf.Model!).RawValue));
         window.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
         Assert.Equal("Mode\tpreview", await window.Clipboard!.TryGetTextAsync());
+        window.KeyPress(Key.C, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.C, null);
+        Assert.Equal("preview", await window.Clipboard!.TryGetTextAsync());
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-hierarchy-branch-columns-280.png", shell.ContentRoot)));
 
         // The Value span remains realized when horizontally scrolled beyond the Class-sized slot.
@@ -89,6 +91,22 @@ public sealed class ResultsHierarchyShapeUiTests
         Assert.InRange(scroll.Offset.X - headerScroll.Offset.X, -1, 1);
         Assert.True(InViewport(leaf.TryGetCell(1)!).Right >= scroll.Viewport.Width - 1);
         Assert.Same(leaf.Model, runspace.SelectedHierarchicalResultNode);
+
+        // Hit the visible part of the span beyond the entire nominal Class column.
+        var point = viewport.TranslatePoint(new Point(40, InViewport(leaf.TryGetCell(1)!).Center.Y), window)!.Value;
+        window.MouseDown(point, MouseButton.Right);
+        window.MouseUp(point, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => leaf.ContextMenu?.IsOpen == true);
+        var menu = leaf.ContextMenu!;
+        var item = Assert.Single(menu.Items.OfType<MenuItem>(), action => Equals(action.Header, "Copy Cell"));
+        var popup = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(item));
+        await UiTestHost.WaitForAsync(() => item.Bounds.Height > 0);
+        var itemPoint = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), popup)!.Value;
+        await window.Clipboard!.SetTextAsync("before span copy");
+        popup.MouseDown(itemPoint, MouseButton.Left);
+        popup.MouseUp(itemPoint, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => !menu.IsOpen);
+        Assert.Equal("preview", await window.Clipboard!.TryGetTextAsync());
 
         async Task<TreeDataGridRow> WaitForRowAsync(IndexPath path)
         {

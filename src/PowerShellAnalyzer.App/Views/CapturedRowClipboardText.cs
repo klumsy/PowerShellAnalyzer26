@@ -19,6 +19,20 @@ internal static class CapturedRowClipboardText
         _ => string.Empty
     };
 
+    public static string? FormatCell(object model, string? columnKey, int columnIndex) => model switch
+    {
+        ResultTreeNodeViewModel { Row: { } row } when columnKey is not null => row[columnKey],
+        ResultTreeNodeViewModel { IsGroup: true } group when columnIndex == 0 => group.Label,
+        HierarchicalResultNodeViewModel { IsContinuation: false, IsPlaceholder: false } node => columnIndex switch
+        {
+            0 => node.Name,
+            1 => node.MiddleText,
+            2 when !node.UsesSpanningLayout => node.Contents,
+            _ => null
+        },
+        _ => null
+    };
+
     private static string JoinCells(IEnumerable<string> cells) => string.Join('\t', cells.Select(cell =>
         cell.IndexOfAny(['\t', '\r', '\n', '"']) >= 0 ? "\"" + cell.Replace("\"", "\"\"") + "\"" : cell));
 }

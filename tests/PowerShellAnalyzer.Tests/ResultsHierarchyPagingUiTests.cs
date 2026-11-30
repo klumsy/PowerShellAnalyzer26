@@ -47,6 +47,8 @@ public sealed class ResultsHierarchyPagingUiTests
         await clipboard.SetTextAsync("unchanged");
         window.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
         Assert.Equal("unchanged", await clipboard.TryGetTextAsync());
+        window.KeyPress(Key.C, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.C, null);
+        Assert.Equal("unchanged", await clipboard.TryGetTextAsync());
         PressEnter();
         await UiTestHost.WaitForAsync(() => root.Children.Count == 49 && root.Children[24].Name == "key-24" &&
             ReferenceEquals(source.RowSelection.SelectedItem, root.Children[24]) && source.RowSelection.SelectedIndex == firstMore);
