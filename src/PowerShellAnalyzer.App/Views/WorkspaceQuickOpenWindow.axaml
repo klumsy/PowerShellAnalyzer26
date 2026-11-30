@@ -13,8 +13,8 @@
                  TextAlignment="Right" Foreground="#AEBBCD" FontSize="11"
                  TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"/>
     </Grid>
-    <TextBox x:Name="QuickOpenQuery" Grid.Row="1" Classes="workbench-input" MaxLength="160"
-             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Type a file name or relative path"
+    <TextBox x:Name="QuickOpenQuery" Grid.Row="1" Classes="workbench-input"
+             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Search files or paste an absolute path"
              AutomationProperties.Name="Search workspace files"
              AutomationProperties.HelpText="Use Up and Down to select a file, Enter to open, or Escape to cancel."/>
     <ListBox x:Name="QuickOpenResults" Grid.Row="2" ItemsSource="{Binding Matches}"

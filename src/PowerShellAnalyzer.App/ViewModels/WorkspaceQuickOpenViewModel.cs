@@ -6,6 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
 {
     private const int MaxMatches = 80;
+    private const int MaxFuzzyQueryLength = 160;
     private readonly IWorkspaceFileDiscovery _discovery;
     private readonly Func<bool> _isCurrent;
     private readonly Func<string, CancellationToken, Task<bool>> _open;
@@ -101,6 +102,8 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
 
         _isOpening = true;
         OnPropertyChanged(nameof(CanOpen));
+        var submittedQuery = Query;
+        var exactPath = Path.IsPathFullyQualified(submittedQuery);
         Status = $"Opening {file.RelativePath}...";
         try
         {
@@ -114,7 +117,16 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         {
             if (CanApply(cancellationToken))
             {
-                Status = $"Could not open {file.Name}. {error.Message}";
+                if (exactPath && error is IOException && _snapshot is { } snapshot)
+                {
+                    // The guarded open rejected an indexed path. Do not offer that stale entry again in this dialog.
+                    _snapshot = snapshot with { Files = snapshot.Files.Where(candidate => candidate != file).ToArray() };
+                    UpdateMatches();
+                }
+                if (Query == submittedQuery)
+                {
+                    Status = $"Could not open {file.Name}. {error.Message}";
+                }
             }
             return false;
         }
@@ -134,31 +146,51 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
             return;
         }
 
-        var query = Query.Trim().Replace('\\', '/');
-        var tokens = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var ordered = snapshot.Files
-            .Where(file => tokens.All(part => file.RelativePath.Contains(part, StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(file => Score(file, query))
-            .ThenBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(file => file.RelativePath, StringComparer.Ordinal).ToArray();
-        Matches = ordered.Take(MaxMatches).ToArray();
-        SelectedFile = Matches.FirstOrDefault();
-
-        Status = ordered.Length switch
+        IReadOnlyList<WorkspaceFileMatch> matches;
+        string status;
+        if (Path.IsPathFullyQualified(Query))
         {
-            0 => query.Length == 0 ? "No files found in this workspace." : "No matching files.",
-            > MaxMatches => $"Showing {MaxMatches} of {ordered.Length} matches. Type more to narrow the list.",
-            1 => "1 match",
-            _ => $"{ordered.Length} matches"
-        };
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var exact = snapshot.Files.FirstOrDefault(file => string.Equals(file.FullPath, Query, comparison));
+            matches = exact is null ? [] : [exact];
+            status = exact is null ? "No indexed workspace file matches that absolute path." : "1 exact path match";
+        }
+        else if (Query.Length > MaxFuzzyQueryLength)
+        {
+            matches = [];
+            status = $"Search text exceeds {MaxFuzzyQueryLength} characters. Shorten it or paste an absolute workspace path.";
+        }
+        else
+        {
+            var query = Query.Trim().Replace('\\', '/');
+            var tokens = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var ordered = snapshot.Files
+                .Where(file => tokens.All(part => file.RelativePath.Contains(part, StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(file => Score(file, query))
+                .ThenBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(file => file.RelativePath, StringComparer.Ordinal).ToArray();
+            matches = ordered.Take(MaxMatches).ToArray();
+            status = ordered.Length switch
+            {
+                0 => query.Length == 0 ? "No files found in this workspace." : "No matching files.",
+                > MaxMatches => $"Showing {MaxMatches} of {ordered.Length} matches. Type more to narrow the list.",
+                1 => "1 match",
+                _ => $"{ordered.Length} matches"
+            };
+        }
+
         if (snapshot.LimitReached)
         {
-            Status += " Scan limit reached; some files were not searched.";
+            status += " Scan limit reached; some files were not searched.";
         }
         if (snapshot.UnreadableFolders > 0)
         {
-            Status += $" Skipped {snapshot.UnreadableFolders} unreadable folder(s).";
+            status += $" Skipped {snapshot.UnreadableFolders} unreadable folder(s).";
         }
+
+        Matches = matches;
+        SelectedFile = matches.FirstOrDefault();
+        Status = status;
     }
 
     private static int Score(WorkspaceFileMatch file, string query) =>

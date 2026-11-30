@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -152,6 +153,104 @@ public sealed class WorkspaceQuickOpenUiTests
     }
 
     [AvaloniaFact]
+    public async Task ExplorerCopiedAbsolutePathPastesExactlyAndReusesTheDirtyTab()
+    {
+        using var fixture = new Workspaces();
+        var root = fixture.First.CreateSubdirectory(
+            new string('w', Math.Max(1, 170 - fixture.First.FullName.Length)) + " workspace  with spaces");
+        const string name = "Build  task.ps1";
+        const string baseline = "# on disk";
+        const string draft = "# unsaved draft";
+        var target = Path.Combine(root.FullName, name);
+        var stale = Path.Combine(root.CreateSubdirectory("duplicate").FullName, name);
+        File.WriteAllText(target, baseline);
+        File.WriteAllText(stale, "# different file with the same name");
+        Assert.True(target.Length > 160);
+
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        window.Width = 800;
+        window.SetSidebarPaneWidth(180);
+        await vm.OpenFolderAsync(root.FullName, token);
+        var initial = vm.SelectedDocument;
+        await vm.OpenDocumentFromPathAsync(target, token);
+        var dirtyTab = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+        dirtyTab.Text = draft;
+        vm.SelectedDocument = initial;
+        var documentCount = vm.Documents.Count;
+
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        var item = Assert.Single(vm.FileExplorerItems, item => item.FullPath == target);
+        TreeViewItem? FindRow() => tree.GetVisualDescendants().OfType<TreeViewItem>()
+            .FirstOrDefault(row => ReferenceEquals(row.DataContext, item) && row.IsEffectivelyVisible && row.Bounds.Height > 0);
+        await UiTestHost.WaitForAsync(() => FindRow() is not null);
+        var row = FindRow()!;
+        var label = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("explorer-item-name"));
+        Click(window, label, MouseButton.Right);
+        MenuItem? FindCopy() => row.ContextMenu?.Items.OfType<MenuItem>()
+            .FirstOrDefault(option => Equals(option.Header, "Copy Path") && option.Bounds.Width > 0);
+        await UiTestHost.WaitForAsync(() => row.ContextMenu?.IsOpen == true && FindCopy() is not null);
+        var copy = FindCopy()!;
+        Click(TopLevel.GetTopLevel(copy)!, copy);
+        await UiTestHost.WaitForAsync(() => row.ContextMenu is null);
+        var clipboard = window.Clipboard!;
+        Assert.Equal(target, await clipboard.TryGetTextAsync());
+        Assert.Same(initial, vm.SelectedDocument);
+
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var query = dialog.FindControl<TextBox>("QuickOpenQuery")!;
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        query.Paste();
+        await UiTestHost.WaitForAsync(() => query.Text == target && model.CanOpen && model.Matches.Count == 1);
+        Assert.Equal(target, Assert.Single(model.Matches).FullPath);
+        Assert.Equal(target, model.SelectedFile?.FullPath);
+        await UiTestHost.CaptureAsync(dialog, "workspace-quick-open-copied-path.png", shell.ContentRoot);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && ReferenceEquals(vm.SelectedDocument, dirtyTab));
+        Assert.True(dirtyTab.IsDirty);
+        Assert.Equal(draft, dirtyTab.Text);
+        Assert.Equal(baseline, await File.ReadAllTextAsync(target, token));
+        Assert.Equal(documentCount, vm.Documents.Count);
+
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        dialog = await GetDialogAsync(window);
+        query = dialog.FindControl<TextBox>("QuickOpenQuery")!;
+        model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        await PasteAsync(fixture.Verify);
+        Assert.Empty(model.Matches);
+        Assert.False(model.CanOpen);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        Assert.True(dialog.IsVisible);
+
+        await PasteAsync("Build" + new string(' ', 155) + "no such file");
+        Assert.Empty(model.Matches);
+        Assert.False(model.CanOpen);
+        Assert.Contains("exceeds 160 characters", model.Status);
+
+        await PasteAsync(stale);
+        Assert.Equal(stale, Assert.Single(model.Matches).FullPath);
+        File.Delete(stale);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => model.Matches.Count == 0 && model.Status.StartsWith("Could not open", StringComparison.Ordinal));
+        Assert.False(model.CanOpen);
+        Assert.True(dialog.IsVisible);
+        Assert.Same(dirtyTab, vm.SelectedDocument);
+        Assert.Equal(documentCount, vm.Documents.Count);
+        KeyInput(dialog, Key.Escape, PhysicalKey.Escape);
+
+        async Task PasteAsync(string text)
+        {
+            await dialog.Clipboard!.SetTextAsync(text);
+            query.SelectAll();
+            query.Paste();
+            await UiTestHost.WaitForAsync(() => query.Text == text && model.Query == text);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardScrollsResultsAndFilteringStillSearchesBeyondTheDisplayLimit()
     {
         using var fixture = new Workspaces();
@@ -293,11 +392,11 @@ public sealed class WorkspaceQuickOpenUiTests
         return dialog!;
     }
 
-    private static void Click(TopLevel root, Control control)
+    private static void Click(TopLevel root, Control control, MouseButton button = MouseButton.Left)
     {
         var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), root)!.Value;
-        root.MouseDown(point, MouseButton.Left);
-        root.MouseUp(point, MouseButton.Left);
+        root.MouseDown(point, button);
+        root.MouseUp(point, button);
     }
 
     private static void KeyInput(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
