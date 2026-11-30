@@ -5,6 +5,25 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class EditorCompletionTriggerTests
 {
     [Theory]
+    [InlineData("Get-Item -LiteralPath README.md, ./scripts/^, ./LICENSE # keep", true)]
+    [InlineData("Get-Item -Path './first.txt','./files/^' | Out-Null", true)]
+    [InlineData("Get-Item -Path:./first.txt,.\\files\\^ # keep", true)]
+    [InlineData("Get-Item -Path './first.txt','./files/^already.txt'", false)]
+    [InlineData("Get-Item -Path './first.txt',\"$HOME/files/^\"", false)]
+    [InlineData("$paths = 'first.txt','./files/^'", false)]
+    [InlineData("Get-Item -Path @('first.txt','./files/^')", false)]
+    [InlineData("Get-Item -Path first.txt, ./files/^,", false)]
+    [InlineData("& $command -Path first.txt, ./files/^", false)]
+    [InlineData("Get-Item @splat -Path first.txt, ./files/^", false)]
+    [InlineData("using <# skip #> module './absent.psm1'\nGet-Item -Path first.txt, ./files/^", false)]
+    public void TriggersSlashAtTheEndOfALiteralCommandArrayItem(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.True(EditorCompletionTrigger.IsCandidate(marked[caret - 1]));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
+
+    [Theory]
     [InlineData("Get-Date >^", true)]
     [InlineData("Get-Date 2>>^ | Out-Null", true)]
     [InlineData("Get-Date *> ^ # keep", true)]

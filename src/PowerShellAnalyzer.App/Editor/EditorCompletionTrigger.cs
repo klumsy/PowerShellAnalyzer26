@@ -68,8 +68,7 @@ internal static class EditorCompletionTrigger
             return false;
         }
 
-        // Keep the existing space/slash parse and triggers. Only the new redirection route
-        // needs the additional discovery check, without another parser pass.
+        // Reuse the trigger parse. Newly admitted path shapes also require discovery-free source.
         return typed switch
         {
             '>' => OpensEmptyRedirectionPath(script, errors, text, caret, caret, outerTokenAtEdit),
@@ -78,7 +77,8 @@ internal static class EditorCompletionTrigger
                 OpensEmptyRedirectionPath(script, errors, text, caret, typedOffset, FindTokenAtOffset(tokens, typedOffset - 1)) &&
                 PowerShellScriptParseService.CanParseGuardedEditorSource(text)),
             '/' or '\\' => IsCommandPath(script, tokenAtEdit, typedOffset) ||
-                IsLiteralRedirectionPath(script, text, caret, outerTokenAtEdit) &&
+                (IsLiteralRedirectionPath(script, text, caret, outerTokenAtEdit) ||
+                 IsLiteralCommandArrayPath(script, errors, text, caret, outerTokenAtEdit)) &&
                 PowerShellScriptParseService.CanParseGuardedEditorSource(text),
             '{' => tokenAtEdit?.Kind == TokenKind.AtCurly,
             ';' => tokenAtEdit?.Kind == TokenKind.Semi && OpensHashtableKey(script, errors, text, typedOffset),
@@ -227,6 +227,25 @@ internal static class EditorCompletionTrigger
             node.Parent is CommandAst or CommandParameterAst && ContainsOffset(node.Extent, offset),
             searchNestedScriptBlocks: true) is not null;
 
+    private static bool IsLiteralCommandArrayPath(ScriptBlockAst script, ParseError[] errors, string text, int caret, Token? token) =>
+        errors.Length == 0 && IsPathToken(token) &&
+        script.Find(node => node is StringConstantExpressionAst { Parent: ArrayLiteralAst array } path &&
+            IsAtLiteralPathEnd(path, token!, text, caret) && IsDirectCommandArray(array),
+            searchNestedScriptBlocks: true) is not null;
+
+    private static bool IsDirectCommandArray(ArrayLiteralAst array)
+    {
+        var command = array.Parent switch
+        {
+            CommandAst direct => direct,
+            CommandParameterAst { Parent: CommandAst parent } parameter when ReferenceEquals(parameter.Argument, array) => parent,
+            _ => null
+        };
+        return command is { InvocationOperator: TokenKind.Unknown } &&
+            command.CommandElements[0] is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } &&
+            !command.CommandElements.Any(element => element is VariableExpressionAst { Splatted: true });
+    }
+
     private static bool OpensEmptyRedirectionPath(ScriptBlockAst script, ParseError[] errors, string text,
         int caret, int operatorEnd, Token? token)
     {
@@ -248,22 +267,29 @@ internal static class EditorCompletionTrigger
 
     private static bool IsLiteralRedirectionPath(ScriptBlockAst script, string text, int caret, Token? token)
     {
-        if (!text.Contains('>') ||
-            token?.Kind is not (TokenKind.Generic or TokenKind.Identifier or TokenKind.StringLiteral or TokenKind.StringExpandable))
+        if (!text.Contains('>') || !IsPathToken(token))
         {
             return false;
         }
 
-        // Only complete at the end of the current path, optionally before its closing quote.
-        var start = token.Extent.StartOffset;
-        var end = token.Extent.EndOffset;
         return script.Find(node => node is StringConstantExpressionAst path &&
             path.Parent is FileRedirectionAst redirection && ReferenceEquals(redirection.Location, path) &&
-            path.Extent.StartOffset == start && path.Extent.EndOffset == end &&
+            IsAtLiteralPathEnd(path, token!, text, caret),
+            searchNestedScriptBlocks: true) is not null;
+    }
+
+    private static bool IsPathToken(Token? token) =>
+        token?.Kind is TokenKind.Generic or TokenKind.Identifier or TokenKind.StringLiteral or TokenKind.StringExpandable;
+
+    private static bool IsAtLiteralPathEnd(StringConstantExpressionAst path, Token token, string text, int caret)
+    {
+        // The caret can sit before the item's closing quote, but not before any path suffix.
+        var start = token.Extent.StartOffset;
+        var end = token.Extent.EndOffset;
+        return path.Extent.StartOffset == start && path.Extent.EndOffset == end &&
             (path.StringConstantType == StringConstantType.BareWord && end == caret ||
              path.StringConstantType is StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted &&
-             end == caret + 1 && text[caret] is '\'' or '"' && text[start] == text[caret]),
-            searchNestedScriptBlocks: true) is not null;
+             end == caret + 1 && text[caret] is '\'' or '"' && text[start] == text[caret]);
     }
 
     private static bool OpensCommandArraySlot(ScriptBlockAst script, ParseError[] errors, int commaEnd)
