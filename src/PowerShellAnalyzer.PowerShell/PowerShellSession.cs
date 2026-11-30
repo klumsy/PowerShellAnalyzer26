@@ -307,6 +307,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 // The cancellation callback also takes _pipelineSync. Read the token directly
                 // after native setup, since a synchronous breakpoint observer can hold this lock.
                 bool LaunchCanceled() => _disposed || ReferenceEquals(_pipelineStopRequested, powerShell) ||
+                    (ownedInvocation is not null && OwnedLaunchDisposalRequested) ||
                     cancellationToken.IsCancellationRequested || debuggerEntry?.StopRequested == true ||
                     powerShell.InvocationStateInfo.State == PSInvocationState.Stopped;
 
@@ -1235,6 +1236,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     public async ValueTask DisposeAsync()
     {
+        // Workbench close cancels the owner token, but a direct handle disposal has no token
+        // to signal. Veto a pending owned launch before waiting for synchronous SDK Set observers.
+        _ownedLaunchDisposalRequested = true;
         lock (_pipelineSync)
         {
             if (_disposed)
@@ -1385,7 +1389,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var provenance = ClassifyDebuggerStop(sender, eventArgs, out var attachedDebugger);
         if (provenance == DebuggerStopProvenance.Unverified)
         {
-            eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            if (!TryRejectUnverifiedOwnedConditionStop())
+            {
+                eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            }
             return;
         }
 
@@ -1546,6 +1553,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         return;
                     }
                     imported.AdmittedHitCount = null;
+                    imported.AdmittedConditionStop = null;
                     stopInfo = stopInfo with { WasOwnedScriptBreakpoint = true };
                 }
 
@@ -1566,6 +1574,55 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _attachedCallbackExit = attachedCallbackExit;
             // Admission and publication are one decision; a running detach cannot slip between them.
             WriteEvent(writer, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
+        }
+
+        bool TryRejectUnverifiedOwnedConditionStop()
+        {
+            // An accepted condition may have changed DefaultRunspace. This proof can only
+            // fail that exact owned hit; it never makes an unverified stop controllable.
+            lock (_debugSync)
+            {
+                if (_activeOwnedDebugInvocation is null)
+                {
+                    return false;
+                }
+            }
+            var debugger = _runspace.Debugger;
+            if (!ReferenceEquals(sender, debugger) || eventArgs.InvocationInfo is not { } position ||
+                !ReferenceEquals(debugger.GetDebuggerStopArgs()?.InvocationInfo, position))
+            {
+                return false;
+            }
+            lock (_debugSync)
+            {
+                if (_disposed || _activeOwnedDebugInvocation is not { } invocation || !OwnsBoundInvocation(invocation, pipeline) ||
+                    invocation.StopChosen || invocation.Lease is not { Completion.IsCompleted: false })
+                {
+                    return false;
+                }
+                var accepted = invocation.NativeBreakpoints.FirstOrDefault(binding =>
+                    binding.AdmittedConditionStop is { } hit && ReferenceEquals(hit.ExecutionThread, Thread.CurrentThread) &&
+                    hit.Count == binding.Point.HitCount && binding.AdmittedHitCount == hit.Count &&
+                    eventArgs.Breakpoints.Any(point => ReferenceEquals(point, binding.Point)) &&
+                    SameCursorSourcePath(position.ScriptName, binding.Point.Script) &&
+                    (position.ScriptLineNumber, position.OffsetInLine) == (binding.Point.Line, binding.Point.Column));
+                if (accepted is null)
+                {
+                    return false;
+                }
+                accepted.AdmittedHitCount = null;
+                accepted.AdmittedConditionStop = null;
+                if (ReferenceEquals(_pipelineStopRequested, pipeline) || _debuggerEntry?.TryApplyRequestedStop(eventArgs) == true)
+                {
+                    eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+                    _wasStoppedInDebugger = true;
+                }
+                else
+                {
+                    RejectOwnedBreakpoint(invocation, accepted.Point.Line);
+                }
+                return true;
+            }
         }
 
         void RejectOwnedBreakpoint(OwnedDebugInvocation invocation, int line)

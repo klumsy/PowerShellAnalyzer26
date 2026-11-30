@@ -15,6 +15,9 @@ public sealed partial class PowerShellSession
     private OwnedDebugInvocation? _preparedOwnedDebugInvocation; // _pipelineSync
     // Protected by _debugSync. Binding/retirement at the execution gate also holds _pipelineSync.
     private OwnedDebugInvocation? _activeOwnedDebugInvocation;
+    private volatile bool _ownedLaunchDisposalRequested;
+
+    internal bool OwnedLaunchDisposalRequested => _ownedLaunchDisposalRequested;
 
     internal OwnedDebugInvocation? PrepareOwnedDebugInvocation(string sourcePath, string expectedSource,
         IReadOnlyList<OwnedScriptBreakpoint>? breakpoints = null)
