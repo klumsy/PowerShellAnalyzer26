@@ -49,15 +49,15 @@
             Background="{DynamicResource ThemeControlLowBrush}"
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
             BorderThickness="0,0,0,1"
-            Padding="6">
-      <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+            Padding="6,2">
+      <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="2">
         <ComboBox x:Name="InspectorTargetPicker"
                   Classes="workbench-input"
                   AutomationProperties.Name="Inspection target"
                   PlaceholderText="Select an object"
                   HorizontalAlignment="Stretch"
-                  MinHeight="26"
-                  Padding="7,3,0,3"
+                  MinHeight="24"
+                  Padding="7,2,0,2"
                   ClipToBounds="True"
                   ToolTip.Tip="{Binding SelectedRunspace.SelectedInspectorTarget.DisplayName}"
                   ItemsSource="{Binding SelectedRunspace.InspectorTargets}"
@@ -105,7 +105,7 @@
                  Classes="workbench-input"
                  AutomationProperties.Name="Filter properties"
                  MinWidth="0"
-                 MinHeight="24"
+                 MinHeight="22"
                  Padding="7,2"
                  VerticalContentAlignment="Center"
                  Text="{Binding SelectedRunspace.InspectorSearchText}"
@@ -147,7 +147,7 @@
                     AutomationProperties.Name="Resize property Name and Value columns"
                     AutomationProperties.HelpText="Drag or use Left and Right. Double-click or press Home to reset."
                     ToolTip.Tip="Resize columns: drag or Tab to the grip and use Left/Right. Double-click or press Home to reset."
-                    GettingFocus="OnResizeGripGettingFocus"
+                    GettingFocus="OnInspectorControlGettingFocus"
                     PointerPressed="OnColumnDividerPressed"
                     PointerMoved="OnColumnDividerMoved"
                     PointerReleased="OnColumnDividerReleased"
@@ -186,6 +186,7 @@
                  BorderThickness="0"
                  Padding="0"
                  HorizontalAlignment="Stretch"
+                 GotFocus="OnPropertySheetGotFocus"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
                  SelectedItem="{Binding SelectedRunspace.SelectedInspectorEntry}">
@@ -290,31 +291,46 @@
             Background="{DynamicResource ThemeControlLowBrush}"
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
             BorderThickness="0,1,0,0"
-            Padding="6,3">
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="2">
-        <ToggleButton x:Name="InspectorDetailsToggle"
-                      Classes="workbench toolbar"
-                      Content="Details"
-                      IsCheckedChanged="OnInspectorDetailsToggleIsCheckedChanged"/>
-        <!-- Copy must not move focus away from an active inline editor. -->
-        <Button Grid.Column="2"
-                x:Name="InspectorCopyNameButton"
-                Classes="workbench toolbar"
-                Content="Copy Name"
-                Padding="3,2"
-                Focusable="False"
-                IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
-                ToolTip.Tip="Copy the selected property name"
-                Click="OnCopyPropertyNameClick"/>
-        <Button Grid.Column="3"
-                x:Name="InspectorCopyValueButton"
-                Classes="workbench toolbar"
-                Content="Copy Value"
-                Padding="3,2"
-                Focusable="False"
-                IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
-                ToolTip.Tip="Copy the selected property's captured value (Cmd/Ctrl+Shift+C in the property sheet)"
-                Click="OnCopyPropertyValueClick"/>
+            Padding="6,2">
+      <Grid RowDefinitions="Auto,Auto" RowSpacing="1">
+        <Grid x:Name="InspectorPathBar" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" ClipToBounds="True">
+          <TextBlock Classes="inspector-line secondary" Text="Path" FontWeight="SemiBold"/>
+          <TextBlock Grid.Column="1" x:Name="InspectorSelectedPath" Classes="inspector-line"
+                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                     TextTrimming="LeadingCharacterEllipsis"
+                     Text="{Binding SelectedRunspace.SelectedPropertyPath, TargetNullValue='No path', FallbackValue='No path'}"
+                     ToolTip.Tip="{Binding SelectedRunspace.SelectedPropertyPath}"/>
+          <Button Grid.Column="2" x:Name="InspectorCopyPathButton" Classes="workbench toolbar"
+                  Content="Copy Path" MinHeight="18" Padding="3,1"
+                  IsEnabled="{Binding SelectedRunspace.SelectedPropertyPath, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}"
+                  ToolTip.Tip="Copy the full captured path"
+                  GettingFocus="OnInspectorControlGettingFocus" Click="OnCopyPropertyPathClick"/>
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="2">
+          <ToggleButton x:Name="InspectorDetailsToggle"
+                        Classes="workbench toolbar"
+                        Content="Details"
+                        IsCheckedChanged="OnInspectorDetailsToggleIsCheckedChanged"/>
+          <!-- Copy must not move focus away from an active inline editor. -->
+          <Button Grid.Column="2"
+                  x:Name="InspectorCopyNameButton"
+                  Classes="workbench toolbar"
+                  Content="Copy Name"
+                  Padding="3,2"
+                  Focusable="False"
+                  IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                  ToolTip.Tip="Copy the selected property name"
+                  Click="OnCopyPropertyNameClick"/>
+          <Button Grid.Column="3"
+                  x:Name="InspectorCopyValueButton"
+                  Classes="workbench toolbar"
+                  Content="Copy Value"
+                  Padding="3,2"
+                  Focusable="False"
+                  IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                  ToolTip.Tip="Copy the selected property's captured value (Cmd/Ctrl+Shift+C in the property sheet)"
+                  Click="OnCopyPropertyValueClick"/>
+        </Grid>
       </Grid>
     </Border>
 
@@ -325,7 +341,7 @@
             AutomationProperties.Name="Resize Inspector Details shelf"
             AutomationProperties.HelpText="Drag or use Up and Down. Press Home to fit the content."
             ToolTip.Tip="Resize Details: drag or Tab to the grip and use Up/Down. Press Home to fit."
-            GettingFocus="OnResizeGripGettingFocus"
+            GettingFocus="OnInspectorControlGettingFocus"
             PointerPressed="OnDetailsGripPressed" PointerMoved="OnDetailsGripMoved"
             PointerReleased="OnDetailsGripReleased" PointerCaptureLost="OnDetailsGripCaptureLost"
             KeyDown="OnDetailsGripKeyDown">

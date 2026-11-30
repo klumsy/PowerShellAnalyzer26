@@ -63,9 +63,9 @@ public partial class InspectorToolView
         }
     }
 
-    private void OnResizeGripGettingFocus(object? sender, FocusChangingEventArgs e)
+    private void OnInspectorControlGettingFocus(object? sender, FocusChangingEventArgs e)
     {
-        // Dragging must not trigger the inline editor's commit-on-blur.
+        // Resizing or copying by pointer must not trigger the inline editor's commit-on-blur.
         if (e.NavigationMethod == NavigationMethod.Pointer)
         {
             e.TryCancel();

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Specialized;
 using System.Management.Automation;
 using System.Xml;
 using PowerShellAnalyzer.Application.Services;
@@ -50,6 +51,51 @@ public sealed class ObjectInspectionServiceTests
         Assert.Contains(root.Children, static child => child.Name == "[0]" && child.DisplayValue == "first");
         Assert.Contains(root.Children, static child => child.Name == "[1]" && child.DisplayValue == "2");
         Assert.Contains(root.Children, static child => child.Name == "[2]" && child.DisplayValue == "<null>");
+    }
+
+    [Fact]
+    public void CapturedPathsDistinguishNestedPropertiesSequencePositionsAndDictionaryKeys()
+    {
+        var value = new PSObject();
+        value.Properties.Add(new PSNoteProperty("Name.with'quote", new OrderedDictionary
+        {
+            ["0"] = new object?[] { null, "first" },
+            ["a[b]\\c\nd\u2028e"] = "second",
+            [(object)0] = "third",
+            ["[0]"] = "fourth"
+        }));
+
+        var root = Assert.Single(_service.Inspect(value, evaluateDeferred: false).Tree);
+        Assert.Equal("$", root.CapturedPath);
+        var dictionary = Assert.Single(root.Children);
+        Assert.Equal("$.'Name.with''quote'", dictionary.CapturedPath);
+        Assert.Collection(dictionary.Children,
+            child =>
+            {
+                Assert.Equal("$.'Name.with''quote'['0']", child.CapturedPath);
+                Assert.Equal(new[] { "$.'Name.with''quote'['0'][0]", "$.'Name.with''quote'['0'][1]" },
+                    child.Children.Select(item => item.CapturedPath));
+            },
+            child => Assert.Equal("$.'Name.with''quote'['a[b]\\\\c\\nd\\u2028e']", child.CapturedPath),
+            child => Assert.Equal("$.'Name.with''quote'[key#2]", child.CapturedPath),
+            child => Assert.Equal("$.'Name.with''quote'['[0]']", child.CapturedPath));
+
+        var generic = Assert.Single(_service.Inspect(new Dictionary<string, int> { ["Count"] = 1 }).Tree);
+        Assert.Equal("$['Count']", Assert.Single(generic.Children).CapturedPath);
+    }
+
+    [Fact]
+    public void SyntheticDiagnosticNodesHaveNoPathButDeferredPropertiesDo()
+    {
+        var value = new TrappedEnumerable();
+        var safe = Assert.Single(_service.Inspect(value, evaluateDeferred: false).Tree);
+        var failed = Assert.Single(_service.Inspect(value).Tree);
+
+        Assert.Null(Assert.Single(safe.Children, node => node.Name == "(contents)").CapturedPath);
+        Assert.Null(Assert.Single(failed.Children, node => node.Name == "(read failed)").CapturedPath);
+        var deferred = Assert.Single(Assert.Single(_service.Inspect(new ThrowingNode(), evaluateDeferred: false).Tree)
+            .Children, node => node.Name == nameof(ThrowingNode.Broken));
+        Assert.Equal("$.Broken", deferred.CapturedPath);
     }
 
     [Fact]

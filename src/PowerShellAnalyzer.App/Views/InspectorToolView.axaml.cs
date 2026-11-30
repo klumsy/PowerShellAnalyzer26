@@ -49,6 +49,14 @@ public partial class InspectorToolView : UserControl
         }
     }
 
+    private async void OnCopyPropertyPathClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel { SelectedRunspace.SelectedPropertyPath: { } path })
+        {
+            await CopyPropertyTextAsync(path);
+        }
+    }
+
     private async void OnCopyPropertyValueClick(object? sender, RoutedEventArgs e)
     {
         if (InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)
@@ -62,6 +70,17 @@ public partial class InspectorToolView : UserControl
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {
             await clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void OnPropertySheetGotFocus(object? sender, FocusChangedEventArgs e)
+    {
+        var row = e.Source as ListBoxItem ?? (e.Source as Control)?.FindAncestorOfType<ListBoxItem>();
+        if (row is not null && ReferenceEquals(row.DataContext, InspectorPropertySheetList.SelectedItem) &&
+            DataContext is MainWindowViewModel { SelectedRunspace: { } runspace })
+        {
+            // Returning from the Details tree to an already selected grid row does not change selection.
+            MainWindowViewModel.UpdateSelectedPropertyFromInspectorEntry(runspace);
         }
     }
 

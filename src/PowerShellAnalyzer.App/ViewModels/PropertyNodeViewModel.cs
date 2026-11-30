@@ -4,18 +4,17 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class PropertyNodeViewModel
 {
-    public PropertyNodeViewModel(string name, string typeName, string displayValue, IReadOnlyList<PropertyNodeViewModel>? children = null)
+    public PropertyNodeViewModel(string name, string typeName, string displayValue, string? capturedPath,
+        IReadOnlyList<PropertyNodeViewModel> children)
     {
         Name = name;
         TypeName = typeName;
         DisplayValue = displayValue;
+        CapturedPath = capturedPath;
 
-        if (children is not null)
+        foreach (var child in children)
         {
-            foreach (var child in children)
-            {
-                Children.Add(child);
-            }
+            Children.Add(child);
         }
     }
 
@@ -24,6 +23,8 @@ public sealed class PropertyNodeViewModel
     public string TypeName { get; }
 
     public string DisplayValue { get; }
+
+    public string? CapturedPath { get; }
 
     public ObservableCollection<PropertyNodeViewModel> Children { get; } = [];
 }

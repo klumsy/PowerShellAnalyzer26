@@ -1164,6 +1164,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _selectedPropertyValue, value);
     }
 
+    private string? _selectedPropertyPath;
+
+    public string? SelectedPropertyPath
+    {
+        get => _selectedPropertyPath;
+        internal set => SetProperty(ref _selectedPropertyPath, value);
+    }
+
     private ObjectInspectionSnapshot? _currentInspectorSnapshot;
     internal CancellationTokenSource? InspectionRequest { get; set; }
     internal InspectorTargetViewModel? InspectedTarget { get; set; }

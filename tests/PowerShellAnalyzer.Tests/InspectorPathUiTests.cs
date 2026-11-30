@@ -1,0 +1,204 @@
+using System.Collections.Specialized;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Input.Raw;
+using Avalonia.Media.TextFormatting;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class InspectorPathUiTests
+{
+    [AvaloniaFact]
+    public async Task NestedPathKeepsItsLeafAtNarrowWidthsAndCopiesInEitherDock()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var pane = window.FindControl<Border>("InspectorPane")!;
+        var pathBar = inspector.FindControl<Grid>("InspectorPathBar")!;
+        var path = inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
+        var copy = inspector.FindControl<Button>("InspectorCopyPathButton")!;
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var details = inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
+        var tabs = inspector.FindControl<TabControl>("InspectorDetailsTabs")!;
+        var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
+        var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var dockButton = workspace.FindControl<ToggleButton>("DockPropertiesButton")!;
+        var outputHost = workspace.FindControl<Grid>("OutputPropertiesHost")!;
+        var outputPane = workspace.FindControl<Border>("OutputPropertiesPane")!;
+        var clipboard = window.Clipboard!;
+        const string branch = "$.DeploymentConfiguration";
+        const string collection = branch + "['Regional worker''s pool']";
+        const string leaf = collection + "[1]";
+
+        Assert.False(copy.IsEffectivelyEnabled);
+        window.SetInspectorPaneWidth(220);
+        runspace.CommandText = "[pscustomobject]@{ DeploymentConfiguration = [ordered]@{ " +
+            "\"Regional worker's pool\" = @('Standby', 'Ready for rollout') } }";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is not null && pane.Bounds.Width == 220);
+        Assert.Equal(branch, path.Text);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        var snapshot = runspace.CurrentInspectorSnapshot;
+
+        Click(window, details);
+        await SelectAsync("$", expand: true);
+        await AssertPathAsync("$", collapsed: false);
+        Click(window, copy);
+        Assert.Equal("$", await clipboard.TryGetTextAsync());
+        await SelectAsync(branch, expand: true);
+        await SelectAsync(collection, expand: true);
+        await SelectAsync(leaf);
+        await AssertPathAsync(leaf, collapsed: true);
+        Assert.Equal("Ready for rollout", runspace.SelectedPropertyValue);
+        var focus = window.FocusManager!.GetFocusedElement();
+        Click(window, copy);
+        Assert.Equal(leaf, await clipboard.TryGetTextAsync());
+        Assert.Same(focus, window.FocusManager.GetFocusedElement());
+
+        // Reentering the already selected summary row selects its root property again.
+        Click(window, Assert.IsType<ListBoxItem>(list.ContainerFromItem(list.SelectedItem!)));
+        await UiTestHost.WaitForAsync(() => path.Text == branch);
+        await SelectAsync(leaf);
+
+        window.SetInspectorPaneWidth(520);
+        await UiTestHost.WaitForAsync(() => pane.Bounds.Width == 520);
+        await AssertPathAsync(leaf, collapsed: false);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-captured-path-wide.png", shell.ContentRoot)));
+
+        Click(window, dockButton);
+        await UiTestHost.WaitForAsync(() => outputHost.Children.Contains(inspector) && outputPane.Bounds.Width == 240);
+        Assert.Same(inspector, Assert.Single(window.GetVisualDescendants().OfType<InspectorToolView>()));
+        await AssertPathAsync(leaf, collapsed: true);
+        Assert.True(details.Focus());
+        Press(Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+        Assert.True(copy.IsFocused);
+        await clipboard.SetTextAsync("sentinel");
+        Press(Key.Space, PhysicalKey.Space);
+        Assert.Equal(leaf, await clipboard.TryGetTextAsync());
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+        Click(window, Tab("Captured"));
+        var captured = inspector.FindControl<TextBox>("InspectorCapturedValue")!;
+        await UiTestHost.WaitForAsync(() => captured.IsEffectivelyVisible && captured.Text == "Ready for rollout");
+        Assert.Equal(leaf, path.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-captured-path-docked.png", shell.ContentRoot)));
+
+        Click(window, Tab("Tree"));
+        filter.Text = "Ready for rollout";
+        await UiTestHost.WaitForAsync(() => runspace.PropertyTree.SingleOrDefault()?.Children.SingleOrDefault()?
+            .Children.SingleOrDefault()?.Children.Count == 1);
+        await SelectAsync("$", expand: true);
+        await SelectAsync(branch, expand: true);
+        await SelectAsync(collection, expand: true);
+        await SelectAsync(leaf);
+        Assert.Equal(leaf, path.Text);
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+
+        filter.Text = "no captured match";
+        await UiTestHost.WaitForAsync(() => !copy.IsEffectivelyEnabled && path.Text == "No path");
+        Assert.Null(ToolTip.GetTip(path));
+
+        TabItem Tab(string header) => Assert.Single(tabs.Items.OfType<TabItem>(), tab => Equals(tab.Header, header));
+
+        TreeViewItem? Row(string capturedPath) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+            .FirstOrDefault(row => row.IsEffectivelyVisible && row.DataContext is PropertyNodeViewModel node &&
+                node.CapturedPath == capturedPath);
+
+        async Task SelectAsync(string capturedPath, bool expand = false)
+        {
+            await UiTestHost.WaitForAsync(() => Row(capturedPath) is { Bounds.Height: > 0 });
+            var row = Row(capturedPath)!;
+            var header = row.GetVisualDescendants().OfType<TextBlock>().First(text =>
+                text.FindAncestorOfType<TreeViewItem>() == row);
+            header.BringIntoView();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            Click(window, header);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(tree.SelectedItem, row.DataContext));
+            if (expand && !row.IsExpanded)
+            {
+                Press(Key.Right, PhysicalKey.ArrowRight);
+                await UiTestHost.WaitForAsync(() => row.IsExpanded);
+            }
+        }
+
+        async Task AssertPathAsync(string expected, bool collapsed)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            Assert.Equal(expected, path.Text);
+            Assert.Equal(expected, ToolTip.GetTip(path));
+            var line = Assert.Single(path.TextLayout.TextLines);
+            Assert.Equal(collapsed, line.HasCollapsed);
+            if (collapsed)
+            {
+                var rendered = string.Concat(line.TextRuns.OfType<ShapedTextRun>().Select(run => run.Text.ToString()));
+                Assert.EndsWith("pool'][1]", rendered);
+                Assert.DoesNotContain("DeploymentConfiguration", rendered);
+            }
+
+            var text = BoundsIn(path, pathBar);
+            var button = BoundsIn(copy, pathBar);
+            Assert.InRange(pathBar.Bounds.Height, 18, 28);
+            Assert.True(text.Width > 90 && text.Right < button.Left);
+            Assert.InRange(button.Right - pathBar.Bounds.Width, -1, 0.5);
+            Assert.True(BoundsIn(list, inspector).Bottom <= BoundsIn(pathBar, inspector).Top);
+            Assert.True(BoundsIn(pathBar, inspector).Bottom <= BoundsIn(details, inspector).Top);
+        }
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ACollectionKeyDoesNotMasqueradeAsTheEquallyNamedSummaryProperty()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(shell.Window);
+        var path = inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
+        var copy = inspector.FindControl<Button>("InspectorCopyPathButton")!;
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var target = new InspectorTargetViewModel("Dictionary", new OrderedDictionary { ["Count"] = 1 },
+            "Output", "Fixture", "Dictionary");
+        runspace.InspectorTargets.Add(target);
+        runspace.SelectedInspectorTarget = target;
+        runspace.InspectorSearchText = "Count";
+        await UiTestHost.WaitForAsync(() => list.SelectedItem is PropertyEntryViewModel { Name: "Count" } &&
+            path.Text == "$.Count");
+        var key = Assert.Single(Assert.Single(runspace.PropertyTree).Children);
+        Assert.Null(runspace.SelectedPropertyNode);
+        Click(shell.Window, copy);
+        Assert.Equal("$.Count", await shell.Window.Clipboard!.TryGetTextAsync());
+
+        runspace.SelectedPropertyNode = key;
+        Assert.Equal("$['Count']", path.Text);
+        Click(shell.Window, copy);
+        Assert.Equal("$['Count']", await shell.Window.Clipboard!.TryGetTextAsync());
+
+        runspace.SelectedInspectorTarget = null;
+        await UiTestHost.WaitForAsync(() => path.Text == "No path" && !copy.IsEffectivelyEnabled);
+    }
+
+    private static Rect BoundsIn(Control control, Visual ancestor) =>
+        new(control.TranslatePoint(default, ancestor)!.Value, control.Bounds.Size);
+
+    private static void Click(TopLevel window, Control control)
+    {
+        var point = BoundsIn(control, window).Center;
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+    }
+}

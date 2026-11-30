@@ -4,4 +4,5 @@ public sealed record ObjectInspectionNode(
     string Name,
     string TypeName,
     string DisplayValue,
-    IReadOnlyList<ObjectInspectionNode> Children);
+    IReadOnlyList<ObjectInspectionNode> Children,
+    string? CapturedPath);

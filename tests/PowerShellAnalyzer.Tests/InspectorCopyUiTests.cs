@@ -21,12 +21,14 @@ public sealed class InspectorCopyUiTests
         var list = UiTestHost.FindRequiredDescendant<ListBox>(window, "InspectorPropertySheetList");
         var copyName = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyNameButton");
         var copyValue = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyValueButton");
+        var copyPath = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyPathButton");
         var readLive = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorReadLiveButton");
         var clipboard = window.Clipboard!;
         window.SetInspectorPaneWidth(220);
 
         Assert.False(copyName.IsEffectivelyEnabled);
         Assert.False(copyValue.IsEffectivelyEnabled);
+        Assert.False(copyPath.IsEffectivelyEnabled);
 
         var value = new GetterProbe();
         var target = new InspectorTargetViewModel("Copy fixture", value, "Output", "Fixture", "Copy fixture");
@@ -47,6 +49,8 @@ public sealed class InspectorCopyUiTests
         Assert.Equal(nameof(GetterProbe.Deferred), await clipboard.TryGetTextAsync());
         Click(window, copyValue);
         Assert.Equal(entry.DisplayValue, await clipboard.TryGetTextAsync());
+        Click(window, copyPath);
+        Assert.Equal("$.Deferred", await clipboard.TryGetTextAsync());
         Assert.True(row.IsFocused);
         Assert.Same(entry, list.SelectedItem);
         Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
@@ -75,6 +79,7 @@ public sealed class InspectorCopyUiTests
         var filter = UiTestHost.FindRequiredDescendant<TextBox>(window, "InspectorPropertyFilter");
         var copyName = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyNameButton");
         var copyValue = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyValueButton");
+        var copyPath = UiTestHost.FindRequiredDescendant<Button>(window, "InspectorCopyPathButton");
         var clipboard = window.Clipboard!;
         const string captured = "Captured value\nwith a long second line that cannot fit in the Inspector column.";
         const string draft = "uncommitted draft";
@@ -104,6 +109,8 @@ public sealed class InspectorCopyUiTests
         Assert.Equal("Caption", await clipboard.TryGetTextAsync());
         Click(window, copyValue);
         Assert.Equal(captured, await clipboard.TryGetTextAsync());
+        Click(window, copyPath);
+        Assert.Equal("$.Caption", await clipboard.TryGetTextAsync());
         await clipboard.SetTextAsync("sentinel");
         PressCopy(window, RawInputModifiers.Meta | RawInputModifiers.Shift);
         Assert.Equal(captured, await clipboard.TryGetTextAsync());
@@ -125,6 +132,7 @@ public sealed class InspectorCopyUiTests
         await UiTestHost.WaitForAsync(() => list.SelectedItem is null);
         Assert.False(copyName.IsEffectivelyEnabled);
         Assert.False(copyValue.IsEffectivelyEnabled);
+        Assert.False(copyPath.IsEffectivelyEnabled);
 
         TextBox? Editor() => row.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(textBox =>
             textBox.Classes.Contains("inspector-text-editor") && textBox.IsEffectivelyVisible);

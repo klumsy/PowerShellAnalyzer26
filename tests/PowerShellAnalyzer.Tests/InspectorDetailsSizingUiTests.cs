@@ -113,6 +113,7 @@ public sealed class InspectorDetailsSizingUiTests
         var header = inspector.FindControl<Border>("InspectorColumnHeader")!;
         var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
         var error = inspector.FindControl<TextBlock>("InspectorEditError")!;
+        var path = inspector.FindControl<Grid>("InspectorPathBar")!;
         var runspace = shell.ViewModel.SelectedRunspace!;
         var target = PSObject.AsPSObject(runspace.CurrentInspectorRawValue!);
 
@@ -156,7 +157,8 @@ public sealed class InspectorDetailsSizingUiTests
             Assert.True(BoundsIn(draft, inspector).Bottom <= BoundsIn(list, inspector).Bottom,
                 $"Draft {BoundsIn(draft, inspector)}, list {BoundsIn(list, inspector)}, error {BoundsIn(error, inspector)}, shelf {shelf.Bounds}.");
             Assert.True(BoundsIn(draft, inspector).Right <= inspector.Bounds.Width);
-            Assert.True(BoundsIn(error, inspector).Bottom <= BoundsIn(toggle, inspector).Top);
+            Assert.True(BoundsIn(error, inspector).Bottom <= BoundsIn(path, inspector).Top);
+            Assert.True(BoundsIn(path, inspector).Bottom <= BoundsIn(toggle, inspector).Top);
             Assert.True(BoundsIn(toggle, inspector).Bottom <= inspector.Bounds.Height);
 
             draft.SelectAll();

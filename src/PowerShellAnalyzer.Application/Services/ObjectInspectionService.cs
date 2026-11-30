@@ -23,7 +23,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         var details = target.BaseObject is PSCustomObject
             ? DescribePropertyBag(entries.Take(4))
             : DescribeValue(value, evaluate);
-        var tree = projection.BuildNode(value, type.Name, details, 0, entries);
+        var tree = projection.BuildNode(value, type.Name, details, CapturedPropertyPath.Root, 0, entries);
         var typeName = (evaluate || target.BaseObject is PSCustomObject ? target.TypeNames.FirstOrDefault() : null)
             ?? type.FullName ?? type.Name;
         var raw = target.BaseObject switch
@@ -92,13 +92,13 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             return result.AsReadOnly();
         }
 
-        public ObjectInspectionNode BuildNode(object? value, string name, string display, int depth,
+        public ObjectInspectionNode BuildNode(object? value, string name, string display, string path, int depth,
             IReadOnlyList<ObjectInspectionEntry>? knownProperties = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (value is null)
             {
-                return new(name, "null", "<null>", []);
+                return new(name, "null", "<null>", [], path);
             }
 
             var target = PSObject.AsPSObject(value);
@@ -106,14 +106,14 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             var type = raw.GetType();
             if (depth >= maxDepth || IsScalar(type))
             {
-                return new(name, type.Name, display, []);
+                return new(name, type.Name, display, [], path);
             }
 
             // All PSCustomObject wrappers share a base marker, so those use the wrapper as identity.
             var identity = raw is PSCustomObject ? target : raw;
             if (!_ancestors.Add(identity))
             {
-                return new(name, type.Name, "<cycle>", []);
+                return new(name, type.Name, "<cycle>", [], path);
             }
 
             var children = new List<ObjectInspectionNode>();
@@ -121,45 +121,57 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             {
                 if (raw is IDictionary dictionary && (evaluate || type == typeof(Hashtable) || type == typeof(OrderedDictionary)))
                 {
-                    foreach (DictionaryEntry entry in dictionary.Cast<DictionaryEntry>().Take(maxChildren))
+                    var enumerator = dictionary.GetEnumerator();
+                    try
                     {
-                        var key = DescribeValue(entry.Key, evaluate);
-                        children.Add(BuildNode(entry.Value, key, DescribeValue(entry.Value, evaluate), depth + 1));
+                        while (children.Count < maxChildren && enumerator.MoveNext())
+                        {
+                            var entry = enumerator.Entry;
+                            var childPath = CapturedPropertyPath.DictionaryKey(path, entry.Key, children.Count);
+                            children.Add(BuildNode(entry.Value, DescribeValue(entry.Key, evaluate),
+                                DescribeValue(entry.Value, evaluate), childPath, depth + 1));
+                        }
+                    }
+                    finally
+                    {
+                        (enumerator as IDisposable)?.Dispose();
                     }
                 }
                 else if (raw is IEnumerable enumerable && raw is not XmlNode && (evaluate || raw is Array))
                 {
                     foreach (var item in enumerable.Cast<object?>().Take(maxChildren))
                     {
-                        children.Add(BuildNode(item, $"[{children.Count}]", DescribeValue(item, evaluate), depth + 1));
+                        var childPath = CapturedPropertyPath.Index(path, children.Count);
+                        children.Add(BuildNode(item, childPath[path.Length..], DescribeValue(item, evaluate), childPath, depth + 1));
                     }
                 }
                 else if (!evaluate && !previewOnly && raw is IEnumerable and not XmlNode)
                 {
                     HasDeferredReads = true;
-                    children.Add(new("(contents)", string.Empty, Deferred, []));
+                    children.Add(new("(contents)", string.Empty, Deferred, [], null));
                 }
                 else
                 {
                     var properties = knownProperties ?? ReadProperties(target, maxChildren);
                     foreach (var entry in properties.Take(maxChildren))
                     {
+                        var childPath = CapturedPropertyPath.Property(path, entry.Name);
                         children.Add(entry.IsError
-                            ? new(entry.Name, entry.ValueType?.Name ?? string.Empty, entry.Value, [])
-                            : BuildNode(entry.RawValue, entry.Name, entry.Value, depth + 1));
+                            ? new(entry.Name, entry.ValueType?.Name ?? string.Empty, entry.Value, [], childPath)
+                            : BuildNode(entry.RawValue, entry.Name, entry.Value, childPath, depth + 1));
                     }
                 }
             }
             catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                children.Add(new("(read failed)", string.Empty, $"<error: {error.Message}>", []));
+                children.Add(new("(read failed)", string.Empty, $"<error: {error.Message}>", [], null));
             }
             finally
             {
                 _ancestors.Remove(identity);
             }
 
-            return new(name, type.Name, display, children.AsReadOnly());
+            return new(name, type.Name, display, children.AsReadOnly(), path);
         }
     }
 

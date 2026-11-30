@@ -1673,9 +1673,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.InspectorRawText = string.Empty;
                 runspace.SelectedInspectorEntry = null;
                 runspace.SelectedPropertyNode = null;
-                runspace.SelectedPropertyName = "Select a property node to inspect it.";
-                runspace.SelectedPropertyTypeName = string.Empty;
-                runspace.SelectedPropertyValue = string.Empty;
+                UpdateSelectedPropertyDetails(runspace);
                 runspace.SelectedOutput = null;
                 runspace.HtmlDocumentUri = null;
                 runspace.HtmlFallbackText = "HTML output will appear here.";
@@ -2165,13 +2163,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ?? runspace.InspectorEntries.FirstOrDefault();
         }
 
-        var selectedNode = runspace.SelectedPropertyNode;
-        if (selectedNode is null || !ContainsNode(runspace.PropertyTree, selectedNode))
+        if (runspace.SelectedInspectorEntry is not null)
+        {
+            UpdateSelectedPropertyFromInspectorEntry(runspace);
+        }
+        else
         {
             runspace.SelectedPropertyNode = runspace.PropertyTree.FirstOrDefault();
+            UpdateSelectedPropertyDetails(runspace);
         }
-
-        UpdateSelectedPropertyDetails(runspace);
     }
 
     private static bool MatchesInspectorFilter(string filter, params string?[] values)
@@ -2307,25 +2307,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return null;
         }
 
-        return new PropertyNodeViewModel(node.Name, node.TypeName, node.DisplayValue, children);
-    }
-
-    private static bool ContainsNode(IEnumerable<PropertyNodeViewModel> nodes, PropertyNodeViewModel selectedNode)
-    {
-        foreach (var node in nodes)
-        {
-            if (ReferenceEquals(node, selectedNode))
-            {
-                return true;
-            }
-
-            if (ContainsNode(node.Children, selectedNode))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return new PropertyNodeViewModel(node.Name, node.TypeName, node.DisplayValue, node.CapturedPath, children);
     }
 
     private static string DescribeInspectorSource(object? rawValue)
@@ -2393,60 +2375,37 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private static void UpdateSelectedPropertyDetails(RunspaceTabViewModel runspace)
     {
-        if (runspace.SelectedPropertyNode is null)
-        {
-            runspace.SelectedPropertyName = "Select a property node to inspect it.";
-            runspace.SelectedPropertyTypeName = string.Empty;
-            runspace.SelectedPropertyValue = string.Empty;
-            return;
-        }
-
-        runspace.SelectedPropertyName = runspace.SelectedPropertyNode.Name;
-        runspace.SelectedPropertyTypeName = runspace.SelectedPropertyNode.TypeName;
-        runspace.SelectedPropertyValue = runspace.SelectedPropertyNode.DisplayValue;
+        var node = runspace.SelectedPropertyNode;
+        runspace.SelectedPropertyName = node?.Name ?? "Select a property node to inspect it.";
+        runspace.SelectedPropertyTypeName = node?.TypeName ?? string.Empty;
+        runspace.SelectedPropertyValue = node?.DisplayValue ?? string.Empty;
+        runspace.SelectedPropertyPath = node?.CapturedPath;
     }
 
-    private void UpdateSelectedPropertyFromInspectorEntry(RunspaceTabViewModel runspace)
+    internal static void UpdateSelectedPropertyFromInspectorEntry(RunspaceTabViewModel runspace)
     {
-        if (runspace.SelectedInspectorEntry is null)
+        if (runspace.SelectedInspectorEntry is not { } entry)
         {
             return;
         }
 
-        var matchingNode = FindPropertyNode(
-            runspace.PropertyTree,
-            runspace.SelectedInspectorEntry.Name,
-            runspace.SelectedInspectorEntry.Value);
+        var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
+        // Summary rows are root properties, not equally named nested properties or dictionary keys.
+        var matchingNode = runspace.PropertyTree.SelectMany(static root => root.Children)
+            .FirstOrDefault(node => node.CapturedPath == path);
 
         if (matchingNode is not null)
         {
             runspace.SelectedPropertyNode = matchingNode;
+            UpdateSelectedPropertyDetails(runspace);
             return;
         }
 
-        runspace.SelectedPropertyName = runspace.SelectedInspectorEntry.Name;
+        runspace.SelectedPropertyNode = null;
+        runspace.SelectedPropertyName = entry.Name;
         runspace.SelectedPropertyTypeName = string.Empty;
-        runspace.SelectedPropertyValue = runspace.SelectedInspectorEntry.Value;
-    }
-
-    private static PropertyNodeViewModel? FindPropertyNode(IEnumerable<PropertyNodeViewModel> nodes, string name, string? value = null)
-    {
-        foreach (var node in nodes)
-        {
-            if (string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase) &&
-                (string.IsNullOrWhiteSpace(value) || node.DisplayValue.Contains(value, StringComparison.OrdinalIgnoreCase)))
-            {
-                return node;
-            }
-
-            var childMatch = FindPropertyNode(node.Children, name, value);
-            if (childMatch is not null)
-            {
-                return childMatch;
-            }
-        }
-
-        return null;
+        runspace.SelectedPropertyValue = entry.Value;
+        runspace.SelectedPropertyPath = path;
     }
 
     private static bool IsBreakpointForDocument(DocumentTabViewModel document, string breakpointPath)
