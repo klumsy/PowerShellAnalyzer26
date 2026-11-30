@@ -14,6 +14,73 @@ public sealed class DebuggerCallerScopeTests
 {
     private static readonly string ScriptPath = TestPaths.GetFixturePath("debugger-local-scope-boundaries.ps1");
 
+    [Fact]
+    public async Task AutomaticArrayWatchDoesNotBorrowAnotherFramesArrayAndRetiresWithTheStop()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"psa-debugger-array-{Guid.NewGuid():N}.ps1");
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                function Invoke-ArrayCaller {
+                    param([object[]] $readings)
+                    Invoke-ArrayCallee @(($readings[0] + 10), ($readings[1] + 21))
+                }
+                function Invoke-ArrayCallee {
+                    param([object[]] $readings)
+                    $readings[0]
+                    'end'
+                }
+                $global:readings = @(92, 94)
+                Invoke-ArrayCaller @(12, 13)
+                """, token);
+            await using var session = new PowerShellSession("array-watch-selected-frame");
+            Assert.NotNull(await session.ToggleLineBreakpointAsync(path, 7, cancellationToken: token));
+            var events = await session.ExecuteAsync(new ExecutionRequest($"& '{path.Replace("'", "''", StringComparison.Ordinal)}'",
+                ExecutionKind.File, SourcePath: path), token);
+            var stop = (await ReadAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
+            var caller = Assert.Single(stop.CallStack, frame => frame.FunctionName == "Invoke-ArrayCaller");
+            Assert.NotEqual(caller.Index, stop.ActiveFrameIndex);
+            var callerVariable = await InspectAsync(caller.Index, "$readings");
+            var callerElement = await InspectAsync(caller.Index, "$readings[-1]");
+            // The SDK can omit an unoptimized caller's local from its stored-variable table.
+            Assert.Equal(callerVariable.RequiresExplicitEvaluation, callerElement.RequiresExplicitEvaluation);
+            if (callerVariable.RequiresExplicitEvaluation)
+            {
+                Assert.Empty(callerElement.OutputObjects);
+            }
+            else
+            {
+                Assert.Equal(13, Assert.Single(callerElement.OutputObjects));
+            }
+            await AssertValueAsync(stop.ActiveFrameIndex, "$readings[-1]", 34);
+            await AssertValueAsync(caller.Index, "$global:readings[-1]", 94);
+
+            Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.StepOver, stop.StopId, token));
+            var next = (await ReadAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
+            Assert.NotEqual(stop.StopId, next.StopId);
+            Assert.Null(await session.TryEvaluatePausedWatchAsync(stop.StopId, "$readings[-1]", caller.Index,
+                DebuggerWatchEvaluationMode.Automatic, token));
+            Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, next.StopId, token));
+            Assert.False((await ReadAsync<ExecutionCompletedEvent>(events, token)).Summary.WasStopped);
+
+            async Task AssertValueAsync(int index, string expression, int expected)
+            {
+                var result = await InspectAsync(index, expression);
+                Assert.False(result.RequiresExplicitEvaluation);
+                Assert.Equal(expected, Assert.Single(result.OutputObjects));
+            }
+
+            async Task<DebuggerWatchResult> InspectAsync(int index, string expression) =>
+                Assert.IsType<DebuggerWatchResult>(await session.TryEvaluatePausedWatchAsync(stop.StopId,
+                    expression, index, DebuggerWatchEvaluationMode.Automatic, token));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Theory]
     [InlineData(7, "Invoke-DotCaller", 3, true)]
     [InlineData(7, "Invoke-DotCaller", 3, false)]
