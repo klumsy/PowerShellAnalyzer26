@@ -23,6 +23,7 @@ public sealed class PowerShellSession : IPowerShellSession
         PropertyNameCaseInsensitive = true
     };
     private readonly SemaphoreSlim _executionGate = new(1, 1);
+    private readonly object _pipelineSync = new();
     private readonly object _debugSync = new();
     private readonly object _consoleSync = new();
     private readonly Queue<DebuggerCommandRequest> _debugCommandQueue = new();
@@ -60,6 +61,14 @@ public sealed class PowerShellSession : IPowerShellSession
         cancellationToken.ThrowIfCancellationRequested();
 
         await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        lock (_pipelineSync)
+        {
+            if (_disposed)
+            {
+                _executionGate.Release();
+                throw new ObjectDisposedException(nameof(PowerShellSession));
+            }
+        }
 
         var channel = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions
         {
@@ -72,7 +81,6 @@ public sealed class PowerShellSession : IPowerShellSession
         var resultVariableName = "__psaResults_" + Guid.NewGuid().ToString("N");
         var powerShell = System.Management.Automation.PowerShell.Create();
         _activeEventWriter = channel.Writer;
-        _activePowerShell = powerShell;
         powerShell.Runspace = _runspace;
         powerShell.AddScript(BuildExecutionScript(request.ScriptText, resultVariableName), useLocalScope: false);
 
@@ -126,11 +134,28 @@ public sealed class PowerShellSession : IPowerShellSession
 
         WriteEvent(channel.Writer, new ExecutionStartedEvent(request.DisplayName ?? request.Kind.ToString(), DateTimeOffset.UtcNow));
 
+        lock (_pipelineSync)
+        {
+            _activePowerShell = powerShell;
+        }
+
         _ = Task.Run(() =>
         {
             try
             {
-                var asyncResult = powerShell.BeginInvoke();
+                IAsyncResult asyncResult;
+                lock (_pipelineSync)
+                {
+                    if (_disposed || cancellationToken.IsCancellationRequested ||
+                        powerShell.InvocationStateInfo.State == PSInvocationState.Stopped)
+                    {
+                        stopped = true;
+                        return;
+                    }
+
+                    asyncResult = powerShell.BeginInvoke();
+                }
+
                 powerShell.EndInvoke(asyncResult);
             }
             catch (PipelineStoppedException)
@@ -176,15 +201,19 @@ public sealed class PowerShellSession : IPowerShellSession
 
                 WriteEvent(channel.Writer, new ExecutionCompletedEvent(summary, DateTimeOffset.UtcNow));
                 channel.Writer.TryComplete();
+                lock (_pipelineSync)
+                {
+                    _activePowerShell = null;
+                }
+
                 powerShell.Dispose();
-                _activePowerShell = null;
                 if (ReferenceEquals(_activeEventWriter, channel.Writer))
                 {
                     _activeEventWriter = null;
                 }
                 _executionGate.Release();
             }
-        }, cancellationToken);
+        });
 
         return channel.Reader;
     }
@@ -198,8 +227,27 @@ public sealed class PowerShellSession : IPowerShellSession
             return Task.CompletedTask;
         }
 
-        _activePowerShell?.Stop();
-        return Task.CompletedTask;
+        System.Management.Automation.PowerShell? activePipeline;
+        lock (_pipelineSync)
+        {
+            activePipeline = _activePowerShell;
+        }
+
+        if (activePipeline is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Task.Run(() =>
+        {
+            lock (_pipelineSync)
+            {
+                if (ReferenceEquals(_activePowerShell, activePipeline))
+                {
+                    activePipeline.Stop();
+                }
+            }
+        }, cancellationToken);
     }
 
     public Task<IReadOnlyList<ParseIssue>> ParseAsync(string scriptText, CancellationToken cancellationToken = default)
@@ -613,21 +661,23 @@ public sealed class PowerShellSession : IPowerShellSession
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        lock (_pipelineSync)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
         }
 
-        _disposed = true;
-        TryResumeDebugger(DebugResumeActionKind.Stop);
-        _activePowerShell?.Stop();
+        await StopAsync().ConfigureAwait(false);
         await _executionGate.WaitAsync().ConfigureAwait(false);
 
         try
         {
             _runspace.Debugger.DebuggerStop -= HandleDebuggerStop;
             _runspace.Debugger.BreakpointUpdated -= HandleBreakpointUpdated;
-            _activePowerShell?.Dispose();
             await Task.Run(() => _runspace.Dispose()).ConfigureAwait(false);
         }
         finally

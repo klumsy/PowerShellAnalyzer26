@@ -622,6 +622,27 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
+    public async Task DisposingSessionStopsPipelineAtBreakpoint()
+    {
+        await using var session = new PowerShellSession("integration-dispose-debugger");
+        var scriptPath = TestPaths.GetFixturePath("debug-script.ps1");
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(scriptPath, line: 6, cancellationToken: cancellationToken));
+        var reader = await session.ExecuteAsync(
+            new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath), cancellationToken);
+        Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader, static item => item is DebuggerStoppedEvent, TimeSpan.FromSeconds(5)));
+
+        await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+
+        var events = await ReadRemainingAsync(reader);
+        Assert.Single(events.OfType<ExecutionCompletedEvent>());
+        Assert.DoesNotContain(events.OfType<OutputReceivedEvent>(), static item => item.Text == "post-break");
+    }
+
+    [Fact]
     public async Task ExecutesDebuggerCommandInStoppedFrame()
     {
         await using var session = new PowerShellSession("integration-debugger-command");

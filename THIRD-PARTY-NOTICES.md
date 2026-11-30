@@ -5,6 +5,7 @@ The [project's MIT license](LICENSE) applies to the 2026 rewrite. The following 
 - The repo vendors the older open-source [Avalonia TreeDataGrid](https://github.com/AvaloniaUI/Avalonia.Controls.TreeDataGrid) with local changes for the current Avalonia version. See the [retained MIT notice](vendor/Avalonia.Controls.TreeDataGrid.LICENSE.md).
 - The app's [Avalonia icon](src/PowerShellAnalyzer.App/Assets/avalonia-logo.ico) comes from the [Avalonia .NET templates](https://github.com/AvaloniaUI/avalonia-dotnet-templates). The template's MIT notice is reproduced below.
 - The Inter font inside the MIT-licensed Avalonia.Fonts.Inter package is distributed under the [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt).
+- The [Get-Process test fixture](tests/PowerShellAnalyzer.Tests/Fixtures/get-process-learn.html) is a shortened adaptation of Microsoft's [PowerShell 7.5 Get-Process documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/get-process?view=powershell-7.5). Its documentation text is from Microsoft and contributors under [CC BY 4.0](https://github.com/MicrosoftDocs/PowerShell-Docs/blob/main/LICENSE.md), and its code examples are under [Microsoft's MIT license](https://github.com/MicrosoftDocs/PowerShell-Docs/blob/main/LICENSE-CODE.md).
 - Avalonia's optional separate DevTools executable is governed by its vendor terms. The diagnostics bridge is listed below. [Avalonia licensing FAQ](https://docs.avaloniaui.net/tools/faq)
 
 ## Restored NuGet packages
