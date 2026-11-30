@@ -55,12 +55,16 @@ make_mac_bundle() {
     # Keep .NET's app-relative paths while separating native code and managed resources.
     mkdir "$contents/Resources"
     for item in "$contents/MacOS/"*; do
+        name=${item##*/}
         if [[ -f $item && $(file -b "$item") == Mach-O* ]]; then
-            if [[ ${item##*/} != "$assembly" ]] && ! codesign --verify "$item" 2>/dev/null; then
-                codesign --force --sign - "$item"
+            if [[ $name != "$assembly" ]]; then
+                if ! codesign --verify "$item" 2>/dev/null; then
+                    codesign --force --sign - "$item"
+                fi
+                # The .NET host resolves the managed DLL's symlink before finding its runtime.
+                ln -s "../MacOS/$name" "$contents/Resources/$name"
             fi
         else
-            name=${item##*/}
             mv "$item" "$contents/Resources/"
             ln -s "../Resources/$name" "$item"
         fi
