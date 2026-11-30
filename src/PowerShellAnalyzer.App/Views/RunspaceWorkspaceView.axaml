@@ -130,15 +130,22 @@
       <Setter Property="Template">
         <ControlTemplate>
           <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
-                  Padding="{TemplateBinding Indent, Converter={x:Static views:ResultHierarchyCellsPresenter.BranchIndent}}">
-            <DockPanel>
-              <Border DockPanel.Dock="Left" Margin="4,0,4,6" Width="12" Height="12" VerticalAlignment="Bottom">
-                <ToggleButton Theme="{DynamicResource TreeDataGridExpandCollapseChevron}" Focusable="False"
-                              IsChecked="{TemplateBinding IsExpanded, Mode=TwoWay}" IsVisible="{TemplateBinding ShowExpander}"/>
-              </Border>
-              <Decorator Name="PART_Content"/>
-            </DockPanel>
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+            <Grid>
+              <DockPanel Margin="{TemplateBinding Indent, Converter={x:Static views:ResultHierarchyCellsPresenter.BranchIndent}}">
+                <Border DockPanel.Dock="Left" Margin="4,0,4,6" Width="12" Height="12" VerticalAlignment="Bottom">
+                  <ToggleButton Theme="{DynamicResource TreeDataGridExpandCollapseChevron}" Focusable="False"
+                                IsChecked="{TemplateBinding IsExpanded, Mode=TwoWay}" IsVisible="{TemplateBinding ShowExpander}"/>
+                </Border>
+                <Decorator Name="PART_Content"/>
+              </DockPanel>
+              <TextBlock Name="HierarchyDepthText" Margin="4,0,0,6" MaxWidth="30"
+                         HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                         FontSize="10" Opacity="0.85" TextTrimming="CharacterEllipsis"
+                         Text="{TemplateBinding Indent, Converter={x:Static views:ResultHierarchyCellsPresenter.BranchDepthLabel}}"
+                         IsVisible="{Binding $self.Text, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                         AutomationProperties.Name="{Binding $self.Text, StringFormat='Depth {0}'}"/>
+            </Grid>
           </Border>
         </ControlTemplate>
       </Setter>

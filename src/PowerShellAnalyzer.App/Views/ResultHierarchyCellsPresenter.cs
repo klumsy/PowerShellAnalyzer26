@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -8,8 +9,16 @@ namespace PowerShellAnalyzer.App.Views;
 
 public sealed class ResultHierarchyCellsPresenter : TreeDataGridCellsPresenter
 {
+    private const int DepthLabelStart = 14;
+
+    // Keep the first three 7-DIP steps. Spend the rest of the existing 35-DIP
+    // budget on smaller steps, then show depth explicitly for unbounded branches.
     public static IValueConverter BranchIndent { get; } = new FuncValueConverter<int, Thickness>(
-        depth => new Thickness(7 * Math.Min(depth, 5), 0, 0, 0));
+        depth => new Thickness(7 * Math.Min(depth, 3) + (depth >= 4 ? 3 : 0) + (depth >= 5 ? 2 : 0) +
+            Math.Clamp(depth - 5, 0, DepthLabelStart - 5), 0, 0, 0));
+
+    public static IValueConverter BranchDepthLabel { get; } = new FuncValueConverter<int, string>(
+        depth => depth >= DepthLabelStart ? depth.ToString(CultureInfo.InvariantCulture) : string.Empty);
 
     private bool HasSpanningValue => Rows is { } rows && RowIndex >= 0 && RowIndex < rows.Count &&
         rows[RowIndex].Model is HierarchicalResultNodeViewModel { UsesSpanningLayout: true };

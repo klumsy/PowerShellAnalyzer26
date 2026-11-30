@@ -10,11 +10,111 @@ using Avalonia.Input.Raw;
 using Avalonia.Layout;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
+using ShapePath = Avalonia.Controls.Shapes.Path;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class ResultsHierarchyShapeUiTests
 {
+    [AvaloniaFact]
+    public async Task CompactIndentKeepsDeepRowsDistinctWithoutTakingMoreLabelWidth()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 700;
+        window.Height = 840;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.IsHierarchicalResultsMode = true;
+        runspace.CommandText = """
+            $d = [ordered]@{ Leaf = 'value' }
+            foreach ($i in 1..16) { $d = [ordered]@{ Node = $d } }
+            $d
+            """;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+
+        var grid = UiTestHost.FindRequiredDescendant<TreeDataGrid>(window, "HierarchicalResultsTreeGrid");
+        var scroll = UiTestHost.FindRequiredDescendant<ScrollViewer>(grid, "PART_ScrollViewer");
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(scroll);
+        var source = runspace.HierarchicalResultsTreeSource!;
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HierarchicalResultRoots.Count == 1 &&
+            window.ClientSize.Width == 700 && scroll.Viewport.Width is > 240 and < 281);
+
+        var positions = new List<(double ChevronX, double LabelX, double LabelWidth, string? DepthText)>();
+        for (var depth = 0; depth <= 16; depth++)
+        {
+            var row = await RevealAsync(depth);
+            var label = UiTestHost.FindRequiredDescendant<TextBlock>(row, "HierarchyNameText");
+            var chevron = UiTestHost.FindRequiredDescendant<ShapePath>(row, "ChevronPath");
+            await UiTestHost.WaitForAsync(() => InViewport(chevron) && InViewport(label));
+            Assert.Equal(depth == 0 ? "0" : "Node", label.Text);
+            Assert.False(Assert.Single(label.TextLayout.TextLines).HasCollapsed);
+            var depthText = row.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(text =>
+                text.Name == "HierarchyDepthText" && text.IsEffectivelyVisible)?.Text;
+            positions.Add((chevron.TranslatePoint(default, row)!.Value.X, label.TranslatePoint(default, row)!.Value.X,
+                label.Bounds.Width, depthText));
+
+            var point = chevron.TranslatePoint(new Rect(chevron.Bounds.Size).Center, window)!.Value;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            if (depth == 8)
+            {
+                await RevealAsync(depth + 1);
+                await CaptureAsync("results-hierarchy-indent-700.png");
+            }
+        }
+
+        var leaf = await RevealAsync(17);
+        var leafLabel = UiTestHost.FindRequiredDescendant<TextBlock>(leaf, "HierarchyNameText");
+        await UiTestHost.WaitForAsync(() => InViewport(leafLabel));
+        Assert.Equal("Leaf", leafLabel.Text);
+        Assert.False(Assert.Single(leafLabel.TextLayout.TextLines).HasCollapsed);
+        await CaptureAsync("results-hierarchy-depth-labels-700.png");
+
+        for (var depth = 1; depth <= 14; depth++)
+        {
+            var previous = positions[depth - 1];
+            var current = positions[depth];
+            var step = current.ChevronX - previous.ChevronX;
+            Assert.True(step >= 1, $"Depth {depth - 1} -> {depth} chevron step was {step:F2} DIP.");
+            Assert.Equal(step, current.LabelX - previous.LabelX, 1);
+            if (depth <= 3)
+            {
+                Assert.Equal(7, step, 1);
+            }
+        }
+
+        var root = positions[0];
+        Assert.All(positions, position =>
+        {
+            Assert.True(position.LabelWidth >= root.LabelWidth - 35);
+            Assert.Equal(root.LabelX + root.LabelWidth, position.LabelX + position.LabelWidth, 1);
+        });
+        Assert.Equal("14", positions[14].DepthText);
+        Assert.Equal("15", positions[15].DepthText);
+        Assert.Equal("16", positions[16].DepthText);
+        Assert.Equal("17", UiTestHost.FindRequiredDescendant<TextBlock>(leaf, "HierarchyDepthText").Text);
+
+        async Task<TreeDataGridRow> RevealAsync(int depth)
+        {
+            var path = new IndexPath(new int[depth + 1]);
+            await UiTestHost.WaitForAsync(() => source.TryGetModelAt(path, out var node) && !node.IsPlaceholder &&
+                source.Rows.ModelIndexToRowIndex(path) >= 0);
+            var index = source.Rows.ModelIndexToRowIndex(path);
+            grid.RowsPresenter!.BringIntoView(index);
+            await UiTestHost.WaitForAsync(() => grid.TryGetRow(index) is { Bounds.Height: > 0 } row &&
+                source.TryGetModelAt(path, out var node) && ReferenceEquals(row.Model, node));
+            return grid.TryGetRow(index)!;
+        }
+
+        bool InViewport(Control control) => control.IsEffectivelyVisible && control.Bounds.Width > 0 &&
+            control.Bounds.Height > 0 && control.TranslatePoint(default, viewport) is { } origin &&
+            new Rect(viewport.Bounds.Size).Inflate(1).Contains(new Rect(origin, control.Bounds.Size));
+
+        async Task CaptureAsync(string name) => Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, name,
+            Environment.GetEnvironmentVariable("PSA_HIERARCHY_INDENT_ARTIFACT_ROOT") ?? shell.ContentRoot)));
+    }
+
     [AvaloniaFact]
     public async Task ExpandedMapsAndListsUseTheirOwnHeadingAndCellLayoutInOneTree()
     {
