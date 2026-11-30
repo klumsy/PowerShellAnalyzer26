@@ -53,6 +53,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     public string TypeName { get; }
 
+    public string? Category { get; init; }
+
     public bool IsEditable { get; }
 
     public bool CanReadLive { get; init; }

@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Management.Automation;
 using System.Xml;
 using PowerShellAnalyzer.Application.Services;
@@ -9,6 +10,57 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ObjectInspectionServiceTests
 {
     private readonly ObjectInspectionService _service = new();
+
+    [Fact]
+    public void CapturesOnlyDeclaredClrCategoriesWithoutReadingValuesOrConstructingAttributes()
+    {
+        var probe = new CategoryProbe();
+        var target = PSObject.AsPSObject(probe);
+        target.Properties.Add(new PSNoteProperty(nameof(CategoryProbe.Shadowed), "captured"));
+
+        var entries = _service.Inspect(target, evaluateDeferred: false).SummaryEntries.ToDictionary(entry => entry.Name);
+
+        Assert.Equal("Telemetry", entries[nameof(CategoryProbe.Reading)].Category);
+        Assert.Equal("Not read (live evaluation)", entries[nameof(CategoryProbe.Reading)].Value);
+        Assert.Null(entries[nameof(CategoryProbe.Derived)].Category);
+        Assert.Null(entries[nameof(CategoryProbe.Blank)].Category);
+        Assert.Null(entries[nameof(CategoryProbe.Field)].Category);
+        Assert.Null(entries[nameof(CategoryProbe.Shadowed)].Category);
+        Assert.Equal("captured", entries[nameof(CategoryProbe.Shadowed)].Value);
+        Assert.Equal(0, probe.GetterCalls);
+
+        var read = _service.Inspect(target).SummaryEntries.ToDictionary(entry => entry.Name);
+        Assert.Equal("Telemetry", read[nameof(CategoryProbe.Reading)].Category);
+        Assert.Equal("14", read[nameof(CategoryProbe.Reading)].Value);
+        Assert.Equal(1, probe.GetterCalls);
+    }
+
+    private sealed class CategoryProbe
+    {
+        public int GetterCalls;
+        public int Field = 1;
+        [Category("Telemetry")]
+        public int Reading
+        {
+            get
+            {
+                GetterCalls++;
+                return 14;
+            }
+        }
+        [Category("Should not escape onto an ETS member")]
+        public string Shadowed => throw new InvalidOperationException("The ETS member shadows this getter.");
+        [TrappedCategory]
+        public int Derived => 2;
+        [Category(" ")]
+        public int Blank => 3;
+    }
+
+    private sealed class TrappedCategoryAttribute : CategoryAttribute
+    {
+        public TrappedCategoryAttribute() : base("Not a static CLR label") =>
+            throw new InvalidOperationException("Must not instantiate attributes to group.");
+    }
 
     [Fact]
     public void InspectsPsCustomObjectUsingPowerShellProperties()

@@ -64,7 +64,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public IReadOnlyList<PropertyEntryViewModel> InspectorEntries
     {
         get => _inspectorEntries;
-        internal set => SetProperty(ref _inspectorEntries, value);
+        private set => SetProperty(ref _inspectorEntries, value);
     }
 
     public ObservableCollection<InspectorTargetViewModel> InspectorTargets { get; } = [];

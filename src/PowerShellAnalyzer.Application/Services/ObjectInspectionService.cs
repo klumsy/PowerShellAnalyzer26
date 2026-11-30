@@ -120,6 +120,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     break;
                 }
 
+                var category = !previewOnly && limit is null ? ClrPropertyCategory.Capture(property) : null;
                 try
                 {
                     var direct = property.GetType() == typeof(PSNoteProperty);
@@ -133,6 +134,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                         var getterType = property.GetType();
                         result.Add(new ObjectInspectionEntry(property.Name, Deferred, IsError: true)
                         {
+                            Category = category,
                             IsDeferred = true,
                             DeferredGetterType = limit is null && target.BaseObject is PSCustomObject &&
                                 (getterType == typeof(PSScriptProperty) || getterType == typeof(PSCodeProperty)) && property.IsGettable
@@ -148,11 +150,11 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     var unwrapped = raw is PSObject { BaseObject: not PSCustomObject } wrapper ? wrapper.BaseObject : raw;
                     var type = ResolveValueType(target, property, unwrapped);
                     result.Add(new ObjectInspectionEntry(property.Name, DescribeValue(raw, evaluate),
-                        raw, type, !previewOnly && property.IsSettable));
+                        raw, type, !previewOnly && property.IsSettable) { Category = category });
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    result.Add(new ObjectInspectionEntry(property.Name, $"<error: {error.Message}>", IsError: true));
+                    result.Add(new ObjectInspectionEntry(property.Name, $"<error: {error.Message}>", IsError: true) { Category = category });
                 }
             }
 

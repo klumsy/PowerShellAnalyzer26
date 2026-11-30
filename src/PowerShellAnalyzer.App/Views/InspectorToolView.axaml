@@ -156,6 +156,7 @@
                       AutomationProperties.HelpText="{Binding SelectedRunspace.InspectorNameOrderInstruction}"
                       ToolTip.Tip="{Binding SelectedRunspace.InspectorNameOrderInstruction}"
                       GettingFocus="OnInspectorControlGettingFocus"
+                      ContextRequested="OnInspectorNameContextRequested"
                       Click="OnInspectorNameSortClick">
                 <StackPanel Orientation="Horizontal" Spacing="4">
                   <TextBlock Classes="inspector-line" Text="Name" FontWeight="SemiBold"/>
@@ -167,7 +168,7 @@
             </Border>
             <TextBlock Grid.Column="1"
                        Classes="inspector-line"
-                       Margin="7,0"
+                       Margin="7,0,24,0"
                        Text="Value"
                        FontWeight="SemiBold"/>
             <Border Grid.Column="1"
@@ -197,6 +198,27 @@
                     VerticalAlignment="Center"
                     IsHitTestVisible="False"/>
             </Border>
+            <Button x:Name="InspectorPropertyLayoutButton" Grid.Column="1" Classes="inspector-sort"
+                    MinWidth="0" MinHeight="19" Padding="0" BorderThickness="1"
+                    Width="20" Margin="0,0,2,0" BorderBrush="Transparent" CornerRadius="2" HorizontalAlignment="Right"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                    GettingFocus="OnInspectorControlGettingFocus"
+                    AutomationProperties.Name="Property layout"
+                    AutomationProperties.HelpText="Choose Flat or Categorized without reading values again."
+                    ToolTip.Tip="Property layout: Flat or Categorized">
+              <PathIcon Width="9" Height="9" Foreground="#9CBDE4" Data="M0,3 L9,3 4.5,8 Z"/>
+              <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnInspectorPropertyLayoutOpening"
+                            Closed="OnInspectorPropertyLayoutClosed">
+                  <MenuItem Header="Flat" ToggleType="Radio"
+                            IsChecked="{Binding !SelectedRunspace.IsInspectorCategorized, Mode=OneWay}"
+                            Click="OnInspectorFlatLayoutClick"/>
+                  <MenuItem Header="Categorized" ToggleType="Radio"
+                            IsChecked="{Binding SelectedRunspace.IsInspectorCategorized, Mode=OneWay}"
+                            Click="OnInspectorCategorizedLayoutClick"/>
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
           </Grid>
         </Border>
 
@@ -236,11 +258,30 @@
                  HorizontalAlignment="Stretch"
                  GotFocus="OnPropertySheetGotFocus"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                 ItemsSource="{Binding SelectedRunspace.InspectorEntries}"
+                 ItemsSource="{Binding SelectedRunspace.InspectorSheetItems}"
                  SelectedItem="{Binding SelectedRunspace.SelectedInspectorEntry, Mode=OneWay}"
                  SelectionChanged="OnPropertySheetSelectionChanged">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:PropertyEntryViewModel">
+          <ListBox.DataTemplates>
+            <DataTemplate DataType="vm:InspectorCategoryHeader" x:DataType="vm:InspectorCategoryHeader">
+              <Border Background="{StaticResource InspectorGridHeaderBrush}"
+                      BorderBrush="{StaticResource InspectorGridRuleBrush}" BorderThickness="0,0,0,1">
+                <Button x:Name="InspectorCategoryDisclosure" Classes="inspector-sort"
+                        Focusable="False" MinWidth="0" MinHeight="20" Padding="7,0"
+                        BorderThickness="0" CornerRadius="0" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" IsEnabled="{Binding CanToggle}"
+                        AutomationProperties.Name="{Binding ActionLabel}" ToolTip.Tip="{Binding Name}"
+                        Click="OnInspectorCategoryClick">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                    <Path Width="8" Height="8" VerticalAlignment="Center" Stroke="#9CBDE4" StrokeThickness="1.4"
+                          IsVisible="{Binding IsExpanded}" Data="M 0,1 L 4,5 8,1" IsHitTestVisible="False"/>
+                    <Path Width="8" Height="8" VerticalAlignment="Center" Stroke="#9CBDE4" StrokeThickness="1.4"
+                          IsVisible="{Binding !IsExpanded}" Data="M 2,0 L 6,4 2,8" IsHitTestVisible="False"/>
+                    <TextBlock Grid.Column="1" Classes="inspector-line" Text="{Binding Name}" FontWeight="SemiBold"/>
+                  </Grid>
+                </Button>
+              </Border>
+            </DataTemplate>
+            <DataTemplate DataType="vm:PropertyEntryViewModel" x:DataType="vm:PropertyEntryViewModel">
               <Border BorderBrush="{StaticResource InspectorGridRuleBrush}"
                       BorderThickness="0,0,0,1">
                 <Grid ColumnDefinitions="Auto,*" MinHeight="20">
@@ -319,7 +360,7 @@
                 </Grid>
               </Border>
             </DataTemplate>
-          </ListBox.ItemTemplate>
+          </ListBox.DataTemplates>
         </ListBox>
         <Grid Grid.Row="2" x:Name="InspectorSheetEmptyState" Margin="7,2" VerticalAlignment="Top"
               IsVisible="{Binding SelectedRunspace.HasNoMatchingInspectorEntries}">

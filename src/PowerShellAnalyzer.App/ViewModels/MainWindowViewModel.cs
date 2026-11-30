@@ -708,7 +708,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 ApplyInspectorProjection(runspace);
             }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.InspectorNameOrder))
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.InspectorNameOrder)
+                or nameof(RunspaceTabViewModel.IsInspectorCategorized))
             {
                 ApplyInspectorProjection(runspace, reprojectTree: false);
             }
@@ -1799,7 +1800,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.ClearInspectorTree();
                 CancelInspectorEdits(runspace);
                 runspace.CapturedInspectorEntries = [];
-                runspace.InspectorEntries = [];
+                runspace.PublishInspectorSheet([]);
                 runspace.SelectedInspectorTarget = null;
                 runspace.CurrentInspectorSnapshot = null;
                 runspace.CurrentInspectorRawValue = null;
@@ -2292,7 +2293,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         PropertyEntryViewModel? confirmedEdit = null)
     {
         CancelInspectorEdits(runspace, confirmedEdit);
-        runspace.InspectorEntries = [];
+        runspace.PublishInspectorSheet([]);
 
         var snapshot = runspace.CurrentInspectorSnapshot;
         runspace.CapturedInspectorEntries = snapshot is null ? [] : BuildInspectorEntries(runspace).ToArray();
@@ -2329,6 +2330,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
+    internal void ToggleInspectorCategory(RunspaceTabViewModel runspace, InspectorCategoryHeader header)
+    {
+        if (ReferenceEquals(SelectedRunspace, runspace) && runspace.ToggleInspectorCategory(header))
+        {
+            ApplyInspectorProjection(runspace, reprojectTree: false);
+        }
+    }
+
     private void ApplyInspectorProjection(RunspaceTabViewModel runspace, bool reprojectTree = true, InspectorSelection? selection = null)
     {
         var filter = runspace.InspectorSearchText.Trim();
@@ -2337,12 +2346,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var treePath = selection is null ? runspace.SelectedPropertyNode?.CapturedPath : selection.TreePath;
         var matching = runspace.CapturedInspectorEntries.Where(entry =>
             RunspaceTabViewModel.MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName));
-        var visible = (runspace.InspectorNameOrder switch
+        var sorted = (runspace.InspectorNameOrder switch
         {
             InspectorNameOrder.Ascending => matching.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
             InspectorNameOrder.Descending => matching.OrderByDescending(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
             _ => matching
         }).ToArray();
+        var (visible, categories) = runspace.ProjectInspectorCategories(sorted, filter.Length != 0);
 
         // A filter never chooses a new target for Read Selected or changes where Copy Path points.
         runspace.IsUpdatingInspectorSelection = true;
@@ -2359,10 +2369,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             // Replace the view in one update. Inserting ahead of a retained row can
             // leave stale native ListBox containers after clearing a filter.
-            if (!runspace.InspectorEntries.SequenceEqual(visible))
-            {
-                runspace.InspectorEntries = visible;
-            }
+            runspace.PublishInspectorSheet(visible, categories);
 
             runspace.SelectedInspectorEntry = selection is null
                 ? previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null
@@ -2491,7 +2498,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 commit,
                 refresh)
             {
-                CanReadLive = allowEditing && property.CanReadLive
+                CanReadLive = allowEditing && property.CanReadLive,
+                Category = property.Category
             };
 
             if (isEditable)

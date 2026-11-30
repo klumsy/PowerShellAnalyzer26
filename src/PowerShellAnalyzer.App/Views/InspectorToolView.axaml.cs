@@ -241,6 +241,11 @@ public partial class InspectorToolView : UserControl
 
     private async void OnPropertySheetKeyDown(object? sender, KeyEventArgs e)
     {
+        if (HandleInspectorCategoryKey(e))
+        {
+            return;
+        }
+
         // Leave ordinary Copy to the inline editor; this chord copies the captured display text.
         if (IsCapturedCopyGesture(e) && GetSelectedCapturedValue() is { } capturedValue)
         {

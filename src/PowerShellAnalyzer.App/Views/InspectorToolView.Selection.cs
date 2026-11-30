@@ -96,7 +96,7 @@ public partial class InspectorToolView
         {
             InspectorTargetPicker.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, runspace.SelectedInspectorTarget);
         }
-        if (ReferenceEquals(InspectorPropertySheetList.ItemsSource, runspace.InspectorEntries))
+        if (ReferenceEquals(InspectorPropertySheetList.ItemsSource, runspace.InspectorSheetItems))
         {
             InspectorPropertySheetList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, runspace.SelectedInspectorEntry);
         }
@@ -129,6 +129,20 @@ public partial class InspectorToolView
         {
             runspace.SelectedInspectorEntry = entry;
         }
+        else if (InspectorPropertySheetList.SelectedItem is InspectorCategoryHeader header &&
+            runspace.SelectedInspectorEntry is { } selected)
+        {
+            // Directional focus may land on a disclosure, but the highlighted data row still owns the actions.
+            var items = runspace.InspectorSheetItems;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) && ReferenceEquals(runspace.InspectorSheetItems, items) &&
+                    ReferenceEquals(InspectorPropertySheetList.SelectedItem, header) && ReferenceEquals(runspace.SelectedInspectorEntry, selected))
+                {
+                    InspectorPropertySheetList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, selected);
+                }
+            }, DispatcherPriority.Loaded);
+        }
         else if (InspectorPropertySheetList.SelectedItem is null && runspace.SelectedInspectorEntry is { } previous &&
             e.RemovedItems.Contains(previous) && runspace.InspectorEntries.Contains(previous))
         {
@@ -154,7 +168,7 @@ public partial class InspectorToolView
 
     private RunspaceTabViewModel? GetCurrentPropertySheetRunspace() =>
         DataContext is MainWindowViewModel { SelectedRunspace: { IsUpdatingInspectorSelection: false } runspace } &&
-        ReferenceEquals(InspectorPropertySheetList.ItemsSource, runspace.InspectorEntries) ? runspace : null;
+        ReferenceEquals(InspectorPropertySheetList.ItemsSource, runspace.InspectorSheetItems) ? runspace : null;
 
     private RunspaceTabViewModel? GetCurrentInspectorTreeRunspace() =>
         DataContext is MainWindowViewModel { SelectedRunspace: { IsUpdatingInspectorSelection: false } runspace } &&
