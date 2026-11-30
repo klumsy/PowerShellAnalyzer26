@@ -664,15 +664,22 @@ public partial class DocumentEditorView : UserControl
                 ? await owner.GetEditorCompletionsAsync(text, caret, refresh.Token)
                 : await runspace.Session.CompleteEditorAsync(workspace.CompletionRequest, refresh.Token);
             if (!ReferenceEquals(_completionRefresh, refresh) || refresh.IsCancellationRequested ||
-                !Editor.TextArea.IsFocused || completions.Count == 0 || workspace?.IsCurrent() == false)
+                !Editor.TextArea.IsFocused || workspace?.IsCurrent() == false)
+            {
+                return;
+            }
+
+            if (completions.Any(item => item.IsBlockedAtCaret(caret)))
+            {
+                completions = completions.Where(item => !item.IsBlockedAtCaret(caret)).ToArray();
+            }
+            if (completions.Count == 0)
             {
                 return;
             }
 
             var span = completions[0];
-            // The SDK can return an attached value's span while the caret is
-            // still in the parameter name. Don't offer edits ahead of it.
-            if (span.ReplacementIndex < 0 || span.ReplacementIndex > caret ||
+            if (span.ReplacementIndex < 0 ||
                 span.ReplacementLength < 0 || span.ReplacementLength > text.Length - span.ReplacementIndex)
             {
                 return;

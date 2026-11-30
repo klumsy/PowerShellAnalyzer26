@@ -1217,6 +1217,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
             LiteralParameterValueCompletion.MarkVerifiedValues(scriptText, items, FindLiveFunction, cancellationToken);
+            ArrayValueCompletionBoundary.MarkOccupiedInsertions(scriptText, cursorIndex, items, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return items;
 

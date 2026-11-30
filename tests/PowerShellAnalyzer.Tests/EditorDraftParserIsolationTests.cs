@@ -113,6 +113,39 @@ public sealed class EditorDraftParserIsolationTests
     }
 
     [Fact]
+    public void ArrayBoundaryProofIsIsolatedAndPreservesRowsThatSupplyASeparator()
+    {
+        WithKeyword((keyword, count) =>
+        {
+            const string source = "PsaAuditKeyword {}\nGet-Command -CommandType Alias,Function";
+            var caret = source.IndexOf("Function", StringComparison.Ordinal);
+            var native = new CompletionItem("Cmdlet", "Cmdlet", "Cmdlet", caret, 0, CompletionKind.ParameterValue);
+            var separated = native with { CompletionText = "Cmdlet, " };
+            CompletionItem[] rows = [native, separated];
+            ArrayValueCompletionBoundary.MarkOccupiedInsertions(source, caret, rows, TestContext.Current.CancellationToken);
+            Assert.Equal(native with { JoinsExistingArrayValue = true }, rows[0]);
+            Assert.Same(separated, rows[1]);
+            Assert.Equal(0, count());
+            Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
+        });
+    }
+
+    [Theory]
+    [InlineData("using <# separator #> module './not-loaded.psm1'\nGet-Command -CommandType Alias,Function")]
+    [InlineData("[System.Int32, PsaAbsentAssembly]\nGet-Command -CommandType Alias,Function")]
+    [InlineData("#requires -Modules PsaAbsentModule\nGet-Command -CommandType Alias,Function")]
+    [InlineData("$values = 'Alias',Function")]
+    [InlineData("Write-Output 'Alias,Function'")]
+    public void ArrayBoundaryLeavesUnprovenSlotsUntouched(string source)
+    {
+        var caret = source.IndexOf("Function", StringComparison.Ordinal);
+        var native = new CompletionItem("Cmdlet", "Cmdlet", "Cmdlet", caret, 0, CompletionKind.ParameterValue);
+        CompletionItem[] rows = [native];
+        ArrayValueCompletionBoundary.MarkOccupiedInsertions(source, caret, rows, TestContext.Current.CancellationToken);
+        Assert.Same(native, Assert.Single(rows));
+    }
+
+    [Fact]
     public void AutomaticTriggerAndCommentHelpDoNotInheritAmbientKeywords()
     {
         WithKeyword((keyword, count) =>

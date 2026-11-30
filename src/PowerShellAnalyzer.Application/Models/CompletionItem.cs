@@ -29,6 +29,9 @@ public sealed record CompletionItem(
 {
     public bool ReuseExistingInvocationOperator { get; init; }
     public string? VerifiedParameterValueInsertion { get; init; }
+    public bool JoinsExistingArrayValue { get; init; }
+
+    public bool IsBlockedAtCaret(int caret) => ReplacementIndex > caret || JoinsExistingArrayValue;
 }
 
 public sealed record CommandTextEditResult(string Text, int CaretIndex);

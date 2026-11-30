@@ -112,6 +112,105 @@ public sealed class CompletionCaretBoundaryUiTests
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
     }
 
+    [AvaloniaTheory]
+    [InlineData("Get-Command -CommandType Alias,^Function | Out-String", "Cmdlet", true)]
+    [InlineData("Get-Command -CommandType:Alias, ^'Function' | Out-String", "Cmdlet", false)]
+    [InlineData("Get-ChildItem | Select-Object -Property Name,^FullName | Out-String", "Extension", true)]
+    public async Task TabDoesNotGlueAZeroWidthSuggestionToAnExistingArrayValue(string marked, string offered, bool inEditor)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var caret = marked.IndexOf('^');
+        var draft = marked.Remove(caret, 1);
+        var sdk = await runspace.Session.CompleteAsync(draft, caret, TestContext.Current.CancellationToken);
+        var raw = Assert.Single(sdk, item => item.CompletionText == offered);
+        Assert.Equal(caret, raw.ReplacementIndex);
+        Assert.Equal(0, raw.ReplacementLength);
+
+        if (inEditor)
+        {
+            var document = Assert.Single(shell.ViewModel.Documents);
+            var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+            document.Text = draft;
+            document.CaretOffset = caret;
+            Assert.True(view.FocusEditor());
+            await view.ShowCompletionForTestingAsync();
+            var opened = view.IsCompletionWindowOpen;
+            if (opened)
+            {
+                SelectAndAccept(shell, sdk.ToList().IndexOf(raw));
+                shell.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            }
+            Assert.Equal(draft, document.Text);
+            Assert.Equal(caret, document.CaretOffset);
+            Assert.False(opened);
+        }
+        else
+        {
+            var (command, popup) = GetCommandControls(shell);
+            SetCommandDraft(command, draft, caret);
+            await shell.ViewModel.ForceRefreshCommandSuggestionsAsync();
+            if (popup.IsOpen)
+            {
+                SelectAndAccept(shell, sdk.ToList().IndexOf(raw));
+            }
+            Assert.Equal(draft, command.Text);
+            Assert.Equal(caret, command.CaretIndex);
+            Assert.Empty(runspace.CommandSuggestions);
+            Assert.False(popup.IsOpen);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("Get-Command -CommandType Alias,^ | Out-String # keep", "Cmdlet", 0, true)]
+    [InlineData("Get-Command -CommandType Alias,Fu^nction | Out-String # keep", "Function", 8, false)]
+    public async Task TabStillAcceptsAnEmptyArraySlotAndAnExistingValueFromInsideItsToken(
+        string marked, string selected, int replacementLength, bool capture)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        var (command, popup) = GetCommandControls(shell);
+        var caret = marked.IndexOf('^');
+        var draft = marked.Remove(caret, 1);
+        var sdk = await runspace.Session.CompleteAsync(draft, caret, TestContext.Current.CancellationToken);
+        var candidate = Assert.Single(sdk, item => item.CompletionText == selected);
+        Assert.Equal(CompletionKind.ParameterValue, candidate.Kind);
+        var start = "Get-Command -CommandType Alias,".Length;
+        Assert.Equal(start, candidate.ReplacementIndex);
+        Assert.Equal(replacementLength, candidate.ReplacementLength);
+        var expected = draft.Remove(start, replacementLength).Insert(start, selected);
+        var expectedCaret = start + selected.Length;
+        var row = sdk.ToList().IndexOf(candidate);
+
+        document.Text = draft;
+        document.CaretOffset = caret;
+        Assert.True(view.FocusEditor());
+        RequestCompletion(shell);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(sdk.Select(item => item.CompletionText), view.VisibleCompletionItems);
+        SelectAndAccept(shell, row);
+        Assert.Equal(expected, document.Text);
+        Assert.Equal(expectedCaret, editor.CaretOffset);
+        Assert.False(view.IsCompletionWindowOpen);
+        if (capture)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-array-value-boundary.png", shell.ContentRoot)));
+        }
+
+        SetCommandDraft(command, draft, caret);
+        RequestCompletion(shell);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal(sdk, runspace.CommandSuggestions.Select(item => item.Item));
+        SelectAndAccept(shell, row);
+        Assert.Equal(expected, command.Text);
+        Assert.Equal(expectedCaret, command.CaretIndex);
+        Assert.False(popup.IsOpen);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
     private static (TextBox CommandBox, Popup Popup) GetCommandControls(UiShellHandle shell)
     {
         var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;

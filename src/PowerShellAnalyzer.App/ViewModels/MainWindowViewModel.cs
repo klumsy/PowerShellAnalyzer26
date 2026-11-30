@@ -2751,7 +2751,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             suggestion = runspace.CommandSuggestions.FirstOrDefault();
         }
 
-        if (suggestion is null || suggestion.ReplacementIndex > Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length))
+        if (suggestion is null || suggestion.Item.IsBlockedAtCaret(Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length)))
         {
             return null;
         }
@@ -3208,8 +3208,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             foreach (var completion in completions)
             {
-                // A colon-attached value can have a valid span entirely ahead of the caret.
-                if (completion.ReplacementIndex <= cursor)
+                if (!completion.IsBlockedAtCaret(cursor))
                 {
                     runspace.CommandSuggestions.Add(new CompletionSuggestionViewModel(completion));
                 }
