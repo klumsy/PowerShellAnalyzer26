@@ -654,6 +654,8 @@ public partial class DocumentEditorView : UserControl
         runspace.PropertyChanged += OnCompletionRunspacePropertyChanged;
         var text = Editor.Text;
         var caret = Editor.CaretOffset;
+        var workspace = CaptureWorkspaceCompletion(owner, runspace, document, text, caret);
+        _workspaceCompletion = workspace;
         try
         {
             if (automatic)
@@ -666,9 +668,11 @@ public partial class DocumentEditorView : UserControl
             }
 
             refresh.Token.ThrowIfCancellationRequested();
-            var completions = await owner.GetEditorCompletionsAsync(text, caret, refresh.Token);
+            var completions = workspace is null
+                ? await owner.GetEditorCompletionsAsync(text, caret, refresh.Token)
+                : await runspace.Session.CompleteEditorAsync(workspace.Request, refresh.Token);
             if (!ReferenceEquals(_completionRefresh, refresh) || refresh.IsCancellationRequested ||
-                !Editor.TextArea.IsFocused || completions.Count == 0)
+                !Editor.TextArea.IsFocused || completions.Count == 0 || workspace?.IsCurrent() == false)
             {
                 return;
             }
@@ -680,7 +684,8 @@ public partial class DocumentEditorView : UserControl
                 return;
             }
 
-            ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength);
+            ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength,
+                workspace is null ? null : workspace.IsCurrent);
         }
         catch (OperationCanceledException) when (refresh.IsCancellationRequested)
         {
@@ -698,7 +703,7 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
-    private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length)
+    private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length, Func<bool>? canInsert)
     {
         DismissDataTip();
         var window = new CompletionWindow(Editor.TextArea)
@@ -713,7 +718,7 @@ public partial class DocumentEditorView : UserControl
         list.IsFiltering = false;
         foreach (var completion in completions)
         {
-            list.CompletionData.Add(new EditorCompletionData(completion));
+            list.CompletionData.Add(new EditorCompletionData(completion, canInsert));
         }
 
         var details = new CompletionCandidateDetails();
@@ -753,6 +758,8 @@ public partial class DocumentEditorView : UserControl
     private void DismissCompletion()
     {
         _completionIsExplicit = false;
+        _workspaceCompletion?.Dispose();
+        _workspaceCompletion = null;
         if (_completionOwner is not null)
         {
             _completionOwner.PropertyChanged -= OnCompletionOwnerPropertyChanged;

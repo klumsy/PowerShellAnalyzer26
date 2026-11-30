@@ -1,0 +1,114 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class DocumentEditorView
+{
+    private WorkspaceCompletionContext? _workspaceCompletion;
+
+    private WorkspaceCompletionContext? CaptureWorkspaceCompletion(
+        MainWindowViewModel owner, RunspaceTabViewModel runspace, DocumentTabViewModel caller, string text, int caret)
+    {
+        // No parser or filesystem work on the UI thread. The runtime resolver
+        // proves the dot-source and selects just its exact sibling snapshot.
+        if (!text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
+            !CanRequestDotSourcedDefinition(owner, caller) ||
+            Path.GetDirectoryName(caller.SourcePath) is not { } directory)
+        {
+            return null;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var siblings = owner.Documents.Where(document => !ReferenceEquals(document, caller) &&
+                document.SourcePath is { } path && path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Path.GetDirectoryName(path), directory, comparison))
+            .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))
+            .ToArray();
+        return siblings.Length == 0 ? null :
+            new WorkspaceCompletionContext(owner, runspace, caller, text, caret, siblings, DismissCompletion);
+    }
+
+    private sealed class WorkspaceCompletionContext : IDisposable
+    {
+        private readonly MainWindowViewModel _owner;
+        private readonly RunspaceTabViewModel _runspace;
+        private readonly DocumentTabViewModel _caller;
+        private readonly long _workspaceRevision;
+        private readonly (DocumentTabViewModel Document, WorkspaceScriptSnapshot Snapshot)[] _siblings;
+        private readonly Action _invalidate;
+
+        public WorkspaceCompletionContext(MainWindowViewModel owner, RunspaceTabViewModel runspace,
+            DocumentTabViewModel caller, string text, int caret,
+            (DocumentTabViewModel Document, WorkspaceScriptSnapshot Snapshot)[] siblings, Action invalidate)
+        {
+            _owner = owner;
+            _runspace = runspace;
+            _caller = caller;
+            _workspaceRevision = owner.DefinitionWorkspaceRevision;
+            _siblings = siblings;
+            _invalidate = invalidate;
+            Request = new(owner.WorkspaceFolderPath, new(caller.SourcePath!, text, caller.TextRevision), caret,
+                siblings.Select(item => item.Snapshot).ToArray());
+
+            owner.PropertyChanged += WorkspaceChanged;
+            owner.Documents.CollectionChanged += DocumentsChanged;
+            owner.FileExplorerItems.CollectionChanged += ExplorerChanged;
+            caller.PropertyChanged += SnapshotChanged;
+            foreach (var sibling in siblings)
+            {
+                sibling.Document.PropertyChanged += SnapshotChanged;
+            }
+        }
+
+        public WorkspaceCompletionRequest Request { get; }
+
+        public bool IsCurrent() => _owner.DefinitionWorkspaceRevision == _workspaceRevision &&
+            _owner.WorkspaceFolderPath == Request.WorkspaceRoot && ReferenceEquals(_owner.SelectedDocument, _caller) &&
+            ReferenceEquals(_owner.SelectedRunspace, _runspace) && !_runspace.IsBusy && !_runspace.IsDebuggerStopped &&
+            Matches(_caller, Request.Caller) && _siblings.All(item => Matches(item.Document, item.Snapshot));
+
+        private bool Matches(DocumentTabViewModel document, WorkspaceScriptSnapshot snapshot) =>
+            _owner.Documents.Contains(document) && document.TextRevision == snapshot.Revision && document.SourcePath == snapshot.SourcePath;
+
+        private void WorkspaceChanged(object? sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(MainWindowViewModel.WorkspaceFolderPath))
+            {
+                _invalidate();
+            }
+        }
+
+        private void DocumentsChanged(object? sender, NotifyCollectionChangedEventArgs args) => _invalidate();
+
+        private void ExplorerChanged(object? sender, NotifyCollectionChangedEventArgs args)
+        {
+            if (_owner.DefinitionWorkspaceRevision != _workspaceRevision)
+            {
+                _invalidate();
+            }
+        }
+
+        private void SnapshotChanged(object? sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.SourcePath))
+            {
+                _invalidate();
+            }
+        }
+
+        public void Dispose()
+        {
+            _owner.PropertyChanged -= WorkspaceChanged;
+            _owner.Documents.CollectionChanged -= DocumentsChanged;
+            _owner.FileExplorerItems.CollectionChanged -= ExplorerChanged;
+            _caller.PropertyChanged -= SnapshotChanged;
+            foreach (var sibling in _siblings)
+            {
+                sibling.Document.PropertyChanged -= SnapshotChanged;
+            }
+        }
+    }
+}

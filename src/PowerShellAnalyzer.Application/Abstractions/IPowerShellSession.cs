@@ -28,6 +28,10 @@ public interface IPowerShellSession : IAsyncDisposable
         CancellationToken cancellationToken = default) =>
         CompleteAsync(scriptText, cursorIndex, cancellationToken);
 
+    Task<IReadOnlyList<CompletionItem>> CompleteEditorAsync(
+        WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
+        CompleteEditorAsync(request.Caller.Text, request.CaretOffset, cancellationToken);
+
     Task<AliasExpansion?> GetAliasExpansionAsync(
         string scriptText, int caretOffset, CancellationToken cancellationToken = default);
 

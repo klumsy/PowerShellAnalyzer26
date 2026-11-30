@@ -13,18 +13,57 @@ internal static class DotSourcedDefinitionResolver
 
     public static DotSourcedDefinitionLocation? Resolve(DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
     {
-        if ((uint)request.CaretOffset > (uint)request.Caller.Text.Length ||
-            NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
-            NormalizeLocalPath(request.Caller.SourcePath) is not { } callerPath ||
+        if (FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
+                allowLocalDeclarations: false, cancellationToken) is not { } site ||
+            request.CaretOffset < site.Name.Extent.StartOffset || request.CaretOffset > site.Name.Extent.EndOffset ||
+            ReadSibling(site, request.OpenScripts, cancellationToken) is not { } sibling)
+        {
+            return null;
+        }
+
+        var matches = sibling.Declarations.Where(declaration =>
+            declaration.Definition.Name.Equals(site.Name.Value, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches is [var match]
+            ? new DotSourcedDefinitionLocation(sibling.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset)
+            : null;
+    }
+
+    internal static bool MayReferenceSibling(string source) => source.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase);
+
+    internal static CallSite? FindCallSite(string workspaceRoot, WorkspaceScriptSnapshot caller, int caret,
+        bool allowLocalDeclarations, CancellationToken cancellationToken)
+    {
+        if ((uint)caret > (uint)caller.Text.Length || !MayReferenceSibling(caller.Text) ||
+            NormalizeLocalPath(workspaceRoot) is not { } workspace ||
+            NormalizeLocalPath(caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) ||
-            ParseScript(request.Caller.Text, out _, out _)?.EndBlock?.Statements is not [var prologue, var use, ..] ||
+            ParseScript(caller.Text, out var tokens, out var errors) is not { EndBlock.Statements: [var prologue, _, ..] } script ||
             GetDirectCommand(prologue) is not { InvocationOperator: TokenKind.Dot, CommandElements: [ExpandableStringExpressionAst path] } ||
-            GetSiblingName(path) is not { } sibling ||
-            GetDirectCommand(use) is not { InvocationOperator: TokenKind.Unknown } command ||
+            GetSiblingName(path) is not { } sibling)
+        {
+            return null;
+        }
+
+        var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var statements = script.EndBlock!.Statements;
+        var useIndex = 1;
+        while (allowLocalDeclarations && useIndex < statements.Count && statements[useIndex] is FunctionDefinitionAst definition)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ReadDeclaration(script, definition, tokens, errors) is null)
+            {
+                return null;
+            }
+            localNames.Add(definition.Name);
+            useIndex++;
+        }
+
+        if (useIndex == statements.Count ||
+            GetDirectCommand(statements[useIndex]) is not { InvocationOperator: TokenKind.Unknown } command ||
             command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Value != name.Extent.Text || !CommandSignatureContext.IsCommandName(name.Value) || name.Value.Contains('\\') ||
-            request.CaretOffset < name.Extent.StartOffset || request.CaretOffset > name.Extent.EndOffset)
+            caret < name.Extent.StartOffset || caret > command.Extent.EndOffset)
         {
             return null;
         }
@@ -35,38 +74,49 @@ internal static class DotSourcedDefinitionResolver
             return null;
         }
 
-        var targets = request.OpenScripts.Where(snapshot => Paths.Equals(siblingPath, NormalizeLocalPath(snapshot.SourcePath)))
+        return new(callerPath, siblingPath, script, tokens, command, name, localNames);
+    }
+
+    internal static SiblingScript? ReadSibling(
+        CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots, CancellationToken cancellationToken)
+    {
+        var targets = snapshots.Where(snapshot => Paths.Equals(site.SiblingPath, NormalizeLocalPath(snapshot.SourcePath)))
             .Take(2).ToArray();
         cancellationToken.ThrowIfCancellationRequested();
-        if (targets is not [var target] || !IsOrdinarySiblingPair(callerPath, siblingPath) ||
+        if (targets is not [var target] || !IsOrdinarySiblingPair(site.CallerPath, site.SiblingPath) ||
             ParseScript(target.Text, out var tokens, out var errors) is not { EndBlock: { } body } helper)
         {
             return null;
         }
 
-        Token? match = null;
+        var declarations = new List<Declaration>(body.Statements.Count);
         foreach (var statement in body.Statements)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (statement is not FunctionDefinitionAst definition ||
-                CommandSignatureContext.GetFunctionNameToken(definition, tokens) is not { } token ||
-                !CommandSignatureContext.IsRootDeclaration(helper, definition, token, tokens, errors, target.Text.Length))
+                ReadDeclaration(helper, definition, tokens, errors) is not { } declaration)
             {
                 return null;
             }
 
-            if (definition.Name.Equals(name.Value, StringComparison.OrdinalIgnoreCase))
-            {
-                if (match is not null)
-                {
-                    return null;
-                }
-                match = token;
-            }
+            declarations.Add(declaration);
         }
 
-        return match is null ? null : new DotSourcedDefinitionLocation(target, match.Text, match.Extent.StartOffset);
+        return new(target, declarations);
     }
+
+    private static Declaration? ReadDeclaration(ScriptBlockAst script, FunctionDefinitionAst definition,
+        Token[] tokens, ParseError[] errors) =>
+        CommandSignatureContext.GetFunctionNameToken(definition, tokens) is { } name &&
+        CommandSignatureContext.IsRootDeclaration(script, definition, name, tokens, errors, script.Extent.EndOffset)
+            ? new(definition, name) : null;
+
+    internal sealed record CallSite(string CallerPath, string SiblingPath, ScriptBlockAst Script, Token[] Tokens,
+        CommandAst Command, StringConstantExpressionAst Name, IReadOnlySet<string> LocalNames);
+
+    internal sealed record Declaration(FunctionDefinitionAst Definition, Token NameToken);
+
+    internal sealed record SiblingScript(WorkspaceScriptSnapshot Snapshot, IReadOnlyList<Declaration> Declarations);
 
     private static ScriptBlockAst? ParseScript(string source, out Token[] tokens, out ParseError[] errors)
     {

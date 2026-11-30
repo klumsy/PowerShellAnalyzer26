@@ -9,9 +9,12 @@ namespace PowerShellAnalyzer.App.Views;
 
 internal sealed class EditorCompletionData : ICompletionData
 {
-    public EditorCompletionData(CompletionItem item)
+    private readonly Func<bool>? _canInsert;
+
+    public EditorCompletionData(CompletionItem item, Func<bool>? canInsert = null)
     {
         Candidate = new CompletionSuggestionViewModel(item);
+        _canInsert = canInsert;
     }
 
     public CompletionSuggestionViewModel Candidate { get; }
@@ -29,6 +32,11 @@ internal sealed class EditorCompletionData : ICompletionData
 
     public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
     {
+        if (_canInsert?.Invoke() == false)
+        {
+            return;
+        }
+
         var offset = completionSegment.Offset;
         textArea.Document.Replace(offset, completionSegment.Length, Text);
         textArea.Caret.Offset = offset + Text.Length;

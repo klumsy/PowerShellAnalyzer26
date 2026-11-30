@@ -461,16 +461,21 @@ public sealed partial class PowerShellSession : IPowerShellSession
         CancellationToken cancellationToken = default) =>
         CompleteAsync(scriptText, cursorIndex, editor: true, cancellationToken);
 
+    public Task<IReadOnlyList<CompletionItem>> CompleteEditorAsync(
+        WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
+        CompleteAsync(request.Caller.Text, request.CaretOffset, editor: true, cancellationToken, request);
+
     private Task<IReadOnlyList<CompletionItem>> CompleteAsync(
         string scriptText,
         int cursorIndex,
         bool editor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        WorkspaceCompletionRequest? workspace = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         // The gate can be acquired synchronously, so it does not by itself move completion off the caller's thread.
-        return Task.Run(() => CompleteInternalAsync(scriptText, cursorIndex, editor, cancellationToken), cancellationToken);
+        return Task.Run(() => CompleteInternalAsync(scriptText, cursorIndex, editor, cancellationToken, workspace), cancellationToken);
     }
 
     public async Task<IReadOnlyList<CompletionItem>> CompletePausedDebuggerAsync(
@@ -1151,7 +1156,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         string scriptText,
         int cursorIndex,
         bool editor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        WorkspaceCompletionRequest? workspace)
     {
         if (_isDebuggerStopped)
         {
@@ -1165,16 +1171,24 @@ public sealed partial class PowerShellSession : IPowerShellSession
             using var completionPowerShell = System.Management.Automation.PowerShell.Create();
             completionPowerShell.Runspace = _runspace;
 
-            var items = RunWithoutBreakpoints(() => editor
-                ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete,
-                    name => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name), cancellationToken)
-                : Complete(scriptText, cursorIndex));
+            var items = RunWithoutBreakpoints(() =>
+            {
+                if (!editor)
+                {
+                    return Complete(scriptText, cursorIndex);
+                }
+
+                var baseline = EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken);
+                return workspace is null ? baseline : DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
+            });
 
             cancellationToken.ThrowIfCancellationRequested();
             return items;
 
             CompletionItem[] Complete(string text, int caret) =>
                 ProjectCompletions(CommandCompletion.CompleteInput(text, caret, options: null, completionPowerShell));
+
+            bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
         }
         finally
         {

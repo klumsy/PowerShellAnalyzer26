@@ -102,14 +102,13 @@ internal static class EditorDraftCompletion
             .ToArray();
         cancellationToken.ThrowIfCancellationRequested();
 
-        var (command, extentToReplace, prefix, kind) = slot;
+        var (command, extentToReplace, _, kind) = slot;
         if (!CommandSignatureContext.IsRootInvocation(script, command) ||
             command.InvocationOperator != TokenKind.Unknown ||
             command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Extent.Text != name.Value || !IsBareName(name.Value) ||
             kind == SlotKind.ParameterName && HasUncertainParameters(command) ||
-            sdk.Any(item => item.ReplacementIndex != extentToReplace.StartOffset ||
-                item.ReplacementLength != extentToReplace.EndOffset - extentToReplace.StartOffset))
+            !HasCompatibleSpan(slot, sdk))
         {
             return sdk;
         }
@@ -144,16 +143,11 @@ internal static class EditorDraftCompletion
             {
                 Add(definition.Ast.Name, definition.Ast.Name, $"Draft function in this document: {definition.Ast.Name}", CompletionKind.Command);
             }
-            else if (DraftFunctionSignature.Read(definition.Ast, cancellationToken) is { } declaration)
+            else
             {
-                var used = BoundParameters(command, extentToReplace, declaration);
-                foreach (var parameter in declaration.Aliases.Keys)
+                foreach (var parameter in MatchDeclaredParameters(definition.Ast, slot, cancellationToken))
                 {
-                    if (!used.Contains(parameter) && IsBareName(parameter) &&
-                        parameter.AsSpan().StartsWith(prefix.AsSpan(1), StringComparison.OrdinalIgnoreCase))
-                    {
-                        Add("-" + parameter, parameter, $"Declared parameter of draft function {definition.Ast.Name}", CompletionKind.ParameterName);
-                    }
+                    Add("-" + parameter, parameter, $"Declared parameter of draft function {definition.Ast.Name}", CompletionKind.ParameterName);
                 }
             }
         }
@@ -170,7 +164,30 @@ internal static class EditorDraftCompletion
         }
     }
 
-    private static CompletionSlot? FindSlot(string source, int caret, ScriptBlockAst script, Token[] tokens)
+    internal static bool HasCompatibleSpan(CompletionSlot slot, IReadOnlyList<CompletionItem> items) =>
+        items.All(item => item.ReplacementIndex == slot.Extent.StartOffset &&
+            item.ReplacementLength == slot.Extent.EndOffset - slot.Extent.StartOffset);
+
+    internal static IEnumerable<string> MatchDeclaredParameters(FunctionDefinitionAst definition, CompletionSlot slot,
+        CancellationToken cancellationToken)
+    {
+        if (DraftFunctionSignature.Read(definition, cancellationToken) is not { } declaration)
+        {
+            yield break;
+        }
+
+        var used = BoundParameters(slot.Command, slot.Extent, declaration);
+        foreach (var parameter in declaration.Aliases.Keys)
+        {
+            if (!used.Contains(parameter) && IsBareName(parameter) &&
+                parameter.AsSpan().StartsWith(slot.Prefix.AsSpan(1), StringComparison.OrdinalIgnoreCase))
+            {
+                yield return parameter;
+            }
+        }
+    }
+
+    internal static CompletionSlot? FindSlot(string source, int caret, ScriptBlockAst script, Token[] tokens)
     {
         // No token means no draft name slot: preserve native member inference and
         // implicit argument completion, even when they depend on a draft declaration.
@@ -220,7 +237,7 @@ internal static class EditorDraftCompletion
             : null;
     }
 
-    private static bool HasUncertainParameters(CommandAst command) => command.CommandElements.Skip(1).Any(element =>
+    internal static bool HasUncertainParameters(CommandAst command) => command.CommandElements.Skip(1).Any(element =>
         element is VariableExpressionAst { Splatted: true } or CommandParameterAst { ParameterName: "-" or "--" } or
             StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" });
 
@@ -249,9 +266,9 @@ internal static class EditorDraftCompletion
         (char.IsLetterOrDigit(name[0]) || name[0] == '_') &&
         name.All(static ch => char.IsLetterOrDigit(ch) || ch is '_' or '-');
 
-    private enum SlotKind { CommandName, ParameterName, CommandArgument }
+    internal enum SlotKind { CommandName, ParameterName, CommandArgument }
 
-    private sealed record CompletionSlot(CommandAst Command, IScriptExtent Extent, string Prefix, SlotKind Kind)
+    internal sealed record CompletionSlot(CommandAst Command, IScriptExtent Extent, string Prefix, SlotKind Kind)
     {
         public bool Matches(string name) => Kind == SlotKind.ParameterName
             ? Names.Equals(name, Command.GetCommandName())
