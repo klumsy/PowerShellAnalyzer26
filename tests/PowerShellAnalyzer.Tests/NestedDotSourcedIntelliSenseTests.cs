@@ -55,7 +55,8 @@ public sealed class NestedDotSourcedIntelliSenseTests
         }
         else
         {
-            Assert.Null(definition); // Definition navigation does not open an unopened script.
+            Assert.Equal(helper, definition?.Target.SourcePath);
+            Assert.NotNull(definition!.DiskWitness);
         }
 
         Assert.False(File.Exists(files.ExecutedMarker));

@@ -17,16 +17,20 @@ internal static class DotSourcedDefinitionResolver
 
     internal static DefinitionProjection? ProjectDefinition(DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
     {
-        if (request.OpenScripts.Count == 0 || FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset, cancellationToken) is not { } site ||
+        if (FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset, cancellationToken) is not { } site ||
             request.CaretOffset < site.Name.Extent.StartOffset || request.CaretOffset > site.Name.Extent.EndOffset ||
             site.LocalNames.Contains(site.Name.Value) ||
             ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph ||
-            graph.Find(site.Name.Value) is not { Source.DiskVersion: null } match)
+            graph.Find(site.Name.Value) is not { } match)
         {
             return null;
         }
 
-        return new(new(match.Source.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset), graph);
+        var location = new DotSourcedDefinitionLocation(match.Source.Snapshot, match.NameToken.Text, match.NameToken.Extent.StartOffset)
+        {
+            DiskWitness = match.Source.DiskVersion is null ? null : new DiskWitness(graph)
+        };
+        return new(location, graph);
     }
 
     internal static CallSite? FindCallSite(string workspaceRoot, WorkspaceScriptSnapshot caller, int caret,
@@ -173,6 +177,12 @@ internal static class DotSourcedDefinitionResolver
     {
         public DotSourcedDefinitionLocation? GetCurrentLocation(CancellationToken cancellationToken) =>
             Graph.IsCurrent(cancellationToken) ? Location : null;
+    }
+
+    private sealed class DiskWitness(HelperGraph graph) : IDotSourcedDiskWitness
+    {
+        public Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
+            Task.Run(() => graph.IsCurrent(cancellationToken), cancellationToken);
     }
 
     private static ScriptBlockAst? ParseScript(string source, out Token[] tokens, out ParseError[] errors)

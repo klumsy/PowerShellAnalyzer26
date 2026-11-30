@@ -43,8 +43,11 @@ public sealed class DotSourcedHelperGraphTests
         Assert.Same(draft, location?.Target);
         Assert.Equal("function ".Length, location!.NameOffset);
 
-        // Removing the leaf tab must not jump to the open but shadowed first import.
-        Assert.Null(await session.GetDotSourcedDefinitionAsync(new(files.Workspace, caller, Intro.Length + 2, [first]), Token));
+        // Removing the leaf tab resolves the saved winner, not the open but shadowed first import.
+        var closed = Assert.IsType<DotSourcedDefinitionLocation>(await session.GetDotSourcedDefinitionAsync(
+            new(files.Workspace, caller, Intro.Length + 2, [first]), Token));
+        Assert.Equal(leaf, closed.Target.SourcePath);
+        Assert.NotNull(closed.DiskWitness);
         var diskCaller = caller with { Text = Intro + "Get-PsaGraphReport -OnDisk " };
         var onDisk = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(
             new WorkspaceSignatureHelpRequest(files.Workspace, diskCaller, diskCaller.Text.Length, [first]), Token));
@@ -83,6 +86,27 @@ public sealed class DotSourcedHelperGraphTests
         Assert.Null(definition.GetCurrentLocation(Token));
         Assert.Equal(CommandSignatureSource.DotSourcedDisk,
             DotSourcedSignatureHelp.Project(request, context, Token)?.GetCurrentHelp(Token)?.Source);
+    }
+
+    [Fact]
+    public async Task VerifiedClosedLocationBecomesStaleWhenItsLoaderChanges()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        var (loader, leaf) = WriteGraph(files);
+        File.WriteAllText(files.Helper, "function Get-PsaGraphReport { param($Earlier) }");
+        var caller = new WorkspaceScriptSnapshot(files.Main, Intro + "Get-PsaGraphReport", 3);
+        await using var session = new PowerShellSession("closed-dot-sourced-graph");
+        var request = new DotSourcedDefinitionRequest(files.Workspace, caller, Intro.Length + 2, []);
+        var location = Assert.IsType<DotSourcedDefinitionLocation>(await session.GetDotSourcedDefinitionAsync(request, Token));
+        Assert.Equal(leaf, location.Target.SourcePath);
+        var witness = Assert.IsAssignableFrom<IDotSourcedDiskWitness>(location.DiskWitness);
+        Assert.True(await witness.IsCurrentAsync(Token));
+
+        File.AppendAllText(loader, "\nfunction Get-PsaGraphReport { param($Changed) }");
+        Assert.False(await witness.IsCurrentAsync(Token));
+        var fresh = Assert.IsType<DotSourcedDefinitionLocation>(await session.GetDotSourcedDefinitionAsync(request, Token));
+        Assert.Equal(loader, fresh.Target.SourcePath);
+        Assert.Equal(fresh.Target.Text.IndexOf(fresh.Name, StringComparison.Ordinal), fresh.NameOffset);
     }
 
     [Fact]

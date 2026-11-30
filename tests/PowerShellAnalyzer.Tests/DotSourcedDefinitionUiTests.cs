@@ -25,6 +25,57 @@ public sealed class DotSourcedDefinitionUiTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task OpensTheClosedWinningHelperAndRevealsTheExactDeclaration(bool fromMenu)
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        var library = Directory.CreateDirectory(Path.Combine(files.Workspace, "lib")).FullName;
+        var helper = Path.Combine(library, "Report.ps1");
+        const string definition = "# Verified saved helper\r\n\r\nfunction Get-WorkspaceWidget {\r\n    param([string]$Name)\r\n    throw 'Must not execute'\r\n}\r\n";
+        const string callerText = ". \"$PSScriptRoot/Helpers.ps1\"\n. \"$PSScriptRoot/lib/Report.ps1\"\nGet-WorkspaceWidget -Name demo";
+        File.WriteAllText(files.Main, callerText);
+        File.WriteAllText(files.Helper, "function Get-WorkspaceWidget { param($Previous) }");
+        File.WriteAllText(helper, definition);
+        var workspaceFiles = new TrackingWorkspaceFiles();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(workspaceFiles));
+        shell.Window.Width = 1080;
+        shell.Window.Height = 760;
+        var owner = shell.ViewModel;
+        var startup = Assert.Single(owner.Documents);
+        await owner.OpenFolderAsync(files.Workspace, Token);
+        await owner.OpenDocumentFromPathAsync(files.Main, Token);
+        var caller = owner.SelectedDocument!;
+        owner.Documents.Remove(startup);
+        Assert.Same(caller, Assert.Single(owner.Documents));
+        var reads = workspaceFiles.Reads;
+        var runspace = owner.SelectedRunspace!;
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+
+        var callOffset = callerText.LastIndexOf(DotSourcedDefinitionFiles.Command, StringComparison.Ordinal);
+        var (_, editor) = await FocusCallerAsync(shell, caller, fromMenu ? 0 : callOffset + 2);
+        await InvokeDefinitionAsync(shell, editor, callOffset, fromMenu);
+        var nameOffset = definition.IndexOf(DotSourcedDefinitionFiles.Command, StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => owner.SelectedDocument?.SourcePath == helper &&
+            UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor") is { } current &&
+            current.Text == definition && current.CaretOffset == nameOffset && current.TextArea.IsFocused);
+
+        var target = owner.SelectedDocument!;
+        Assert.Equal(nameOffset, target.CaretOffset);
+        Assert.Equal(definition, target.Text);
+        Assert.False(target.IsDirty);
+        Assert.Equal(2, owner.Documents.Count);
+        Assert.Equal(reads, workspaceFiles.Reads);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+        Assert.False(File.Exists(files.ExecutedMarker));
+        if (!fromMenu)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "dot-sourced-closed-definition.png", shell.ContentRoot)));
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ShortcutAndPointerMenuJumpToTheAlreadyOpenDirtySibling(bool fromMenu)
     {
         using var files = new DotSourcedDefinitionFiles();
@@ -40,27 +91,7 @@ public sealed class DotSourcedDefinitionUiTests
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
         var (view, editor) = await FocusCallerAsync(shell, caller, fromMenu ? 0 : UseOffset + 2);
 
-        if (fromMenu)
-        {
-            var textView = editor.TextArea.TextView;
-            textView.EnsureVisualLines();
-            var location = editor.Document.GetLocation(UseOffset + 3);
-            var point = textView.GetVisualPosition(new TextViewPosition(location), VisualYPosition.TextMiddle) -
-                textView.ScrollOffset + new Vector(2, 0);
-            Click(shell.Window, textView.TranslatePoint(point, shell.Window)!.Value, MouseButton.Right);
-            await UiTestHost.WaitForAsync(() => textView.ContextMenu is { IsOpen: true } menu &&
-                menu.Items.OfType<MenuItem>().Any(item => item.Header as string == "Go to Dot-Sourced Definition" && item.Bounds.Width > 0));
-            var definition = Assert.Single(textView.ContextMenu!.Items.OfType<MenuItem>(),
-                item => item.Header as string == "Go to Dot-Sourced Definition");
-            Assert.Contains(textView.ContextMenu.Items.OfType<MenuItem>(), item => item.Header as string == "Break on Command");
-            var popup = TopLevel.GetTopLevel(definition)!;
-            Click(popup, definition.TranslatePoint(new Point(definition.Bounds.Width / 2, definition.Bounds.Height / 2), popup)!.Value,
-                MouseButton.Left);
-        }
-        else
-        {
-            Press(shell.Window, RawInputModifiers.Alt);
-        }
+        await InvokeDefinitionAsync(shell, editor, UseOffset, fromMenu);
 
         var nameOffset = target.Text.IndexOf(DotSourcedDefinitionFiles.Command, StringComparison.Ordinal);
         await UiTestHost.WaitForAsync(() => ReferenceEquals(shell.ViewModel.SelectedDocument, target) &&
@@ -78,6 +109,90 @@ public sealed class DotSourcedDefinitionUiTests
         if (!fromMenu)
         {
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "dot-sourced-definition.png", shell.ContentRoot)));
+        }
+    }
+
+    private static async Task InvokeDefinitionAsync(UiShellHandle shell, TextEditor editor, int callOffset, bool fromMenu)
+    {
+        if (!fromMenu)
+        {
+            Press(shell.Window, RawInputModifiers.Alt);
+            return;
+        }
+        var textView = editor.TextArea.TextView;
+        textView.EnsureVisualLines();
+        var location = editor.Document.GetLocation(callOffset + 3);
+        var point = textView.GetVisualPosition(new TextViewPosition(location), VisualYPosition.TextMiddle) -
+            textView.ScrollOffset + new Vector(2, 0);
+        Click(shell.Window, textView.TranslatePoint(point, shell.Window)!.Value, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => textView.ContextMenu is { IsOpen: true } menu &&
+            menu.Items.OfType<MenuItem>().Any(item => item.Header as string == "Go to Dot-Sourced Definition" && item.Bounds.Width > 0));
+        var definition = Assert.Single(textView.ContextMenu!.Items.OfType<MenuItem>(),
+            item => item.Header as string == "Go to Dot-Sourced Definition");
+        Assert.Contains(textView.ContextMenu.Items.OfType<MenuItem>(), item => item.Header as string == "Break on Command");
+        var popup = TopLevel.GetTopLevel(definition)!;
+        Click(popup, definition.TranslatePoint(new Point(definition.Bounds.Width / 2, definition.Bounds.Height / 2), popup)!.Value,
+            MouseButton.Left);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("disk changed")]
+    [InlineData("caret moved")]
+    [InlineData("helper opened")]
+    public async Task PendingDiskJumpCannotOpenAStaleOrSupersededTab(string interruption)
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        File.WriteAllText(files.Helper, files.DirtyHelper);
+        var manager = new DelayedDefinitionSessions();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IPowerShellSessionManager>(manager));
+        var owner = shell.ViewModel;
+        await owner.OpenFolderAsync(files.Workspace, Token);
+        await owner.OpenDocumentFromPathAsync(files.Main, Token);
+        var caller = owner.SelectedDocument!;
+        var (_, editor) = await FocusCallerAsync(shell, caller, UseOffset + 2);
+        var count = owner.Documents.Count;
+
+        Press(shell.Window, RawInputModifiers.Alt);
+        await UiTestHost.WaitForAsync(() => !manager.Requests.IsEmpty);
+        Assert.True(manager.Requests.TryDequeue(out var request));
+        var witness = new PendingDiskWitness();
+        var name = DotSourcedDefinitionFiles.Command;
+        request.Reply.SetResult(new(new(files.Helper, files.DirtyHelper, 0), name,
+            files.DirtyHelper.IndexOf(name, StringComparison.Ordinal)) { DiskWitness = witness });
+        var verificationToken = await witness.Entered.Task.WaitAsync(TimeSpan.FromSeconds(8), Token);
+        Assert.Equal(request.Token, verificationToken);
+
+        var selected = caller;
+        if (interruption == "caret moved")
+        {
+            editor.CaretOffset++;
+            Assert.True(verificationToken.IsCancellationRequested);
+        }
+        else if (interruption == "helper opened")
+        {
+            await owner.OpenDocumentFromPathAsync(files.Helper, Token);
+            selected = owner.SelectedDocument!;
+            selected.Text = "# Different unsaved text";
+            count++;
+            Assert.True(verificationToken.IsCancellationRequested);
+        }
+
+        witness.Reply.SetResult(interruption != "disk changed");
+        if (interruption == "disk changed")
+        {
+            await UiTestHost.WaitForAsync(() => owner.StatusText.StartsWith("The definition source changed", StringComparison.Ordinal));
+        }
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.Same(selected, owner.SelectedDocument);
+        Assert.Equal(count, owner.Documents.Count);
+        if (interruption == "helper opened")
+        {
+            Assert.Equal("# Different unsaved text", selected.Text);
+        }
+        else
+        {
+            Assert.DoesNotContain(owner.Documents, document => document.SourcePath == files.Helper);
         }
     }
 
@@ -210,6 +325,18 @@ public sealed class DotSourcedDefinitionUiTests
     {
         // Ignore cancellation on purpose: the view must also reject late success.
         public TaskCompletionSource<DotSourcedDefinitionLocation?> Reply { get; } = new();
+    }
+
+    private sealed class PendingDiskWitness : IDotSourcedDiskWitness
+    {
+        public TaskCompletionSource<CancellationToken> Entered { get; } = new();
+        public TaskCompletionSource<bool> Reply { get; } = new();
+
+        public Task<bool> IsCurrentAsync(CancellationToken cancellationToken)
+        {
+            Entered.SetResult(cancellationToken);
+            return Reply.Task;
+        }
     }
 
     private sealed class DelayedDefinitionSessions : IPowerShellSessionManager

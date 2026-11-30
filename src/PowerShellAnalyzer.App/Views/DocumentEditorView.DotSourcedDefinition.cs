@@ -30,7 +30,8 @@ public partial class DocumentEditorView
 
     private static bool CanRequestDotSourcedDefinition(MainWindowViewModel owner, DocumentTabViewModel document) =>
         Path.IsPathFullyQualified(owner.WorkspaceFolderPath) && document.SourcePath is { } sourcePath &&
-        Path.IsPathFullyQualified(sourcePath) && owner.Documents.Count > 1;
+        Path.IsPathFullyQualified(sourcePath) && sourcePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
+        document.Text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase);
 
     private async Task GoToDotSourcedDefinitionAsync(int offset)
     {
@@ -79,32 +80,57 @@ public partial class DocumentEditorView
             var definition = await runspace.Session.GetDotSourcedDefinitionAsync(
                 new(workspace, callerSnapshot, offset, snapshots.Select(item => item.Snapshot).ToArray()), request.Token);
 
-            if (request.IsCancellationRequested || !ReferenceEquals(_dotSourcedDefinitionRequest, request) ||
-                !IsCurrentWorkspace() || !ReferenceEquals(owner.SelectedDocument, caller) ||
-                !ReferenceEquals(DataContext, caller) || !ReferenceEquals(Editor.Document, editorDocument) ||
-                !Editor.TextArea.IsFocused || !Matches(caller, callerSnapshot))
+            if (!CanApplyReply())
             {
                 return;
             }
 
             if (definition is not { } result)
             {
-                owner.StatusText = "No dot-sourced definition found in an open workspace tab.";
+                owner.StatusText = "No verified dot-sourced definition found in this workspace.";
                 return;
             }
 
-            var (target, snapshot) = Array.Find(snapshots, candidate => ReferenceEquals(candidate.Snapshot, result.Target));
-            if (target is null || !owner.Documents.Contains(target) || !Matches(target, snapshot) ||
-                (uint)result.NameOffset >= (uint)snapshot.Text.Length)
+            if ((uint)result.NameOffset >= (uint)result.Target.Text.Length)
             {
                 return;
             }
 
+            DocumentTabViewModel? target;
+            if (result.DiskWitness is { } witness)
+            {
+                var isCurrent = await witness.IsCurrentAsync(request.Token);
+                if (!CanApplyReply())
+                {
+                    return;
+                }
+                if (!isCurrent)
+                {
+                    owner.StatusText = "The definition source changed. Try Go to Definition again.";
+                    return;
+                }
+                target = owner.AddVerifiedDefinitionDocument(result);
+                if (target is null)
+                {
+                    return;
+                }
+            }
+            else
+            {
+                target = Array.Find(snapshots, candidate => ReferenceEquals(candidate.Snapshot, result.Target)).Document;
+                if (target is null || !owner.Documents.Contains(target) || !Matches(target, result.Target))
+                {
+                    return;
+                }
+            }
+
+            var targetRevision = target.TextRevision;
             target.CaretOffset = result.NameOffset;
             owner.SelectedDocument = target;
             owner.StatusText = $"Definition: {result.Name} in {target.Title}";
             area.RevealDefinition(target, result.NameOffset, () =>
-                IsCurrentWorkspace() && ReferenceEquals(owner.SelectedDocument, target) && Matches(target, snapshot));
+                IsCurrentWorkspace() && ReferenceEquals(owner.SelectedDocument, target) && owner.Documents.Contains(target) &&
+                target.TextRevision == targetRevision && target.SourcePath == result.Target.SourcePath);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -136,6 +162,10 @@ public partial class DocumentEditorView
             }
         }
 
+        bool CanApplyReply() => !request.IsCancellationRequested && ReferenceEquals(_dotSourcedDefinitionRequest, request) &&
+            IsCurrentWorkspace() && ReferenceEquals(owner.SelectedDocument, caller) &&
+            ReferenceEquals(DataContext, caller) && ReferenceEquals(Editor.Document, editorDocument) &&
+            Editor.TextArea.IsFocused && Matches(caller, callerSnapshot);
         bool IsCurrentWorkspace() => ReferenceEquals(window.DataContext, owner) &&
             ReferenceEquals(owner.SelectedRunspace, runspace) && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
             workspaceRevision == owner.DefinitionWorkspaceRevision && workspace == owner.WorkspaceFolderPath;

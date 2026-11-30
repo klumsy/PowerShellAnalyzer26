@@ -8,5 +8,13 @@ public sealed record DotSourcedDefinitionRequest(
 public sealed record WorkspaceCompletionRequest(
     string WorkspaceRoot, WorkspaceScriptSnapshot Caller, int CaretOffset, IReadOnlyList<WorkspaceScriptSnapshot> OpenScripts);
 
-// Target is the exact snapshot supplied in OpenScripts, not an independently loaded file.
-public sealed record DotSourcedDefinitionLocation(WorkspaceScriptSnapshot Target, string Name, int NameOffset);
+public sealed record DotSourcedDefinitionLocation(WorkspaceScriptSnapshot Target, string Name, int NameOffset)
+{
+    // Without a witness, Target must be the exact open snapshot supplied in the request.
+    public IDotSourcedDiskWitness? DiskWitness { get; init; }
+}
+
+public interface IDotSourcedDiskWitness
+{
+    Task<bool> IsCurrentAsync(CancellationToken cancellationToken);
+}
