@@ -35,9 +35,18 @@ public partial class RunspaceWorkspaceView : UserControl
         CommandBox.AddHandler(KeyDownEvent, OnCommandBoxKeyDown, RoutingStrategies.Tunnel);
         CommandBox.GetObservable(TextBox.CaretIndexProperty).Subscribe(OnCommandBoxCaretIndexChanged);
         CommandBox.GotFocus += (_, _) => UpdateCommandSuggestionPopup();
-        CommandBox.LostFocus += (_, _) => DismissCommandSuggestions();
+        CommandBox.LostFocus += (_, _) =>
+        {
+            DismissCommandSuggestions();
+            DismissCommandSignatureHelp();
+        };
         CommandBox.LayoutUpdated += (_, _) => UpdateCommandSuggestionPopup();
-        CommandBox.DetachedFromVisualTree += (_, _) => DismissCommandSuggestions();
+        CommandBox.LayoutUpdated += (_, _) => UpdateCommandSignaturePlacement();
+        CommandBox.DetachedFromVisualTree += (_, _) =>
+        {
+            DismissCommandSuggestions();
+            DismissCommandSignatureHelp();
+        };
         TranscriptHistoryList.SelectionChanged += OnTranscriptHistorySelectionChanged;
         TranscriptHistoryList.AddHandler(KeyDownEvent, OnTranscriptHistoryKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         SuggestionList.DoubleTapped += OnSuggestionListDoubleTapped;
@@ -147,6 +156,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
         AttachProviderSource(null);
         ResetCommandSuggestionPopup();
+        DismissCommandSignatureHelp();
         _trackedRunspace = runspace;
 
         if (_trackedRunspace is not null)
@@ -171,7 +181,13 @@ public partial class RunspaceWorkspaceView : UserControl
         if (e.PropertyName == nameof(RunspaceTabViewModel.CommandText))
         {
             ResetCommandSuggestionPopup();
+            DismissCommandSignatureHelp();
             return;
+        }
+
+        if (e.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped))
+        {
+            DismissCommandSignatureHelp();
         }
 
         if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedCommandSuggestion))
@@ -412,9 +428,22 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
+        if (e.Key == Key.Space && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            await ShowCommandSignatureHelpAsync(viewModel);
+            return;
+        }
+
+        if (TryHandleCommandSignatureKey(e))
+        {
+            return;
+        }
+
         if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Control)
         {
             e.Handled = true;
+            DismissCommandSignatureHelp();
             ResetCommandSuggestionPopup();
             await viewModel.ForceRefreshCommandSuggestionsAsync();
             return;
@@ -454,6 +483,7 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             e.Handled = true;
             DismissCommandSuggestions();
+            DismissCommandSignatureHelp();
             if (viewModel.RunCommandCommand.CanExecute(null))
             {
                 await viewModel.RunCommandCommand.ExecuteAsync(null);
@@ -468,7 +498,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void UpdateCommandSuggestionPopup()
     {
-        if (_commandSuggestionsDismissed || !CommandBox.IsFocused ||
+        if (_commandSuggestionsDismissed || CommandSignaturePopup.IsOpen || _commandSignatureRequest is not null || !CommandBox.IsFocused ||
             _trackedRunspace is not { SelectedCommandSuggestion: not null } runspace ||
             runspace.CommandCaretIndex != CommandBox.CaretIndex ||
             !string.Equals(runspace.CommandText, CommandBox.Text, StringComparison.Ordinal))
@@ -553,6 +583,7 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null && _trackedRunspace.CommandCaretIndex != caretIndex)
         {
             ResetCommandSuggestionPopup();
+            DismissCommandSignatureHelp();
             _trackedRunspace.CommandCaretIndex = caretIndex;
         }
     }

@@ -23,6 +23,31 @@ public sealed class EditorSignatureHelpUiTests
     private const string Draft = Prefix + " | Out-String\n# keep this too";
 
     [AvaloniaFact]
+    public async Task RealPowerShellMetadataUsesTheCommandInTheCurrentPipelineStage()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1024;
+        shell.Window.Height = 760;
+        await UiTestHost.WaitForAsync(() => shell.ViewModel.SelectedRunspace!.ProviderItems.Count > 0);
+        const string beforeCaret = "#region @1 Process report\n$result = Get-Process -Name 'pwsh'";
+        const string draft = beforeCaret + " |\n    Select-Object Name, Id, CPU\n$result\n#endregion\n";
+        var document = shell.ViewModel.SelectedDocument!;
+        document.Text = draft;
+        document.CaretOffset = beforeCaret.Length;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(editor.FocusEditor());
+
+        Press(shell, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard(shell) is { Bounds.Height: > 0 });
+        var card = FindCard(shell)!;
+        Assert.Equal("Get-Process", card.FindControl<TextBlock>("SignatureCommandName")!.Text);
+        Assert.Equal("-Name", card.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
+        Assert.Equal(draft, document.Text);
+        Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-signature-sdk.png", shell.ContentRoot)));
+    }
+
+    [AvaloniaFact]
     public async Task ShortcutReplacesCompletionWithAnAnchoredCardAndPagesWithoutEditing()
     {
         var session = new DelayedSignatureSession();

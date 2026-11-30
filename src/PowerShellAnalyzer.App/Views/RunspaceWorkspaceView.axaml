@@ -859,7 +859,7 @@
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
-                 ToolTip.Tip="Ctrl+Space opens completion. In the paused Debug Console, completion is manual and only available in the top (stopped) frame. While open: Up/Down select, Tab accepts, Enter accepts after selection, Esc dismisses. Otherwise, Up/Down recall history and Enter runs."
+                 ToolTip.Tip="Ctrl+Space opens completion. Ctrl+Shift+Space shows parameter sets in an idle runspace. In the paused Debug Console, completion is manual and only available in the top (stopped) frame."
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
         <Button Classes="compact" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
@@ -899,6 +899,16 @@
                                                 DataContext="{Binding SelectedRunspace.SelectedCommandSuggestion}"/>
             </Grid>
           </Border>
+        </Popup>
+        <Popup x:Name="CommandSignaturePopup"
+               PlacementTarget="{Binding #CommandBox}"
+               Placement="AnchorAndGravity"
+               PlacementAnchor="BottomLeft"
+               PlacementGravity="BottomRight"
+               PlacementConstraintAdjustment="SlideX,FlipY"
+               ShouldUseOverlayLayer="True"
+               TakesFocusFromNativeControl="False">
+          <views:CommandSignatureCard x:Name="ReplSignatureCard"/>
         </Popup>
       </Grid>
     </Border>
