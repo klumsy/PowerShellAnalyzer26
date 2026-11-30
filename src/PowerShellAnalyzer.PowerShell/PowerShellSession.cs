@@ -402,9 +402,12 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var json = await InvokeScalarAsync(
+        var values = await InvokeObjectsAsync(
             BuildStructuredHelpScript(commandName),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            gateTimeout: TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var json = string.Join(Environment.NewLine, values.Select(static item => item?.ToString()));
 
         var help = JsonSerializer.Deserialize<HelpContent>(json, HelpJsonOptions)
             ?? throw new InvalidOperationException($"Failed to deserialize structured help for '{commandName}'.");
@@ -923,15 +926,13 @@ public sealed class PowerShellSession : IPowerShellSession
         }
     }
 
-    private async Task<string> InvokeScalarAsync(string scriptText, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<PSObject>> InvokeObjectsAsync(
+        string scriptText, CancellationToken cancellationToken, TimeSpan? gateTimeout = null)
     {
-        var objects = await InvokeObjectsAsync(scriptText, cancellationToken).ConfigureAwait(false);
-        return string.Join(Environment.NewLine, objects.Select(static item => item?.ToString()).Where(static item => !string.IsNullOrWhiteSpace(item)));
-    }
-
-    private async Task<IReadOnlyList<PSObject>> InvokeObjectsAsync(string scriptText, CancellationToken cancellationToken)
-    {
-        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await _executionGate.WaitAsync(gateTimeout ?? Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("The runspace is busy. Wait for the pipeline to finish and try again.");
+        }
 
         try
         {

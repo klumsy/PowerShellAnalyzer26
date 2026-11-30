@@ -400,6 +400,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             : "Add watches now and evaluate them live or wait for the next debugger stop.";
 
     private string _helpQuery = "Get-Process";
+    internal CancellationTokenSource? HelpRequest { get; set; }
 
     public string HelpQuery
     {

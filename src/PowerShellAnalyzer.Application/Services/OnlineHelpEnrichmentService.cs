@@ -40,6 +40,10 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
             var html = await _fetchHtmlAsync(uri, cancellationToken).ConfigureAwait(false);
             return EnrichFromHtml(localHelp, html);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             return localHelp;

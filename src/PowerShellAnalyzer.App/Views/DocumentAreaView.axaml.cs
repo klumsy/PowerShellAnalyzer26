@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 
@@ -56,7 +57,7 @@ public partial class DocumentAreaView : UserControl
         GetActiveEditorView()?.InsertSnippet(snippet.ScriptText);
     }
 
-    public string? GetActiveEditorHelpQuery() => GetActiveEditorView()?.GetSelectedOrTokenText();
+    internal ContextHelpSource? GetActiveEditorHelpSource() => GetActiveEditorView()?.GetHelpSource();
 
     private DocumentEditorView? GetActiveEditorView()
     {

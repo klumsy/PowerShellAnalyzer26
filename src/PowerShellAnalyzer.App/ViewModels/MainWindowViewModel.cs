@@ -31,7 +31,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private CancellationTokenSource? _commandCompletionRefresh;
     private readonly ICommandTextEditService _commandTextEditService;
     private readonly IHtmlPresentationService _htmlPresentationService;
-    private readonly IHelpContentCache _helpContentCache;
     private readonly IObjectDisplayTextService _objectDisplayTextService;
     private readonly IObjectInspectionService _objectInspectionService;
     private readonly IOnlineHelpEnrichmentService _onlineHelpEnrichmentService;
@@ -50,7 +49,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IPowerShellSessionManager sessionManager,
         IChartProjectionService chartProjectionService,
         ICommandTextEditService commandTextEditService,
-        IHelpContentCache helpContentCache,
         IHtmlPresentationService htmlPresentationService,
         IOnlineHelpEnrichmentService onlineHelpEnrichmentService,
         IObjectDisplayTextService objectDisplayTextService,
@@ -65,7 +63,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _sessionManager = sessionManager;
         _chartProjectionService = chartProjectionService;
         _commandTextEditService = commandTextEditService;
-        _helpContentCache = helpContentCache;
         _htmlPresentationService = htmlPresentationService;
         _onlineHelpEnrichmentService = onlineHelpEnrichmentService;
         _objectDisplayTextService = objectDisplayTextService;
@@ -99,7 +96,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StopCommand = new AsyncRelayCommand(StopAsync, () => SelectedRunspace is not null);
         NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync);
         RefreshProvidersCommand = new AsyncRelayCommand(RefreshProvidersAsync, CanExecuteAgainstRunspace);
-        LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace);
+        LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         OpenHelpOnlineCommand = new AsyncRelayCommand(OpenHelpOnlineAsync, CanOpenHelpOnline);
         OpenHelpLinkCommand = new AsyncRelayCommand<string?>(OpenHelpLinkAsync);
         OpenHtmlPreviewCommand = new AsyncRelayCommand(OpenHtmlPreviewAsync, CanOpenHtmlPreview);
@@ -395,6 +392,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _commandCompletionRefresh?.Cancel();
         foreach (var runspace in Runspaces)
         {
+            runspace.HelpRequest?.Cancel();
             CancelRichOutputTimer(runspace);
         }
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
@@ -1091,76 +1089,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
             StatusText = runspace.StatusText;
         });
-    }
-
-    private async Task LoadHelpAsync()
-    {
-        var runspace = SelectedRunspace;
-        if (runspace is null || string.IsNullOrWhiteSpace(runspace.HelpQuery))
-        {
-            return;
-        }
-
-        await LoadHelpForQueryAsync(runspace.HelpQuery.Trim(), activateHelpTab: false).ConfigureAwait(false);
-    }
-
-    public async Task LoadHelpForQueryAsync(string query, bool activateHelpTab = true)
-    {
-        var runspace = SelectedRunspace;
-        if (runspace is null || string.IsNullOrWhiteSpace(query))
-        {
-            return;
-        }
-
-        try
-        {
-            var normalizedQuery = query.Trim();
-            var help = await _helpContentCache
-                .GetOrAddAsync(
-                    normalizedQuery,
-                    async cancellationToken =>
-                    {
-                        var localHelp = await runspace.Session.GetHelpAsync(normalizedQuery, cancellationToken).ConfigureAwait(false);
-                        return await _onlineHelpEnrichmentService.EnrichAsync(localHelp, cancellationToken).ConfigureAwait(false);
-                    })
-                .ConfigureAwait(false);
-
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                runspace.HelpQuery = normalizedQuery;
-                runspace.HelpContent = help;
-                runspace.HelpStatusText = help.HasOnlineEnrichment
-                    ? $"Loaded help for {help.CommandName} with online examples and prose."
-                    : help.IsPartialLocalHelp
-                        ? $"Loaded partial local help for {help.CommandName}. Open Web Help for the full reference."
-                    : $"Loaded help for {help.CommandName}.";
-                if (activateHelpTab)
-                {
-                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Help;
-                }
-
-                runspace.StatusText = runspace.HelpStatusText;
-                StatusText = runspace.StatusText;
-                OpenHelpOnlineCommand.NotifyCanExecuteChanged();
-            });
-        }
-        catch (Exception ex)
-        {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                runspace.HelpQuery = query.Trim();
-                runspace.HelpContent = null;
-                runspace.HelpStatusText = $"No help topic found for '{query.Trim()}'. {ex.Message}";
-                if (activateHelpTab)
-                {
-                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Help;
-                }
-
-                runspace.StatusText = runspace.HelpStatusText;
-                StatusText = runspace.StatusText;
-                OpenHelpOnlineCommand.NotifyCanExecuteChanged();
-            });
-        }
     }
 
     private async Task OpenHelpOnlineAsync()

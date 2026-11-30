@@ -588,24 +588,19 @@ public partial class MainWindow : Window
 
     private async Task OpenContextHelpAsync(MainWindowViewModel viewModel)
     {
-        var query = DocumentArea.ActiveEditorHasFocus()
-            ? DocumentArea.GetActiveEditorHelpQuery()
+        var source = DocumentArea.ActiveEditorHasFocus()
+            ? DocumentArea.GetActiveEditorHelpSource()
             : RunspaceWorkspace.CommandEntryHasFocus
-                ? RunspaceWorkspace.GetCommandEntryHelpQuery()
-                : viewModel.SelectedRunspace?.HelpQuery;
-
-        if (string.IsNullOrWhiteSpace(query))
+                ? RunspaceWorkspace.GetCommandEntryHelpSource()
+                : null;
+        if (source is not null)
         {
-            viewModel.StatusText = "No PowerShell help topic found at the current caret.";
-            if (viewModel.SelectedRunspace is not null)
-            {
-                viewModel.SelectedRunspace.HelpStatusText = viewModel.StatusText;
-            }
-
-            return;
+            await viewModel.LoadHelpAtCaretAsync(source);
         }
-
-        await viewModel.LoadHelpForQueryAsync(query, activateHelpTab: true);
+        else if (viewModel.SelectedRunspace is { } runspace)
+        {
+            await viewModel.LoadHelpForQueryAsync(runspace.HelpQuery);
+        }
     }
 
     private void OnShowPropertiesPaneClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

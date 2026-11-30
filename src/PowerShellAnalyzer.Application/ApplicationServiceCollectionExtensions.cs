@@ -10,7 +10,6 @@ public static class ApplicationServiceCollectionExtensions
     {
         services.AddSingleton<IChartProjectionService, ChartProjectionService>();
         services.AddSingleton<ICommandTextEditService, CommandTextEditService>();
-        services.AddSingleton<IHelpContentCache, HelpContentCache>();
         services.AddSingleton<IHtmlPresentationService, HtmlPresentationService>();
         services.AddSingleton<IOnlineHelpEnrichmentService, OnlineHelpEnrichmentService>();
         services.AddSingleton<IObjectDisplayTextService, ObjectDisplayTextService>();
