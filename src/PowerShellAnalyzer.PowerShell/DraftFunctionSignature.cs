@@ -14,6 +14,8 @@ internal sealed record DraftFunctionSignature(
     private static readonly string[] CommonParameterAliases =
         ["vb", "db", "ea", "wa", "infa", "proga", "ev", "wv", "iv", "ov", "ob", "pv"];
 
+    public bool CanProveExplicitPositions { get; private init; }
+
     // These spellings describe syntax, not resolved types. Never ask the AST for
     // StaticType or compile a script block just to read a draft declaration.
     private static readonly Dictionary<string, string> BuiltInTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -100,8 +102,9 @@ internal sealed record DraftFunctionSignature(
 
         // An explicit position or any named Parameter set disables the compiler's
         // automatic positions everywhere, even in a different set.
-        var inferPositions = positionalBinding && namedSets.Count == 0 &&
-            !parameters.Any(static parameter => parameter.Bindings.Values.Any(static binding => binding.Position is not null));
+        var hasExplicitPositions = parameters.Any(static parameter =>
+            parameter.Bindings.Values.Any(static binding => binding.Position is not null));
+        var inferPositions = positionalBinding && namedSets.Count == 0 && !hasExplicitPositions;
         if (namedSets.Count == 0)
         {
             namedSets.Add(defaultSet ?? AllSets);
@@ -139,7 +142,13 @@ internal sealed record DraftFunctionSignature(
         }
 
         return new(sets, parameters.ToDictionary(static parameter => parameter.Name,
-            static parameter => parameter.Aliases, Names), isAdvanced);
+            static parameter => parameter.Aliases, Names), isAdvanced)
+        {
+            // Runtime binding can use the all-sets position even when a specific
+            // set's metadata presents a different position or no position.
+            CanProveExplicitPositions = hasExplicitPositions && parameters.All(static parameter =>
+                parameter.Bindings.Count <= 1 || !parameter.Bindings.ContainsKey(AllSets))
+        };
     }
 
     public static bool CouldMatchCommonParameter(string prefix) =>

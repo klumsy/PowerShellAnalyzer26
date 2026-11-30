@@ -138,17 +138,28 @@ internal static class DraftEnumValueCompletion
 
     private static string? FindBoundParameter(CommandAst command, ExpressionAst target, DraftFunctionSignature signature)
     {
-        // Prove named binding without invoking PowerShell's binder (or inferring positions,
-        // abbreviations, or argument types). An alias must be declared and exact.
+        // PowerShell binds named arguments first, even those written after a
+        // positional one. An alias must be declared and exact.
         var bound = new HashSet<string>(Names);
         var parameters = signature.Sets.SelectMany(static set => set.Parameters)
             .DistinctBy(static param => param.Name, Names).ToDictionary(static param => param.Name, Names);
+        var positional = new List<ExpressionAst>();
+        var namedValuesAreLiteral = true;
         string? selected = null;
         var elements = command.CommandElements;
         for (var i = 1; i < elements.Count; i++)
         {
-            if (elements[i] is not CommandParameterAst named ||
-                signature.Aliases.FirstOrDefault(pair => Names.Equals(pair.Key, named.ParameterName) ||
+            if (elements[i] is not CommandParameterAst named)
+            {
+                if (elements[i] is not ExpressionAst expression)
+                {
+                    return null;
+                }
+                positional.Add(expression);
+                continue;
+            }
+
+            if (signature.Aliases.FirstOrDefault(pair => Names.Equals(pair.Key, named.ParameterName) ||
                     pair.Value.Contains(named.ParameterName, Names)).Key is not { } canonical ||
                 !bound.Add(canonical))
             {
@@ -175,11 +186,55 @@ internal static class DraftEnumValueCompletion
             {
                 selected = canonical;
             }
+            namedValuesAreLiteral &= value is null || IsLiteralArgument(value);
         }
 
-        return selected is not null && signature.Sets.Any(set => bound.All(name =>
-            set.Parameters.Any(parameter => Names.Equals(parameter.Name, name)))) ? selected : null;
+        var compatible = signature.Sets.Where(set => bound.All(name =>
+            set.Parameters.Any(parameter => Names.Equals(parameter.Name, name))));
+        if (selected is not null)
+        {
+            return positional.Count == 0 && compatible.Any() ? selected : null;
+        }
+
+        var ordinal = positional.FindIndex(value => ReferenceEquals(value, target));
+        if (ordinal < 0 || !signature.CanProveExplicitPositions || !namedValuesAreLiteral ||
+            command.Parent is not PipelineAst pipeline || !ReferenceEquals(pipeline.PipelineElements[0], command) ||
+            !positional.All(IsLiteralArgument))
+        {
+            return null;
+        }
+
+        (string Name, int? Position)[]? agreed = null;
+        foreach (var set in compatible)
+        {
+            // Missing position numbers consume no arguments. Require every
+            // name-compatible set to map the entire supplied sequence the same
+            // way; never use defaults or value coercion to choose a set.
+            var slots = set.Parameters.Where(parameter => parameter.Position is not null && !bound.Contains(parameter.Name))
+                .OrderBy(static parameter => parameter.Position).Take(positional.Count).ToArray();
+            if (slots.Length != positional.Count || slots.Any(static parameter => parameter.TypeName == nameof(SwitchParameter)))
+            {
+                return null;
+            }
+
+            var mapping = slots.Select(static parameter => (parameter.Name, parameter.Position)).ToArray();
+            if (agreed is not null && !agreed.SequenceEqual(mapping))
+            {
+                return null;
+            }
+            agreed = mapping;
+        }
+        return agreed?[ordinal].Name;
     }
+
+    private static bool IsLiteralArgument(ExpressionAst expression) => expression is ArrayLiteralAst array
+        ? array.Elements.All(IsScalarLiteral) : IsScalarLiteral(expression);
+
+    private static bool IsScalarLiteral(ExpressionAst expression) =>
+        expression is ConstantExpressionAst ||
+        expression is VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } constant &&
+        (Names.Equals(constant.VariablePath.UserPath, "true") || Names.Equals(constant.VariablePath.UserPath, "false") ||
+            Names.Equals(constant.VariablePath.UserPath, "null"));
 
     private static char? GetLiteralQuote(StringConstantExpressionAst literal)
     {
