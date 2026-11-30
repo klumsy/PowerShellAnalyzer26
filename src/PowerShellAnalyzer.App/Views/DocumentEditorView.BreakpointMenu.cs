@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.Editor;
@@ -72,7 +73,6 @@ public partial class DocumentEditorView
 
         async Task ResolveAndOpenAsync()
         {
-            // Parsing can consult PowerShell's module resolver (e.g. for "using module").
             var target = await Task.Run(() => EditorBreakpointTarget.Resolve(text, offset, atCaret: pointer is null));
             if (target is null || request != _breakpointMenuRequest || !ReferenceEquals(version, Editor.Document.Version) ||
                 !ReferenceEquals(topLevel, TopLevel.GetTopLevel(this)) || !IsEffectivelyVisible || !IsCurrentContext() ||
@@ -101,6 +101,22 @@ public partial class DocumentEditorView
                 PlacementRect = new Rect(Math.Clamp(anchor.X, 0, textView.Bounds.Width),
                     Math.Clamp(anchor.Y, 0, textView.Bounds.Height), 0, 0)
             };
+            if (target.Kind == BreakpointKind.Command && CanRequestDotSourcedDefinition(owner, document))
+            {
+                var definition = new MenuItem
+                {
+                    Header = "Go to Dot-Sourced Definition",
+                    InputGesture = new KeyGesture(Key.F12, KeyModifiers.Alt)
+                };
+                definition.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) && Editor.CaretOffset == caret)
+                    {
+                        _ = GoToDotSourcedDefinitionAsync(offset);
+                    }
+                }, DispatcherPriority.Input);
+                menu.Items.Add(definition);
+            }
             menu.Closed += (_, _) => textView.ClearValue(ContextMenuProperty);
             textView.ContextMenu = menu;
             menu.Open(textView);

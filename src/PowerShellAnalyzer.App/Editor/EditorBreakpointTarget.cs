@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.App.Editor;
 
@@ -13,7 +14,10 @@ internal sealed record EditorBreakpointTarget(BreakpointKind Kind, string Target
             return null;
         }
 
-        var script = Parser.ParseInput(text, out var tokens, out _);
+        if (PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out _) is not { } script)
+        {
+            return null;
+        }
         // Use outer tokens so neither variable reads nor commands inside strings become targets.
         var token = tokens.FirstOrDefault(token => token.Kind is not (TokenKind.NewLine or TokenKind.EndOfInput) &&
             token.Extent.StartOffset <= offset && offset < token.Extent.EndOffset);

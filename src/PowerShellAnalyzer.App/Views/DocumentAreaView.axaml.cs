@@ -154,6 +154,17 @@ public partial class DocumentAreaView : UserControl
 
     public bool ActiveEditorHasFocus() => GetActiveEditorView()?.IsEditorFocused == true;
 
+    internal void RevealDefinition(DocumentTabViewModel document, int offset, Func<bool> isCurrent)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (isCurrent() && GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
+            {
+                editor.FocusDefinition(offset);
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
     public void UndoActiveEditor() => GetActiveEditorView()?.Undo();
 
     public void RedoActiveEditor() => GetActiveEditorView()?.Redo();

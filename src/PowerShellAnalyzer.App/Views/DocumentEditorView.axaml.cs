@@ -552,7 +552,8 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!Editor.TextArea.IsFocused || TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
+        if (!Editor.TextArea.IsFocused || TryHandleDotSourcedDefinitionKey(e) ||
+            TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
             return;
         }

@@ -35,6 +35,10 @@ public interface IPowerShellSession : IAsyncDisposable
         string scriptText, int hoverOffset, CancellationToken cancellationToken = default) =>
         Task.FromResult<string?>(null);
 
+    Task<DotSourcedDefinitionLocation?> GetDotSourcedDefinitionAsync(
+        DotSourcedDefinitionRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult<DotSourcedDefinitionLocation?>(null);
+
     Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);
