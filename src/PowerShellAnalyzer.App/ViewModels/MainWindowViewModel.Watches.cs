@@ -123,6 +123,63 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    private RunspaceTabViewModel? GetLocalWatchOwner(DebuggerVariableViewModel? local) =>
+        local is not null && !string.IsNullOrWhiteSpace(local.Name) && !local.Name.Any(static c => c == ':' || char.IsControl(c)) &&
+        SelectedRunspace is { IsDebuggerStopped: true, IsApplyingDebuggerStop: false, IsWatchResumePending: false,
+            IsApplyingDebuggerLocalProjection: false, PendingDebuggerCommand: null,
+            CurrentDebuggerStop: { StopId: > 0, IsAttachedRunspace: false },
+            SelectedCallStackFrame: { IsHostInfrastructure: false } frame } runspace &&
+        ReferenceEquals(runspace.SelectedDebuggerLocal, local) && runspace.DebuggerLocalRows.Contains(local) &&
+        frame.FrameInfo.Locals.Any(variable => ReferenceEquals(variable, local.VariableInfo)) ? runspace : null;
+
+    private void AddLocalToWatch(DebuggerVariableViewModel? local)
+    {
+        if (local is null || GetLocalWatchOwner(local) is not { } runspace)
+        {
+            return;
+        }
+
+        var name = local.Name;
+        // Quote a literal variable name, never a provider or scoped variable path.
+        var braced = "${" + name.Replace("`", "``").Replace("{", "`{").Replace("}", "`}") + "}";
+        var expression = name.All(static c => char.IsLetterOrDigit(c) || c == '_') ? "$" + name : braced;
+        var entry = runspace.WatchEntries.FirstOrDefault(watch =>
+            string.Equals(watch.Expression, expression, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(watch.Expression, braced, StringComparison.OrdinalIgnoreCase));
+        if (entry is not null)
+        {
+            if (runspace.EditingWatchEntry is null)
+            {
+                runspace.SelectedWatchEntry = entry;
+            }
+            SetWatchStatus(runspace, $"Already watching {entry.Expression}.");
+            return;
+        }
+
+        // Seed with display text only. The ordinary Watch refresh owns all later reads.
+        var context = WatchContext.Capture(runspace);
+        entry = new DebuggerWatchEntryViewModel(expression)
+        {
+            EvaluationState = DebuggerWatchEvaluationState.Ready,
+            EvaluationSource = context.Source,
+            Status = "Ready",
+            TypeName = local.TypeName,
+            DisplayValue = local.VariableInfo.IsTypeOnly ? $"<{local.TypeName}>" : local.DisplayValue,
+            FrameDisplay = context.FrameDisplay,
+            LastUpdatedFrame = context.FrameDisplay,
+            LastUpdatedFrameIndex = context.FrameIndex,
+            CanEvaluateInDebugger = true,
+            CanEvaluateInRunspace = false
+        };
+        entry.RememberCapture();
+        runspace.WatchEntries.Add(entry);
+        if (runspace.EditingWatchEntry is null)
+        {
+            runspace.SelectedWatchEntry = entry;
+        }
+        SetWatchStatus(runspace, $"Added {expression} to Watch from Locals.");
+    }
+
     private Task EvaluateWatchExpressionAsync() =>
         Dispatcher.UIThread.InvokeAsync(() => EvaluateWatchInputAsync(evaluateLive: false));
 

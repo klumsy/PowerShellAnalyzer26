@@ -138,6 +138,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ShowNextStatementAsync, CanShowNextStatement, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         DetachDebuggerCommand = new AsyncRelayCommand(DetachDebuggerAsync, CanDetachDebugger);
         EvaluateWatchExpressionCommand = new AsyncRelayCommand(EvaluateWatchExpressionAsync, CanAddOrUpdateWatchExpression);
+        AddLocalToWatchCommand = new RelayCommand<DebuggerVariableViewModel?>(AddLocalToWatch, local => GetLocalWatchOwner(local) is not null);
         EvaluateWatchNowCommand = new AsyncRelayCommand(EvaluateWatchExpressionNowAsync, CanEvaluateWatchNow);
         TogglePinWatchEntryCommand = new RelayCommand<DebuggerWatchEntryViewModel?>(TogglePinWatchEntry);
         RefreshWatchEntryCommand = new AsyncRelayCommand<DebuggerWatchEntryViewModel?>(RefreshWatchEntryAsync);
@@ -245,6 +246,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand DetachDebuggerCommand { get; }
 
     public IAsyncRelayCommand EvaluateWatchExpressionCommand { get; }
+
+    public IRelayCommand<DebuggerVariableViewModel?> AddLocalToWatchCommand { get; }
 
     public IAsyncRelayCommand EvaluateWatchNowCommand { get; }
 
@@ -644,6 +647,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedDebuggerLocal))
             {
                 UpdateInspectorFromDebuggerLocal(runspace);
+                AddLocalToWatchCommand.NotifyCanExecuteChanged();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWatchEntry))
             {
@@ -720,6 +724,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 nameof(RunspaceTabViewModel.PendingDebuggerCommand))
             {
                 ShowNextStatementCommand.NotifyCanExecuteChanged();
+                AddLocalToWatchCommand.NotifyCanExecuteChanged();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.WatchExpressionInput))
             {
@@ -2635,6 +2640,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ShowNextStatementCommand.NotifyCanExecuteChanged();
         DetachDebuggerCommand.NotifyCanExecuteChanged();
         EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
+        AddLocalToWatchCommand.NotifyCanExecuteChanged();
         EvaluateWatchNowCommand.NotifyCanExecuteChanged();
         RemoveWatchExpressionCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanOpenQuickWatch));

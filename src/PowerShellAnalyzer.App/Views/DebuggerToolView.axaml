@@ -259,7 +259,7 @@
                 </Button>
               </Grid>
             </Border>
-            <Grid x:Name="DebuggerLocalFilters" Margin="6,0" ColumnDefinitions="*,Auto" ColumnSpacing="4"
+            <Grid x:Name="DebuggerLocalFilters" Margin="6,0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4"
                   IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}">
               <TextBox x:Name="DebuggerLocalFilterBox" Classes="workbench-input"
                        Text="{Binding SelectedRunspace.DebuggerLocalFilter, Mode=TwoWay}"
@@ -270,6 +270,11 @@
                             Content="Changed" VerticalAlignment="Center"
                             AutomationProperties.Name="Show only new or changed locals"
                             ToolTip.Tip="Show only locals that are new or changed since the previous stop"/>
+              <Button Grid.Column="2" x:Name="AddLocalToWatchButton" Classes="workbench toolbar" VerticalAlignment="Center"
+                      Content="+ Watch" AutomationProperties.Name="Add selected local to Watch"
+                      ToolTip.Tip="Add the selected local to Watch without evaluating it"
+                      Command="{Binding AddLocalToWatchCommand}"
+                      CommandParameter="{Binding SelectedRunspace.SelectedDebuggerLocal}"/>
             </Grid>
             <TextBlock x:Name="NoMatchingDebuggerLocals" Margin="8,1" Classes="debugger-detail"
                        Text="No matching locals." TextWrapping="Wrap"
