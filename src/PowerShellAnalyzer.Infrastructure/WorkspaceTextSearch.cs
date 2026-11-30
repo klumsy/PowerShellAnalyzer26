@@ -21,14 +21,22 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     };
     private readonly SemaphoreSlim _scanSlots = new(2, 2);
 
-    public async Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, string? folder = null)
+    public Task<IWorkspaceFolderSearchRoot?> CaptureFolderSearchRootAsync(string root, CancellationToken cancellationToken) =>
+        Task.Run<IWorkspaceFolderSearchRoot?>(() => DarwinWorkspaceSearchAnchor.Capture(root, cancellationToken) is { } anchor
+            ? new AnchoredSearch(this, Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), anchor) : null, cancellationToken);
+
+    public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) =>
+        FindCoreAsync(root, query, matchCase, openBuffers, cancellationToken, null, null);
+
+    private async Task<WorkspaceTextSearchResults> FindCoreAsync(string root, string query, bool matchCase,
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, DarwinWorkspaceSearchAnchor? anchor, string? folder)
     {
         await _scanSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             return await Task.Run(() => SearchAsync(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), query,
-                matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, openBuffers, cancellationToken, folder), cancellationToken).ConfigureAwait(false);
+                matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, openBuffers, cancellationToken, anchor, folder), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -42,47 +50,38 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             : null, cancellationToken);
 
     private static async Task<WorkspaceTextSearchResults> SearchAsync(string root, string query, StringComparison comparison,
-        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, string? folder)
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, DarwinWorkspaceSearchAnchor? anchor, string? folder)
     {
         if (query.Length > 256 || string.IsNullOrWhiteSpace(query) || query.Contains('\r') || query.Contains('\n'))
         {
             return new([], false, false, 0);
         }
 
-        if (folder is not null)
-        {
-            if (!Path.IsPathFullyQualified(folder))
-            {
-                throw new ArgumentException("A search folder must be an absolute path.", nameof(folder));
-            }
-            folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-            if (WorkspaceFileDiscovery.GetDescendantRelativePath(root, folder) is not { } relative ||
-                relative.Split(Path.DirectorySeparatorChar).Any(IgnoredDirectories.Contains))
-            {
-                throw new IOException("The selected folder is outside the workspace or excluded from workspace search.");
-            }
-        }
-
-        var indexed = WorkspaceFileDiscovery.Scan(root, cancellationToken,
-            directory => !IgnoredDirectories.Contains(directory), IsSupported, folderScope: folder);
+        anchor?.CheckCurrent(cancellationToken);
+        var indexed = anchor is null
+            ? WorkspaceFileDiscovery.Scan(root, cancellationToken, directory => !IgnoredDirectories.Contains(directory), IsSupported)
+            : anchor.Scan(folder!, directory => !IgnoredDirectories.Contains(directory), IsSupported, cancellationToken);
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var sources = indexed.Files.ToDictionary(file => file.FullPath,
             file => (file.RelativePath, Buffer: (WorkspaceTextBuffer?)null), pathComparer);
         foreach (var open in openBuffers)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var relative = folder is null ? Path.GetRelativePath(root, open.FullPath) :
-                WorkspaceFileDiscovery.GetDescendantRelativePath(folder, open.FullPath);
+            var fromRoot = anchor?.GetRelativePath(open.FullPath);
+            var relative = anchor is null ? Path.GetRelativePath(root, open.FullPath) : RelativeToScope(folder!, fromRoot);
             if (relative is null) continue;
+            // Alias-bound tabs have no saved file identity and cannot supply a scoped snapshot.
+            if (anchor is not null && !string.Equals(Path.GetFullPath(open.FullPath), anchor.GetCanonicalPath(fromRoot!), StringComparison.Ordinal))
+                continue;
             var segments = relative.Split(Path.DirectorySeparatorChar);
             if (Path.IsPathRooted(relative) || segments[0] is "." or ".." || !IsSupported(relative) ||
-                segments.SkipLast(1).Any(IgnoredDirectories.Contains) ||
-                folder is not null && !WorkspaceFileDiscovery.CanOpen(root, open.FullPath, cancellationToken))
+                segments.SkipLast(1).Any(IgnoredDirectories.Contains))
             {
                 continue;
             }
 
-            sources[open.FullPath] = (relative.Replace(Path.DirectorySeparatorChar, '/'), open);
+            var path = anchor is null ? open.FullPath : Path.Combine(root, fromRoot!);
+            sources[path] = (relative.Replace(Path.DirectorySeparatorChar, '/'), open);
         }
 
         var matches = new List<WorkspaceTextMatch>();
@@ -100,10 +99,17 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                 break;
             }
 
+            var disk = openBuffer is null || anchor is not null
+                ? await ReadDiskSourceAsync(root, path, buffer, cancellationToken, anchor).ConfigureAwait(false) : default;
+            scannedBytes += disk.BytesRead;
+            // A clean buffer can itself be stale. Check the whole saved baseline, not just the matching line.
+            var eligibleBuffer = anchor is null || disk.Text is not null &&
+                string.Equals(disk.Text, openBuffer?.SavedText ?? (openBuffer?.IsDirty == false ? openBuffer.Text : null), StringComparison.Ordinal)
+                ? openBuffer : null;
             string? text;
-            if (openBuffer is not null)
+            if (eligibleBuffer is not null)
             {
-                text = openBuffer.Text;
+                text = eligibleBuffer.Text;
                 if (text.Length > WorkspaceTextMatch.MaxSourceCharacters)
                 {
                     skipped++;
@@ -113,9 +119,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             }
             else
             {
-                var candidate = await ReadDiskSourceAsync(root, path, buffer, cancellationToken).ConfigureAwait(false);
-                text = candidate.Text;
-                scannedBytes += candidate.BytesRead;
+                text = disk.Text;
             }
 
             if (text is null || text.Contains('\0'))
@@ -141,6 +145,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                 {
                     if (matches.Count == MaxMatches)
                     {
+                        anchor?.CheckCurrent(cancellationToken);
                         return new(matches, true, scanLimit, skipped);
                     }
 
@@ -151,31 +156,35 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                     if (previewEnd < line.Length && char.IsLowSurrogate(line[previewEnd])) previewEnd++;
                     matches.Add(new(path, relative, lineNumber, index + 1, line,
                         (previewStart > 0 ? "\u2026" : "") + line[previewStart..index], line[index..next],
-                        line[next..previewEnd] + (previewEnd < line.Length ? "\u2026" : ""), openBuffer is not null, openBuffer?.IsDirty == true));
+                        line[next..previewEnd] + (previewEnd < line.Length ? "\u2026" : ""), eligibleBuffer is not null,
+                        eligibleBuffer?.IsDirty == true, anchor is not null ? eligibleBuffer : null));
                 }
             }
         }
 
+        anchor?.CheckCurrent(cancellationToken);
         return new(matches, false, scanLimit, skipped);
     }
 
     private static async Task<(string? Text, int BytesRead)> ReadDiskSourceAsync(string root, string path, byte[] buffer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, DarwinWorkspaceSearchAnchor? anchor = null)
     {
         var read = 0;
         try
         {
-            await using var stream = OpenDiskSource(root, path, cancellationToken);
+            var relative = anchor?.GetRelativePath(path);
+            await using var stream = anchor is null ? OpenDiskSource(root, path, cancellationToken) :
+                relative is not null ? anchor.OpenRead(relative, cancellationToken) : null;
             if (stream is null || !stream.CanSeek)
             {
                 return default;
             }
             var length = stream.Length;
-            if (length == 0) return (string.Empty, 0);
+            if (length == 0 && anchor is null) return (string.Empty, 0);
             if (length > MaxFileBytes) return default;
 
             read = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, cancellationToken).ConfigureAwait(false);
-            if (read > MaxFileBytes) return (null, read);
+            if (read > MaxFileBytes || anchor is not null && !anchor.IsVisibleFile(stream, relative!)) return (null, read);
 
             using var reader = new StreamReader(new MemoryStream(buffer, 0, read), new UTF8Encoding(false, true));
             var text = reader.ReadToEnd();
@@ -202,4 +211,34 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     }
 
     private static bool IsSupported(string path) => SearchExtensions.Contains(Path.GetExtension(path));
+
+    private static string? RelativeToScope(string folder, string? relative) =>
+        relative is not null && relative.Length > folder.Length + 1 && relative[folder.Length] == '/' &&
+        relative.StartsWith(folder, StringComparison.Ordinal) ? relative[(folder.Length + 1)..] : null;
+
+    private sealed class AnchoredSearch(WorkspaceTextSearch owner, string root, DarwinWorkspaceSearchAnchor anchor) : IWorkspaceFolderSearchRoot
+    {
+        public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken token) =>
+            owner.FindCoreAsync(root, query, matchCase, openBuffers, token, anchor, Scope(folder));
+
+        public Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string path, CancellationToken token) => Task.Run(async () =>
+        {
+            var relative = anchor.GetRelativePath(path);
+            if (RelativeToScope(Scope(folder), relative) is not { } scoped || !IsSupported(scoped) ||
+                scoped.Split('/').SkipLast(1).Any(IgnoredDirectories.Contains))
+                return null;
+            anchor.CheckCurrent(token);
+            var (text, _) = await ReadDiskSourceAsync(root, path, new byte[MaxFileBytes + 1], token, anchor).ConfigureAwait(false);
+            anchor.CheckCurrent(token);
+            return text is null ? null : new WorkspaceFolderTextSource(anchor.GetCanonicalPath(relative!), text);
+        }, token);
+
+        private string Scope(string folder) =>
+            anchor.GetRelativePath(Path.TrimEndingDirectorySeparator(folder)) is { } relative &&
+            !relative.Split('/').Any(IgnoredDirectories.Contains) ? relative :
+            throw new IOException("The selected folder is outside the workspace or excluded from workspace search.");
+
+        public void Dispose() => anchor.Dispose();
+    }
 }

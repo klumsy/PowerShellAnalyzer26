@@ -1,25 +1,25 @@
-using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class WorkspaceTextSearchViewModel : ViewModelBase
 {
-    private readonly IWorkspaceTextSearch _textSearch;
+    private readonly Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> _find;
     private readonly Func<bool> _isCurrent;
     private readonly Func<IReadOnlyList<WorkspaceTextBuffer>> _captureOpenBuffers;
-    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<bool>> _open;
+    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>> _open;
     private CancellationTokenSource? _search;
+    private CancellationTokenSource? _opening;
     private string _query = string.Empty;
     private bool _matchCase;
-    private bool _isOpening;
     private bool _hasSearched;
     private string _status;
     private WorkspaceTextMatch? _selectedMatch;
     private IReadOnlyList<WorkspaceTextMatch> _matches = [];
 
-    internal WorkspaceTextSearchViewModel(string root, string? folder, IWorkspaceTextSearch textSearch, Func<bool> isCurrent,
-        Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers, Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<bool>> open)
+    internal WorkspaceTextSearchViewModel(string root, string? folder,
+        Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> find, Func<bool> isCurrent,
+        Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers, Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>> open)
     {
         Root = root;
         Folder = folder;
@@ -27,7 +27,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
         ScopeName = folder is null ? (name.Length == 0 ? root : name) : Path.GetRelativePath(root, folder);
         _status = $"Search PowerShell, XML, JSON, Markdown and text files in this {ScopeKind}.";
-        _textSearch = textSearch;
+        _find = find;
         _isCurrent = isCurrent;
         _captureOpenBuffers = captureOpenBuffers;
         _open = open;
@@ -61,7 +61,11 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         get => _selectedMatch;
         set
         {
-            if (SetProperty(ref _selectedMatch, value)) OnPropertyChanged(nameof(CanOpen));
+            if (SetProperty(ref _selectedMatch, value))
+            {
+                RetireOpen();
+                OnPropertyChanged(nameof(CanOpen));
+            }
         }
     }
     public IReadOnlyList<WorkspaceTextMatch> Matches
@@ -74,8 +78,8 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         get => _status;
         private set => SetProperty(ref _status, value);
     }
-    public bool CanSearch => !_isOpening && _search is null && Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
-    public bool CanOpen => !_isOpening && SelectedMatch is { } match && ContainsExactMatch(match);
+    public bool CanSearch => _opening is null && _search is null && Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
+    public bool CanOpen => _opening is null && SelectedMatch is { } match && ContainsExactMatch(match);
     internal bool HasSearched => _hasSearched;
     internal bool IsCurrent => _isCurrent();
     internal bool ContainsExactMatch(WorkspaceTextMatch match) => Matches.Any(candidate => ReferenceEquals(candidate, match));
@@ -93,7 +97,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanSearch));
         try
         {
-            var result = await _textSearch.FindAsync(Root, Query, MatchCase, _captureOpenBuffers(), request.Token, Folder);
+            var result = await _find(Query, MatchCase, _captureOpenBuffers(), request.Token);
             if (Ready())
             {
                 Matches = result.Matches;
@@ -128,7 +132,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         bool Ready() => ReferenceEquals(_search, request) && !request.IsCancellationRequested && IsCurrent;
     }
 
-    internal async Task<WorkspaceTextMatch?> OpenSelectedAsync(CancellationToken lifetime)
+    internal async Task<WorkspaceTextSearchActivation?> OpenSelectedAsync(CancellationToken lifetime)
     {
         if (!IsCurrent || lifetime.IsCancellationRequested || !CanOpen || SelectedMatch is not { } match)
         {
@@ -136,15 +140,17 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         }
 
         var resultSet = Matches;
-        _isOpening = true;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        _opening = request;
         OnPropertyChanged(nameof(CanOpen));
         OnPropertyChanged(nameof(CanSearch));
         try
         {
-            if (await _open(match, RequestIsCurrent, lifetime) && RequestIsCurrent()) return match;
+            if (await _open(match, RequestIsCurrent, request.Token) is { } document && RequestIsCurrent())
+                return new(match, document, document.SourcePath);
             if (RequestIsCurrent()) Status = "That line changed or is unavailable. Search again to update the results.";
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
@@ -153,13 +159,16 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         }
         finally
         {
-            _isOpening = false;
-            OnPropertyChanged(nameof(CanOpen));
-            OnPropertyChanged(nameof(CanSearch));
+            if (ReferenceEquals(_opening, request))
+            {
+                _opening = null;
+                OnPropertyChanged(nameof(CanOpen));
+                OnPropertyChanged(nameof(CanSearch));
+            }
         }
         return null;
 
-        bool RequestIsCurrent() => !lifetime.IsCancellationRequested && IsCurrent && ReferenceEquals(resultSet, Matches) &&
+        bool RequestIsCurrent() => ReferenceEquals(_opening, request) && !request.IsCancellationRequested && IsCurrent && ReferenceEquals(resultSet, Matches) &&
             ReferenceEquals(match, SelectedMatch);
     }
 
@@ -168,10 +177,21 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         var old = _search;
         _search = null;
         old?.Cancel();
+        RetireOpen();
         _hasSearched = false;
         SelectedMatch = null;
         Matches = [];
         Status = $"Press Enter or Search to scan the {ScopeKind}.";
         OnPropertyChanged(nameof(CanSearch));
     }
+
+    private void RetireOpen()
+    {
+        if (_opening is not { } old) return;
+        _opening = null;
+        old.Cancel();
+        OnPropertyChanged(nameof(CanSearch));
+    }
 }
+
+internal sealed record WorkspaceTextSearchActivation(WorkspaceTextMatch Match, DocumentTabViewModel Document, string? SourcePath);

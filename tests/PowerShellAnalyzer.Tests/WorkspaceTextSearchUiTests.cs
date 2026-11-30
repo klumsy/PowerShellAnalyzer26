@@ -197,7 +197,7 @@ public sealed class WorkspaceTextSearchUiTests
         public List<Request> Requests { get; } = [];
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase, IReadOnlyList<WorkspaceTextBuffer> openBuffers,
-            CancellationToken cancellationToken, string? folder = null)
+            CancellationToken cancellationToken)
         {
             var request = new Request(root, query, cancellationToken);
             Requests.Add(request);

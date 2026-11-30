@@ -2,7 +2,6 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
-using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -48,10 +47,10 @@ public partial class MainWindow
             row.DataContextChanged += OnOriginDataContextChanged;
         }
 
-        WorkspaceTextMatch? match;
+        WorkspaceTextSearchActivation? activation;
         try
         {
-            match = await window.ShowDialog<WorkspaceTextMatch?>(this);
+            activation = await window.ShowDialog<WorkspaceTextSearchActivation?>(this);
         }
         finally
         {
@@ -67,7 +66,6 @@ public partial class MainWindow
         }
 
         _workspaceTextSearchWindow = null;
-        var document = viewModel.SelectedDocument;
         Dispatcher.UIThread.Post(() =>
         {
             if (_workspaceTextSearchWindow is not null || !IsVisible || !ReferenceEquals(DataContext, viewModel) || !search.IsCurrent)
@@ -75,11 +73,9 @@ public partial class MainWindow
                 return;
             }
 
-            if (match is not null)
+            if (activation is { Match: var match, Document: var document })
             {
-                if (document?.SourcePath is { } path && ReferenceEquals(viewModel.SelectedDocument, document) &&
-                    string.Equals(Path.GetFullPath(path), Path.GetFullPath(match.FullPath),
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                if (ReferenceEquals(viewModel.SelectedDocument, document) && document.SourcePath == activation.SourcePath &&
                     match.LocateIn(document.Text) is { } offset)
                 {
                     DocumentArea.FocusActiveSearchMatch(document, offset, match.MatchedText.Length);

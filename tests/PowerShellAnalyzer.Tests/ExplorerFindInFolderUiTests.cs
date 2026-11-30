@@ -20,6 +20,8 @@ public sealed class ExplorerFindInFolderUiTests
     [InlineData(true)]
     public async Task DirectoryMenuFindsOnlyDescendantsAndOpensTheExactMatch(bool pointer)
     {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+
         var token = TestContext.Current.CancellationToken;
         using var files = new Folders();
         var draftPath = files.Write("scripts/target/match.ps1", "# on disk");
@@ -168,7 +170,7 @@ public sealed class ExplorerFindInFolderUiTests
     [AvaloniaFact]
     public async Task OpenBufferCannotBypassPathValidationWhenItsFileBecomesALink()
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
 
         var token = TestContext.Current.CancellationToken;
         using var files = new Folders();
@@ -190,10 +192,202 @@ public sealed class ExplorerFindInFolderUiTests
         File.Delete(file);
         File.CreateSymbolicLink(file, external);
         Press(search, Key.Enter, PhysicalKey.Enter);
-        var status = UiTestHost.FindRequiredDescendant<TextBlock>(search, "WorkspaceSearchStatus");
-        await UiTestHost.WaitForAsync(() => status.Text?.StartsWith("That line changed", StringComparison.Ordinal) == true);
+        await WaitForStatusAsync(search, "That line changed");
         Assert.True(search.IsVisible);
         Assert.Same(original, vm.SelectedDocument);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IntermediateAliasRetargetCannotReadOrOpenTheOtherWorkspace(bool pivotAfterResults)
+    {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        files.Write("A/work/target/match.ps1", "# needle\n# belongs to A");
+        files.Write("B/work/target/match.ps1", "# needle\n# belongs to B");
+        var alias = Path.Combine(files.Root, "alias");
+        Directory.CreateSymbolicLink(alias, Path.Combine(files.Root, "A"));
+        var logicalWorkspace = Path.Combine(alias, "work");
+        var logicalFolder = Path.Combine(logicalWorkspace, "target");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(logicalWorkspace, token);
+        var host = shell.Window;
+        var search = await OpenFolderSearchAsync(host, await WaitForRowAsync(host, logicalFolder));
+        if (pivotAfterResults)
+        {
+            Submit(search, "needle");
+            await UiTestHost.WaitForAsync(() => Results(search).ItemCount == 1);
+        }
+
+        File.Delete(alias);
+        Directory.CreateSymbolicLink(alias, Path.Combine(files.Root, "B"));
+        Assert.Equal("# needle\n# belongs to B", await File.ReadAllTextAsync(Path.Combine(logicalFolder, "match.ps1"), token));
+        if (pivotAfterResults)
+        {
+            Press(search, Key.Enter, PhysicalKey.Enter);
+            await WaitForStatusAsync(search, "Could not open the match.");
+        }
+        else
+        {
+            Submit(search, "needle");
+            await WaitForStatusAsync(search, "Could not search the folder.");
+            Assert.Empty(Results(search).Items);
+        }
+        Assert.Contains("no longer identifies the opened folder",
+            UiTestHost.FindRequiredDescendant<TextBlock>(search, "WorkspaceSearchStatus").Text);
+        Assert.True(search.IsVisible);
+        Assert.Same(original, Assert.Single(vm.Documents));
+        Assert.Same(original, vm.SelectedDocument);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AliasedWorkspaceCreatesCanonicalTabsButNeverReusesAnAliasBoundTab(bool alreadyOpen)
+    {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        var canonical = files.Write("A/work/target/match.ps1", "# needle\n# belongs to A");
+        files.Write("B/work/target/match.ps1", "# needle\n# belongs to B");
+        var alias = Path.Combine(files.Root, "alias");
+        Directory.CreateSymbolicLink(alias, Path.Combine(files.Root, "A"));
+        var logicalWorkspace = Path.Combine(alias, "work");
+        var logicalFolder = Path.Combine(logicalWorkspace, "target");
+        var logicalFile = Path.Combine(logicalFolder, "match.ps1");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(logicalWorkspace, token);
+        if (alreadyOpen)
+        {
+            await vm.OpenDocumentFromPathAsync(logicalFile, token);
+            vm.SelectedDocument = original;
+        }
+
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, logicalFolder));
+        Submit(search, "needle");
+        await UiTestHost.WaitForAsync(() => Results(search).SelectedItem is WorkspaceTextMatch { FromOpenBuffer: false });
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        if (alreadyOpen)
+        {
+            await WaitForStatusAsync(search, "That line changed");
+            Assert.Same(original, vm.SelectedDocument);
+            Assert.Contains(vm.Documents, document => document.SourcePath == logicalFile);
+            Assert.DoesNotContain(vm.Documents, document => document.SourcePath == canonical);
+        }
+        else
+        {
+            await UiTestHost.WaitForAsync(() => !search.IsVisible && vm.SelectedDocument?.SourcePath == canonical);
+            File.Delete(alias);
+            Directory.CreateSymbolicLink(alias, Path.Combine(files.Root, "B"));
+            Assert.Equal("# needle\n# belongs to A", await File.ReadAllTextAsync(vm.SelectedDocument!.SourcePath!, token));
+            Assert.Equal("# needle\n# belongs to B", await File.ReadAllTextAsync(logicalFile, token));
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStaleCleanTabCannotTakeAnOtherwiseIdenticalMatchLine(bool changeAfterResults)
+    {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        var file = files.Write("target/match.ps1", "# needle\n# originally loaded");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(file, token);
+        var clean = vm.SelectedDocument!;
+        Assert.False(clean.IsDirty);
+        vm.SelectedDocument = original;
+        if (!changeAfterResults) files.Write("target/match.ps1", "# needle\n# external edit");
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, Path.GetDirectoryName(file)!));
+        Submit(search, "needle");
+        await UiTestHost.WaitForAsync(() => Results(search).SelectedItem is WorkspaceTextMatch);
+        Assert.Equal(changeAfterResults, Assert.IsType<WorkspaceTextMatch>(Results(search).SelectedItem).FromOpenBuffer);
+        if (changeAfterResults) files.Write("target/match.ps1", "# needle\n# external edit");
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        await WaitForStatusAsync(search, "That line changed");
+        Assert.True(search.IsVisible);
+        Assert.Same(original, vm.SelectedDocument);
+        Assert.Equal(2, vm.Documents.Count);
+        Assert.Equal("# needle\n# originally loaded", clean.Text);
+        Assert.False(clean.IsDirty);
+    }
+
+    [AvaloniaFact]
+    public async Task QueryEditCancelsPendingNavigationAndNextOpenWinsWithoutWaitingForOldRead()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        var file = files.Write("target/match.ps1", "# old");
+        var service = new GatedSearch(file);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceTextSearch>(service));
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(files.Root, token);
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, Path.GetDirectoryName(file)!));
+        Submit(search, "old");
+        Assert.Single(service.Scans).Complete();
+        await UiTestHost.WaitForAsync(() => Results(search).ItemCount == 1);
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => service.Reads.Count == 1);
+        var old = Assert.Single(service.Reads);
+
+        UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchQuery").SelectAll();
+        Submit(search, "new");
+        Assert.True(old.Token.IsCancellationRequested);
+        Assert.False(old.Completion.Task.IsCompleted);
+        var newScan = Assert.Single(service.Scans, scan => scan.Query == "new");
+        newScan.Complete();
+        await UiTestHost.WaitForAsync(() => Results(search).SelectedItem is WorkspaceTextMatch { MatchedText: "new" });
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => service.Reads.Count == 2);
+
+        old.Completion.SetResult("# old");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.True(search.IsVisible);
+        Assert.Same(original, Assert.Single(vm.Documents));
+        Assert.False(UiTestHost.FindRequiredDescendant<Button>(search, "WorkspaceSearchOpenButton").IsEnabled);
+        service.Reads[1].Completion.SetResult("# new");
+        await UiTestHost.WaitForAsync(() => !search.IsVisible && vm.SelectedDocument?.SourcePath == file);
+        Assert.Equal("# new", vm.SelectedDocument!.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task MissingNativeAnchorDoesNotOfferAnUnanchoredFolderSearch()
+    {
+        using var files = new Folders();
+        var file = files.Write("target/match.ps1", "# needle");
+        var service = new GatedSearch(file, capture: false);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceTextSearch>(service));
+        var host = shell.Window;
+        await shell.ViewModel.OpenFolderAsync(files.Root, TestContext.Current.CancellationToken);
+        var row = await WaitForRowAsync(host, Path.GetDirectoryName(file)!);
+        Assert.True(row.Focus(NavigationMethod.Directional));
+        Press(host, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => row.ContextMenu?.IsOpen == true);
+        Assert.DoesNotContain(row.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Find in Folder..."));
+        Assert.Empty(service.Scans);
+        Assert.Empty(service.Reads);
+    }
+
+    private static async Task WaitForStatusAsync(Window search, string expected)
+    {
+        var status = UiTestHost.FindRequiredDescendant<TextBlock>(search, "WorkspaceSearchStatus");
+        await UiTestHost.WaitForAsync(() => status.Text?.StartsWith(expected, StringComparison.Ordinal) == true);
     }
 
     private static async Task<TreeViewItem> WaitForRowAsync(Window host, string folder)
@@ -268,7 +462,7 @@ public sealed class ExplorerFindInFolderUiTests
     private sealed class Folders : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("psa-find-folder-");
-        public string Root => _directory.FullName;
+        public string Root => WorkspaceTextSearchTests.CanonicalFixtureRoot(_directory.FullName);
 
         public string Write(string relative, string text)
         {
@@ -281,31 +475,46 @@ public sealed class ExplorerFindInFolderUiTests
         public void Dispose() => _directory.Delete(recursive: true);
     }
 
-    private sealed class GatedSearch(string file) : IWorkspaceTextSearch
+    private sealed class GatedSearch(string file, bool capture = true) : IWorkspaceTextSearch
     {
         public List<Scan> Scans { get; } = [];
         public List<Read> Reads { get; } = [];
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, string? folder = null)
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Folder search must use its captured root.");
+
+        public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Folder navigation must use its captured root.");
+
+        public Task<IWorkspaceFolderSearchRoot?> CaptureFolderSearchRootAsync(string root, CancellationToken cancellationToken) =>
+            Task.FromResult<IWorkspaceFolderSearchRoot?>(capture ? new Anchored(this, root, file) : null);
+
+        private sealed class Anchored(GatedSearch owner, string root, string file) : IWorkspaceFolderSearchRoot
         {
-            var scan = new Scan(root, folder, cancellationToken, file);
-            Scans.Add(scan);
-            return scan.Completion.Task;
+            public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
+                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken)
+            {
+                var scan = new Scan(root, folder, cancellationToken, file, query);
+                owner.Scans.Add(scan);
+                return scan.Completion.Task;
+            }
+
+            public async Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string filePath, CancellationToken cancellationToken)
+            {
+                var read = new Read(root, filePath, cancellationToken);
+                owner.Reads.Add(read);
+                return await read.Completion.Task is { } text ? new(filePath, text) : null;
+            }
+
+            public void Dispose() { }
         }
 
-        public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken)
-        {
-            var read = new Read(root, filePath, cancellationToken);
-            Reads.Add(read);
-            return read.Completion.Task;
-        }
-
-        public sealed record Scan(string Root, string? Folder, CancellationToken Token, string Path)
+        public sealed record Scan(string Root, string Folder, CancellationToken Token, string Path, string Query)
         {
             public TaskCompletionSource<WorkspaceTextSearchResults> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public void Complete() => Completion.SetResult(new(
-                [new(Path, "match.ps1", 1, 3, "# needle", "# ", "needle", "", false)], false, false, 0));
+                [new(Path, "match.ps1", 1, 3, "# " + Query, "# ", Query, "", false)], false, false, 0));
         }
 
         public sealed record Read(string Root, string Path, CancellationToken Token)

@@ -245,7 +245,7 @@ public partial class WorkbenchSidebarView : UserControl
             actions.Add(newScript);
         }
 
-        if (item.IsDirectory && topLevel is MainWindow window)
+        if (item.IsDirectory && viewModel.CanFindInExplorerFolder && topLevel is MainWindow window)
         {
             var find = new MenuItem { Header = "Find in Folder..." };
             find.Click += async (_, _) =>
