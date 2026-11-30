@@ -17,8 +17,6 @@ public partial class InspectorToolView : UserControl
     public InspectorToolView()
     {
         InitializeComponent();
-        AttachedToVisualTree += OnAttachedToVisualTree;
-        DetachedFromVisualTree += OnDetachedFromVisualTree;
     }
 
     public double NameColumnWidth
@@ -27,31 +25,22 @@ public partial class InspectorToolView : UserControl
         set => SetValue(NameColumnWidthProperty, value);
     }
 
-    private void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        InspectorPropertyGridHost.SizeChanged += OnInspectorPropertyGridHostSizeChanged;
-        UpdateAdaptiveNameWidth();
-    }
-
-    private void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        InspectorPropertyGridHost.SizeChanged -= OnInspectorPropertyGridHostSizeChanged;
-    }
-
     private void OnInspectorPropertyGridHostSizeChanged(object? sender, SizeChangedEventArgs e)
     {
-        UpdateAdaptiveNameWidth();
+        NameColumnWidth = Math.Round(Math.Min(e.NewSize.Width * 0.4d, 210d), MidpointRounding.AwayFromZero);
     }
 
-    private void UpdateAdaptiveNameWidth()
+    private void OnInspectorDetailsToggleIsCheckedChanged(object? sender, RoutedEventArgs e)
     {
-        var availableWidth = InspectorPropertyGridHost.Bounds.Width;
-        if (availableWidth <= 0)
+        if (e.Source != InspectorDetailsToggle)
         {
             return;
         }
 
-        NameColumnWidth = Math.Round(Math.Clamp((availableWidth - 12d) * 0.36d, 96d, 210d), MidpointRounding.AwayFromZero);
+        // Invisible children do not collapse a star-sized row.
+        InspectorLayoutGrid.RowDefinitions[3].Height = InspectorDetailsToggle.IsChecked == true
+            ? new GridLength(1, GridUnitType.Star)
+            : new GridLength(0);
     }
 
     private void OnInspectorValueCellDoubleTapped(object? sender, TappedEventArgs e)

@@ -22,45 +22,30 @@
         </TabControl.Styles>
         <TabControl.ItemTemplate>
           <DataTemplate x:DataType="vm:DocumentTabViewModel">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto"
-                  ColumnSpacing="4"
+            <Grid ColumnDefinitions="*,Auto"
+                  ColumnSpacing="5"
                   Width="152"
-                        ToolTip.Tip="{Binding StateSummary}">
-              <TextBlock Text="!"
-                         Foreground="#F59E0B"
-                         FontWeight="Bold"
-                         IsVisible="{Binding HasParseIssues}"/>
-              <TextBlock Text="●"
-                         Grid.Column="1"
-                         Foreground="#EF4444"
-                         FontWeight="Bold"
-                         IsVisible="{Binding HasBreakpoints}"/>
-              <TextBlock Text="◆"
-                         Grid.Column="2"
-                         Foreground="#3B82F6"
-                         FontWeight="Bold"
-                         IsVisible="{Binding HasBookmarks}"/>
-              <TextBlock Text="▶"
-                         Grid.Column="3"
-                         Foreground="#22C55E"
-                         FontWeight="Bold"
-                         IsVisible="{Binding HasCurrentExecutionLine}"/>
-              <TextBlock Grid.Column="4"
-                         Text="{Binding DisplayTitle}"
-                         FontSize="11.5"
-                         TextTrimming="CharacterEllipsis"
-                         ToolTip.Tip="{Binding Title}"/>
-              <Button Grid.Column="5"
-                      Name="DocumentCloseButton"
-                      Classes="workbench icon"
-                      MinWidth="16"
-                      MinHeight="16"
-                      Padding="0"
-                      Margin="2,0,0,0"
-                      VerticalAlignment="Center"
-                      Content="×"
-                      Command="{ReflectionBinding DataContext.CloseDocumentCommand, RelativeSource={RelativeSource AncestorType=views:DocumentAreaView}}"
-                      CommandParameter="{Binding}"/>
+                  ToolTip.Tip="{Binding StateSummary}">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                  <TextBlock Text="!" Foreground="#F59E0B" FontWeight="Bold" IsVisible="{Binding HasParseIssues}"/>
+                  <TextBlock Text="●" Foreground="#EF4444" FontWeight="Bold" IsVisible="{Binding HasBreakpoints}"/>
+                  <TextBlock Text="◆" Foreground="#60A5FA" FontWeight="Bold" IsVisible="{Binding HasBookmarks}"/>
+                  <TextBlock Text="▶" Foreground="#22C55E" FontWeight="Bold" IsVisible="{Binding HasCurrentExecutionLine}"/>
+                </StackPanel>
+                <TextBlock Name="DocumentTabTitle" Text="{Binding Title}" FontSize="11.5"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
+              </DockPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Ellipse Name="DocumentTabDirtyMark" Width="6" Height="6" Fill="#F5C171"
+                         VerticalAlignment="Center" IsVisible="{Binding IsDirty}"
+                         AutomationProperties.Name="Unsaved changes" ToolTip.Tip="Unsaved changes"/>
+                <Button Name="DocumentCloseButton" Classes="workbench icon" MinWidth="16" MinHeight="16"
+                        Padding="0" VerticalAlignment="Center" Background="Transparent" Content="×"
+                        AutomationProperties.Name="Close file" ToolTip.Tip="Close file (Ctrl+W)"
+                        Command="{ReflectionBinding DataContext.CloseDocumentCommand, RelativeSource={RelativeSource AncestorType=views:DocumentAreaView}}"
+                        CommandParameter="{Binding}"/>
+              </StackPanel>
             </Grid>
           </DataTemplate>
         </TabControl.ItemTemplate>

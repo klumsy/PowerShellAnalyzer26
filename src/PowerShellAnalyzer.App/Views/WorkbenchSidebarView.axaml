@@ -1,58 +1,144 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
-             x:Class="PowerShellAnalyzer.App.Views.WorkbenchSidebarView">
+             xmlns:views="using:PowerShellAnalyzer.App.Views"
+             xmlns:converters="using:Avalonia.Data.Converters"
+             x:Class="PowerShellAnalyzer.App.Views.WorkbenchSidebarView"
+             x:DataType="vm:MainWindowViewModel"
+             ClipToBounds="True">
+  <UserControl.Resources>
+    <StreamGeometry x:Key="ExplorerFolderIcon">M1,3 H6 L7.5,5 H15 V13 H1 Z M2.5,4.5 V11.5 H13.5 V6.5 H6.7 L5.2,4.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerFileIcon">M3,1 H9 L13,5 V15 H3 Z M4.5,2.5 V13.5 H11.5 V6 H8 V2.5 Z M9.5,3.5 V4.5 H10.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerCollapseIcon">M2,3 H14 V13 H2 Z M3.5,4.5 V11.5 H6 V4.5 Z M7.5,4.5 V11.5 H12.5 V4.5 Z</StreamGeometry>
+  </UserControl.Resources>
+
+  <UserControl.Styles>
+    <Style Selector="TreeView.explorer-tree TreeViewItem">
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="0,0,4,0"/>
+      <Setter Property="CornerRadius" Value="3"/>
+    </Style>
+    <!-- Tighten Fluent's gutter without replacing its disclosure control. -->
+    <Style Selector="TreeView.explorer-tree TreeViewItem /template/ Panel#PART_ExpandCollapseChevronContainer">
+      <Setter Property="Margin" Value="3,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon">
+      <Setter Property="Data" Value="{StaticResource ExplorerFileIcon}"/>
+      <Setter Property="Foreground" Value="#8DA1B7"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-item-icon.folder">
+      <Setter Property="Data" Value="{StaticResource ExplorerFolderIcon}"/>
+      <Setter Property="Foreground" Value="#CFB17C"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-item-name">
+      <Setter Property="Foreground" Value="#DBE5EF"/>
+    </Style>
+    <Style Selector="Grid.explorer-row.placeholder > TextBlock.explorer-item-name">
+      <Setter Property="Foreground" Value="#9AA9BA"/>
+      <Setter Property="FontStyle" Value="Italic"/>
+    </Style>
+  </UserControl.Styles>
+
   <Border Background="#0B1017"
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,0,1,0"
-          MinWidth="180"
-          HorizontalAlignment="Stretch"
-          VerticalAlignment="Stretch"
-          x:DataType="vm:MainWindowViewModel">
-    <Grid RowDefinitions="Auto,*" Margin="6">
-      <Border Background="{DynamicResource ThemeControlLowBrush}"
-              CornerRadius="6"
-              Padding="6,5">
-        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-          <TextBlock Text="EX"
-                     FontWeight="Bold"
-                     FontSize="11"
-                     Foreground="{DynamicResource ThemeAccentBrush}"
+          MinWidth="180">
+    <Grid RowDefinitions="Auto,*" Margin="4,0">
+      <Border BorderBrush="#273342" BorderThickness="0,0,0,1" Padding="5,3,3,4">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
+          <TextBlock Text="Explorer"
+                     Foreground="#DBE5EF"
+                     FontWeight="SemiBold"
+                     FontSize="12"
                      VerticalAlignment="Center"/>
-          <StackPanel Grid.Column="1" Spacing="2">
-            <TextBlock Text="Explorer" FontWeight="Bold" FontSize="11.5"/>
-            <TextBlock Text="{Binding WorkspaceFolderPath}"
-                       FontSize="10"
-                       TextTrimming="CharacterEllipsis"
-                       ToolTip.Tip="{Binding WorkspaceFolderPath}"/>
-          </StackPanel>
-          <Button Grid.Column="2"
+          <Button Grid.Column="1"
                   Classes="workbench icon"
-                  Content="⟨"
+                  Background="Transparent"
+                  BorderBrush="Transparent"
+                  AutomationProperties.Name="Collapse explorer"
                   Command="{Binding ToggleFileExplorerCommand}"
-                  ToolTip.Tip="Collapse explorer"/>
+                  ToolTip.Tip="Collapse explorer">
+            <PathIcon Data="{StaticResource ExplorerCollapseIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+          </Button>
+          <TextBlock x:Name="ExplorerWorkspacePath"
+                     Grid.Row="1"
+                     Grid.ColumnSpan="2"
+                     Margin="0,1,3,1"
+                     Foreground="#9AA9BA"
+                     FontSize="11"
+                     Text="{Binding WorkspaceFolderPath, Converter={x:Static views:WorkbenchSidebarView.PathOrNull}}"
+                     IsVisible="{Binding $self.Text, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                     TextTrimming="LeadingCharacterEllipsis"
+                     ToolTip.Tip="{Binding $self.Text}"
+                     ToolTip.ShowDelay="550"/>
         </Grid>
       </Border>
 
       <TreeView x:Name="SidebarExplorerTree"
                 Grid.Row="1"
-                Classes="compact-tree"
-                Margin="0,6,0,0"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
+                Classes="explorer-tree"
+                Margin="0,3,0,0"
+                ClipToBounds="True"
+                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">
+        <TreeView.Resources>
+          <x:Double x:Key="TreeViewItemIndent">12</x:Double>
+          <SolidColorBrush x:Key="TreeViewItemForeground">#DBE5EF</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundPointerOver">#182331</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundPressed">#1E2E3E</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundSelected">#223952</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundSelectedPointerOver">#2A4560</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundSelectedPressed">#263F58</SolidColorBrush>
+        </TreeView.Resources>
         <TreeView.ItemTemplate>
           <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
-            <Grid ColumnDefinitions="*" Margin="0,1">
-              <TextBlock Text="{Binding DisplayName}"
-                         FontSize="11"
-                         TextTrimming="CharacterEllipsis"
-                         ToolTip.Tip="{Binding FullPath}"/>
+            <Grid ColumnDefinitions="18,*,Auto"
+                  Background="Transparent"
+                  Classes="explorer-row"
+                  Classes.placeholder="{Binding IsPlaceholder}"
+                  ToolTip.Tip="{Binding FullPath, Converter={x:Static views:WorkbenchSidebarView.PathOrNull}}"
+                  ToolTip.ShowDelay="550">
+              <PathIcon Classes="explorer-item-icon"
+                        Classes.folder="{Binding IsDirectory}"
+                        IsVisible="{Binding !IsPlaceholder}"
+                        HorizontalAlignment="Left"
+                        Width="12" Height="12"/>
+              <TextBlock Grid.Column="1"
+                         Classes="explorer-item-name"
+                         Text="{Binding Name}"
+                         FontSize="11.5"
+                         VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="2"
+                         Classes="explorer-dirty-marker"
+                         IsVisible="{Binding IsDirty}"
+                         AutomationProperties.Name="Unsaved changes"
+                         Text="*"
+                         Foreground="#F0C674"
+                         FontWeight="SemiBold"
+                         Margin="5,0,0,0"
+                         VerticalAlignment="Center"/>
             </Grid>
           </TreeDataTemplate>
         </TreeView.ItemTemplate>
       </TreeView>
+
+      <StackPanel x:Name="ExplorerEmptyState"
+                  Grid.Row="1"
+                  Margin="8,13,8,0"
+                  VerticalAlignment="Top"
+                  Spacing="4"
+                  IsHitTestVisible="False"
+                  IsVisible="{Binding !FileExplorerItems.Count}">
+        <TextBlock Text="{Binding WorkspaceFolderPath, Converter={x:Static views:WorkbenchSidebarView.EmptyTitle}}"
+                   FontSize="11.5" FontWeight="SemiBold" Foreground="#DBE5EF" TextWrapping="Wrap"/>
+        <TextBlock Text="Use File &gt; Open Folder to browse files here."
+                   IsVisible="{Binding !#ExplorerWorkspacePath.IsVisible}"
+                   FontSize="11" Foreground="#9AA9BA" TextWrapping="Wrap"/>
+      </StackPanel>
     </Grid>
   </Border>
 </UserControl>

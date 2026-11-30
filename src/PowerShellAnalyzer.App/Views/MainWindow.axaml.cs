@@ -12,6 +12,8 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class MainWindow : Window
 {
+    private const double MinimumSidebarWidth = 180d;
+    private const double MinimumInspectorWidth = 220d;
     private MainWindowViewModel? _trackedViewModel;
     private ObservableCollection<SnippetDefinition>? _trackedSnippets;
     private AppHelpWindow? _appHelpWindow;
@@ -117,7 +119,7 @@ public partial class MainWindow : Window
     {
         if (WorkbenchSidebar.IsVisible && WorkbenchSidebar.Bounds.Width > 0)
         {
-            _lastSidebarPaneWidth = Math.Max(180d, WorkbenchSidebar.Bounds.Width);
+            _lastSidebarPaneWidth = Math.Max(MinimumSidebarWidth, WorkbenchSidebar.Bounds.Width);
         }
     }
 
@@ -125,19 +127,19 @@ public partial class MainWindow : Window
     {
         if (InspectorPane.IsVisible && InspectorPane.Bounds.Width > 0)
         {
-            _lastInspectorPaneWidth = Math.Max(220d, InspectorPane.Bounds.Width);
+            _lastInspectorPaneWidth = Math.Max(MinimumInspectorWidth, InspectorPane.Bounds.Width);
         }
     }
 
     public void SetInspectorPaneWidth(double width)
     {
-        _lastInspectorPaneWidth = Math.Max(220d, width);
+        _lastInspectorPaneWidth = Math.Max(MinimumInspectorWidth, width);
         SyncInspectorPaneLayout();
     }
 
     public void SetSidebarPaneWidth(double width)
     {
-        _lastSidebarPaneWidth = Math.Max(180d, width);
+        _lastSidebarPaneWidth = Math.Max(MinimumSidebarWidth, width);
         SyncSidebarPaneLayout();
     }
 
@@ -154,6 +156,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        columns[1].MinWidth = viewModel.IsFileExplorerVisible ? MinimumSidebarWidth : 0d;
         columns[1].Width = viewModel.IsFileExplorerVisible
             ? new GridLength(_lastSidebarPaneWidth)
             : new GridLength(0);
@@ -178,6 +181,7 @@ public partial class MainWindow : Window
         columns[4].Width = viewModel.IsPropertyPaneVisible
             ? new GridLength(4)
             : new GridLength(0);
+        columns[5].MinWidth = viewModel.IsPropertyPaneVisible ? MinimumInspectorWidth : 0d;
         columns[5].Width = viewModel.IsPropertyPaneVisible
             ? new GridLength(_lastInspectorPaneWidth)
             : new GridLength(0);
