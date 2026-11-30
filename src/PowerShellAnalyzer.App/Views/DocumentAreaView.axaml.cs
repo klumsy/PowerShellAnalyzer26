@@ -154,11 +154,11 @@ public partial class DocumentAreaView : UserControl
 
     public bool ActiveEditorHasFocus() => GetActiveEditorView()?.IsEditorFocused == true;
 
-    internal void FocusActiveSearchMatch(DocumentTabViewModel document, int length)
+    internal void FocusActiveSearchMatch(DocumentTabViewModel document, int offset, int length)
     {
         if (GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
         {
-            editor.FocusSearchMatch(document.CaretOffset, length);
+            editor.FocusSearchMatch(offset, length);
         }
     }
 

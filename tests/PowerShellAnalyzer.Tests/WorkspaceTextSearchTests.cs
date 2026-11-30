@@ -1,4 +1,5 @@
 using System.Text;
+using System.Runtime.InteropServices;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Infrastructure;
 
@@ -13,13 +14,14 @@ public sealed class WorkspaceTextSearchTests
         using var files = new SearchFiles();
         var disk = files.Write("source/01-Station.ps1", "[north]\r\n  [NORTH] [north]\rother\n", Encoding.Unicode);
         var draft = files.Write("source/02-Module.psm1", "[north] old disk");
+        var clean = files.Write("source/03-Open.ps1", "# changed on disk [north]");
         var draftText = "# draft\r\n  [north] only draft";
         var ignored = files.Write("obj/Generated.ps1", "[north] not a match");
         files.Write("unrelated.exe", "[north] binary path");
         var service = new WorkspaceTextSearch();
 
         var result = await service.FindAsync(files.Root, "[north]", matchCase: false,
-            [new(draft, draftText), new(ignored, "[north] ignored draft")], token);
+            [new(draft, draftText, true), new(ignored, "[north] ignored draft", true), new(clean, "# clean [north]", false)], token);
         Assert.False(result.ResultLimitReached);
         Assert.False(result.ScanLimitReached);
         Assert.Equal(0, result.SkippedItems);
@@ -27,14 +29,17 @@ public sealed class WorkspaceTextSearchTests
             row => Assert.Equal((disk, 1, 1, "[north]", false), (row.FullPath, row.Line, row.Column, row.MatchedText, row.FromDraft)),
             row => Assert.Equal((disk, 2, 3, "[NORTH]", false), (row.FullPath, row.Line, row.Column, row.MatchedText, row.FromDraft)),
             row => Assert.Equal((disk, 2, 11, "[north]", false), (row.FullPath, row.Line, row.Column, row.MatchedText, row.FromDraft)),
-            row => Assert.Equal((draft, 2, 3, "[north]", true), (row.FullPath, row.Line, row.Column, row.MatchedText, row.FromDraft)));
-        Assert.True(result.Matches[^1].StillMatches(draftText));
-        Assert.True(result.Matches[^1].StillMatches(draftText.Replace("\r\n", "\r", StringComparison.Ordinal)));
-        Assert.False(result.Matches[^1].StillMatches(draftText + " edited"));
-        Assert.False(result.Matches[^1].StillMatches("# front insertion\n" + draftText));
+            row => Assert.Equal((draft, 2, 3, "[north]", true), (row.FullPath, row.Line, row.Column, row.MatchedText, row.FromDraft)),
+            row => Assert.Equal((clean, "# clean [north]", "OPEN TAB"), (row.FullPath, row.SourceLine, row.SourceBadge)));
+        var openDraft = result.Matches[^2];
+        Assert.Equal(11, openDraft.LocateIn(draftText));
+        Assert.Equal(10, openDraft.LocateIn(draftText.Replace("\r\n", "\r", StringComparison.Ordinal)));
+        Assert.Null(openDraft.LocateIn(draftText + " edited"));
+        Assert.Null(openDraft.LocateIn("# front insertion\n" + draftText));
+        Assert.Null(openDraft.LocateIn(draftText + "\n" + new string('x', WorkspaceTextMatch.MaxSourceCharacters)));
         Assert.DoesNotContain(result.Matches, row => row.After.Contains("old disk", StringComparison.Ordinal));
 
-        var strict = await service.FindAsync(files.Root, "[NORTH]", matchCase: true, [new(draft, draftText)], token);
+        var strict = await service.FindAsync(files.Root, "[NORTH]", matchCase: true, [new(draft, draftText, true)], token);
         Assert.Equal(3, Assert.Single(strict.Matches).Column);
     }
 
@@ -69,10 +74,32 @@ public sealed class WorkspaceTextSearchTests
         File.CreateSymbolicLink(Path.Combine(inside.Root, "linked.ps1"), external);
         Directory.CreateSymbolicLink(Path.Combine(inside.Root, "external"), outside.Root);
         var service = new WorkspaceTextSearch();
-        var result = await service.FindAsync(inside.Root, "marker", matchCase: true, [new(external, "# marker")], token);
+        var result = await service.FindAsync(inside.Root, "marker", matchCase: true, [new(external, "# marker", true)], token);
         Assert.Empty(result.Matches);
         Assert.False(result.ScanLimitReached);
+        Assert.Null(await service.ReadSourceAsync(inside.Root, Path.Combine(inside.Root, "linked.ps1"), token));
+        Assert.Null(await service.ReadSourceAsync(inside.Root, Path.Combine(inside.Root, "external", "outside.ps1"), token));
     }
+
+    [Fact]
+    public async Task UnattachedUnixFifoDoesNotBlockSearchOrSpecificRead()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var path = Path.Combine(files.Root, "Unattached.ps1");
+        Assert.Equal(0, MakeFifo(path, Convert.ToUInt32("600", 8)));
+        var service = new WorkspaceTextSearch();
+        var deadline = TimeSpan.FromSeconds(3);
+        var result = await service.FindAsync(files.Root, "searchable", matchCase: true, [], token).WaitAsync(deadline, token);
+        Assert.Empty(result.Matches);
+        Assert.Equal(1, result.SkippedItems);
+        Assert.Null(await service.ReadSourceAsync(files.Root, path, token).WaitAsync(deadline, token));
+    }
+
+    [DllImport("libc", EntryPoint = "mkfifo")]
+    private static extern int MakeFifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);
 
     private sealed class SearchFiles : IDisposable
     {

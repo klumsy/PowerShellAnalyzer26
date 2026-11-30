@@ -52,9 +52,9 @@ public partial class MainWindow
 
             if (match is not null)
             {
-                if (document is not null && ReferenceEquals(viewModel.SelectedDocument, document) && match.StillMatches(document.Text))
+                if (document is not null && ReferenceEquals(viewModel.SelectedDocument, document) && match.LocateIn(document.Text) is { } offset)
                 {
-                    DocumentArea.FocusActiveSearchMatch(document, match.MatchedText.Length);
+                    DocumentArea.FocusActiveSearchMatch(document, offset, match.MatchedText.Length);
                 }
             }
             else if (origin is not Control { IsEffectivelyVisible: true } control || GetTopLevel(control) != this || !control.Focus())

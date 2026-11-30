@@ -22,8 +22,10 @@ public sealed class WorkspaceTextSearchUiTests
         {
             var first = Path.Combine(folder.FullName, "01-Draft.ps1");
             var second = Path.Combine(folder.FullName, "02-Script.ps1");
+            var clean = Path.Combine(folder.FullName, "03-Open-Tab.ps1");
             await File.WriteAllTextAsync(first, "# disk content", token);
             await File.WriteAllTextAsync(second, "# Config\r\n$node = 'North Beacon'\r\n", token);
+            await File.WriteAllTextAsync(clean, "# Orchard", token);
             await using var shell = await UiTestHost.LaunchMainWindowAsync();
             var vm = shell.ViewModel;
             var window = shell.Window;
@@ -33,6 +35,9 @@ public sealed class WorkspaceTextSearchUiTests
             await vm.OpenDocumentFromPathAsync(first, token);
             var draft = vm.SelectedDocument!;
             draft.Text = "# Unsaved east beacon\n";
+            await vm.OpenDocumentFromPathAsync(clean, token);
+            Assert.False(vm.SelectedDocument!.IsDirty);
+            await File.WriteAllTextAsync(clean, "# external edit Beacon", token);
             var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
             Assert.True(editor.TextArea.Focus());
             KeyInput(window, Key.F, PhysicalKey.F, RawInputModifiers.Control | RawInputModifiers.Shift);
@@ -191,7 +196,7 @@ public sealed class WorkspaceTextSearchUiTests
     {
         public List<Request> Requests { get; } = [];
 
-        public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase, IReadOnlyList<WorkspaceTextDraft> drafts,
+        public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase, IReadOnlyList<WorkspaceTextBuffer> openBuffers,
             CancellationToken cancellationToken)
         {
             var request = new Request(root, query, cancellationToken);

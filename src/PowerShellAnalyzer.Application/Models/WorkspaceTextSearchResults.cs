@@ -1,32 +1,43 @@
 namespace PowerShellAnalyzer.Application.Models;
 
-public sealed record WorkspaceTextDraft(string FullPath, string Text);
+public sealed record WorkspaceTextBuffer(string FullPath, string Text, bool IsDirty);
 
 public sealed record WorkspaceTextSearchResults(IReadOnlyList<WorkspaceTextMatch> Matches,
     bool ResultLimitReached, bool ScanLimitReached, int SkippedItems);
 
 public sealed record WorkspaceTextMatch(string FullPath, string RelativePath, int Line, int Column,
-    string SourceLine, string Before, string MatchedText, string After, bool FromDraft)
+    string SourceLine, string Before, string MatchedText, string After, bool FromOpenBuffer, bool FromDraft = false)
 {
     public string Location => $"{RelativePath}:{Line}:{Column}";
-    public string AccessibleName => $"{Location}{(FromDraft ? ", open draft" : "")}, {Before}{MatchedText}{After}";
+    public string SourceBadge => FromDraft ? "OPEN DRAFT" : FromOpenBuffer ? "OPEN TAB" : "";
+    public string AccessibleName => $"{Location}{(FromOpenBuffer ? $", {SourceBadge}" : "")}, {Before}{MatchedText}{After}";
 
-    public bool StillMatches(string text)
+    public int? LocateIn(string text)
     {
+        // Never walk an arbitrarily large editor buffer from a UI navigation callback.
+        if (text.Length > MaxSourceCharacters)
+        {
+            return null;
+        }
+
+        var offset = 0;
         var remaining = text.AsSpan();
         for (var number = 1; number < Line; number++)
         {
             var newline = remaining.IndexOfAny('\r', '\n');
             if (newline < 0)
             {
-                return false;
+                return null;
             }
 
             var width = remaining[newline] == '\r' && newline + 1 < remaining.Length && remaining[newline + 1] == '\n' ? 2 : 1;
+            offset += newline + width;
             remaining = remaining[(newline + width)..];
         }
 
         var end = remaining.IndexOfAny('\r', '\n');
-        return (end < 0 ? remaining : remaining[..end]).SequenceEqual(SourceLine);
+        return (end < 0 ? remaining : remaining[..end]).SequenceEqual(SourceLine) ? offset + Column - 1 : null;
     }
+
+    public const int MaxSourceCharacters = 512 * 1024;
 }

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Runtime.InteropServices;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
@@ -18,11 +19,22 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     {
         ".git", ".idea", ".repoql", ".vs", "Agentworking", "bin", "node_modules", "obj"
     };
+    private readonly SemaphoreSlim _scanSlots = new(2, 2);
 
-    public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-        IReadOnlyList<WorkspaceTextDraft> drafts, CancellationToken cancellationToken) =>
-        Task.Run(() => SearchAsync(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), query,
-            matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, drafts, cancellationToken), cancellationToken);
+    public async Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken)
+    {
+        await _scanSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => SearchAsync(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), query,
+                matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, openBuffers, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _scanSlots.Release();
+        }
+    }
 
     public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) => Task.Run(async () =>
         IsSupported(filePath)
@@ -30,7 +42,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             : null, cancellationToken);
 
     private static async Task<WorkspaceTextSearchResults> SearchAsync(string root, string query, StringComparison comparison,
-        IReadOnlyList<WorkspaceTextDraft> drafts, CancellationToken cancellationToken)
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken)
     {
         if (query.Length > 256 || string.IsNullOrWhiteSpace(query) || query.Contains('\r') || query.Contains('\n'))
         {
@@ -41,10 +53,10 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             directory => !IgnoredDirectories.Contains(directory), IsSupported);
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var sources = indexed.Files.ToDictionary(file => file.FullPath,
-            file => (file.RelativePath, Draft: (string?)null), pathComparer);
-        foreach (var draft in drafts)
+            file => (file.RelativePath, Buffer: (WorkspaceTextBuffer?)null), pathComparer);
+        foreach (var open in openBuffers)
         {
-            var relative = Path.GetRelativePath(root, draft.FullPath);
+            var relative = Path.GetRelativePath(root, open.FullPath);
             var segments = relative.Split(Path.DirectorySeparatorChar);
             if (Path.IsPathRooted(relative) || segments[0] is "." or ".." || !IsSupported(relative) ||
                 segments.SkipLast(1).Any(IgnoredDirectories.Contains))
@@ -52,7 +64,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                 continue;
             }
 
-            sources[draft.FullPath] = (relative.Replace(Path.DirectorySeparatorChar, '/'), draft.Text);
+            sources[open.FullPath] = (relative.Replace(Path.DirectorySeparatorChar, '/'), open);
         }
 
         var matches = new List<WorkspaceTextMatch>();
@@ -60,7 +72,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         var skipped = indexed.UnreadableFolders;
         var scannedBytes = 0;
         var scanLimit = indexed.LimitReached;
-        foreach (var (path, (relative, draft)) in sources.OrderBy(entry => entry.Value.RelativePath, StringComparer.OrdinalIgnoreCase)
+        foreach (var (path, (relative, openBuffer)) in sources.OrderBy(entry => entry.Value.RelativePath, StringComparer.OrdinalIgnoreCase)
                      .ThenBy(entry => entry.Value.RelativePath, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -70,15 +82,16 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                 break;
             }
 
-            string? text = draft;
-            if (draft is not null)
+            string? text;
+            if (openBuffer is not null)
             {
-                if (draft.Length > MaxFileBytes)
+                text = openBuffer.Text;
+                if (text.Length > WorkspaceTextMatch.MaxSourceCharacters)
                 {
                     skipped++;
                     continue;
                 }
-                scannedBytes += draft.Length * sizeof(char);
+                scannedBytes += text.Length * sizeof(char);
             }
             else
             {
@@ -120,7 +133,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                     if (previewEnd < line.Length && char.IsLowSurrogate(line[previewEnd])) previewEnd++;
                     matches.Add(new(path, relative, lineNumber, index + 1, line,
                         (previewStart > 0 ? "\u2026" : "") + line[previewStart..index], line[index..next],
-                        line[next..previewEnd] + (previewEnd < line.Length ? "\u2026" : ""), draft is not null));
+                        line[next..previewEnd] + (previewEnd < line.Length ? "\u2026" : ""), openBuffer is not null, openBuffer?.IsDirty == true));
                 }
             }
         }
@@ -134,15 +147,15 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         var read = 0;
         try
         {
-            if (!WorkspaceFileDiscovery.CanOpen(root, path, cancellationToken)) return default;
+            await using var stream = OpenDiskSource(root, path, cancellationToken);
+            if (stream is null || !stream.CanSeek)
+            {
+                return default;
+            }
+            var length = stream.Length;
+            if (length == 0) return (string.Empty, 0);
+            if (length > MaxFileBytes) return default;
 
-            var size = new FileInfo(path).Length;
-            // Empty paths, including Unix FIFOs, have no searchable text and need not be opened.
-            if (size == 0) return (string.Empty, 0);
-            if (size > MaxFileBytes) return default;
-
-            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
             read = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, cancellationToken).ConfigureAwait(false);
             if (read > MaxFileBytes) return (null, read);
 
@@ -154,6 +167,20 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         {
             return (null, read);
         }
+    }
+
+    private static FileStream? OpenDiskSource(string root, string path, CancellationToken cancellationToken)
+    {
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() &&
+            RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64)
+        {
+            return UnixWorkspaceRead.Open(root, path, cancellationToken);
+        }
+
+        return WorkspaceFileDiscovery.CanOpen(root, path, cancellationToken)
+            ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan)
+            : null;
     }
 
     private static bool IsSupported(string path) => SearchExtensions.Contains(Path.GetExtension(path));

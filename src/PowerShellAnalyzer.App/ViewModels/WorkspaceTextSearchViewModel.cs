@@ -7,7 +7,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
 {
     private readonly IWorkspaceTextSearch _textSearch;
     private readonly Func<bool> _isCurrent;
-    private readonly Func<IReadOnlyList<WorkspaceTextDraft>> _captureDrafts;
+    private readonly Func<IReadOnlyList<WorkspaceTextBuffer>> _captureOpenBuffers;
     private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<bool>> _open;
     private CancellationTokenSource? _search;
     private string _query = string.Empty;
@@ -19,14 +19,14 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private IReadOnlyList<WorkspaceTextMatch> _matches = [];
 
     internal WorkspaceTextSearchViewModel(string root, IWorkspaceTextSearch textSearch, Func<bool> isCurrent,
-        Func<IReadOnlyList<WorkspaceTextDraft>> captureDrafts, Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<bool>> open)
+        Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers, Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<bool>> open)
     {
         Root = root;
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
         WorkspaceName = name.Length == 0 ? root : name;
         _textSearch = textSearch;
         _isCurrent = isCurrent;
-        _captureDrafts = captureDrafts;
+        _captureOpenBuffers = captureOpenBuffers;
         _open = open;
     }
 
@@ -84,7 +84,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanSearch));
         try
         {
-            var result = await _textSearch.FindAsync(Root, Query, MatchCase, _captureDrafts(), request.Token);
+            var result = await _textSearch.FindAsync(Root, Query, MatchCase, _captureOpenBuffers(), request.Token);
             if (Ready())
             {
                 Matches = result.Matches;
