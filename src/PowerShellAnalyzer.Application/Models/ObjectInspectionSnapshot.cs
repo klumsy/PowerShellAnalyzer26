@@ -6,4 +6,5 @@ public sealed record ObjectInspectionSnapshot(
     IReadOnlyList<ObjectInspectionNode> Tree,
     string TypeName,
     string RawText,
-    bool IsPreview);
+    bool IsPreview,
+    bool HasDeferredReads = false);

@@ -2,7 +2,17 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    private void UpdateInspectorFromValue(RunspaceTabViewModel runspace, object value, string? sourceLabel = null, bool force = false)
+    internal void ReadLiveInspectorProperties()
+    {
+        if (SelectedRunspace is { HasDeferredInspectorReads: true, InspectionRequest: null,
+                CurrentInspectorRawValue: { } value } runspace && (!runspace.IsBusy || runspace.IsDebuggerStopped))
+        {
+            UpdateInspectorFromValue(runspace, value, runspace.InspectorSourceOverride, force: true, evaluateDeferred: true);
+        }
+    }
+
+    private void UpdateInspectorFromValue(RunspaceTabViewModel runspace, object value, string? sourceLabel = null,
+        bool force = false, bool evaluateDeferred = false)
     {
         if (_isDisposing || runspace.IsWatchResumePending)
         {
@@ -24,6 +34,7 @@ public sealed partial class MainWindowViewModel
         CancelInspectorInspection(runspace);
         if (!sameValue)
         {
+            runspace.InspectorEvaluatesDeferred = false;
             runspace.CurrentInspectorSnapshot = null;
             RefreshInspectorPresentation(runspace);
         }
@@ -34,7 +45,7 @@ public sealed partial class MainWindowViewModel
         runspace.InspectionStatus = "Reading properties...";
         var stopAtRequest = runspace.CurrentDebuggerStop;
         var frameAtRequest = GetSelectedDebuggerFrameIndex(runspace);
-        var previewIfBusy = runspace.IsBusy;
+        var previewOnly = runspace.IsBusy && stopAtRequest is null;
         var request = new CancellationTokenSource();
         runspace.InspectionRequest = request;
         _ = InspectAsync();
@@ -43,7 +54,8 @@ public sealed partial class MainWindowViewModel
         {
             try
             {
-                var snapshot = await runspace.Session.InspectObjectAsync(value, previewIfBusy, stopAtRequest, frameAtRequest, request.Token)
+                var snapshot = await runspace.Session.InspectObjectAsync(value, previewOnly, stopAtRequest, frameAtRequest,
+                        request.Token, evaluateDeferred)
                     .ConfigureAwait(false);
                 if (_isDisposing || request.IsCancellationRequested)
                 {
@@ -56,12 +68,16 @@ public sealed partial class MainWindowViewModel
                         return;
                     }
 
-                    runspace.InspectionStatus = snapshot is { IsPreview: true }
-                        ? stopAtRequest is null ? "Preview only while the pipeline is running."
-                            : "Caller frame preview. Select the active frame to read live properties."
-                        : string.Empty;
+                    runspace.InspectionStatus = snapshot switch
+                    {
+                        { IsPreview: true } when stopAtRequest is null => "Preview only while the pipeline is running.",
+                        { IsPreview: true } => "Caller frame preview. Select the active frame to read live properties.",
+                        { HasDeferredReads: true } => "Some reads can run code.",
+                        _ => string.Empty
+                    };
                     if (snapshot is not null)
                     {
+                        runspace.InspectorEvaluatesDeferred = !snapshot.IsPreview && evaluateDeferred;
                         runspace.CurrentInspectorSnapshot = snapshot;
                         runspace.InspectorTypeName = snapshot.TypeName;
                         runspace.InspectorPreviewText = snapshot.DetailsText;
@@ -131,8 +147,7 @@ public sealed partial class MainWindowViewModel
 
     private void RefreshLiveInspectorPreview(RunspaceTabViewModel runspace)
     {
-        if (runspace.CurrentInspectorRawValue is { } raw &&
-            (runspace.InspectionRequest is not null || runspace.CurrentInspectorSnapshot is not { IsPreview: false }))
+        if (runspace.CurrentInspectorRawValue is { } raw && runspace.CurrentInspectorSnapshot is not { IsPreview: false })
         {
             UpdateInspectorFromValue(runspace, raw, runspace.InspectorSourceOverride, force: true);
         }

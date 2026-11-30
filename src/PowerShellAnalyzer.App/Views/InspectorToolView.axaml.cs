@@ -29,6 +29,11 @@ public partial class InspectorToolView : UserControl
         set => SetValue(NameColumnWidthProperty, value);
     }
 
+    private void OnReadLiveClick(object? sender, RoutedEventArgs e)
+    {
+        (DataContext as MainWindowViewModel)?.ReadLiveInspectorProperties();
+    }
+
     private void OnInspectorPropertyGridHostSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         NameColumnWidth = Math.Round(Math.Min(e.NewSize.Width * 0.4d, 210d), MidpointRounding.AwayFromZero);

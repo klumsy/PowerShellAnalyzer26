@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Globalization;
 using System.Management.Automation;
 using System.Xml;
@@ -11,24 +12,34 @@ namespace PowerShellAnalyzer.Application.Services;
 public sealed class ObjectInspectionService : IObjectInspectionService
 {
     public ObjectInspectionSnapshot Inspect(object value, int maxDepth = 3, int maxChildren = 20,
-        bool previewOnly = false, CancellationToken cancellationToken = default)
+        bool previewOnly = false, CancellationToken cancellationToken = default, bool evaluateDeferred = true)
     {
         ArgumentNullException.ThrowIfNull(value);
-        var projection = new Projection(maxDepth, maxChildren, previewOnly, cancellationToken);
+        var evaluate = !previewOnly && evaluateDeferred;
+        var projection = new Projection(maxDepth, maxChildren, previewOnly, evaluate, cancellationToken);
         var target = PSObject.AsPSObject(value);
+        var type = target.BaseObject.GetType();
         var entries = projection.ReadProperties(target);
         var details = target.BaseObject is PSCustomObject
-            ? DescribePropertyBag(entries)
-            : DescribeValue(value, previewOnly);
-        var tree = projection.BuildNode(value, target.BaseObject.GetType().Name, details, 0, entries);
-        var typeName = target.TypeNames.FirstOrDefault() ?? target.BaseObject.GetType().FullName ?? tree.TypeName;
-        var raw = !previewOnly && target.BaseObject is XmlNode xml ? xml.OuterXml : details;
-        return new ObjectInspectionSnapshot(details, entries, [tree], typeName, raw, previewOnly);
+            ? DescribePropertyBag(entries.Take(4))
+            : DescribeValue(value, evaluate);
+        var tree = projection.BuildNode(value, type.Name, details, 0, entries);
+        var typeName = (evaluate || target.BaseObject is PSCustomObject ? target.TypeNames.FirstOrDefault() : null)
+            ?? type.FullName ?? type.Name;
+        var raw = target.BaseObject switch
+        {
+            XmlNode xml when !previewOnly && (evaluate || type == typeof(XmlDocument)) => xml.OuterXml,
+            PSCustomObject => DescribePropertyBag(entries),
+            _ => details
+        };
+        return new ObjectInspectionSnapshot(details, entries, [tree], typeName, raw, previewOnly, projection.HasDeferredReads);
     }
 
-    private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, CancellationToken cancellationToken)
+    private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, bool evaluate, CancellationToken cancellationToken)
     {
         private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
+        private const string Deferred = "Not read (live evaluation)";
+        public bool HasDeferredReads { get; private set; }
 
         public IReadOnlyList<ObjectInspectionEntry> ReadProperties(PSObject target, int? limit = null)
         {
@@ -40,6 +51,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             }
 
             var result = new List<ObjectInspectionEntry>();
+            var trusted = IsKnownPropertySource(target.BaseObject.GetType());
             foreach (var property in target.Properties)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -50,14 +62,25 @@ public sealed class ObjectInspectionService : IObjectInspectionService
 
                 try
                 {
-                    if (previewOnly && property.GetType() != typeof(PSNoteProperty) || !property.IsGettable)
+                    var direct = property.GetType() == typeof(PSNoteProperty);
+                    if (previewOnly && !direct)
+                    {
+                        continue;
+                    }
+                    if (!evaluate && !direct && !(trusted && property is PSProperty))
+                    {
+                        HasDeferredReads = true;
+                        result.Add(new ObjectInspectionEntry(property.Name, Deferred, IsError: true));
+                        continue;
+                    }
+                    if (!property.IsGettable)
                     {
                         continue;
                     }
                     var raw = property.Value;
                     var unwrapped = raw is PSObject { BaseObject: not PSCustomObject } wrapper ? wrapper.BaseObject : raw;
                     var type = ResolveValueType(target, property, unwrapped);
-                    result.Add(new ObjectInspectionEntry(property.Name, DescribeValue(raw, previewOnly),
+                    result.Add(new ObjectInspectionEntry(property.Name, DescribeValue(raw, evaluate),
                         raw, type, !previewOnly && property.IsSettable));
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -96,20 +119,25 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             var children = new List<ObjectInspectionNode>();
             try
             {
-                if (raw is IDictionary dictionary && (!previewOnly || type == typeof(Hashtable) || type == typeof(OrderedDictionary)))
+                if (raw is IDictionary dictionary && (evaluate || type == typeof(Hashtable) || type == typeof(OrderedDictionary)))
                 {
                     foreach (DictionaryEntry entry in dictionary.Cast<DictionaryEntry>().Take(maxChildren))
                     {
-                        var key = DescribeValue(entry.Key, previewOnly);
-                        children.Add(BuildNode(entry.Value, key, DescribeValue(entry.Value, previewOnly), depth + 1));
+                        var key = DescribeValue(entry.Key, evaluate);
+                        children.Add(BuildNode(entry.Value, key, DescribeValue(entry.Value, evaluate), depth + 1));
                     }
                 }
-                else if (raw is IEnumerable enumerable && raw is not XmlNode && (!previewOnly || raw is Array))
+                else if (raw is IEnumerable enumerable && raw is not XmlNode && (evaluate || raw is Array))
                 {
                     foreach (var item in enumerable.Cast<object?>().Take(maxChildren))
                     {
-                        children.Add(BuildNode(item, $"[{children.Count}]", DescribeValue(item, previewOnly), depth + 1));
+                        children.Add(BuildNode(item, $"[{children.Count}]", DescribeValue(item, evaluate), depth + 1));
                     }
+                }
+                else if (!evaluate && !previewOnly && raw is IEnumerable and not XmlNode)
+                {
+                    HasDeferredReads = true;
+                    children.Add(new("(contents)", string.Empty, Deferred, []));
                 }
                 else
                 {
@@ -155,10 +183,19 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) ||
         type == typeof(Guid) || type == typeof(decimal);
 
-    private static string DescribePropertyBag(IReadOnlyList<ObjectInspectionEntry> entries) =>
-        entries.Count == 0 ? "PSCustomObject" : $"@{{{string.Join("; ", entries.Take(4).Select(entry => $"{entry.Name}={entry.Value}"))}}}";
+    private static bool IsKnownPropertySource(Type type) =>
+        IsScalar(type) || type == typeof(FileInfo) || type == typeof(DirectoryInfo) ||
+        type == typeof(Process) || type == typeof(XmlDocument) || type == typeof(XmlElement) ||
+        type == typeof(PSDriveInfo) || type == typeof(ProviderInfo) ||
+        type == typeof(Hashtable) || type == typeof(OrderedDictionary) || type.IsArray;
 
-    private static string DescribeValue(object? value, bool previewOnly)
+    private static string DescribePropertyBag(IEnumerable<ObjectInspectionEntry> entries)
+    {
+        var text = string.Join("; ", entries.Select(entry => $"{entry.Name}={entry.Value}"));
+        return text.Length == 0 ? "PSCustomObject" : $"@{{{text}}}";
+    }
+
+    private static string DescribeValue(object? value, bool evaluate)
     {
         var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
         if (raw is null)
@@ -176,7 +213,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             return $"[{array.Length} items]";
         }
 
-        if (previewOnly && !IsScalar(raw.GetType()))
+        if (!evaluate && !IsScalar(raw.GetType()))
         {
             return raw.GetType().Name;
         }

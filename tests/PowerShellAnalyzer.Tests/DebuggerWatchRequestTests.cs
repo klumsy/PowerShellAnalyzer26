@@ -536,8 +536,8 @@ public sealed class DebuggerWatchRequestTests
         public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> SetLineBreakpointConditionAsync(int breakpointId, string? condition, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewIfBusy, DebugStopInfo? debuggerStop, int debuggerFrame,
-            CancellationToken cancellationToken = default) =>
+        public Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop, int debuggerFrame,
+            CancellationToken cancellationToken = default, bool evaluateDeferred = false) =>
             Task.FromResult<ObjectInspectionSnapshot?>(new PowerShellAnalyzer.Application.Services.ObjectInspectionService().Inspect(target));
         public Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
             CancellationToken cancellationToken = default, DebugStopInfo? debuggerStop = null, int debuggerFrame = 0) =>

@@ -1088,6 +1088,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     private ObjectInspectionSnapshot? _currentInspectorSnapshot;
     internal CancellationTokenSource? InspectionRequest { get; set; }
     internal string? InspectorSourceOverride { get; set; }
+    internal bool InspectorEvaluatesDeferred { get; set; }
 
     private string _inspectionStatus = string.Empty;
 
@@ -1104,11 +1105,18 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     public bool HasInspectionStatus => !string.IsNullOrEmpty(InspectionStatus);
+    public bool HasDeferredInspectorReads => CurrentInspectorSnapshot?.HasDeferredReads == true;
 
     public ObjectInspectionSnapshot? CurrentInspectorSnapshot
     {
         get => _currentInspectorSnapshot;
-        set => SetProperty(ref _currentInspectorSnapshot, value);
+        set
+        {
+            if (SetProperty(ref _currentInspectorSnapshot, value))
+            {
+                OnPropertyChanged(nameof(HasDeferredInspectorReads));
+            }
+        }
     }
 
     private object? _currentInspectorRawValue;

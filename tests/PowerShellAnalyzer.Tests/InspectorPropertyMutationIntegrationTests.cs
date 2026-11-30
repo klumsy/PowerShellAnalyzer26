@@ -19,22 +19,34 @@ public sealed class InspectorPropertyMutationIntegrationTests
 
         await ConfigureAsync(first, "one");
         await ConfigureAsync(second, "two");
-        var firstSnapshot = Assert.IsType<ObjectInspectionSnapshot>(await first.InspectObjectAsync(target, false, null, 0, token));
-        var secondSnapshot = Assert.IsType<ObjectInspectionSnapshot>(await second.InspectObjectAsync(target, false, null, 0, token));
+        var passive = Assert.IsType<ObjectInspectionSnapshot>(await first.InspectObjectAsync(target, false, null, 0, token));
+        Assert.True(passive.HasDeferredReads);
+        Assert.Equal(0, Assert.Single((await RunAsync(first, "$global:psaReadCount", token)).OutputObjects));
+
+        var firstSnapshot = Assert.IsType<ObjectInspectionSnapshot>(
+            await first.InspectObjectAsync(target, false, null, 0, token, evaluateDeferred: true));
+        var secondSnapshot = Assert.IsType<ObjectInspectionSnapshot>(
+            await second.InspectObjectAsync(target, false, null, 0, token, evaluateDeferred: true));
         Assert.Equal("one", Assert.Single(firstSnapshot.SummaryEntries, entry => entry.Name == "Owner").Value);
         Assert.Equal("one", Assert.Single(firstSnapshot.Tree[0].Children, entry => entry.Name == "Owner").DisplayValue);
         Assert.Equal("two", Assert.Single(secondSnapshot.SummaryEntries, entry => entry.Name == "Owner").Value);
         Assert.Equal(1, Assert.Single((await RunAsync(first, "$global:psaReadCount", token)).OutputObjects));
         Assert.Equal(1, Assert.Single((await RunAsync(second, "$global:psaReadCount", token)).OutputObjects));
+        Assert.Equal(new object?[] {0, 0},
+            (await RunAsync(first, "$global:psaReadBreakpointHits; (Get-PSBreakpoint | Select-Object -First 1).HitCount", token)).OutputObjects.ToArray());
 
         Task<ExecutionSummary> ConfigureAsync(PowerShellSession session, string label) => RunAsync(session, $$"""
             $global:psaReadCount = 0
+            $global:psaReadBreakpointHits = 0
             function Get-PSAInspectorOwner { '{{label}}' }
             Update-TypeData -TypeName PSA.InspectFixture -MemberType ScriptProperty -MemberName Owner -Value {
                 $global:psaReadCount++
                 Get-PSAInspectorOwner
             } -Force
-            $null = Set-PSBreakpoint -Command Get-PSAInspectorOwner
+            $null = Set-PSBreakpoint -Command Get-PSAInspectorOwner -Action {
+                $global:psaReadBreakpointHits++
+                break
+            }
             """, token);
     }
 
@@ -70,7 +82,7 @@ public sealed class InspectorPropertyMutationIntegrationTests
         {
         }
 
-        var active = await session.InspectObjectAsync(target, false, stop, stop.ActiveFrameIndex, token);
+        var active = await session.InspectObjectAsync(target, false, stop, stop.ActiveFrameIndex, token, evaluateDeferred: true);
         Assert.NotNull(active);
         Assert.False(active.IsPreview);
         Assert.Equal("9", Assert.Single(active.SummaryEntries, entry => entry.Name == "Owner").Value);

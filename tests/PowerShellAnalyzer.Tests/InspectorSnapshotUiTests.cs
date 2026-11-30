@@ -97,7 +97,7 @@ public sealed class InspectorSnapshotUiTests
         public bool WasOnDispatcher { get; private set; }
 
         public ObjectInspectionSnapshot Inspect(object value, int maxDepth = 3, int maxChildren = 20,
-            bool previewOnly = false, CancellationToken cancellationToken = default)
+            bool previewOnly = false, CancellationToken cancellationToken = default, bool evaluateDeferred = true)
         {
             Interlocked.Increment(ref _totalReads);
             if (previewOnly && ReferenceEquals(BlockedTarget, value))
@@ -114,7 +114,7 @@ public sealed class InspectorSnapshotUiTests
                 return stale;
             }
 
-            return _inner.Inspect(value, maxDepth, maxChildren, previewOnly, cancellationToken);
+            return _inner.Inspect(value, maxDepth, maxChildren, previewOnly, cancellationToken, evaluateDeferred);
         }
 
         public void Release() => _release.Set();

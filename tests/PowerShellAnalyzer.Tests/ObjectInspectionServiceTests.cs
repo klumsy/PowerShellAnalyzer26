@@ -106,6 +106,29 @@ public sealed class ObjectInspectionServiceTests
         Assert.Contains(root.Children, static child => child.Name == "DocumentElement");
     }
 
+    [Fact]
+    public void PreviewDoesNotAskAnXmlAdapterForDerivedVirtualTypeNames()
+    {
+        var xml = new VirtualXml();
+        var snapshot = _service.Inspect(new PSObject(xml), previewOnly: true);
+        Assert.True(snapshot.IsPreview);
+        Assert.Equal(typeof(VirtualXml).FullName, snapshot.TypeName);
+        Assert.Equal(0, xml.Reads);
+    }
+
+    private sealed class VirtualXml : XmlDocument
+    {
+        public int Reads { get; private set; }
+        public override string NamespaceURI
+        {
+            get
+            {
+                Reads++;
+                return base.NamespaceURI;
+            }
+        }
+    }
+
     private sealed class LoopNode
     {
         public LoopNode? Next { get; set; }

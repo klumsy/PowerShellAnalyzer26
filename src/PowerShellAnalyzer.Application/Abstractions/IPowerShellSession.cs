@@ -67,8 +67,8 @@ public interface IPowerShellSession : IAsyncDisposable
         string expression,
         CancellationToken cancellationToken = default);
 
-    Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewIfBusy, DebugStopInfo? debuggerStop, int debuggerFrame,
-        CancellationToken cancellationToken = default);
+    Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop, int debuggerFrame,
+        CancellationToken cancellationToken = default, bool evaluateDeferred = false);
 
     Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
         CancellationToken cancellationToken = default, DebugStopInfo? debuggerStop = null, int debuggerFrame = 0);

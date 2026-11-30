@@ -129,10 +129,17 @@
         <Border Grid.Row="1" Padding="7,3" Background="{DynamicResource ThemeControlLowBrush}"
                 BorderBrush="{StaticResource InspectorGridRuleBrush}" BorderThickness="0,0,0,1"
                 IsVisible="{Binding SelectedRunspace.HasInspectionStatus}">
-          <TextBlock x:Name="InspectorLoadStatus" Classes="inspector-line secondary"
-                     AutomationProperties.LiveSetting="Polite"
-                     Text="{Binding SelectedRunspace.InspectionStatus}"
-                     ToolTip.Tip="{Binding SelectedRunspace.InspectionStatus}"/>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <TextBlock x:Name="InspectorLoadStatus" Classes="inspector-line secondary"
+                       AutomationProperties.LiveSetting="Polite"
+                       Text="{Binding SelectedRunspace.InspectionStatus}"
+                       ToolTip.Tip="{Binding SelectedRunspace.InspectionStatus}"/>
+            <Button x:Name="InspectorReadLiveButton" Grid.Column="1" Classes="workbench compact"
+                    Content="Read Live" IsVisible="{Binding SelectedRunspace.HasDeferredInspectorReads}"
+                    AutomationProperties.Name="Read live properties"
+                    ToolTip.Tip="Evaluate deferred getters. This can run code in the selected runspace."
+                    Click="OnReadLiveClick"/>
+          </Grid>
         </Border>
 
         <ListBox Grid.Row="2"

@@ -6,14 +6,15 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
-    public async Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewIfBusy, DebugStopInfo? debuggerStop, int debuggerFrame,
-        CancellationToken cancellationToken = default)
+    public async Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop,
+        int debuggerFrame, CancellationToken cancellationToken = default, bool evaluateDeferred = false)
     {
         ArgumentNullException.ThrowIfNull(target);
         cancellationToken.ThrowIfCancellationRequested();
 
         ObjectInspectionSnapshot InspectOwnedObject() =>
-            RunPrivateInspectorOperation(() => _objectInspection.Inspect(target, cancellationToken: cancellationToken));
+            RunPrivateInspectorOperation(() => _objectInspection.Inspect(target, cancellationToken: cancellationToken,
+                evaluateDeferred: evaluateDeferred));
 
         ObjectInspectionSnapshot InspectPreview() =>
             _objectInspection.Inspect(target, previewOnly: true, cancellationToken: cancellationToken);
@@ -32,11 +33,12 @@ public sealed partial class PowerShellSession
             return queued is null ? null : await queued.ConfigureAwait(false);
         }
 
-        if (!await _executionGate.WaitAsync(previewIfBusy ? 0 : Timeout.Infinite, cancellationToken).ConfigureAwait(false))
+        if (previewOnly)
         {
             return await Task.Run(InspectPreview, cancellationToken).ConfigureAwait(false);
         }
 
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             lock (_pipelineSync)
@@ -55,6 +57,7 @@ public sealed partial class PowerShellSession
     {
         var previous = Runspace.DefaultRunspace;
         var wasIgnoringBreaks = _suppressInspectorBreakpoint;
+        var previousMode = _runspace.Debugger.DebugMode;
         bool wasSuppressed;
         lock (_consoleSync)
         {
@@ -66,12 +69,14 @@ public sealed partial class PowerShellSession
         {
             Runspace.DefaultRunspace = _runspace;
             _suppressInspectorBreakpoint = true;
+            _runspace.Debugger.SetDebugMode(DebugModes.None);
             return operation();
         }
         finally
         {
             Runspace.DefaultRunspace = previous;
             _suppressInspectorBreakpoint = wasIgnoringBreaks;
+            _runspace.Debugger.SetDebugMode(previousMode);
             lock (_consoleSync)
             {
                 _suppressWatchHostOutput = wasSuppressed;

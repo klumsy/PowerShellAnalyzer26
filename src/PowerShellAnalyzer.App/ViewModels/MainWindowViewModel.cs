@@ -2229,7 +2229,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         return;
                     }
 
-                    UpdateInspectorFromValue(runspace, rawValue, runspace.InspectorSourceOverride, force: true);
+                    UpdateInspectorFromValue(runspace, rawValue, runspace.InspectorSourceOverride, force: true,
+                        evaluateDeferred: runspace.InspectorEvaluatesDeferred);
                     runspace.CachedResultProjection = null;
                 };
             }
@@ -2354,8 +2355,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (rawValue is System.Management.Automation.PSObject psObject)
         {
-            var typeNames = psObject.TypeNames;
-            var powerShellType = typeNames.FirstOrDefault(static name => !string.IsNullOrWhiteSpace(name));
+            var powerShellType = psObject.BaseObject is PSCustomObject
+                ? psObject.TypeNames.FirstOrDefault(static name => !string.IsNullOrWhiteSpace(name)) : null;
             if (!string.IsNullOrWhiteSpace(powerShellType))
             {
                 return powerShellType;

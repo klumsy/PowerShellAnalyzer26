@@ -40,7 +40,14 @@ public sealed class InspectorEditUiTests
             [pscustomobject]@{ Other = 'next target' }
             """;
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && Row("Count") is not null);
+        var readLive = inspector.FindControl<Button>("InspectorReadLiveButton")!;
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && readLive.IsEffectivelyVisible && Row("Count") is not null);
+        var deferred = Assert.IsType<PropertyEntryViewModel>(Row("Count")!.DataContext);
+        Assert.True(deferred.IsReadOnly);
+        Assert.Contains("Not read", deferred.DisplayValue);
+        await ClickAsync(shell.Window, readLive);
+        await UiTestHost.WaitForAsync(() => !readLive.IsEffectivelyVisible &&
+            Row("Count")?.DataContext is PropertyEntryViewModel { DisplayValue: "5", IsEditable: true });
         var value = PSObject.AsPSObject(runspace.CurrentInspectorRawValue!);
 
         await ClickAsync(shell.Window, Row("Count")!);
