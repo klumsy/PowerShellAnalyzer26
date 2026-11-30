@@ -35,6 +35,7 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
 
     internal ResultGroupPath? GroupPath { get; init; }
     internal ResultGroupViewModel? Group { get; init; }
+    internal bool IsGroupExpanded { get; set; }
 
     public ObservableCollection<ResultTreeNodeViewModel> Children { get; } = [];
 
@@ -52,4 +53,4 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
 }
 
 // Display text alone cannot distinguish a subgroup under two parents or a missing value from a literal caption.
-internal sealed record ResultGroupPath(ResultGroupPath? Parent, string Column, string? Value);
+internal sealed record ResultGroupPath(ResultGroupPath? Parent, string Column, ResultGroupingKey Value);

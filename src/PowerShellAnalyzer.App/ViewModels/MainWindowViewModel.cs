@@ -4082,17 +4082,39 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             var column = RunspaceTabViewModel.ResultGroupColumnLabel(runspace.ActiveResultGroupKeys[depth]);
-            var groups = rows.GroupBy(row => row.GetGroupingValue(column), StringComparer.Ordinal);
-            var presentFirst = groups.OrderBy(group => group.Key is null);
+            var buckets = rows.GroupBy(row => row.GetGroupingKey(column))
+                .Select(group => (Rows: group, Caption: GroupCaption(group.Key, group.MinBy(row => row.OutputIndex)![column])))
+                .ToArray();
+            var repeatedCaptions = buckets.GroupBy(bucket => bucket.Caption, StringComparer.Ordinal)
+                .Where(captions => captions.Count() > 1).Select(captions => captions.Key).ToHashSet(StringComparer.Ordinal);
+            var usedCaptions = buckets.Select(bucket => bucket.Caption).ToHashSet(StringComparer.Ordinal);
+            var presentFirst = buckets.OrderBy(bucket => bucket.Rows.Key.Kind switch
+            {
+                ResultGroupingKind.Blank => 1,
+                ResultGroupingKind.Deferred => 2,
+                ResultGroupingKind.ReadError => 3,
+                _ => 0
+            });
             var sortKey = runspace.ActiveResultSort.FirstOrDefault(key => key.Column == column);
             // Primary sort has already ordered these rows; secondary group keys need their own typed comparison.
             var ordered = column == runspace.SelectedResultSortColumn ? presentFirst :
-                sortKey.Column is not null ? presentFirst.ThenBy(group => group.First(), ResultTableSorting.ByColumn(sortKey)) :
-                    presentFirst.ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase).ThenBy(group => group.Key, StringComparer.Ordinal);
-            return ordered.Select(group =>
+                sortKey.Column is not null ? presentFirst.ThenBy(bucket => bucket.Rows.First(), ResultTableSorting.ByColumn(sortKey)) :
+                    presentFirst.ThenBy(bucket => bucket.Caption, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(bucket => bucket.Caption, StringComparer.Ordinal).ThenBy(bucket => bucket.Rows.Key.Kind);
+            return ordered.Select(bucket =>
             {
+                var group = bucket.Rows;
                 var path = new ResultGroupPath(parent, column, group.Key);
-                var name = group.Key switch { null => "(blank)", "(blank)" => "\"(blank)\"", _ => group.Key };
+                var name = bucket.Caption;
+                if (repeatedCaptions.Contains(name))
+                {
+                    var qualified = $"{name} ({group.Key.KindLabel})";
+                    name = qualified;
+                    for (var ordinal = 2; !usedCaptions.Add(name); ordinal++)
+                    {
+                        name = $"{qualified} #{ordinal}";
+                    }
+                }
                 var count = group.Count();
                 var label = $"{name} ({count} item{(count == 1 ? string.Empty : "s")})";
                 return new ResultTreeNodeViewModel($"{column} : {label}", groupKey: name,
@@ -4103,6 +4125,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 };
             });
         }
+
+        static string GroupCaption(ResultGroupingKey key, string display) => key.Kind switch
+        {
+            ResultGroupingKind.Blank => "(blank)",
+            ResultGroupingKind.Deferred => "(deferred)",
+            ResultGroupingKind.ReadError => "(read failed)",
+            _ when display is "(blank)" or "(deferred)" or "(read failed)" => $"\"{display}\"",
+            _ => display
+        };
     }
 
     private static string GetPrimaryResultLabel(ResultTableRow row, string firstColumn)

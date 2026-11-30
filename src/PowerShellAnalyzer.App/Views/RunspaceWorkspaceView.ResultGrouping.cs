@@ -12,7 +12,10 @@ public partial class RunspaceWorkspaceView
     private RunspaceTabViewModel? _resultGroupOwner;
     private CancellationTokenSource? _resultGroupHistory;
     private bool _refreshingResultGroupFlyout;
-    private long _resultGroupFlyoutVersion;
+    private long _resultGroupFocusVersion;
+
+    private void ConfigureResultGroupFocus() => ResultGroupFlyoutContent.AddHandler(GotFocusEvent,
+        (_, _) => _resultGroupFocusVersion++, RoutingStrategies.Bubble, handledEventsToo: true);
 
     private RunspaceTabViewModel? CurrentResultGroupOwner =>
         _resultGroupOwner is { } owner && ReferenceEquals(owner.ResultHistory, _resultGroupHistory) &&
@@ -42,7 +45,7 @@ public partial class RunspaceWorkspaceView
     {
         _resultGroupOwner = null;
         _resultGroupHistory = null;
-        _resultGroupFlyoutVersion++;
+        _resultGroupFocusVersion++;
     }
 
     private void RefreshResultGroupFlyout(string? select = null, bool resetDraft = false)
@@ -105,12 +108,15 @@ public partial class RunspaceWorkspaceView
 
     private void FocusSelectedResultGroupKey()
     {
-        var version = _resultGroupFlyoutVersion;
+        var version = ++_resultGroupFocusVersion;
         var owner = CurrentResultGroupOwner;
+        var focus = TopLevel.GetTopLevel(ResultGroupFlyoutContent)?.FocusManager;
+        var origin = focus?.GetFocusedElement();
         Dispatcher.UIThread.Post(() =>
         {
             if (owner is null || !ReferenceEquals(owner, CurrentResultGroupOwner) ||
-                version != _resultGroupFlyoutVersion || ResultGroupKeysButton.Flyout?.IsOpen != true)
+                version != _resultGroupFocusVersion || ResultGroupKeysButton.Flyout?.IsOpen != true ||
+                (focus?.GetFocusedElement() is { } current && !ReferenceEquals(current, origin) && current is not TopLevel))
             {
                 return;
             }

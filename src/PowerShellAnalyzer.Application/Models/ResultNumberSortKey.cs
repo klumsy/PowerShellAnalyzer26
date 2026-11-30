@@ -3,7 +3,7 @@ using System.Numerics;
 namespace PowerShellAnalyzer.Application.Models;
 
 // Exact ratios avoid collapsing large integers or nearby decimals when a column also contains doubles.
-internal readonly struct ResultNumberSortKey
+internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
 {
     private enum Kind { NaN, NegativeInfinity, Finite, PositiveInfinity }
 
@@ -50,6 +50,22 @@ internal readonly struct ResultNumberSortKey
         return _denominator == other._denominator
             ? _numerator.CompareTo(other._numerator)
             : (_numerator * other._denominator).CompareTo(other._numerator * _denominator);
+    }
+
+    public bool Equals(ResultNumberSortKey other) => CompareTo(other) == 0;
+
+    public override bool Equals(object? obj) => obj is ResultNumberSortKey other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        if (_kind != Kind.Finite)
+        {
+            return (int)_kind;
+        }
+
+        // Decimal and floating-point captures can represent the same exact ratio differently.
+        var divisor = _denominator.IsOne ? BigInteger.One : BigInteger.GreatestCommonDivisor(_numerator, _denominator);
+        return HashCode.Combine(_numerator / divisor, _denominator / divisor);
     }
 
     private static ResultNumberSortKey Integer(BigInteger value) => new(Kind.Finite, value, BigInteger.One);

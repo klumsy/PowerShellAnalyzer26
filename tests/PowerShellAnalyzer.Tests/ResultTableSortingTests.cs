@@ -34,6 +34,27 @@ public sealed class ResultTableSortingTests
         Assert.Equal(new[] { 7, 8, 4, 5, 16, 15, 9, 10, 11, 12, 13, 14, 1, 3, 0, 2, 17, 18, 6 }, Order(projection, "Metric"));
     }
 
+    [Fact]
+    public void GroupKeysUseExactCapturedRatiosAndInstantsRatherThanTheirDisplay()
+    {
+        var moment = new DateTimeOffset(2025, 1, 2, 12, 0, 0, TimeSpan.Zero);
+        var values = new object[] { 0.50m, 0.5d, 0.1m, 0.1d, "0.5", moment, moment.ToOffset(TimeSpan.FromHours(3)),
+            moment.AddTicks(1), true, "True" };
+        var probes = values.Select(value => new CountedProperty(value)).ToArray();
+        var rows = new ResultTableProjectionService().Project(probes).Rows;
+        var keys = rows.Select(row => row.GetGroupingKey("Metric")).ToArray();
+
+        Assert.Equal(keys[0], keys[1]);
+        Assert.Equal(keys[0].GetHashCode(), keys[1].GetHashCode());
+        Assert.NotEqual(keys[0], keys[4]);
+        Assert.NotEqual(keys[2], keys[3]);
+        Assert.Equal(keys[5], keys[6]);
+        Assert.NotEqual(keys[5], keys[7]);
+        Assert.NotEqual(keys[8], keys[9]);
+        Assert.Equal(8, keys.Distinct().Count());
+        Assert.All(probes, item => Assert.Equal(1, item.ReadCount()));
+    }
+
     [Theory]
     [InlineData("de-DE")]
     [InlineData("tr-TR")]
@@ -88,6 +109,10 @@ public sealed class ResultTableSortingTests
         Assert.Equal("<null>", projection.Rows[2]["Metric"]);
         Assert.Equal(ResultPropertyReadPolicy.DeferredValue, projection.Rows[3]["Metric"]);
         Assert.StartsWith("<error:", projection.Rows[6]["Metric"]);
+        Assert.Equal(ResultGroupingKind.Blank, projection.Rows[1].GetGroupingKey("Metric").Kind);
+        Assert.Equal(ResultGroupingKind.Blank, projection.Rows[2].GetGroupingKey("Metric").Kind);
+        Assert.Equal(ResultGroupingKind.Deferred, projection.Rows[3].GetGroupingKey("Metric").Kind);
+        Assert.Equal(ResultGroupingKind.ReadError, projection.Rows[6].GetGroupingKey("Metric").Kind);
         Assert.Equal(new[] { 4, 5, 0, 1, 2, 3, 6 }, Order(projection, "Metric"));
         Assert.Equal(new[] { 0, 5, 4, 1, 2, 3, 6 }, Order(projection, "Metric", descending: true));
         Assert.All(new[] { first, second, third }, item => Assert.Equal(1, item.ReadCount()));

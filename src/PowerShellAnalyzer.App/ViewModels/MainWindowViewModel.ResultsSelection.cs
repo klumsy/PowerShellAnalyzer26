@@ -381,8 +381,11 @@ public sealed partial class MainWindowViewModel
         var prior = runspace.GroupedResultsTreeSource;
         var priorSelection = prior?.RowSelection?.SelectedItem;
         var selectedRow = priorSelection?.Row;
-        var expandedKeys = prior?.Rows.OfType<HierarchicalRow<ResultTreeNodeViewModel>>()
-            .Where(row => row.IsExpanded).Select(row => row.Model.GroupPath).OfType<ResultGroupPath>().ToHashSet();
+        var expandedKeys = new HashSet<ResultGroupPath>();
+        if (prior is not null)
+        {
+            RememberExpanded(prior.Items);
+        }
         var displayed = runspace.GetDisplayedGroupedResultColumns();
         var nodes = BuildResultTreeNodes(runspace, sortedRows, displayed.FirstOrDefault() ?? "Result").ToArray();
         runspace.RememberGroupedResultColumnWidths();
@@ -404,6 +407,25 @@ public sealed partial class MainWindowViewModel
 
         var selectedPath = default(IndexPath);
         RestoreBranch(nodes, default);
+        if (expandedKeys.Count > 0)
+        {
+            source.ExpandCollapseRecursive(node => node.IsGroupExpanded);
+        }
+        source.RowExpanded += (_, args) =>
+        {
+            args.Row.Model.IsGroupExpanded = true;
+            if (args.Row.Children is { } children)
+            {
+                foreach (var child in children)
+                {
+                    if (child.Model.IsGroupExpanded)
+                    {
+                        child.IsExpanded = true;
+                    }
+                }
+            }
+        };
+        source.RowCollapsed += (_, args) => args.Row.Model.IsGroupExpanded = false;
         if (selectedPath.Count > 0)
         {
             if (selectedPath.Count > 1)
@@ -416,6 +438,22 @@ public sealed partial class MainWindowViewModel
         TrackResultSelection(runspace, source, ResultExplorerMode.Grouped);
         runspace.GroupedResultsTreeSource = source;
 
+        void RememberExpanded(IEnumerable<ResultTreeNodeViewModel> branch)
+        {
+            // Collapsing a parent hides its children, but must not discard their own disclosure state.
+            foreach (var node in branch)
+            {
+                if (node.GroupPath is { } key)
+                {
+                    if (node.IsGroupExpanded)
+                    {
+                        expandedKeys.Add(key);
+                    }
+                    RememberExpanded(node.Children);
+                }
+            }
+        }
+
         void RestoreBranch(IReadOnlyList<ResultTreeNodeViewModel> branch, IndexPath parent)
         {
             for (var i = 0; i < branch.Count; i++)
@@ -424,10 +462,7 @@ public sealed partial class MainWindowViewModel
                 if (node.GroupPath is { } key)
                 {
                     var path = parent.Append(i);
-                    if (expandedKeys?.Contains(key) == true)
-                    {
-                        source.Expand(path);
-                    }
+                    node.IsGroupExpanded = expandedKeys.Contains(key);
                     if (key == priorSelection?.GroupPath)
                     {
                         selectedPath = path;

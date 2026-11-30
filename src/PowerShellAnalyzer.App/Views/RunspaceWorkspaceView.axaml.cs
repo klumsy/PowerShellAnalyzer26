@@ -35,6 +35,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureHierarchyViewportHeadings();
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
         ConfigureResultSortHeaders();
+        ConfigureResultGroupFocus();
         ResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         ConfigureProviderRowActions(ProviderTreeGrid);

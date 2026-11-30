@@ -30,7 +30,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             catch (Exception error)
             {
                 cells = new RowCells(DescribeType(value));
-                cells.Set("Value", new($"<error: {error.Message}>", ResultSortKey.Missing));
+                cells.Set("Value", new($"<error: {error.Message}>", ResultSortKey.ReadError));
             }
             foreach (var key in cells.Display.Keys)
             {
@@ -108,7 +108,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             {
                 if (!ResultPropertyReadPolicy.IsContextFree(property))
                 {
-                    cell = new(ResultPropertyReadPolicy.DeferredValue, ResultSortKey.Missing);
+                    cell = new(ResultPropertyReadPolicy.DeferredValue, ResultSortKey.Deferred);
                 }
                 else if (property.IsGettable)
                 {
@@ -121,14 +121,18 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             }
             catch (Exception exception)
             {
-                cell = new($"<error: {exception.Message}>", ResultSortKey.Missing);
+                cell = new($"<error: {exception.Message}>", ResultSortKey.ReadError);
             }
 
             yield return new KeyValuePair<string, ProjectedCell>(property.Name, cell);
         }
     }
 
-    private static ProjectedCell CaptureValue(object? value) => new(DescribeValue(value), ResultSortKey.CaptureTyped(value));
+    private static ProjectedCell CaptureValue(object? value)
+    {
+        var display = DescribeValue(value);
+        return new(display, ResultSortKey.CaptureTyped(value, display));
+    }
 
     private readonly record struct ProjectedCell(string Display, ResultSortKey? SortKey);
 

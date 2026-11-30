@@ -689,7 +689,7 @@
                   <Button.Flyout>
                     <Flyout Placement="BottomEdgeAlignedLeft" Opening="OnResultGroupOpening" Opened="OnResultGroupOpened"
                             Closed="OnResultGroupClosed">
-                      <StackPanel Width="230" Spacing="5" KeyboardNavigation.TabNavigation="Cycle">
+                      <StackPanel x:Name="ResultGroupFlyoutContent" Width="230" Spacing="5" KeyboardNavigation.TabNavigation="Cycle">
                         <TextBlock Text="Group keys" FontWeight="SemiBold"/>
                         <ListBox x:Name="ResultGroupKeyList" MinHeight="32" MaxHeight="116"
                                  AutomationProperties.Name="Group nesting order"
