@@ -453,11 +453,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _isDisposing = true;
         if (_uiDispatcher.CheckAccess())
         {
-            StopDocumentAndConsoleWork();
+            StopWorkspaceWork();
         }
         else
         {
-            await _uiDispatcher.InvokeAsync(StopDocumentAndConsoleWork);
+            await _uiDispatcher.InvokeAsync(StopWorkspaceWork);
         }
         _commandCompletionRefresh?.Cancel();
         foreach (var runspace in Runspaces)
@@ -470,9 +470,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite).ConfigureAwait(false);
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
 
-        void StopDocumentAndConsoleWork()
+        void StopWorkspaceWork()
         {
             StopDocumentParsing();
+            RefreshFileExplorerCommand.Cancel();
             foreach (var runspace in Runspaces)
             {
                 runspace.FinishPendingDebuggerCommand();

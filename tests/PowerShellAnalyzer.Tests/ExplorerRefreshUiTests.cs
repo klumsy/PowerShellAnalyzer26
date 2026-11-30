@@ -250,6 +250,34 @@ public sealed class ExplorerRefreshUiTests
     }
 
     [AvaloniaFact]
+    public async Task DisposingWorkspaceCancelsAnOutstandingRefreshAndIgnoresItsResult()
+    {
+        using var paths = new WorkspacePaths();
+        Write(paths.Root, "keep.ps1");
+        var files = new ControlledListings();
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(paths.Root.FullName);
+        var keep = Assert.Single(vm.FileExplorerItems);
+        Write(paths.Root, "late.ps1");
+        var gate = files.PauseNext(paths.Root.FullName);
+        var refresh = vm.RefreshFileExplorerCommand.ExecuteAsync(null);
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            await vm.DisposeAsync();
+            Assert.True(gate.Token.IsCancellationRequested);
+        }
+        finally
+        {
+            gate.Release.TrySetResult();
+            await refresh.WaitAsync(TimeSpan.FromSeconds(5), token);
+        }
+        Assert.Same(keep, Assert.Single(vm.FileExplorerItems));
+    }
+
+    [AvaloniaFact]
     public async Task RefreshSupersedesPendingDisclosureAndRevealOfADeletedFile()
     {
         using var paths = new WorkspacePaths();
@@ -421,6 +449,7 @@ public sealed class ExplorerRefreshUiTests
 
     private sealed record ListingGate(string Directory)
     {
+        public CancellationToken Token { get; set; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -451,6 +480,7 @@ public sealed class ExplorerRefreshUiTests
                 ReferenceEquals(Interlocked.CompareExchange(ref _gate, null, gate), gate))
             {
                 var snapshot = await _inner.GetEntriesAsync(directoryPath, cancellationToken);
+                gate.Token = cancellationToken;
                 gate.Started.TrySetResult();
                 await gate.Release.Task; // Simulate an IO provider that returns a stale result even after cancellation.
                 return snapshot;
