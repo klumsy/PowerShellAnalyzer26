@@ -9,6 +9,7 @@ public static class PowerShellServiceCollectionExtensions
     {
         services.AddSingleton<IPowerShellSessionManager, PowerShellSessionManager>();
         services.AddSingleton<IScriptParseService, PowerShellScriptParseService>();
+        services.AddSingleton<IFunctionHelpScaffoldService, PowerShellFunctionHelpScaffoldService>();
         return services;
     }
 }

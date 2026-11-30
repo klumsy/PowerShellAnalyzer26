@@ -143,6 +143,7 @@
                 <MenuItem Header="Previous Bookmark" Command="{Binding PreviousBookmarkCommand}" InputGesture="Shift+F2"/>
                 <Separator/>
                 <MenuItem x:Name="InsertSnippetMenuItem" Header="Insert Snippet"/>
+                <MenuItem Header="Insert Function Help" Click="OnInsertFunctionHelpMenuItemClick" InputGesture="Ctrl+Shift+D"/>
             </MenuItem>
             <MenuItem Header="_Search">
                 <MenuItem Header="Find" Click="OnFindMenuItemClick" InputGesture="Ctrl+F"/>

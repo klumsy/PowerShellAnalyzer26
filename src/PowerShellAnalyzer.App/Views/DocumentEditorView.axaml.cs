@@ -59,6 +59,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
         DismissSignatureHelp();
@@ -71,6 +72,7 @@ public partial class DocumentEditorView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
         DismissSignatureHelp();
@@ -449,6 +451,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
+        CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
         DismissSignatureHelp();
@@ -477,6 +480,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
     {
+        CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
         DismissSignatureHelp();
@@ -519,6 +523,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
     {
+        CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissSignatureHelp();
         // AvaloniaEdit owns focus transitions into a displayed popup.
@@ -538,7 +543,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!Editor.TextArea.IsFocused || TryHandleSignatureHelpKey(e))
+        if (!Editor.TextArea.IsFocused || TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
             return;
         }
@@ -604,6 +609,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorSelectionChanged(object? sender, EventArgs e)
     {
+        CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissSignatureHelp();
     }

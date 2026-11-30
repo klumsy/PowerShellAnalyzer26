@@ -31,6 +31,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly string _artifactRoot;
     private CancellationTokenSource? _commandCompletionRefresh;
     private readonly ICommandTextEditService _commandTextEditService;
+    private readonly IFunctionHelpScaffoldService _functionHelpScaffoldService;
     private readonly IHtmlPresentationService _htmlPresentationService;
     private readonly IObjectDisplayTextService _objectDisplayTextService;
     private readonly IOnlineHelpEnrichmentService _onlineHelpEnrichmentService;
@@ -60,6 +61,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
         IScriptParseService scriptParseService,
+        IFunctionHelpScaffoldService functionHelpScaffoldService,
         string artifactRoot,
         bool persistBreakpoints = false)
     {
@@ -91,6 +93,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         _scriptParseService = scriptParseService;
+        _functionHelpScaffoldService = functionHelpScaffoldService;
         Documents.CollectionChanged += OnParseDocumentsChanged;
         ParseDocumentCommand = new AsyncRelayCommand(
             ParseDocumentAsync, () => !_isDisposing && SelectedDocument is not null,
@@ -2618,6 +2621,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ? Task.FromResult<IReadOnlyList<CompletionItem>>([])
             : runspace.Session.CompleteEditorAsync(text, caretIndex, cancellationToken);
     }
+
+    internal Task<FunctionHelpScaffold?> CreateFunctionHelpScaffoldAsync(string text, int caret, CancellationToken cancellationToken) =>
+        _functionHelpScaffoldService.CreateAsync(text, caret, cancellationToken);
 
     private static string GetCurrentLine(DocumentTabViewModel document)
     {

@@ -469,7 +469,7 @@ public sealed class DebuggerWatchRequestTests
         using var services = new ServiceCollection()
             .AddPowerShellAnalyzerApplication()
             .AddPowerShellAnalyzerInfrastructure(contentRoot)
-            .AddSingleton<IScriptParseService, PowerShellScriptParseService>()
+            .AddPowerShellAnalyzerPowerShell()
             .BuildServiceProvider();
         var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, session, contentRoot);
         await viewModel.InitializeAsync();

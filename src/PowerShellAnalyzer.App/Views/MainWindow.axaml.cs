@@ -608,6 +608,11 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         await DocumentArea.ExpandActiveEditorAliasAsync();
     }
 
+    private async void OnInsertFunctionHelpMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        await DocumentArea.InsertActiveEditorFunctionHelpAsync();
+    }
+
     private void OnFindMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         DocumentArea.ShowFindInActiveEditor();
