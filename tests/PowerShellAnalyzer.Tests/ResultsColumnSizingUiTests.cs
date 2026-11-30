@@ -14,19 +14,22 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ResultsColumnSizingUiTests
 {
-    [AvaloniaFact]
-    public async Task PointerAndKeyboardSizesSurviveSortExecutionAndRunspaceSwitch()
+    [AvaloniaTheory]
+    [InlineData(false, 1240, 820)]
+    [InlineData(true, 1080, 672)]
+    public async Task PointerAndKeyboardSizesSurviveSortExecutionAndRunspaceSwitch(bool groupByType, int width, int height)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
-        window.Width = 1240;
-        window.Height = 820;
+        window.Width = width;
+        window.Height = height;
         var vm = shell.ViewModel;
         var first = Assert.Single(vm.Runspaces);
         var workspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(window);
         var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
         var tree = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
         var tabs = workspace.FindControl<TabControl>("ResultTabControl")!;
+        var grouping = groupByType ? RunspaceTabViewModel.TypeResultGrouping : RunspaceTabViewModel.NoResultGrouping;
         await RunAsync(first);
         await UiTestHost.WaitForAsync(() => Header(grid, "Name") is { Bounds.Width: > 0 } && double.IsFinite(Column(grid, "Name").ActualWidth));
 
@@ -59,7 +62,8 @@ public sealed class ResultsColumnSizingUiTests
         var adjusted = Column(grid, "Name").Width;
         await RunAsync(first);
         Assert.Equal(adjusted, Column(grid, "Name").Width);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-column-width-after-rerun.png", shell.ContentRoot)));
+        var capture = groupByType ? "results-column-width-after-grouped-rerun.png" : "results-column-width-after-rerun.png";
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, capture, shell.ContentRoot)));
 
         await vm.NewRunspaceCommand.ExecuteAsync(null);
         var second = Assert.IsType<RunspaceTabViewModel>(vm.SelectedRunspace);
@@ -89,15 +93,20 @@ public sealed class ResultsColumnSizingUiTests
         async Task RunAsync(RunspaceTabViewModel runspace)
         {
             var prior = runspace.GroupedResultsTreeSource;
-            runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
             runspace.CommandText = "[pscustomobject]@{Name='Alpha';Score=20}; [pscustomobject]@{Name='Beta';Score=3}";
             await vm.RunCommandCommand.ExecuteAsync(null);
             await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 2 &&
                 !ReferenceEquals(prior, runspace.GroupedResultsTreeSource));
             tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ResultsExplorer;
-            runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+            runspace.SelectedResultGrouping = grouping;
             await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && ReferenceEquals(grid.Source, runspace.GroupedResultsTreeSource) &&
-                runspace.RenderedResultGrouping == RunspaceTabViewModel.NoResultGrouping);
+                runspace.RenderedResultGrouping == grouping);
+            if (groupByType)
+            {
+                runspace.GroupedResultsTreeSource!.Expand(0);
+                await UiTestHost.WaitForAsync(() => grid.GetVisualDescendants().OfType<TreeDataGridRow>().Any(row =>
+                    row.IsEffectivelyVisible && row.Model is ResultTreeNodeViewModel { Row: { } model } && model["Name"] == "Beta"));
+            }
         }
 
         async Task ResizeWithKeysAsync(TreeDataGrid target, string name)
