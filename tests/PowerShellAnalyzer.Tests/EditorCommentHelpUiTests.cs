@@ -108,6 +108,7 @@ public sealed class EditorCommentHelpUiTests
         shell.Window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
         await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen);
         Assert.Equal(["Widget"], editorView.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "line-comment-help-completion.png", shell.ContentRoot)));
         shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         Assert.Equal(before + "SYNOPSIS" + between + "Widget" + suffix, document.Text);
         Assert.Equal(parameter + "Widget".Length, editor.CaretOffset);

@@ -68,6 +68,7 @@ public sealed class BreakpointAnchorUiTests
             Assert.False(duplicate.Enabled);
             Assert.Equal(path, breakpoint.Path);
             Assert.Contains("original", owner.ResultRows);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "breakpoint-after-first-save.png", shell.ContentRoot)));
 
             editor.Document.Insert(0, "# edited while paused\r\n");
             Assert.Equal([3, 4], document.PendingBreakpointLines);
@@ -75,6 +76,7 @@ public sealed class BreakpointAnchorUiTests
             Assert.Null(document.CurrentExecutionLine);
             Assert.True(document.ExecutionSourceMismatch);
             Assert.Contains("running source differs", document.DebugLocationSummary, StringComparison.Ordinal);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "breakpoint-pending-after-edit.png", shell.ContentRoot)));
 
             Press(shell.Window, Key.F5, PhysicalKey.F5);
             await UiTestHost.WaitForAsync(() => !owner.IsBusy && !document.ShowDebuggerBanner);

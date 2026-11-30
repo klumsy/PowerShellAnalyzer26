@@ -40,6 +40,7 @@ public sealed partial class DirtyDocumentUiTests
         Assert.True(RequestPlatformClose(shell.Window));
         var first = await GetDialogAsync(shell.Window);
         Assert.Equal(saved.Title, first.DocumentName.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(first, "unsaved-window-close.png", shell.ContentRoot)));
         Assert.True(RequestPlatformClose(shell.Window));
         Assert.Same(first, Assert.Single(shell.Window.OwnedWindows));
         Click(first, first.SaveChangesButton);
