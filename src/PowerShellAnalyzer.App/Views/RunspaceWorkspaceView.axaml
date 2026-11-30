@@ -40,9 +40,12 @@
     <Style Selector="DataGrid.explorer-grid DataGridColumnHeader">
       <Setter Property="FontSize" Value="11.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Padding" Value="6,2"/>
+      <Setter Property="Padding" Value="5,2"/>
     </Style>
-    <Style Selector="DataGrid.explorer-grid TextBlock#CellTextBlock">
+    <Style Selector="TextBlock.provider-detail-cell">
+      <Setter Property="FontSize" Value="{DynamicResource WorkbenchContentFontSize}"/>
+      <Setter Property="Margin" Value="5,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
     </Style>
@@ -431,17 +434,30 @@
                             AutoGenerateColumns="False"
                             IsReadOnly="True"
                             HeadersVisibility="Column"
-                            ColumnHeaderHeight="25"
+                            ColumnHeaderHeight="22"
                             GridLinesVisibility="Horizontal"
                             HorizontalGridLinesBrush="{DynamicResource TreeDataGridGridLinesBrush}"
                             HorizontalScrollBarVisibility="Auto">
                     <DataGrid.Resources>
                       <SolidColorBrush x:Key="DataGridColumnHeaderBackgroundBrush"
                                        Color="{DynamicResource SystemChromeMediumLowColor}"/>
+                      <x:Double x:Key="DataGridSortIconMinWidth">10</x:Double>
                     </DataGrid.Resources>
                     <DataGrid.Columns>
-                      <DataGridTextColumn Header="Property" Binding="{Binding Name}" Width="0.85*" MinWidth="60" MaxWidth="180"/>
-                      <DataGridTextColumn Header="Value" Binding="{Binding DisplayValue}" Width="*" MinWidth="52"/>
+                      <DataGridTemplateColumn Header="Name" SortMemberPath="Name" Width="0.85*" MinWidth="54" MaxWidth="180">
+                        <DataGridTemplateColumn.CellTemplate>
+                          <DataTemplate x:DataType="vm:PropertyEntryViewModel">
+                            <TextBlock Classes="provider-detail-cell" Text="{Binding Name}"/>
+                          </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                      </DataGridTemplateColumn>
+                      <DataGridTemplateColumn Header="Value" SortMemberPath="DisplayValue" Width="*" MinWidth="58">
+                        <DataGridTemplateColumn.CellTemplate>
+                          <DataTemplate x:DataType="vm:PropertyEntryViewModel">
+                            <TextBlock Classes="provider-detail-cell" Text="{Binding DisplayValue}"/>
+                          </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                      </DataGridTemplateColumn>
                     </DataGrid.Columns>
                   </DataGrid>
                 </TabItem>

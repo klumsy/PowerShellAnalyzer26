@@ -77,6 +77,19 @@ public sealed class ExplorerGridLayoutUiTests
 
         AssertGridHeader(providerTree);
         AssertWrapPanelFits(detailsActions, 2);
+        var providerLabels = new[] { "Name", "Value", "FileSystem" };
+        Assert.All(providerLabels, text =>
+        {
+            var labels = detailsGrid.GetVisualDescendants().OfType<TextBlock>()
+                .Where(label => label.IsEffectivelyVisible && label.Text == text && label.Bounds.Width > 0).ToArray();
+            Assert.NotEmpty(labels);
+            Assert.All(labels, label =>
+            {
+                var line = Assert.Single(label.TextLayout.TextLines);
+                Assert.False(line.HasCollapsed, $"{text} was truncated in a {width} DIP provider pane.");
+                Assert.InRange(line.Width, 0, label.Bounds.Width + 1);
+            });
+        });
         await CaptureAsync($"explorer-grid-provider-{width}.png");
         Assert.True(providerTree.Bounds.Right <= providerSplitter.Bounds.Left + 0.5,
             $"Tree {providerTree.Bounds}, splitter {providerSplitter.Bounds}, provider pane {providerPane.Bounds}.");
