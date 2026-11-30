@@ -1,0 +1,69 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class ExplorerNewScriptWindow : Window
+{
+    private readonly Func<string?, Task<string?>>? _create;
+    private bool _creating;
+
+    public ExplorerNewScriptWindow()
+    {
+        InitializeComponent();
+        Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (IsVisible)
+            {
+                ScriptName.Focus();
+            }
+        }, DispatcherPriority.Input);
+        ScriptName.TextChanged += (_, _) => CreateError.IsVisible = false;
+        Closing += (_, e) => e.Cancel |= _creating;
+    }
+
+    internal ExplorerNewScriptWindow(string folderPath, Func<string?, Task<string?>> create) : this()
+    {
+        _create = create;
+        TargetFolder.Text = folderPath;
+        ToolTip.SetTip(TargetFolder, folderPath);
+    }
+
+    private async void OnCreateClick(object? sender, RoutedEventArgs e)
+    {
+        if (_creating || _create is null)
+        {
+            return;
+        }
+
+        _creating = true;
+        CreateError.IsVisible = false;
+        SetInputEnabled(false);
+        string? error;
+        try
+        {
+            error = await _create(ScriptName.Text);
+        }
+        finally
+        {
+            _creating = false;
+            SetInputEnabled(true);
+        }
+
+        if (error is null)
+        {
+            Close();
+            return;
+        }
+
+        CreateError.Text = error;
+        CreateError.IsVisible = true;
+        ScriptName.Focus();
+    }
+
+    private void SetInputEnabled(bool enabled) =>
+        ScriptName.IsEnabled = CreateScriptButton.IsEnabled = CancelScriptButton.IsEnabled = enabled;
+
+    private void OnCancelClick(object? sender, RoutedEventArgs e) => Close();
+}

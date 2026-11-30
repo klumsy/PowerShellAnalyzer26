@@ -7,6 +7,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Media.TextFormatting;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
@@ -306,13 +307,155 @@ public sealed class ExplorerWorkspaceUiTests
             .OfType<TextBlock>().Any(text => text.IsEffectivelyVisible && text.Text == name);
     }
 
+    [AvaloniaFact]
+    public async Task NewScriptFolderMenuAtMinimumWidthCancelsRejectsConflictsAndCreatesCleanTab()
+    {
+        using var paths = new WorkspacePaths();
+        var scripts = paths.Root.CreateSubdirectory("scripts");
+        var other = paths.Root.CreateSubdirectory("other");
+        using var outside = new WorkspacePaths();
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(Path.Combine(paths.Root.FullName, "linked"), outside.Root.FullName);
+        }
+        var collision = Path.Combine(other.FullName, "existing.ps1");
+        var openPath = Path.Combine(other.FullName, "open.ps1");
+        File.WriteAllText(collision, "do not overwrite");
+        File.WriteAllText(openPath, "draft baseline");
+        var files = new GatedFileService();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(files));
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        var sidebar = UiTestHost.FindRequiredDescendant<WorkbenchSidebarView>(window, "WorkbenchSidebar");
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(sidebar, "SidebarExplorerTree");
+        window.Width = 800;
+        window.Height = 700;
+        window.SetSidebarPaneWidth(180);
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        await vm.OpenDocumentFromPathAsync(openPath, token);
+        var draft = vm.SelectedDocument!;
+        draft.Text = "unsaved draft";
+        File.Delete(openPath);
+        var count = vm.Documents.Count;
+        var emptyFolder = vm.FileExplorerItems.Single(item => item.Name == "scripts");
+        var otherFolder = vm.FileExplorerItems.Single(item => item.Name == "other");
+        await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width == 180);
+        Assert.False(emptyFolder.HasChildren);
+
+        var canceled = await OpenMenuAsync(emptyFolder);
+        Name(canceled).Text = "canceled";
+        await CancelAsync(canceled);
+        Assert.Empty(scripts.EnumerateFileSystemInfos());
+
+        var conflict = await OpenMenuAsync(otherFolder);
+        await RejectAsync(conflict, "../escape", "portable filename");
+        Assert.False(File.Exists(Path.Combine(paths.Root.FullName, "escape.ps1")));
+        await RejectAsync(conflict, "open.ps1", "already open");
+        await RejectAsync(conflict, "existing.ps1", "Could not create");
+        Assert.False(File.Exists(openPath));
+        Assert.Equal("do not overwrite", File.ReadAllText(collision));
+        await CancelAsync(conflict);
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.Equal(count, vm.Documents.Count);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var linked = await OpenMenuAsync(vm.FileExplorerItems.Single(item => item.Name == "linked"));
+            await RejectAsync(linked, "must-not-escape", "unlinked workspace folder");
+            await CancelAsync(linked);
+            Assert.Empty(outside.Root.EnumerateFileSystemInfos());
+        }
+
+        var create = await OpenMenuAsync(emptyFolder);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(create, "explorer-new-script-modal.png", shell.ContentRoot)));
+        var target = UiTestHost.FindRequiredDescendant<TextBlock>(create, "TargetFolder");
+        var displayedFolder = string.Concat(Assert.Single(target.TextLayout.TextLines).TextRuns
+            .OfType<ShapedTextRun>().Select(run => run.Text.ToString()));
+        Assert.EndsWith("scripts", displayedFolder);
+        Name(create).Text = "hello";
+        Click(create, UiTestHost.FindRequiredDescendant<Button>(create, "CreateScriptButton"));
+        await UiTestHost.WaitForAsync(() => !create.IsVisible);
+        var file = Path.Combine(scripts.FullName, "hello.ps1");
+        Assert.Equal(string.Empty, await File.ReadAllTextAsync(file, token));
+        Assert.Equal(file, vm.SelectedDocument!.SourcePath);
+        Assert.False(vm.SelectedDocument.IsDirty);
+        Assert.Equal(count + 1, vm.Documents.Count);
+        Assert.True(draft.IsDirty);
+        Assert.Equal("unsaved draft", draft.Text);
+        Assert.True(emptyFolder.HasChildren);
+        Assert.True(emptyFolder.IsExpanded);
+        var createdItem = Assert.Single(emptyFolder.Children);
+        Assert.Equal(file, createdItem.FullPath);
+        Assert.Same(createdItem, vm.SelectedFileExplorerItem);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(tree.SelectedItem, createdItem) &&
+            tree.GetVisualDescendants().OfType<TreeViewItem>().Any(row => ReferenceEquals(row.DataContext, createdItem) &&
+                row.IsSelected && row.IsEffectivelyVisible && row.Bounds.Height > 0));
+        Assert.DoesNotContain(scripts.FullName, files.EntryRequests);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-new-script-revealed-180.png", shell.ContentRoot)));
+
+        var stale = await OpenMenuAsync(emptyFolder);
+        await vm.OpenFolderAsync(outside.Root.FullName, token);
+        await RejectAsync(stale, "must-not-create", "folder changed");
+        await CancelAsync(stale);
+        Assert.False(File.Exists(Path.Combine(scripts.FullName, "must-not-create.ps1")));
+
+        async Task<ExplorerNewScriptWindow> OpenMenuAsync(FileExplorerItemViewModel folder)
+        {
+            TreeViewItem? Row() => tree.GetVisualDescendants().OfType<TreeViewItem>()
+                .FirstOrDefault(row => ReferenceEquals(row.DataContext, folder) && row.IsEffectivelyVisible && row.Bounds.Width > 0);
+            await UiTestHost.WaitForAsync(() => Row() is not null);
+            var row = Row()!;
+            var label = row.GetVisualDescendants().OfType<TextBlock>()
+                .First(text => text.Classes.Contains("explorer-item-name"));
+            Click(window, label, MouseButton.Right);
+            MenuItem? Action() => row.ContextMenu?.Items.OfType<MenuItem>()
+                .FirstOrDefault(option => Equals(option.Header, "New Script…") && option.Bounds.Width > 0);
+            await UiTestHost.WaitForAsync(() => row.ContextMenu?.IsOpen == true && Action() is not null);
+            var action = Action()!;
+            Click(TopLevel.GetTopLevel(action)!, action);
+            var dialog = Assert.Single(window.OwnedWindows.OfType<ExplorerNewScriptWindow>());
+            await UiTestHost.WaitForAsync(() => Name(dialog).IsFocused && Name(dialog).Bounds.Width > 0);
+            return dialog;
+        }
+
+        static TextBox Name(ExplorerNewScriptWindow dialog) => UiTestHost.FindRequiredDescendant<TextBox>(dialog, "ScriptName");
+
+        static async Task CancelAsync(ExplorerNewScriptWindow dialog)
+        {
+            dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
+        }
+
+        static async Task RejectAsync(ExplorerNewScriptWindow dialog, string name, string message)
+        {
+            var input = Name(dialog);
+            Assert.True(input.IsFocused);
+            input.Text = name;
+            var error = UiTestHost.FindRequiredDescendant<TextBlock>(dialog, "CreateError");
+            // Editing hides the previous error and can move the buttons before the next layout pass.
+            dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await UiTestHost.WaitForAsync(() => input.IsFocused && error.IsVisible &&
+                error.Text?.Contains(message, StringComparison.Ordinal) == true);
+        }
+
+        static void Click(TopLevel host, Control control, MouseButton button = MouseButton.Left)
+        {
+            var center = new Point(control.Bounds.Width / 2, control.Bounds.Height / 2);
+            var point = control.TranslatePoint(center, host)!.Value;
+            host.MouseDown(point, button);
+            host.MouseUp(point, button);
+        }
+    }
+
     private sealed class WorkspacePaths : IDisposable
     {
         public DirectoryInfo Root { get; } = Directory.CreateTempSubdirectory("psa-workspace-ui-");
         public void Dispose() => Root.Delete(recursive: true);
     }
 
-    private sealed class GatedFileService(string delayedPath) : IWorkspaceFileService
+    private sealed class GatedFileService(string? delayedPath = null) : IWorkspaceFileService
     {
         private readonly WorkspaceFileService _inner = new();
         public ConcurrentQueue<string> EntryRequests { get; } = new();

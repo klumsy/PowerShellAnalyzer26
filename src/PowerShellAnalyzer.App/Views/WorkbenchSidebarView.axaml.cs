@@ -178,15 +178,21 @@ public partial class WorkbenchSidebarView : UserControl
             }
         };
 
-        e.Handled = true;
-        var menu = new ContextMenu
+        var actions = new List<Control> { open };
+        if (item.IsDirectory && TopLevel.GetTopLevel(this) is Window owner &&
+            viewModel.CaptureNewExplorerScript(item) is { } create)
         {
-            ItemsSource = new Control[]
-            {
-                open, copyPath, new Separator(),
-                new MenuItem { Header = "Refresh Explorer", Command = viewModel.RefreshFileExplorerCommand }
-            }
-        };
+            var newScript = new MenuItem { Header = "New Script…" };
+            newScript.Click += async (_, _) =>
+                await new ExplorerNewScriptWindow(item.FullPath, create).ShowDialog(owner);
+            actions.Add(newScript);
+        }
+        actions.Add(copyPath);
+        actions.Add(new Separator());
+        actions.Add(new MenuItem { Header = "Refresh Explorer", Command = viewModel.RefreshFileExplorerCommand });
+
+        e.Handled = true;
+        var menu = new ContextMenu { ItemsSource = actions };
         menu.Closed += (_, _) => row.ClearValue(ContextMenuProperty);
         row.ContextMenu = menu;
         menu.Open(row);
