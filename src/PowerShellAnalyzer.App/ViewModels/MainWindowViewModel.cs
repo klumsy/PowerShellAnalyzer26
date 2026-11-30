@@ -2272,7 +2272,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    private void RefreshInspectorPresentation(RunspaceTabViewModel runspace, string? selectedProperty = null,
+    private void RefreshInspectorPresentation(RunspaceTabViewModel runspace, InspectorSelection? selection = null,
         PropertyEntryViewModel? confirmedEdit = null)
     {
         CancelInspectorEdits(runspace, confirmedEdit);
@@ -2296,15 +2296,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        ApplyInspectorProjection(runspace);
+        ApplyInspectorProjection(runspace, selection: selection);
         ApplyInspectorSourceMetadata(runspace);
         runspace.DetailsText = snapshot.DetailsText;
 
+        if (selection is not null)
+        {
+            return;
+        }
+
         if (runspace.SelectedInspectorEntry is null || !runspace.InspectorEntries.Contains(runspace.SelectedInspectorEntry))
         {
-            runspace.SelectedInspectorEntry = selectedProperty is null
-                ? runspace.InspectorEntries.FirstOrDefault()
-                : runspace.InspectorEntries.FirstOrDefault(item => item.Name == selectedProperty);
+            runspace.SelectedInspectorEntry = runspace.InspectorEntries.FirstOrDefault();
         }
 
         if (runspace.SelectedInspectorEntry is not null)
@@ -2313,17 +2316,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else
         {
-            runspace.SelectedPropertyNode = selectedProperty is null ? runspace.PropertyTree.FirstOrDefault() : null;
+            runspace.SelectedPropertyNode = runspace.PropertyTree.FirstOrDefault();
             UpdateSelectedPropertyDetails(runspace);
         }
     }
 
-    private void ApplyInspectorProjection(RunspaceTabViewModel runspace, bool reprojectTree = true)
+    private void ApplyInspectorProjection(RunspaceTabViewModel runspace, bool reprojectTree = true, InspectorSelection? selection = null)
     {
         var filter = runspace.InspectorSearchText.Trim();
         var previousEntry = runspace.SelectedInspectorEntry;
-        var previousTreePath = runspace.SelectedPropertyNode?.CapturedPath;
-        var previousEntryPath = previousEntry?.CapturedPath;
+        var previousTreePath = selection is null ? runspace.SelectedPropertyNode?.CapturedPath : selection.TreePath;
+        var previousEntryPath = selection is null ? previousEntry?.CapturedPath : selection.SheetPath;
         var wasTreeSelection = previousTreePath is not null && previousTreePath != previousEntryPath;
         var matching = runspace.CapturedInspectorEntries.Where(entry =>
             RunspaceTabViewModel.MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName));
@@ -2354,7 +2357,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.InspectorEntries = visible;
             }
 
-            runspace.SelectedInspectorEntry = previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null;
+            runspace.SelectedInspectorEntry = selection is null
+                ? previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null
+                : previousEntryPath is null ? null : visible.FirstOrDefault(entry => entry.CapturedPath == previousEntryPath);
             if (reprojectTree)
             {
                 runspace.ProjectInspectorTree(filter);

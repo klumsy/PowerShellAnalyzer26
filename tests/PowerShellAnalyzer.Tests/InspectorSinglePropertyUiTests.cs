@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -29,6 +30,93 @@ public sealed class InspectorSinglePropertyUiTests
         $bag
         [pscustomobject]@{ Name = 'South Sensor' }
         """;
+
+    [AvaloniaTheory]
+    [InlineData("row", "$.Temperature", "21 C")]
+    [InlineData("tree", "$.Network.Address", "edge-north")]
+    [InlineData("cleared", null, "")]
+    public async Task BulkReadPublishesValuesWithoutRetargetingTheCurrentInspectorSelection(
+        string selection, string? expectedPath, string expectedValue)
+    {
+        using var projection = new GatedInspectionRead(gateBulk: true);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IObjectInspectionService>(projection));
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        window.SetInspectorPaneWidth(220);
+        var runspace = await SeedAsync(shell.ViewModel);
+        var before = runspace.CurrentInspectorSnapshot;
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+        var readAll = inspector.FindControl<Button>("InspectorReadLiveButton")!;
+        var command = UiTestHost.FindRequiredDescendant<TextBox>(window, "CommandBox");
+        var copy = inspector.FindControl<Button>("InspectorCopyValueButton")!;
+        var token = TestContext.Current.CancellationToken;
+        await UiTestHost.WaitForAsync(() => readAll.Bounds.Width > 0 && PropertyRow("Voltage") is not null);
+        Click(window, PropertyRow("Voltage")!);
+        Assert.Equal("$.Voltage", runspace.SelectedPropertyPath);
+        Assert.True(readAll.Focus());
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        try
+        {
+            await projection.Acquired.Task.WaitAsync(TimeSpan.FromSeconds(4), token);
+            Assert.False(projection.WasOnDispatcher);
+            if (selection == "row")
+            {
+                Click(window, PropertyRow("Temperature")!);
+            }
+            else
+            {
+                filter.Text = selection == "tree" ? "edge-north" : "no matching property";
+                if (selection == "tree")
+                {
+                    var match = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
+                    await UiTestHost.WaitForAsync(() => match.IsEffectivelyVisible && match.Bounds.Width > 0);
+                    Click(window, match);
+                }
+            }
+            await UiTestHost.WaitForAsync(() => runspace.SelectedPropertyPath == expectedPath);
+            Assert.True(command.Focus());
+            Assert.False(projection.CapturedToken.IsCancellationRequested);
+        }
+        finally
+        {
+            projection.Release();
+        }
+
+        await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is { } snapshot &&
+            !ReferenceEquals(snapshot, before) && runspace.InspectionRequest is null);
+        Assert.Equal(expectedPath, runspace.SelectedPropertyPath);
+        Assert.Equal(expectedValue, runspace.SelectedPropertyValue);
+        Assert.True(command.IsFocused);
+        if (expectedPath is not null)
+        {
+            await UiTestHost.WaitForAsync(() => SelectedRow() is { Bounds.Height: > 0 });
+            Assert.True(SelectedRow()!.Focus(NavigationMethod.Tab));
+            window.KeyPress(Key.C, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.C, null);
+            Assert.Equal(expectedValue, await window.Clipboard!.TryGetTextAsync());
+        }
+        else
+        {
+            Assert.False(copy.IsEffectivelyEnabled);
+        }
+        Assert.Contains(runspace.CurrentInspectorSnapshot!.SummaryEntries,
+            entry => entry.Name == "Temperature" && entry.Value == "21 C");
+        if (selection == "row")
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-bulk-keeps-selection-220.png", shell.ContentRoot)));
+        }
+
+        ListBoxItem? PropertyRow(string name) => list.GetVisualDescendants().OfType<ListBoxItem>()
+            .SingleOrDefault(item => item.DataContext is PropertyEntryViewModel entry && entry.Name == name && item.Bounds.Height > 0);
+
+        Control? SelectedRow() => selection == "row" ? PropertyRow("Temperature")
+            : inspector.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(item =>
+                item.IsEffectivelyVisible && ReferenceEquals(item.DataContext, runspace.SelectedPropertyNode));
+    }
 
     [AvaloniaFact]
     public async Task NarrowFilterKeepsItsSelectedGetterOrClearsItWithoutChoosingAnother()
@@ -115,7 +203,7 @@ public sealed class InspectorSinglePropertyUiTests
     [AvaloniaFact]
     public async Task SortingAndFilteringTheSelectedRowDoesNotCancelItsInFlightRead()
     {
-        using var projection = new GatedSingleRead();
+        using var projection = new GatedInspectionRead();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
             services.AddSingleton<IObjectInspectionService>(projection));
         var runspace = await SeedAsync(shell.ViewModel);
@@ -217,7 +305,7 @@ public sealed class InspectorSinglePropertyUiTests
     public async Task LateSingleReadNeverAppliesAfterItsSelectionWasRetired(string change)
     {
         var ct = TestContext.Current.CancellationToken;
-        using var projection = new GatedSingleRead();
+        using var projection = new GatedInspectionRead();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
             services.AddSingleton<IObjectInspectionService>(projection));
         var vm = shell.ViewModel;
@@ -317,7 +405,7 @@ public sealed class InspectorSinglePropertyUiTests
         window.MouseUp(point, MouseButton.Left);
     }
 
-    private sealed class GatedSingleRead : IObjectInspectionService, IDisposable
+    private sealed class GatedInspectionRead(bool gateBulk = false) : IObjectInspectionService, IDisposable
     {
         private readonly ObjectInspectionService _inner = new();
         private readonly ManualResetEventSlim _release = new();
@@ -326,17 +414,36 @@ public sealed class InspectorSinglePropertyUiTests
         public bool WasOnDispatcher { get; private set; }
 
         public ObjectInspectionSnapshot Inspect(object value, int maxDepth = 3, int maxChildren = 20,
-            bool previewOnly = false, CancellationToken cancellationToken = default, bool evaluateDeferred = true) =>
-            _inner.Inspect(value, maxDepth, maxChildren, previewOnly, cancellationToken, evaluateDeferred);
+            bool previewOnly = false, CancellationToken cancellationToken = default, bool evaluateDeferred = true)
+        {
+            var result = _inner.Inspect(value, maxDepth, maxChildren, previewOnly, cancellationToken, evaluateDeferred);
+            if (gateBulk && evaluateDeferred && !previewOnly)
+            {
+                Gate(cancellationToken);
+            }
+            return result;
+        }
 
         public ObjectInspectionSnapshot? ReadDeferredProperty(object value, ObjectInspectionSnapshot snapshot,
             string propertyName, CancellationToken cancellationToken = default)
         {
             var result = _inner.ReadDeferredProperty(value, snapshot, propertyName, cancellationToken);
+            if (!gateBulk)
+            {
+                Gate(cancellationToken);
+            }
+            return result;
+        }
+
+        private void Gate(CancellationToken cancellationToken)
+        {
             CapturedToken = cancellationToken;
             WasOnDispatcher = Dispatcher.UIThread.CheckAccess();
             Acquired.TrySetResult();
-            return _release.Wait(TimeSpan.FromSeconds(5)) ? result : throw new TimeoutException("Test did not release the read.");
+            if (!_release.Wait(TimeSpan.FromSeconds(5)))
+            {
+                throw new TimeoutException("Test did not release the read.");
+            }
         }
 
         public void Release() => _release.Set();

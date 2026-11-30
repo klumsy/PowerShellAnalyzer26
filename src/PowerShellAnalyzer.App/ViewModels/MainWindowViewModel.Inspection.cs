@@ -81,7 +81,7 @@ public sealed partial class MainWindowViewModel
             }
 
             runspace.InspectionStatus = updated.HasDeferredReads ? RunspaceTabViewModel.DeferredInspectionStatus : string.Empty;
-            ApplyInspectorSnapshot(runspace, updated, entry.Name);
+            ApplyInspectorSnapshot(runspace, updated, CaptureInspectorSelection(runspace));
             applied = true;
         });
         return applied;
@@ -136,7 +136,6 @@ public sealed partial class MainWindowViewModel
         }
 
         var value = target.RawValue;
-        var selectedProperty = sameTarget ? runspace.SelectedInspectorEntry?.Name : null;
         CancelInspectorInspection(runspace);
         if (!sameTarget)
         {
@@ -197,8 +196,9 @@ public sealed partial class MainWindowViewModel
                     if (snapshot is not null)
                     {
                         runspace.InspectorEvaluatesDeferred = !snapshot.IsPreview && evaluateDeferred;
-                        ApplyInspectorSnapshot(runspace, snapshot,
-                            committingEntry is null ? selectedProperty : runspace.SelectedInspectorEntry?.Name, committingEntry);
+                        // The user may select another property while live getters are running.
+                        var selection = sameTarget && snapshotAtRequest is not null ? CaptureInspectorSelection(runspace) : null;
+                        ApplyInspectorSnapshot(runspace, snapshot, selection, committingEntry);
                         applied = true;
                     }
                 });
@@ -256,14 +256,24 @@ public sealed partial class MainWindowViewModel
                 ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshotAtRequest) && runspace.InspectorEntries.Contains(committingEntry));
     }
 
-    private void ApplyInspectorSnapshot(RunspaceTabViewModel runspace, ObjectInspectionSnapshot snapshot, string? selectedProperty,
+    private static InspectorSelection CaptureInspectorSelection(RunspaceTabViewModel runspace)
+    {
+        var sheetPath = runspace.SelectedInspectorEntry?.CapturedPath;
+        return runspace.SelectedPropertyPath is { } path
+            ? new(sheetPath, path == sheetPath ? null : path)
+            : new(null, null);
+    }
+
+    private sealed record InspectorSelection(string? SheetPath, string? TreePath);
+
+    private void ApplyInspectorSnapshot(RunspaceTabViewModel runspace, ObjectInspectionSnapshot snapshot, InspectorSelection? selection,
         PropertyEntryViewModel? confirmedEdit = null)
     {
         runspace.CurrentInspectorSnapshot = snapshot;
         runspace.InspectorTypeName = snapshot.TypeName;
         runspace.InspectorPreviewText = snapshot.DetailsText;
         runspace.InspectorRawText = snapshot.RawText;
-        RefreshInspectorPresentation(runspace, selectedProperty, confirmedEdit);
+        RefreshInspectorPresentation(runspace, selection, confirmedEdit);
     }
 
     private static void CancelInspectorInspection(RunspaceTabViewModel runspace)
