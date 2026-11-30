@@ -5,17 +5,32 @@ public partial class MainWindowViewModel
     internal Func<string?, Task<string?>>? CaptureNewExplorerScript(FileExplorerItemViewModel folder)
     {
         var root = WorkspaceFolderPath;
+        return GetWorkspaceFileSegments(root, folder.FullPath) is { } segments
+            ? CaptureExplorerScriptCreation(root, segments, folder)
+            : null;
+    }
+
+    internal (string Path, Func<string?, Task<string?>> Create)? CaptureNewExplorerRootScript()
+    {
+        var root = WorkspaceFolderPath;
+        return Path.IsPathFullyQualified(root) && CaptureExplorerScriptCreation(root, [], folder: null) is { } create
+            ? (root, create)
+            : null;
+    }
+
+    private Func<string?, Task<string?>>? CaptureExplorerScriptCreation(string root, string[] segments, FileExplorerItemViewModel? folder)
+    {
         var request = Volatile.Read(ref _workspaceOpenRequest);
-        var segments = GetWorkspaceFileSegments(root, folder.FullPath);
-        if (segments is null || !IsCurrent(segments))
+        if (!IsCurrent())
         {
             return null;
         }
 
+        var destination = segments.Length == 0 ? root : Path.Combine(root, Path.Combine(segments));
         return async input =>
         {
             const string stale = "The Explorer folder changed. Reopen New Script from the current folder.";
-            if (!IsCurrent(segments))
+            if (!IsCurrent())
             {
                 return stale;
             }
@@ -24,11 +39,11 @@ public partial class MainWindowViewModel
                 return "Enter a portable filename using letters, numbers, spaces, dots, hyphens or underscores. A .ps1 extension is added if needed.";
             }
 
-            var path = Path.Combine(root, Path.Combine(segments), name);
+            var path = Path.Combine(destination, name);
             try
             {
                 await Task.Run(() => CheckNewScriptFolder(root, segments));
-                if (!IsCurrent(segments))
+                if (!IsCurrent())
                 {
                     return stale;
                 }
@@ -43,7 +58,7 @@ public partial class MainWindowViewModel
                 {
                     // Recheck the path as close to exclusive create as possible, off the UI thread.
                     CheckNewScriptFolder(root, segments);
-                    if (request != Volatile.Read(ref _workspaceOpenRequest))
+                    if (!IsCurrentWorkspace())
                     {
                         return false;
                     }
@@ -61,24 +76,24 @@ public partial class MainWindowViewModel
                 return $"Could not create {name}: {error.Message}";
             }
 
-            if (IsCurrent(segments))
+            if (IsCurrent())
             {
                 AddSavedFileToExplorer(path);
                 bool opened;
                 try
                 {
-                    opened = await OpenDocumentFromPathAsync(path, CancellationToken.None, () => IsCurrent(segments));
+                    opened = await OpenDocumentFromPathAsync(path, CancellationToken.None, IsCurrent);
                 }
                 catch (Exception error) when (IsWorkspaceFileError(error))
                 {
-                    if (IsCurrent(segments))
+                    if (IsCurrent())
                     {
                         StatusText = $"Created {name}, but could not open it: {error.Message}";
                     }
                     return null;
                 }
 
-                if (opened && IsCurrent(segments) && PathsEqual(SelectedDocument?.SourcePath, path))
+                if (opened && IsCurrent() && PathsEqual(SelectedDocument?.SourcePath, path))
                 {
                     await RevealActiveFileInExplorerAsync();
                 }
@@ -86,10 +101,20 @@ public partial class MainWindowViewModel
             return null;
         };
 
-        bool IsCurrent(string[] parts)
+        bool IsCurrentWorkspace() => !_isDisposing && request == Volatile.Read(ref _workspaceOpenRequest) &&
+            root == Volatile.Read(ref _workspaceFolderPath);
+
+        bool IsCurrent()
         {
-            if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || root != WorkspaceFolderPath ||
-                !folder.IsDirectory || folder.IsPlaceholder)
+            if (!IsCurrentWorkspace())
+            {
+                return false;
+            }
+            if (folder is null)
+            {
+                return segments.Length == 0;
+            }
+            if (!folder.IsDirectory || folder.IsPlaceholder)
             {
                 return false;
             }
@@ -97,7 +122,7 @@ public partial class MainWindowViewModel
             IEnumerable<FileExplorerItemViewModel> siblings = FileExplorerItems;
             var path = root;
             FileExplorerItemViewModel? current = null;
-            foreach (var part in parts)
+            foreach (var part in segments)
             {
                 path = Path.Combine(path, part);
                 current = siblings.FirstOrDefault(item => item.IsDirectory && !item.IsPlaceholder && PathsEqual(item.FullPath, path));

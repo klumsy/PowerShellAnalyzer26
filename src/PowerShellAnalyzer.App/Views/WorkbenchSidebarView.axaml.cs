@@ -36,6 +36,15 @@ public partial class WorkbenchSidebarView : UserControl
 
     private void OnQuickOpenClick(object? sender, RoutedEventArgs e) => QuickOpenRequested?.Invoke(this, e);
 
+    private async void OnNewRootScriptClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel && TopLevel.GetTopLevel(this) is Window owner &&
+            viewModel.CaptureNewExplorerRootScript() is { } target)
+        {
+            await new ExplorerNewScriptWindow(target.Path, target.Create).ShowDialog(owner);
+        }
+    }
+
     private void OnCollapseAllFoldersClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel viewModel)

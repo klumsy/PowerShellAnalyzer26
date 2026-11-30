@@ -412,6 +412,126 @@ public sealed class ExplorerWorkspaceUiTests
     }
 
     [AvaloniaFact]
+    public async Task EmptyWorkspaceOffersKeyboardNewScriptAndRevealsTheNewFileAt180Dip()
+    {
+        using var paths = new WorkspacePaths();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 800;
+        window.Height = 700;
+        window.SetSidebarPaneWidth(180);
+        var sidebar = UiTestHost.FindRequiredDescendant<WorkbenchSidebarView>(window, "WorkbenchSidebar");
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(sidebar, "SidebarExplorerTree");
+        var empty = sidebar.FindControl<StackPanel>("ExplorerEmptyState")!;
+        var draft = Assert.Single(vm.Documents);
+        draft.Text = "'keep this unsaved draft'";
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width == 180 && empty.IsEffectivelyVisible);
+        Assert.Empty(vm.FileExplorerItems);
+        Assert.Same(draft, vm.SelectedDocument);
+
+        var action = Assert.IsType<Button>(sidebar.FindControl<Button>("ExplorerNewRootScriptButton"));
+        Assert.True(action.IsEffectivelyVisible);
+        Assert.True(action.IsEffectivelyEnabled);
+        var previous = sidebar.FindControl<Button>("ExplorerCollapseButton")!;
+        Assert.True(previous.Focus(NavigationMethod.Tab));
+        window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        await UiTestHost.WaitForAsync(() => action.IsFocused);
+        var bounds = new Rect(action.TranslatePoint(default, sidebar)!.Value, action.Bounds.Size);
+        Assert.True(bounds.Width >= 22 && new Rect(sidebar.Bounds.Size).Contains(bounds));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-root-new-script-empty-180.png", shell.ContentRoot)));
+
+        var dialog = await OpenRootScriptDialogAsync(window, action);
+        Assert.Equal(paths.Root.FullName, dialog.FindControl<TextBlock>("TargetFolder")!.Text);
+        dialog.FindControl<TextBox>("ScriptName")!.Text = "first script";
+        dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
+
+        var path = Path.Combine(paths.Root.FullName, "first script.ps1");
+        Assert.Equal(0L, new FileInfo(path).Length);
+        Assert.Equal(2, vm.Documents.Count);
+        Assert.True(draft.IsDirty);
+        Assert.Equal("'keep this unsaved draft'", draft.Text);
+        var document = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+        Assert.Equal(path, document.SourcePath);
+        Assert.False(document.IsDirty);
+        Assert.Empty(document.Text);
+        var item = Assert.Single(vm.FileExplorerItems);
+        Assert.Equal(path, item.FullPath);
+        Assert.Empty(item.Children);
+        Assert.Same(item, vm.SelectedFileExplorerItem);
+        await UiTestHost.WaitForAsync(() => !empty.IsEffectivelyVisible && ReferenceEquals(tree.SelectedItem, item) &&
+            tree.GetVisualDescendants().OfType<TreeViewItem>().Any(row => ReferenceEquals(row.DataContext, item) &&
+                row.IsSelected && row.IsEffectivelyVisible && row.Bounds.Height > 0));
+        Assert.True(action.IsEffectivelyVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-root-new-script-revealed-180.png", shell.ContentRoot)));
+    }
+
+    [AvaloniaFact]
+    public async Task RootNewScriptRejectsRetiredWorkspaceLinkedRootAndExistingFiles()
+    {
+        using var paths = new WorkspacePaths();
+        using var other = new WorkspacePaths();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var token = TestContext.Current.CancellationToken;
+        var vm = shell.ViewModel;
+        var sidebar = UiTestHost.FindRequiredDescendant<WorkbenchSidebarView>(shell.Window, "WorkbenchSidebar");
+        var action = Assert.IsType<Button>(sidebar.FindControl<Button>("ExplorerNewRootScriptButton"));
+        Assert.False(action.IsEffectivelyVisible);
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        await UiTestHost.WaitForAsync(() => action.IsEffectivelyVisible && action.Bounds.Width > 0);
+        Assert.True(action.Focus(NavigationMethod.Tab));
+        var stale = await OpenRootScriptDialogAsync(shell.Window, action);
+        await vm.OpenFolderAsync(other.Root.FullName, token);
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        await RejectAsync(stale, "must-not-create", "folder changed");
+        Assert.Empty(paths.Root.EnumerateFileSystemInfos());
+        Assert.Empty(other.Root.EnumerateFileSystemInfos());
+
+        Assert.True(action.Focus(NavigationMethod.Tab));
+        var conflict = await OpenRootScriptDialogAsync(shell.Window, action);
+        var existing = Path.Combine(paths.Root.FullName, "existing.ps1");
+        await File.WriteAllTextAsync(existing, "do not overwrite", token);
+        await RejectAsync(conflict, "existing", "Could not create");
+        Assert.Equal("do not overwrite", await File.ReadAllTextAsync(existing, token));
+        Assert.Single(vm.Documents);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var link = Path.Combine(paths.Root.FullName, "linked-root");
+            Directory.CreateSymbolicLink(link, other.Root.FullName);
+            await vm.OpenFolderAsync(link, token);
+            Assert.True(action.Focus(NavigationMethod.Tab));
+            var linked = await OpenRootScriptDialogAsync(shell.Window, action);
+            await RejectAsync(linked, "must-not-escape", "unlinked workspace folder");
+            Assert.Empty(other.Root.EnumerateFileSystemInfos());
+        }
+
+        static async Task RejectAsync(ExplorerNewScriptWindow dialog, string name, string message)
+        {
+            dialog.FindControl<TextBox>("ScriptName")!.Text = name;
+            dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            var error = dialog.FindControl<TextBlock>("CreateError")!;
+            await UiTestHost.WaitForAsync(() => error.IsEffectivelyVisible && error.Text?.Contains(message, StringComparison.Ordinal) == true);
+            dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
+        }
+    }
+
+    private static async Task<ExplorerNewScriptWindow> OpenRootScriptDialogAsync(Window window, Button action)
+    {
+        Assert.True(action.IsFocused);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ExplorerNewScriptWindow>()
+            .Any(dialog => dialog.FindControl<TextBox>("ScriptName")?.IsFocused == true));
+        return Assert.Single(window.OwnedWindows.OfType<ExplorerNewScriptWindow>());
+    }
+
+    [AvaloniaFact]
     public async Task NewScriptFolderMenuAtMinimumWidthCancelsRejectsConflictsAndCreatesCleanTab()
     {
         using var paths = new WorkspacePaths();
