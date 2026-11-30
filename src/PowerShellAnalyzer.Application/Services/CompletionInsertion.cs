@@ -13,6 +13,10 @@ public readonly record struct CompletionInsertion(string Text, int CaretIndex)
     {
         var exactSpan = item.ReplacementIndex == start && item.ReplacementLength == replacementLength;
         var text = item.CompletionText;
+        if (exactSpan && item.Kind == CompletionKind.ParameterValue && item.VerifiedParameterValueInsertion is { } literal)
+        {
+            text = literal;
+        }
         if (exactSpan && item.ReuseExistingInvocationOperator && HasQuotedProviderCallPrefix(item))
         {
             text = text[2..];

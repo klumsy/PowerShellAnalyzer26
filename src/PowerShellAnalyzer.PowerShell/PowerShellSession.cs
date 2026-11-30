@@ -1216,6 +1216,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             });
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
+            LiteralParameterValueCompletion.MarkVerifiedValues(scriptText, items, FindLiveFunction, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return items;
 
@@ -1223,6 +1224,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 ProjectCompletions(CommandCompletion.CompleteInput(text, caret, options: null, completionPowerShell));
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
+
+            FunctionInfo? FindLiveFunction(string name) =>
+                ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken, out _) as FunctionInfo;
         }
         finally
         {

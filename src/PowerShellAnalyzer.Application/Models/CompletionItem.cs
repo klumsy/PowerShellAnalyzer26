@@ -28,6 +28,7 @@ public sealed record CompletionItem(
     CompletionKind Kind = CompletionKind.Text)
 {
     public bool ReuseExistingInvocationOperator { get; init; }
+    public string? VerifiedParameterValueInsertion { get; init; }
 }
 
 public sealed record CommandTextEditResult(string Text, int CaretIndex);
