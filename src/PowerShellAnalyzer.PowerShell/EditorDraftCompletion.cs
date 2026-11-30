@@ -43,9 +43,9 @@ internal static class EditorDraftCompletion
             return complete(source, caret);
         }
 
-        var allDefinitions = script.FindAll(static ast => ast is FunctionDefinitionAst, searchNestedScriptBlocks: true)
-            .Cast<FunctionDefinitionAst>()
-            .ToArray();
+        var scopeNodes = script.FindAll(static ast => ast is FunctionDefinitionAst or CommandAst { InvocationOperator: TokenKind.Dot },
+            searchNestedScriptBlocks: true);
+        var allDefinitions = scopeNodes.OfType<FunctionDefinitionAst>().ToArray();
         if (slot.Kind == SlotKind.CommandArgument)
         {
             // Let argument completers see the original source and run exactly once.
@@ -60,9 +60,8 @@ internal static class EditorDraftCompletion
         var definitions = allDefinitions
             .Where(definition => slot.Matches(CommandSignatureContext.UnqualifiedName(definition)))
             .Select(definition => (Ast: definition, NameToken: CommandSignatureContext.GetFunctionNameToken(definition, tokens)))
-            .Where(static definition => definition.NameToken is not null)
             .ToArray();
-        if (definitions.Length == 0)
+        if (definitions.All(static definition => definition.NameToken is null))
         {
             return complete(source, caret);
         }
@@ -85,7 +84,11 @@ internal static class EditorDraftCompletion
         var nativeSource = source.ToCharArray();
         foreach (var (_, nameToken) in definitions)
         {
-            var extent = nameToken!.Extent;
+            if (nameToken is null)
+            {
+                continue;
+            }
+            var extent = nameToken.Extent;
             for (var i = extent.StartOffset; i < extent.EndOffset; i++)
             {
                 if (source[i] is not ('\r' or '\n') &&
@@ -103,18 +106,27 @@ internal static class EditorDraftCompletion
         cancellationToken.ThrowIfCancellationRequested();
 
         var (command, extentToReplace, _, kind) = slot;
-        if (!CommandSignatureContext.IsRootInvocation(script, command) ||
-            command.InvocationOperator != TokenKind.Unknown ||
+        if (command.InvocationOperator != TokenKind.Unknown ||
             command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Extent.Text != name.Value || !IsBareName(name.Value) ||
             kind == SlotKind.ParameterName && HasUncertainParameters(command) ||
-            !HasCompatibleSpan(slot, sdk))
+            !HasCompatibleSpan(slot, sdk) ||
+            FindDraftScope(script, command, tokens, errors) is not { EndBlock: { } block } scope)
         {
             return sdk;
         }
 
         var completingCommand = kind == SlotKind.CommandName;
         var commandStart = name.Extent.StartOffset;
+        var precedingDotInvocation = scopeNodes.OfType<CommandAst>().Any(dot =>
+            dot.Extent.StartOffset < commandStart && MayShareScope(dot, scope));
+        if (precedingDotInvocation && !ReferenceEquals(scope, script))
+        {
+            // A dot invocation can install or replace declarations in this scope.
+            // Do not try to resolve its target or predict what it would run.
+            return sdk;
+        }
+
         var declarationStarts = allDefinitions.Select(definition => definition.Extent.StartOffset).ToHashSet();
         if (tokens.Any(token => token.Extent.StartOffset < commandStart &&
             token.Kind is TokenKind.Function or TokenKind.Filter or TokenKind.Workflow &&
@@ -127,12 +139,14 @@ internal static class EditorDraftCompletion
 
         var draft = new List<CompletionItem>();
         var seen = sdk.Select(static item => item.CompletionText).ToHashSet(Names);
-        foreach (var group in definitions.Where(definition => definition.Ast.Extent.StartOffset < commandStart)
+        // Preserve root ambiguity when dot invocation can run another body in this scope.
+        foreach (var group in definitions.Where(definition => definition.Ast.Extent.StartOffset < commandStart &&
+                (precedingDotInvocation || MayDeclareInScope(definition.Ast, scope)))
             .GroupBy(definition => CommandSignatureContext.UnqualifiedName(definition.Ast), Names))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (group.Take(2).ToArray() is not [var definition] ||
-                !CommandSignatureContext.IsRootDeclaration(script, definition.Ast, definition.NameToken, tokens, errors, commandStart) ||
+                !CommandSignatureContext.IsDeclarationIn(block, definition.Ast, definition.NameToken, tokens, errors, commandStart) ||
                 completingCommand && seen.Contains(definition.Ast.Name) ||
                 hasLiveCommand(definition.Ast.Name))
             {
@@ -162,6 +176,76 @@ internal static class EditorDraftCompletion
                     extentToReplace.EndOffset - extentToReplace.StartOffset, kind));
             }
         }
+    }
+
+    private static ScriptBlockAst? FindDraftScope(ScriptBlockAst script, CommandAst command, Token[] tokens, ParseError[] errors)
+    {
+        Ast child = command;
+        for (var parent = command.Parent; parent is not null; child = parent, parent = parent.Parent)
+        {
+            if (parent is FunctionDefinitionAst or TrapStatementAst)
+            {
+                // Inline defaults are not body statements; traps can run before earlier declarations.
+                return null;
+            }
+            if (parent is ScriptBlockAst scope)
+            {
+                return scope.EndBlock is { Unnamed: true } block && ReferenceEquals(child, block) &&
+                    IsPlainFunctionChain(script, scope, tokens, errors) ? scope : null;
+            }
+        }
+        return null;
+    }
+
+    private static bool IsPlainFunctionChain(ScriptBlockAst script, ScriptBlockAst scope, Token[] tokens, ParseError[] errors)
+    {
+        // Only the invocation's own scope is searched. A function's runtime
+        // parent is its caller, not necessarily the textual enclosing function.
+        for (var body = scope; !ReferenceEquals(body, script);)
+        {
+            if (body.Parent is not FunctionDefinitionAst
+                {
+                    IsFilter: false, IsWorkflow: false,
+                    Parent: NamedBlockAst { Unnamed: true, Parent: ScriptBlockAst enclosing } block
+                } owner ||
+                !ReferenceEquals(owner.Body, body) || !ReferenceEquals(enclosing.EndBlock, block) ||
+                !IsBareName(owner.Name) || CommandSignatureContext.GetFunctionNameToken(owner, tokens)?.Text != owner.Name ||
+                !tokens.Any(token => token.Kind == TokenKind.RCurly && token.Extent.EndOffset == body.Extent.EndOffset) ||
+                errors.Any(error => error.Extent.StartOffset <= body.Extent.StartOffset &&
+                    error.Extent.EndOffset >= owner.Extent.StartOffset))
+            {
+                return false;
+            }
+            body = enclosing;
+        }
+        return true;
+    }
+
+    private static bool MayDeclareInScope(FunctionDefinitionAst definition, ScriptBlockAst scope)
+    {
+        // Explicit outward scopes can escape a function boundary.
+        var separator = definition.Name.LastIndexOf(':');
+        return separator >= 0 && !definition.Name.AsSpan(0, separator).Equals("local", StringComparison.OrdinalIgnoreCase) &&
+            !definition.Name.AsSpan(0, separator).Equals("private", StringComparison.OrdinalIgnoreCase) ||
+            MayShareScope(definition, scope);
+    }
+
+    private static bool MayShareScope(Ast node, ScriptBlockAst scope)
+    {
+        // Arbitrary script blocks (unlike ordinary function bodies) do not
+        // prove a separate scope: they can be evaluated in the current scope.
+        for (var parent = node.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (ReferenceEquals(parent, scope))
+            {
+                return true;
+            }
+            if (parent is ScriptBlockAst { Parent: FunctionDefinitionAst owner } body && ReferenceEquals(owner.Body, body))
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     internal static bool HasCompatibleSpan(CompletionSlot slot, IReadOnlyList<CompletionItem> items) =>

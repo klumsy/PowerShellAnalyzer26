@@ -113,6 +113,56 @@ public sealed class EditorDraftCompletionUiTests
     }
 
     [AvaloniaFact]
+    public async Task AppliesTheLocalDraftNameAndParameterInsideANestedFunction()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1080;
+        shell.Window.Height = 780;
+        var document = shell.ViewModel.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        const string header = """
+            function Get-PsaScopedWidget { param($RootPath) }
+
+            function Invoke-Outer {
+                function Invoke-Inner {
+                    function Get-PsaScopedWidget {
+                        param([string]$LocalPath)
+                        throw 'Do not run this draft'
+                    }
+
+            """;
+        const string prefix = header + "\n        ";
+        const string tail = " | Out-Null\n    }\n}";
+        const string command = "Get-PsaScopedWidget";
+
+        document.Text = prefix + "Get-PsaScopedTypo" + tail;
+        document.CaretOffset = prefix.Length + "Get-PsaScoped".Length;
+        Assert.True(view.FocusEditor());
+        Complete(shell);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal([command], view.VisibleCompletionItems);
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Assert.Equal(prefix + command + tail, document.Text);
+        Assert.Equal(prefix.Length + command.Length, editor.CaretOffset);
+
+        const string parameterPrefix = prefix + command + " -";
+        document.Text = parameterPrefix + "Typo" + tail;
+        document.CaretOffset = parameterPrefix.Length;
+        shell.Window.KeyTextInput("L");
+        await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants()
+            .OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        Assert.Equal(["-LocalPath"], view.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "nested-draft-completion.png", shell.ContentRoot)));
+
+        shell.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.Equal(parameterPrefix + "LocalPath" + tail, document.Text);
+        Assert.Equal(parameterPrefix.Length + "LocalPath".Length, editor.CaretOffset);
+        Assert.False(view.IsCompletionWindowOpen);
+        Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task SwitchingDocumentsOrEditingNeverReusesADraftAndTheCommandBarCannotSeeIt()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

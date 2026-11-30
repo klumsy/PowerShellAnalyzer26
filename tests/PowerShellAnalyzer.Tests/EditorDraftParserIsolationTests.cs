@@ -12,12 +12,16 @@ public sealed class EditorDraftParserIsolationTests
     [InlineData("function Get-PsaDraft {}\nPsaAuditKeyword {}\n$value.", false)]
     [InlineData("function Get-PsaDraft { [System.ValueTuple[int,int]]::new(1,2) }\nPsaAuditKeyword {}\nGet-PsaDr", true)]
     [InlineData("\"$($(function Get-PsaDraft {}; PsaAuditKeyword {}))\"\n$value.", false)]
-    public void GuardedSdkPassClearsAmbientKeywordsWithBothProjectedAndOriginalSource(string source, bool projected)
+    [InlineData("function Outer { function Get-PsaDraft {}; PsaAuditKeyword {}; Get-PsaDr^ }", true)]
+    [InlineData("function Outer { function Get-PsaDraft {}; PsaAuditKeyword {}; $value.^ }", false)]
+    public void GuardedSdkPassClearsAmbientKeywordsWithBothProjectedAndOriginalSource(string marked, bool projected)
     {
         WithKeyword((keyword, count) =>
         {
             var calls = 0;
-            var caret = source.Length;
+            var marker = marked.IndexOf('^');
+            var source = marker < 0 ? marked : marked.Remove(marker, 1);
+            var caret = marker < 0 ? source.Length : marker;
             var result = EditorDraftCompletion.Complete(source, caret, (text, position) =>
             {
                 calls++;

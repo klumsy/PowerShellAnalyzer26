@@ -206,10 +206,14 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     }
 
     internal static bool IsRootDeclaration(ScriptBlockAst script, FunctionDefinitionAst definition,
+        Token? nameToken, Token[] tokens, ParseError[] errors, int commandStart) =>
+        IsDeclarationIn(script.EndBlock, definition, nameToken, tokens, errors, commandStart);
+
+    internal static bool IsDeclarationIn(NamedBlockAst? block, FunctionDefinitionAst definition,
         Token? nameToken, Token[] tokens, ParseError[] errors, int commandStart)
     {
         if (definition.IsFilter || definition.IsWorkflow ||
-            !ReferenceEquals(definition.Parent, script.EndBlock) ||
+            !ReferenceEquals(definition.Parent, block) ||
             !IsSimpleName(definition.Name.AsSpan(), allowDots: false) ||
             definition.Extent.EndOffset > commandStart ||
             errors.Any(error => error.Extent.StartOffset < definition.Extent.EndOffset &&
