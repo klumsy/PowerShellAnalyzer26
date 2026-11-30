@@ -45,7 +45,8 @@ public sealed class InspectorSinglePropertyUiTests
         var readOne = inspector.FindControl<Button>("InspectorReadSelectedButton")!;
         var voltage = Row(runspace, "Voltage");
         var temperature = Row(runspace, "Temperature");
-        var capturedCount = runspace.InspectorEntries.Count;
+        var capturedRows = runspace.InspectorEntries.ToArray();
+        var capturedCount = capturedRows.Length;
 
         Click(window, list.GetVisualDescendants().OfType<ListBoxItem>().Single(row => ReferenceEquals(row.DataContext, voltage)));
         Assert.Same(voltage, list.SelectedItem);
@@ -78,7 +79,18 @@ public sealed class InspectorSinglePropertyUiTests
         Assert.Equal("$.Temperature", runspace.SelectedPropertyPath);
 
         Assert.True(filter.Focus());
-        filter.SelectAll();
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => runspace.InspectorEntries.Count == capturedCount &&
+            list.GetVisualDescendants().OfType<ListBoxItem>().Count(row => row.IsEffectivelyVisible && row.Bounds.Height > 0) == capturedCount);
+        var renderedRows = list.GetVisualDescendants().OfType<ListBoxItem>()
+            .Where(row => row.IsEffectivelyVisible && row.Bounds.Height > 0)
+            .OrderBy(row => Bounds(list, row).Top).ToArray();
+        Assert.Equal(capturedRows, renderedRows.Select(row => Assert.IsType<PropertyEntryViewModel>(row.DataContext)));
+        Assert.Equal(capturedRows.Select(row => row.Name), renderedRows.Select(row =>
+            Assert.Single(row.GetVisualDescendants().OfType<TextBlock>(), label => label.Name == "InspectorPropertyName").Text));
+        Assert.Same(temperature, Assert.Single(renderedRows, row => row.IsSelected).DataContext);
+        Assert.Equal("$.Temperature", runspace.SelectedPropertyPath);
+
         window.KeyTextInput("no matching property");
         await UiTestHost.WaitForAsync(() => empty.IsEffectivelyVisible && count.Text == $"0/{capturedCount}");
         Assert.False(Assert.Single(empty.TextLayout.TextLines).HasCollapsed);
@@ -121,6 +133,26 @@ public sealed class InspectorSinglePropertyUiTests
         Assert.True(await pending);
         Assert.Equal("42.5 V", Assert.Single(runspace.InspectorEntries).DisplayValue);
         Assert.Equal("$.Voltage", runspace.SelectedPropertyPath);
+    }
+
+    [AvaloniaFact]
+    public async Task ReadingAValueThatLeavesTheFilterDoesNotSelectTheNextGetter()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = await SeedAsync(shell.ViewModel);
+        runspace.InspectorSearchText = "Not read";
+        runspace.SelectedInspectorEntry = Row(runspace, "Voltage");
+
+        Assert.True(await shell.ViewModel.ReadSelectedInspectorPropertyAsync());
+        Assert.True(Assert.Single(runspace.InspectorEntries, entry => entry.Name == "Temperature").CanReadLive);
+        Assert.DoesNotContain(runspace.InspectorEntries, entry => entry.Name == "Voltage");
+        Assert.Null(runspace.SelectedInspectorEntry);
+        Assert.Null(runspace.SelectedPropertyPath);
+        Assert.False(await shell.ViewModel.ReadSelectedInspectorPropertyAsync());
+
+        runspace.InspectorSearchText = string.Empty;
+        Assert.Equal("42.5 V", Row(runspace, "Voltage").DisplayValue);
+        Assert.True(Row(runspace, "Temperature").CanReadLive);
     }
 
     [AvaloniaFact]

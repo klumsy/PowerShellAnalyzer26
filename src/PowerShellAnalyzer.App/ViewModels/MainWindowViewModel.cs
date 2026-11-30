@@ -1721,7 +1721,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.PropertyTree.Clear();
                 CancelInspectorEdits(runspace);
                 runspace.CapturedInspectorEntries = [];
-                runspace.InspectorEntries.Clear();
+                runspace.InspectorEntries = [];
                 runspace.SelectedInspectorTarget = null;
                 runspace.CurrentInspectorSnapshot = null;
                 runspace.CurrentInspectorRawValue = null;
@@ -2212,7 +2212,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void RefreshInspectorPresentation(RunspaceTabViewModel runspace, string? selectedProperty = null)
     {
         CancelInspectorEdits(runspace);
-        runspace.InspectorEntries.Clear();
+        runspace.InspectorEntries = [];
         runspace.PropertyTree.Clear();
 
         var snapshot = runspace.CurrentInspectorSnapshot;
@@ -2238,8 +2238,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (runspace.SelectedInspectorEntry is null || !runspace.InspectorEntries.Contains(runspace.SelectedInspectorEntry))
         {
-            runspace.SelectedInspectorEntry = runspace.InspectorEntries.FirstOrDefault(item => item.Name == selectedProperty)
-                ?? runspace.InspectorEntries.FirstOrDefault();
+            runspace.SelectedInspectorEntry = selectedProperty is null
+                ? runspace.InspectorEntries.FirstOrDefault()
+                : runspace.InspectorEntries.FirstOrDefault(item => item.Name == selectedProperty);
         }
 
         if (runspace.SelectedInspectorEntry is not null)
@@ -2248,7 +2249,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else
         {
-            runspace.SelectedPropertyNode = runspace.PropertyTree.FirstOrDefault();
+            runspace.SelectedPropertyNode = selectedProperty is null ? runspace.PropertyTree.FirstOrDefault() : null;
             UpdateSelectedPropertyDetails(runspace);
         }
     }
@@ -2268,24 +2269,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             var matches = visible.ToHashSet();
-            for (var index = runspace.InspectorEntries.Count - 1; index >= 0; index--)
+            foreach (var entry in runspace.InspectorEntries)
             {
-                var entry = runspace.InspectorEntries[index];
-                if (!matches.Contains(entry))
+                if (!matches.Contains(entry) && (entry.IsEditing || entry.IsCommitting))
                 {
-                    if (entry.IsEditing || entry.IsCommitting)
-                    {
-                        entry.CancelEdit();
-                    }
-                    runspace.InspectorEntries.RemoveAt(index);
+                    entry.CancelEdit();
                 }
             }
-            for (var index = 0; index < visible.Length; index++)
+
+            // Replace the view in one update. Inserting ahead of a retained row can
+            // leave stale native ListBox containers after clearing a filter.
+            if (!runspace.InspectorEntries.SequenceEqual(visible))
             {
-                if (index >= runspace.InspectorEntries.Count || !ReferenceEquals(runspace.InspectorEntries[index], visible[index]))
-                {
-                    runspace.InspectorEntries.Insert(index, visible[index]);
-                }
+                runspace.InspectorEntries = visible;
             }
 
             runspace.SelectedInspectorEntry = previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null;

@@ -59,7 +59,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<ProviderItemViewModel> ProviderChildren { get; } = [];
 
-    public ObservableCollection<PropertyEntryViewModel> InspectorEntries { get; } = [];
+    private IReadOnlyList<PropertyEntryViewModel> _inspectorEntries = [];
+
+    public IReadOnlyList<PropertyEntryViewModel> InspectorEntries
+    {
+        get => _inspectorEntries;
+        internal set => SetProperty(ref _inspectorEntries, value);
+    }
 
     public ObservableCollection<InspectorTargetViewModel> InspectorTargets { get; } = [];
     private readonly Dictionary<object, InspectorTargetViewModel> _inspectorTargetsByValue = new(ReferenceEqualityComparer.Instance);
