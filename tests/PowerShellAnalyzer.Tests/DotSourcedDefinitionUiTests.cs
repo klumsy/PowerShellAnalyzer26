@@ -38,7 +38,6 @@ public sealed class DotSourcedDefinitionUiTests
         var readsBefore = workspaceFiles.Reads;
         var runspace = shell.ViewModel.SelectedRunspace!;
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
-        var executionsBefore = runspace.TranscriptBlocks.Count;
         var (view, editor) = await FocusCallerAsync(shell, caller, fromMenu ? 0 : UseOffset + 2);
 
         if (fromMenu)
@@ -72,7 +71,8 @@ public sealed class DotSourcedDefinitionUiTests
         Assert.Equal(files.DirtyHelper, target.Text);
         Assert.Equal(DotSourcedDefinitionFiles.MainText, caller.Text);
         Assert.Equal(readsBefore, workspaceFiles.Reads);
-        Assert.Equal(executionsBefore, runspace.TranscriptBlocks.Count);
+        // The startup prompt may arrive independently of editor navigation.
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
         Assert.Empty(runspace.Session.GetBreakpointSnapshot());
         Assert.False(File.Exists(files.ExecutedMarker));
         if (!fromMenu)

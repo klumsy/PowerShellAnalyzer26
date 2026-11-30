@@ -40,8 +40,6 @@ public sealed class DotSourcedCompletionUiTests
         var readsBefore = reads.ReadCount;
         var runspace = owner.SelectedRunspace!;
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
-        var transcriptCount = runspace.TranscriptBlocks.Count;
-
         const string command = Import + DiskSiblingCompletionTests.DiskName;
         const string partial = Import + "Get-WorkspaceD";
         var (view, editor) = await SetCallerAsync(shell, caller, partial + "Typo" + Suffix, partial.Length);
@@ -66,7 +64,7 @@ public sealed class DotSourcedCompletionUiTests
         Assert.Equal((parameter + "Detail").Length, editor.CaretOffset);
         Assert.DoesNotContain(owner.Documents, document => document.SourcePath == files.Helper);
         Assert.Equal(readsBefore, reads.ReadCount);
-        Assert.Equal(transcriptCount, runspace.TranscriptBlocks.Count);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
         Assert.False(File.Exists(files.ExecutedMarker));
     }
 
@@ -134,8 +132,6 @@ public sealed class DotSourcedCompletionUiTests
         var readCount = reads.ReadCount;
         var runspace = owner.SelectedRunspace!;
         await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
-        var transcriptCount = runspace.TranscriptBlocks.Count;
-
         var (view, editor) = await SetCallerAsync(shell, caller, Query + "Typo -Name demo" + Suffix, Query.Length);
         ExplicitCompletion(shell.Window);
         await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
@@ -163,7 +159,7 @@ public sealed class DotSourcedCompletionUiTests
         Assert.True(sibling.IsDirty);
         Assert.Contains("[string]$Note", sibling.Text);
         Assert.Equal(readCount, reads.ReadCount);
-        Assert.Equal(transcriptCount, runspace.TranscriptBlocks.Count);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
         Assert.False(File.Exists(files.ExecutedMarker));
     }
 
