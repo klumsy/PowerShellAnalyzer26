@@ -692,7 +692,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        await viewModel.OpenDocumentFromPathAsync(file.Path.LocalPath);
+        try
+        {
+            await viewModel.OpenDocumentFromPathAsync(file.Path.LocalPath);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            viewModel.StatusText = $"Could not open {file.Name}: {error.Message}";
+        }
     }
 
     private async Task SaveSelectedDocumentAsync()

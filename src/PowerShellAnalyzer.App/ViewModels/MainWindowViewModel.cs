@@ -321,6 +321,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private string _workspaceFolderPath = "No folder opened.";
+    private long _workspaceOpenRequest;
 
     public string WorkspaceFolderPath
     {
@@ -406,16 +407,40 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
+        var request = Interlocked.Increment(ref _workspaceOpenRequest);
+        IReadOnlyList<WorkspaceFileEntry> entries;
+        try
+        {
+            folderPath = Path.GetFullPath(folderPath);
+            entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (request == Volatile.Read(ref _workspaceOpenRequest))
+                {
+                    StatusText = $"Could not open folder: {error.Message}";
+                }
+            });
+            return;
+        }
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            if (request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
             WorkspaceFolderPath = folderPath;
+            IsFileExplorerVisible = true;
             FileExplorerItems.Clear();
             foreach (var entry in entries)
             {
                 FileExplorerItems.Add(CreateFileExplorerItem(entry));
             }
+            StatusText = $"Opened folder {folderPath}.";
         });
     }
 
@@ -524,10 +549,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         await OpenFolderAsync(folder, cancellationToken).ConfigureAwait(false);
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            StatusText = $"Opened containing folder for {SelectedDocument?.Title}.";
-        });
     }
 
     private void ToggleFileExplorer()
@@ -2881,6 +2902,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
 
                 item.ChildrenLoaded = true;
+                item.HasChildren = item.Children.Count > 0;
                 item.LoadState = item.Children.Count > 0
                     ? FileExplorerLoadState.Loaded
                     : FileExplorerLoadState.Empty;
@@ -2942,15 +2964,72 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task SaveDocumentToPathAsync(DocumentTabViewModel document, string filePath, CancellationToken cancellationToken)
     {
-        await _workspaceFileService.WriteAllTextAsync(filePath, document.Text, cancellationToken).ConfigureAwait(false);
+        var savedText = document.Text;
+        await _workspaceFileService.WriteAllTextAsync(filePath, savedText, cancellationToken).ConfigureAwait(false);
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
             document.SourcePath = filePath;
             document.Title = Path.GetFileName(filePath);
-            document.IsDirty = false;
+            document.IsDirty = document.Text != savedText;
             StatusText = $"Saved {document.Title}";
+            AddSavedFileToExplorer(filePath);
             RefreshFileExplorerDirtyState();
         });
+    }
+
+    private void AddSavedFileToExplorer(string filePath)
+    {
+        if (!Path.IsPathFullyQualified(WorkspaceFolderPath) || !Path.IsPathFullyQualified(filePath))
+        {
+            return;
+        }
+
+        var relative = Path.GetRelativePath(WorkspaceFolderPath, filePath);
+        if (Path.IsPathRooted(relative))
+        {
+            return;
+        }
+
+        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || segments[0] is ".." or ".")
+        {
+            return;
+        }
+
+        var siblings = FileExplorerItems;
+        var currentPath = WorkspaceFolderPath;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            currentPath = Path.Combine(currentPath, segments[i]);
+            var isDirectory = i < segments.Length - 1;
+            var existing = siblings.FirstOrDefault(item => PathsEqual(item.FullPath, currentPath));
+            if (existing is null)
+            {
+                var added = CreateFileExplorerItem(new WorkspaceFileEntry(segments[i], currentPath, isDirectory, isDirectory));
+                var position = 0;
+                while (position < siblings.Count && (siblings[position].IsDirectory != isDirectory
+                        ? siblings[position].IsDirectory
+                        : StringComparer.OrdinalIgnoreCase.Compare(siblings[position].Name, added.Name) <= 0))
+                {
+                    position++;
+                }
+                siblings.Insert(position, added);
+                return;
+            }
+
+            if (!isDirectory || !existing.IsDirectory ||
+                existing.LoadState is not (FileExplorerLoadState.Loaded or FileExplorerLoadState.Empty))
+            {
+                // Unopened folders still enumerate their real contents on expansion.
+                return;
+            }
+
+            existing.ChildrenLoaded = true;
+            existing.HasChildren = true;
+            existing.LoadState = FileExplorerLoadState.Loaded;
+            siblings = existing.Children;
+        }
     }
 
     private void RefreshFileExplorerDirtyState()

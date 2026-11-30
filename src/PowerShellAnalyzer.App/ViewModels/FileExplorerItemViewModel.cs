@@ -27,7 +27,13 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
 
     public bool IsDirectory { get; }
 
-    public bool HasChildren { get; }
+    private bool _hasChildren;
+
+    public bool HasChildren
+    {
+        get => _hasChildren;
+        internal set => SetProperty(ref _hasChildren, value);
+    }
 
     public ObservableCollection<FileExplorerItemViewModel> Children { get; } = [];
 

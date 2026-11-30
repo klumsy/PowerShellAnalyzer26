@@ -9,25 +9,35 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
+        return Task.Run(() => GetEntries(directoryPath, cancellationToken), cancellationToken);
+    }
 
+    private static IReadOnlyList<WorkspaceFileEntry> GetEntries(string directoryPath, CancellationToken cancellationToken)
+    {
         var entries = new List<WorkspaceFileEntry>();
-
-        foreach (var directory in Directory.EnumerateDirectories(directoryPath).OrderBy(static item => item, StringComparer.OrdinalIgnoreCase))
+        foreach (var child in new DirectoryInfo(directoryPath).EnumerateFileSystemInfos())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var directoryInfo = new DirectoryInfo(directory);
-            var hasChildren = directoryInfo.EnumerateFileSystemInfos().Any();
-            entries.Add(new WorkspaceFileEntry(directoryInfo.Name, directoryInfo.FullName, true, hasChildren));
+            entries.Add(new WorkspaceFileEntry(child.Name, child.FullName, child is DirectoryInfo,
+                child is DirectoryInfo directory && MightContainChildren(directory)));
         }
 
-        foreach (var file in Directory.EnumerateFiles(directoryPath).OrderBy(static item => item, StringComparer.OrdinalIgnoreCase))
+        return entries.OrderByDescending(entry => entry.IsDirectory)
+            .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.Name, StringComparer.Ordinal).ToArray();
+    }
+
+    private static bool MightContainChildren(DirectoryInfo directory)
+    {
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var fileInfo = new FileInfo(file);
-            entries.Add(new WorkspaceFileEntry(fileInfo.Name, fileInfo.FullName, false, false));
+            return directory.EnumerateFileSystemInfos().Any();
         }
-
-        return Task.FromResult<IReadOnlyList<WorkspaceFileEntry>>(entries);
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Keep the parent usable, and let expanding this row surface its own error.
+            return true;
+        }
     }
 
     public Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default)
