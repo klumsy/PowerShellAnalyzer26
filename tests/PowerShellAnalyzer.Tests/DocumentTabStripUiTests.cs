@@ -1,0 +1,261 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class DocumentTabStripUiTests
+{
+    [AvaloniaFact]
+    public async Task ManyTabsStayOnOneRowAndResizeRevealsSelectionWithoutTakingFocus()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var tabs = new TabStrip(window);
+        var originalHeight = tabs.Strip.Bounds.Height;
+        Assert.InRange(originalHeight, 20, 28);
+        Assert.False(tabs.Overflow.IsEffectivelyVisible);
+
+        AddDocuments(vm, 11);
+        vm.SelectedDocument = vm.Documents[0];
+        await UiTestHost.WaitForAsync(() => tabs.Headers.Length == 12 && tabs.IsRevealed(vm.Documents[0]));
+        var document = vm.Documents[3];
+        vm.SelectedDocument = document;
+        await UiTestHost.WaitForAsync(() => tabs.Headers.Length == 12 && tabs.IsRevealed(document));
+        Assert.Equal(0, tabs.Viewport.Offset.X);
+
+        var command = Find<TextBox>(window, "CommandBox");
+        Assert.True(command.Focus());
+        foreach (var width in new[] { 1440, 1040, 800 })
+        {
+            window.Width = width;
+            await UiTestHost.WaitForAsync(() => window.Bounds.Width == width && tabs.IsRevealed(document));
+            Assert.True(command.IsFocused);
+            Assert.True(tabs.Overflow.IsEffectivelyVisible);
+            Assert.Equal(originalHeight, tabs.Strip.Bounds.Height);
+            var headers = tabs.Headers;
+            Assert.Equal(12, headers.Length);
+            foreach (var tab in headers)
+            {
+                var bounds = RelativeTo(tab, tabs.Viewport);
+                Assert.InRange(bounds.Top, 0, 2);
+                Assert.InRange(tabs.Viewport.Bounds.Height - bounds.Bottom, 0, 2);
+            }
+
+            Assert.All(headers.Zip(headers.Skip(1)), pair =>
+                Assert.True(RelativeTo(pair.First, tabs.Viewport).Right <= RelativeTo(pair.Second, tabs.Viewport).Left));
+            Assert.Contains(headers, tab => RelativeTo(tab, tabs.Viewport).Left >= tabs.Viewport.Bounds.Width);
+            var overflow = RelativeTo(tabs.Overflow, tabs.Strip);
+            Assert.InRange(overflow.Width, 22, 28);
+            Assert.InRange(overflow.Height, 20, originalHeight);
+            Assert.Equal(tabs.Strip.Bounds.Width, overflow.Right, 1);
+            Assert.Equal(overflow.Left, RelativeTo(tabs.Viewport, tabs.Strip).Right, 1);
+
+            var editor = RelativeTo(Find<Border>(window, "EditorSurface"), tabs.Control);
+            var strip = RelativeTo(tabs.Strip, tabs.Control);
+            Assert.Equal(strip.Left, editor.Left, 1);
+            Assert.Equal(strip.Right, editor.Right, 1);
+            Assert.InRange(editor.Top - strip.Bottom, 0, 2);
+            var underline = Find<Border>(tabs.Header(document), "PART_SelectedPipe");
+            Assert.True(underline.IsEffectivelyVisible);
+            var underlineBounds = RelativeTo(underline, tabs.Control);
+            Assert.InRange(underlineBounds.Height, 1, 3);
+            Assert.InRange(editor.Top - underlineBounds.Bottom, 0, 2);
+        }
+
+        Assert.True(tabs.Viewport.Offset.X > 0);
+        var path = Path.Combine(shell.ContentRoot, "scripts", "61-Command-Hover-Demo.ps1");
+        await vm.OpenDocumentFromPathAsync(path, TestContext.Current.CancellationToken);
+        var last = vm.Documents[^1];
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(last));
+        Assert.True(command.IsFocused);
+        last.Text += "\n# unsaved";
+        await UiTestHost.WaitForAsync(() => Find<Control>(tabs.Header(last), "DocumentTabDirtyMark").IsEffectivelyVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "document-tabs-overflow-800.png", shell.ContentRoot)));
+
+        vm.SelectedDocument = vm.Documents[0];
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(vm.Documents[0]));
+        Assert.Equal(0, tabs.Viewport.Offset.X);
+        Assert.True(command.IsFocused);
+        await vm.OpenDocumentFromPathAsync(path, TestContext.Current.CancellationToken);
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(last));
+        Assert.Equal(13, vm.Documents.Count);
+        Assert.True(command.IsFocused);
+    }
+
+    [AvaloniaFact]
+    public async Task OverflowClearsAsSoonAsTabsFitAfterResizeOrClose()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var tabs = new TabStrip(window);
+        window.Width = 800;
+        AddDocuments(vm, 4);
+        var last = vm.Documents[^1];
+        await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800 && tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(last));
+
+        var fittingWidth = Math.Ceiling(window.Bounds.Width + tabs.Viewport.Extent.Width - tabs.Strip.Bounds.Width) + 2;
+        window.Width = fittingWidth;
+        await UiTestHost.WaitForAsync(() => window.Bounds.Width == fittingWidth && !tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(last));
+        Assert.Equal(tabs.Strip.Bounds.Width, tabs.Viewport.Viewport.Width, 1);
+        Assert.Equal(0, tabs.Viewport.Offset.X);
+
+        window.Width = 800;
+        await UiTestHost.WaitForAsync(() => tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(last));
+        foreach (var document in vm.Documents.Skip(1).ToArray())
+        {
+            await vm.CloseDocumentCommand.ExecuteAsync(document);
+        }
+
+        var remaining = Assert.Single(vm.Documents);
+        await UiTestHost.WaitForAsync(() => !tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(remaining));
+        Assert.Equal(0, tabs.Viewport.Offset.X);
+    }
+
+    [AvaloniaFact]
+    public async Task KeyboardAndPointerReachClippedTabsAndTheirRealCloseTargets()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var tabs = new TabStrip(window);
+        window.Width = 800;
+        AddDocuments(vm, 7);
+        var first = vm.Documents[0];
+        var last = vm.Documents[^1];
+        vm.SelectedDocument = first;
+        await UiTestHost.WaitForAsync(() => tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(first));
+
+        Click(window, Find<Control>(tabs.Header(vm.Documents[1]), "DocumentTabTitle"));
+        Assert.Same(vm.Documents[1], vm.SelectedDocument);
+        Assert.True(tabs.Header(vm.Documents[1]).IsFocused);
+        foreach (var document in vm.Documents.Skip(2))
+        {
+            KeyPress(window, Key.Right, PhysicalKey.ArrowRight);
+            await UiTestHost.WaitForAsync(() => tabs.IsRevealed(document));
+            Assert.True(tabs.Header(document).IsFocused);
+        }
+
+        KeyPress(window, Key.Left, PhysicalKey.ArrowLeft);
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(vm.Documents[^2]));
+        Assert.True(tabs.Viewport.Offset.X > 0);
+
+        var command = Find<TextBox>(window, "CommandBox");
+        Assert.True(command.Focus());
+        KeyPress(window, Key.E, PhysicalKey.E, RawInputModifiers.Control);
+        var editor = Find<TextEditor>(window, "Editor");
+        Assert.True(editor.TextArea.IsFocused);
+        window.KeyTextInput("# unsaved tab");
+        var dirty = vm.SelectedDocument!;
+        Assert.True(dirty.IsDirty);
+        Assert.True(Find<Control>(tabs.Header(dirty), "DocumentTabDirtyMark").IsEffectivelyVisible);
+
+        Assert.True(tabs.Overflow.Focus());
+        KeyPress(window, Key.Enter, PhysicalKey.Enter);
+        var flyout = Assert.IsType<MenuFlyout>(tabs.Overflow.Flyout);
+        Assert.True(flyout.IsOpen);
+        Assert.Equal(vm.Documents.Count, flyout.Items.Count);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+        var menu = Assert.IsType<MenuFlyoutPresenter>(flyout.Popup.Child);
+        Assert.True(flyout.Items.OfType<MenuItem>().First().Bounds.Width > 0,
+            $"Menu bounds {menu.Bounds}; desired {menu.DesiredSize}; presenter item count {menu.ItemCount}.");
+        var items = flyout.Items.OfType<MenuItem>().ToArray();
+        Assert.Equal(vm.Documents.Count, items.Length);
+        var checkedItem = Assert.Single(items, item => item.IsChecked);
+        Assert.Equal($"{dirty.Title} (unsaved)", checkedItem.Header);
+        Click(TopLevel.GetTopLevel(items[0])!, items[0]);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && tabs.IsRevealed(first));
+        Assert.Equal(0, tabs.Viewport.Offset.X);
+
+        Click(window, tabs.Overflow);
+        await UiTestHost.WaitForAsync(() => flyout.IsOpen && flyout.Items.OfType<MenuItem>().Last().Bounds.Width > 0);
+        Assert.Same(first, vm.SelectedDocument);
+        var lastItem = flyout.Items.OfType<MenuItem>().Last();
+        Click(TopLevel.GetTopLevel(lastItem)!, lastItem);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && tabs.IsRevealed(last));
+
+        await CloseAsync(dirty, "CancelChangesButton");
+        Assert.Contains(dirty, vm.Documents);
+        Assert.True(dirty.IsDirty);
+        Assert.Same(last, vm.SelectedDocument);
+        await CloseAsync(dirty, "DiscardChangesButton");
+        await UiTestHost.WaitForAsync(() => !vm.Documents.Contains(dirty) && tabs.IsRevealed(last));
+
+        Click(window, Find<Button>(tabs.Header(last), "DocumentCloseButton"));
+        await UiTestHost.WaitForAsync(() => !vm.Documents.Contains(last) && tabs.IsRevealed(vm.Documents[^1]));
+
+        async Task CloseAsync(DocumentTabViewModel document, string action)
+        {
+            var close = Find<Button>(tabs.Header(document), "DocumentCloseButton");
+            var bounds = RelativeTo(close, tabs.Viewport);
+            Assert.InRange(bounds.Width, 16, 24);
+            Assert.InRange(bounds.Height, 16, 24);
+            Assert.True(bounds.Left >= 0 && bounds.Right <= tabs.Viewport.Bounds.Width);
+            Click(window, close);
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<DocumentConfirmationWindow>()
+                .Any(dialog => dialog.IsVisible && dialog.Bounds.Height > 0));
+            var dialog = Assert.Single(window.OwnedWindows.OfType<DocumentConfirmationWindow>());
+            Assert.Equal(document.Title, dialog.FindControl<TextBlock>("DocumentName")!.Text);
+            Assert.Same(last, vm.SelectedDocument);
+            Click(dialog, dialog.FindControl<Button>(action)!);
+            await UiTestHost.WaitForAsync(() => !vm.CloseDocumentCommand.IsRunning);
+        }
+    }
+
+    private static void AddDocuments(MainWindowViewModel viewModel, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            viewModel.NewDocumentCommand.Execute(null);
+        }
+    }
+
+    private static T Find<T>(Visual root, string name) where T : Control => UiTestHost.FindRequiredDescendant<T>(root, name);
+
+    private static Rect RelativeTo(Control control, Visual root) => new(control.TranslatePoint(default, root)!.Value, control.Bounds.Size);
+
+    private static void Click(TopLevel window, Control control)
+    {
+        var position = RelativeTo(control, window).Center;
+        window.MouseDown(position, MouseButton.Left);
+        window.MouseUp(position, MouseButton.Left);
+    }
+
+    private static void KeyPress(Window window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physicalKey, null);
+        window.KeyRelease(key, modifiers, physicalKey, null);
+    }
+
+    private sealed class TabStrip(Window window)
+    {
+        public TabControl Control { get; } = Find<TabControl>(window, "DocumentTabs");
+        public Grid Strip { get; } = Find<Grid>(window, "DocumentTabStrip");
+        public ScrollViewer Viewport { get; } = Find<ScrollViewer>(window, "DocumentTabViewport");
+        public Button Overflow { get; } = Find<Button>(window, "DocumentTabOverflow");
+        public TabItem[] Headers => Viewport.GetVisualDescendants().OfType<TabItem>().ToArray();
+
+        public TabItem Header(DocumentTabViewModel document) => Headers.Single(tab => ReferenceEquals(tab.DataContext, document));
+
+        public bool IsRevealed(DocumentTabViewModel document)
+        {
+            if (Headers.SingleOrDefault(tab => tab.IsSelected && ReferenceEquals(tab.DataContext, document)) is not { } header)
+            {
+                return false;
+            }
+
+            var bounds = RelativeTo(header, Viewport);
+            return bounds.Width > 0 && bounds.Left >= -0.5 && bounds.Right <= Viewport.Viewport.Width + 0.5;
+        }
+    }
+}

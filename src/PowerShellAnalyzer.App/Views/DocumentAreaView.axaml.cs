@@ -1,6 +1,9 @@
+using Avalonia.Collections;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.Application.Models;
@@ -10,10 +13,107 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DocumentAreaView : UserControl
 {
+    private Grid? _tabStrip;
+    private ScrollViewer? _tabViewport;
+    private Button? _tabOverflow;
+    private bool _tabRevealQueued;
+
     public DocumentAreaView()
     {
         InitializeComponent();
         DocumentTabs.ContextRequested += OnDocumentContextRequested;
+        DocumentTabs.TemplateApplied += OnDocumentTabsTemplateApplied;
+        DocumentTabs.SelectionChanged += (_, e) =>
+        {
+            if (e.Source == DocumentTabs)
+            {
+                QueueDocumentTabReveal();
+            }
+        };
+    }
+
+    private void OnDocumentTabsTemplateApplied(object? sender, TemplateAppliedEventArgs e)
+    {
+        if (_tabViewport is not null)
+        {
+            _tabViewport.ScrollChanged -= OnDocumentTabScrollChanged;
+        }
+
+        _tabStrip = e.NameScope.Get<Grid>("DocumentTabStrip");
+        _tabViewport = e.NameScope.Get<ScrollViewer>("DocumentTabViewport");
+        _tabOverflow = e.NameScope.Get<Button>("DocumentTabOverflow");
+        // MenuFlyout's presenter retains the backing list it first sees.
+        var items = new AvaloniaList<MenuItem> { ResetBehavior = ResetBehavior.Remove };
+        var flyout = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight, ItemsSource = items };
+        flyout.Opening += (_, _) => PopulateDocumentOverflow(items);
+        _tabOverflow.Flyout = flyout;
+        _tabViewport.ScrollChanged += OnDocumentTabScrollChanged;
+        QueueDocumentTabReveal();
+    }
+
+    private void OnDocumentTabScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (e.ExtentDelta.X != 0 || e.ViewportDelta.X != 0)
+        {
+            QueueDocumentTabReveal();
+        }
+    }
+
+    private void QueueDocumentTabReveal()
+    {
+        if (_tabRevealQueued)
+        {
+            return;
+        }
+
+        _tabRevealQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _tabRevealQueued = false;
+            if (_tabStrip is null || _tabViewport is null || _tabOverflow is null ||
+                _tabViewport.Viewport.Width <= 0)
+            {
+                return;
+            }
+
+            // Compare with the whole strip so the overflow button cannot keep itself visible.
+            var needsOverflow = _tabViewport.Extent.Width > _tabStrip.Bounds.Width + 0.01;
+            if (_tabOverflow.IsVisible != needsOverflow)
+            {
+                _tabOverflow.IsVisible = needsOverflow;
+                return; // The resulting viewport change will reveal the tab after layout.
+            }
+
+            DocumentTabs.ContainerFromIndex(DocumentTabs.SelectedIndex)?.BringIntoView();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void PopulateDocumentOverflow(AvaloniaList<MenuItem> items)
+    {
+        items.Clear();
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        foreach (var document in viewModel.Documents)
+        {
+            var item = new MenuItem
+            {
+                Header = document.IsDirty ? $"{document.Title} (unsaved)" : document.Title,
+                ToggleType = MenuItemToggleType.Radio,
+                IsChecked = ReferenceEquals(document, viewModel.SelectedDocument)
+            };
+            item.Click += (_, _) =>
+            {
+                if (viewModel.Documents.Contains(document))
+                {
+                    viewModel.SelectedDocument = document;
+                    QueueDocumentTabReveal();
+                }
+            };
+            items.Add(item);
+        }
     }
 
     private async void OnDocumentCloseClick(object? sender, RoutedEventArgs e)

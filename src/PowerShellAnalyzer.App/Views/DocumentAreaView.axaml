@@ -12,13 +12,46 @@
                 Classes="workbench-tabs"
                 FontSize="12"
                 Padding="0"
+                AutoScrollToSelectedItem="False"
                 HorizontalContentAlignment="Stretch"
                 VerticalContentAlignment="Stretch"
                 ItemsSource="{Binding Documents}"
                 SelectedItem="{Binding SelectedDocument}">
+        <TabControl.Template>
+          <ControlTemplate>
+            <Grid RowDefinitions="Auto,*">
+              <Grid x:Name="DocumentTabStrip" ColumnDefinitions="*,Auto">
+                <ScrollViewer x:Name="DocumentTabViewport" Focusable="False" ClipToBounds="True"
+                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                  <ItemsPresenter x:Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"/>
+                </ScrollViewer>
+                <Button x:Name="DocumentTabOverflow" Grid.Column="1" Classes="workbench icon"
+                        Padding="0" Width="24" VerticalAlignment="Center" IsVisible="False"
+                        HorizontalContentAlignment="Center" Content="…"
+                        AutomationProperties.Name="Open documents" ToolTip.Tip="Open documents"/>
+              </Grid>
+              <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ClipToBounds="True"
+                                Margin="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+            </Grid>
+          </ControlTemplate>
+        </TabControl.Template>
+        <TabControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal"/>
+          </ItemsPanelTemplate>
+        </TabControl.ItemsPanel>
         <TabControl.Styles>
           <Style Selector="TabItem">
             <Setter Property="Padding" Value="6,2"/>
+          </Style>
+          <!-- Keep Fluent's selection underline, but remove its extra inset below document titles. -->
+          <Style Selector="TabControl[TabStripPlacement=Top] /template/ ItemsPresenter#PART_ItemsPresenter">
+            <Setter Property="Margin" Value="0"/>
+          </Style>
+          <Style Selector="TabItem:selected /template/ Border#PART_SelectedPipe">
+            <Setter Property="Margin" Value="0"/>
           </Style>
         </TabControl.Styles>
         <TabControl.ItemTemplate>
