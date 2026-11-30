@@ -534,6 +534,7 @@ public sealed class DebuggerWatchRequestTests
         public Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<BreakpointInfo?> ToggleLineBreakpointAsync(string sourcePath, int line, int column = 0, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> SetLineBreakpointConditionAsync(int breakpointId, string? condition, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<bool> RemoveBreakpointAsync(int breakpointId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewIfBusy, DebugStopInfo? debuggerStop, int debuggerFrame,
             CancellationToken cancellationToken = default) =>

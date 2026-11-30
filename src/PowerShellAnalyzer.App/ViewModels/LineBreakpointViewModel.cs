@@ -10,7 +10,7 @@ public sealed class LineBreakpointViewModel : ViewModelBase
         Path = breakpoint.Path;
         Line = breakpoint.Line;
         Column = breakpoint.Column;
-        Enabled = breakpoint.Enabled;
+        Update(breakpoint);
     }
 
     public int Id { get; }
@@ -26,6 +26,31 @@ public sealed class LineBreakpointViewModel : ViewModelBase
     public int Column { get; }
 
     public string Location => Column > 0 ? $"{Line}:{Column}" : $"{Line}";
+
+    private string? _condition;
+    private bool _hasCustomAction;
+
+    public string? Condition => _condition;
+
+    public string ConditionLabel => _hasCustomAction ? "Custom action" : Condition ?? string.Empty;
+
+    public bool CanEditCondition => !_hasCustomAction;
+
+    internal void Update(BreakpointInfo breakpoint)
+    {
+        Enabled = breakpoint.Enabled;
+        if (SetProperty(ref _condition, breakpoint.Condition, nameof(Condition)))
+        {
+            OnPropertyChanged(nameof(ConditionLabel));
+        }
+
+        if (_hasCustomAction != breakpoint.HasCustomAction)
+        {
+            _hasCustomAction = breakpoint.HasCustomAction;
+            OnPropertyChanged(nameof(ConditionLabel));
+            OnPropertyChanged(nameof(CanEditCondition));
+        }
+    }
 
     private bool _enabled;
 

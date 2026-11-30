@@ -11,14 +11,41 @@ public sealed partial class MainWindowViewModel
     public IAsyncRelayCommand<LineBreakpointViewModel?> RemoveBreakpointCommand { get; }
 
     private bool CanToggleLineBreakpoint() =>
-        SelectedDocument is not null && SelectedRunspace is { } runspace && CanChangeBreakpoints(runspace);
+        SelectedDocument is not null && SelectedRunspace is { CanManageLineBreakpoints: true };
 
     private bool CanChangeBreakpoint(LineBreakpointViewModel? breakpoint) =>
-        breakpoint is not null && SelectedRunspace is { } runspace &&
-        CanChangeBreakpoints(runspace) && runspace.LineBreakpoints.Contains(breakpoint);
+        breakpoint is not null && SelectedRunspace is { CanManageLineBreakpoints: true } runspace &&
+        runspace.LineBreakpoints.Contains(breakpoint);
 
-    private static bool CanChangeBreakpoints(RunspaceTabViewModel runspace) =>
-        !runspace.IsBusy || runspace.IsDebuggerStopped;
+    internal async Task<string?> ApplyBreakpointConditionAsync(
+        RunspaceTabViewModel runspace, LineBreakpointViewModel breakpoint, string condition)
+    {
+        if (!Runspaces.Contains(runspace) || !runspace.LineBreakpoints.Contains(breakpoint))
+        {
+            return "That breakpoint no longer exists.";
+        }
+
+        if (!runspace.CanManageLineBreakpoints)
+        {
+            return "Pause or finish the script before changing breakpoints.";
+        }
+
+        try
+        {
+            if (!await runspace.Session.SetLineBreakpointConditionAsync(breakpoint.Id, condition).ConfigureAwait(false))
+            {
+                return "That breakpoint no longer exists.";
+            }
+
+            var action = string.IsNullOrWhiteSpace(condition) ? "cleared" : "updated";
+            await PublishBreakpointChangeAsync(runspace, $"Breakpoint condition {action} at line {breakpoint.Line}.").ConfigureAwait(false);
+            return null;
+        }
+        catch (InvalidOperationException exception)
+        {
+            return exception.Message;
+        }
+    }
 
     internal async Task<bool> GoToBreakpointAsync(LineBreakpointViewModel breakpoint)
     {
@@ -110,7 +137,7 @@ public sealed partial class MainWindowViewModel
             var breakpoint = breakpoints[i];
             if (i < rows.Count && rows[i].Id == breakpoint.Id)
             {
-                rows[i].Enabled = breakpoint.Enabled;
+                rows[i].Update(breakpoint);
             }
             else
             {

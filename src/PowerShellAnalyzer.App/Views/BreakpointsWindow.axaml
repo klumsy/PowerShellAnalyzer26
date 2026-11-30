@@ -1,9 +1,10 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="using:System"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         x:Class="PowerShellAnalyzer.App.Views.BreakpointsWindow"
         x:DataType="vm:MainWindowViewModel"
-        Width="620" Height="310" MinWidth="420" MinHeight="210"
+        Width="660" Height="310" MinWidth="540" MinHeight="210"
         RequestedThemeVariant="Dark"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Title="Breakpoints">
@@ -20,8 +21,8 @@
               AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
               CanUserSortColumns="False">
       <DataGrid.Columns>
-        <DataGridTextColumn x:DataType="vm:LineBreakpointViewModel" Header="State" Binding="{Binding State}" Width="88"/>
-        <DataGridTemplateColumn Header="Script" Width="140">
+        <DataGridTextColumn x:DataType="vm:LineBreakpointViewModel" Header="State" Binding="{Binding State}" Width="80"/>
+        <DataGridTemplateColumn Header="Script" Width="170">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:LineBreakpointViewModel">
               <TextBlock Margin="12,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
@@ -30,7 +31,15 @@
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
         <DataGridTextColumn x:DataType="vm:LineBreakpointViewModel" Header="Line" Binding="{Binding Location}" Width="76"/>
-        <DataGridTemplateColumn Header="Folder" Width="*">
+        <DataGridTemplateColumn Header="Condition" Width="*">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="vm:LineBreakpointViewModel">
+              <TextBlock Margin="12,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                         Text="{Binding ConditionLabel}" ToolTip.Tip="{Binding ConditionLabel}"/>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Folder" Width="112">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:LineBreakpointViewModel">
               <TextBlock Margin="12,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
@@ -44,6 +53,15 @@
     <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
       <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
               IsEnabled="{Binding #BreakpointGrid.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+      <Button x:Name="EditBreakpointConditionButton" Classes="workbench" Content="Condition..." Click="OnEditConditionClick">
+        <Button.IsEnabled>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <MultiBinding.FallbackValue><sys:Boolean>False</sys:Boolean></MultiBinding.FallbackValue>
+            <Binding Path="SelectedRunspace.CanManageLineBreakpoints"/>
+            <Binding Path="#BreakpointGrid.((vm:LineBreakpointViewModel)SelectedItem).CanEditCondition"/>
+          </MultiBinding>
+        </Button.IsEnabled>
+      </Button>
       <Button x:Name="ToggleBreakpointEnabledButton" Classes="workbench"
               Content="{Binding #BreakpointGrid.((vm:LineBreakpointViewModel)SelectedItem).ToggleEnabledLabel, FallbackValue=Enable/Disable}"
               Command="{Binding ToggleBreakpointEnabledCommand}"

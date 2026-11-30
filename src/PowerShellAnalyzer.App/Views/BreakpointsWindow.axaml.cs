@@ -11,6 +11,22 @@ public partial class BreakpointsWindow : Window
         InitializeComponent();
     }
 
+    private async void OnEditConditionClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { CanManageLineBreakpoints: true } runspace } viewModel &&
+            BreakpointGrid.SelectedItem is LineBreakpointViewModel { CanEditCondition: true } breakpoint &&
+            runspace.LineBreakpoints.Contains(breakpoint))
+        {
+            var dialog = new BreakpointConditionWindow(runspace, breakpoint,
+                expression => viewModel.ApplyBreakpointConditionAsync(runspace, breakpoint, expression));
+            await dialog.ShowDialog(this);
+            if (IsVisible)
+            {
+                EditBreakpointConditionButton.Focus();
+            }
+        }
+    }
+
     private async void OnGoToSourceClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel &&

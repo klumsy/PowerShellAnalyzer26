@@ -1074,6 +1074,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     private void HandleBreakpointUpdated(object? sender, BreakpointUpdatedEventArgs eventArgs)
     {
+        if (eventArgs.Breakpoint.Id == _replacingBreakpointId)
+        {
+            return;
+        }
+
         var breakpoint = ToBreakpointInfo(eventArgs.Breakpoint);
         var removed = eventArgs.UpdateType == BreakpointUpdateType.Removed;
         lock (_breakpointSync)
@@ -1835,15 +1840,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return false;
     }
 
-    private static BreakpointInfo ToBreakpointInfo(Breakpoint breakpoint) =>
+    private BreakpointInfo ToBreakpointInfo(Breakpoint breakpoint) =>
         breakpoint switch
         {
-            LineBreakpoint lineBreakpoint => new BreakpointInfo(
-                lineBreakpoint.Id,
-                lineBreakpoint.Script ?? string.Empty,
-                lineBreakpoint.Line,
-                lineBreakpoint.Column,
-                lineBreakpoint.Enabled),
+            LineBreakpoint lineBreakpoint => ToLineBreakpointInfo(lineBreakpoint),
             _ => new BreakpointInfo(
                 breakpoint.Id,
                 breakpoint.Script ?? string.Empty,

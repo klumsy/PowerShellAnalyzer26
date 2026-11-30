@@ -5,4 +5,9 @@ public sealed record BreakpointInfo(
     string Path,
     int Line,
     int Column,
-    bool Enabled);
+    bool Enabled)
+{
+    public string? Condition { get; init; }
+
+    public bool HasCustomAction { get; init; }
+}

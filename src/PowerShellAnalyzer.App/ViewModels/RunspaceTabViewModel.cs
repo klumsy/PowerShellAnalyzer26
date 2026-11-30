@@ -747,8 +747,16 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool IsBusy
     {
         get => _isBusy;
-        set => SetProperty(ref _isBusy, value);
+        set
+        {
+            if (SetProperty(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(CanManageLineBreakpoints));
+            }
+        }
     }
+
+    public bool CanManageLineBreakpoints => !IsBusy || IsDebuggerStopped;
 
     private bool _isDebuggerStopped;
 
@@ -759,6 +767,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (SetProperty(ref _isDebuggerStopped, value))
             {
+                OnPropertyChanged(nameof(CanManageLineBreakpoints));
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));
                 OnPropertyChanged(nameof(CommandRunButtonText));
