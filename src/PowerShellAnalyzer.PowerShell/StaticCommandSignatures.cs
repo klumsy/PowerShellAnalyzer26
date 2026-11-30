@@ -30,7 +30,7 @@ internal static class StaticCommandSignatures
             cancellationToken.ThrowIfCancellationRequested();
             var members = set.Parameters.Where(static parameter => !parameter.IsDynamic).ToArray();
             if (!draft.BoundNames.All(name => members.Any(parameter => NameComparer.Equals(parameter.Name, name))) ||
-                draft.HasDuplicate && !acceptsUnmappedArguments)
+                draft.HasDuplicate)
             {
                 continue;
             }
@@ -83,6 +83,8 @@ internal static class StaticCommandSignatures
                 if (named.Extent.Text == "--")
                 {
                     endOfParameters = true;
+                    draft.SuppressPositionalHighlight = named.Extent.StartOffset <= context.Caret &&
+                        context.Caret <= named.Extent.EndOffset;
                     continue;
                 }
 
@@ -112,7 +114,8 @@ internal static class StaticCommandSignatures
                 }
 
                 if (named.Extent.StartOffset <= context.Caret &&
-                    (context.Caret < activeEnd || !waitingForValue && context.Caret == activeEnd))
+                    (context.Caret < activeEnd || !waitingForValue &&
+                     (context.Caret == activeEnd || context.PendingArrayEnd == activeEnd)))
                 {
                     draft.ActiveName = match.Name;
                 }
@@ -167,7 +170,8 @@ internal static class StaticCommandSignatures
         for (var i = 0; i < draft.Positional.Count; i++)
         {
             var extent = draft.Positional[i].Extent;
-            if (extent.StartOffset <= context.Caret && context.Caret <= extent.EndOffset)
+            if (extent.StartOffset <= context.Caret &&
+                (context.Caret <= extent.EndOffset || context.PendingArrayEnd == extent.EndOffset))
             {
                 caretPosition = i;
             }
@@ -183,7 +187,8 @@ internal static class StaticCommandSignatures
             return false;
         }
 
-        if (active is null && context.Caret > context.Command.CommandElements[0].Extent.EndOffset)
+        if (active is null && !draft.SuppressPositionalHighlight &&
+            context.Caret > context.Command.CommandElements[0].Extent.EndOffset)
         {
             var index = caretPosition < 0 ? gapPosition : caretPosition;
             if (positions.Take(index + 1).Any(static group => group.Skip(1).Any()))
@@ -241,6 +246,7 @@ internal static class StaticCommandSignatures
         public List<CommandElementAst> Positional { get; } = [];
         public string? ActiveName { get; set; }
         public bool PositionUnknown { get; set; }
+        public bool SuppressPositionalHighlight { get; set; }
         public bool HasDuplicate { get; set; }
     }
 }

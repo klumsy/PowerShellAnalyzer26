@@ -91,11 +91,17 @@ public sealed class CommandSignatureHelpIntegrationTests
             "Invoke-PsaSignature -Name value -Flag extra^",
             "Invoke-PsaSignature -Name value -Flag:$true ^",
             "Invoke-PsaSignature -Name value -Flag extra,^",
+            "Invoke-PsaSignature -Name value -Flag extra, ^",
             "Invoke-PsaSignature -Name value -- -Id^"
         })
         {
             Assert.Equal("Tail", Assert.Single((await HelpAsync(session, text)).Signatures).ActiveParameter);
         }
+
+        Assert.Equal("Tail", Assert.Single((await HelpAsync(session,
+            "Invoke-PsaSignature -Name value -Tail value,\r\n ^")).Signatures).ActiveParameter);
+        Assert.Equal("Tail", Assert.Single((await HelpAsync(session,
+            "Invoke-PsaSignature -Name value -Tail:value, ^")).Signatures).ActiveParameter);
 
         var positional = await HelpAsync(session, "Invoke-PsaSignature anything^");
         Assert.Equal(2, positional.Signatures.Count);
@@ -106,6 +112,7 @@ public sealed class CommandSignatureHelpIntegrationTests
             "Invoke-PsaSignature @values ^",
             "Invoke-PsaSignature -Unknown value ^",
             "Invoke-PsaSignature -^",
+            "Invoke-PsaSignature --^",
             "Invoke-PsaSignature -Error^"
         })
         {
@@ -115,6 +122,40 @@ public sealed class CommandSignatureHelpIntegrationTests
         Assert.Null(await RequestAsync(session, "Invoke-PsaSignature -Name thing -Id 2^"));
         Assert.Null(await RequestAsync(session, "Invoke-PsaSignature -Name thing -Label again^"));
         Assert.Null(await RequestAsync(session, "Invoke-PsaSignature -Name thing one two^"));
+    }
+
+    [Fact]
+    public async Task AllowsABriefHandoffFromBackgroundCompletion()
+    {
+        using var barrier = new PipelineTestBarrier();
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("signature-handoff");
+        await RunAsync(session, $$"""
+            function Invoke-PsaHandoff { param($Choice) }
+            Register-ArgumentCompleter -CommandName Invoke-PsaHandoff -ParameterName Choice -ScriptBlock {
+                {{barrier.WaitScript}}
+                'PsaChoice'
+            }
+            """);
+
+        const string draft = "Invoke-PsaHandoff -Choice Psa";
+        var completion = session.CompleteAsync(draft, draft.Length, token);
+        Task<CommandSignatureHelp?> signature;
+        try
+        {
+            await barrier.WaitUntilReachedAsync(token);
+            signature = RequestAsync(session, draft + "^");
+            Assert.False(signature.IsCompleted);
+        }
+        finally
+        {
+            barrier.Release();
+            Assert.Contains(await completion, item => item.CompletionText == "PsaChoice");
+        }
+
+        var result = await signature.WaitAsync(TimeSpan.FromSeconds(2), token);
+        Assert.NotNull(result);
+        Assert.Equal("Choice", Assert.Single(result.Signatures).ActiveParameter);
     }
 
     [Fact]

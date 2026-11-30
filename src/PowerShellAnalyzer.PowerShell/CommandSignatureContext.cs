@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed record CommandSignatureContext(string InvocationName, CommandAst Command, int Caret)
+internal sealed record CommandSignatureContext(string InvocationName, CommandAst Command, int Caret, int? PendingArrayEnd)
 {
     // The public parser can inspect modules/assemblies or load DSC keywords. This is
     // intentionally conservative: it also rejects these spellings in comments/strings.
@@ -22,9 +22,10 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
 
         ScriptBlockAst script;
         Token[] tokens;
+        ParseError[] errors;
         try
         {
-            script = Parser.ParseInput(source, out tokens, out _);
+            script = Parser.ParseInput(source, out tokens, out errors);
         }
         catch (ParseException)
         {
@@ -36,12 +37,19 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             return null;
         }
 
+        // The parser reports a zero-width MissingExpression after an unfinished comma.
+        // Whitespace (including a newline) still belongs to that array argument.
+        var pendingArray = errors.FirstOrDefault(error => error.ErrorId == "MissingExpression" &&
+            error.Extent.EndOffset > 0 && error.Extent.EndOffset <= caret &&
+            source[error.Extent.EndOffset - 1] == ',' && source.AsSpan(error.Extent.EndOffset, caret - error.Extent.EndOffset).Trim().IsEmpty);
+        var pendingArrayEnd = pendingArray?.Extent.EndOffset;
+
         // An outer command's extent includes entire argument expressions, including nested
         // commands and empty space inside their script blocks. Prefer the innermost context.
         var node = script.FindAll(static node => node is CommandAst or ScriptBlockExpressionAst or
                 ParenExpressionAst or SubExpressionAst or ArrayExpressionAst or ScriptBlockAst,
                 searchNestedScriptBlocks: true)
-            .Where(node => ContainsCaret(node, source, caret))
+            .Where(node => ContainsCaret(node, source, caret, pendingArrayEnd))
             .OrderByDescending(static node => node.Extent.StartOffset)
             .ThenBy(static node => node.Extent.EndOffset)
             .ThenBy(static node => node is not CommandAst)
@@ -58,7 +66,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             return null;
         }
 
-        return new CommandSignatureContext(name.Value, command, caret);
+        return new CommandSignatureContext(name.Value, command, caret, pendingArrayEnd);
     }
 
     public static bool IsCommandName(string name)
@@ -96,7 +104,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         return true;
     }
 
-    private static bool ContainsCaret(Ast node, string source, int caret)
+    private static bool ContainsCaret(Ast node, string source, int caret, int? pendingArrayEnd)
     {
         var extent = node.Extent;
         if (node is not CommandAst command)
@@ -105,7 +113,8 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         }
 
         return command.CommandElements[0].Extent.StartOffset <= caret &&
-            (caret <= extent.EndOffset || IsArgumentGap(source.AsSpan(extent.EndOffset, caret - extent.EndOffset)));
+            (caret <= extent.EndOffset || pendingArrayEnd == extent.EndOffset ||
+             IsArgumentGap(source.AsSpan(extent.EndOffset, caret - extent.EndOffset)));
     }
 
     private static bool IsArgumentGap(ReadOnlySpan<char> gap)
