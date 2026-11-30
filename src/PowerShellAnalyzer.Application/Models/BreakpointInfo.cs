@@ -21,5 +21,7 @@ public sealed record BreakpointInfo(
 
     public bool HasCustomAction { get; init; }
 
+    public bool IsWorkspaceOwned { get; init; }
+
     public bool IsBindingSuppressed { get; init; }
 }

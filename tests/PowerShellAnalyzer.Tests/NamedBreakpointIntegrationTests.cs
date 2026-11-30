@@ -22,7 +22,7 @@ public sealed class NamedBreakpointIntegrationTests
         var command = await session.AddNamedBreakpointAsync(BreakpointKind.Command, " Write-Outpu? ",
             sourcePath: script, cancellationToken: ct);
         Assert.Equal(new BreakpointInfo(command.Id, script, 0, 0, true)
-            { Kind = BreakpointKind.Command, Target = "Write-Outpu?" }, command);
+            { Kind = BreakpointKind.Command, Target = "Write-Outpu?", IsWorkspaceOwned = true }, command);
         Assert.Equal(command, Assert.Single(session.GetBreakpointSnapshot()));
         await AssertCompletedAsync(await ExecuteFileAsync(session, otherScript, ct), ct);
         await AssertCompletedAsync(await ExecuteFileAsync(otherSession, script, ct), ct);
@@ -38,7 +38,7 @@ public sealed class NamedBreakpointIntegrationTests
 
         var variable = await session.AddNamedBreakpointAsync(BreakpointKind.Variable, "$psaNamedUnused", cancellationToken: ct);
         Assert.Equal(new BreakpointInfo(variable.Id, string.Empty, 0, 0, true)
-            { Kind = BreakpointKind.Variable, Target = "psaNamedUnused", Access = VariableBreakpointAccess.Write }, variable);
+            { Kind = BreakpointKind.Variable, Target = "psaNamedUnused", Access = VariableBreakpointAccess.Write, IsWorkspaceOwned = true }, variable);
         Assert.True(await session.RemoveBreakpointAsync(variable.Id, ct));
         Assert.True(await session.SetBreakpointEnabledAsync(command.Id, false, ct));
         Assert.Equal(command with { Enabled = false, HitCount = 1 }, Assert.Single(session.GetBreakpointSnapshot()));
@@ -70,7 +70,7 @@ public sealed class NamedBreakpointIntegrationTests
         await using var session = new PowerShellSession("variable-access");
         var variable = await session.AddNamedBreakpointAsync(BreakpointKind.Variable, "${psa named value}", access, script, ct);
         Assert.Equal(new BreakpointInfo(variable.Id, script, 0, 0, true)
-            { Kind = BreakpointKind.Variable, Target = "psa named value", Access = access }, variable);
+            { Kind = BreakpointKind.Variable, Target = "psa named value", Access = access, IsWorkspaceOwned = true }, variable);
 
         await AssertCompletedAsync(await ExecuteFileAsync(session, otherScript, ct), ct);
         var events = await ExecuteFileAsync(session, script, ct);

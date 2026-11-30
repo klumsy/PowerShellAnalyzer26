@@ -62,6 +62,10 @@ public interface IPowerShellSession : IAsyncDisposable
         CancellationToken cancellationToken = default) =>
         Task.FromException<BreakpointInfo>(new NotSupportedException("This session does not support named breakpoints."));
 
+    Task<BreakpointInfo> RestoreWorkspaceBreakpointAsync(
+        SavedWorkspaceBreakpoint definition, int? boundLine = null, CancellationToken cancellationToken = default) =>
+        Task.FromException<BreakpointInfo>(new NotSupportedException("This session does not support workspace breakpoint restoration."));
+
     IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot();
 
     Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default);

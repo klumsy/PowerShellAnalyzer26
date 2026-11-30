@@ -38,6 +38,20 @@ public sealed partial class PowerShellSession
                 : "This breakpoint has a custom PowerShell action. Edit it in PowerShell.");
         }
 
+        var definition = PrepareTracepoint(tracepoint);
+        if (previous is not null && previous.Info.Message == definition.Info.Message &&
+            previous.Info.Variables.SequenceEqual(definition.Info.Variables))
+        {
+            return true;
+        }
+
+        var action = CreateTracepointAction();
+        RegisterTracepointAction(action, breakpointId, definition);
+        return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action, breakpoint.Enabled);
+    }
+
+    private static TracepointDefinition PrepareTracepoint(TracepointInfo tracepoint)
+    {
         ArgumentNullException.ThrowIfNull(tracepoint.Message);
         ArgumentNullException.ThrowIfNull(tracepoint.Variables);
         if (tracepoint.Message.Length > TracepointTextLimit)
@@ -67,11 +81,11 @@ public sealed partial class PowerShellSession
             lookupNames[index] = normalized.Equals("PSItem", StringComparison.OrdinalIgnoreCase) ? "_" : normalized;
         }
 
-        if (previous is not null && previous.Info.Message == tracepoint.Message && previous.Info.Variables.SequenceEqual(names))
-        {
-            return true;
-        }
+        return new TracepointDefinition(new TracepointInfo(tracepoint.Message, Array.AsReadOnly(names)), lookupNames);
+    }
 
+    private static ScriptBlock CreateTracepointAction()
+    {
         // The engine supplies the native breakpoint as $_. The action is not bound to a module
         // and never contains user inputs or invokes commands in the runspace. Keep the call
         // inside a pure condition: a standalone expression statement would overwrite $?.
@@ -80,10 +94,13 @@ public sealed partial class PowerShellSession
                 [PowerShellAnalyzer.PowerShell.PowerShellSession+TracepointAction]::Capture($_, $ExecutionContext.SessionState, $?)) {}
             """);
         action.DebuggerHidden = true;
-        _tracepointActions.Add(action, new TracepointRegistration(breakpointId,
-            new TracepointInfo(tracepoint.Message, Array.AsReadOnly(names)), lookupNames));
+        return action;
+    }
+
+    private void RegisterTracepointAction(ScriptBlock action, int breakpointId, TracepointDefinition definition)
+    {
+        _tracepointActions.Add(action, new TracepointRegistration(breakpointId, definition));
         TracepointAction.Register(this);
-        return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action, breakpoint.Enabled);
     }
 
     private TracepointRegistration? GetTracepointRegistration(LineBreakpoint breakpoint) =>
@@ -160,7 +177,13 @@ public sealed partial class PowerShellSession
         return text[..length];
     }
 
-    private sealed record TracepointRegistration(int BreakpointId, TracepointInfo Info, string[] LookupNames);
+    private sealed record TracepointDefinition(TracepointInfo Info, string[] LookupNames);
+
+    private sealed record TracepointRegistration(int BreakpointId, TracepointDefinition Definition)
+    {
+        public TracepointInfo Info => Definition.Info;
+        public string[] LookupNames => Definition.LookupNames;
+    }
 
     // Public only so the native action can call it. The weak mapping adds no runspace commands or variables.
     public static class TracepointAction

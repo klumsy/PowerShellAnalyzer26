@@ -761,18 +761,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return RunBreakpointOperationAsync(() => AddOwnedLineBreakpoint(sourcePath, line, 0, deferBinding), cancellationToken);
     }
 
-    private BreakpointInfo AddOwnedLineBreakpoint(string sourcePath, int line, int column, bool deferBinding = false)
-    {
-        var breakpoint = _runspace.Debugger.SetLineBreakpoint(sourcePath, line, column, action: null);
-        _ownedLineBreakpoints.Add(breakpoint.Id);
-        if (deferBinding)
-        {
-            _suppressedLineBreakpoints[breakpoint.Id] = true;
-            HoldSuppressedLineBreakpoint(breakpoint);
-            PublishLineBreakpoint(breakpoint);
-        }
-        return ToBreakpointInfo(breakpoint);
-    }
+    private BreakpointInfo AddOwnedLineBreakpoint(string sourcePath, int line, int column, bool deferBinding = false) =>
+        RegisterWorkspaceBreakpoint(() => _runspace.Debugger.SetLineBreakpoint(sourcePath, line, column, action: null),
+            enabled: true, suppressBinding: deferBinding);
 
     public IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot()
     {
@@ -1173,17 +1164,26 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     private void HandleBreakpointUpdated(object? sender, BreakpointUpdatedEventArgs eventArgs)
     {
-        if (eventArgs.Breakpoint.Id == _replacingBreakpointId)
+        if (_registeringWorkspaceBreakpoint && _pendingWorkspaceBreakpoint is null &&
+            eventArgs.UpdateType == BreakpointUpdateType.Set)
+        {
+            _pendingWorkspaceBreakpoint = eventArgs.Breakpoint;
+            return;
+        }
+
+        if (eventArgs.Breakpoint.Id == _replacingBreakpointId ||
+            eventArgs.Breakpoint.Id == _pendingWorkspaceBreakpoint?.Id)
         {
             return;
         }
 
-        if (eventArgs.UpdateType == BreakpointUpdateType.Enabled && eventArgs.Breakpoint is LineBreakpoint line &&
+        if (eventArgs.UpdateType is BreakpointUpdateType.Enabled or BreakpointUpdateType.Disabled &&
+            eventArgs.Breakpoint is LineBreakpoint line &&
             _suppressedLineBreakpoints.ContainsKey(line.Id))
         {
-            _suppressedLineBreakpoints[line.Id] = true;
+            _suppressedLineBreakpoints[line.Id] = eventArgs.UpdateType == BreakpointUpdateType.Enabled;
             HoldSuppressedLineBreakpoint(line);
-            PublishLineBreakpoint(line);
+            PublishBreakpoint(line);
             return;
         }
 
@@ -1194,7 +1194,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             if (removed)
             {
                 _breakpoints.Remove(breakpoint.Id);
-                _ownedLineBreakpoints.Remove(breakpoint.Id);
+                _workspaceBreakpointIds.Remove(breakpoint.Id);
                 _suppressedLineBreakpoints.Remove(breakpoint.Id);
             }
             else

@@ -8,8 +8,10 @@ namespace PowerShellAnalyzer.PowerShell;
 public sealed partial class PowerShellSession
 {
     private readonly ConditionalWeakTable<ScriptBlock, string> _breakpointConditions = new();
-    private readonly HashSet<int> _ownedLineBreakpoints = [];
+    private readonly HashSet<int> _workspaceBreakpointIds = [];
     private readonly Dictionary<int, bool> _suppressedLineBreakpoints = [];
+    private bool _registeringWorkspaceBreakpoint;
+    private Breakpoint? _pendingWorkspaceBreakpoint;
     private int? _replacingBreakpointId;
 
     public Task<BreakpointInfo> AddNamedBreakpointAsync(
@@ -24,43 +26,52 @@ public sealed partial class PowerShellSession
             throw new ArgumentOutOfRangeException(nameof(kind), "Choose a command or variable breakpoint.");
         }
 
-        var nativeAccess = access switch
-        {
-            VariableBreakpointAccess.Write => VariableAccessMode.Write,
-            VariableBreakpointAccess.Read => VariableAccessMode.Read,
-            VariableBreakpointAccess.ReadWrite => VariableAccessMode.ReadWrite,
-            _ => throw new ArgumentOutOfRangeException(nameof(access))
-        };
-        ArgumentException.ThrowIfNullOrWhiteSpace(target);
-        target = target.Trim();
+        var nativeAccess = ToNativeVariableAccess(access);
         var path = string.IsNullOrWhiteSpace(sourcePath) ? null : Path.GetFullPath(sourcePath);
 
         return RunBreakpointOperationAsync(() =>
         {
-            var debugger = _runspace.Debugger;
-            if (kind == BreakpointKind.Variable)
-            {
-                return ToBreakpointInfo(debugger.SetVariableBreakpoint(
-                    NormalizeVariableBreakpointTarget(target), nativeAccess, action: null, path));
-            }
-
-            if (target.Any(char.IsControl))
-            {
-                throw new ArgumentException("Enter a command name or wildcard pattern.", nameof(target));
-            }
-
-            try
-            {
-                // WildcardPattern normally parses on first match, after the breakpoint is registered.
-                _ = new WildcardPattern(target, WildcardOptions.IgnoreCase).IsMatch(string.Empty);
-            }
-            catch (WildcardPatternException exception)
-            {
-                throw new ArgumentException(exception.Message, nameof(target), exception);
-            }
-
-            return ToBreakpointInfo(debugger.SetCommandBreakpoint(target, action: null, path));
+            ArgumentException.ThrowIfNullOrWhiteSpace(target);
+            var name = kind == BreakpointKind.Variable
+                ? NormalizeVariableBreakpointTarget(target.Trim())
+                : ValidateCommandBreakpointTarget(target.Trim());
+            return RegisterOwnedNamedBreakpoint(kind, name, nativeAccess, path, enabled: true);
         }, cancellationToken);
+    }
+
+    private BreakpointInfo RegisterOwnedNamedBreakpoint(
+        BreakpointKind kind, string name, VariableAccessMode access, string? path, bool enabled) =>
+        RegisterWorkspaceBreakpoint(() => kind == BreakpointKind.Variable
+            ? _runspace.Debugger.SetVariableBreakpoint(name, access, action: null, path)
+            : _runspace.Debugger.SetCommandBreakpoint(name, action: null, path), enabled);
+
+    private static VariableAccessMode ToNativeVariableAccess(VariableBreakpointAccess access) => access switch
+    {
+        VariableBreakpointAccess.Write => VariableAccessMode.Write,
+        VariableBreakpointAccess.Read => VariableAccessMode.Read,
+        VariableBreakpointAccess.ReadWrite => VariableAccessMode.ReadWrite,
+        _ => throw new ArgumentOutOfRangeException(nameof(access))
+    };
+
+    private static string ValidateCommandBreakpointTarget(string target)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(target);
+        if (target.Any(char.IsControl))
+        {
+            throw new ArgumentException("Enter a command name or wildcard pattern.", nameof(target));
+        }
+
+        try
+        {
+            // WildcardPattern normally parses on first match, after the breakpoint is registered.
+            _ = new WildcardPattern(target, WildcardOptions.IgnoreCase).IsMatch(string.Empty);
+        }
+        catch (WildcardPatternException exception)
+        {
+            throw new ArgumentException(exception.Message, nameof(target), exception);
+        }
+
+        return target;
     }
 
     private static string NormalizeVariableBreakpointTarget(string target)
@@ -113,12 +124,7 @@ public sealed partial class PowerShellSession
             return true;
         }
 
-        var action = condition is null ? null : CreateConditionAction(condition);
-        if (action is not null)
-        {
-            _breakpointConditions.Add(action, condition!);
-        }
-
+        var action = condition is null ? null : CreateRegisteredConditionAction(condition);
         return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, action, breakpoint.Enabled);
     }
 
@@ -160,19 +166,20 @@ public sealed partial class PowerShellSession
             _replacingBreakpointId = null;
         }
 
-        PublishLineBreakpoint(replacement);
+        PublishBreakpoint(replacement);
         return true;
     }
 
-    private void PublishLineBreakpoint(LineBreakpoint breakpoint)
+    private BreakpointInfo PublishBreakpoint(Breakpoint breakpoint)
     {
-        var snapshot = ToLineBreakpointInfo(breakpoint);
+        var snapshot = ToBreakpointInfo(breakpoint);
         lock (_breakpointSync)
         {
             _breakpoints[snapshot.Id] = (snapshot, breakpoint);
         }
 
         WriteEvent(_activeEventWriter, new BreakpointChangedEvent(snapshot, false, DateTimeOffset.UtcNow));
+        return snapshot;
     }
 
     private void BindTrackedLineBreakpoints(string sourcePath, IReadOnlyList<LineBreakpointTarget> targets)
@@ -180,7 +187,7 @@ public sealed partial class PowerShellSession
         var debugger = _runspace.Debugger;
         foreach (var target in targets)
         {
-            if (!_ownedLineBreakpoints.Contains(target.Id) || debugger.GetBreakpoint(target.Id) is not LineBreakpoint breakpoint)
+            if (!_workspaceBreakpointIds.Contains(target.Id) || debugger.GetBreakpoint(target.Id) is not LineBreakpoint breakpoint)
             {
                 continue;
             }
@@ -190,7 +197,7 @@ public sealed partial class PowerShellSession
             {
                 _suppressedLineBreakpoints[target.Id] = suppressed ? desiredEnabled : breakpoint.Enabled;
                 HoldSuppressedLineBreakpoint(breakpoint);
-                PublishLineBreakpoint(breakpoint);
+                PublishBreakpoint(breakpoint);
             }
             else if (suppressed || line != breakpoint.Line || !SameBreakpointPath(sourcePath, breakpoint.Script))
             {
@@ -232,7 +239,7 @@ public sealed partial class PowerShellSession
     }
 
     private IReadOnlyList<BreakpointInfo> CaptureTrackedLineBindings(IReadOnlyList<LineBreakpointTarget> targets) =>
-        targets.Where(target => _ownedLineBreakpoints.Contains(target.Id))
+        targets.Where(target => _workspaceBreakpointIds.Contains(target.Id))
             .Select(target => _runspace.Debugger.GetBreakpoint(target.Id))
             .OfType<LineBreakpoint>().Select(ToLineBreakpointInfo).ToArray();
 
@@ -240,7 +247,7 @@ public sealed partial class PowerShellSession
     {
         foreach (var previous in previousBindings)
         {
-            if (!_ownedLineBreakpoints.Contains(previous.Id) ||
+            if (!_workspaceBreakpointIds.Contains(previous.Id) ||
                 _runspace.Debugger.GetBreakpoint(previous.Id) is not LineBreakpoint native)
             {
                 continue;
@@ -263,7 +270,7 @@ public sealed partial class PowerShellSession
             }
             else if (previous.IsBindingSuppressed != current.IsBindingSuppressed)
             {
-                PublishLineBreakpoint(native);
+                PublishBreakpoint(native);
             }
         }
     }
@@ -279,7 +286,7 @@ public sealed partial class PowerShellSession
         if (breakpoint is LineBreakpoint line && _suppressedLineBreakpoints.ContainsKey(id))
         {
             _suppressedLineBreakpoints[id] = enabled;
-            PublishLineBreakpoint(line);
+            PublishBreakpoint(line);
             return true;
         }
 
@@ -296,13 +303,15 @@ public sealed partial class PowerShellSession
     {
         var condition = GetBreakpointCondition(breakpoint);
         var tracepoint = GetTracepointRegistration(breakpoint)?.Info;
+        var customAction = breakpoint.Action is not null && condition is null && tracepoint is null;
         var suppressed = _suppressedLineBreakpoints.TryGetValue(breakpoint.Id, out var desiredEnabled);
         return new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, breakpoint.Line, breakpoint.Column,
             suppressed ? desiredEnabled : breakpoint.Enabled)
         {
             Condition = condition,
             Tracepoint = tracepoint,
-            HasCustomAction = breakpoint.Action is not null && condition is null && tracepoint is null,
+            HasCustomAction = customAction,
+            IsWorkspaceOwned = !customAction && _workspaceBreakpointIds.Contains(breakpoint.Id),
             IsBindingSuppressed = suppressed,
             HitCount = breakpoint.HitCount
         };
@@ -318,6 +327,7 @@ public sealed partial class PowerShellSession
         var snapshot = new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, 0, 0, breakpoint.Enabled)
         {
             HasCustomAction = breakpoint.Action is not null,
+            IsWorkspaceOwned = breakpoint.Action is null && _workspaceBreakpointIds.Contains(breakpoint.Id),
             HitCount = breakpoint.HitCount
         };
         return breakpoint switch
@@ -339,7 +349,7 @@ public sealed partial class PowerShellSession
         };
     }
 
-    private static ScriptBlock CreateConditionAction(string condition)
+    private ScriptBlock CreateRegisteredConditionAction(string condition)
     {
         var expression = Parser.ParseInput(condition, out _, out var errors);
         if (errors.Length > 0)
@@ -360,6 +370,8 @@ public sealed partial class PowerShellSession
             throw new InvalidOperationException(errors[0].Message);
         }
 
-        return action.GetScriptBlock();
+        var scriptBlock = action.GetScriptBlock();
+        _breakpointConditions.Add(scriptBlock, condition);
+        return scriptBlock;
     }
 }
