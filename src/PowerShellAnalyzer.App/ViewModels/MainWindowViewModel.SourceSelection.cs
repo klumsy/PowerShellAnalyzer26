@@ -20,7 +20,7 @@ public sealed partial class MainWindowViewModel
                 ParagraphResolutionKind.Invalid => "This paragraph contains a PowerShell parse issue. Press F8 to see it.",
                 ParagraphResolutionKind.NeedsParse => $"Parse {source.DisplayTitle} with F8 before running this paragraph.",
                 _ => $"No runnable paragraph at line {source.CaretLine}."
-            }).ConfigureAwait(false);
+            }, result.InvocationPlan).ConfigureAwait(false);
     }
 
     private async Task RunRegionAsync(int hotkeyNumber)
@@ -44,7 +44,8 @@ public sealed partial class MainWindowViewModel
             document.Outline is { } outline && outline.Revision == revision ? outline : null);
     }
 
-    private async Task PublishSourceRunAsync(PendingSourceRun source, string? text, ExecutionKind kind, string title, string emptyStatus)
+    private async Task PublishSourceRunAsync(PendingSourceRun source, string? text, ExecutionKind kind, string title, string emptyStatus,
+        IParagraphInvocationPlan? paragraphPlan = null)
     {
         Task execution = Task.CompletedTask;
         await _uiDispatcher.InvokeAsync(() =>
@@ -59,7 +60,8 @@ public sealed partial class MainWindowViewModel
                 StatusText = emptyStatus;
                 return;
             }
-            execution = RunAgainstRunspaceAsync(source.Runspace, new ExecutionRequest(text, kind, title, source.Path, AddToHistory: true));
+            execution = RunAgainstRunspaceAsync(source.Runspace, new ExecutionRequest(text, kind, title, source.Path,
+                AddToHistory: true, ParagraphInvocationPlan: paragraphPlan));
         });
         await execution.ConfigureAwait(false);
     }

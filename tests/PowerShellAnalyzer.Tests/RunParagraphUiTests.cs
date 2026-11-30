@@ -13,6 +13,97 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class RunParagraphUiTests
 {
     [AvaloniaTheory]
+    [InlineData("function begin { 'intended invocation' }", false)]
+    [InlineData("function begin { 'intended invocation' }", true)]
+    [InlineData("function Get-Intended { 'intended invocation' }; Set-Alias begin Get-Intended; Set-Alias Invoke-Command Write-Output", false)]
+    public async Task F6PreservesAnOrdinaryCommandNamedBeginAndRecordsTheLiteralParagraph(string setup, bool parsed)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        vm.AutoParse = false;
+        var document = Assert.Single(vm.Documents);
+        var runspace = Assert.Single(vm.Runspaces);
+        const string call = "begin { 'unexpected body' }";
+        document.Text = setup + "\n\n" + call;
+        if (parsed) await vm.ParseDocumentCommand.ExecuteAsync(null);
+        document.CaretLine = 1;
+        await vm.RunParagraphCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.LastExecutionScriptText == setup);
+
+        document.CaretLine = 3;
+        await vm.RunParagraphCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 1);
+        Assert.Equal("intended invocation", Assert.Single(runspace.ResultRows)?.ToString());
+        Assert.Equal(call, runspace.LastExecutionScriptText);
+        Assert.Contains(runspace.TranscriptBlocks, block => block.CommandText == call);
+
+        runspace.CommandText = "(Get-History | Select-Object -Last 1).CommandLine";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        Assert.Equal(call, Assert.Single(runspace.ResultRows)?.ToString());
+    }
+
+    [AvaloniaTheory]
+    [InlineData("[CmdletBinding()]\n\nparam()\nprocess { [bool]$PSCmdlet }", 4, "True")]
+    [InlineData("[CmdletBinding()]\n\nparam()\nprocess { [bool]$PSCmdlet }", 1, "True")]
+    [InlineData("[CmdletBinding()]\n\nparam()\nprocess { [bool]$PSCmdlet }", 2, "True")]
+    [InlineData("begin { 'named begin' }", 1, "named begin")]
+    [InlineData("using namespace System.Text\n[StringBuilder]::new('usable namespace').ToString()", 2, "usable namespace")]
+    public async Task F6PreservesDeclarationContextInTheRealRunspace(string source, int line, string expected)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        vm.AutoParse = false;
+        var document = Assert.Single(vm.Documents);
+        var runspace = Assert.Single(vm.Runspaces);
+        document.Text = source;
+        document.CaretLine = line;
+        await vm.RunParagraphCommand.ExecuteAsync(null);
+        Assert.Equal(source, runspace.LastExecutionScriptText);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        Assert.Equal(expected, Assert.Single(runspace.ResultRows)?.ToString());
+    }
+
+    [AvaloniaFact]
+    public async Task F6RejectsTheBrokenStatementButRunsItsRecoveredIndependentSibling()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        vm.AutoParse = false;
+        var document = Assert.Single(vm.Documents);
+        var runspace = Assert.Single(vm.Runspaces);
+        document.Text = "if ($true\n\n'available sibling'";
+        document.CaretLine = 1;
+        await vm.RunParagraphCommand.ExecuteAsync(null);
+        Assert.True(string.IsNullOrEmpty(runspace.LastExecutionScriptText));
+        Assert.StartsWith("This paragraph contains a PowerShell parse issue", vm.StatusText);
+
+        document.CaretLine = 3;
+        await vm.RunParagraphCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 1);
+        Assert.Equal("available sibling", Assert.Single(runspace.ResultRows)?.ToString());
+    }
+
+    [AvaloniaFact]
+    public async Task F6DoesNotResetThePreviousPipelineStatusOrLoseItsRunspaceAssignment()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        vm.AutoParse = false;
+        var document = Assert.Single(vm.Documents);
+        var runspace = Assert.Single(vm.Runspaces);
+        document.Text = "$psaParagraphValue = 'still available'; Write-Error 'expected error'\n\n$?; $psaParagraphValue";
+        document.CaretLine = 1;
+        await vm.RunParagraphCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("expected error", StringComparison.Ordinal));
+
+        document.CaretLine = 3;
+        await vm.RunParagraphCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 2);
+        Assert.Equal(new[] { "False", "still available" }, runspace.ResultRows.Select(row => row?.ToString()));
+    }
+
+    [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task F6KeepsAnEnclosingStatementWholeAcrossBlankLines(bool parsed)

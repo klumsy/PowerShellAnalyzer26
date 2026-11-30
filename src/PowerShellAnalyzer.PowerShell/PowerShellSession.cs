@@ -180,8 +180,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
         powerShell.Runspace = _runspace;
         // Record the submitted source, not the wrapper used for formatting and debugging.
         powerShell.HistoryString = request.ScriptText;
-        var wrapper = BuildExecutionScript(request);
-        powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null);
+        var isParagraph = request.Kind == ExecutionKind.Paragraph;
+        var wrapper = isParagraph ? new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) :
+            BuildExecutionScript(request);
+        if (!isParagraph)
+        {
+            powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null);
+        }
 
         void CaptureOutput(PSObject? item) =>
             WriteEvent(channel.Writer, new CapturedOutputEvent(item, DateTimeOffset.UtcNow));
@@ -269,6 +274,24 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 using var entryCancellation = debuggerEntry is null ? default :
                     cancellationToken.Register(() => TryStopDebuggerEntry(debuggerEntry));
+
+                if (isParagraph)
+                {
+                    if (request.ParagraphInvocationPlan is null)
+                    {
+                        powerShell.AddScript(request.ScriptText, useLocalScope: false);
+                    }
+                    else if (request.ParagraphInvocationPlan is NativeParagraphInvocationPlan plan &&
+                        string.Equals(plan.Text, request.ScriptText, StringComparison.Ordinal))
+                    {
+                        powerShell.AddCommand(new CmdletInfo("Invoke-Command", typeof(Microsoft.PowerShell.Commands.InvokeCommandCommand)))
+                            .AddParameter("ScriptBlock", plan.Script.GetScriptBlock()).AddParameter("NoNewScope");
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException("The paragraph no longer matches its parsed command context.");
+                    }
+                }
 
                 RunToCursorRequest? cursorTarget = null;
                 if (request.CursorTarget is { } cursor)

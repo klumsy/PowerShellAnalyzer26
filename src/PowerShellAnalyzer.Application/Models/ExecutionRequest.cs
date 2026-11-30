@@ -11,4 +11,5 @@ public sealed record ExecutionRequest(
     bool StepAtEntry = false,
     IReadOnlyList<LineBreakpointTarget>? LineBreakpointTargets = null,
     string? ExpectedSavedFileText = null,
-    RunToCursorPosition? CursorTarget = null);
+    RunToCursorPosition? CursorTarget = null,
+    IParagraphInvocationPlan? ParagraphInvocationPlan = null);
