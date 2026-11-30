@@ -144,6 +144,7 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Press Enter to open or expand it."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">

@@ -29,6 +29,7 @@ public partial class WorkbenchSidebarView : UserControl
         InitializeComponent();
         SidebarExplorerTree.AddHandler(KeyDownEvent, OnExplorerKeyDown, RoutingStrategies.Tunnel);
         SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerContextKeyUp, RoutingStrategies.Tunnel);
+        ConfigureExplorerTypeNavigation();
         SidebarExplorerTree.ContextRequested += OnExplorerContextRequested;
     }
 
@@ -156,6 +157,7 @@ public partial class WorkbenchSidebarView : UserControl
 
     private async void OnExplorerKeyDown(object? sender, KeyEventArgs e)
     {
+        TrackExplorerTypeNavigationKey(e);
         if (FindRow(e.Source)?.DataContext is not FileExplorerItemViewModel { IsPlaceholder: false } item ||
             DataContext is not MainWindowViewModel viewModel)
         {
@@ -177,6 +179,7 @@ public partial class WorkbenchSidebarView : UserControl
 
     private void OnExplorerContextKeyUp(object? sender, KeyEventArgs e)
     {
+        _suppressExplorerTypeInput = false;
         if ((e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None ||
              e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) &&
             FindRow(e.Source) is { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row &&
