@@ -254,15 +254,31 @@
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
             BorderThickness="0,1,0,0"
             Padding="6,3">
-      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="2">
         <ToggleButton x:Name="InspectorDetailsToggle"
                       Classes="workbench toolbar"
                       Content="Details"
+                      ToolTip.Tip="Tree and raw detail views"
                       IsCheckedChanged="OnInspectorDetailsToggleIsCheckedChanged"/>
-        <TextBlock Grid.Column="1"
-                   Classes="inspector-line secondary"
-                   Text="Tree and raw detail views"
-                   ToolTip.Tip="Tree and raw detail views"/>
+        <!-- Copy must not move focus away from an active inline editor. -->
+        <Button Grid.Column="2"
+                x:Name="InspectorCopyNameButton"
+                Classes="workbench toolbar"
+                Content="Copy Name"
+                Padding="3,2"
+                Focusable="False"
+                IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                ToolTip.Tip="Copy the selected property name"
+                Click="OnCopyPropertyNameClick"/>
+        <Button Grid.Column="3"
+                x:Name="InspectorCopyValueButton"
+                Classes="workbench toolbar"
+                Content="Copy Value"
+                Padding="3,2"
+                Focusable="False"
+                IsEnabled="{Binding #InspectorPropertySheetList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                ToolTip.Tip="Copy the selected property's captured value (Cmd/Ctrl+Shift+C in the property sheet)"
+                Click="OnCopyPropertyValueClick"/>
       </Grid>
     </Border>
 

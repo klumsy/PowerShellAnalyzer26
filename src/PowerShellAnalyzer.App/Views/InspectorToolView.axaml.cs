@@ -2,6 +2,7 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -32,6 +33,30 @@ public partial class InspectorToolView : UserControl
     private void OnReadLiveClick(object? sender, RoutedEventArgs e)
     {
         (DataContext as MainWindowViewModel)?.ReadLiveInspectorProperties();
+    }
+
+    private async void OnCopyPropertyNameClick(object? sender, RoutedEventArgs e)
+    {
+        if (InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)
+        {
+            await CopyPropertyTextAsync(entry.Name);
+        }
+    }
+
+    private async void OnCopyPropertyValueClick(object? sender, RoutedEventArgs e)
+    {
+        if (InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)
+        {
+            await CopyPropertyTextAsync(entry.DisplayValue);
+        }
+    }
+
+    private async Task CopyPropertyTextAsync(string text)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(text);
+        }
     }
 
     private void OnInspectorPropertyGridHostSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -114,6 +139,16 @@ public partial class InspectorToolView : UserControl
 
     private async void OnPropertySheetKeyDown(object? sender, KeyEventArgs e)
     {
+        // Leave ordinary Copy to the inline editor; this chord copies the captured display text.
+        var copyCapturedValue = e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift)
+                                                                or (KeyModifiers.Meta | KeyModifiers.Shift);
+        if (copyCapturedValue && InspectorPropertySheetList.SelectedItem is PropertyEntryViewModel entry)
+        {
+            e.Handled = true;
+            await CopyPropertyTextAsync(entry.DisplayValue);
+            return;
+        }
+
         if (e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Enter or Key.Escape))
         {
             return;
