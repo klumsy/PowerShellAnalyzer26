@@ -17,6 +17,100 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task ConditionsRunOnlyAfterSeparateReviewAndExplicitApproval()
+    {
+        using var files = new ScriptFile("$reading = 42\n'conditional target'\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 2);
+        var point = Assert.Single(owner.Session.GetBreakpointSnapshot());
+        var marker = files.ReleasePath.Replace("'", "''", StringComparison.Ordinal);
+        var condition = $"$([IO.File]::WriteAllText('{marker}', 'approved'); $reading -eq 42)";
+        Assert.True(await owner.Session.SetLineBreakpointPolicyAsync(point.Id, condition, new(BreakpointHitMode.Exactly, 1), token));
+
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var optIn = window.FindControl<CheckBox>("OwnedDebugReviewConditions")!;
+        Assert.True(optIn.IsVisible);
+        Assert.False(optIn.IsChecked == true);
+        Click(window, optIn);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions);
+        var preview = window.FindControl<TextBox>("OwnedDebugConditionPreview")!;
+        Assert.Equal($"Line 2 (exactly 1)\n{condition}", preview.Text);
+        Assert.True(preview.IsReadOnly && preview.IsEffectivelyVisible);
+        Assert.Null(debugger.StopId);
+        Assert.False(File.Exists(files.ReleasePath));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-breakpoint-condition-review.png", shell.ContentRoot)));
+
+        Click(window, Button(window, "OwnedDebugApproveConditions"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Assert.False(File.Exists(files.ReleasePath));
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry);
+        Assert.StartsWith($"{Path.GetFileName(files.Path)}:2:", debugger.Location);
+        Assert.Equal("approved", await File.ReadAllTextAsync(files.ReleasePath, token));
+        Assert.DoesNotContain("conditional target", debugger.Output);
+        Assert.False(owner.IsDebuggerStopped);
+        Assert.Equal(0, Assert.Single(owner.Session.GetBreakpointSnapshot()).HitCount);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewCannotAuthorizeAChangedPolicyOrSwitchedOwner(bool switchOwner)
+    {
+        using var files = new ScriptFile("'entry'\n'conditional target'\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 2);
+        var point = Assert.Single(owner.Session.GetBreakpointSnapshot());
+        Assert.True(await owner.Session.SetLineBreakpointConditionAsync(point.Id, "$true # before review", token));
+
+        var (window, debugger) = OpenOwned(shell.Window);
+        Click(window, window.FindControl<CheckBox>("OwnedDebugReviewConditions")!);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions);
+        Assert.Contains("before review", debugger.ConditionReviewText);
+        if (switchOwner)
+        {
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            Assert.NotSame(owner, vm.SelectedRunspace);
+        }
+        else
+        {
+            Assert.True(await owner.Session.SetLineBreakpointConditionAsync(point.Id, "$false # changed during review", token));
+        }
+
+        Click(window, Button(window, "OwnedDebugApproveConditions"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Review expired" && debugger.CanLaunch);
+        Assert.Null(debugger.StopId);
+        Assert.Empty(debugger.Output);
+        Assert.Empty(debugger.ConditionReviewText);
+        Assert.False(debugger.ReviewBreakpointConditions);
+
+        vm.SelectedRunspace = owner;
+        Click(window, window.FindControl<CheckBox>("OwnedDebugReviewConditions")!);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions);
+        Assert.Contains(switchOwner ? "before review" : "changed during review", debugger.ConditionReviewText);
+        Click(window, Button(window, "OwnedDebugCancelConditions"));
+        await UiTestHost.WaitForAsync(() => debugger.CanLaunch);
+        Assert.False(debugger.ReviewBreakpointConditions);
+        Assert.Empty(debugger.Output);
+    }
+
+    [AvaloniaFact]
     public async Task ContinueHitsVerifiedPlainAndHitRuleBreakpointsButNeverCopiesConditionsOrTrace()
     {
         using var files = new ScriptFile("'entry'\n'disabled'\n'condition'\n'combined'\n'logpoint'\n'plain'\n" +

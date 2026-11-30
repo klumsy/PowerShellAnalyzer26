@@ -7,7 +7,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class OwnedScriptDebuggerViewModel(
     IOwnedScriptDebugLauncher launcher, string sourcePath, string sourceText, Func<bool> canLaunchSource,
-    Func<CancellationToken, Task<IReadOnlyList<OwnedScriptBreakpoint>?>> captureBreakpoints)
+    Func<bool, CancellationToken, Task<OwnedScriptDebuggerViewModel.BreakpointCapture?>> captureBreakpoints)
     : ViewModelBase, IAsyncDisposable
 {
     private const int LogLimit = 32_768;
@@ -21,12 +21,14 @@ public sealed class OwnedScriptDebuggerViewModel(
     private bool _verifiedEntry;
     private bool _actionPending;
     private bool _copyWorkspaceBreakpoints = true;
+    private bool _reviewBreakpointConditions;
+    private TaskCompletionSource<bool>? _conditionReview;
     private volatile bool _closing;
 
     public string SourcePath { get; } = sourcePath;
     public string SourceName => Path.GetFileName(SourcePath);
     public string Status { get; private set; } = "Ready to start";
-    public string Notice { get; private set; } = "Copies verified workspace line breakpoints and their hit rules, not conditions or tracepoints.";
+    public string Notice { get; private set; } = "Copies verified workspace line breakpoints and hit rules. Conditions require separate approval.";
     public string Output { get; private set; } = string.Empty;
     public string SourcePreview { get; private set; } = string.Empty;
     public string Location { get; private set; } = "No verified stop yet";
@@ -36,8 +38,26 @@ public sealed class OwnedScriptDebuggerViewModel(
     public bool CopyWorkspaceBreakpoints
     {
         get => _copyWorkspaceBreakpoints;
-        set => SetProperty(ref _copyWorkspaceBreakpoints, value);
+        set
+        {
+            if (SetProperty(ref _copyWorkspaceBreakpoints, value))
+            {
+                if (!value)
+                {
+                    ReviewBreakpointConditions = false;
+                }
+                OnPropertyChanged(nameof(CanRequestConditionReview));
+            }
+        }
     }
+    public bool ReviewBreakpointConditions
+    {
+        get => _reviewBreakpointConditions;
+        set => SetProperty(ref _reviewBreakpointConditions, value);
+    }
+    public bool CanRequestConditionReview => CanLaunch && CopyWorkspaceBreakpoints;
+    public bool IsReviewingConditions => !_closing && _phase == Phase.Reviewing;
+    public string ConditionReviewText { get; private set; } = string.Empty;
     public bool CanLaunch => !_closing && _phase == Phase.Ready;
     public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
     public bool CanDetach => !_closing && !_actionPending && (CanResume || _phase == Phase.Running && _verifiedEntry);
@@ -59,21 +79,30 @@ public sealed class OwnedScriptDebuggerViewModel(
         }
 
         var copyBreakpoints = CopyWorkspaceBreakpoints;
+        var reviewConditions = copyBreakpoints && ReviewBreakpointConditions;
         SetPhase(Phase.Starting, "Starting", "Waiting for the first verified script stop.");
-        _execution = StartAsync(copyBreakpoints, _shutdown.Token);
+        _execution = StartAsync(copyBreakpoints, reviewConditions, _shutdown.Token);
         Publish();
     }
 
-    private async Task StartAsync(bool copyBreakpoints, CancellationToken token)
+    internal void DecideConditionReview(bool approved)
+    {
+        if (IsReviewingConditions)
+        {
+            _conditionReview?.TrySetResult(approved);
+        }
+    }
+
+    private async Task StartAsync(bool copyBreakpoints, bool reviewConditions, CancellationToken token)
     {
         try
         {
-            var breakpoints = copyBreakpoints ? await captureBreakpoints(token) : Array.Empty<OwnedScriptBreakpoint>();
+            var captured = copyBreakpoints ? await captureBreakpoints(reviewConditions, token) : null;
             if (_closing)
             {
                 return;
             }
-            if (breakpoints is null)
+            if (copyBreakpoints && captured is null)
             {
                 if (!canLaunchSource())
                 {
@@ -87,6 +116,18 @@ public sealed class OwnedScriptDebuggerViewModel(
                 Publish();
                 return;
             }
+            var breakpoints = captured?.Breakpoints ?? Array.Empty<OwnedScriptBreakpoint>();
+            if (!reviewConditions)
+            {
+                breakpoints = breakpoints.Where(point => point.Condition is null).ToArray();
+            }
+            if (captured is not null && reviewConditions && breakpoints.Any(point => point.Condition is not null))
+            {
+                if (!await ReviewConditionsAsync(captured, token))
+                {
+                    return;
+                }
+            }
             await Task.Run(() => ReadEventsAsync(breakpoints, token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -99,6 +140,50 @@ public sealed class OwnedScriptDebuggerViewModel(
                 Fail(error.Message);
             }
         }
+    }
+
+    private async Task<bool> ReviewConditionsAsync(BreakpointCapture captured, CancellationToken token)
+    {
+        ConditionReviewText = string.Join("\n\n", captured.Breakpoints.Where(point => point.Condition is not null)
+            .Select(point => $"Line {point.Line}{(DescribeHitRule(point.HitFilter) is { } rule ? $" ({rule})" : "")}\n{point.Condition}"));
+        var decision = _conditionReview = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetPhase(Phase.Reviewing, "Review breakpoint conditions",
+            "These expressions can execute code in the private session. Only approve the conditions shown above.");
+        Publish();
+        bool approved;
+        try
+        {
+            approved = await decision.Task.WaitAsync(token);
+        }
+        finally
+        {
+            _conditionReview = null;
+            ConditionReviewText = string.Empty;
+        }
+        ReviewBreakpointConditions = false;
+        if (_closing)
+        {
+            return false;
+        }
+        if (!approved)
+        {
+            SetPhase(Phase.Ready, "Ready to start", "No script or condition was run.");
+            Publish();
+            return false;
+        }
+        SetPhase(Phase.Starting, "Starting", "Rechecking the reviewed breakpoint plan.");
+        Publish();
+        if (await captured.IsCurrent(token) && !_closing)
+        {
+            return true;
+        }
+        if (!_closing)
+        {
+            SetPhase(canLaunchSource() ? Phase.Ready : Phase.Finished, "Review expired",
+                "Source, runspace, or breakpoint policy changed. Nothing ran. Review the current conditions before starting.");
+            Publish();
+        }
+        return false;
     }
 
     internal Task ResumeAsync(DebugResumeActionKind action) => CanResume && _invocation is { } invocation && StopId is { } id
@@ -126,7 +211,8 @@ public sealed class OwnedScriptDebuggerViewModel(
             }
             if (!accepted)
             {
-                Notice = "The invocation or stop changed before the request. Nothing was applied.";
+                Notice = detach ? "The invocation changed or a breakpoint condition is running. Nothing was applied."
+                    : "The invocation or stop changed before the request. Nothing was applied.";
             }
             else if (detach)
             {
@@ -263,16 +349,18 @@ public sealed class OwnedScriptDebuggerViewModel(
         var hit = stop.WasOwnedScriptBreakpoint ? stop.Breakpoints.FirstOrDefault(point => point.HitFilter is not null &&
             point.Line == stop.Line && point.Column == stop.Column && string.Equals(point.Path, stop.ScriptPath,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) : null;
-        var rule = hit?.HitFilter switch
-        {
-            { Mode: BreakpointHitMode.Exactly } filter => $"exactly {filter.Count}",
-            { Mode: BreakpointHitMode.AtLeast } filter => $"{filter.Count} or later",
-            { Mode: BreakpointHitMode.Multiple } filter => $"every {filter.Count} hits",
-            _ => null
-        };
+        var rule = DescribeHitRule(hit?.HitFilter);
         return new CapturedStop(stop.StopId, location, excerpt, frames, locals, stop.WasOwnedScriptBreakpoint,
             rule is null ? null : $"hit {hit!.HitCount}, rule: {rule}");
     }
+
+    private static string? DescribeHitRule(BreakpointHitFilter? filter) => filter switch
+    {
+        { Mode: BreakpointHitMode.Exactly } => $"exactly {filter.Count}",
+        { Mode: BreakpointHitMode.AtLeast } => $"{filter.Count} or later",
+        { Mode: BreakpointHitMode.Multiple } => $"every {filter.Count} hits",
+        _ => null
+    };
 
     private void ShowStop(CapturedStop stop)
     {
@@ -419,5 +507,6 @@ public sealed class OwnedScriptDebuggerViewModel(
     private sealed record CapturedStop(
         long StopId, string Location, string Excerpt, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
         bool WasOwnedScriptBreakpoint, string? HitDetail);
-    private enum Phase { Ready, Starting, Paused, Running, Detached, Stopping, Finished }
+    public sealed record BreakpointCapture(IReadOnlyList<OwnedScriptBreakpoint> Breakpoints, Func<CancellationToken, Task<bool>> IsCurrent);
+    private enum Phase { Ready, Reviewing, Starting, Paused, Running, Detached, Stopping, Finished }
 }

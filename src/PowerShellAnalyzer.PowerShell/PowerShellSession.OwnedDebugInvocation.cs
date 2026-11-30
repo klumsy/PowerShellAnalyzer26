@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Management.Automation.Language;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 using NativePowerShell = System.Management.Automation.PowerShell;
@@ -15,6 +16,25 @@ public sealed partial class PowerShellSession
     private OwnedDebugInvocation? _preparedOwnedDebugInvocation; // _pipelineSync
     // Protected by _debugSync. Binding/retirement at the execution gate also holds _pipelineSync.
     private OwnedDebugInvocation? _activeOwnedDebugInvocation;
+    private readonly object _ownedLaunchSync = new();
+    private volatile bool _ownedLaunchDisposalRequested;
+
+    internal bool OwnedLaunchDisposalRequested => _ownedLaunchDisposalRequested;
+
+    // Called with _pipelineSync, just before BeginInvoke. Disposal records its request
+    // under the same short lock, then releases it before waiting for _pipelineSync.
+    private bool TryCommitOwnedLaunch(OwnedDebugInvocation invocation, CancellationToken token)
+    {
+        lock (_ownedLaunchSync)
+        {
+            if (_ownedLaunchDisposalRequested || token.IsCancellationRequested)
+            {
+                return false;
+            }
+            invocation.LaunchCommitted = true;
+            return true;
+        }
+    }
 
     internal OwnedDebugInvocation? PrepareOwnedDebugInvocation(string sourcePath, string expectedSource,
         IReadOnlyList<OwnedScriptBreakpoint>? breakpoints = null)
@@ -106,6 +126,10 @@ public sealed partial class PowerShellSession
                 _activeOwnedDebugInvocation = null;
             }
             invocation.Pipeline = null;
+            invocation.EntryExecutionThread = null;
+            invocation.ParameterDefaultStop = null;
+            invocation.OwnerCancellation = default;
+            invocation.RetireCondition();
             invocation.Lease?.Retire(OwnedDebugLeaseEnd.InvocationRetired);
         }
     }
@@ -114,7 +138,39 @@ public sealed partial class PowerShellSession
         ReferenceEquals(_activeOwnedDebugInvocation, invocation) && ReferenceEquals(invocation.Pipeline, pipeline) &&
         ReferenceEquals(_activePowerShell, pipeline);
 
+    private static DebugStopInfo? TryBuildOwnedParameterDefaultStop(OwnedDebugInvocation invocation, DebuggerStopEventArgs stop)
+    {
+        var info = stop.InvocationInfo;
+        var expected = invocation.Request.ExpectedSavedFileText;
+        // A compiled parameter default has a native sequence point but no separate
+        // FunctionContext on the debugger call stack during parameter binding.
+        if (stop.Breakpoints.Count != 0 || expected is null ||
+            OwnedDebuggerNativeContext.GetSequencePoint(info) is not { File: { Length: > 0 } file } point ||
+            !SameCursorSourcePath(file, invocation.Request.SourcePath) || !SameCursorSourcePath(info.ScriptName, file) ||
+            (point.StartLineNumber, point.StartColumnNumber) != (info.ScriptLineNumber, info.OffsetInLine) ||
+            !invocation.HasParameterDefaultSpan(point.StartOffset, point.EndOffset) ||
+            !string.Equals(point.StartScriptPosition.GetFullScript(), expected, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // Show the proved location without assigning an unproven scope or the caller's locals.
+        const string name = "Parameter default";
+        var frame = new DebugCallStackFrameInfo(0, name, file, point.StartLineNumber, point.StartColumnNumber, name, [])
+        {
+            DataTips = new DebugDataTipSnapshot(expected, [])
+        };
+        return new DebugStopInfo(frame.ScriptPath, frame.Line, frame.Column, name, info.InvocationName, frame.Index, [], [frame], []);
+    }
+
+    private static (int Start, int End)[] FindParameterDefaultSpans(string? source) => source is not null &&
+        CommandSignatureContext.ParseWithoutDiscovery(source, out _, out var errors)?.ParamBlock is { } parameters && errors.Length == 0
+            ? parameters.Parameters.Select(parameter => parameter.DefaultValue?.Extent).OfType<IScriptExtent>()
+                .Select(extent => (extent.StartOffset, extent.EndOffset)).ToArray()
+            : [];
+
     private bool OwnsRunningInvocation(OwnedDebugLease lease) => !_disposed &&
+        !OwnedLaunchDisposalRequested && !lease.Invocation.OwnerCancellation.IsCancellationRequested &&
         lease.Invocation.Pipeline is { } pipeline && OwnsBoundInvocation(lease.Invocation, pipeline) &&
         ReferenceEquals(lease.Invocation.Lease, lease) && !lease.Completion.IsCompleted && !lease.Invocation.StopChosen &&
         !ReferenceEquals(_pipelineStopRequested, pipeline) && _debuggerEntry?.StopRequested != true &&
@@ -138,7 +194,7 @@ public sealed partial class PowerShellSession
     {
         lock (_debugSync)
         {
-            if (!OwnsRunningInvocation(lease))
+            if (!OwnsRunningInvocation(lease) || lease.Invocation.EvaluatingCondition is not null)
             {
                 return false;
             }
@@ -165,16 +221,32 @@ public sealed partial class PowerShellSession
     internal sealed class OwnedDebugInvocation(PowerShellSession owner, OwnedDebugIdentity identity, ExecutionRequest request,
         IReadOnlyList<OwnedScriptBreakpoint>? breakpoints = null)
     {
+        private readonly Lazy<(int Start, int End)[]> _parameterDefaultSpans = new(() => FindParameterDefaultSpans(request.ExpectedSavedFileText));
+
         internal PowerShellSession Owner { get; } = owner;
         internal OwnedDebugIdentity Identity { get; } = identity;
         internal ExecutionRequest Request { get; } = request;
         internal OwnedDebugLease? Lease { get; set; }
         internal bool EntryPublished { get; set; }
+        internal InvocationInfo? ParameterDefaultStop { get; set; } // _debugSync, current source-only projection for refresh
+        internal Thread? EntryExecutionThread { get; set; } // _debugSync
+        internal CancellationToken OwnerCancellation { get; set; } // _debugSync
+        internal bool LaunchCommitted { get; set; } // _ownedLaunchSync
         internal bool StopChosen { get; set; }
+        internal OwnedConditionAdmission? EvaluatingCondition { get; set; } // _debugSync
         internal string? SourceVerificationError { get; set; }
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.ToArray() ?? []);
         internal List<OwnedScriptBreakpointBinding> NativeBreakpoints { get; } = [];
         internal NativePowerShell? Pipeline { get; set; }
+
+        internal bool HasParameterDefaultSpan(int start, int end) => _parameterDefaultSpans.Value.Contains((start, end));
+
+        // Caller holds _debugSync. The engine thread may still retain a weak reference in its bridge.
+        internal void RetireCondition()
+        {
+            EvaluatingCondition?.Retire();
+            EvaluatingCondition = null;
+        }
     }
 
     internal sealed class OwnedDebugLease(OwnedDebugInvocation invocation)

@@ -28,6 +28,8 @@ public partial class OwnedScriptDebuggerWindow : Window
     }
 
     private void OnLaunchClick(object? sender, RoutedEventArgs e) => (DataContext as OwnedScriptDebuggerViewModel)?.Launch();
+    private void OnApproveConditionsClick(object? sender, RoutedEventArgs e) => (DataContext as OwnedScriptDebuggerViewModel)?.DecideConditionReview(true);
+    private void OnCancelConditionsClick(object? sender, RoutedEventArgs e) => (DataContext as OwnedScriptDebuggerViewModel)?.DecideConditionReview(false);
     private void OnHideClick(object? sender, RoutedEventArgs e) => Hide();
 
     private async void OnContinueClick(object? sender, RoutedEventArgs e) => await ResumeAsync(DebugResumeActionKind.Continue);

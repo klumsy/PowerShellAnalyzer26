@@ -249,6 +249,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 lock (_debugSync)
                 {
                     ownedInvocation.Pipeline = powerShell;
+                    ownedInvocation.OwnerCancellation = cancellationToken;
                     _activeOwnedDebugInvocation = ownedInvocation;
                 }
             }
@@ -304,12 +305,17 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     .AddCommand("Microsoft.PowerShell.Core\\Out-Default");
 
                 var ownedBreakpointLocations = ResolveOwnedScriptBreakpoints(ownedInvocation);
+                // The cancellation callback also takes _pipelineSync. Read the token directly
+                // after native setup, since a synchronous breakpoint observer can hold this lock.
+                bool LaunchCanceled() => _disposed || ReferenceEquals(_pipelineStopRequested, powerShell) ||
+                    (ownedInvocation is not null && OwnedLaunchDisposalRequested) ||
+                    cancellationToken.IsCancellationRequested || debuggerEntry?.StopRequested == true ||
+                    powerShell.InvocationStateInfo.State == PSInvocationState.Stopped;
+
                 IAsyncResult asyncResult;
                 lock (_pipelineSync)
                 {
-                    if (_disposed || ReferenceEquals(_pipelineStopRequested, powerShell) ||
-                        cancellationToken.IsCancellationRequested || debuggerEntry?.StopRequested == true ||
-                        powerShell.InvocationStateInfo.State == PSInvocationState.Stopped)
+                    if (LaunchCanceled())
                     {
                         stopped = true;
                         return;
@@ -334,9 +340,21 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         InstallOwnedScriptBreakpoints(ownedInvocation, ownedBreakpointLocations);
                     }
 
+                    if (LaunchCanceled())
+                    {
+                        stopped = true;
+                        return;
+                    }
+
                     if (debuggerEntry is not null)
                     {
                         _runspace.Debugger.SetDebuggerStepMode(true);
+                    }
+
+                    if (LaunchCanceled() || (ownedInvocation is not null && !TryCommitOwnedLaunch(ownedInvocation, cancellationToken)))
+                    {
+                        stopped = true;
+                        return;
                     }
 
                     asyncResult = powerShell.BeginInvoke<PSObject>(input: null,
@@ -1219,6 +1237,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     public async ValueTask DisposeAsync()
     {
+        // Workbench close cancels the owner token, but a direct handle disposal has no token
+        // to signal. Veto a pending owned launch before waiting for synchronous SDK Set observers.
+        lock (_ownedLaunchSync)
+        {
+            _ownedLaunchDisposalRequested = true;
+        }
         lock (_pipelineSync)
         {
             if (_disposed)
@@ -1360,31 +1384,53 @@ public sealed partial class PowerShellSession : IPowerShellSession
         // Background queries and private property accessors have no user execution to resume.
         var writer = _activeEventWriter;
         var pipeline = _activePowerShell;
-        if (_disposed || writer is null || pipeline is null || _suppressInspectorBreakpoint)
+        if (writer is null || pipeline is null || _suppressInspectorBreakpoint)
         {
             eventArgs.ResumeAction = DebuggerResumeAction.Continue;
             return;
+        }
+        if (_disposed)
+        {
+            lock (_debugSync)
+            {
+                if (_activeOwnedDebugInvocation is not { EntryPublished: false })
+                {
+                    eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                    return;
+                }
+            }
         }
 
         var provenance = ClassifyDebuggerStop(sender, eventArgs, out var attachedDebugger);
         if (provenance == DebuggerStopProvenance.Unverified)
         {
-            eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            if (!TryRejectUnverifiedOwnedBreakpoint())
+            {
+                eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            }
             return;
         }
 
         var isLocal = provenance == DebuggerStopProvenance.Local;
         var entry = _debuggerEntry;
-        if (isLocal && entry?.TryApplyRequestedStop(eventArgs) == true)
-        {
-            _wasStoppedInDebugger = true;
-            return;
-        }
-
         OwnedDebugInvocation? ownedInvocation;
         lock (_debugSync)
         {
             ownedInvocation = _activeOwnedDebugInvocation;
+            if (TryStopUnpublishedOwnedEntry(ownedInvocation))
+            {
+                return;
+            }
+            if (_disposed)
+            {
+                eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                return;
+            }
+            if (isLocal && entry?.TryApplyRequestedStop(eventArgs) == true)
+            {
+                _wasStoppedInDebugger = true;
+                return;
+            }
             if (ownedInvocation is not null && (!isLocal || !OwnsBoundInvocation(ownedInvocation, pipeline) || ownedInvocation.StopChosen ||
                 ownedInvocation.Lease is not { Completion.IsCompleted: false }))
             {
@@ -1427,6 +1473,34 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
+        var imported = ownedInvocation?.NativeBreakpoints.FirstOrDefault(binding =>
+            eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point)));
+        if (ownedInvocation is not null && imported is { ActionSource: not null })
+        {
+            lock (_debugSync)
+            {
+                if (ownedInvocation.EvaluatingCondition is not null || imported.AdmittedHitCount != imported.Point.HitCount)
+                {
+                    // Guard failures do not need a locals snapshot. In particular, a condition may have
+                    // changed language mode so the SDK can no longer run debugger commands.
+                    if (_disposed || !OwnsBoundInvocation(ownedInvocation, pipeline) || ownedInvocation.Lease is not { Completion.IsCompleted: false })
+                    {
+                        eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                    }
+                    else if (ReferenceEquals(_pipelineStopRequested, pipeline) || entry?.TryApplyRequestedStop(eventArgs) == true)
+                    {
+                        eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+                        _wasStoppedInDebugger = true;
+                    }
+                    else
+                    {
+                        RejectOwnedBreakpoint(ownedInvocation, imported.Point.Line);
+                    }
+                    return;
+                }
+            }
+        }
+
         var cursor = _runToCursorBreakpoint;
         var requestedCursor = _armedRunToCursor;
         var reachedCursor = isLocal && cursor is not null && requestedCursor is not null &&
@@ -1434,7 +1508,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
             SameCursorSourcePath(eventArgs.InvocationInfo.ScriptName, cursor.Script) &&
             eventArgs.Breakpoints.Any(breakpoint => breakpoint.Id == cursor.Id);
         ClearRunToCursorBreakpoint();
-        var stopInfo = BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
+        // A default can step into a real frame before the next default's frameless sequence point.
+        var parameterStop = ownedInvocation is not null ? TryBuildOwnedParameterDefaultStop(ownedInvocation, eventArgs) : null;
+        var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
         if (reachedCursor)
         {
             var runningSource = stopInfo.CallStack.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex)?.DataTips?.SourceText;
@@ -1445,6 +1521,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         lock (_debugSync)
         {
+            if (TryStopUnpublishedOwnedEntry(ownedInvocation))
+            {
+                _debugVariableValues.Clear();
+                return;
+            }
+
             // The controller may have ended since the stop was raised. Do not park a late callback.
             if (_disposed || !ReferenceEquals(pipeline, _activePowerShell))
             {
@@ -1492,28 +1574,25 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     return;
                 }
 
-                var imported = ownedInvocation.NativeBreakpoints.FirstOrDefault(binding =>
-                    eventArgs.Breakpoints.Any(hit => ReferenceEquals(hit, binding.Point)));
                 if (imported is not null)
                 {
-                    if ((imported.HitFilter is not null && imported.AdmittedHitCount != imported.Point.HitCount) ||
-                        !IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported.Point))
+                    if (!IsVerifiedOwnedBreakpoint(ownedInvocation, stopInfo, imported.Point))
                     {
                         // A native path match can be a different version loaded by this script.
                         // Fail this owned run explicitly rather than losing a concurrent Step or parking on stale text.
-                        var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {imported.Point.Line}.";
-                        ownedInvocation.SourceVerificationError = sourceError;
-                        eventArgs.ResumeAction = DebuggerResumeAction.Stop;
-                        _wasStoppedInDebugger = true;
-                        _debugVariableValues.Clear();
-                        WriteEvent(writer, new ErrorReceivedEvent(sourceError, DateTimeOffset.UtcNow));
+                        RejectOwnedBreakpoint(ownedInvocation, imported.Point.Line);
                         return;
                     }
                     imported.AdmittedHitCount = null;
                     stopInfo = stopInfo with { WasOwnedScriptBreakpoint = true };
                 }
 
-                ownedInvocation.EntryPublished = true;
+                if (!ownedInvocation.EntryPublished)
+                {
+                    ownedInvocation.EntryExecutionThread = Thread.CurrentThread;
+                    ownedInvocation.EntryPublished = true;
+                }
+                ownedInvocation.ParameterDefaultStop = parameterStop is not null ? eventArgs.InvocationInfo : null;
             }
 
             stopInfo = stopInfo with
@@ -1522,6 +1601,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 WasPauseRequested = _debuggerPauseRequested
             };
             _debuggerPauseRequested = false;
+            if (parameterStop is not null)
+            {
+                _debugVariableValues.Clear();
+            }
             _debugResumeSource = resumeSource;
             _isDebuggerStopped = true;
             _currentDebugStopInfo = stopInfo;
@@ -1530,6 +1613,78 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _attachedCallbackExit = attachedCallbackExit;
             // Admission and publication are one decision; a running detach cannot slip between them.
             WriteEvent(writer, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
+        }
+
+        // Caller holds _debugSync. Admission may have committed before shutdown, but no
+        // user statement may run without a live lease continuing the verified entry.
+        bool TryStopUnpublishedOwnedEntry(OwnedDebugInvocation? invocation)
+        {
+            if (!isLocal || invocation is not { EntryPublished: false } || !OwnsBoundInvocation(invocation, pipeline) ||
+                (!OwnedLaunchDisposalRequested && !invocation.OwnerCancellation.IsCancellationRequested))
+            {
+                return false;
+            }
+            eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+            _wasStoppedInDebugger = true;
+            return true;
+        }
+
+        bool TryRejectUnverifiedOwnedBreakpoint()
+        {
+            // The verified entry identifies the execution thread. The controller's stored
+            // event and the actual copied point identify the native failure, even if the
+            // action could not attest a condition result. This does not grant control.
+            lock (_debugSync)
+            {
+                if (!ReferenceEquals(_activeOwnedDebugInvocation?.EntryExecutionThread, Thread.CurrentThread))
+                {
+                    return false;
+                }
+            }
+            var debugger = _runspace.Debugger;
+            if (!ReferenceEquals(sender, debugger) || eventArgs.InvocationInfo is not { } position ||
+                debugger.GetDebuggerStopArgs() is not { } nativeStop || !ReferenceEquals(nativeStop.InvocationInfo, position))
+            {
+                return false;
+            }
+            lock (_debugSync)
+            {
+                if (_disposed || _activeOwnedDebugInvocation is not { } invocation || !OwnsBoundInvocation(invocation, pipeline) ||
+                    !ReferenceEquals(invocation.EntryExecutionThread, Thread.CurrentThread) ||
+                    invocation.StopChosen || invocation.Lease is not { Completion.IsCompleted: false })
+                {
+                    return false;
+                }
+                var copied = invocation.NativeBreakpoints.FirstOrDefault(binding =>
+                    eventArgs.Breakpoints.Any(point => ReferenceEquals(point, binding.Point)) &&
+                    nativeStop.Breakpoints.Any(point => ReferenceEquals(point, binding.Point)));
+                if (copied is null)
+                {
+                    return false;
+                }
+                if (ReferenceEquals(_pipelineStopRequested, pipeline) || OwnedLaunchDisposalRequested ||
+                    invocation.OwnerCancellation.IsCancellationRequested || _debuggerEntry?.TryApplyRequestedStop(eventArgs) == true)
+                {
+                    eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+                    _wasStoppedInDebugger = true;
+                }
+                else
+                {
+                    RejectOwnedBreakpoint(invocation, copied.Point.Line);
+                }
+                return true;
+            }
+        }
+
+        void RejectOwnedBreakpoint(OwnedDebugInvocation invocation, int line)
+        {
+            var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {line}.";
+            invocation.RetireCondition();
+            invocation.SourceVerificationError = sourceError;
+            eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+            _wasStoppedInDebugger = true;
+            _debugVariableValues.Clear();
+            WriteEvent(writer, new ErrorReceivedEvent(sourceError, DateTimeOffset.UtcNow));
         }
 
         DebugResumeActionKind action;
@@ -2444,6 +2599,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
         if (stopArgs is null)
         {
             return null;
+        }
+
+        lock (_debugSync)
+        {
+            if (ReferenceEquals(_activeOwnedDebugInvocation?.ParameterDefaultStop, stopArgs.InvocationInfo))
+            {
+                return _completionDebugStop; // There is no verified scope to refresh at this sequence point.
+            }
         }
 
         var stopInfo = BuildDebugStopInfo(stopArgs, _attachedStopDebugger, newStop: false);
