@@ -240,7 +240,7 @@ public sealed partial class PowerShellSession
             }
             if (evaluateCondition)
             {
-                if (injectedSlot is null)
+                if (injectedSlot is not { } slot)
                 {
                     binding.UnverifiedConditionHitCount = count;
                     return false;
@@ -254,10 +254,15 @@ public sealed partial class PowerShellSession
                 {
                     return false;
                 }
-                binding.Invocation.EvaluatingCondition = admission;
                 // Unset only the engine-injected action variable. Native lookup then supplies the
                 // caller's item (including inheritance, $PSItem aliasing, or a genuinely unset value).
-                injectedSlot[0] = false;
+                if (!slot.TryClear())
+                {
+                    admission.Retire();
+                    binding.UnverifiedConditionHitCount = count;
+                    return false;
+                }
+                binding.Invocation.EvaluatingCondition = admission;
             }
             else
             {

@@ -1508,8 +1508,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             SameCursorSourcePath(eventArgs.InvocationInfo.ScriptName, cursor.Script) &&
             eventArgs.Breakpoints.Any(breakpoint => breakpoint.Id == cursor.Id);
         ClearRunToCursorBreakpoint();
-        var parameterStop = ownedInvocation is { EntryPublished: false } or { ParameterDefaultStop: not null }
-            ? TryBuildOwnedParameterDefaultStop(ownedInvocation, eventArgs) : null;
+        // A default can step into a real frame before the next default's frameless sequence point.
+        var parameterStop = ownedInvocation is not null ? TryBuildOwnedParameterDefaultStop(ownedInvocation, eventArgs) : null;
         var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
         if (reachedCursor)
         {

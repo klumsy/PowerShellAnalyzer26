@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Management.Automation.Language;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 using NativePowerShell = System.Management.Automation.PowerShell;
@@ -147,10 +148,8 @@ public sealed partial class PowerShellSession
             OwnedDebuggerNativeContext.GetSequencePoint(info) is not { File: { Length: > 0 } file } point ||
             !SameCursorSourcePath(file, invocation.Request.SourcePath) || !SameCursorSourcePath(info.ScriptName, file) ||
             (point.StartLineNumber, point.StartColumnNumber) != (info.ScriptLineNumber, info.OffsetInLine) ||
-            !string.Equals(point.StartScriptPosition.GetFullScript(), expected, StringComparison.Ordinal) ||
-            CommandSignatureContext.ParseWithoutDiscovery(expected, out _, out var errors)?.ParamBlock is not { } parameters || errors.Length != 0 ||
-            !parameters.Parameters.Any(parameter => parameter.DefaultValue is { } initial &&
-                (initial.Extent.StartOffset, initial.Extent.EndOffset) == (point.StartOffset, point.EndOffset)))
+            !invocation.HasParameterDefaultSpan(point.StartOffset, point.EndOffset) ||
+            !string.Equals(point.StartScriptPosition.GetFullScript(), expected, StringComparison.Ordinal))
         {
             return null;
         }
@@ -163,6 +162,12 @@ public sealed partial class PowerShellSession
         };
         return new DebugStopInfo(frame.ScriptPath, frame.Line, frame.Column, name, info.InvocationName, frame.Index, [], [frame], []);
     }
+
+    private static (int Start, int End)[] FindParameterDefaultSpans(string? source) => source is not null &&
+        CommandSignatureContext.ParseWithoutDiscovery(source, out _, out var errors)?.ParamBlock is { } parameters && errors.Length == 0
+            ? parameters.Parameters.Select(parameter => parameter.DefaultValue?.Extent).OfType<IScriptExtent>()
+                .Select(extent => (extent.StartOffset, extent.EndOffset)).ToArray()
+            : [];
 
     private bool OwnsRunningInvocation(OwnedDebugLease lease) => !_disposed &&
         !OwnedLaunchDisposalRequested && !lease.Invocation.OwnerCancellation.IsCancellationRequested &&
@@ -216,12 +221,14 @@ public sealed partial class PowerShellSession
     internal sealed class OwnedDebugInvocation(PowerShellSession owner, OwnedDebugIdentity identity, ExecutionRequest request,
         IReadOnlyList<OwnedScriptBreakpoint>? breakpoints = null)
     {
+        private readonly Lazy<(int Start, int End)[]> _parameterDefaultSpans = new(() => FindParameterDefaultSpans(request.ExpectedSavedFileText));
+
         internal PowerShellSession Owner { get; } = owner;
         internal OwnedDebugIdentity Identity { get; } = identity;
         internal ExecutionRequest Request { get; } = request;
         internal OwnedDebugLease? Lease { get; set; }
         internal bool EntryPublished { get; set; }
-        internal InvocationInfo? ParameterDefaultStop { get; set; } // _debugSync
+        internal InvocationInfo? ParameterDefaultStop { get; set; } // _debugSync, current source-only projection for refresh
         internal Thread? EntryExecutionThread { get; set; } // _debugSync
         internal CancellationToken OwnerCancellation { get; set; } // _debugSync
         internal bool LaunchCommitted { get; set; } // _ownedLaunchSync
@@ -231,6 +238,8 @@ public sealed partial class PowerShellSession
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.ToArray() ?? []);
         internal List<OwnedScriptBreakpointBinding> NativeBreakpoints { get; } = [];
         internal NativePowerShell? Pipeline { get; set; }
+
+        internal bool HasParameterDefaultSpan(int start, int end) => _parameterDefaultSpans.Value.Contains((start, end));
 
         // Caller holds _debugSync. The engine thread may still retain a weak reference in its bridge.
         internal void RetireCondition()

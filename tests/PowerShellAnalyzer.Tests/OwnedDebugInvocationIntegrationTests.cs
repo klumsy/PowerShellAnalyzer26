@@ -93,6 +93,52 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.Equal(42, Assert.Single((await FinishAsync(events, token)).OutputObjects));
     }
 
+    [Fact]
+    public async Task SteppingOutOfANestedDefaultStillRecognizesTheNextParameterDefault()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("""
+            param(
+                $first = $(& {
+                    $part = 21
+                    $part
+                }),
+                $second = [Math]::Abs(-2)
+            )
+            $first * $second
+            """);
+        await using var owner = new PowerShellSession("owned-default-after-nested-stop");
+        var invocation = Prepare(owner, script);
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+
+        var entry = await ReadEntryAsync(events, token);
+        Assert.Equal((script.Path, 2, "Parameter default"), (entry.ScriptPath, entry.Line, entry.FunctionName));
+        var next = entry;
+        var nestedStops = new List<DebugStopInfo>();
+        for (var step = 0; step < 8 && next.Line < 6; step++)
+        {
+            Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.StepInto));
+            next = await ReadStopAsync(events, token);
+            if (next.Line is 3 or 4)
+            {
+                nestedStops.Add(next);
+            }
+        }
+        Assert.Contains(nestedStops, stop => stop.ScriptPath == script.Path && stop.Line == 3 && stop.FunctionName != "Parameter default");
+        var nestedNext = Assert.Single(nestedStops, stop => stop.Line == 4);
+        Assert.Contains(nestedNext.Locals, local => local.Name == "part" && Equals(local.RawValue, 21));
+        Assert.Equal((script.Path, 6, "Parameter default"), (next.ScriptPath, next.Line, next.FunctionName));
+        var frame = Assert.Single(next.CallStack);
+        Assert.Equal(script.Text, frame.DataTips?.SourceText);
+        Assert.False(frame.HasVerifiedLocalScope);
+        Assert.Empty(next.Locals);
+        Assert.False(lease.TryResume(nestedNext.StopId, DebugResumeActionKind.Stop));
+        Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.Continue));
+        Assert.Equal(42, Assert.Single((await FinishAsync(events, token)).OutputObjects));
+    }
+
     [Theory]
     [InlineData("$_ -eq 2")]
     [InlineData("$PSItem -eq 2")]
@@ -115,6 +161,42 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.Equal(2, Assert.Single(hit.Breakpoints).HitCount);
         Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
         Assert.Equal(new object[] { "entry", 1, 2, "after" }, (await FinishAsync(events, token)).OutputObjects);
+    }
+
+    [Theory]
+    [InlineData(120, false)]
+    [InlineData(120, true)]
+    [InlineData(260, true)]
+    public async Task WideOwnedConditionPreservesTheEngineItemAndDoesNotStopOnFalse(int variableCount, bool stopOnSecondItem)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("$global:seen = @()\n1,2 | ForEach-Object {\n    $_\n}\n$global:seen -join ','\n'after'\n");
+        var assignments = string.Join("; ", Enumerable.Range(0, variableCount).Select(i => $"$v{i}={i}"));
+        var condition = $"$({assignments}; $null = $v{variableCount - 1}; $global:seen += $_; {(stopOnSecondItem ? "$PSItem -eq 2" : "$false")})";
+        await using var owner = new PowerShellSession("owned-wide-condition");
+        var invocation = Prepare(owner, script, new(3, Condition: condition));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+        if (stopOnSecondItem)
+        {
+            var hit = await ReadStopAsync(events, token);
+            Assert.True(hit.WasOwnedScriptBreakpoint);
+            Assert.Equal(3, hit.Line);
+            Assert.Equal(2, Assert.Single(hit.Breakpoints).HitCount);
+            Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
+        }
+        var result = await FinishAsync(events, token);
+        Assert.False(result.WasStopped);
+        Assert.Null(result.DebugSourceError);
+        Assert.Empty(result.Errors);
+        Assert.Equal(new object[] { 1, 2, "1,2", "after" }, result.OutputObjects);
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+        Assert.Null(invocation.EvaluatingCondition);
+        Assert.Empty(invocation.NativeBreakpoints);
     }
 
     [Theory]
