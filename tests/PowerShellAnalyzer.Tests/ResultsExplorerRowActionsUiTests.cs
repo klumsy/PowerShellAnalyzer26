@@ -6,6 +6,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -144,6 +145,64 @@ public sealed class ResultsExplorerRowActionsUiTests
         Click(window, command);
         Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
         Assert.Equal("String\tfirst", await clipboard.TryGetTextAsync());
+    }
+
+    [AvaloniaFact]
+    public async Task ReturningByKeyboardRevealsTheExactSelectedOccurrenceAfterSort()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 800;
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var clipboard = window.Clipboard!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = "1..180 | ForEach-Object { [pscustomobject]@{ Name = 'Record {0:D3}' -f $_; Ordinal = $_ } }";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 180);
+        runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+        runspace.SelectedResultSortColumn = "Name";
+        var row = await FindRowAsync(grid, IsFirstOccurrence);
+        Click(window, row);
+        await UiTestHost.WaitForAsync(() => row.IsSelected && runspace.SelectedResultRow?.OutputIndex == 0);
+        Assert.True(command.Focus());
+
+        runspace.IsResultSortDescending = true;
+        await UiTestHost.WaitForAsync(() => ModelRowIndex() == 179 && grid.TryGetRow(179) is null);
+        Assert.True(command.IsFocused);
+        Assert.Equal(0, runspace.SelectedResultRow?.OutputIndex);
+
+        // A queued reveal cannot move focus back from the Command box.
+        Assert.True(grid.Focus(NavigationMethod.Tab));
+        Assert.True(command.Focus());
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.True(command.IsFocused);
+        Assert.Null(grid.TryGetRow(179));
+
+        Assert.True(workspace.FindControl<ToggleButton>("TraceResultsToggle")!.Focus());
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        row = await FindRowAsync(grid, IsFirstOccurrence);
+        await UiTestHost.WaitForAsync(() => row.IsSelected && row.IsKeyboardFocusWithin);
+        var point = row.TranslatePoint(default, grid)!.Value;
+        Assert.InRange(point.Y, 0, grid.Bounds.Height - row.Bounds.Height);
+        Assert.Equal(0, runspace.SelectedResultRow?.OutputIndex);
+        Assert.Same(runspace.ResultRows[0], runspace.CurrentInspectorRawValue);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-keyboard-reveal-800.png", shell.ContentRoot)));
+
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+        var copied = await clipboard.TryGetTextAsync();
+        Assert.EndsWith("\tRecord 001\t1", copied, StringComparison.Ordinal);
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await ClickMenuItemAsync(row, "Copy Row");
+        Assert.Equal(copied, await clipboard.TryGetTextAsync());
+
+        int ModelRowIndex() => grid.Rows is { } rows && grid.RowSelection is { } selection
+            ? rows.ModelIndexToRowIndex(selection.SelectedIndex)
+            : -1;
+
+        static bool IsFirstOccurrence(object? model) => model is ResultTreeNodeViewModel { Row.OutputIndex: 0 };
     }
 
     private static async Task<TreeDataGridRow> FindRowAsync(TreeDataGrid grid, Func<object?, bool> match)

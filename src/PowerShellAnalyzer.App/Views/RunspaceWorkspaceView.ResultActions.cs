@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -20,8 +21,34 @@ public partial class RunspaceWorkspaceView
 
     private void ConfigureResultRowActions(TreeDataGrid grid)
     {
+        grid.Focusable = true;
         grid.ContextRequested += OnResultRowContextRequested;
+        grid.GotFocus += OnResultGridGotFocus;
         grid.AddHandler(KeyDownEvent, OnResultRowKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private void OnResultGridGotFocus(object? sender, FocusChangedEventArgs e)
+    {
+        if (sender is not TreeDataGrid grid || e.Source is not Control origin ||
+            (!ReferenceEquals(origin, grid) && !grid.TryGetRow(origin, out _)) ||
+            e.NavigationMethod is not (NavigationMethod.Tab or NavigationMethod.Directional) ||
+            e.OldFocusedElement is Visual previous && (previous == grid || grid.IsVisualAncestorOf(previous)) ||
+            _trackedRunspace is not { } runspace || grid.Rows is not { } rows ||
+            grid.RowSelection?.SelectedItem is not { } selected)
+        {
+            return;
+        }
+
+        // Reveal on deliberate keyboard entry, not on result updates or selection restoration.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (origin.IsFocused && IsActiveResultGrid(grid, runspace) && ReferenceEquals(grid.Rows, rows) &&
+                ReferenceEquals(grid.RowSelection?.SelectedItem, selected) &&
+                FindResultActionRow(grid, grid, allowGridSelection: true) is { } target)
+            {
+                target.Control.TryGetCell(0)?.Focus(NavigationMethod.Tab);
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     private void OnResultRowContextRequested(object? sender, ContextRequestedEventArgs e)
@@ -78,13 +105,21 @@ public partial class RunspaceWorkspaceView
         }
 
         grid.TryGetRow(source as Control, out var control);
-        if (control is null && allowGridSelection && ReferenceEquals(source, grid) && grid.RowSelection is { } selection)
+        if (control is null && allowGridSelection && ReferenceEquals(source, grid) &&
+            grid.RowSelection is { SelectedItem: { } selected } selection &&
+            rows.ModelIndexToRowIndex(selection.SelectedIndex) is >= 0 and var index && index < rows.Count &&
+            ReferenceEquals(rows[index].Model, selected))
         {
-            control = grid.TryGetRow(rows.ModelIndexToRowIndex(selection.SelectedIndex));
+            control = grid.RowsPresenter?.BringIntoView(index) as TreeDataGridRow;
+            if (!ReferenceEquals(grid.RowSelection?.SelectedItem, selected) || !ReferenceEquals(control?.Model, selected))
+            {
+                return null;
+            }
         }
 
         // A virtualized control can still reference an old row while the source is being replaced.
-        return control is { RowIndex: >= 0, IsEffectivelyVisible: true } && ReferenceEquals(control.Rows, rows) &&
+        return control is { RowIndex: >= 0, IsEffectivelyVisible: true } && ReferenceEquals(grid.Rows, rows) &&
+               ReferenceEquals(control.Rows, rows) &&
                control.RowIndex < rows.Count && rows[control.RowIndex] is { Model: not null } row &&
                ReferenceEquals(control.Model, row.Model) &&
                row.Model is not HierarchicalResultNodeViewModel { IsPlaceholder: true }
