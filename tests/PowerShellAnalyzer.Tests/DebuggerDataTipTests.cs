@@ -83,7 +83,7 @@ public sealed class DebuggerDataTipTests
             var start = At(prefix, expression);
             var tip = Assert.IsType<DebugDataTip>(snapshot.FindAtOffset(start));
             Assert.Equal((start, start + expression.Length, expression, type, value),
-                (tip.StartOffset, tip.EndOffset, tip.Expression, tip.TypeName, tip.ScalarValue));
+                (tip.StartOffset, tip.EndOffset, tip.Expression, tip.TypeName, tip.DisplayValue));
             Assert.Same(tip, snapshot.FindAtOffset(start + expression.Length - 1));
             Assert.Null(snapshot.FindAtOffset(start + expression.Length));
         }
@@ -92,7 +92,7 @@ public sealed class DebuggerDataTipTests
         AssertTip("; ", "${number}", "System.Int32", "42");
         AssertTip("; ", "$nil", "null", "<null>");
         AssertTip("; ", "$aTrap", typeof(DebuggerDataTipTrap).FullName!, null);
-        AssertTip("; ", "$items", "System.Object[]", null);
+        AssertTip("; ", "$items", "System.Object[]", "[1, 2] (2 items)");
         AssertTip("\"", "$Shared", "System.String", "inner");
 
         Assert.All(new[]
@@ -105,7 +105,7 @@ public sealed class DebuggerDataTipTests
         }, offset => Assert.Null(snapshot.FindAtOffset(offset)));
         Assert.Null(snapshot.FindAtOffset(At("Invoke-DataTipFixture\n", "$shared")));
         Assert.Null(outerSnapshot.FindAtOffset(At("        ", "$Shared")));
-        Assert.Equal("outer", outerSnapshot.FindAtOffset(At("Invoke-DataTipFixture\n", "$shared"))?.ScalarValue);
+        Assert.Equal("outer", outerSnapshot.FindAtOffset(At("Invoke-DataTipFixture\n", "$shared"))?.DisplayValue);
 
         var trap = Assert.IsType<DebuggerDataTipTrap>(inner.Locals.Single(local => local.Name == "aTrap").RawValue);
         Assert.Equal(0, trap.Calls);

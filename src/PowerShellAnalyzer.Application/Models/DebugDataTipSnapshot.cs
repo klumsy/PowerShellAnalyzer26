@@ -6,4 +6,4 @@ public sealed record DebugDataTipSnapshot(string SourceText, IReadOnlyList<Debug
         Tips.FirstOrDefault(tip => tip.StartOffset <= offset && offset < tip.EndOffset);
 }
 
-public sealed record DebugDataTip(int StartOffset, int EndOffset, string Expression, string TypeName, string? ScalarValue);
+public sealed record DebugDataTip(int StartOffset, int EndOffset, string Expression, string TypeName, string? DisplayValue);

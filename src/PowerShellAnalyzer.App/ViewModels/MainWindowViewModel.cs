@@ -2037,7 +2037,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ReferenceEquals(scope.Stop, runspace.CurrentDebuggerStop) && scope.FrameIndex == GetSelectedDebuggerFrameIndex(runspace)
             ? visibleLocals.FirstOrDefault(local => local.Name == selectedTarget.DetailText)
             : selectedTarget is null ? visibleLocals.FirstOrDefault(
-                static local => !local.VariableInfo.IsTypeOnly && local.RawValue is not PSObject) : null;
+                static local => !local.VariableInfo.IsTypeOnly && !local.VariableInfo.IsSummary && local.RawValue is not PSObject) : null;
         if (runspace.SelectedDebuggerLocal is null)
         {
             UpdateInspectorFromTarget(runspace);

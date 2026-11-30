@@ -2551,7 +2551,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 // values, not live object handles that history could reopen in the controller.
                 var (typeName, capturedText) = DebuggerLocalPreview.Describe(value);
                 text = capturedText ?? $"<{typeName}>";
-                value = capturedText is null ? text : value;
+                value = DebuggerLocalPreview.TryGetScalarSnapshot(value, out var scalar) ? scalar : text;
             }
             else
             {

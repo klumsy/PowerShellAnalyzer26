@@ -7,6 +7,7 @@ public sealed record DebugVariableInfo(
     object? RawValue,
     bool IsTypeOnly = false)
 {
+    public bool IsSummary { get; init; }
     public DebugVariableChange? Change { get; init; }
 }
 

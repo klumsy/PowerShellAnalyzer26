@@ -100,7 +100,7 @@ public partial class DocumentEditorView
             return false;
         }
 
-        var value = tip.ScalarValue;
+        var value = tip.DisplayValue;
         if (value is { Length: > 200 })
         {
             value = value[..200] + "...";

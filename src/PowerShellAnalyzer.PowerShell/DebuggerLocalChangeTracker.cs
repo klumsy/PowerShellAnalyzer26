@@ -49,7 +49,7 @@ internal sealed class DebuggerLocalChangeTracker
             var values = new Dictionary<string, ScalarValue?>(StringComparer.OrdinalIgnoreCase);
             foreach (var local in frameLocals[index])
             {
-                values[local.Name] = local.IsTypeOnly ? null : new(local.TypeName, local.DisplayValue);
+                values[local.Name] = local.IsTypeOnly || local.IsSummary ? null : new(local.TypeName, local.DisplayValue);
             }
             frames.Add(key, new(frame.ScriptName, values));
         }
@@ -79,7 +79,7 @@ internal sealed class DebuggerLocalChangeTracker
             for (var row = 0; row < locals.Count; row++)
             {
                 var local = locals[row];
-                if (local.IsTypeOnly)
+                if (local.IsTypeOnly || local.IsSummary)
                 {
                     continue;
                 }

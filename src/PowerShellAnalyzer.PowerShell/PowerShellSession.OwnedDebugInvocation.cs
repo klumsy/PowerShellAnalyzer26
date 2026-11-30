@@ -11,9 +11,9 @@ public sealed partial class PowerShellSession
 {
     private static IReadOnlyList<DebugVariableInfo> SnapshotOwnedLocals(IReadOnlyList<DebugVariableInfo> locals) =>
         // The owned window never inspects live objects. Even wrappers of scalar values can carry live properties.
-        locals.Select(static local => local.IsTypeOnly
-            ? local with { RawValue = null, DisplayValue = SensitiveOutputDisplay.GetMarker(local.RawValue) ?? local.DisplayValue }
-            : local.RawValue is PSObject wrapper ? local with { RawValue = wrapper.BaseObject } : local).ToArray();
+        locals.Select(static local => DebuggerLocalPreview.TryGetScalarSnapshot(local.RawValue, out var scalar)
+            ? local with { RawValue = scalar }
+            : local with { RawValue = null, DisplayValue = SensitiveOutputDisplay.GetMarker(local.RawValue) ?? local.DisplayValue }).ToArray();
 
     internal readonly record struct OwnedDebugIdentity(int ProcessId, Guid RunspaceId, Guid InvocationId);
 
