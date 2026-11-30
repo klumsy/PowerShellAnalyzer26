@@ -106,6 +106,30 @@ public sealed class ObjectInspectionServiceTests
     }
 
     [Fact]
+    public void OnlyActuallyCapturedCollectionItemsAreBrowseable()
+    {
+        var trapped = new TrappedEnumerable();
+        var value = new PSObject();
+        value.Properties.Add(new PSNoteProperty("Sequence", new[] { "Zulu", "Alpha", "Bravo" }));
+        value.Properties.Add(new PSNoteProperty("Map", new OrderedDictionary { ["west"] = 7, ["east"] = 3 }));
+        value.Properties.Add(new PSNoteProperty("Empty", Array.Empty<string>()));
+        value.Properties.Add(new PSNoteProperty("Deferred", trapped));
+
+        var captured = Assert.Single(_service.Inspect(value, evaluateDeferred: false).Tree);
+        var sequence = Assert.Single(captured.Children, child => child.Name == "Sequence");
+        var map = Assert.Single(captured.Children, child => child.Name == "Map");
+        Assert.True(sequence.HasCapturedCollectionItems);
+        Assert.Equal(["Zulu", "Alpha", "Bravo"], sequence.Children.Select(child => child.DisplayValue));
+        Assert.True(map.HasCapturedCollectionItems);
+        Assert.Equal(["$.Map['west']", "$.Map['east']"], map.Children.Select(child => child.CapturedPath));
+        Assert.False(Assert.Single(captured.Children, child => child.Name == "Empty").HasCapturedCollectionItems);
+        Assert.False(Assert.Single(captured.Children, child => child.Name == "Deferred").HasCapturedCollectionItems);
+        Assert.All(Assert.Single(_service.Inspect(value, maxDepth: 1, evaluateDeferred: false).Tree).Children,
+            node => Assert.False(node.HasCapturedCollectionItems));
+        Assert.Equal(0, trapped.Calls);
+    }
+
+    [Fact]
     public void CapturedPathsDistinguishNestedPropertiesSequencePositionsAndDictionaryKeys()
     {
         var value = new PSObject();

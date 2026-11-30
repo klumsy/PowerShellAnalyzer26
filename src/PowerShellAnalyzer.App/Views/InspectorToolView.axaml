@@ -301,6 +301,7 @@
                         Margin="7,0,6,0"
                         Background="Transparent"
                         ClipToBounds="True"
+                        ColumnDefinitions="*,Auto"
                         DoubleTapped="OnInspectorValueCellDoubleTapped">
                     <TextBlock x:Name="InspectorValueDisplay"
                                Classes="inspector-line"
@@ -358,6 +359,21 @@
                         </DataTemplate>
                       </ComboBox.ItemTemplate>
                     </ComboBox>
+                    <Button x:Name="InspectorBrowseItemsButton" Grid.Column="1" Classes="inspector-sort"
+                            IsVisible="{Binding HasCapturedCollectionItems}"
+                            IsEnabled="{Binding #InspectorPropertyGridControl.CanBrowseInspectorItems}"
+                            Focusable="False" Width="22" MinWidth="22" MinHeight="20" Padding="0"
+                            BorderBrush="Transparent" BorderThickness="1" CornerRadius="2"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            AutomationProperties.Name="{Binding BrowseItemsLabel}"
+                            AutomationProperties.HelpText="Open the captured collection in Details without changing the selected property."
+                            ToolTip.Tip="Browse captured items in Details (Enter on the row). If unavailable, give Properties more height."
+                            ToolTip.ShowOnDisabled="True"
+                            Click="OnInspectorBrowseItemsClick">
+                      <PathIcon Width="12" Height="10" Foreground="#9CBDE4"
+                                Data="M0,0 H2 V2 H0 Z M0,4 H2 V6 H0 Z M0,8 H2 V10 H0 Z M4,0 H11 V2 H4 Z M4,4 H11 V6 H4 Z M4,8 H11 V10 H4 Z"
+                                IsHitTestVisible="False"/>
+                    </Button>
                   </Grid>
                 </Grid>
               </Border>

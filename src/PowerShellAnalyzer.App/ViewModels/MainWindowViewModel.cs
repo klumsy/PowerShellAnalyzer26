@@ -2438,6 +2438,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var stop = runspace.CurrentDebuggerStop;
         var frame = GetSelectedDebuggerFrameIndex(runspace);
         var allowEditing = runspace.CurrentInspectorSnapshot is { IsPreview: false } && CanInspectTargetLive(runspace, target);
+        var collectionPaths = runspace.CurrentInspectorSnapshot?.Tree.SelectMany(root => root.Children)
+            .Where(node => node.HasCapturedCollectionItems).Select(node => node.CapturedPath).ToHashSet();
         foreach (var property in runspace.CurrentInspectorSnapshot?.SummaryEntries ?? [])
         {
             var type = property.ValueType;
@@ -2499,7 +2501,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 refresh)
             {
                 CanReadLive = allowEditing && property.CanReadLive,
-                Category = property.Category
+                Category = property.Category,
+                HasCapturedCollectionItems = collectionPaths?.Contains(
+                    CapturedPropertyPath.Property(CapturedPropertyPath.Root, property.Name)) == true
             };
 
             if (isEditable)

@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -14,6 +15,12 @@ public partial class InspectorToolView
     private const double EditableRowReserve = 26;
     private const double DetailsKeyboardStep = 12;
     private const string DetailsToggleHint = "Tree, captured value, and raw object details";
+
+    public static readonly DirectProperty<InspectorToolView, bool> CanBrowseInspectorItemsProperty =
+        AvaloniaProperty.RegisterDirect<InspectorToolView, bool>(nameof(CanBrowseInspectorItems), view => view.CanBrowseInspectorItems);
+
+    private bool _canBrowseInspectorItems;
+    public bool CanBrowseInspectorItems => _canBrowseInspectorItems;
 
     private double _maximumDetailsHeight;
     private double? _preferredDetailsHeight;
@@ -63,7 +70,9 @@ public partial class InspectorToolView
     {
         var requested = InspectorDetailsToggle.IsChecked == true;
         var treeMatchAvailable = ShowsInspectorTreeMatch;
-        if (requested || treeMatchAvailable)
+        var hasCollection = DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } &&
+            runspace.InspectorEntries.Any(entry => entry.HasCapturedCollectionItems);
+        if (requested || treeMatchAvailable || hasCollection)
         {
             // Budget for the actual chrome and status/error text before giving space to the shelf.
             var unboundedHeight = new Size(availableSize.Width, double.PositiveInfinity);
@@ -78,6 +87,7 @@ public partial class InspectorToolView
         }
 
         var fits = _maximumDetailsHeight >= MinimumDetailsHeight;
+        SetAndRaise(CanBrowseInspectorItemsProperty, ref _canBrowseInspectorItems, hasCollection && fits);
         if (treeMatchAvailable)
         {
             InspectorGoToTreeMatch.IsEnabled = fits;

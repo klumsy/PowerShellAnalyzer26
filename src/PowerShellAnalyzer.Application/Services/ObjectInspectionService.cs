@@ -186,10 +186,12 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             }
 
             var children = new List<ObjectInspectionNode>();
+            var capturingItems = false;
             try
             {
                 if (raw is IDictionary dictionary && (evaluate || type == typeof(Hashtable) || type == typeof(OrderedDictionary)))
                 {
+                    capturingItems = true;
                     var enumerator = dictionary.GetEnumerator();
                     try
                     {
@@ -208,6 +210,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 }
                 else if (raw is IEnumerable enumerable && raw is not XmlNode && (evaluate || raw is Array))
                 {
+                    capturingItems = true;
                     foreach (var item in enumerable.Cast<object?>().Take(maxChildren))
                     {
                         var childPath = CapturedPropertyPath.Index(path, children.Count);
@@ -240,7 +243,10 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 _ancestors.Remove(identity);
             }
 
-            return new(name, type.Name, display, children.AsReadOnly(), path);
+            return new(name, type.Name, display, children.AsReadOnly(), path)
+            {
+                HasCapturedCollectionItems = capturingItems && children.Any(child => child.CapturedPath is not null)
+            };
         }
     }
 

@@ -5,4 +5,7 @@ public sealed record ObjectInspectionNode(
     string TypeName,
     string DisplayValue,
     IReadOnlyList<ObjectInspectionNode> Children,
-    string? CapturedPath);
+    string? CapturedPath)
+{
+    public bool HasCapturedCollectionItems { get; init; }
+}

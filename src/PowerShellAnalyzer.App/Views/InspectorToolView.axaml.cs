@@ -40,7 +40,7 @@ public partial class InspectorToolView : UserControl
         InspectorPropertyFilter.AddHandler(KeyDownEvent, OnInspectorFilterKeyDown, RoutingStrategies.Tunnel);
         DetachedFromVisualTree += (_, _) =>
         {
-            CancelInspectorMatchReveal();
+            CancelInspectorTreeReveal();
             CancelColumnResize();
             CancelDetailsResize();
             CancelActiveEdit();
@@ -282,6 +282,11 @@ public partial class InspectorToolView : UserControl
         var origin = e.Source as Control;
         var row = origin as ListBoxItem ?? origin?.FindAncestorOfType<ListBoxItem>();
         if (e.Key == Key.Enter && origin is not CheckBox && row is not null && BeginEdit(row))
+        {
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && origin is ListBoxItem { DataContext: PropertyEntryViewModel entry } &&
+            BrowseInspectorItems(entry))
         {
             e.Handled = true;
         }

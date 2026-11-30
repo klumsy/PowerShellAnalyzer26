@@ -11,59 +11,95 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class InspectorToolView
 {
-    private long _inspectorMatchReveal;
+    private long _inspectorTreeReveal;
 
-    private void CancelInspectorMatchReveal() => _inspectorMatchReveal++;
+    private void CancelInspectorTreeReveal() => _inspectorTreeReveal++;
 
     private void OnInspectorGoToTreeMatchClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } owner ||
-            !InspectorGoToTreeMatch.IsEffectivelyVisible || !InspectorGoToTreeMatch.IsEffectivelyEnabled ||
-            TopLevel.GetTopLevel(this) is not { FocusManager: { } focus } topLevel)
+            !InspectorGoToTreeMatch.IsEffectivelyVisible || !InspectorGoToTreeMatch.IsEffectivelyEnabled)
         {
             return;
         }
 
-        var path = runspace.FindInspectorTreeMatchPath();
-        if (path.Count == 0)
+        RevealInspectorTreePath(owner, runspace, runspace.FindInspectorTreeMatchPath(), selectNode: true);
+    }
+
+    private void OnInspectorBrowseItemsClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { IsEffectivelyVisible: true, IsEffectivelyEnabled: true, DataContext: PropertyEntryViewModel entry })
         {
-            return;
+            BrowseInspectorItems(entry);
+        }
+    }
+
+    private bool BrowseInspectorItems(PropertyEntryViewModel entry)
+    {
+        if (!CanBrowseInspectorItems || _edit?.Entry is { IsEditing: true } or { IsCommitting: true } ||
+            GetCurrentPropertySheetRunspace() is not { } runspace || !runspace.InspectorEntries.Contains(entry) ||
+            DataContext is not MainWindowViewModel owner)
+        {
+            return false;
         }
 
-        var match = path[^1];
+        return RevealInspectorTreePath(owner, runspace, runspace.FindInspectorCollectionPath(entry), selectNode: false);
+    }
+
+    private bool RevealInspectorTreePath(MainWindowViewModel owner, RunspaceTabViewModel runspace,
+        IReadOnlyList<PropertyNodeViewModel> path, bool selectNode)
+    {
+        if (path.Count == 0 || TopLevel.GetTopLevel(this) is not { FocusManager: { } focus } topLevel)
+        {
+            return false;
+        }
+
+        var node = path[^1];
         var tree = runspace.PropertyTree;
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        var target = runspace.InspectedTarget;
+        var sheetSelection = runspace.SelectedInspectorEntry;
+        var treeSelection = runspace.SelectedPropertyNode;
+        var selectionSource = runspace.InspectorSelectionSource;
         var origin = focus.GetFocusedElement();
-        var request = ++_inspectorMatchReveal;
+        var request = ++_inspectorTreeReveal;
         InspectorDetailsTabs.SelectedIndex = 0;
         InspectorDetailsToggle.IsChecked = true;
-        for (var index = 0; index < path.Count - 1; index++)
+        for (var index = 0; index < path.Count - (selectNode ? 1 : 0); index++)
         {
             path[index].IsExpanded = true;
         }
 
         Dispatcher.UIThread.Post(() =>
         {
-            if (request != _inspectorMatchReveal || !ReferenceEquals(DataContext, owner) ||
+            if (request != _inspectorTreeReveal || !ReferenceEquals(DataContext, owner) ||
                 !ReferenceEquals(owner.SelectedRunspace, runspace) || !ReferenceEquals(runspace.PropertyTree, tree) ||
+                !ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshot) || !ReferenceEquals(runspace.InspectedTarget, target) ||
+                (!selectNode && (!ReferenceEquals(runspace.SelectedInspectorEntry, sheetSelection) ||
+                    !ReferenceEquals(runspace.SelectedPropertyNode, treeSelection) || runspace.InspectorSelectionSource != selectionSource)) ||
                 !InspectorDetailsTree.IsEffectivelyVisible || !ReferenceEquals(InspectorDetailsTree.ItemsSource, tree) ||
                 !ReferenceEquals(TopLevel.GetTopLevel(this), topLevel) || !ReferenceEquals(focus.GetFocusedElement(), origin) ||
                 InspectorDetailsTree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(item =>
-                    item.IsEffectivelyVisible && ReferenceEquals(item.DataContext, match)) is not { } row ||
+                    item.IsEffectivelyVisible && ReferenceEquals(item.DataContext, node)) is not { } row ||
                 row.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
                     control.Name == "PART_Header" && ReferenceEquals(control.TemplatedParent, row)) is not { } header)
             {
                 return;
             }
 
-            InspectorDetailsTree.SetCurrentValue(TreeView.SelectedItemProperty, match);
-            if (ReferenceEquals(runspace.SelectedPropertyNode, match))
+            if (selectNode)
             {
-                MainWindowViewModel.ActivateInspectorTreeSelection(runspace);
+                InspectorDetailsTree.SetCurrentValue(TreeView.SelectedItemProperty, node);
+                if (ReferenceEquals(runspace.SelectedPropertyNode, node))
+                {
+                    MainWindowViewModel.ActivateInspectorTreeSelection(runspace);
+                }
             }
             row.Focus(NavigationMethod.Tab);
             // An expanded TreeViewItem also contains its descendants. Scroll the header, not the branch.
             header.BringIntoView();
         }, DispatcherPriority.Loaded);
+        return true;
     }
 
     private void ConfigureInspectorSelection()
@@ -80,6 +116,10 @@ public partial class InspectorToolView
     {
         if (e.Property == ItemsControl.ItemsSourceProperty)
         {
+            if (ReferenceEquals(sender, InspectorPropertySheetList))
+            {
+                InvalidateMeasure();
+            }
             // A saved selection may have bound before the current source was installed.
             Dispatcher.UIThread.Post(RestoreInspectorSelection, DispatcherPriority.Loaded);
         }

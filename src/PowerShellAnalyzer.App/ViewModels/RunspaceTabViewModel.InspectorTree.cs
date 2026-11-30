@@ -44,12 +44,19 @@ public sealed partial class RunspaceTabViewModel
 
         var version = ++_propertyTreeVersion;
         var searching = filter.Length > 0;
-        PropertyTree = snapshot.Tree.Select(Project).OfType<PropertyNodeViewModel>().ToArray();
+        var matchingCollections = searching ? CapturedInspectorEntries.Where(entry => entry.HasCapturedCollectionItems &&
+                MatchesInspectorFilter(filter, entry.Name, entry.TypeName, entry.DisplayValue))
+            .Select(entry => entry.CapturedPath).ToHashSet() : null;
+        PropertyTree = snapshot.Tree.Select(node => Project(node, keep: false)).OfType<PropertyNodeViewModel>().ToArray();
 
-        PropertyNodeViewModel? Project(ObjectInspectionNode node)
+        PropertyNodeViewModel? Project(ObjectInspectionNode node, bool keep)
         {
-            var children = node.Children.Select(Project).OfType<PropertyNodeViewModel>().ToArray();
-            if (children.Length == 0 && !MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue))
+            // A matching sheet collection keeps its captured items in order. Tree-only matches
+            // elsewhere still narrow to the matching paths.
+            var keepChildren = keep || node.CapturedPath is { } collectionPath && matchingCollections?.Contains(collectionPath) == true;
+            var children = node.Children.Select(child => Project(child, keepChildren))
+                .OfType<PropertyNodeViewModel>().ToArray();
+            if (!keep && children.Length == 0 && !MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue))
             {
                 return null;
             }
@@ -57,7 +64,7 @@ public sealed partial class RunspaceTabViewModel
             var path = node.CapturedPath;
             var canExpand = children.Length > 0;
             // Searching opens the matching paths without changing the user's unfiltered tree.
-            var expand = canExpand && (searching || path is not null && _expandedPropertyPaths.Contains(path));
+            var expand = canExpand && (searching && !keep || path is not null && _expandedPropertyPaths.Contains(path));
             var preview = node.Children.Count > 0 ? node.TypeName : node.DisplayValue;
             return new(node.Name, node.TypeName, node.DisplayValue, path, children, preview, expand,
                 searching || !canExpand || path is null ? null : expanded =>
@@ -76,6 +83,21 @@ public sealed partial class RunspaceTabViewModel
                     }
                 });
         }
+    }
+
+    internal IReadOnlyList<PropertyNodeViewModel> FindInspectorCollectionPath(PropertyEntryViewModel entry)
+    {
+        if (entry.HasCapturedCollectionItems)
+        {
+            foreach (var root in PropertyTree)
+            {
+                if (root.Children.FirstOrDefault(node => node.CapturedPath == entry.CapturedPath && node.Children.Count > 0) is { } branch)
+                {
+                    return [root, branch];
+                }
+            }
+        }
+        return [];
     }
 
     internal IReadOnlyList<PropertyNodeViewModel> FindInspectorTreeMatchPath()
