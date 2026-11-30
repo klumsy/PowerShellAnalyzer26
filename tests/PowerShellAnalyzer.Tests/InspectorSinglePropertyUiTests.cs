@@ -40,6 +40,7 @@ public sealed class InspectorSinglePropertyUiTests
         var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
         var readOne = inspector.FindControl<Button>("InspectorReadSelectedButton")!;
         var readAll = inspector.FindControl<Button>("InspectorReadLiveButton")!;
+        var notice = inspector.FindControl<PathIcon>("InspectorDeferredNotice")!;
         Assert.False(readOne.IsEffectivelyVisible);
         var voltage = list.GetVisualDescendants().OfType<ListBoxItem>()
             .Single(row => row.DataContext is PropertyEntryViewModel { Name: "Voltage" });
@@ -49,6 +50,11 @@ public sealed class InspectorSinglePropertyUiTests
         Assert.InRange(inspector.Bounds.Width, 218, 220);
         Assert.True(Bounds(inspector, readOne).Right <= Bounds(inspector, readAll).Left);
         Assert.True(Bounds(inspector, readAll).Right <= inspector.Bounds.Width);
+        Assert.True(notice.IsEffectivelyVisible);
+        Assert.True(Bounds(inspector, notice).Right <= Bounds(inspector, readOne).Left);
+        Assert.Equal("Some reads can run code.", ToolTip.GetTip(notice));
+        Assert.Equal(ToolTip.GetTip(notice), Avalonia.Automation.AutomationProperties.GetName(notice));
+        Assert.False(inspector.FindControl<TextBlock>("InspectorLoadStatus")!.IsEffectivelyVisible);
         Assert.True(readOne.Focus(NavigationMethod.Tab));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-read-selected-220.png", shell.ContentRoot)));
         window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);

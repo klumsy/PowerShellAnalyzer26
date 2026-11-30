@@ -168,9 +168,15 @@
                 IsVisible="{Binding SelectedRunspace.HasInspectionStatus}">
           <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
             <TextBlock x:Name="InspectorLoadStatus" Classes="inspector-line secondary"
+                       IsVisible="{Binding !SelectedRunspace.HasDeferredInspectionNotice}"
                        AutomationProperties.LiveSetting="Polite"
                        Text="{Binding SelectedRunspace.InspectionStatus}"
                        ToolTip.Tip="{Binding SelectedRunspace.InspectionStatus}"/>
+            <PathIcon x:Name="InspectorDeferredNotice" Width="13" Height="13" HorizontalAlignment="Left"
+                      Foreground="#F5C171" IsVisible="{Binding SelectedRunspace.HasDeferredInspectionNotice}"
+                      Data="M6,0 A6,6 0 1 0 6,12 A6,6 0 1 0 6,0 Z M5.35,3.05 H6.65 V4.35 H5.35 Z M5.35,5.45 H6.65 V9.2 H5.35 Z"
+                      AutomationProperties.Name="{Binding SelectedRunspace.InspectionStatus}"
+                      ToolTip.Tip="{Binding SelectedRunspace.InspectionStatus}"/>
             <Button x:Name="InspectorReadSelectedButton" Grid.Column="1" Classes="workbench compact"
                     Content="Read Selected" IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.CanReadLive, FallbackValue=False}"
                     AutomationProperties.Name="Read selected property live"

@@ -66,7 +66,7 @@ public sealed partial class MainWindowViewModel
 
             runspace.InspectionRequest = null;
             runspace.IsReadingInspectorProperty = false;
-            runspace.InspectionStatus = DeferredInspectionStatus;
+            runspace.InspectionStatus = RunspaceTabViewModel.DeferredInspectionStatus;
             if (!ReferenceEquals(SelectedRunspace, runspace) || !ReferenceEquals(runspace.CurrentDebuggerStop, stop) ||
                 GetSelectedDebuggerFrameIndex(runspace) != frame || runspace.IsWatchResumePending ||
                 !ReferenceEquals(runspace.SelectedInspectorTarget, target) || !CanInspectTargetLive(runspace, target) ||
@@ -81,21 +81,19 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            runspace.InspectionStatus = updated.HasDeferredReads ? DeferredInspectionStatus : string.Empty;
+            runspace.InspectionStatus = updated.HasDeferredReads ? RunspaceTabViewModel.DeferredInspectionStatus : string.Empty;
             ApplyInspectorSnapshot(runspace, updated, entry.Name);
             applied = true;
         });
         return applied;
     }
 
-    private const string DeferredInspectionStatus = "Some reads can run code.";
-
     private static void CancelSelectedInspectorRead(RunspaceTabViewModel runspace)
     {
         if (runspace.IsReadingInspectorProperty)
         {
             CancelInspectorInspection(runspace);
-            runspace.InspectionStatus = DeferredInspectionStatus;
+            runspace.InspectionStatus = RunspaceTabViewModel.DeferredInspectionStatus;
         }
     }
 
@@ -186,7 +184,7 @@ public sealed partial class MainWindowViewModel
                         { IsPreview: true } when target.DebuggerScope.FrameIndex == frameAtRequest &&
                             frameAtRequest == stopAtRequest.ActiveFrameIndex => "Read-only: scope not confirmed.",
                         { IsPreview: true } => "Read-only: another frame.",
-                        { HasDeferredReads: true } => DeferredInspectionStatus,
+                        { HasDeferredReads: true } => RunspaceTabViewModel.DeferredInspectionStatus,
                         _ => string.Empty
                     };
                     if (snapshot is not null)

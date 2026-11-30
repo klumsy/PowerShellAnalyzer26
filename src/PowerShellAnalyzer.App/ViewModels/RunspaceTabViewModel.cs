@@ -1214,6 +1214,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private string _inspectionStatus = string.Empty;
 
+    internal const string DeferredInspectionStatus = "Some reads can run code.";
+
     public string InspectionStatus
     {
         get => _inspectionStatus;
@@ -1222,11 +1224,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _inspectionStatus, value))
             {
                 OnPropertyChanged(nameof(HasInspectionStatus));
+                OnPropertyChanged(nameof(HasDeferredInspectionNotice));
             }
         }
     }
 
     public bool HasInspectionStatus => !string.IsNullOrEmpty(InspectionStatus);
+    public bool HasDeferredInspectionNotice => InspectionStatus == DeferredInspectionStatus;
     public bool HasDeferredInspectorReads => CurrentInspectorSnapshot?.HasDeferredReads == true;
 
     public ObjectInspectionSnapshot? CurrentInspectorSnapshot
