@@ -82,6 +82,55 @@ public sealed class WorkspaceTextSearchTests
     }
 
     [Fact]
+    public async Task ScopedSearchKeepsOpenBufferPrecedenceWithoutSearchingParentsOrAdjacentPaths()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var draft = files.Write("scripts/target/match.ps1", "# needle on disk");
+        var nested = files.Write("scripts/target/nested/match.ps1", "# needle in descendant");
+        var sibling = files.Write("scripts/target-more/match.ps1", "# needle in sibling");
+        files.Write("scripts/match.ps1", "# needle in parent");
+        var ignored = files.Write("scripts/target/obj/match.ps1", "# needle in excluded subtree");
+        var scope = Path.GetDirectoryName(draft)!;
+        var service = new WorkspaceTextSearch();
+        var result = await service.FindAsync(files.Root, "needle", true,
+            [new(draft, "# open needle", true), new(sibling, "# outside needle", true), new(ignored, "# excluded needle", true)], token, scope);
+
+        Assert.Collection(result.Matches,
+            row => Assert.Equal((draft, "match.ps1", "# open needle", true), (row.FullPath, row.RelativePath, row.SourceLine, row.FromDraft)),
+            row => Assert.Equal((nested, "nested/match.ps1", "# needle in descendant", false),
+                (row.FullPath, row.RelativePath, row.SourceLine, row.FromDraft)));
+        await Assert.ThrowsAsync<IOException>(() => service.FindAsync(files.Root, "needle", true, [], token, Path.GetDirectoryName(ignored)));
+        await Assert.ThrowsAsync<IOException>(() => service.FindAsync(files.Root, "needle", true, [], token, Path.GetDirectoryName(files.Root)));
+    }
+
+    [Fact]
+    public async Task ScopedSearchRejectsNonLinkFolderBeneathALinkAndDoesNotOverlayLinkedBuffers()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var inside = new SearchFiles();
+        using var outside = new SearchFiles();
+        var direct = inside.Write("scope/match.ps1", "# needle");
+        var external = outside.Write("ordinary/match.ps1", "# needle outside");
+        Directory.CreateSymbolicLink(Path.Combine(inside.Root, "alias"), outside.Root);
+        Directory.CreateSymbolicLink(Path.Combine(inside.Root, "scope", "alias"), outside.Root);
+        var linkedFile = Path.Combine(inside.Root, "scope", "link.ps1");
+        File.CreateSymbolicLink(linkedFile, external);
+        var linkedBuffer = Path.Combine(inside.Root, "scope", "alias", "ordinary", "match.ps1");
+        var service = new WorkspaceTextSearch();
+
+        var results = await service.FindAsync(inside.Root, "needle", true,
+            [new(linkedFile, "# needle in a linked draft", true), new(linkedBuffer, "# needle in another linked draft", true)],
+            token, Path.GetDirectoryName(direct));
+        Assert.Equal(direct, Assert.Single(results.Matches).FullPath);
+        var indirectScope = Path.Combine(inside.Root, "alias", "ordinary");
+        await Assert.ThrowsAsync<IOException>(() => service.FindAsync(inside.Root, "needle", true, [], token, indirectScope));
+        Assert.Null(await service.ReadSourceAsync(inside.Root, Path.Combine(indirectScope, "match.ps1"), token));
+    }
+
+    [Fact]
     public async Task UnattachedUnixFifoDoesNotBlockSearchOrSpecificRead()
     {
         if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;

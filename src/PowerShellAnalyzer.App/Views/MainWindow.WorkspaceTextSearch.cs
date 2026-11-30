@@ -12,7 +12,10 @@ public partial class MainWindow
 
     private async void OnFindInFilesClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceTextSearchAsync();
 
-    private async Task ShowWorkspaceTextSearchAsync()
+    internal Task ShowExplorerFolderTextSearchAsync(FileExplorerItemViewModel folder, TreeViewItem row) =>
+        ShowWorkspaceTextSearchAsync(folder, row);
+
+    private async Task ShowWorkspaceTextSearchAsync(FileExplorerItemViewModel? folder = null, TreeViewItem? row = null)
     {
         if (DataContext is not MainWindowViewModel viewModel || !IsVisible || _isWorkspacePickerOpen)
         {
@@ -31,11 +34,33 @@ public partial class MainWindow
             return;
         }
 
-        var origin = FocusManager?.GetFocusedElement();
-        var search = viewModel.CreateWorkspaceTextSearch();
+        var origin = row ?? FocusManager?.GetFocusedElement();
+        var originRetired = false;
+        if (!IsOriginCurrent() || viewModel.CreateWorkspaceTextSearch(folder, IsOriginCurrent) is not { } search)
+        {
+            return;
+        }
         var window = new WorkspaceTextSearchWindow { DataContext = search };
         _workspaceTextSearchWindow = window;
-        var match = await window.ShowDialog<WorkspaceTextMatch?>(this);
+        if (row is not null)
+        {
+            row.DetachedFromVisualTree += RetireOrigin;
+            row.DataContextChanged += OnOriginDataContextChanged;
+        }
+
+        WorkspaceTextMatch? match;
+        try
+        {
+            match = await window.ShowDialog<WorkspaceTextMatch?>(this);
+        }
+        finally
+        {
+            if (row is not null)
+            {
+                row.DetachedFromVisualTree -= RetireOrigin;
+                row.DataContextChanged -= OnOriginDataContextChanged;
+            }
+        }
         if (!ReferenceEquals(_workspaceTextSearchWindow, window))
         {
             return;
@@ -52,7 +77,10 @@ public partial class MainWindow
 
             if (match is not null)
             {
-                if (document is not null && ReferenceEquals(viewModel.SelectedDocument, document) && match.LocateIn(document.Text) is { } offset)
+                if (document?.SourcePath is { } path && ReferenceEquals(viewModel.SelectedDocument, document) &&
+                    string.Equals(Path.GetFullPath(path), Path.GetFullPath(match.FullPath),
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                    match.LocateIn(document.Text) is { } offset)
                 {
                     DocumentArea.FocusActiveSearchMatch(document, offset, match.MatchedText.Length);
                 }
@@ -62,6 +90,24 @@ public partial class MainWindow
                 DocumentArea.FocusActiveEditor();
             }
         }, DispatcherPriority.Loaded);
+
+        bool IsOriginCurrent() => row is null || !originRetired && row.IsEffectivelyVisible &&
+            ReferenceEquals(row.DataContext, folder) && GetTopLevel(row) == this;
+
+        void OnOriginDataContextChanged(object? sender, EventArgs e)
+        {
+            if (!ReferenceEquals(row!.DataContext, folder)) RetireOrigin(sender, e);
+        }
+
+        void RetireOrigin(object? sender, EventArgs e)
+        {
+            originRetired = true;
+            // Invalidate now, but close the modal outside the tree's collection/layout callback.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_workspaceTextSearchWindow, window)) CloseWorkspaceTextSearch();
+            });
+        }
     }
 
     private void CloseWorkspaceTextSearch()

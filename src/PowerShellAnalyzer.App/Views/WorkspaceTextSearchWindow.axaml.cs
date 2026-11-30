@@ -67,7 +67,8 @@ public partial class WorkspaceTextSearchWindow : Window
     private async void OnResultDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (e.Source is Control control && (control as ListBoxItem ?? control.FindAncestorOfType<ListBoxItem>()) is
-            { DataContext: WorkspaceTextMatch match } && DataContext is WorkspaceTextSearchViewModel viewModel)
+            { DataContext: WorkspaceTextMatch match } && DataContext is WorkspaceTextSearchViewModel viewModel &&
+            viewModel.ContainsExactMatch(match))
         {
             viewModel.SelectedMatch = match;
             await OpenSelectionAsync();

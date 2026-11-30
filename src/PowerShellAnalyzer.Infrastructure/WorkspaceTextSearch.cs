@@ -22,13 +22,13 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     private readonly SemaphoreSlim _scanSlots = new(2, 2);
 
     public async Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken)
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, string? folder = null)
     {
         await _scanSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             return await Task.Run(() => SearchAsync(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), query,
-                matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, openBuffers, cancellationToken), cancellationToken).ConfigureAwait(false);
+                matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, openBuffers, cancellationToken, folder), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -42,24 +42,42 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             : null, cancellationToken);
 
     private static async Task<WorkspaceTextSearchResults> SearchAsync(string root, string query, StringComparison comparison,
-        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken)
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, string? folder)
     {
         if (query.Length > 256 || string.IsNullOrWhiteSpace(query) || query.Contains('\r') || query.Contains('\n'))
         {
             return new([], false, false, 0);
         }
 
+        if (folder is not null)
+        {
+            if (!Path.IsPathFullyQualified(folder))
+            {
+                throw new ArgumentException("A search folder must be an absolute path.", nameof(folder));
+            }
+            folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            if (WorkspaceFileDiscovery.GetDescendantRelativePath(root, folder) is not { } relative ||
+                relative.Split(Path.DirectorySeparatorChar).Any(IgnoredDirectories.Contains))
+            {
+                throw new IOException("The selected folder is outside the workspace or excluded from workspace search.");
+            }
+        }
+
         var indexed = WorkspaceFileDiscovery.Scan(root, cancellationToken,
-            directory => !IgnoredDirectories.Contains(directory), IsSupported);
+            directory => !IgnoredDirectories.Contains(directory), IsSupported, folderScope: folder);
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var sources = indexed.Files.ToDictionary(file => file.FullPath,
             file => (file.RelativePath, Buffer: (WorkspaceTextBuffer?)null), pathComparer);
         foreach (var open in openBuffers)
         {
-            var relative = Path.GetRelativePath(root, open.FullPath);
+            cancellationToken.ThrowIfCancellationRequested();
+            var relative = folder is null ? Path.GetRelativePath(root, open.FullPath) :
+                WorkspaceFileDiscovery.GetDescendantRelativePath(folder, open.FullPath);
+            if (relative is null) continue;
             var segments = relative.Split(Path.DirectorySeparatorChar);
             if (Path.IsPathRooted(relative) || segments[0] is "." or ".." || !IsSupported(relative) ||
-                segments.SkipLast(1).Any(IgnoredDirectories.Contains))
+                segments.SkipLast(1).Any(IgnoredDirectories.Contains) ||
+                folder is not null && !WorkspaceFileDiscovery.CanOpen(root, open.FullPath, cancellationToken))
             {
                 continue;
             }

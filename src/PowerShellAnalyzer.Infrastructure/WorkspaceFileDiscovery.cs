@@ -16,11 +16,11 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
         Task.Run(() => CanOpen(Path.GetFullPath(root), filePath, cancellationToken), cancellationToken);
 
     internal static WorkspaceFileSnapshot Scan(string root, CancellationToken cancellationToken,
-        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null)
+        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null, string? folderScope = null)
     {
         var files = new List<WorkspaceFileMatch>();
         var pending = new Queue<DirectoryInfo>();
-        var rootFolder = new DirectoryInfo(Path.TrimEndingDirectorySeparator(root));
+        var rootFolder = new DirectoryInfo(Path.TrimEndingDirectorySeparator(folderScope ?? root));
         pending.Enqueue(rootFolder);
         var unreadableFolders = 0;
         var queuedFolders = 1;
@@ -32,11 +32,14 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
             try
             {
                 // Recheck queued folders before enumerating; a directory may have changed since it was found.
-                if (IsLink(File.GetAttributes(folder.FullName)))
+                if (folderScope is null ? IsLink(File.GetAttributes(folder.FullName)) :
+                    !CanAccess(root, folder.FullName, isDirectory: true, cancellationToken))
                 {
                     if (ReferenceEquals(folder, rootFolder))
                     {
-                        throw new IOException("Workspace search does not scan linked workspace folders.");
+                        throw new IOException(folderScope is null
+                            ? "Workspace search does not scan linked workspace folders."
+                            : "The selected folder is no longer available or passes through a link.");
                     }
 
                     continue;
@@ -75,7 +78,7 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
                     }
                     else if (includeFile?.Invoke(entry.Name) != false)
                     {
-                        var relative = Path.GetRelativePath(root, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                        var relative = Path.GetRelativePath(rootFolder.FullName, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
                         files.Add(new WorkspaceFileMatch(entry.FullName, relative));
                     }
                 }
@@ -89,16 +92,31 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
         return new WorkspaceFileSnapshot(files, limitReached, unreadableFolders);
     }
 
-    internal static bool CanOpen(string root, string filePath, CancellationToken cancellationToken)
+    internal static bool CanOpen(string root, string filePath, CancellationToken cancellationToken) =>
+        CanAccess(root, filePath, isDirectory: false, cancellationToken);
+
+    internal static string? GetDescendantRelativePath(string root, string path)
+    {
+        if (!Path.IsPathFullyQualified(path)) return null;
+        var fullPath = Path.GetFullPath(path);
+        var relative = Path.GetRelativePath(root, fullPath);
+        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        // Don't let GetRelativePath fold a case-distinct sibling on a case-sensitive macOS volume.
+        return !Path.IsPathRooted(relative) && segments.Length > 0 && segments[0] is not ("." or "..") &&
+            string.Equals(Path.GetFullPath(relative, root), fullPath,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? relative : null;
+    }
+
+    private static bool CanAccess(string root, string path, bool isDirectory, CancellationToken cancellationToken)
     {
         root = Path.TrimEndingDirectorySeparator(root);
-        var relative = Path.GetRelativePath(root, filePath);
-        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        if (Path.IsPathRooted(relative) || segments.Length == 0 || segments[0] is "." or "..")
+        if (GetDescendantRelativePath(root, path) is not { } relative)
         {
             return false;
         }
 
+        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
         try
         {
             var current = root;
@@ -106,13 +124,13 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var attributes = File.GetAttributes(current);
-                var shouldBeDirectory = index < segments.Length;
+                var shouldBeDirectory = index < segments.Length || isDirectory;
                 if (IsLink(attributes) || attributes.HasFlag(FileAttributes.Directory) != shouldBeDirectory)
                 {
                     return false;
                 }
 
-                if (shouldBeDirectory)
+                if (index < segments.Length)
                 {
                     current = Path.Combine(current, segments[index]);
                 }
