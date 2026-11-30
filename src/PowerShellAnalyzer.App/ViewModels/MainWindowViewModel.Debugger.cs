@@ -112,12 +112,8 @@ public sealed partial class MainWindowViewModel
             runspace.DebuggerStopReason = stop.IsAttachedRunspace
                 ? (reason.Length == 0 ? "Attached runspace" : $"Attached runspace: {reason}")
                 : reason;
-            runspace.CallStackFrames.Clear();
-            foreach (var frame in stop.CallStack)
-            {
-                var source = frame.Index == stop.ActiveFrameIndex ? stoppedSource : DebuggerSourceLocation.FromFrame(frame);
-                runspace.CallStackFrames.Add(new DebuggerCallStackFrameViewModel(frame, source));
-            }
+            runspace.SetCallStackFrames(stop.CallStack.Select(frame => new DebuggerCallStackFrameViewModel(frame,
+                frame.Index == stop.ActiveFrameIndex ? stoppedSource : DebuggerSourceLocation.FromFrame(frame))).ToArray());
 
             runspace.SelectedCallStackFrame = runspace.CallStackFrames.FirstOrDefault(frame => frame.Index == stop.ActiveFrameIndex)
                 ?? runspace.CallStackFrames.FirstOrDefault();

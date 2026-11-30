@@ -11,4 +11,5 @@ public sealed record DebugCallStackFrameInfo(
 {
     public DebugDataTipSnapshot? DataTips { get; init; }
     public bool HasVerifiedLocalScope { get; init; }
+    public bool IsHostInfrastructure { get; init; }
 }

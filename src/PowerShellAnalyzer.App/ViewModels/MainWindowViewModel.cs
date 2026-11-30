@@ -1707,7 +1707,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.DebugLocation = $"Debugger resumed: {debugResume.Action}.";
                 runspace.StatusText = runspace.DebugLocation;
                 runspace.DebuggerLocals.Clear();
-                runspace.CallStackFrames.Clear();
+                runspace.SetCallStackFrames([]);
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
                 UpdateInspectorFromTarget(runspace);
@@ -1732,7 +1732,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.");
                 runspace.ClearProgress();
                 runspace.DebuggerLocals.Clear();
-                runspace.CallStackFrames.Clear();
+                runspace.SetCallStackFrames([]);
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
                 _ = RefreshPromptAsync(runspace);

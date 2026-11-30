@@ -98,6 +98,8 @@ public partial class DebuggerToolView : UserControl
 
     private void OnCallStackActionsClosed(object? sender, EventArgs e) => _callStackMenuSnapshot = null;
 
+    private void OnToggleHostFramesClick(object? sender, RoutedEventArgs e) => _owner?.SelectedRunspace?.ToggleHostFrames();
+
     private async void OnCopyCallStackClick(object? sender, RoutedEventArgs e)
     {
         // A menu opened for one stop must never copy another stop, even in the same runspace.

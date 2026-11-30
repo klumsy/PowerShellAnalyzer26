@@ -159,12 +159,17 @@
                        Text="Select a frame to view source and locals."
                        TextWrapping="Wrap"
                        IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"/>
+            <Button x:Name="ToggleHostFramesButton" Margin="8,0" HorizontalAlignment="Left"
+                    Classes="workbench toolbar" Content="{Binding SelectedRunspace.HostFramesToggleLabel}"
+                    IsVisible="{Binding SelectedRunspace.CanToggleHostFrames}"
+                    ToolTip.Tip="Only PowerShell Analyzer's generated wrapper frames are hidden. Copy Call Stack includes them."
+                    Click="OnToggleHostFramesClick"/>
             <ListBox x:Name="CallStackList"
                      Margin="6,0"
                      Classes="compact-list debugger-list"
                      AutomationProperties.Name="Call stack"
                      AutomationProperties.HelpText="Select a frame to view its source and locals."
-                     ItemsSource="{Binding SelectedRunspace.CallStackFrames}"
+                     ItemsSource="{Binding SelectedRunspace.VisibleCallStackFrames}"
                      SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame}"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      MaxHeight="136">

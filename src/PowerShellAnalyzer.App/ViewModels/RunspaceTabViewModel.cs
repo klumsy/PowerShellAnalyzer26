@@ -23,11 +23,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
         HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
         InspectorTargets.CollectionChanged += OnInspectorTargetsChanged;
-        CallStackFrames.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(DebuggerFrameSummary));
-            OnPropertyChanged(nameof(DebuggerStateSummary));
-        };
         DebuggerLocals.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(DebuggerLocalsSummary));
@@ -144,8 +139,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal bool IsApplyingDebuggerStop { get; set; }
 
     internal bool IsWatchResumePending { get; set; }
-
-    public ObservableCollection<DebuggerCallStackFrameViewModel> CallStackFrames { get; } = [];
 
     public ObservableCollection<DebuggerVariableViewModel> DebuggerLocals { get; } = [];
 
@@ -434,7 +427,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public string DebuggerStateSummary =>
         IsDebuggerStopped
-            ? $"Stopped with {CallStackFrames.Count} frame{(CallStackFrames.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned."
+            ? $"Stopped with {VisibleCallStackFrames.Count} frame{(VisibleCallStackFrames.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned."
             : IsDebuggerPausePending ? "Pause requested. Waiting for a PowerShell statement."
             : IsBusy ? "Running." : "Debugger idle.";
 

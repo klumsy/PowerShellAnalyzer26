@@ -57,6 +57,7 @@ public sealed class RunspaceAttachIntegrationTests
 
             var initial = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
             Assert.True(initial.IsAttachedRunspace);
+            Assert.DoesNotContain(initial.CallStack, frame => frame.IsHostInfrastructure);
             Assert.Equal(child.ScriptPath, initial.ScriptPath);
             Assert.Equal(6, initial.Line);
             var activeFrame = initial.CallStack[initial.ActiveFrameIndex];

@@ -55,6 +55,7 @@ public sealed class DebuggerEntryIntegrationTests
         var reader = await session.ExecuteAsync(script.Request(), token);
         var stop = await ReadFirstStopAsync(reader);
         Assert.Empty(stop.ScriptPath);
+        Assert.True(stop.CallStack[stop.ActiveFrameIndex].IsHostInfrastructure);
         Assert.Equal(breakpoint.Id, Assert.Single(stop.Breakpoints).Id);
         Assert.True(await session.RemoveBreakpointAsync(breakpoint.Id, token));
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, token);

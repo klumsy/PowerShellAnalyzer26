@@ -50,6 +50,9 @@ public sealed class DebuggerPauseIntegrationTests
             Assert.True(stop.WasPauseRequested);
             Assert.Equal(saved ? path : string.Empty, stop.ScriptPath);
             Assert.Equal(saved ? 3 : 5, stop.Line);
+            Assert.Equal(Enumerable.Range(0, stop.CallStack.Count), stop.CallStack.Select(frame => frame.Index));
+            Assert.False(stop.CallStack[stop.ActiveFrameIndex].IsHostInfrastructure);
+            Assert.Equal(saved ? 2 : 1, stop.CallStack.Count(frame => frame.IsHostInfrastructure));
             if (saved)
             {
                 Assert.Equal(42, Assert.Single(stop.Locals, local => local.Name == "reading").RawValue);

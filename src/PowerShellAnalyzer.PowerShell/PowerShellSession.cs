@@ -1392,6 +1392,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 locals) { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
         }
 
+        MarkHostCallStackFrames(attachedDebugger, callStack, callStackFrames);
         var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
         var activeLocals = activeFrameIndex >= 0 && activeFrameIndex < frameLocals.Length
             ? frameLocals[activeFrameIndex]
