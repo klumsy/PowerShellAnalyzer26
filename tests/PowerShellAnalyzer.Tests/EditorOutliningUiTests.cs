@@ -100,6 +100,7 @@ public sealed class EditorOutliningUiTests
         await ToggleFoldAsync(shell, editor, 2);
         await UiTestHost.WaitForAsync(() => !IsLineVisible(editor, 3));
 
+        Assert.True(editor.TextArea.Focus());
         Press(shell, Key.F, PhysicalKey.F, RawInputModifiers.Control);
         var find = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "FindTextBox");
         await UiTestHost.WaitForAsync(() => find.IsFocused);
@@ -169,7 +170,7 @@ public sealed class EditorOutliningUiTests
         await UiTestHost.WaitForAsync(() => Editor(shell).Text == "\"" + complete);
         editor = Editor(shell);
         Assert.True(editor.TextArea.Focus());
-        editor.CaretOffset = 1;
+        Assert.Equal(1, editor.CaretOffset);
         Press(shell, Key.Back, PhysicalKey.Backspace);
         Assert.Equal(complete, editor.Text);
         await UiTestHost.WaitForAsync(() => Folds(editor).Length == 3);

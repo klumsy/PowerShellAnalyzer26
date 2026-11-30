@@ -223,11 +223,13 @@ public sealed class DebuggerFrameNavigationUiTests
         caller.Text += "\n# Unsaved edit";
         stack.SelectedItem = activeFrame;
         Assert.Same(leaf, vm.SelectedDocument);
+        var rememberedOffset = caller.CaretOffset;
         var callerCaretRevealed = false;
-        caller.PropertyChanged += (_, args) => callerCaretRevealed |= args.PropertyName == nameof(caller.CaretOffset);
+        caller.DebuggerCaretRevealRequested += () => callerCaretRevealed = true;
         stack.SelectedItem = callerFrame;
         Assert.Same(caller, vm.SelectedDocument);
         Assert.True(callerCaretRevealed);
+        Assert.Equal(rememberedOffset, caller.CaretOffset);
         Assert.True(caller.IsDirty);
         Assert.Equal(savedText + "\n# Unsaved edit", caller.Text);
 

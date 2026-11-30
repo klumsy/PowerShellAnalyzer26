@@ -143,10 +143,8 @@ public partial class DocumentEditorView : UserControl
                 Editor.Text = document.Text;
             }
 
-            if (document.CaretOffset >= 0 && document.CaretOffset <= Editor.Text.Length)
-            {
-                Editor.CaretOffset = document.CaretOffset;
-            }
+            Editor.CaretOffset = Math.Clamp(document.CaretOffset, 0, Editor.Document.TextLength);
+            UpdateDocumentCaretFromEditor(document);
         }
         finally
         {
@@ -478,7 +476,7 @@ public partial class DocumentEditorView : UserControl
         CancelAliasExpansion();
         DismissCompletion();
         DismissSignatureHelp();
-        if (DataContext is not DocumentTabViewModel document)
+        if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
         {
             return;
         }
