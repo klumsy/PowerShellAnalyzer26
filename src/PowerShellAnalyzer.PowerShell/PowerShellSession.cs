@@ -82,9 +82,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     internal Runspace NativeRunspace => _runspace;
 
-    public async Task<ChannelReader<SessionEvent>> ExecuteAsync(
-        ExecutionRequest request,
-        CancellationToken cancellationToken = default)
+    public Task<ChannelReader<SessionEvent>> ExecuteAsync(ExecutionRequest request, CancellationToken cancellationToken = default) =>
+        ExecuteCoreAsync(request, ownedInvocation: null, cancellationToken);
+
+    private async Task<ChannelReader<SessionEvent>> ExecuteCoreAsync(
+        ExecutionRequest request, OwnedDebugInvocation? ownedInvocation, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.StepAtEntry && request.Kind != ExecutionKind.File)
@@ -115,12 +117,27 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
         var expectedDebugPath = request.ExpectedSavedFileText is null ? null : Path.GetFullPath(request.SourcePath!);
 
-        cancellationToken.ThrowIfCancellationRequested();
-
         Task reservation;
         lock (_pipelineSync)
         {
+            if (ownedInvocation is null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (ownedInvocation is not null)
+            {
+                AdmitOwnedDebugInvocation(ownedInvocation);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    RetireOwnedDebugInvocation(ownedInvocation);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+            else
+            {
+                RetirePreparedOwnedDebugInvocation();
+            }
             reservation = _executionGate.WaitAsync(cancellationToken);
             _executionRequests++;
             _executionRequestVersion++;
@@ -134,6 +151,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             lock (_pipelineSync)
             {
                 _executionRequests--;
+                RetireOwnedDebugInvocation(ownedInvocation);
             }
             throw;
         }
@@ -142,6 +160,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             if (_disposed)
             {
                 _executionRequests--;
+                RetireOwnedDebugInvocation(ownedInvocation);
                 _executionGate.Release();
                 throw new ObjectDisposedException(nameof(PowerShellSession));
             }
@@ -225,6 +244,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
             : null;
         lock (_pipelineSync)
         {
+            if (ownedInvocation is not null)
+            {
+                lock (_debugSync)
+                {
+                    ownedInvocation.Pipeline = powerShell;
+                    _activeOwnedDebugInvocation = ownedInvocation;
+                }
+            }
             _activePowerShell = powerShell;
             _activeExecutionWrapper = wrapper;
             _debuggerEntry = debuggerEntry;
@@ -339,6 +366,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     // Retire the invocation before resetting stepping so a delayed pause worker
                     // cannot re-arm it between here and the next execution.
                     _activePowerShell = null;
+                    RetireOwnedDebugInvocation(ownedInvocation);
                     _executionRequests--;
                 }
                 debuggerEntry?.ReleaseSourceLease();
@@ -365,6 +393,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
                 FlushPendingConsoleBuffer();
 
+                if (ownedInvocation?.EntryVerificationError is { } entryError)
+                {
+                    debugSourceError = entryError;
+                    errors.Add(entryError);
+                }
                 WriteEvent(channel.Writer, new PipelineFinishedEvent(request.ScriptText,
                     stopped || _wasStoppedInDebugger, errors.AsReadOnly(), DateTimeOffset.UtcNow, debugSourceError));
                 channel.Writer.TryComplete();
@@ -551,7 +584,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     }
 
     private bool IsCompletionStopCurrentLocked(DebugStopInfo stop) =>
-        ReferenceEquals(_completionDebugStop, stop) && _debugResumeSource?.Task.IsCompleted == false;
+        _activeOwnedDebugInvocation is null && ReferenceEquals(_completionDebugStop, stop) && _debugResumeSource?.Task.IsCompleted == false;
 
     private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex)
     {
@@ -1046,7 +1079,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         lock (_debugSync)
         {
             stop = _debugResumeSource;
-            if (_disposed || stop?.Task.IsCompleted != false ||
+            if (_disposed || _activeOwnedDebugInvocation is not null || stop?.Task.IsCompleted != false ||
                 (expectedStopId is { } stopId && _completionDebugStop?.StopId != stopId))
             {
                 return null;
@@ -1088,7 +1121,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         lock (_debugSync)
         {
-            if (_disposed || _debugResumeSource?.Task.IsCompleted != false ||
+            if (_disposed || _activeOwnedDebugInvocation is not null || _debugResumeSource?.Task.IsCompleted != false ||
                 (expectedStop is not null && !ReferenceEquals(_debugResumeSource, expectedStop)) ||
                 (expectedStopId is { } stopId && _completionDebugStop?.StopId != stopId))
             {
@@ -1151,6 +1184,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             _disposed = true;
+            RetirePreparedOwnedDebugInvocation();
         }
 
         await StopForDisposalAsync().ConfigureAwait(false);
@@ -1304,6 +1338,18 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
+        OwnedDebugInvocation? ownedInvocation;
+        lock (_debugSync)
+        {
+            ownedInvocation = _activeOwnedDebugInvocation;
+            if (ownedInvocation is not null && (!isLocal || !OwnsBoundInvocation(ownedInvocation, pipeline) || ownedInvocation.StopChosen ||
+                ownedInvocation.Lease is not { Completion.IsCompleted: false }))
+            {
+                eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                return;
+            }
+        }
+
         if (TrySkipPauseInfrastructureStep(eventArgs, attachedDebugger))
         {
             return;
@@ -1327,6 +1373,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             // This first native stop was requested only to hold the file through authorization.
             eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+            return;
+        }
+
+        if (ownedInvocation is { EntryPublished: false } &&
+            !SameCursorSourcePath(eventArgs.InvocationInfo.ScriptName, ownedInvocation.Request.SourcePath))
+        {
+            // Do not offer an earlier bootstrap or module-load callback as the saved script's entry stop.
+            eventArgs.ResumeAction = DebuggerResumeAction.StepInto;
             return;
         }
 
@@ -1372,6 +1426,32 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return;
             }
 
+            if (ownedInvocation is not null)
+            {
+                if (!OwnsBoundInvocation(ownedInvocation, pipeline) || ownedInvocation.Lease is not { Completion.IsCompleted: false })
+                {
+                    eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                    _debugVariableValues.Clear();
+                    return;
+                }
+
+                if (!ownedInvocation.EntryPublished && !stopInfo.CallStack.Any(frame =>
+                    frame.Index == stopInfo.ActiveFrameIndex && !frame.IsHostInfrastructure &&
+                    SameCursorSourcePath(frame.ScriptPath, ownedInvocation.Request.SourcePath) &&
+                    string.Equals(frame.DataTips?.SourceText, ownedInvocation.Request.ExpectedSavedFileText, StringComparison.Ordinal)))
+                {
+                    const string entryError = "The owned debugger could not verify its saved-script entry stop.";
+                    ownedInvocation.EntryVerificationError = entryError;
+                    eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+                    _wasStoppedInDebugger = true;
+                    _debugVariableValues.Clear();
+                    WriteEvent(writer, new ErrorReceivedEvent(entryError, DateTimeOffset.UtcNow));
+                    return;
+                }
+
+                ownedInvocation.EntryPublished = true;
+            }
+
             stopInfo = stopInfo with
             {
                 StopId = Interlocked.Increment(ref s_nextDebugStopId),
@@ -1384,9 +1464,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _completionDebugStop = stopInfo;
             _attachedStopDebugger = attachedDebugger;
             _attachedCallbackExit = attachedCallbackExit;
+            // Admission and publication are one decision; a running detach cannot slip between them.
+            WriteEvent(writer, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
         }
-
-        WriteEvent(writer, new DebuggerStoppedEvent(stopInfo, DateTimeOffset.UtcNow));
 
         DebugResumeActionKind action;
 
@@ -1697,7 +1777,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         lock (_debugSync)
         {
-            if (expectedStopId is { } stopId && (_disposed || _completionDebugStop?.StopId != stopId))
+            if (_activeOwnedDebugInvocation is not null || (expectedStopId is { } stopId && (_disposed || _completionDebugStop?.StopId != stopId)))
             {
                 return false;
             }

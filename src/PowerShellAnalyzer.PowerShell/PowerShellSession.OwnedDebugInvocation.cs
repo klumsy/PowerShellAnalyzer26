@@ -1,0 +1,195 @@
+using System.Management.Automation;
+using System.Threading.Channels;
+using PowerShellAnalyzer.Application.Models;
+using NativePowerShell = System.Management.Automation.PowerShell;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public sealed partial class PowerShellSession
+{
+    internal readonly record struct OwnedDebugIdentity(int ProcessId, Guid RunspaceId, Guid InvocationId);
+
+    internal enum OwnedDebugLeaseEnd { Detached, InvocationRetired }
+
+    // The session issues at most one current offer. Ordinary admissions and newer offers retire it.
+    private OwnedDebugInvocation? _preparedOwnedDebugInvocation; // _pipelineSync
+    // Protected by _debugSync. Binding/retirement at the execution gate also holds _pipelineSync.
+    private OwnedDebugInvocation? _activeOwnedDebugInvocation;
+
+    internal OwnedDebugInvocation? PrepareOwnedDebugInvocation(string sourcePath, string expectedSource)
+    {
+        ArgumentNullException.ThrowIfNull(sourcePath);
+        ArgumentNullException.ThrowIfNull(expectedSource);
+        if (!Path.IsPathFullyQualified(sourcePath) ||
+            !string.Equals(Path.GetExtension(sourcePath), ".ps1", StringComparison.OrdinalIgnoreCase) ||
+            (OperatingSystem.IsWindows() && sourcePath.StartsWith(@"\\", StringComparison.Ordinal)))
+        {
+            throw new ArgumentException("Choose an absolute local saved script path.", nameof(sourcePath));
+        }
+
+        var path = Path.GetFullPath(sourcePath);
+        lock (_pipelineSync)
+        {
+            if (_disposed || _executionRequests != 0)
+            {
+                return null;
+            }
+
+            RetirePreparedOwnedDebugInvocation();
+            return _preparedOwnedDebugInvocation = new OwnedDebugInvocation(this,
+                new OwnedDebugIdentity(Environment.ProcessId, _runspace.InstanceId, Guid.NewGuid()),
+                new ExecutionRequest($"& '{path.Replace("'", "''", StringComparison.Ordinal)}'", ExecutionKind.File,
+                    Path.GetFileName(path), path, AddToHistory: false, StartInDebugger: true, StepAtEntry: true,
+                    ExpectedSavedFileText: expectedSource));
+        }
+    }
+
+    internal OwnedDebugLease? TryAcquireOwnedDebugLease(OwnedDebugInvocation invocation, OwnedDebugIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(invocation);
+        lock (_pipelineSync)
+        {
+            lock (_debugSync)
+            {
+                if (_disposed || _executionRequests != 0 || !ReferenceEquals(_preparedOwnedDebugInvocation, invocation) ||
+                    invocation.Identity != identity || invocation.Lease is not null)
+                {
+                    return null;
+                }
+
+                return invocation.Lease = new OwnedDebugLease(invocation);
+            }
+        }
+    }
+
+    internal Task<ChannelReader<SessionEvent>> ExecuteOwnedDebugInvocationAsync(OwnedDebugInvocation invocation,
+        CancellationToken ownerCancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(invocation);
+        return ExecuteCoreAsync(invocation.Request, invocation, ownerCancellation);
+    }
+
+    // Called under _pipelineSync, before any wait or start in ExecuteCoreAsync.
+    private void AdmitOwnedDebugInvocation(OwnedDebugInvocation invocation)
+    {
+        lock (_debugSync)
+        {
+            if (_executionRequests != 0 || !ReferenceEquals(_preparedOwnedDebugInvocation, invocation) ||
+                invocation.Lease is not { Completion.IsCompleted: false })
+            {
+                throw new InvalidOperationException("The owned debugger invocation is not prepared with a lease.");
+            }
+
+            _preparedOwnedDebugInvocation = null;
+        }
+    }
+
+    private void RetirePreparedOwnedDebugInvocation()
+    {
+        var prepared = _preparedOwnedDebugInvocation;
+        _preparedOwnedDebugInvocation = null;
+        RetireOwnedDebugInvocation(prepared);
+    }
+
+    private void RetireOwnedDebugInvocation(OwnedDebugInvocation? invocation)
+    {
+        if (invocation is null)
+        {
+            return;
+        }
+
+        lock (_debugSync)
+        {
+            if (ReferenceEquals(_activeOwnedDebugInvocation, invocation))
+            {
+                _activeOwnedDebugInvocation = null;
+            }
+            invocation.Pipeline = null;
+            invocation.Lease?.Retire(OwnedDebugLeaseEnd.InvocationRetired);
+        }
+    }
+
+    private bool OwnsBoundInvocation(OwnedDebugInvocation invocation, NativePowerShell pipeline) =>
+        ReferenceEquals(_activeOwnedDebugInvocation, invocation) && ReferenceEquals(invocation.Pipeline, pipeline) &&
+        ReferenceEquals(_activePowerShell, pipeline);
+
+    private bool OwnsRunningInvocation(OwnedDebugLease lease) => !_disposed &&
+        lease.Invocation.Pipeline is { } pipeline && OwnsBoundInvocation(lease.Invocation, pipeline) &&
+        ReferenceEquals(lease.Invocation.Lease, lease) && !lease.Completion.IsCompleted && !lease.Invocation.StopChosen &&
+        !ReferenceEquals(_pipelineStopRequested, pipeline) && _debuggerEntry?.StopRequested != true &&
+        pipeline.InvocationStateInfo.State == PSInvocationState.Running;
+
+    private bool TryResumeOwnedDebugStop(OwnedDebugLease lease, long stopId, DebugResumeActionKind action)
+    {
+        lock (_debugSync)
+        {
+            if (stopId <= 0 || !OwnsRunningInvocation(lease) || _completionDebugStop?.StopId != stopId ||
+                _debugResumeSource?.TrySetResult(action) != true)
+            {
+                return false;
+            }
+            lease.Invocation.StopChosen = action == DebugResumeActionKind.Stop;
+            return true;
+        }
+    }
+
+    private bool TryDetachOwnedDebugLease(OwnedDebugLease lease, long? expectedStopId)
+    {
+        lock (_debugSync)
+        {
+            if (!OwnsRunningInvocation(lease))
+            {
+                return false;
+            }
+
+            // Null means running-only, not "whichever stop happens to be current".
+            if (_debugResumeSource is { } resume)
+            {
+                if (expectedStopId is not > 0 || _completionDebugStop?.StopId != expectedStopId ||
+                    !resume.TrySetResult(DebugResumeActionKind.Continue))
+                {
+                    return false;
+                }
+            }
+            else if (expectedStopId is not null)
+            {
+                return false;
+            }
+
+            lease.Retire(OwnedDebugLeaseEnd.Detached);
+            return true;
+        }
+    }
+
+    internal sealed class OwnedDebugInvocation(PowerShellSession owner, OwnedDebugIdentity identity, ExecutionRequest request)
+    {
+        internal PowerShellSession Owner { get; } = owner;
+        internal OwnedDebugIdentity Identity { get; } = identity;
+        internal ExecutionRequest Request { get; } = request;
+        internal OwnedDebugLease? Lease { get; set; }
+        internal bool EntryPublished { get; set; }
+        internal bool StopChosen { get; set; }
+        internal string? EntryVerificationError { get; set; }
+        internal NativePowerShell? Pipeline { get; set; }
+    }
+
+    internal sealed class OwnedDebugLease(OwnedDebugInvocation invocation)
+    {
+        private readonly TaskCompletionSource<OwnedDebugLeaseEnd> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal OwnedDebugInvocation Invocation { get; } = invocation;
+        // Reports retirement of control, not completion of the script or its event stream.
+        internal Task<OwnedDebugLeaseEnd> Completion => _completion.Task;
+
+        internal bool TryResume(long stopId, DebugResumeActionKind action)
+        {
+            if (!Enum.IsDefined(action))
+            {
+                throw new ArgumentOutOfRangeException(nameof(action));
+            }
+            return Invocation.Owner.TryResumeOwnedDebugStop(this, stopId, action);
+        }
+
+        internal bool TryDetach(long? expectedStopId) => Invocation.Owner.TryDetachOwnedDebugLease(this, expectedStopId);
+        internal void Retire(OwnedDebugLeaseEnd reason) => _completion.TrySetResult(reason);
+    }
+}

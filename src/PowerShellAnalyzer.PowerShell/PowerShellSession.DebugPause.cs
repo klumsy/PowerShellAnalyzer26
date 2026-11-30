@@ -30,7 +30,7 @@ public sealed partial class PowerShellSession
                 {
                     lock (_debugSync)
                     {
-                        if (_debuggerPauseRequested || _isDebuggerStopped || debugger.InBreakpoint)
+                        if (_activeOwnedDebugInvocation is not null || _debuggerPauseRequested || _isDebuggerStopped || debugger.InBreakpoint)
                         {
                             return false;
                         }
