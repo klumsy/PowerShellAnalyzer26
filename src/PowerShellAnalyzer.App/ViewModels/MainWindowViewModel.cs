@@ -2906,6 +2906,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 RefreshFileExplorerDirtyState();
             }
 
+            if ((args.PropertyName is nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.WorkingCopyPath)) &&
+                SelectedRunspace?.CurrentDebuggerStop is not null)
+            {
+                // Save As can retarget the tab without changing its text or selection.
+                RefreshDebuggerExecutionMarker();
+            }
+
             if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath) && ReferenceEquals(document, SelectedDocument))
             {
                 _fileExplorerRevealRevision++;
