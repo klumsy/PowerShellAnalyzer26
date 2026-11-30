@@ -46,7 +46,8 @@ public partial class MainWindow
             return true;
         }
 
-        if (!viewModel.Documents.Any(document => document.IsDirty))
+        if (!viewModel.Documents.Any(document => document.IsDirty) &&
+            (!viewModel.IsBreakpointWorkspaceWritePending || reason == WindowCloseReason.OSShutdown))
         {
             return false;
         }
@@ -74,8 +75,9 @@ public partial class MainWindow
                 return;
             }
 
+            await viewModel.FlushBreakpointWorkspaceAsync();
             _reviewedClose = () => ReferenceEquals(viewModel, DataContext) && !_isWorkspacePickerOpen &&
-                !viewModel.IsDocumentFileOperationInProgress && canClose();
+                !viewModel.IsDocumentFileOperationInProgress && !viewModel.IsBreakpointWorkspaceWritePending && canClose();
             if (_resumeApplicationQuit && DesktopLifetime is { } desktop)
             {
                 desktop.TryShutdown();

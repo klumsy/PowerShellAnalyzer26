@@ -57,7 +57,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ISnippetCatalog snippetCatalog,
         IWorkspaceFileService workspaceFileService,
         IXmlPresentationService xmlPresentationService,
-        string artifactRoot)
+        IBreakpointWorkspaceStore breakpointWorkspaceStore,
+        string artifactRoot,
+        bool persistBreakpoints = false)
     {
         _sessionManager = sessionManager;
         _chartProjectionService = chartProjectionService;
@@ -71,6 +73,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceFileService = workspaceFileService;
         _xmlPresentationService = xmlPresentationService;
         _artifactRoot = artifactRoot;
+        _breakpointWorkspaceStore = breakpointWorkspaceStore;
+        _persistBreakpoints = persistBreakpoints;
 
         RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, CanExecuteAgainstRunspace);
         RunDocumentCommand = new AsyncRelayCommand(RunDocumentAsync, CanExecuteAgainstDocument);
@@ -94,7 +98,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         PreviousBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(-1), CanNavigateBookmarks);
         TogglePropertyPaneCommand = new AsyncRelayCommand(TogglePropertyPaneAsync);
         StopCommand = new AsyncRelayCommand(StopAsync, () => SelectedRunspace is not null);
-        NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync);
+        NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync, () => Runspaces.Count > 0 && !_isDisposing);
         RefreshProvidersCommand = new AsyncRelayCommand(RefreshProvidersAsync, CanExecuteAgainstRunspace);
         LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         OpenHelpOnlineCommand = new AsyncRelayCommand(OpenHelpOnlineAsync, CanOpenHelpOnline);
@@ -392,6 +396,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             SelectedDocument = starterDocument;
         });
 
+        await LoadBreakpointWorkspaceAsync().ConfigureAwait(false);
         await NewRunspaceAsync().ConfigureAwait(false);
     }
 
@@ -408,6 +413,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             CancelRichOutputTimer(runspace);
             RetireResultHistory(runspace);
         }
+        await _breakpointWorkspaceWrite.ConfigureAwait(false);
         await _sessionManager.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -523,6 +529,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var name = $"runspace{Runspaces.Count + 1}";
         var session = await _sessionManager.CreateSessionAsync(name).ConfigureAwait(false);
         var runspace = new RunspaceTabViewModel(name, session);
+        var restoredBreakpoints = await RestoreBreakpointWorkspaceSlotAsync(name, session).ConfigureAwait(false);
         runspace.GroupedResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, Array.Empty<ResultTreeNodeViewModel>());
         runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
         runspace.ChartTypeChanged += (_, _) => RefreshChartVisuals(runspace);
@@ -627,8 +634,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             hierarchy.RowExpanded += (_, args) => LoadHierarchyBranch(runspace, args.Row.Model);
             TrackResultSelection(runspace, hierarchy, ResultExplorerMode.Hierarchical);
             runspace.HierarchicalResultsTreeSource = hierarchy;
+            ApplyRestoredBreakpointWorkspace(runspace, restoredBreakpoints);
             Runspaces.Add(runspace);
             SelectedRunspace = runspace;
+            NewRunspaceCommand.NotifyCanExecuteChanged();
         });
 
         await RefreshProvidersAsync().ConfigureAwait(false);
@@ -2734,7 +2743,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 RevertSelectedDocumentCommand.NotifyCanExecuteChanged();
             }
-            if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath))
+            if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath) ||
+                (args.PropertyName == nameof(DocumentTabViewModel.IsDirty) && !document.IsDirty))
             {
                 RefreshDocumentBreakpointPaths(document);
             }

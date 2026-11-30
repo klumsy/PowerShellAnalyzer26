@@ -121,6 +121,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ObservableCollection<string> ActiveBreakpoints { get; } = [];
 
     public ObservableCollection<BreakpointViewModel> Breakpoints { get; } = [];
+
+    private string _breakpointWorkspaceStatusText = string.Empty;
+    public string BreakpointWorkspaceStatusText
+    {
+        get => _breakpointWorkspaceStatusText;
+        internal set => SetProperty(ref _breakpointWorkspaceStatusText, value);
+    }
     internal Dictionary<int, TrackedSourceBreakpoint> SourceBreakpointAnchors { get; } = [];
 
     internal DebugStopInfo? CurrentDebuggerStop { get; set; }

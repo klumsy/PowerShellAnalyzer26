@@ -21,7 +21,7 @@ internal static class UiTestHost
     public static async Task<UiShellHandle> LaunchMainWindowAsync(
         string? artifactRoot = null, Action<IServiceCollection>? configureServices = null,
         IWorkspacePathPicker? workspacePicker = null, IWorkspaceDocumentDialog? workspaceDocumentDialog = null,
-        IClassicDesktopStyleApplicationLifetime? desktopLifetime = null)
+        IClassicDesktopStyleApplicationLifetime? desktopLifetime = null, bool persistBreakpoints = false)
     {
         var contentRoot = TestPaths.FindRepoRoot();
         var host = Host.CreateDefaultBuilder()
@@ -38,7 +38,7 @@ internal static class UiTestHost
 
         PowerShellAnalyzer.App.App.Services = host.Services;
         var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
-            host.Services, artifactRoot ?? Path.Combine(contentRoot, "Agentworking"));
+            host.Services, artifactRoot ?? Path.Combine(contentRoot, "Agentworking"), persistBreakpoints);
         var window = new MainWindow(workspacePicker, workspaceDocumentDialog) { DesktopLifetime = desktopLifetime };
         window.Width = 1440;
         window.Height = 960;

@@ -22,7 +22,7 @@ public sealed class BreakpointViewModel : ViewModelBase
     {
         BreakpointKind.Command => _target ?? "(unknown command)",
         BreakpointKind.Variable => FormatVariableName(_target),
-        _ => IsUnbound ? "Unbound line" : $"Line {Location}"
+        _ => IsUnbound && _nativeLine > 0 ? $"Saved line {_nativeLine}" : IsUnbound ? "Unbound line" : $"Line {Location}"
     };
 
     public string KindLabel => Kind switch
@@ -33,7 +33,8 @@ public sealed class BreakpointViewModel : ViewModelBase
     };
 
     public string ScopeLabel => string.IsNullOrWhiteSpace(Path) ? "Runspace-wide" : FileName;
-    public string ScopeDetails => string.IsNullOrWhiteSpace(Path) ? "Applies throughout this runspace." : Path;
+    public string ScopeDetails => IsUnbound ? Path + "\nSource line could not be verified. This breakpoint is inactive."
+        : string.IsNullOrWhiteSpace(Path) ? "Applies throughout this runspace." : Path;
 
     private int _hitCount;
     public int HitCount => _hitCount;
@@ -44,6 +45,7 @@ public sealed class BreakpointViewModel : ViewModelBase
     public string FileName => System.IO.Path.GetFileName(Path);
 
     private int _line;
+    private int _nativeLine;
     public int Line => _line;
 
     private int _column;
@@ -57,6 +59,7 @@ public sealed class BreakpointViewModel : ViewModelBase
 
     private bool _isUnbound;
     public bool IsUnbound => _isUnbound;
+    public bool IsBoundEnabled => Enabled && !IsUnbound;
 
     private string? _condition;
     private bool _hasCustomAction;
@@ -99,12 +102,16 @@ public sealed class BreakpointViewModel : ViewModelBase
             OnPropertyChanged(nameof(ScopeDetails));
         }
         var locationChanged = SetProperty(ref _line, displayLine, nameof(Line));
+        locationChanged |= _nativeLine != breakpoint.Line;
+        _nativeLine = breakpoint.Line;
         locationChanged |= SetProperty(ref _column, breakpoint.Column, nameof(Column));
         locationChanged |= SetProperty(ref _isUnbound, unbound, nameof(IsUnbound));
         if (locationChanged)
         {
             OnPropertyChanged(nameof(Location));
             OnPropertyChanged(nameof(CanNavigate));
+            OnPropertyChanged(nameof(ScopeDetails));
+            OnPropertyChanged(nameof(IsBoundEnabled));
         }
         if (locationChanged || kindChanged)
         {
@@ -154,6 +161,7 @@ public sealed class BreakpointViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(State));
                 OnPropertyChanged(nameof(ToggleEnabledLabel));
+                OnPropertyChanged(nameof(IsBoundEnabled));
             }
         }
     }

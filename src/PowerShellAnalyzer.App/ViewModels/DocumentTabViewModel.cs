@@ -74,13 +74,13 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         {
             var previous = _text;
             _text = value;
-            SourceTextEdited?.Invoke(previous, value, edits);
-            OnPropertyChanged(nameof(Text));
             if (!IsDirty)
             {
                 IsDirty = true;
             }
 
+            SourceTextEdited?.Invoke(previous, value, edits);
+            OnPropertyChanged(nameof(Text));
             OnPropertyChanged(nameof(DisplayTitle));
         }
     }

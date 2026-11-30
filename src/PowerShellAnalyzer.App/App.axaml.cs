@@ -32,7 +32,7 @@ public partial class App : Avalonia.Application
             var artifactRoot = string.IsNullOrWhiteSpace(localData)
                 ? Directory.CreateTempSubdirectory("PowerShellAnalyzer26-").FullName
                 : Path.Combine(localData, "PowerShellAnalyzer26");
-            var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(Services, artifactRoot);
+            var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(Services, artifactRoot, true);
 
             desktop.MainWindow = new MainWindow
             {

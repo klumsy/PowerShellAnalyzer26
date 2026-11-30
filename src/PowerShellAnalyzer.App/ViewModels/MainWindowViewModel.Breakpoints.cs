@@ -359,6 +359,8 @@ public sealed partial class MainWindowViewModel
         {
             ApplyBreakpointLinesToDocuments(rows);
         }
+
+        UpdateBreakpointWorkspace(runspace, breakpoints.Select(static entry => entry.Native));
     }
 
     private void ApplyBreakpointLinesToDocuments(IReadOnlyList<BreakpointViewModel> breakpoints)
