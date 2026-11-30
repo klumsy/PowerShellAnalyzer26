@@ -7,7 +7,8 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private readonly Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> _find;
     private readonly Func<bool> _isCurrent;
     private readonly Func<IReadOnlyList<WorkspaceTextBuffer>> _captureOpenBuffers;
-    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>> _open;
+    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? _open;
+    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<string?>>? _preview;
     private CancellationTokenSource? _search;
     private CancellationTokenSource? _opening;
     private string _query = string.Empty;
@@ -15,11 +16,14 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private bool _hasSearched;
     private string _status;
     private WorkspaceTextMatch? _selectedMatch;
+    private WorkspaceTextSearchPreview? _previewSnapshot;
     private IReadOnlyList<WorkspaceTextMatch> _matches = [];
 
     internal WorkspaceTextSearchViewModel(string root, string? folder,
         Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> find, Func<bool> isCurrent,
-        Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers, Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>> open)
+        Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers,
+        Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? open,
+        Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<string?>>? preview)
     {
         Root = root;
         Folder = folder;
@@ -31,6 +35,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         _isCurrent = isCurrent;
         _captureOpenBuffers = captureOpenBuffers;
         _open = open;
+        _preview = preview;
     }
 
     public string Root { get; }
@@ -38,6 +43,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private string ScopeKind => Folder is null ? "workspace" : "folder";
     public string Title => Folder is null ? "Find in Files" : "Find in Folder";
     public string Heading => $"Search {ScopeKind} contents";
+    public string MatchAction => Folder is null ? "Go to Match" : "Preview Match";
     public string ScopePath { get; }
     public string ScopeName { get; }
     public string Query
@@ -63,11 +69,21 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedMatch, value))
             {
+                Preview = null;
                 RetireOpen();
                 OnPropertyChanged(nameof(CanOpen));
             }
         }
     }
+    public WorkspaceTextSearchPreview? Preview
+    {
+        get => _previewSnapshot;
+        private set
+        {
+            if (SetProperty(ref _previewSnapshot, value)) OnPropertyChanged(nameof(HasPreview));
+        }
+    }
+    public bool HasPreview => Preview is not null;
     public IReadOnlyList<WorkspaceTextMatch> Matches
     {
         get => _matches;
@@ -132,7 +148,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         bool Ready() => ReferenceEquals(_search, request) && !request.IsCancellationRequested && IsCurrent;
     }
 
-    internal async Task<WorkspaceTextSearchActivation?> OpenSelectedAsync(CancellationToken lifetime)
+    internal async Task<WorkspaceTextSearchAction?> OpenSelectedAsync(CancellationToken lifetime)
     {
         if (!IsCurrent || lifetime.IsCancellationRequested || !CanOpen || SelectedMatch is not { } match)
         {
@@ -142,12 +158,26 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         var resultSet = Matches;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         _opening = request;
+        Preview = null;
         OnPropertyChanged(nameof(CanOpen));
         OnPropertyChanged(nameof(CanSearch));
         try
         {
-            if (await _open(match, RequestIsCurrent, request.Token) is { } document && RequestIsCurrent())
-                return new(match, document, document.SourcePath);
+            if (Folder is not null)
+            {
+                var text = await _preview!(match, RequestIsCurrent, request.Token);
+                if (RequestIsCurrent() && text is not null && match.LocateIn(text) is { } offset)
+                {
+                    var preview = WorkspaceTextSearchPreview.Create(match, text, offset);
+                    Preview = preview;
+                    Status = "Read-only snapshot. No file was opened.";
+                    return new(null, preview);
+                }
+            }
+            else if (await _open!(match, RequestIsCurrent, request.Token) is { } document && RequestIsCurrent())
+            {
+                return new(new(match, document, document.SourcePath), null);
+            }
             if (RequestIsCurrent()) Status = "That line changed or is unavailable. Search again to update the results.";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -155,7 +185,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            if (RequestIsCurrent()) Status = $"Could not open the match. {error.Message}";
+            if (RequestIsCurrent()) Status = $"Could not {(Folder is null ? "open" : "preview")} the match. {error.Message}";
         }
         finally
         {
@@ -178,6 +208,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         _search = null;
         old?.Cancel();
         RetireOpen();
+        Preview = null;
         _hasSearched = false;
         SelectedMatch = null;
         Matches = [];
@@ -195,3 +226,17 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
 }
 
 internal sealed record WorkspaceTextSearchActivation(WorkspaceTextMatch Match, DocumentTabViewModel Document, string? SourcePath);
+internal sealed record WorkspaceTextSearchAction(WorkspaceTextSearchActivation? Activation, WorkspaceTextSearchPreview? Preview);
+
+public sealed record WorkspaceTextSearchPreview(string Location, string Text, int MatchStart, int MatchLength)
+{
+    internal static WorkspaceTextSearchPreview Create(WorkspaceTextMatch match, string text, int offset)
+    {
+        const int context = 600;
+        var start = Math.Max(0, offset - context);
+        var end = Math.Min(text.Length, offset + match.MatchedText.Length + context);
+        if (start > 0 && char.IsLowSurrogate(text[start])) start--;
+        if (end < text.Length && char.IsLowSurrogate(text[end])) end++;
+        return new(match.Location, text[start..end], offset - start, match.MatchedText.Length);
+    }
+}

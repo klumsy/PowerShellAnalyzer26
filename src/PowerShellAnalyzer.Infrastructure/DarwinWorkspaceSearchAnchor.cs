@@ -16,6 +16,7 @@ internal sealed class DarwinWorkspaceSearchAnchor(
     private const int PathMax = 1024;
     private const int TypeMask = 0xf000;
     private const int RegularFile = 0x8000;
+    private const int CaseSensitive = 11; // _PC_CASE_SENSITIVE
     private const byte DirectoryEntry = 4;
     private const byte RegularEntry = 8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -68,30 +69,51 @@ internal sealed class DarwinWorkspaceSearchAnchor(
 
     internal string GetCanonicalPath(string relative) => Path.Combine(canonicalRoot, relative);
 
-    internal FileStream? OpenRead(string relative, CancellationToken token)
+    internal FileStream? OpenRead(string relative, CancellationToken token, out FileWitness witness, out SafeFileHandle? retainedParent)
     {
-        using var parent = OpenDirectory(Path.GetDirectoryName(relative) ?? string.Empty, token);
-        if (parent.IsInvalid) return null;
-        var file = OpenAt(parent, Path.GetFileName(relative), flags: 0);
+        witness = default;
+        retainedParent = null;
+        var parent = OpenDirectory(Path.GetDirectoryName(relative) ?? string.Empty, token);
         try
         {
-            if (GetStat(file) is not { } attributes || (attributes.Mode & TypeMask) != RegularFile) return null;
-            var stream = new FileStream(file, FileAccess.Read);
-            file = null!;
-            return stream;
+            if (GetStat(parent) is not { } directory) return null;
+            var file = OpenAt(parent, Path.GetFileName(relative), flags: 0);
+            try
+            {
+                if (GetStat(file) is not { } attributes || (attributes.Mode & TypeMask) != RegularFile) return null;
+                witness = new(new(attributes.Identity, directory.Identity), FPathConf(parent, CaseSensitive) == 0);
+                var stream = new FileStream(file, FileAccess.Read);
+                retainedParent = parent;
+                parent = null!;
+                file = null!;
+                return stream;
+            }
+            finally
+            {
+                file?.Dispose();
+            }
         }
         finally
         {
-            file?.Dispose();
+            parent?.Dispose();
         }
     }
 
-    internal bool IsVisibleFile(FileStream stream, string relative)
+    internal FileWitness? ProbeFile(string relative, CancellationToken token)
     {
-        if (GetStat(stream.SafeFileHandle) is not { } original) return false;
+        using var stream = OpenRead(relative, token, out var witness, out var retainedParent);
+        using var parent = retainedParent;
+        return stream is not null && IsVisibleFile(relative, witness) ? witness : null;
+    }
+
+    internal bool IsVisibleFile(string relative, FileWitness witness)
+    {
         // The bytes came from the relative open. Only publish a path that still identifies that file.
-        using var visible = OpenPath(GetCanonicalPath(relative), NoSymlinksInPath);
-        return GetStat(visible)?.Identity == original.Identity;
+        var path = GetCanonicalPath(relative);
+        using var parent = OpenPath(Path.GetDirectoryName(path)!, DirectoryFlag | NoSymlinksInPath);
+        if (GetStat(parent)?.Identity != witness.Identity.Parent) return false;
+        using var visible = OpenPath(path, NoSymlinksInPath);
+        return GetStat(visible)?.Identity == witness.Identity.File;
     }
 
     internal WorkspaceFileSnapshot Scan(string folder, Func<string, bool> includeDirectory, Func<string, bool> includeFile,
@@ -217,6 +239,8 @@ internal sealed class DarwinWorkspaceSearchAnchor(
         !handle.IsInvalid && FStat(handle, out var stat) == 0 ? stat : null;
 
     internal readonly record struct FileId(int Device, ulong Inode);
+    internal sealed record DarwinFileIdentity(FileId File, FileId Parent) : WorkspaceSearchFileIdentity;
+    internal readonly record struct FileWitness(DarwinFileIdentity Identity, bool CaseInsensitive);
 
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private struct DarwinStat
@@ -235,6 +259,8 @@ internal sealed class DarwinWorkspaceSearchAnchor(
     private static extern int NativeOpenAt(SafeFileHandle parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
     [DllImport("libc", EntryPoint = "fstat")]
     private static extern int FStat(SafeFileHandle fd, out DarwinStat stat);
+    [DllImport("libc", EntryPoint = "fpathconf")]
+    private static extern long FPathConf(SafeFileHandle fd, int name);
     [DllImport("libc", EntryPoint = "fdopendir")]
     private static extern IntPtr FdOpenDir(SafeFileHandle fd);
     [DllImport("libc", EntryPoint = "readdir", SetLastError = true)]

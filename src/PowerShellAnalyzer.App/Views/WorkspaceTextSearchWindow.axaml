@@ -6,7 +6,7 @@
         x:DataType="vm:WorkspaceTextSearchViewModel"
         Title="{Binding Title}" Width="620" Height="390" MinWidth="430" MinHeight="280"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
       <TextBlock Text="{Binding Heading}" FontSize="14" FontWeight="SemiBold"/>
       <TextBlock Grid.Column="1" Text="{Binding ScopeName}" VerticalAlignment="Center"
@@ -46,11 +46,19 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="3" IsVisible="{Binding HasPreview}" RowDefinitions="Auto,Auto" RowSpacing="3">
+      <TextBlock Text="{Binding Preview.Location}" FontSize="11" TextTrimming="LeadingCharacterEllipsis"/>
+      <TextBox x:Name="WorkspaceSearchPreview" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+               MinHeight="38" MaxHeight="84" TextWrapping="Wrap"
+               FontFamily="Consolas, Menlo, Monaco, monospace" FontSize="11"
+               AutomationProperties.Name="Read-only match snapshot"
+               Text="{Binding Preview.Text, Mode=OneWay}"/>
+    </Grid>
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
       <TextBlock x:Name="WorkspaceSearchStatus" Text="{Binding Status}" VerticalAlignment="Center"
                  FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                  ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite"/>
-      <Button x:Name="WorkspaceSearchOpenButton" Grid.Column="1" Classes="workbench toolbar" Content="Go to Match"
+      <Button x:Name="WorkspaceSearchOpenButton" Grid.Column="1" Classes="workbench toolbar" Content="{Binding MatchAction}"
               IsEnabled="{Binding CanOpen}" Click="OnOpenClick"/>
       <Button Grid.Column="2" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
     </Grid>

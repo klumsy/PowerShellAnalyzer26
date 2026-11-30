@@ -17,7 +17,8 @@ public sealed partial class MainWindowViewModel
         if (folder is not null && (row is null || anchor is null)) return null;
         var captured = new Dictionary<WorkspaceTextBuffer, DocumentTabViewModel>(ReferenceEqualityComparer.Instance);
         var scopePath = folder?.FullPath;
-        return new WorkspaceTextSearchViewModel(root, scopePath, FindAsync, IsCurrent, CaptureOpenBuffers, OpenAsync);
+        return new WorkspaceTextSearchViewModel(root, scopePath, FindAsync, IsCurrent, CaptureOpenBuffers,
+            anchor is null ? OpenAsync : null, anchor is not null ? PreviewAsync : null);
 
         bool IsCurrent() => !_isDisposing && root == WorkspaceFolderPath &&
             workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && row?.IsCurrent() != false &&
@@ -43,42 +44,6 @@ public sealed partial class MainWindowViewModel
         {
             DocumentTabViewModel? selected = null;
             int? offset = null;
-            if (anchor is not null)
-            {
-                var source = await anchor.ReadSourceAsync(scopePath!, match.FullPath, token);
-                if (source is null || !isRequestCurrent()) return null;
-                var candidates = FindFolderTabs(match.FullPath, source.CanonicalPath);
-                if (candidates.Length > 1) return null;
-                var existing = candidates.SingleOrDefault();
-                var path = source.CanonicalPath;
-                // Never select or silently rebind an existing alias-backed tab.
-                if (existing is not null && !PathsEqual(existing.SourcePath, path)) return null;
-                if (!await OpenDocumentFromPathAsync(path, token, CanApplyScoped,
-                        text => (offset = match.LocateIn(text)) is not null, SelectMatch,
-                        _ => Task.FromResult<string?>(source.Text)))
-                {
-                    return null;
-                }
-                return selected;
-
-                bool CanApplyScoped()
-                {
-                    if (!isRequestCurrent()) return false;
-                    var current = FindFolderTabs(match.FullPath, source.CanonicalPath);
-                    if (existing is null) return !match.FromOpenBuffer && current.Length == 0;
-                    if (current.Length != 1 || !ReferenceEquals(current[0], existing) || !PathsEqual(existing.SourcePath, path) ||
-                        !string.Equals(existing.LastSavedText, source.Text, StringComparison.Ordinal))
-                    {
-                        return false;
-                    }
-                    return match.OpenBuffer is { } buffer
-                        ? captured.TryGetValue(buffer, out var original) && ReferenceEquals(original, existing) &&
-                            PathsEqual(buffer.FullPath, path) && buffer.IsDirty == existing.IsDirty &&
-                            string.Equals(buffer.Text, existing.Text, StringComparison.Ordinal)
-                        : !match.FromOpenBuffer && string.Equals(existing.Text, source.Text, StringComparison.Ordinal);
-                }
-            }
-
             // A closed buffer can never be replaced by whatever is currently on disk.
             return await OpenDocumentFromPathAsync(match.FullPath, token,
                 () => IsCurrent() && isRequestCurrent() && (!match.FromOpenBuffer || Documents.Any(document => PathsEqual(document.SourcePath, match.FullPath))),
@@ -95,7 +60,18 @@ public sealed partial class MainWindowViewModel
             }
         }
 
-        DocumentTabViewModel[] FindFolderTabs(string logical, string canonical) => Documents.Where(document =>
-            PathsEqual(document.SourcePath, logical) || PathsEqual(document.SourcePath, canonical)).ToArray();
+        async Task<string?> PreviewAsync(WorkspaceTextMatch match, Func<bool> isRequestCurrent, CancellationToken token)
+        {
+            // The path may be rebound between a successful native read and this UI continuation.
+            // Only preview the captured bytes; never give a scoped result an editor/Save target.
+            var source = await anchor!.ReadSourceAsync(scopePath!, match.FullPath, token);
+            if (source is null || !isRequestCurrent() || match.Identity != source.Identity) return null;
+            if (!match.FromOpenBuffer) return source.Text;
+
+            return match.OpenBuffer is { } buffer && captured.TryGetValue(buffer, out var document) &&
+                Documents.Contains(document) && PathsEqual(document.SourcePath, buffer.FullPath) &&
+                document.IsDirty == buffer.IsDirty && document.LastSavedText == source.Text && document.Text == buffer.Text
+                ? buffer.Text : null;
+        }
     }
 }

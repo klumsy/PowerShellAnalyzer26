@@ -5,11 +5,11 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using AvaloniaEdit;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -18,7 +18,7 @@ public sealed class ExplorerFindInFolderUiTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task DirectoryMenuFindsOnlyDescendantsAndOpensTheExactMatch(bool pointer)
+    public async Task DirectoryMenuFindsOnlyDescendantsAndPreviewsTheExactMatch(bool pointer)
     {
         if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
 
@@ -39,7 +39,8 @@ public sealed class ExplorerFindInFolderUiTests
         var draft = vm.SelectedDocument!;
         draft.Text = "# dirty only needle";
         await vm.OpenDocumentFromPathAsync(sibling, token);
-        vm.SelectedDocument!.Text = "# sibling buffer needle";
+        var selectedBeforeSearch = vm.SelectedDocument!;
+        selectedBeforeSearch.Text = "# sibling buffer needle";
 
         var scripts = Assert.Single(vm.FileExplorerItems);
         await vm.ActivateFileExplorerItemAsync(scripts);
@@ -57,10 +58,6 @@ public sealed class ExplorerFindInFolderUiTests
             match => Assert.Equal((nested, "nested/match.ps1", "# disk needle", false),
                 (match.FullPath, match.RelativePath, match.SourceLine, match.FromDraft)));
         Assert.False(Assert.IsType<FileExplorerItemViewModel>(row.DataContext).IsExpanded);
-        var capture = await UiTestHost.CaptureAsync(search,
-            pointer ? "explorer-find-in-folder-pointer-700.png" : "explorer-find-in-folder-keyboard-700.png", shell.ContentRoot);
-        Assert.True(File.Exists(capture));
-
         if (pointer)
         {
             Click(UiTestHost.FindRequiredDescendant<Button>(search, "WorkspaceSearchOpenButton"), MouseButton.Left);
@@ -71,13 +68,13 @@ public sealed class ExplorerFindInFolderUiTests
             Press(search, Key.Enter, PhysicalKey.Enter);
         }
 
-        var expected = pointer ? draftPath : nested;
-        TextEditor? active = null;
-        await UiTestHost.WaitForAsync(() => !search.IsVisible && vm.SelectedDocument?.SourcePath == expected &&
-            (active = host.GetVisualDescendants().OfType<TextEditor>().SingleOrDefault(editor =>
-                editor.IsEffectivelyVisible && editor.TextArea.IsFocused && editor.SelectedText == "needle")) is not null);
-        var location = active!.Document.GetLocation(active.SelectionStart);
-        Assert.Equal((pointer ? 1 : 2, pointer ? 14 : 8), (location.Line, location.Column));
+        var expected = pointer ? "# dirty only needle" : "# header\r\n# disk needle";
+        await WaitForPreviewAsync(search, expected, "needle");
+        var capture = await UiTestHost.CaptureAsync(search,
+            pointer ? "explorer-find-in-folder-preview-pointer-700.png" : "explorer-find-in-folder-preview-keyboard-700.png", shell.ContentRoot);
+        Assert.True(File.Exists(capture));
+        Assert.Same(selectedBeforeSearch, vm.SelectedDocument);
+        Assert.DoesNotContain(vm.Documents, document => document.SourcePath == nested);
         Assert.Same(draft, vm.Documents.Single(document => document.SourcePath == draftPath));
         Assert.Equal("# on disk", await File.ReadAllTextAsync(draftPath, token));
     }
@@ -230,7 +227,7 @@ public sealed class ExplorerFindInFolderUiTests
         if (pivotAfterResults)
         {
             Press(search, Key.Enter, PhysicalKey.Enter);
-            await WaitForStatusAsync(search, "Could not open the match.");
+            await WaitForStatusAsync(search, "Could not preview the match.");
         }
         else
         {
@@ -248,7 +245,7 @@ public sealed class ExplorerFindInFolderUiTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AliasedWorkspaceCreatesCanonicalTabsButNeverReusesAnAliasBoundTab(bool alreadyOpen)
+    public async Task AliasedWorkspacePreviewsOnlyVerifiedDiskBytesAndNeverCreatesOrReusesATab(bool alreadyOpen)
     {
         if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
 
@@ -268,6 +265,7 @@ public sealed class ExplorerFindInFolderUiTests
         if (alreadyOpen)
         {
             await vm.OpenDocumentFromPathAsync(logicalFile, token);
+            vm.SelectedDocument!.Text = "# needle\n# alias-bound draft";
             vm.SelectedDocument = original;
         }
 
@@ -275,21 +273,10 @@ public sealed class ExplorerFindInFolderUiTests
         Submit(search, "needle");
         await UiTestHost.WaitForAsync(() => Results(search).SelectedItem is WorkspaceTextMatch { FromOpenBuffer: false });
         Press(search, Key.Enter, PhysicalKey.Enter);
-        if (alreadyOpen)
-        {
-            await WaitForStatusAsync(search, "That line changed");
-            Assert.Same(original, vm.SelectedDocument);
-            Assert.Contains(vm.Documents, document => document.SourcePath == logicalFile);
-            Assert.DoesNotContain(vm.Documents, document => document.SourcePath == canonical);
-        }
-        else
-        {
-            await UiTestHost.WaitForAsync(() => !search.IsVisible && vm.SelectedDocument?.SourcePath == canonical);
-            File.Delete(alias);
-            Directory.CreateSymbolicLink(alias, Path.Combine(files.Root, "B"));
-            Assert.Equal("# needle\n# belongs to A", await File.ReadAllTextAsync(vm.SelectedDocument!.SourcePath!, token));
-            Assert.Equal("# needle\n# belongs to B", await File.ReadAllTextAsync(logicalFile, token));
-        }
+        await WaitForPreviewAsync(search, "# needle\n# belongs to A", "needle");
+        Assert.Same(original, vm.SelectedDocument);
+        Assert.Equal(alreadyOpen ? 2 : 1, vm.Documents.Count);
+        Assert.DoesNotContain(vm.Documents, document => document.SourcePath == canonical);
     }
 
     [AvaloniaTheory]
@@ -317,7 +304,10 @@ public sealed class ExplorerFindInFolderUiTests
         Assert.Equal(changeAfterResults, Assert.IsType<WorkspaceTextMatch>(Results(search).SelectedItem).FromOpenBuffer);
         if (changeAfterResults) files.Write("target/match.ps1", "# needle\n# external edit");
         Press(search, Key.Enter, PhysicalKey.Enter);
-        await WaitForStatusAsync(search, "That line changed");
+        if (changeAfterResults)
+            await WaitForStatusAsync(search, "That line changed");
+        else
+            await WaitForPreviewAsync(search, "# needle\n# external edit", "needle");
         Assert.True(search.IsVisible);
         Assert.Same(original, vm.SelectedDocument);
         Assert.Equal(2, vm.Documents.Count);
@@ -361,8 +351,127 @@ public sealed class ExplorerFindInFolderUiTests
         Assert.Same(original, Assert.Single(vm.Documents));
         Assert.False(UiTestHost.FindRequiredDescendant<Button>(search, "WorkspaceSearchOpenButton").IsEnabled);
         service.Reads[1].Completion.SetResult("# new");
-        await UiTestHost.WaitForAsync(() => !search.IsVisible && vm.SelectedDocument?.SourcePath == file);
-        Assert.Equal("# new", vm.SelectedDocument!.Text);
+        await WaitForPreviewAsync(search, "# new", "new");
+        Assert.Same(original, Assert.Single(vm.Documents));
+        Assert.Same(original, vm.SelectedDocument);
+    }
+
+    [AvaloniaFact]
+    public async Task CaseOnlyRenameUsesOneVerifiedDirtyBufferAndNeverCreatesADuplicateTab()
+    {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        var file = files.Write("target/Station.ps1", "# disk needle");
+        var renamed = Path.Combine(Path.GetDirectoryName(file)!, "station.ps1");
+        if (!File.Exists(renamed)) return; // This is the case-insensitive volume regression.
+
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(file, token);
+        var draft = vm.SelectedDocument!;
+        draft.Text = "# draft needle";
+        vm.SelectedDocument = original;
+
+        // A two-hop rename preserves the inode and also works with File.Move's no-replace check.
+        var staged = file + ".rename";
+        File.Move(file, staged);
+        File.Move(staged, renamed);
+        Assert.Equal(renamed, Assert.Single(Directory.GetFiles(Path.GetDirectoryName(file)!)));
+        Assert.True(File.Exists(file));
+
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, Path.GetDirectoryName(file)!));
+        Submit(search, "needle");
+        await UiTestHost.WaitForAsync(() => Results(search).ItemCount > 0);
+        var match = Assert.Single(Results(search).Items.Cast<WorkspaceTextMatch>());
+        Assert.Equal((renamed, "# draft needle", true), (match.FullPath, match.SourceLine, match.FromDraft));
+        Assert.NotNull(match.Identity);
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        await WaitForPreviewAsync(search, "# draft needle", "needle");
+        Assert.Equal(2, vm.Documents.Count);
+        Assert.Same(original, vm.SelectedDocument);
+        Assert.Same(draft, vm.Documents.Single(document => document.SourcePath == file));
+        Assert.True(draft.IsDirty);
+        Assert.Equal("# disk needle", await File.ReadAllTextAsync(renamed, token));
+    }
+
+    [AvaloniaFact]
+    public async Task RetainedNativeReplyAfterParentRedirectCanOnlyProduceAReadOnlySnapshot()
+    {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+
+        const string originalText = "# needle\n# owned source";
+        const string outsideText = "# needle\n# outside source";
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        using var outside = new Folders();
+        var file = files.Write("target/nested/match.ps1", originalText);
+        var external = outside.Write("match.ps1", outsideText);
+        var nested = Path.GetDirectoryName(file)!;
+        var folder = Path.GetDirectoryName(nested)!;
+        var service = new RetainedReplySearch();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceTextSearch>(service));
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(files.Root, token);
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, folder));
+        Submit(search, "needle");
+        await UiTestHost.WaitForAsync(() => Results(search).SelectedItem is WorkspaceTextMatch);
+        var match = Assert.IsType<WorkspaceTextMatch>(Results(search).SelectedItem);
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        var captured = await service.Captured.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        Assert.NotNull(captured);
+        Assert.NotNull(captured.Identity);
+        Assert.Equal(match.Identity, captured.Identity);
+        Assert.Equal(originalText, captured.Text);
+
+        Directory.Move(nested, Path.Combine(files.Root, "parked"));
+        Directory.CreateSymbolicLink(nested, outside.Root);
+        Assert.Equal(outsideText, await File.ReadAllTextAsync(file, token));
+        service.Release.TrySetResult();
+        var preview = await WaitForPreviewAsync(search, originalText, "needle");
+        search.KeyTextInput("attempted edit");
+        Assert.Equal(originalText, preview.Text);
+        Assert.Same(original, Assert.Single(vm.Documents));
+        Assert.Same(original, vm.SelectedDocument);
+        Assert.Equal(outsideText, await File.ReadAllTextAsync(external, token));
+    }
+
+    [AvaloniaFact]
+    public async Task SameTextAtTheSamePathDoesNotPreviewAReplacementFile()
+    {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+
+        const string text = "# needle";
+        var token = TestContext.Current.CancellationToken;
+        using var files = new Folders();
+        var file = files.Write("target/match.ps1", text);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(files.Root, token);
+        var search = await OpenFolderSearchAsync(shell.Window, await WaitForRowAsync(shell.Window, Path.GetDirectoryName(file)!));
+        Submit(search, "needle");
+        await UiTestHost.WaitForAsync(() => Results(search).SelectedItem is WorkspaceTextMatch { Identity: not null });
+        File.Move(file, Path.Combine(files.Root, "parked.ps1"));
+        files.Write("target/match.ps1", text);
+        Press(search, Key.Enter, PhysicalKey.Enter);
+        await WaitForStatusAsync(search, "That line changed");
+        Assert.False(Assert.IsType<WorkspaceTextSearchViewModel>(search.DataContext).HasPreview);
+        Assert.Same(original, Assert.Single(vm.Documents));
+    }
+
+    private static async Task<TextBox> WaitForPreviewAsync(Window search, string text, string selected)
+    {
+        var preview = UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchPreview");
+        await UiTestHost.WaitForAsync(() => search.IsVisible && preview.IsEffectivelyVisible && preview.IsFocused &&
+            preview.Text == text && preview.SelectedText == selected);
+        Assert.True(preview.IsReadOnly);
+        return preview;
     }
 
     [AvaloniaFact]
@@ -504,7 +613,7 @@ public sealed class ExplorerFindInFolderUiTests
             {
                 var read = new Read(root, filePath, cancellationToken);
                 owner.Reads.Add(read);
-                return await read.Completion.Task is { } text ? new(filePath, text) : null;
+                return await read.Completion.Task is { } text ? new(text, new GatedFileIdentity(filePath)) : null;
             }
 
             public void Dispose() { }
@@ -514,12 +623,47 @@ public sealed class ExplorerFindInFolderUiTests
         {
             public TaskCompletionSource<WorkspaceTextSearchResults> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public void Complete() => Completion.SetResult(new(
-                [new(Path, "match.ps1", 1, 3, "# " + Query, "# ", Query, "", false)], false, false, 0));
+                [new(Path, "match.ps1", 1, 3, "# " + Query, "# ", Query, "", false, Identity: new GatedFileIdentity(Path))],
+                false, false, 0));
         }
 
         public sealed record Read(string Root, string Path, CancellationToken Token)
         {
             public TaskCompletionSource<string?> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    private sealed record GatedFileIdentity(string Path) : WorkspaceSearchFileIdentity;
+
+    private sealed class RetainedReplySearch : IWorkspaceTextSearch
+    {
+        private readonly WorkspaceTextSearch _inner = new();
+        internal TaskCompletionSource<WorkspaceFolderTextSource?> Captured { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public async Task<IWorkspaceFolderSearchRoot?> CaptureFolderSearchRootAsync(string root, CancellationToken cancellationToken) =>
+            await _inner.CaptureFolderSearchRootAsync(root, cancellationToken) is { } anchor ? new DelayedAnchor(this, anchor) : null;
+
+        private sealed class DelayedAnchor(RetainedReplySearch owner, IWorkspaceFolderSearchRoot anchor) : IWorkspaceFolderSearchRoot
+        {
+            public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
+                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) =>
+                anchor.FindAsync(folder, query, matchCase, openBuffers, cancellationToken);
+
+            public async Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string path, CancellationToken cancellationToken)
+            {
+                var snapshot = await anchor.ReadSourceAsync(folder, path, cancellationToken);
+                owner.Captured.TrySetResult(snapshot);
+                await owner.Release.Task.WaitAsync(cancellationToken);
+                return snapshot;
+            }
+
+            public void Dispose() => anchor.Dispose();
         }
     }
 }

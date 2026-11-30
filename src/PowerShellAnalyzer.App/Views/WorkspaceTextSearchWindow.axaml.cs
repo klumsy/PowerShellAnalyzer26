@@ -84,8 +84,19 @@ public partial class WorkspaceTextSearchWindow : Window
         if (DataContext is WorkspaceTextSearchViewModel viewModel)
         {
             var token = _lifetime.Token;
-            var match = await viewModel.OpenSelectedAsync(token);
-            if (!token.IsCancellationRequested && (match is not null || !viewModel.IsCurrent)) Close(match);
+            var action = await viewModel.OpenSelectedAsync(token);
+            if (token.IsCancellationRequested) return;
+            if (action?.Activation is not null || !viewModel.IsCurrent)
+            {
+                Close(action?.Activation);
+            }
+            else if (action?.Preview is { } preview && ReferenceEquals(viewModel.Preview, preview))
+            {
+                WorkspaceSearchPreview.Focus();
+                WorkspaceSearchPreview.CaretIndex = preview.MatchStart + preview.MatchLength;
+                WorkspaceSearchPreview.SelectionStart = preview.MatchStart;
+                WorkspaceSearchPreview.SelectionEnd = preview.MatchStart + preview.MatchLength;
+            }
         }
     }
 }
