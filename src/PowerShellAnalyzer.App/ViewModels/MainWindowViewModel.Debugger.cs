@@ -65,6 +65,63 @@ public sealed partial class MainWindowViewModel
     private static bool MatchesDebuggerStop(DebugStopInfo? current, DebugStopInfo expected) =>
         expected.StopId != 0 ? current?.StopId == expected.StopId : ReferenceEquals(current, expected);
 
+    private bool CanRunToCursor() => SelectedDocument is { } document && (SelectedRunspace switch
+    {
+        { IsBusy: false, IsDebuggerStopped: false } => true,
+        { IsDebuggerStopped: true, IsWatchResumePending: false, CurrentDebuggerStop: { StopId: > 0, IsAttachedRunspace: false } stop } =>
+            IsBreakpointForDocument(document, stop.ScriptPath),
+        _ => false
+    });
+
+    private async Task RunToCursorAsync()
+    {
+        if (!CanRunToCursor() || SelectedRunspace is not { } runspace || SelectedDocument is not { } document)
+        {
+            return;
+        }
+
+        if (!runspace.IsDebuggerStopped)
+        {
+            await LaunchDebugDocumentAsync(stepAtEntry: false, new(document.CaretLine, document.CaretColumn)).ConfigureAwait(false);
+            return;
+        }
+
+        if (runspace.CurrentDebuggerStop is not { } stop)
+        {
+            return;
+        }
+
+        var request = new RunToCursorRequest(stop.StopId, stop.ScriptPath, document.Text, document.CaretLine, document.CaretColumn);
+        var result = RunToCursorResult.StopChanged;
+        await LeaveWatchDebuggerStopAsync(runspace, async () =>
+        {
+            result = await runspace.Session.RunToCursorAsync(request).ConfigureAwait(false);
+            return result == RunToCursorResult.Started;
+        }, stop).ConfigureAwait(false);
+
+        var message = result switch
+        {
+            RunToCursorResult.SourceChanged => "Run to Cursor needs the original running source. Restore that text or restart debugging.",
+            RunToCursorResult.NotExecutable => "Run to Cursor needs another executable statement in the running script.",
+            RunToCursorResult.BreakpointUnavailable => "PowerShell could not bind a temporary breakpoint at the cursor.",
+            _ => null
+        };
+        if (message is not null)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (MatchesDebuggerStop(runspace.CurrentDebuggerStop, stop))
+                {
+                    runspace.StatusText = message;
+                    if (ReferenceEquals(SelectedRunspace, runspace))
+                    {
+                        StatusText = message;
+                    }
+                }
+            });
+        }
+    }
+
     internal DebugDataTipSnapshot? GetDebuggerDataTips(DocumentTabViewModel document)
     {
         if (ReferenceEquals(SelectedDocument, document) &&
@@ -108,7 +165,7 @@ public sealed partial class MainWindowViewModel
 
             var stoppedSource = DebuggerSourceLocation.FromStop(stop);
             runspace.DebugLocation = stoppedSource is { } location ? $"Paused at {location.DisplayText}" : "Paused: source unavailable";
-            var reason = stop.Breakpoints.Count > 0
+            var reason = stop.WasRunToCursor ? "Run to cursor" : stop.Breakpoints.Count > 0
                 ? BreakpointViewModel.DescribeStop(stop.Breakpoints[0]) +
                     (stop.Breakpoints.Count > 1 ? $" (+{stop.Breakpoints.Count - 1} more)" : string.Empty)
                 : stop.WasPauseRequested ? "Paused on request" : string.Empty;

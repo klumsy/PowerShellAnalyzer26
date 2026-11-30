@@ -15,4 +15,5 @@ public sealed record DebugStopInfo(
     public long StopId { get; init; }
     public bool IsAttachedRunspace { get; init; }
     public bool WasPauseRequested { get; init; }
+    public bool WasRunToCursor { get; init; }
 }

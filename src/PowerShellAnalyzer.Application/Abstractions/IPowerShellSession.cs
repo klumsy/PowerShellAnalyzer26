@@ -102,6 +102,9 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<bool> RequestDebuggerPauseAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    Task<RunToCursorResult> RunToCursorAsync(RunToCursorRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(RunToCursorResult.StopChanged);
+
     Task ResumeDebuggerAsync(DebugResumeActionKind action, CancellationToken cancellationToken = default);
 
     async Task<bool> TryResumeDebuggerAsync(

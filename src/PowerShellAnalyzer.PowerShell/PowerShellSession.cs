@@ -98,6 +98,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
             throw new ArgumentException("Saved file verification requires a native file execution.", nameof(request));
         }
 
+        if (request.CursorTarget is not null && (request.Kind != ExecutionKind.File || request.StepAtEntry ||
+            (request.ExpectedSavedFileText is null && request.FileTextOverride is null)))
+        {
+            throw new ArgumentException("Run to Cursor requires a verified file source and no entry stop.", nameof(request));
+        }
+
         if (request.FileTextOverride is not null || request.ExpectedSavedFileText is not null ||
             request.StepAtEntry || request.LineBreakpointTargets is { Count: > 0 })
         {
@@ -212,6 +218,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 using var entryCancellation = debuggerEntry is null ? default :
                     cancellationToken.Register(() => TryStopDebuggerEntry(debuggerEntry));
 
+                RunToCursorRequest? cursorTarget = null;
+                if (request.CursorTarget is { } cursor)
+                {
+                    var source = (request.FileTextOverride ?? request.ExpectedSavedFileText)!;
+                    var column = ResolveRunToCursorColumn(source, cursor.Line, cursor.Column) ??
+                        throw new DebugSourceVerificationException("Run to Cursor needs an executable statement in the script.");
+                    cursorTarget = new(0, Path.GetFullPath(request.SourcePath!), source, cursor.Line, column);
+                }
+
                 if (request.FileTextOverride is not null)
                 {
                     // Keep the saved file's identity for breakpoint binding and $PSScriptRoot.
@@ -257,6 +272,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         BindTrackedLineBreakpoints(request.SourcePath!, targets);
                     }
 
+                    if (cursorTarget is not null && !TryInstallRunToCursorBreakpoint(cursorTarget))
+                    {
+                        throw new DebugSourceVerificationException("PowerShell could not bind a temporary breakpoint at the cursor.");
+                    }
+
                     if (debuggerEntry is not null)
                     {
                         _runspace.Debugger.SetDebuggerStepMode(true);
@@ -297,6 +317,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     _activePowerShell = null;
                 }
                 debuggerEntry?.ReleaseSourceLease();
+                ClearRunToCursorBreakpoint();
                 if (ResetDebuggerStepping() is { } resetError)
                 {
                     var message = $"Could not reset debugger stepping: {resetError}";
@@ -1220,7 +1241,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return;
         }
 
-        var stopInfo = BuildDebugStopInfo(eventArgs, attachedDebugger);
+        var cursor = _runToCursorBreakpoint;
+        var requestedCursor = _armedRunToCursor;
+        var reachedCursor = attachedDebugger is null && cursor is not null && requestedCursor is not null &&
+            eventArgs.InvocationInfo.ScriptLineNumber == cursor.Line && eventArgs.InvocationInfo.OffsetInLine == cursor.Column &&
+            SameCursorSourcePath(eventArgs.InvocationInfo.ScriptName, cursor.Script) &&
+            eventArgs.Breakpoints.Any(breakpoint => breakpoint.Id == cursor.Id);
+        ClearRunToCursorBreakpoint();
+        var stopInfo = BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id);
+        if (reachedCursor)
+        {
+            var runningSource = stopInfo.CallStack.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex)?.DataTips?.SourceText;
+            stopInfo = stopInfo with { WasRunToCursor = string.Equals(runningSource, requestedCursor!.SourceText, StringComparison.Ordinal) };
+        }
         var resumeSource = new TaskCompletionSource<DebugResumeActionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
         var attachedCallbackExit = attachedDebugger is null ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1326,7 +1359,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _wasStoppedInDebugger = true;
         }
 
-        WriteEvent(_activeEventWriter, new DebuggerResumedEvent(action, DateTimeOffset.UtcNow));
+        WriteEvent(_activeEventWriter, new DebuggerResumedEvent(action, DateTimeOffset.UtcNow)
+        {
+            RunToCursorLine = action == DebugResumeActionKind.Continue ? _runToCursorBreakpoint?.Line : null
+        });
         attachedCallbackExit?.TrySetResult();
     }
 
@@ -1359,6 +1395,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     private void HandleBreakpointUpdated(object? sender, BreakpointUpdatedEventArgs eventArgs)
     {
+        if (_installingRunToCursorBreakpoint && eventArgs.UpdateType == BreakpointUpdateType.Set && eventArgs.Breakpoint is LineBreakpoint cursor)
+        {
+            _runToCursorBreakpoint = cursor;
+            return;
+        }
+        if (_runToCursorBreakpoint?.Id == eventArgs.Breakpoint.Id)
+        {
+            return;
+        }
+
         if (_registeringWorkspaceBreakpoint && _pendingWorkspaceBreakpoint is null &&
             eventArgs.UpdateType == BreakpointUpdateType.Set)
         {
@@ -1404,7 +1450,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             DateTimeOffset.UtcNow));
     }
 
-    private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs, Debugger? attachedDebugger, bool newStop = true)
+    private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs, Debugger? attachedDebugger, bool newStop = true,
+        int? hiddenBreakpointId = null)
     {
         var owner = attachedDebugger ?? _runspace.Debugger;
         var callStack = owner.GetCallStack().ToArray();
@@ -1480,7 +1527,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             activeFrame?.FunctionName ?? string.Empty,
             eventArgs.InvocationInfo.InvocationName ?? string.Empty,
             activeFrameIndex,
-            eventArgs.Breakpoints.Select(breakpoint => ToBreakpointInfo(breakpoint, includeWorkspaceMetadata: attachedDebugger is null)).ToArray(),
+            eventArgs.Breakpoints.Where(breakpoint => breakpoint.Id != hiddenBreakpointId)
+                .Select(breakpoint => ToBreakpointInfo(breakpoint, includeWorkspaceMetadata: attachedDebugger is null)).ToArray(),
             callStackFrames,
             activeLocals) { IsAttachedRunspace = attachedDebugger is not null };
     }
@@ -2163,7 +2211,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 return null;
             }
 
-            stopInfo = stopInfo with { StopId = originalStop.StopId, WasPauseRequested = originalStop.WasPauseRequested };
+            stopInfo = stopInfo with
+            {
+                StopId = originalStop.StopId,
+                WasPauseRequested = originalStop.WasPauseRequested,
+                WasRunToCursor = originalStop.WasRunToCursor,
+                Breakpoints = originalStop.Breakpoints
+            };
             _currentDebugStopInfo = stopInfo;
         }
 

@@ -10,4 +10,5 @@ public sealed record ExecutionRequest(
     string? FileTextOverride = null,
     bool StepAtEntry = false,
     IReadOnlyList<LineBreakpointTarget>? LineBreakpointTargets = null,
-    string? ExpectedSavedFileText = null);
+    string? ExpectedSavedFileText = null,
+    RunToCursorPosition? CursorTarget = null);

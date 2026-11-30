@@ -30,7 +30,10 @@ public sealed record TracepointLimitReachedEvent(int Limit, DateTimeOffset Times
 
 public sealed record DebuggerStoppedEvent(DebugStopInfo StopInfo, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
-public sealed record DebuggerResumedEvent(DebugResumeActionKind Action, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+public sealed record DebuggerResumedEvent(DebugResumeActionKind Action, DateTimeOffset Timestamp) : SessionEvent(Timestamp)
+{
+    public int? RunToCursorLine { get; init; }
+}
 
 public sealed record DebuggerCommandStartedEvent(DebuggerConsoleRequest Request, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 

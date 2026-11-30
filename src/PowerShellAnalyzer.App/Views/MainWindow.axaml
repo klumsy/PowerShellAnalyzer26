@@ -68,6 +68,7 @@
         <KeyBinding Gesture="Shift+F2" Command="{Binding PreviousBookmarkCommand}" />
         <KeyBinding Gesture="F4" Command="{Binding TogglePropertyPaneCommand}" />
         <KeyBinding Gesture="F10" Command="{Binding StepOverCommand}" />
+        <KeyBinding Gesture="Ctrl+F10" Command="{Binding RunToCursorCommand}" />
         <KeyBinding Gesture="F11" Command="{Binding StepIntoCommand}" />
         <KeyBinding Gesture="Shift+F11" Command="{Binding StepOutCommand}" />
         <KeyBinding Gesture="Ctrl+1" Command="{Binding RunRegion1Command}" />
@@ -164,6 +165,7 @@
                           IsEnabled="{Binding CanOpenQuickWatch}" Click="OnQuickWatchMenuItemClick"/>
                 <MenuItem Header="Toggle Property Pane" Command="{Binding TogglePropertyPaneCommand}" InputGesture="F4"/>
                 <MenuItem Header="Step Over" Command="{Binding StepOverCommand}" InputGesture="F10"/>
+                <MenuItem x:Name="RunToCursorMenuItem" Header="Run to Cursor" Command="{Binding RunToCursorCommand}" InputGesture="Ctrl+F10"/>
                 <MenuItem Header="Step Into" Command="{Binding StepIntoCommand}" InputGesture="F11"/>
                 <MenuItem Header="Step Out" Command="{Binding StepOutCommand}" InputGesture="Shift+F11"/>
                 <MenuItem x:Name="DetachDebuggerMenuItem" Header="Detach from Runspace" Command="{Binding DetachDebuggerCommand}"/>

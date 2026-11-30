@@ -1,0 +1,131 @@
+using System.Management.Automation;
+using System.Management.Automation.Language;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+public sealed partial class PowerShellSession
+{
+    private LineBreakpoint? _runToCursorBreakpoint;
+    private RunToCursorRequest? _armedRunToCursor;
+    private bool _installingRunToCursorBreakpoint;
+
+    public async Task<RunToCursorResult> RunToCursorAsync(RunToCursorRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        string runningSource;
+        int currentColumn;
+        int currentLine;
+        lock (_debugSync)
+        {
+            if (_disposed || _debugResumeSource?.Task.IsCompleted != false ||
+                _completionDebugStop is not { IsAttachedRunspace: false } stop || stop.StopId != request.StopId)
+            {
+                return RunToCursorResult.StopChanged;
+            }
+
+            var frame = stop.CallStack.FirstOrDefault(frame => frame.Index == stop.ActiveFrameIndex);
+            if (frame is not { IsHostInfrastructure: false, DataTips: { } snapshot } || !Path.IsPathFullyQualified(request.SourcePath) ||
+                !SameCursorSourcePath(stop.ScriptPath, request.SourcePath) || !SameCursorSourcePath(frame.ScriptPath, request.SourcePath))
+            {
+                return RunToCursorResult.SourceChanged;
+            }
+            runningSource = snapshot.SourceText;
+            currentColumn = stop.Column;
+            currentLine = stop.Line;
+        }
+
+        var target = await Task.Run(() => string.Equals(runningSource, request.SourceText, StringComparison.Ordinal)
+            ? (SourceMatches: true, Column: ResolveRunToCursorColumn(request.SourceText, request.Line, request.Column))
+            : (SourceMatches: false, Column: (int?)null),
+            cancellationToken).ConfigureAwait(false);
+        if (!target.SourceMatches)
+        {
+            return RunToCursorResult.SourceChanged;
+        }
+        if (target.Column is not { } column || (request.Line, column) == (currentLine, currentColumn))
+        {
+            return RunToCursorResult.NotExecutable;
+        }
+
+        var queued = TryQueueDebuggerOperation(InstallAndResume, cancellationToken, expectedStopId: request.StopId,
+            onRetired: static () => RunToCursorResult.StopChanged);
+        return queued is null ? RunToCursorResult.StopChanged : await queued.ConfigureAwait(false);
+
+        RunToCursorResult InstallAndResume()
+        {
+            if (!TryInstallRunToCursorBreakpoint(request with { Column = column }))
+            {
+                return RunToCursorResult.BreakpointUnavailable;
+            }
+
+            if (!cancellationToken.IsCancellationRequested && TryResumeDebugger(DebugResumeActionKind.Continue, request.StopId))
+            {
+                return RunToCursorResult.Started;
+            }
+
+            ClearRunToCursorBreakpoint();
+            return RunToCursorResult.StopChanged;
+        }
+    }
+
+    private bool TryInstallRunToCursorBreakpoint(RunToCursorRequest target)
+    {
+        _installingRunToCursorBreakpoint = true;
+        try
+        {
+            _armedRunToCursor = target;
+            _runToCursorBreakpoint = _runspace.Debugger.SetLineBreakpoint(target.SourcePath, target.Line, target.Column, action: null);
+            return true;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or RuntimeException)
+        {
+            ClearRunToCursorBreakpoint();
+            return false;
+        }
+        finally
+        {
+            _installingRunToCursorBreakpoint = false;
+        }
+    }
+
+    private static bool SameCursorSourcePath(string? left, string? right) => string.Equals(left, right,
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private static int? ResolveRunToCursorColumn(string source, int line, int cursorColumn)
+    {
+        // Avoid discovery directives during this additional, non-executing parse.
+        if (line < 1 || source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
+            CommandSignatureContext.ParseWithoutDiscovery(source, out _, out var errors) is not { } ast || errors.Length != 0)
+        {
+            return null;
+        }
+        var columns = ast.FindAll(node => node is StatementAst and not (FunctionDefinitionAst or TypeDefinitionAst) &&
+                (node.Parent is NamedBlockAst or StatementBlockAst) && node.Extent.StartLineNumber == line, searchNestedScriptBlocks: true)
+            .Select(static node => node.Extent.StartColumnNumber).Distinct().Order().ToArray();
+        return columns.Length > 0 ? columns.LastOrDefault(column => column <= cursorColumn, columns[0]) : null;
+    }
+
+    private void ClearRunToCursorBreakpoint()
+    {
+        try
+        {
+            // Keep the ID hidden while the SDK publishes its synchronous removal event.
+            if (_runToCursorBreakpoint is { } breakpoint && ReferenceEquals(_runspace.Debugger.GetBreakpoint(breakpoint.Id), breakpoint))
+            {
+                _runspace.Debugger.RemoveBreakpoint(breakpoint);
+            }
+        }
+        catch (Exception error)
+        {
+            // Never strand execution completion or ownership of the stopped callback.
+            WriteEvent(_activeEventWriter, new ErrorReceivedEvent($"Could not clear the Run to Cursor breakpoint: {error.Message}", DateTimeOffset.UtcNow));
+        }
+        finally
+        {
+            _runToCursorBreakpoint = null;
+            _armedRunToCursor = null;
+        }
+    }
+}

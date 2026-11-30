@@ -128,6 +128,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepIntoCommand = new AsyncRelayCommand(StepIntoAsync, CanStepInto);
         StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
         StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
+        RunToCursorCommand = new AsyncRelayCommand(RunToCursorAsync, CanRunToCursor);
         DetachDebuggerCommand = new AsyncRelayCommand(DetachDebuggerAsync, CanDetachDebugger);
         EvaluateWatchExpressionCommand = new AsyncRelayCommand(EvaluateWatchExpressionAsync, CanAddOrUpdateWatchExpression);
         EvaluateWatchNowCommand = new AsyncRelayCommand(EvaluateWatchExpressionNowAsync, CanEvaluateWatchNow);
@@ -232,6 +233,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand StepOverCommand { get; }
 
     public IAsyncRelayCommand StepOutCommand { get; }
+    public IAsyncRelayCommand RunToCursorCommand { get; }
     public IAsyncRelayCommand DetachDebuggerCommand { get; }
 
     public IAsyncRelayCommand EvaluateWatchExpressionCommand { get; }
@@ -842,7 +844,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task DebugDocumentAsync() => LaunchDebugDocumentAsync(stepAtEntry: false);
 
-    private async Task LaunchDebugDocumentAsync(bool stepAtEntry)
+    private async Task LaunchDebugDocumentAsync(bool stepAtEntry, RunToCursorPosition? cursor = null)
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
@@ -884,14 +886,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             new ExecutionRequest(
                 invocation,
                 ExecutionKind.File,
-                $"Debug {document.DisplayTitle}",
+                cursor is null ? $"Debug {document.DisplayTitle}" : $"Run to line {cursor.Line} in {document.DisplayTitle}",
                 debugSourcePath,
                 AddToHistory: true,
                 StartInDebugger: true,
                 FileTextOverride: fileTextOverride,
                 StepAtEntry: stepAtEntry,
                 LineBreakpointTargets: targets,
-                ExpectedSavedFileText: document.SourcePath is not null && fileTextOverride is null ? launchText : null)).ConfigureAwait(false);
+                ExpectedSavedFileText: fileTextOverride is null && (document.SourcePath is not null || cursor is not null) ? launchText : null,
+                CursorTarget: cursor)).ConfigureAwait(false);
     }
 
     private async Task StartOrContinueDebugAsync()
@@ -1746,7 +1749,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.IsDebuggerStopped = false;
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
-                runspace.DebugLocation = $"Debugger resumed: {debugResume.Action}.";
+                runspace.DebugLocation = debugResume.RunToCursorLine is { } cursorLine
+                    ? $"Running to line {cursorLine}." : $"Debugger resumed: {debugResume.Action}.";
                 runspace.StatusText = runspace.DebugLocation;
                 runspace.DebuggerLocals.Clear();
                 runspace.SetCallStackFrames([]);
@@ -2527,6 +2531,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StepIntoCommand.NotifyCanExecuteChanged();
         StepOverCommand.NotifyCanExecuteChanged();
         StepOutCommand.NotifyCanExecuteChanged();
+        RunToCursorCommand.NotifyCanExecuteChanged();
         DetachDebuggerCommand.NotifyCanExecuteChanged();
         EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
         EvaluateWatchNowCommand.NotifyCanExecuteChanged();
