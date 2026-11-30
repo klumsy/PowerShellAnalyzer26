@@ -5,7 +5,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
-public sealed class OwnedScriptDebuggerViewModel(
+public sealed partial class OwnedScriptDebuggerViewModel(
     IOwnedScriptDebugLauncher launcher, string sourcePath, string sourceText, Func<bool> canLaunchSource,
     Func<bool, CancellationToken, Task<OwnedScriptDebuggerViewModel.BreakpointCapture?>> captureBreakpoints)
     : ViewModelBase, IAsyncDisposable
@@ -58,7 +58,6 @@ public sealed class OwnedScriptDebuggerViewModel(
             OnPropertyChanged(nameof(CanGoToExecutionFrame));
             OnPropertyChanged(nameof(Locals));
             OnPropertyChanged(nameof(LocalsHeading));
-            OnPropertyChanged(nameof(LocalsAvailability));
         }
     }
     public bool IsInspectingCaller => SelectedFrame is { IsActive: false };
@@ -66,9 +65,6 @@ public sealed class OwnedScriptDebuggerViewModel(
         ? $"Caller: {(frame.Location.Length > 0 ? frame.Location : frame.Name)}"
         : string.Empty;
     public string LocalsHeading => IsInspectingCaller ? "Caller Locals" : "Stopped-frame Locals";
-    public string? LocalsAvailability => StopId is null ? null :
-        Locals.Count == 0 ? "No captured locals for this frame." :
-        (SelectedFrame ?? ActiveFrame) is { HasVerifiedLocalScope: false } ? "Stored values from this frame." : null;
     private Frame? ActiveFrame => Frames.FirstOrDefault(frame => frame.IsActive);
     public long? StopId { get; private set; }
     public bool CopyWorkspaceBreakpoints
@@ -443,10 +439,13 @@ public sealed class OwnedScriptDebuggerViewModel(
             .Take(128).Select(item =>
             {
                 var active = item.Index == stop.ActiveFrameIndex;
+                var path = active ? stop.ScriptPath : item.ScriptPath;
+                var line = active ? stop.Line : item.Line;
+                var column = active ? stop.Column : item.Column;
                 return new Frame(stop.StopId, item.Index, active ? $"> {item.FunctionName}" : item.FunctionName,
                     item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty,
                     active, OwnedSourceExcerpt.FromCapture(item.DataTips?.SourceText, active ? stop.Line : item.Line, active),
-                    active ? locals : ProjectLocals(item.Locals), item.HasVerifiedLocalScope);
+                    active ? locals : ProjectLocals(item.Locals), item.HasVerifiedLocalScope, path, line, column);
             }).ToArray();
         var hit = stop.WasOwnedScriptBreakpoint ? stop.Breakpoints.FirstOrDefault(point => point.HitFilter is not null &&
             point.Line == stop.Line && point.Column == stop.Column && string.Equals(point.Path, stop.ScriptPath,
@@ -483,10 +482,12 @@ public sealed class OwnedScriptDebuggerViewModel(
 
     private void DisplayFrame(Frame? selection)
     {
+        var previousLocals = Locals;
         _selectedFrame = selection;
         var frame = selection ?? ActiveFrame;
         SourceExcerpt = frame?.Excerpt;
         Locals = frame?.Locals ?? _activeLocals;
+        ProjectVisibleLocals(preserveSelection: ReferenceEquals(previousLocals, Locals));
     }
 
     private void Finish(ExecutionSummary summary)
@@ -521,6 +522,7 @@ public sealed class OwnedScriptDebuggerViewModel(
         Frames = [];
         _selectedFrame = null;
         Locals = _activeLocals = [];
+        ProjectVisibleLocals(preserveSelection: false);
         Location = "No verified stop";
         SourceExcerpt = null;
     }
@@ -606,7 +608,7 @@ public sealed class OwnedScriptDebuggerViewModel(
     }
 
     public sealed record Frame(long StopId, int Index, string Name, string Location, bool IsActive, OwnedSourceExcerpt? Excerpt,
-        IReadOnlyList<Local> Locals, bool HasVerifiedLocalScope);
+        IReadOnlyList<Local> Locals, bool HasVerifiedLocalScope, string? SourcePath, int Line, int Column);
     public sealed record Local(string Name, string Value, string Type);
     private sealed record CapturedStop(
         long StopId, string Location, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,

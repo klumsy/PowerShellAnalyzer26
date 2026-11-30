@@ -1,0 +1,100 @@
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class OwnedScriptDebuggerViewModel
+{
+    private string _localsFilter = string.Empty;
+    private Local? _selectedLocal;
+    private bool _projectingLocals;
+
+    public string LocalsFilter
+    {
+        get => _localsFilter;
+        set
+        {
+            if (SetProperty(ref _localsFilter, value ?? string.Empty))
+            {
+                ProjectVisibleLocals(preserveSelection: true);
+            }
+        }
+    }
+
+    public IReadOnlyList<Local> VisibleLocals { get; private set; } = [];
+    public Local? SelectedLocal => _selectedLocal;
+    public bool HasCapturedStop => StopId is not null;
+    public string LocalsCountLabel => VisibleLocals.Count == Locals.Count ? $"{Locals.Count}" : $"{VisibleLocals.Count} of {Locals.Count}";
+    public string? LocalsAvailability => !HasCapturedStop ? null : Locals.Count == 0 ? "No captured locals for this frame." :
+        VisibleLocals.Count == 0 ? "No captured locals match this filter." :
+        (SelectedFrame ?? ActiveFrame) is { HasVerifiedLocalScope: false } ? "Stored values from this frame." : null;
+
+    private void ProjectVisibleLocals(bool preserveSelection)
+    {
+        var term = LocalsFilter.Trim().TrimStart('$');
+        var rows = term.Length == 0 ? Locals : Locals.Where(local => local.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            local.Type.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var rowsChanged = term.Length == 0 ? !ReferenceEquals(VisibleLocals, rows) :
+            !rows.SequenceEqual(VisibleLocals, ReferenceEqualityComparer.Instance);
+        var previousSelection = _selectedLocal;
+        if (!preserveSelection || !rows.Any(row => ReferenceEquals(row, previousSelection)))
+        {
+            _selectedLocal = null;
+        }
+
+        _projectingLocals = true;
+        try
+        {
+            if (rowsChanged)
+            {
+                VisibleLocals = rows;
+                OnPropertyChanged(nameof(VisibleLocals));
+            }
+            if (rowsChanged || !ReferenceEquals(previousSelection, _selectedLocal))
+            {
+                OnPropertyChanged(nameof(SelectedLocal));
+            }
+            OnPropertyChanged(nameof(LocalsCountLabel));
+            OnPropertyChanged(nameof(LocalsAvailability));
+        }
+        finally
+        {
+            _projectingLocals = false;
+        }
+    }
+
+    internal void SelectVisibleLocal(Local? local)
+    {
+        if (_projectingLocals || !CanResume || ReferenceEquals(local, _selectedLocal) ||
+            local is not null && !VisibleLocals.Any(row => ReferenceEquals(row, local)))
+        {
+            return;
+        }
+
+        _selectedLocal = local;
+        OnPropertyChanged(nameof(SelectedLocal));
+    }
+
+    internal string? CopyFrameDetails(Frame frame) => CanResume && ReferenceEquals(SelectedFrame, frame) &&
+        frame.StopId == StopId && Frames.Any(row => ReferenceEquals(row, frame)) ? FormatFrameDetails(frame) : null;
+
+    internal string? CopyLocalDetails(Local local)
+    {
+        var frame = SelectedFrame ?? ActiveFrame;
+        if (!CanResume || _projectingLocals || frame is null || frame.StopId != StopId ||
+            !ReferenceEquals(SelectedLocal, local) || !VisibleLocals.Any(row => ReferenceEquals(row, local)) ||
+            !frame.Locals.Any(row => ReferenceEquals(row, local)))
+        {
+            return null;
+        }
+
+        return string.Join(Environment.NewLine, $"Name: {local.Name}", $"Type: {local.Type}", $"Value: {local.Value}",
+            string.Empty, FormatFrameDetails(frame));
+    }
+
+    private static string FormatFrameDetails(Frame frame)
+    {
+        var function = frame.IsActive && frame.Name.StartsWith("> ", StringComparison.Ordinal) ? frame.Name[2..] : frame.Name;
+        return string.Join(Environment.NewLine, $"Frame: #{frame.Index} {(function.Length == 0 ? "<script>" : function)}",
+            $"Source: {(string.IsNullOrEmpty(frame.SourcePath) ? "unavailable" : frame.SourcePath)}",
+            frame.Line > 0 ? $"Line: {frame.Line}" : "Line: unavailable",
+            frame.Column > 0 ? $"Column: {frame.Column}" : "Column: unavailable", $"Stop: {frame.StopId}");
+    }
+}

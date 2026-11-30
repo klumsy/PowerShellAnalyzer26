@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
@@ -24,6 +25,9 @@ public partial class OwnedScriptDebuggerWindow : Window
         Activated += (_, _) => RetryReviewFocus();
         AddHandler(KeyDownEvent, OnReviewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnStopNavigationKeyDown, RoutingStrategies.Tunnel);
+        OwnedDebugFrames.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
+        OwnedDebugLocals.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
+        OwnedDebugLocalsFilter.AddHandler(KeyDownEvent, OnLocalsFilterKeyDown, RoutingStrategies.Tunnel);
     }
 
     private void SetReviewOwner(OwnedScriptDebuggerViewModel? debugger)
@@ -173,6 +177,53 @@ public partial class OwnedScriptDebuggerWindow : Window
         {
             // A transient clear during a new stop belongs to the retired row, not the new selection.
             debugger.SelectedFrame = null;
+        }
+    }
+
+    private void OnLocalSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, OwnedDebugLocals) && DataContext is OwnedScriptDebuggerViewModel debugger &&
+            ReferenceEquals(OwnedDebugLocals.ItemsSource, debugger.VisibleLocals))
+        {
+            debugger.SelectVisibleLocal(OwnedDebugLocals.SelectedItem as OwnedScriptDebuggerViewModel.Local);
+        }
+    }
+
+    private void OnLocalsFilterKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } &&
+            DataContext is OwnedScriptDebuggerViewModel { LocalsFilter.Length: > 0 } debugger)
+        {
+            e.Handled = true;
+            debugger.LocalsFilter = string.Empty;
+        }
+    }
+
+    private async void OnCopyCapturedDetailsKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
+            sender is not DataGrid { IsKeyboardFocusWithin: true, IsEffectivelyVisible: true } grid)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (DataContext is not OwnedScriptDebuggerViewModel debugger || Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        var capture = grid.SelectedItem switch
+        {
+            OwnedScriptDebuggerViewModel.Frame frame when ReferenceEquals(grid, OwnedDebugFrames) &&
+                ReferenceEquals(grid.ItemsSource, debugger.Frames) => debugger.CopyFrameDetails(frame),
+            OwnedScriptDebuggerViewModel.Local local when ReferenceEquals(grid, OwnedDebugLocals) &&
+                ReferenceEquals(grid.ItemsSource, debugger.VisibleLocals) => debugger.CopyLocalDetails(local),
+            _ => null
+        };
+        if (capture is not null)
+        {
+            await clipboard.SetTextAsync(capture);
         }
     }
 

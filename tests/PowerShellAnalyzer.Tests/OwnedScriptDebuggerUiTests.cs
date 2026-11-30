@@ -479,6 +479,13 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.Equal(stopped, debugger.StopId);
         Assert.Equal(location, debugger.Location);
         Assert.DoesNotContain("leaf-statement", debugger.Output);
+        await window.Clipboard!.SetTextAsync("before frame copy");
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Meta);
+        var copiedFrame = await window.Clipboard!.TryGetTextAsync();
+        Assert.Contains($"Frame: #{caller.Index} Invoke-PsaOwnedCaller", copiedFrame);
+        Assert.Contains($"Source: {files.Path}", copiedFrame);
+        Assert.Contains("Line: 8", copiedFrame);
+        Assert.Equal(stopped, debugger.StopId);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-captured-source-caller-640x480.png", shell.ContentRoot)));
 
         var output = window.FindControl<TextBox>("OwnedDebugOutput")!;
@@ -531,6 +538,16 @@ public sealed class OwnedScriptDebuggerUiTests
         Click(window, callerLocalRow!);
         Assert.True(grid.IsKeyboardFocusWithin);
         Assert.Same(callerLocal, grid.SelectedItem);
+        var localsFilter = window.FindControl<TextBox>("OwnedDebugLocalsFilter")!;
+        Assert.True(localsFilter.Focus());
+        window.KeyTextInput("label");
+        await UiTestHost.WaitForAsync(() => grid.ItemsSource?.Cast<OwnedScriptDebuggerViewModel.Local>().Count() == 1);
+        Assert.Same(callerLocal, grid.SelectedItem);
+        Assert.True(source.Bounds.Width > 0 && stack.Bounds.Width > 0 && localsFilter.Bounds.Width > 80);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-locals-live-filter-640.png", shell.ContentRoot)));
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.ItemsSource, caller.Locals));
+        Assert.True(grid.Focus());
         var outputBeforeNavigation = debugger.Output;
         Press(window, Key.Home, PhysicalKey.Home, RawInputModifiers.Alt);
         AssertRestoredExecutionFrame();
@@ -654,6 +671,90 @@ public sealed class OwnedScriptDebuggerUiTests
                 row.TranslatePoint(default, viewport) is { Y: var top } && top >= -0.5 &&
                 top + row.Bounds.Height <= viewport.Bounds.Height + 0.5);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task OwnedLocalsFilterAndCopyKeepTheExactStoppedFrameAndNeverRetargetSelection()
+    {
+        using var files = new ScriptFile("'fixture'");
+        var launcher = new ControlledLauncher();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+
+        var activeLocals = new[] { new DebugVariableInfo("station", "String", "Leaf", "Leaf"), new("port", "Int32", "12", 12) };
+        var callerLocals = new[] { new DebugVariableInfo("station", "String", "Caller\nwith a second line", "Caller"),
+            new("port", "Int32", "48", 48), new("status", "Boolean", "True", true) };
+        var active = new DebugCallStackFrameInfo(0, "Leaf", files.Path, 1, 1, "", activeLocals) { HasVerifiedLocalScope = true };
+        var caller = new DebugCallStackFrameInfo(1, "Caller", files.Path, 2, 4, "", callerLocals);
+        launcher.SendStop(new DebugStopInfo(files.Path, 1, 1, "Leaf", "Leaf", 0, [], [active, caller], activeLocals) { StopId = 43 });
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Locals.Count == 2);
+
+        var filter = UiTestHost.FindRequiredDescendant<TextBox>(window, "OwnedDebugLocalsFilter");
+        var count = UiTestHost.FindRequiredDescendant<TextBlock>(window, "OwnedDebugLocalsCount");
+        var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
+        var grid = window.FindControl<DataGrid>("OwnedDebugLocals")!;
+        var frame = Assert.Single(debugger.Frames, item => item.Name == "Caller");
+        stack.SelectedItem = frame;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(debugger.SelectedFrame, frame) && grid.ItemsSource?.Cast<object>().Count() == 3);
+        Assert.True(filter.Focus());
+        window.KeyTextInput("$statIOn");
+        await UiTestHost.WaitForAsync(() => GridRows().Length == 1 && count.Text == "1 of 3");
+        var station = Assert.Single(GridRows());
+        Assert.Same(frame.Locals[0], station);
+        Assert.Null(grid.SelectedItem);
+        var stationRow = Assert.Single(grid.GetVisualDescendants().OfType<DataGridRow>(), row => ReferenceEquals(row.DataContext, station));
+        Click(window, stationRow);
+        Assert.Same(station, grid.SelectedItem);
+        Assert.True(grid.IsKeyboardFocusWithin);
+        var clipboard = window.Clipboard!;
+        await clipboard.SetTextAsync("before");
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+        var copied = await clipboard.TryGetTextAsync();
+        Assert.Contains("Name: station", copied);
+        Assert.Contains("Value: Caller\nwith a second line", copied);
+        Assert.Contains("Frame: #1 Caller", copied);
+        Assert.Contains($"Source: {files.Path}", copied);
+        Assert.Contains("Column: 4", copied);
+        Assert.Equal(43L, debugger.StopId);
+        Assert.Same(frame, debugger.SelectedFrame);
+        Assert.Empty(debugger.Output);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-locals-filter-640.png", shell.ContentRoot)));
+
+        Assert.True(filter.Focus());
+        filter.SelectAll();
+        window.KeyTextInput("String");
+        await UiTestHost.WaitForAsync(() => GridRows() is [{ Name: "station" }]);
+        Assert.Same(station, grid.SelectedItem);
+        filter.SelectAll();
+        window.KeyTextInput("Int32");
+        await UiTestHost.WaitForAsync(() => GridRows() is [{ Name: "port" }]);
+        Assert.Null(grid.SelectedItem);
+        Assert.True(grid.Focus());
+        await clipboard.SetTextAsync("retired");
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Meta);
+        Assert.Equal("retired", await clipboard.TryGetTextAsync());
+        Assert.True(filter.Focus());
+        filter.SelectAll();
+        window.KeyTextInput("absent");
+        var availability = window.FindControl<TextBlock>("OwnedDebugLocalsAvailability")!;
+        await UiTestHost.WaitForAsync(() => GridRows().Length == 0 && availability.Text == "No captured locals match this filter.");
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => GridRows().Length == 3 && string.IsNullOrEmpty(filter.Text));
+        Assert.Null(grid.SelectedItem);
+
+        launcher.SendResume(DebugResumeActionKind.Continue);
+        await UiTestHost.WaitForAsync(() => debugger.StopId is null && !filter.IsEffectivelyVisible);
+        Assert.Empty(GridRows());
+        Assert.Equal("retired", await clipboard.TryGetTextAsync());
+
+        OwnedScriptDebuggerViewModel.Local[] GridRows() => grid.ItemsSource?.Cast<OwnedScriptDebuggerViewModel.Local>().ToArray() ?? [];
     }
 
     [AvaloniaFact]

@@ -144,7 +144,7 @@
                       SelectionChanged="OnFrameSelectionChanged"
                       SelectionMode="Single" IsReadOnly="True" AutoGenerateColumns="False"
                       CanUserSortColumns="False" AutomationProperties.Name="Captured call stack"
-                      AutomationProperties.HelpText="Select a row to inspect its captured source and locals without changing execution.">
+                      AutomationProperties.HelpText="Select a row to inspect its captured source and locals without changing execution. Press Ctrl or Command+C to copy its details.">
               <DataGrid.Columns>
                 <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Frame" Header="Frame" Width="1.25*" Binding="{Binding Name}"/>
                 <DataGridTemplateColumn Header="Location" Width="*">
@@ -161,13 +161,24 @@
         </Border>
         <Border Grid.Row="1" Classes="owned-section">
           <Grid RowDefinitions="Auto,Auto,*">
-            <TextBlock Text="{Binding LocalsHeading}" Classes="owned-label" Margin="8,5"/>
+            <Grid ColumnDefinitions="*,Auto,1.1*" ColumnSpacing="5" Margin="8,2,5,2">
+              <TextBlock Text="{Binding LocalsHeading}" Classes="owned-label" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="1" x:Name="OwnedDebugLocalsCount" Text="{Binding LocalsCountLabel}"
+                         IsVisible="{Binding HasCapturedStop}" Foreground="#A2B5CC" FontSize="10" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="2" x:Name="OwnedDebugLocalsFilter" Classes="workbench-input"
+                       Text="{Binding LocalsFilter, Mode=TwoWay}" PlaceholderText="Filter locals" FontSize="11"
+                       IsVisible="{Binding HasCapturedStop}" AutomationProperties.Name="Filter captured locals"
+                       ToolTip.Tip="Filter captured locals by name or type. Escape clears the filter."/>
+            </Grid>
             <TextBlock Grid.Row="1" x:Name="OwnedDebugLocalsAvailability" Text="{Binding LocalsAvailability}"
                        IsVisible="{Binding LocalsAvailability, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
                        Margin="8,0,8,5" Foreground="#A2B5CC" TextWrapping="Wrap"/>
             <DataGrid Grid.Row="2" x:Name="OwnedDebugLocals" Classes="compact-grid"
-                      ItemsSource="{Binding Locals}" IsReadOnly="True" AutoGenerateColumns="False"
-                      CanUserSortColumns="False" AutomationProperties.Name="Captured selected-frame locals">
+                      ItemsSource="{Binding VisibleLocals}" SelectedItem="{Binding SelectedLocal, Mode=OneWay}"
+                      IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single"
+                      SelectionChanged="OnLocalSelectionChanged" CanUserSortColumns="False"
+                      AutomationProperties.Name="Captured selected-frame locals"
+                      AutomationProperties.HelpText="Press Ctrl or Command+C to copy the selected local and its captured frame.">
               <DataGrid.Columns>
                 <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Header="Name" Width="*" Binding="{Binding Name}"/>
                 <DataGridTemplateColumn Header="Value" Width="1.3*">
