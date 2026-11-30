@@ -3099,11 +3099,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         bool IsCurrent() => !_isDisposing && treeRevision == _workspaceTreeRevision && loadRevision == item.ChildrenLoadRevision;
     }
 
-    public async Task ActivateFileExplorerItemAsync(FileExplorerItemViewModel item)
+    private ExplorerFileOpen? _pendingExplorerFileOpen;
+
+    public Task ActivateFileExplorerItemAsync(FileExplorerItemViewModel item) =>
+        _uiDispatcher.CheckAccess()
+            ? ActivateExplorerItemOnUiThread(item)
+            : _uiDispatcher.InvokeAsync(() => ActivateExplorerItemOnUiThread(item));
+
+    private Task ActivateExplorerItemOnUiThread(FileExplorerItemViewModel item)
     {
         if (item.IsPlaceholder)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         if (item.IsDirectory)
@@ -3114,18 +3121,59 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 item.IsExpanded = !item.IsExpanded;
             }
 
-            return;
+            return Task.CompletedTask;
         }
 
+        if (CaptureExplorerRow(item) is not { } row)
+        {
+            return Task.CompletedTask;
+        }
+
+        // Selection alone is not an open. Only reuse an explicit open of the same live row.
+        if (_pendingExplorerFileOpen is { } pending && ReferenceEquals(pending.Item, item) && pending.IsRowCurrent())
+        {
+            return pending.Completion;
+        }
+
+        var request = new ExplorerFileOpen(item, row.IsCurrent);
+        _pendingExplorerFileOpen = request;
+        return request.Completion = OpenExplorerFileAsync(request);
+    }
+
+    private async Task OpenExplorerFileAsync(ExplorerFileOpen request)
+    {
+        var item = request.Item;
         try
         {
-            await OpenDocumentFromPathAsync(item.FullPath).ConfigureAwait(false);
+            await OpenDocumentFromPathAsync(item.FullPath, CancellationToken.None, IsCurrent).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                StatusText = $"Could not open {item.Name}: {ex.Message}");
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (IsCurrent())
+                {
+                    StatusText = $"Could not open {item.Name}: {ex.Message}";
+                }
+            });
         }
+        finally
+        {
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (ReferenceEquals(_pendingExplorerFileOpen, request))
+                {
+                    _pendingExplorerFileOpen = null;
+                }
+            });
+        }
+
+        bool IsCurrent() => ReferenceEquals(_pendingExplorerFileOpen, request) && request.IsRowCurrent();
+    }
+
+    private sealed record ExplorerFileOpen(FileExplorerItemViewModel Item, Func<bool> IsRowCurrent)
+    {
+        public Task Completion { get; set; } = Task.CompletedTask;
     }
 
     private void AddSavedFileToExplorer(string filePath)
