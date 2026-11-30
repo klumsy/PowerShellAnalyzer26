@@ -1256,7 +1256,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             using var powerShell = System.Management.Automation.PowerShell.Create();
             powerShell.Runspace = _runspace;
-            powerShell.AddScript(BuildWatchExpressionCommand(expression), useLocalScope: true);
+            // Avoid command lookup, including module-qualified names. Preserve the old argument
+            // binding's conversion of PowerShell's no-output sentinel to a single null.
+            powerShell.AddScript($"(({expression}) ?? $null)", useLocalScope: true);
 
             var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
             outputObjects.AddRange(result.Select(UnwrapPsObject));
@@ -1273,8 +1275,6 @@ public sealed partial class PowerShellSession : IPowerShellSession
             outputObjects.AsReadOnly(),
             errors.AsReadOnly());
     }
-
-    private static string BuildWatchExpressionCommand(string expression) => $"Write-Output ({expression})";
 
     public async ValueTask DisposeAsync()
     {

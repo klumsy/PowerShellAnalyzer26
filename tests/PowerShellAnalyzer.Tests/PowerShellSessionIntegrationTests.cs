@@ -995,6 +995,88 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Null(summary.DebugStopInfo);
     }
 
+    [Theory]
+    [InlineData("function global:Write-Output { Invoke-WatchOutputShadow }", "Write-Output", "Function")]
+    [InlineData("Set-Alias -Scope Global -Name Write-Output -Value Invoke-WatchOutputShadow", "Write-Output", "Alias")]
+    [InlineData("function global:Microsoft.PowerShell.Utility\\Write-Output { Invoke-WatchOutputShadow }",
+        "Microsoft.PowerShell.Utility\\Write-Output", "Function")]
+    public async Task LiveWatchDoesNotResolveAnOutputHelperFromTheRunspace(string install, string commandName, string commandType)
+    {
+        await using var session = new PowerShellSession("integration-live-watch-shadow");
+        var ct = TestContext.Current.CancellationToken;
+        var setup = await session.ExecuteAsync(new ExecutionRequest($$"""
+            $script:watchValue = 42
+            $global:watchOutputShadowCalls = 0
+            function global:Invoke-WatchOutputShadow { $global:watchOutputShadowCalls++; 'shadowed' }
+            {{install}}
+            (Get-Command '{{commandName}}').CommandType.ToString()
+            """), ct);
+        var setupResult = Assert.Single((await ReadRemainingAsync(setup)).OfType<ExecutionCompletedEvent>()).Summary;
+        Assert.Empty(setupResult.Errors);
+        Assert.Equal(commandType, Assert.Single(setupResult.OutputObjects));
+
+        var value = await session.ExecuteWatchExpressionAsync("$script:watchValue", ct);
+        Assert.Empty(value.Errors);
+        Assert.Equal(42, Assert.IsType<int>(Assert.Single(value.OutputObjects)));
+        var calls = await session.ExecuteWatchExpressionAsync("$global:watchOutputShadowCalls", ct);
+        Assert.Empty(calls.Errors);
+        Assert.Equal(0, Assert.IsType<int>(Assert.Single(calls.OutputObjects)));
+
+        // Only the Watch wrapper must avoid command lookup, not the expression the user supplied.
+        var deliberate = await session.ExecuteWatchExpressionAsync(commandName, ct);
+        Assert.Empty(deliberate.Errors);
+        Assert.Equal("shadowed", Assert.Single(deliberate.OutputObjects));
+    }
+
+    [Fact]
+    public async Task LiveWatchPreservesArrayAndNullOutputShape()
+    {
+        await using var session = new PowerShellSession("integration-live-watch-shape");
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Null(Assert.Single(await Read("$null")));
+        Assert.Null(Assert.Single(await Read("& {}")));
+        Assert.Empty(await Read("@()"));
+        Assert.Equal(new object?[] { 1, null, 3 }, await Read("1, $null, 3"));
+        Assert.Equal(new object[] { 1, 2 }, Assert.IsType<object[]>(Assert.Single(await Read(",@(1, 2)"))));
+        Assert.Equal(new object[] { 1, 2 }, await Read("Write-Output -NoEnumerate @(1, 2)"));
+
+        async Task<IReadOnlyList<object?>> Read(string expression)
+        {
+            var result = await session.ExecuteWatchExpressionAsync(expression, ct);
+            Assert.Empty(result.Errors);
+            return result.OutputObjects;
+        }
+    }
+
+    [Fact]
+    public async Task LiveWatchPreservesLocalScopeAndExpressionErrors()
+    {
+        await using var session = new PowerShellSession("integration-live-watch-scope");
+        var ct = TestContext.Current.CancellationToken;
+        var setup = await session.ExecuteAsync(new ExecutionRequest("$script:watchValue = 42; $global:watchMutations = 0"), ct);
+        Assert.Empty(Assert.Single((await ReadRemainingAsync(setup)).OfType<ExecutionCompletedEvent>()).Summary.Errors);
+
+        var result = await session.ExecuteWatchExpressionAsync("""
+            $(
+                $local:watchScratch = 5
+                $global:watchMutations++
+                Write-Error 'live watch nonterminating error' -ErrorAction Continue
+                $script:watchValue + $local:watchScratch
+            )
+            """, ct);
+        Assert.Equal(47, Assert.IsType<int>(Assert.Single(result.OutputObjects)));
+        Assert.Contains("live watch nonterminating error", Assert.Single(result.Errors), StringComparison.Ordinal);
+
+        var scope = await session.ExecuteWatchExpressionAsync("$local:watchScratch, $global:watchMutations", ct);
+        Assert.Empty(scope.Errors);
+        Assert.Equal(new object?[] { null, 1 }, scope.OutputObjects);
+
+        var terminating = await Assert.ThrowsAnyAsync<RuntimeException>(() =>
+            session.ExecuteWatchExpressionAsync("$(throw 'live watch terminating error')", ct));
+        Assert.Contains("live watch terminating error", terminating.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task PausedWatchAutomaticPolicySkipsCommandsAndExplicitEvaluationCanMutate()
     {
