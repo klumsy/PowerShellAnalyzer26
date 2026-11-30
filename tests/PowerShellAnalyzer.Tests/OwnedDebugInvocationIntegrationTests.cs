@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
@@ -7,6 +8,88 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task CleanupAttemptsEveryNativeRemovalWhenTheUpdatedSubscriberThrows(int faultCount)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'entry'\n'one'\n'two'\n'last'\n");
+        await using var owner = new PowerShellSession("owned-cleanup-fault");
+        var hitRule = new BreakpointHitFilter(BreakpointHitMode.Exactly, 2);
+        var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            [new(2, hitRule), new(3, hitRule), new(4, hitRule)]));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        var points = invocation.NativeBreakpoints.Select(binding => binding.Point).ToArray();
+        Assert.Equal(3, points.Length);
+        Assert.All(points, point => Assert.Same(invocation, OwnedBreakpointHitAction.GetRegisteredBinding(point)?.Invocation));
+
+        var debugger = owner.NativeRunspace.Debugger;
+        var attempts = new List<int>();
+        debugger.BreakpointUpdated += ThrowOnRemoval;
+        try
+        {
+            Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+            var completed = new List<SessionEvent>();
+            await foreach (var item in events.ReadAllAsync(token))
+            {
+                Assert.IsNotType<DebuggerStoppedEvent>(item);
+                completed.Add(item);
+            }
+
+            Assert.Equal(points.Select(point => point.Id), attempts);
+            Assert.All(points, point => Assert.Null(debugger.GetBreakpoint(point.Id)));
+            Assert.All(points, point => Assert.Null(OwnedBreakpointHitAction.GetRegisteredBinding(point)));
+            Assert.Empty(invocation.NativeBreakpoints);
+            Assert.Empty(owner.GetBreakpointSnapshot());
+            Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+
+            var removals = completed.OfType<BreakpointChangedEvent>().Where(item => item.IsRemoved)
+                .Select(item => Assert.IsType<BreakpointInfo>(item.Breakpoint)).ToArray();
+            Assert.Equal(attempts, removals.Select(point => point.Id));
+            Assert.All(removals, point => Assert.Equal(hitRule, point.HitFilter));
+
+            var result = Assert.Single(completed.OfType<ExecutionCompletedEvent>()).Summary;
+            Assert.False(result.WasStopped);
+            Assert.Equal(new object[] { "entry", "one", "two", "last" }, result.OutputObjects);
+            var diagnostic = Assert.Single(result.Errors);
+            Assert.Equal(diagnostic, Assert.Single(completed.OfType<ErrorReceivedEvent>()).Text);
+            if (faultCount == 1)
+            {
+                Assert.Equal(FaultMessage(points[0].Id), diagnostic);
+            }
+            foreach (var faulted in points.Take(faultCount))
+            {
+                Assert.Contains(FaultMessage(faulted.Id), diagnostic, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            debugger.BreakpointUpdated -= ThrowOnRemoval;
+        }
+
+        var next = await FinishAsync(await owner.ExecuteAsync(new ExecutionRequest("'next'"), token), token);
+        Assert.Empty(next.Errors);
+        Assert.Equal("next", Assert.Single(next.OutputObjects));
+
+        void ThrowOnRemoval(object? sender, BreakpointUpdatedEventArgs updated)
+        {
+            if (updated.UpdateType == BreakpointUpdateType.Removed)
+            {
+                attempts.Add(updated.Breakpoint.Id);
+                if (attempts.Count <= faultCount)
+                {
+                    throw new InvalidOperationException(FaultMessage(updated.Breakpoint.Id));
+                }
+            }
+        }
+
+        static string FaultMessage(int id) => $"Injected removal observer fault for breakpoint {id}.";
+    }
+
     [Theory]
     [InlineData(BreakpointHitMode.Exactly, new[] { 2 })]
     [InlineData(BreakpointHitMode.AtLeast, new[] { 2, 3, 4, 5 })]

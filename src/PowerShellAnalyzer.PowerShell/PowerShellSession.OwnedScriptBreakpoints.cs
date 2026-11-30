@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -66,16 +67,48 @@ public sealed partial class PowerShellSession
 
     private void ClearOwnedScriptBreakpoints(OwnedDebugInvocation invocation)
     {
-        foreach (var binding in invocation.NativeBreakpoints)
+        List<Exception>? failures = null;
+        try
         {
-            var point = binding.Point;
-            OwnedBreakpointHitAction.Unregister(point);
-            if (ReferenceEquals(_runspace.Debugger.GetBreakpoint(point.Id), point))
+            foreach (var binding in invocation.NativeBreakpoints)
             {
-                _runspace.Debugger.RemoveBreakpoint(point);
+                var point = binding.Point;
+                try
+                {
+                    OwnedBreakpointHitAction.Unregister(point);
+                    if (ReferenceEquals(_runspace.Debugger.GetBreakpoint(point.Id), point))
+                    {
+                        _runspace.Debugger.RemoveBreakpoint(point);
+                    }
+                }
+                catch (Exception error)
+                {
+                    // A synchronous removal observer can throw after the SDK removes the point.
+                    (failures ??= []).Add(error);
+                }
+                finally
+                {
+                    // Retain the policy through the removal notification, not beyond teardown.
+                    if (point.Action is { } action)
+                    {
+                        _breakpointPolicies.Remove(action);
+                    }
+                }
             }
         }
-        invocation.NativeBreakpoints.Clear();
+        finally
+        {
+            invocation.NativeBreakpoints.Clear();
+        }
+
+        if (failures is [var failure])
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+        if (failures is not null)
+        {
+            throw new AggregateException("Multiple owned breakpoint removals failed.", failures);
+        }
     }
 
     private bool ShouldBreakAtOwnedHit(OwnedScriptBreakpointBinding binding)
@@ -163,7 +196,10 @@ public sealed partial class PowerShellSession
 
         internal static void Unregister(LineBreakpoint point) => Bindings.Remove(point);
 
-        public static bool ShouldBreak(LineBreakpoint point) => point is not null && Bindings.TryGetValue(point, out var binding) &&
+        internal static OwnedScriptBreakpointBinding? GetRegisteredBinding(LineBreakpoint point) =>
+            Bindings.TryGetValue(point, out var binding) ? binding : null;
+
+        public static bool ShouldBreak(LineBreakpoint point) => point is not null && GetRegisteredBinding(point) is { } binding &&
             binding.Invocation.Owner.ShouldBreakAtOwnedHit(binding);
     }
 }
