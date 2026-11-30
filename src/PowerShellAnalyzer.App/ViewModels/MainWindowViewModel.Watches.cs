@@ -60,7 +60,7 @@ public sealed partial class MainWindowViewModel
             runspace.IsApplyingWatchStop = false;
         }
 
-        _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace));
+        _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
     }
 
     private void OnWatchFrameChanged(RunspaceTabViewModel runspace)
@@ -68,7 +68,7 @@ public sealed partial class MainWindowViewModel
         if (runspace.IsDebuggerStopped && !runspace.IsApplyingWatchStop && !runspace.IsWatchResumePending)
         {
             InvalidateWatchContext(runspace);
-            _ = RefreshSelectedDebuggerFrameAsync(runspace);
+            _ = RefreshSelectedDebuggerFrameAsync(runspace, DebuggerWatchEvaluationMode.Automatic);
         }
     }
 
@@ -144,7 +144,7 @@ public sealed partial class MainWindowViewModel
         runspace.EditingWatchEntry = null;
         SyncPinnedWatchEntries(runspace);
         var status = runspace.IsDebuggerStopped ? "Watch evaluated in frame" : "Watch evaluated in runspace";
-        return EvaluateWatchRequestAsync(runspace, context, WatchRequest.Claim(entry), status);
+        return EvaluateWatchRequestAsync(runspace, context, WatchRequest.Claim(entry), DebuggerWatchEvaluationMode.Explicit, status);
     }
 
     private Task RefreshWatchEntryAsync(DebuggerWatchEntryViewModel? entry) =>
@@ -157,15 +157,16 @@ public sealed partial class MainWindowViewModel
             }
 
             var status = runspace.IsDebuggerStopped ? "Watch refreshed in frame" : "Watch evaluated in runspace";
-            return EvaluateWatchRequestAsync(runspace, WatchContext.Capture(runspace), WatchRequest.Claim(entry), status);
+            return EvaluateWatchRequestAsync(runspace, WatchContext.Capture(runspace), WatchRequest.Claim(entry),
+                DebuggerWatchEvaluationMode.Explicit, status);
         });
 
     private Task RefreshSelectedDebuggerFrameAsync() =>
         Dispatcher.UIThread.InvokeAsync(() => SelectedRunspace is { } runspace
-            ? RefreshSelectedDebuggerFrameAsync(runspace)
+            ? RefreshSelectedDebuggerFrameAsync(runspace, DebuggerWatchEvaluationMode.Explicit)
             : Task.CompletedTask);
 
-    private Task RefreshSelectedDebuggerFrameAsync(RunspaceTabViewModel runspace)
+    private Task RefreshSelectedDebuggerFrameAsync(RunspaceTabViewModel runspace, DebuggerWatchEvaluationMode mode)
     {
         if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending)
         {
@@ -174,10 +175,10 @@ public sealed partial class MainWindowViewModel
 
         var context = WatchContext.Capture(runspace);
         PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? []);
-        return RefreshWatchEntriesAsync(runspace, context);
+        return RefreshWatchEntriesAsync(runspace, context, mode);
     }
 
-    private async Task RefreshWatchEntriesAsync(RunspaceTabViewModel runspace, WatchContext context)
+    private async Task RefreshWatchEntriesAsync(RunspaceTabViewModel runspace, WatchContext context, DebuggerWatchEvaluationMode mode)
     {
         if (!context.IsCurrent(runspace))
         {
@@ -194,12 +195,13 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            await EvaluateWatchRequestAsync(runspace, context, request);
+            await EvaluateWatchRequestAsync(runspace, context, request, mode);
         }
     }
 
     private async Task EvaluateWatchRequestAsync(
-        RunspaceTabViewModel runspace, WatchContext context, WatchRequest request, string? status = null)
+        RunspaceTabViewModel runspace, WatchContext context, WatchRequest request,
+        DebuggerWatchEvaluationMode mode, string? status = null)
     {
         // Request identity, collection membership, and result application stay on the UI thread.
         if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
@@ -208,23 +210,29 @@ public sealed partial class MainWindowViewModel
         }
 
         ApplyWatchEvaluationState(runspace, request.Entry, context);
-        if (runspace.EditingWatchEntry is null)
+        if (mode == DebuggerWatchEvaluationMode.Explicit && runspace.EditingWatchEntry is null)
         {
             runspace.SelectedWatchEntry = request.Entry;
         }
 
         var inDebugger = context.Source == DebuggerWatchEvaluationSource.DebuggerFrame;
-        ExecutionSummary summary;
+        DebuggerWatchResult result;
         try
         {
-            summary = inDebugger
-                ? await runspace.Session.ExecuteDebuggerCommandAsync(BuildWatchCommand(request.Expression), context.FrameIndex)
-                : await runspace.Session.ExecuteWatchExpressionAsync(request.Expression);
+            if (inDebugger)
+            {
+                result = await runspace.Session.EvaluatePausedWatchAsync(request.Expression, context.FrameIndex, mode);
+            }
+            else
+            {
+                var summary = await runspace.Session.ExecuteWatchExpressionAsync(request.Expression);
+                result = new DebuggerWatchResult(summary.OutputObjects, summary.Errors);
+            }
         }
         catch (InvalidOperationException exception) when (inDebugger)
         {
             // A resumed session can reject a queued command before the UI processes the event.
-            summary = new ExecutionSummary(request.Expression, WasStopped: false, [], [exception.Message]);
+            result = new DebuggerWatchResult([], [exception.Message]);
         }
 
         if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
@@ -232,7 +240,12 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        ApplyWatchResult(runspace, request.Entry, summary, context);
+        if (!inDebugger && result.Errors.Count == 0)
+        {
+            result = result with { DisplayValue = string.Join(", ", result.OutputObjects.Select(_objectDisplayTextService.DescribeIdentity)) };
+        }
+
+        ApplyWatchResult(runspace, request.Entry, result, context);
         if (status is not null && runspace.EditingWatchEntry is null)
         {
             SetWatchStatus(runspace, $"{status}: {request.Expression}");

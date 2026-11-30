@@ -28,4 +28,6 @@ public sealed record DebuggerStoppedEvent(DebugStopInfo StopInfo, DateTimeOffset
 
 public sealed record DebuggerResumedEvent(DebugResumeActionKind Action, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
+public sealed record DebuggerCommandCompletedEvent(DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+
 public sealed record ExecutionCompletedEvent(ExecutionSummary Summary, DateTimeOffset Timestamp) : SessionEvent(Timestamp);

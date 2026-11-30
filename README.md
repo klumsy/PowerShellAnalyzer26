@@ -19,6 +19,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 - Follow live pipeline, progress, and diagnostic output. Inspect the original objects in grouped or hierarchical grids and the property pane.
 - View XML, render HTML with `Out-PSAhtml`, and plot numeric output with `Out-PSAchart`.
 - Debug with breakpoints, stepping, call-stack frames, locals, and pinned watches. Use `F1` on a command to open native PowerShell help.
+- At stops and on frame changes, watches automatically reevaluate only literals, variable reads, and simple instance property reads. Property getters can still execute code. Add/Update or Refresh explicitly to run other watch expressions; paused watch values and errors stay in Watch, not the Debug Console or Results.
 
 ## See the workbench in action
 

@@ -200,6 +200,7 @@
                 <Button Classes="workbench toolbar debugger-action"
                         Content="Refresh All"
                         AutomationProperties.Name="Refresh all watches"
+                        ToolTip.Tip="Explicitly evaluate all enabled watches in the selected frame, including manual-only expressions."
                         Command="{Binding RefreshDebuggerStateCommand}"/>
                 <Button Classes="workbench toolbar debugger-action"
                         Content="Remove Selected"

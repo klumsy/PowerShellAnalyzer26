@@ -2133,7 +2133,7 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
-    public async Task DebuggerPinnedWatchReevaluatesWhenSelectedFrameChanges()
+    public async Task DebuggerPinnedCommandWatchRequiresRefreshAfterFrameChanges()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var document = Assert.Single(shell.ViewModel.Documents);
@@ -2192,13 +2192,14 @@ public sealed class MainWindowUiTests
                 frame.FrameInfo.Locals.Any(local => string.Equals(local.Name, "innerValue", StringComparison.Ordinal))));
 
         await UiTestHost.WaitForAsync(() =>
-            string.Equals(watchEntry.Status, "Empty", StringComparison.Ordinal) &&
-            string.Equals(watchEntry.DisplayValue, "<no result>", StringComparison.Ordinal));
+            watchEntry.EvaluationState == DebuggerWatchEvaluationState.ManualOnly &&
+            watchEntry.DisplayValue.Contains("Refresh", StringComparison.Ordinal));
 
         await Dispatcher.UIThread.InvokeAsync(() =>
             runspace.SelectedCallStackFrame = runspace.CallStackFrames.First(frame =>
                 frame.FrameInfo.Locals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal))));
 
+        await shell.ViewModel.RefreshWatchEntryCommand.ExecuteAsync(watchEntry);
         await UiTestHost.WaitForAsync(() =>
             string.Equals(watchEntry.Status, "Ready", StringComparison.Ordinal) &&
             watchEntry.DisplayValue.Contains("outer-value", StringComparison.Ordinal) &&
@@ -2212,7 +2213,7 @@ public sealed class MainWindowUiTests
     }
 
     [AvaloniaFact]
-    public async Task DebuggerConsoleCommandKeepsStoppedStateAndRecordsTranscriptHistory()
+    public async Task PausedWatchStaysOutOfTranscriptAndResultsWhileDebuggerConsolePublishes()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var document = Assert.Single(shell.ViewModel.Documents);
@@ -2239,26 +2240,29 @@ public sealed class MainWindowUiTests
         shell.Window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
         await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 6, timeoutMs: 12000);
 
-        await Dispatcher.UIThread.InvokeAsync(() => runspace.CommandText = "$greeting");
+        const string watchText = "Write-Output 'paused-watch-only'";
+        var transcriptBeforeWatch = runspace.ConsoleTranscript;
+        var resultsBeforeWatch = runspace.ResultRows.ToArray();
+        await Dispatcher.UIThread.InvokeAsync(() => runspace.WatchExpressionInput = watchText);
+        await shell.ViewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        Assert.Contains("paused-watch-only", Assert.Single(runspace.WatchEntries).DisplayValue, StringComparison.Ordinal);
+        Assert.Equal(transcriptBeforeWatch, runspace.ConsoleTranscript);
+        Assert.Equal(resultsBeforeWatch, runspace.ResultRows.ToArray());
+
+        const string consoleCommand = "Write-Output 'debug-console-value'; $Host.UI.WriteLine('debug-console-visible')";
+        await Dispatcher.UIThread.InvokeAsync(() => runspace.CommandText = consoleCommand);
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
 
-        await UiTestHost.WaitForAsync(() =>
-        {
-            var blocks = runspace.TranscriptBlocks.ToArray();
-            var commandIndex = Array.FindLastIndex(
-                blocks,
-                item => item.HasCommandText && item.CommandText.Contains("$greeting", StringComparison.Ordinal));
-
-            return commandIndex >= 0 &&
-                   runspace.IsDebuggerStopped &&
-                   string.IsNullOrWhiteSpace(runspace.CommandText) &&
-                   runspace.StatusText.Contains("Debugger command", StringComparison.Ordinal);
-        }, timeoutMs: 12000);
+        await UiTestHost.WaitForAsync(() => runspace.ResultRows.Contains("debug-console-value"));
 
         Assert.True(runspace.IsDebuggerStopped);
-        Assert.Contains(runspace.TranscriptBlocks, block =>
-            block.HasCommandText &&
-            block.CommandText.Contains("$greeting", StringComparison.Ordinal));
+        Assert.Empty(runspace.CommandText);
+        Assert.Contains("Debugger command completed", runspace.StatusText, StringComparison.Ordinal);
+        Assert.Contains(runspace.TranscriptBlocks, block => block.HasCommandText && block.CommandText == consoleCommand);
+        Assert.Contains(runspace.ConsoleEntries, entry => entry.Text == "debug-console-visible");
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.CommandText.Contains(watchText, StringComparison.Ordinal));
+        Assert.DoesNotContain("paused-watch-only", runspace.ConsoleTranscript, StringComparison.Ordinal);
+        Assert.DoesNotContain("paused-watch-only", runspace.ResultRows);
     }
 
     [AvaloniaFact]

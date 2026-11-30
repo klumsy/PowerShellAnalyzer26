@@ -47,6 +47,12 @@ public interface IPowerShellSession : IAsyncDisposable
         int frameIndex = 0,
         CancellationToken cancellationToken = default);
 
+    Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
+        string expression,
+        int frameIndex,
+        DebuggerWatchEvaluationMode mode,
+        CancellationToken cancellationToken = default);
+
     Task<ExecutionSummary> ExecuteWatchExpressionAsync(
         string expression,
         CancellationToken cancellationToken = default);

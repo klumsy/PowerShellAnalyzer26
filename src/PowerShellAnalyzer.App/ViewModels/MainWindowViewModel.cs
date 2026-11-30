@@ -1420,26 +1420,39 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void ApplyWatchResult(
         RunspaceTabViewModel runspace,
         DebuggerWatchEntryViewModel existing,
-        ExecutionSummary summary,
+        DebuggerWatchResult result,
         WatchContext context)
     {
         existing.CanEvaluateInDebugger = runspace.IsDebuggerStopped;
         existing.CanEvaluateInRunspace = !runspace.IsDebuggerStopped;
-        existing.EvaluationState = summary.Errors.Count > 0
+        if (result.RequiresExplicitEvaluation)
+        {
+            existing.EvaluationState = DebuggerWatchEvaluationState.ManualOnly;
+            existing.EvaluationSource = DebuggerWatchEvaluationSource.None;
+            existing.Status = "Manual only";
+            existing.RawValue = null;
+            existing.TypeName = string.Empty;
+            existing.DisplayValue = "<use Refresh to evaluate>";
+            existing.LastUpdatedFrame = string.Empty;
+            existing.LastUpdatedFrameIndex = -1;
+            return;
+        }
+
+        existing.EvaluationState = result.Errors.Count > 0
             ? DebuggerWatchEvaluationState.Error
-            : summary.OutputObjects.Count == 0
+            : result.OutputObjects.Count == 0
                 ? DebuggerWatchEvaluationState.Empty
                 : DebuggerWatchEvaluationState.Ready;
         existing.EvaluationSource = context.Source;
         existing.IsStale = false;
         existing.Status = existing.EvaluationState.ToString();
-        existing.RawValue = summary.OutputObjects.FirstOrDefault(static item => item is not string);
+        existing.RawValue = result.OutputObjects.FirstOrDefault();
         existing.TypeName = DescribeObjectType(existing.RawValue);
-        existing.DisplayValue = summary.Errors.Count > 0
-            ? string.Join(Environment.NewLine, summary.Errors)
-            : summary.OutputObjects.Count == 0
+        existing.DisplayValue = result.Errors.Count > 0
+            ? string.Join(Environment.NewLine, result.Errors)
+            : result.OutputObjects.Count == 0
                 ? "<no result>"
-                : string.Join(", ", summary.OutputObjects.Select(_objectDisplayTextService.DescribeIdentity));
+                : result.DisplayValue;
         existing.FrameDisplay = context.FrameDisplay;
         existing.LastUpdatedFrame = context.FrameDisplay;
         existing.LastUpdatedFrameIndex = context.FrameIndex;
@@ -1471,9 +1484,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             batch.Add(sessionEvent);
 
+            // A paused pipeline may never send the next event needed to flush Debug Console output.
             if (batch.Count >= EventBatchSize ||
                 stopwatch.Elapsed >= EventBatchInterval ||
-                sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent or BreakpointChangedEvent)
+                sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or
+                    DebuggerResumedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent)
             {
                 await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
                 stopwatch.Restart();
@@ -2050,16 +2065,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void UpdateInspectorFromWatchEntry(RunspaceTabViewModel runspace)
     {
-        if (!runspace.IsDebuggerStopped || runspace.SelectedWatchEntry is null)
+        if (!runspace.IsDebuggerStopped || runspace.SelectedWatchEntry is not { } entry ||
+            entry.EvaluationState == DebuggerWatchEvaluationState.Evaluating)
         {
             return;
         }
 
-        UpdateInspectorFromValue(runspace, runspace.SelectedWatchEntry.RawValue ?? runspace.SelectedWatchEntry.DisplayValue);
-        runspace.InspectorSourceLabel = $"Watch {runspace.SelectedWatchEntry.Expression}";
-        if (runspace.SelectedWatchEntry.RawValue is not null)
+        UpdateInspectorFromValue(runspace, entry.RawValue ?? entry.DisplayValue);
+        runspace.InspectorSourceLabel = $"Watch {entry.Expression}";
+        if (entry.RawValue is not null)
         {
-            EnsureInspectorTarget(runspace, runspace.SelectedWatchEntry.RawValue, "Watch", runspace.SelectedWatchEntry.Expression);
+            EnsureInspectorTarget(runspace, entry.RawValue, "Watch", entry.Expression);
         }
     }
 
@@ -3239,8 +3255,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         return $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath}";
     }
-
-    private static string BuildWatchCommand(string expression) => $"Write-Output ({expression})";
 
     private async Task OpenHtmlPreviewAsync()
     {

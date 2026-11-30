@@ -820,6 +820,126 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
+    public async Task PausedWatchAutomaticPolicySkipsCommandsAndExplicitEvaluationCanMutate()
+    {
+        await using var session = new PowerShellSession("integration-paused-watch-policy");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var scriptPath = TestPaths.GetFixturePath("nested-debug-script.ps1");
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(scriptPath, 8, cancellationToken: cancellationToken));
+        var reader = await session.ExecuteAsync(new ExecutionRequest(
+            $"$global:psaWatchMutation = 0; & '{escapedPath}'", ExecutionKind.File, scriptPath, scriptPath), cancellationToken);
+        var stopped = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader, static item => item is DebuggerStoppedEvent, TimeSpan.FromSeconds(5)));
+
+        Task<DebuggerWatchResult> Inspect(string expression, int frameIndex = 0) =>
+            session.EvaluatePausedWatchAsync(expression, frameIndex, DebuggerWatchEvaluationMode.Automatic, cancellationToken);
+
+        var outerFrame = stopped.StopInfo.CallStack.First(frame => frame.Locals.Any(local => local.Name == "outerValue"));
+        var outer = await Inspect("($outerValue.Length)", outerFrame.Index);
+        Assert.Empty(outer.Errors);
+        Assert.False(outer.RequiresExplicitEvaluation);
+        Assert.Equal("outer-value".Length, Assert.Single(outer.OutputObjects));
+        Assert.Equal("inner-value", Assert.Single((await Inspect("$innerValue")).OutputObjects));
+        Assert.Equal(42, Assert.Single((await Inspect("42 # literal")).OutputObjects));
+
+        const string mutation = "Set-Variable psaWatchMutation 7 -Scope Global";
+        foreach (var expression in new[]
+        {
+            mutation,
+            $"({mutation})",
+            $"\"$({mutation})\"",
+            $"$(& {{ {mutation} }})",
+            "($global:psaWatchMutation = 7)",
+            "$global:psaWatchMutation++",
+            "$innerValue.ToUpperInvariant()",
+            "$innerValue | Out-Null",
+            "$innerValue > $null",
+            "$innerValue; 1",
+            "trap { Set-Variable psaWatchMutation 7 -Scope Global }; $innerValue",
+            "$env:PATH",
+            "($innerValue"
+        })
+        {
+            var skipped = await Inspect(expression);
+            Assert.True(skipped.RequiresExplicitEvaluation, expression);
+            Assert.Empty(skipped.OutputObjects);
+            Assert.Empty(skipped.Errors);
+        }
+
+        Assert.Equal(0, Assert.Single((await Inspect("$global:psaWatchMutation")).OutputObjects));
+        var explicitResult = await session.EvaluatePausedWatchAsync(
+            mutation, 0, DebuggerWatchEvaluationMode.Explicit, cancellationToken);
+        Assert.Empty(explicitResult.Errors);
+        Assert.False(explicitResult.RequiresExplicitEvaluation);
+        Assert.Equal(7, Assert.Single((await Inspect("$global:psaWatchMutation")).OutputObjects));
+        Assert.False(reader.TryPeek(out _));
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, cancellationToken);
+        await ReadRemainingAsync(reader);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Inspect("$innerValue"));
+    }
+
+    [Fact]
+    public async Task PausedWatchStreamsStayPrivateAndDebuggerConsoleStillPublishes()
+    {
+        await using var session = new PowerShellSession("integration-paused-watch-isolation");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var scriptPath = TestPaths.GetFixturePath("debug-script.ps1");
+        var escapedPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(scriptPath, 6, cancellationToken: cancellationToken));
+        var reader = await session.ExecuteAsync(new ExecutionRequest($$"""
+            $global:psaWatchObject = [pscustomobject]@{}
+            $global:psaWatchObject | Add-Member ScriptProperty Observed { $Host.UI.WriteLine('getter-host'); 24 }
+            $Host.UI.Write('script-prefix:')
+            & '{{escapedPath}}'
+            """, ExecutionKind.File, scriptPath, scriptPath), cancellationToken);
+        Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(
+            reader, static item => item is DebuggerStoppedEvent, TimeSpan.FromSeconds(5)));
+
+        var getter = await session.EvaluatePausedWatchAsync("$global:psaWatchObject.Observed", 0,
+            DebuggerWatchEvaluationMode.Automatic, cancellationToken);
+        Assert.Empty(getter.Errors);
+        Assert.Equal(24, Assert.Single(getter.OutputObjects));
+
+        var watch = await session.EvaluatePausedWatchAsync("""
+            $(
+                $Host.UI.WriteLine('watch-direct-host')
+                $cell = [System.Management.Automation.Host.BufferCell]::new(' ', 'Gray', 'Black', 'Complete')
+                $Host.UI.RawUI.SetBufferContents([System.Management.Automation.Host.Rectangle]::new(-1, -1, -1, -1), $cell)
+                $Host.UI.Write('watch-partial-host')
+                Write-Host 'watch-host'
+                Write-Warning 'watch-warning'
+                Write-Verbose 'watch-verbose' -Verbose
+                Write-Debug 'watch-debug' -Debug
+                Write-Information 'watch-info' -InformationAction Continue
+                Write-Progress -Activity 'watch-progress' -Status 'working'
+                Write-Error 'watch-error' -ErrorAction Continue
+                'watch-value'
+            )
+            """, 0, DebuggerWatchEvaluationMode.Explicit, cancellationToken);
+
+        Assert.Equal("watch-value", Assert.Single(watch.OutputObjects));
+        Assert.Contains(Assert.Single(watch.Errors), "watch-error", StringComparison.Ordinal);
+        var failure = await session.EvaluatePausedWatchAsync("$(throw 'watch-terminating-error')", 0,
+            DebuggerWatchEvaluationMode.Explicit, cancellationToken);
+        Assert.Empty(failure.OutputObjects);
+        Assert.Contains(Assert.Single(failure.Errors), "watch-terminating-error", StringComparison.Ordinal);
+        Assert.False(reader.TryPeek(out _));
+
+        await session.ExecuteDebuggerCommandAsync("'debug-console-value'; $Host.UI.WriteLine('debug-console-host')",
+            cancellationToken: cancellationToken);
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, cancellationToken);
+        var events = await ReadRemainingAsync(reader);
+        Assert.Contains(events, static item => item is OutputReceivedEvent { Text: "debug-console-value" });
+        Assert.Contains(events, static item => item is ConsoleTextReceivedEvent { Text: "script-prefix:debug-console-host" });
+        Assert.Single(events.OfType<DebuggerCommandCompletedEvent>());
+        Assert.DoesNotContain(events, static item => item is ConsoleClearedEvent);
+        Assert.DoesNotContain(events, static item => item.ToString()!.Contains("watch-", StringComparison.Ordinal));
+        Assert.Contains("post-break", Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
+    }
+
+    [Fact]
     public async Task EvaluatesDebuggerCommandAgainstSelectedOuterFrame()
     {
         await using var session = new PowerShellSession("integration-debugger-frame");

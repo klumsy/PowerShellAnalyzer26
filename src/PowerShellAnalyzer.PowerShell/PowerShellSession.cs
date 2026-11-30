@@ -31,6 +31,7 @@ public sealed class PowerShellSession : IPowerShellSession
     private readonly Dictionary<int, BreakpointInfo> _breakpoints = new();
     private readonly StringBuilder _pendingConsoleLine = new();
     private List<string>? _capturedConsoleLines;
+    private bool _suppressWatchHostOutput;
     private readonly SessionPsHost _host;
     private readonly Runspace _runspace;
     private Dictionary<string, object?> _debugVariableValues = new(StringComparer.OrdinalIgnoreCase);
@@ -675,6 +676,20 @@ public sealed class PowerShellSession : IPowerShellSession
             ?? Task.FromException<ExecutionSummary>(new InvalidOperationException("The debugger is not currently stopped."));
     }
 
+    public Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
+        string expression,
+        int frameIndex,
+        DebuggerWatchEvaluationMode mode,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expression);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return TryQueueDebuggerOperation(
+            () => EvaluatePausedWatchWhileStopped(expression, frameIndex, mode), cancellationToken)
+            ?? Task.FromException<DebuggerWatchResult>(new InvalidOperationException("The debugger is not currently stopped."));
+    }
+
     private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken)
     {
         lock (_debugSync)
@@ -1037,6 +1052,11 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         lock (_consoleSync)
         {
+            if (_suppressWatchHostOutput)
+            {
+                return;
+            }
+
             var normalized = StripAnsiSequences(text).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
             _pendingConsoleLine.Append(normalized);
 
@@ -1053,6 +1073,11 @@ public sealed class PowerShellSession : IPowerShellSession
     {
         lock (_consoleSync)
         {
+            if (_suppressWatchHostOutput)
+            {
+                return;
+            }
+
             _pendingConsoleLine.Clear();
             _capturedConsoleLines?.Clear();
         }
@@ -1409,7 +1434,82 @@ public sealed class PowerShellSession : IPowerShellSession
             }
         }
 
+        WriteEvent(_activeEventWriter, new DebuggerCommandCompletedEvent(DateTimeOffset.UtcNow));
         return new ExecutionSummary(commandText, false, outputObjects.AsReadOnly(), errors.AsReadOnly(), updatedStopInfo);
+    }
+
+    private DebuggerWatchResult EvaluatePausedWatchWhileStopped(
+        string expression, int frameIndex, DebuggerWatchEvaluationMode mode)
+    {
+        var expressionToRun = mode switch
+        {
+            DebuggerWatchEvaluationMode.Automatic => AutomaticWatchExpression.GetAllowedExpression(expression),
+            DebuggerWatchEvaluationMode.Explicit => expression,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        };
+        if (expressionToRun is null)
+        {
+            return new DebuggerWatchResult([], [], RequiresExplicitEvaluation: true);
+        }
+
+        // Do not resolve a user-defined Write-Output command when inspecting an expression.
+        var script = $"({expressionToRun}\n)";
+        if (frameIndex > 0)
+        {
+            script = BuildFrameScopedDebuggerScript(script, frameIndex + 1);
+        }
+
+        using var output = new PSDataCollection<PSObject>();
+        var command = new PSCommand().AddScript(script, useLocalScope: true);
+        var values = new List<object?>();
+        var errors = new List<string>();
+        var displayValue = string.Empty;
+
+        lock (_consoleSync)
+        {
+            // Leave the suspended pipeline's pending host text untouched, including on Clear-Host.
+            _suppressWatchHostOutput = true;
+        }
+
+        try
+        {
+            _runspace.Debugger.ProcessCommand(command, output);
+
+            // ProcessCommand merges streams into its private output collection.
+            foreach (var item in output)
+            {
+                switch (item.BaseObject)
+                {
+                    case ErrorRecord error:
+                        errors.Add(error.ToString());
+                        break;
+                    case InformationalRecord or InformationRecord or ProgressRecord:
+                        break;
+                    default:
+                        values.Add(UnwrapPsObject(item));
+                        break;
+                }
+            }
+
+            if (errors.Count == 0)
+            {
+                // Formatting can also invoke getters. Keep it on the stopped thread under the same isolation.
+                displayValue = string.Join(", ", values.Select(static value => value is null ? "<null>" : GetOutputDisplayText(value)));
+            }
+        }
+        catch (Exception exception)
+        {
+            errors.Add(exception.Message);
+        }
+        finally
+        {
+            lock (_consoleSync)
+            {
+                _suppressWatchHostOutput = false;
+            }
+        }
+
+        return new DebuggerWatchResult(values.AsReadOnly(), errors.AsReadOnly(), displayValue);
     }
 
     private DebugStopInfo? BuildCurrentDebugStopInfo()
@@ -1443,10 +1543,11 @@ public sealed class PowerShellSession : IPowerShellSession
 
     private static string BuildFrameScopedDebuggerScript(string commandText, int scopeIndex) =>
         $$"""
-        $__psaFrameVariables = Get-Variable -Scope {{scopeIndex}}
+        $__psaFrameVariables = Microsoft.PowerShell.Utility\Get-Variable -Scope {{scopeIndex}}
         & {
             foreach ($__psaVar in $__psaFrameVariables) {
-                Set-Variable -Name $__psaVar.Name -Value $__psaVar.Value -Scope Local
+                # Some engine variables already exist in the child scope and cannot be replaced.
+                Microsoft.PowerShell.Utility\Set-Variable -Name $__psaVar.Name -Value $__psaVar.Value -Scope Local -ErrorAction Ignore
             }
 
         {{commandText}}

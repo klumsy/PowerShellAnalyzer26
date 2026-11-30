@@ -89,7 +89,7 @@ public sealed class DebuggerWatchRequestTests
         viewModel.EditWatchEntryCommand.Execute(edited);
         runspace.WatchExpressionInput = "$replacement";
         var edit = viewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
-        await (await session.NextRequestAsync("$replacement", frameIndex: 0)).ReplyAsync(20);
+        await (await session.NextRequestAsync("$replacement", 0, DebuggerWatchEvaluationMode.Explicit)).ReplyAsync(20);
         await edit;
 
         viewModel.EditWatchEntryCommand.Execute(edited);
@@ -117,11 +117,11 @@ public sealed class DebuggerWatchRequestTests
         var entry = AddWatch(runspace, "$original");
 
         var refresh = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
-        var old = await session.NextRequestAsync("$original", frameIndex: 0);
+        var old = await session.NextRequestAsync("$original", 0, DebuggerWatchEvaluationMode.Explicit);
         viewModel.EditWatchEntryCommand.Execute(entry);
         runspace.WatchExpressionInput = "$replacement";
         var edit = viewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
-        await (await session.NextRequestAsync("$replacement", frameIndex: 0)).ReplyAsync(20);
+        await (await session.NextRequestAsync("$replacement", 0, DebuggerWatchEvaluationMode.Explicit)).ReplyAsync(20);
         await edit;
         await old.ReplyAsync(10);
         await refresh;
@@ -131,7 +131,7 @@ public sealed class DebuggerWatchRequestTests
         Assert.Equal("Watch evaluated in frame: $replacement", runspace.StatusText);
 
         var removedRefresh = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
-        var removed = await session.NextRequestAsync("$replacement", frameIndex: 0);
+        var removed = await session.NextRequestAsync("$replacement", 0, DebuggerWatchEvaluationMode.Explicit);
         viewModel.RemoveWatchEntryCommand.Execute(entry);
         var replacement = AddWatch(runspace, "$replacement");
         await removed.ReplyAsync(30);
@@ -228,6 +228,39 @@ public sealed class DebuggerWatchRequestTests
         Assert.Equal(stopStatus, runspace.StatusText);
     }
 
+    [AvaloniaFact]
+    public async Task ExplicitRefreshWinsOverAutomaticPolicyReplyAndFrameChangesReapplyPolicy()
+    {
+        var session = new ControlledSession();
+        await using var viewModel = await InitializeAsync(session);
+        var runspace = viewModel.SelectedRunspace!;
+        var entry = AddWatch(runspace, "Invoke-Work");
+        await StartExecutionAsync(viewModel);
+
+        session.StopAt(10);
+        var automatic = await session.NextRequestAsync(entry.Expression, 0);
+        var refreshAll = viewModel.RefreshDebuggerStateCommand.ExecuteAsync(null);
+        await (await session.NextRequestAsync(entry.Expression, 0, DebuggerWatchEvaluationMode.Explicit)).ReplyAsync(42);
+        await refreshAll;
+        await automatic.ReplyManualOnlyAsync();
+        AssertFrameResult(entry, 42, runspace.SelectedCallStackFrame!.Summary, 0);
+
+        runspace.SelectedCallStackFrame = runspace.CallStackFrames[1];
+        await (await session.NextRequestAsync(entry.Expression, 1)).ReplyManualOnlyAsync();
+        Assert.Equal(DebuggerWatchEvaluationState.ManualOnly, entry.EvaluationState);
+        Assert.Equal("Manual only", entry.StateText);
+        Assert.Contains("Refresh", entry.DisplayValue, StringComparison.Ordinal);
+        Assert.Null(entry.RawValue);
+        Assert.Equal(-1, entry.LastUpdatedFrameIndex);
+        Assert.False(entry.IsError);
+
+        var refreshRow = viewModel.RefreshWatchEntryCommand.ExecuteAsync(entry);
+        await (await session.NextRequestAsync(entry.Expression, 1, DebuggerWatchEvaluationMode.Explicit)).ReplyAsync(43);
+        await refreshRow;
+        AssertFrameResult(entry, 43, runspace.SelectedCallStackFrame.Summary, 1);
+        Assert.False(session.HasUnreadRequests);
+    }
+
     private static async Task<MainWindowViewModel> InitializeAsync(ControlledSession session)
     {
         var contentRoot = TestPaths.FindRepoRoot();
@@ -263,19 +296,24 @@ public sealed class DebuggerWatchRequestTests
         Assert.Equal(index, entry.LastUpdatedFrameIndex);
     }
 
-    private sealed class PendingRequest(string expression, int frameIndex)
+    private sealed class PendingRequest(string expression, int frameIndex, DebuggerWatchEvaluationMode? mode)
     {
-        private readonly TaskCompletionSource<ExecutionSummary> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<DebuggerWatchResult> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public string Expression { get; } = expression;
         public int FrameIndex { get; } = frameIndex;
-        public Task<ExecutionSummary> Reply => _reply.Task;
+        public DebuggerWatchEvaluationMode? Mode { get; } = mode;
+        public Task<DebuggerWatchResult> Reply => _reply.Task;
 
-        public async Task ReplyAsync(int value)
+        public Task ReplyAsync(int value) => ReplyAsync(new DebuggerWatchResult([value], [], value.ToString()));
+
+        public Task ReplyManualOnlyAsync() => ReplyAsync(new DebuggerWatchResult([], [], RequiresExplicitEvaluation: true));
+
+        private async Task ReplyAsync(DebuggerWatchResult result)
         {
             // Completing on the UI thread posts the evaluation continuation before the idle barrier.
             Dispatcher.UIThread.VerifyAccess();
-            _reply.SetResult(new ExecutionSummary(Expression, WasStopped: false, [value], []));
+            _reply.SetResult(result);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         }
     }
@@ -288,13 +326,15 @@ public sealed class DebuggerWatchRequestTests
         public string Name => "controlled";
         public bool HasUnreadRequests => _requests.Reader.TryPeek(out _);
 
-        public async Task<PendingRequest> NextRequestAsync(string expression, int frameIndex)
+        public async Task<PendingRequest> NextRequestAsync(
+            string expression, int frameIndex, DebuggerWatchEvaluationMode mode = DebuggerWatchEvaluationMode.Automatic)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             var request = await _requests.Reader.ReadAsync(timeout.Token);
             Assert.Equal(expression, request.Expression);
             Assert.Equal(frameIndex, request.FrameIndex);
+            Assert.Equal(frameIndex < 0 ? null : (DebuggerWatchEvaluationMode?)mode, request.Mode);
             return request;
         }
 
@@ -316,19 +356,22 @@ public sealed class DebuggerWatchRequestTests
         public Task<ChannelReader<SessionEvent>> ExecuteAsync(ExecutionRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(_events.Reader);
 
-        public Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, int frameIndex = 0, CancellationToken cancellationToken = default)
+        public Task<ExecutionSummary> ExecuteDebuggerCommandAsync(string commandText, int frameIndex = 0, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Watch evaluation must not execute a Debug Console command.");
+
+        public Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
+            string expression, int frameIndex, DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken = default) =>
+            Request(expression, frameIndex, mode);
+
+        public async Task<ExecutionSummary> ExecuteWatchExpressionAsync(string expression, CancellationToken cancellationToken = default)
         {
-            Assert.StartsWith("Write-Output (", commandText);
-            Assert.EndsWith(")", commandText);
-            return Request(commandText["Write-Output (".Length..^1], frameIndex);
+            var reply = await Request(expression, frameIndex: -1, mode: null);
+            return new ExecutionSummary(expression, WasStopped: false, reply.OutputObjects, reply.Errors);
         }
 
-        public Task<ExecutionSummary> ExecuteWatchExpressionAsync(string expression, CancellationToken cancellationToken = default) =>
-            Request(expression, frameIndex: -1);
-
-        private Task<ExecutionSummary> Request(string expression, int frameIndex)
+        private Task<DebuggerWatchResult> Request(string expression, int frameIndex, DebuggerWatchEvaluationMode? mode)
         {
-            var request = new PendingRequest(expression, frameIndex);
+            var request = new PendingRequest(expression, frameIndex, mode);
             Assert.True(_requests.Writer.TryWrite(request));
             return request.Reply;
         }
