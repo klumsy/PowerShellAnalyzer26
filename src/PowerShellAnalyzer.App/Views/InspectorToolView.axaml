@@ -29,18 +29,24 @@
     <Style Selector="TextBox.inspector-text-editor.invalid, ComboBox.inspector-enum-editor.invalid">
       <Setter Property="BorderBrush" Value="#CB725A"/>
     </Style>
-    <Style Selector="Border#InspectorColumnDivider:pointerover, Border#InspectorColumnDivider.dragging">
+    <Style Selector="Border.inspector-grip">
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="Border.inspector-grip.shelf-grip">
+      <Setter Property="Background" Value="{StaticResource InspectorGridHeaderBrush}"/>
+    </Style>
+    <Style Selector="Border.inspector-grip:pointerover, Border.inspector-grip.dragging">
       <Setter Property="Background" Value="#34465C"/>
     </Style>
-    <Style Selector="Border#InspectorColumnDivider:focus-visible">
+    <Style Selector="Border.inspector-grip:focus-visible">
       <Setter Property="BorderBrush" Value="#9CBDE4"/>
     </Style>
   </UserControl.Styles>
 
-  <Grid x:Name="InspectorLayoutGrid"
-        RowDefinitions="Auto,*,Auto,0"
+  <Grid RowDefinitions="Auto,*,Auto,Auto,Auto"
         x:DataType="vm:MainWindowViewModel">
-    <Border Background="{DynamicResource ThemeControlLowBrush}"
+    <Border x:Name="InspectorTargetBar"
+            Background="{DynamicResource ThemeControlLowBrush}"
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
             BorderThickness="0,0,0,1"
             Padding="6">
@@ -129,10 +135,10 @@
                        FontWeight="SemiBold"/>
             <Border Grid.Column="1"
                     x:Name="InspectorColumnDivider"
+                    Classes="inspector-grip"
                     Width="14"
                     HorizontalAlignment="Left"
                     RenderTransform="translateX(-7px)"
-                    Background="Transparent"
                     BorderThickness="1"
                     CornerRadius="2"
                     Cursor="SizeWestEast"
@@ -141,7 +147,7 @@
                     AutomationProperties.Name="Resize property Name and Value columns"
                     AutomationProperties.HelpText="Drag or use Left and Right. Double-click or press Home to reset."
                     ToolTip.Tip="Resize columns: drag or Tab to the grip and use Left/Right. Double-click or press Home to reset."
-                    GettingFocus="OnColumnDividerGettingFocus"
+                    GettingFocus="OnResizeGripGettingFocus"
                     PointerPressed="OnColumnDividerPressed"
                     PointerMoved="OnColumnDividerMoved"
                     PointerReleased="OnColumnDividerReleased"
@@ -157,7 +163,7 @@
           </Grid>
         </Border>
 
-        <Border Grid.Row="1" Padding="7,3" Background="{DynamicResource ThemeControlLowBrush}"
+        <Border Grid.Row="1" x:Name="InspectorStatusBar" Padding="7,3" Background="{DynamicResource ThemeControlLowBrush}"
                 BorderBrush="{StaticResource InspectorGridRuleBrush}" BorderThickness="0,0,0,1"
                 IsVisible="{Binding SelectedRunspace.HasInspectionStatus}">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
@@ -265,7 +271,7 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <Border Grid.Row="3"
+        <Border Grid.Row="3" x:Name="InspectorEditErrorBar"
                 IsVisible="{Binding SelectedRunspace.SelectedInspectorEntry.HasError, FallbackValue=False}"
                 BorderBrush="#6A4135" BorderThickness="0,1,0,0"
                 Background="#281C18" Padding="7,4">
@@ -280,7 +286,7 @@
       </Grid>
     </Border>
 
-    <Border Grid.Row="2"
+    <Border Grid.Row="2" x:Name="InspectorActionBar"
             Background="{DynamicResource ThemeControlLowBrush}"
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
             BorderThickness="0,1,0,0"
@@ -289,7 +295,6 @@
         <ToggleButton x:Name="InspectorDetailsToggle"
                       Classes="workbench toolbar"
                       Content="Details"
-                      ToolTip.Tip="Tree and raw detail views"
                       IsCheckedChanged="OnInspectorDetailsToggleIsCheckedChanged"/>
         <!-- Copy must not move focus away from an active inline editor. -->
         <Button Grid.Column="2"
@@ -313,21 +318,36 @@
       </Grid>
     </Border>
 
-    <Border Grid.Row="3"
+    <Border Grid.Row="3" x:Name="InspectorDetailsGrip" Classes="inspector-grip shelf-grip"
+            Height="8" IsVisible="False"
+            BorderThickness="1" CornerRadius="2" Cursor="SizeNorthSouth"
+            Focusable="True" FocusAdorner="{x:Null}"
+            AutomationProperties.Name="Resize Inspector Details shelf"
+            AutomationProperties.HelpText="Drag or use Up and Down. Press Home to fit the content."
+            ToolTip.Tip="Resize Details: drag or Tab to the grip and use Up/Down. Press Home to fit."
+            GettingFocus="OnResizeGripGettingFocus"
+            PointerPressed="OnDetailsGripPressed" PointerMoved="OnDetailsGripMoved"
+            PointerReleased="OnDetailsGripReleased" PointerCaptureLost="OnDetailsGripCaptureLost"
+            KeyDown="OnDetailsGripKeyDown">
+      <Path Data="M 0,0.5 H 16 M 0,3.5 H 16" Stroke="#A7B8CC" StrokeThickness="1"
+            HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    </Border>
+
+    <Border Grid.Row="4"
             x:Name="InspectorDetailsPanel"
             x:CompileBindings="False"
             Background="{DynamicResource ThemeControlLowBrush}"
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
             BorderThickness="0,1,0,0"
-            Padding="6,3,6,6"
+            Padding="6,1,6,4"
             ClipToBounds="True"
-            IsVisible="{Binding IsChecked, ElementName=InspectorDetailsToggle}">
-      <TabControl Classes="tool-tabs inspector-secondary-tabs"
+            IsVisible="False">
+      <TabControl x:Name="InspectorDetailsTabs" Classes="tool-tabs inspector-secondary-tabs"
                   HorizontalContentAlignment="Stretch"
                   VerticalContentAlignment="Stretch">
         <TabItem Header="Tree">
-          <Grid RowDefinitions="*,Auto" RowSpacing="4">
-            <TreeView Classes="compact-tree"
+            <TreeView x:Name="InspectorDetailsTree" Classes="compact-tree"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ItemsSource="{Binding SelectedRunspace.PropertyTree}"
                       SelectedItem="{Binding SelectedRunspace.SelectedPropertyNode}">
@@ -345,10 +365,10 @@
                 </TreeDataTemplate>
               </TreeView.ItemTemplate>
             </TreeView>
-            <Border Grid.Row="1"
-                    BorderBrush="{DynamicResource ThemeBorderLowBrush}"
-                    BorderThickness="0,1,0,0"
-                    Padding="2,5,2,0">
+        </TabItem>
+
+        <TabItem Header="Captured">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="2,0">
               <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="3">
                 <TextBlock Classes="inspector-line" Text="Name" FontWeight="SemiBold"/>
                 <TextBlock Grid.Column="1"
@@ -362,7 +382,7 @@
                            ToolTip.Tip="{Binding SelectedRunspace.SelectedPropertyTypeName}"/>
                 <TextBlock Grid.Row="2" Classes="inspector-line" Text="Value" FontWeight="SemiBold"
                            VerticalAlignment="Top"/>
-                <TextBox Grid.Row="2"
+                <TextBox Grid.Row="2" x:Name="InspectorCapturedValue"
                          Grid.Column="1"
                          Classes="workbench-input"
                          AutomationProperties.Name="Selected property value"
@@ -370,23 +390,22 @@
                          IsReadOnly="True"
                          MinWidth="0"
                          MinHeight="22"
-                         MaxHeight="76"
                          Padding="4,2"
                          TextWrapping="Wrap"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
                          FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
                          Text="{Binding SelectedRunspace.SelectedPropertyValue}"/>
               </Grid>
-            </Border>
-          </Grid>
+            </ScrollViewer>
         </TabItem>
 
         <TabItem Header="Raw">
-          <TextBox Classes="workbench-input"
+          <TextBox x:Name="InspectorRawValue" Classes="workbench-input"
                    AutomationProperties.Name="Raw object details"
                    AcceptsReturn="True"
                    IsReadOnly="True"
                    MinWidth="0"
+                   MinHeight="22"
                    Padding="6,4"
                    TextWrapping="Wrap"
                    ScrollViewer.VerticalScrollBarVisibility="Auto"

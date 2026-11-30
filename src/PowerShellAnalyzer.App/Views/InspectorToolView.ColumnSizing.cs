@@ -63,7 +63,7 @@ public partial class InspectorToolView
         }
     }
 
-    private void OnColumnDividerGettingFocus(object? sender, FocusChangingEventArgs e)
+    private void OnResizeGripGettingFocus(object? sender, FocusChangingEventArgs e)
     {
         // Dragging must not trigger the inline editor's commit-on-blur.
         if (e.NavigationMethod == NavigationMethod.Pointer)

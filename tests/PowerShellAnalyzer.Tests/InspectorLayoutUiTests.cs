@@ -2,7 +2,10 @@ using System.Management.Automation;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
@@ -26,6 +29,8 @@ public sealed class InspectorLayoutUiTests
         var sheet = UiTestHost.FindRequiredDescendant<Border>(inspector, "InspectorPropertyGridHost");
         var toggle = UiTestHost.FindRequiredDescendant<ToggleButton>(inspector, "InspectorDetailsToggle");
         var details = UiTestHost.FindRequiredDescendant<Border>(inspector, "InspectorDetailsPanel");
+        var tabs = inspector.FindControl<TabControl>("InspectorDetailsTabs")!;
+        var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
         var property = new PropertyEntryViewModel("Property" + new string('N', 240), new string('V', 480));
         var fixture = new PSObject();
         fixture.Properties.Add(new PSNoteProperty(property.Name, property.DisplayValue));
@@ -58,15 +63,58 @@ public sealed class InspectorLayoutUiTests
 
         var collapsedHeight = sheet.Bounds.Height;
         Assert.False(details.IsVisible);
-        await Dispatcher.UIThread.InvokeAsync(() => toggle.IsChecked = true);
-        await UiTestHost.WaitForAsync(() => details.IsVisible && details.Bounds.Height > 0 &&
+        await ClickAsync(toggle);
+        await UiTestHost.WaitForAsync(() => details.IsVisible && tree.Bounds.Height > 0 &&
             sheet.Bounds.Height < collapsedHeight);
+        var root = Assert.Single(tree.GetVisualDescendants().OfType<TreeViewItem>());
+        var compactHeight = details.Bounds.Height;
+        Assert.InRange(compactHeight, 30, 70);
+        Assert.InRange(BoundsIn(details, inspector).Bottom - BoundsIn(root, inspector).Bottom, 0, 10);
+        Assert.InRange(collapsedHeight - sheet.Bounds.Height - compactHeight, 7, 9);
         Assert.True(BoundsIn(details, inspector).Top >= BoundsIn(toggle, inspector).Bottom);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "inspector-layout-220.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "inspector-details-fit-220.png", shell.ContentRoot)));
 
-        await Dispatcher.UIThread.InvokeAsync(() => toggle.IsChecked = false);
+        await ClickAsync(Tab("Captured"));
+        var captured = inspector.FindControl<TextBox>("InspectorCapturedValue")!;
+        await UiTestHost.WaitForAsync(() => captured.IsEffectivelyVisible && details.Bounds.Height > compactHeight);
+        Assert.True(captured.IsReadOnly);
+        Assert.Equal(property.DisplayValue, captured.Text);
+        Assert.InRange(details.Bounds.Height, 80, 150);
+        var capturedScroll = captured.FindAncestorOfType<ScrollViewer>()!;
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "inspector-details-captured-220.png", shell.ContentRoot)));
+        Assert.True(capturedScroll.Extent.Height > capturedScroll.Viewport.Height,
+            $"Captured scroll extent {capturedScroll.Extent}, viewport {capturedScroll.Viewport}, value bounds {captured.Bounds}, details {details.Bounds}.");
+        shell.Window.MouseWheel(BoundsIn(capturedScroll, shell.Window).Center, new Vector(0, -1));
+        await UiTestHost.WaitForAsync(() => capturedScroll.Offset.Y > 0);
+
+        await ClickAsync(Tab("Raw"));
+        var raw = inspector.FindControl<TextBox>("InspectorRawValue")!;
+        await UiTestHost.WaitForAsync(() => raw.IsEffectivelyVisible && raw.Bounds.Height > 22);
+        Assert.True(raw.IsReadOnly);
+        Assert.Equal(runspace.InspectorRawText, raw.Text);
+        var rawScroll = UiTestHost.FindRequiredDescendant<ScrollViewer>(raw);
+        Assert.True(rawScroll.Extent.Height > rawScroll.Viewport.Height);
+        Assert.InRange(details.Bounds.Height, 62, 150);
+
+        await ClickAsync(Tab("Tree"));
+        await UiTestHost.WaitForAsync(() => tree.IsEffectivelyVisible && Math.Abs(compactHeight - details.Bounds.Height) <= 1);
+        root = Assert.Single(tree.GetVisualDescendants().OfType<TreeViewItem>());
+        await ClickAsync(root);
+        shell.Window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+        await UiTestHost.WaitForAsync(() => root.IsExpanded && details.Bounds.Height > compactHeight);
+
+        await ClickAsync(toggle);
         await UiTestHost.WaitForAsync(() => !details.IsVisible &&
             Math.Abs(collapsedHeight - sheet.Bounds.Height) < 1);
+
+        TabItem Tab(string header) => Assert.Single(tabs.Items.OfType<TabItem>(), tab => Equals(tab.Header, header));
+
+        Task ClickAsync(Control control) => Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var point = BoundsIn(control, shell.Window).Center;
+            shell.Window.MouseDown(point, MouseButton.Left);
+            shell.Window.MouseUp(point, MouseButton.Left);
+        }).GetTask();
 
         async Task ResizeAsync(double width)
         {
@@ -92,6 +140,8 @@ public sealed class InspectorLayoutUiTests
             Assert.Equal(target.DisplayName, ToolTip.GetTip(picker));
             Assert.Equal(target.DetailText, ToolTip.GetTip(source));
             Assert.Equal(target.TypeName, ToolTip.GetTip(type));
+            Assert.Equal(property.Name, ToolTip.GetTip(propertyName));
+            Assert.Equal(property.DisplayValue, ToolTip.GetTip(propertyValue));
             Assert.InRange(picker.Bounds.Height, 1, 32);
             Assert.True(picker.Bounds.Width >= inspector.Bounds.Width - 16);
             Assert.True(BoundsIn(identity, picker).Right < picker.Bounds.Width);

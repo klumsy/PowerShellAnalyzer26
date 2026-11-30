@@ -20,10 +20,12 @@ public partial class InspectorToolView : UserControl
     public InspectorToolView()
     {
         InitializeComponent();
+        ConfigureDetailsSizing();
         InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
         DetachedFromVisualTree += (_, _) =>
         {
             CancelColumnResize();
+            CancelDetailsResize();
             CancelActiveEdit();
         };
     }
@@ -61,19 +63,6 @@ public partial class InspectorToolView : UserControl
         {
             await clipboard.SetTextAsync(text);
         }
-    }
-
-    private void OnInspectorDetailsToggleIsCheckedChanged(object? sender, RoutedEventArgs e)
-    {
-        if (e.Source != InspectorDetailsToggle)
-        {
-            return;
-        }
-
-        // Invisible children do not collapse a star-sized row.
-        InspectorLayoutGrid.RowDefinitions[3].Height = InspectorDetailsToggle.IsChecked == true
-            ? new GridLength(1, GridUnitType.Star)
-            : new GridLength(0);
     }
 
     private void OnInspectorValueCellDoubleTapped(object? sender, TappedEventArgs e)
