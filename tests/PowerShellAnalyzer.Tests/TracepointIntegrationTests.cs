@@ -7,6 +7,54 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class TracepointIntegrationTests
 {
     [Fact]
+    public async Task ATracepointRelocatedByTheNativeDebuggerDoesNotReportTheRequestedLine()
+    {
+        using var files = new ScriptFiles();
+        using var timeout = CreateTimeout();
+        var ct = timeout.Token;
+        await using var session = new PowerShellSession("tracepoint-exact-location");
+        var script = files.Write("trace-location.ps1", "$sample = 42\n\n'actual statement'\n'genuine tracepoint'");
+        var relocated = await session.AddLineBreakpointAsync(script, 2, ct);
+        var exact = await session.AddLineBreakpointAsync(script, 4, ct);
+        Assert.True(await session.SetLineBreakpointTracepointAsync(relocated.Id, new("not on a statement", ["sample"]), ct));
+        Assert.True(await session.SetLineBreakpointTracepointAsync(exact.Id, new("exact location", ["sample"]), ct));
+
+        var events = await ReadToEndAsync(await session.ExecuteAsync(RunFile(script), ct), ct);
+        Assert.Equal(new object[] { "actual statement", "genuine tracepoint" }, GetSummary(events).OutputObjects);
+        Assert.DoesNotContain(events, item => item is DebuggerStoppedEvent or ErrorReceivedEvent);
+        Assert.Equal(1, Assert.Single(session.GetBreakpointSnapshot(), item => item.Id == relocated.Id).HitCount);
+        var trace = Assert.Single(events.OfType<TracepointHitEvent>()).Hit;
+        AssertHit(trace, exact.Id, script, 4, "exact location", "42");
+    }
+
+    [Fact]
+    public async Task AnUnrelatedNativeActionCannotBeRecordedAsAnAlreadyHitTracepoint()
+    {
+        using var files = new ScriptFiles();
+        using var timeout = CreateTimeout();
+        var ct = timeout.Token;
+        await using var session = new PowerShellSession("tracepoint-exact-action");
+        var script = files.Write("trace-action.ps1", "$sample = 42\n'genuine tracepoint'\n$global:psaTraceObserverCompleted");
+        var point = await session.AddLineBreakpointAsync(script, 2, ct);
+        Assert.True(await session.SetLineBreakpointTracepointAsync(point.Id, new("exact action", ["sample"]), ct));
+        var setup = await session.ExecuteAsync(new ExecutionRequest($$"""
+            Set-PSBreakpoint -Script {{Quote(script)}} -Line 3 -Action {
+                $observed = Get-PSBreakpoint -Id {{point.Id}}
+                if ([PowerShellAnalyzer.PowerShell.PowerShellSession+TracepointAction]::Capture(
+                    $observed, $ExecutionContext.SessionState, $?)) {}
+                $global:psaTraceObserverCompleted = $true
+            } | Out-Null
+            """), ct);
+        GetSummary(await ReadToEndAsync(setup, ct));
+
+        var events = await ReadToEndAsync(await session.ExecuteAsync(RunFile(script), ct), ct);
+        Assert.Equal(new object[] { "genuine tracepoint", true }, GetSummary(events).OutputObjects);
+        Assert.DoesNotContain(events, item => item is DebuggerStoppedEvent or ErrorReceivedEvent);
+        Assert.Equal(1, Assert.Single(session.GetBreakpointSnapshot(), item => item.Id != point.Id).HitCount);
+        AssertHit(Assert.Single(events.OfType<TracepointHitEvent>()).Hit, point.Id, script, 2, "exact action", "42");
+    }
+
+    [Fact]
     public async Task StreamsLiteralHitsFromTheActualNestedScopeWithoutTouchingOutputOrObjects()
     {
         using var files = new ScriptFiles();

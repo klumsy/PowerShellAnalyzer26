@@ -5,7 +5,7 @@ using System.Reflection;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-// Two private SDK details that the public stop/action APIs do not expose. Missing or
+// Private SDK details that the public stop/action APIs do not expose. Missing or
 // unexpected shapes must fail verification, never substitute an inferred source or item.
 internal static class OwnedDebuggerNativeContext
 {
@@ -14,6 +14,11 @@ internal static class OwnedDebuggerNativeContext
     private static readonly Assembly Engine = typeof(InvocationInfo).Assembly;
     private static readonly FieldInfo? NativePosition = typeof(InvocationInfo).GetField("_scriptPosition", PrivateInstance);
     private static readonly PropertyInfo? FrameContext = typeof(CallStackFrame).GetProperty("FunctionContext", PrivateInstance);
+    private static readonly FieldInfo? ContextScriptBlock = FrameContext?.PropertyType.GetField("_scriptBlock", PrivateInstance);
+    private static readonly FieldInfo? ContextSequencePoints = FrameContext?.PropertyType.GetField("_sequencePoints", PrivateInstance);
+    private static readonly FieldInfo? ContextSequenceIndex = FrameContext?.PropertyType.GetField("_currentSequencePointIndex", PrivateInstance);
+    private static readonly PropertyInfo? BreakpointSequencePoints = typeof(LineBreakpoint).GetProperty("SequencePoints", PrivateInstance);
+    private static readonly PropertyInfo? BreakpointSequenceIndex = typeof(LineBreakpoint).GetProperty("SequencePointIndex", PrivateInstance);
     private static readonly FieldInfo? ContextTuple = FrameContext?.PropertyType.GetField("_localsTuple", PrivateInstance);
     private static readonly Type? TupleType = Engine.GetType("System.Management.Automation.MutableTuple");
     private static readonly FieldInfo? TupleValuesSet = TupleType?.GetField("_valuesSet", PrivateInstance);
@@ -23,6 +28,36 @@ internal static class OwnedDebuggerNativeContext
 
     // Unlike DisplayScriptPosition, this is the extent captured by the native sequence point.
     internal static IScriptExtent? GetSequencePoint(InvocationInfo invocation) => NativePosition?.GetValue(invocation) as IScriptExtent;
+
+    internal static (CallStackFrame Frame, IScriptExtent Position)? GetLineActionHit(LineBreakpoint point,
+        IEnumerable<CallStackFrame> callStack)
+    {
+        try
+        {
+            using var frames = callStack.GetEnumerator();
+            if (point is not { Action: { } script, HitCount: > 0, Enabled: true } || !frames.MoveNext() ||
+                FrameContext?.GetValue(frames.Current) is not { } actionContext ||
+                !ReferenceEquals(ContextScriptBlock?.GetValue(actionContext), script) ||
+                FindInjectedBreakpointSlot(frames.Current, point) is null || !frames.MoveNext())
+            {
+                return null;
+            }
+
+            // The immediately suspended script frame must be at this point, not at a
+            // matching caller or a nearby line chosen by the engine's binding heuristics.
+            var hit = frames.Current;
+            return FrameContext?.GetValue(hit) is { } hitContext &&
+                BreakpointSequencePoints?.GetValue(point) is IScriptExtent[] sequence &&
+                ReferenceEquals(ContextSequencePoints?.GetValue(hitContext), sequence) &&
+                BreakpointSequenceIndex?.GetValue(point) is int index && (uint)index < (uint)sequence.Length &&
+                ContextSequenceIndex?.GetValue(hitContext) is int current && current == index
+                ? (hit, sequence[index]) : null;
+        }
+        catch (Exception error) when (IsTupleLookupFailure(error))
+        {
+            return null;
+        }
+    }
 
     internal static InjectedBreakpointSlot? FindInjectedBreakpointSlot(CallStackFrame action, LineBreakpoint point)
     {

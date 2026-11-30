@@ -115,7 +115,10 @@ public sealed partial class PowerShellSession
     {
         if (_activeEventWriter is not { } writer || _tracepointHits > TracepointHitLimit ||
             GetTracepointRegistration(breakpoint) is not { } registration ||
-            !ReferenceEquals(_runspace.Debugger.GetBreakpoint(breakpoint.Id), breakpoint))
+            !ReferenceEquals(_runspace.Debugger.GetBreakpoint(breakpoint.Id), breakpoint) ||
+            OwnedDebuggerNativeContext.GetLineActionHit(breakpoint, _runspace.Debugger.GetCallStack()) is not { } hit ||
+            hit.Position is not { File: { Length: > 0 } path } ||
+            !SameBreakpointPath(path, breakpoint.Script) || hit.Position.StartLineNumber != breakpoint.Line)
         {
             return;
         }
@@ -130,8 +133,7 @@ public sealed partial class PowerShellSession
         var values = new TracepointValue[registration.LookupNames.Length];
         if (values.Length != 0)
         {
-            var frameVariables = _runspace.Debugger.GetCallStack()
-                .FirstOrDefault(frame => SameBreakpointPath(frame.ScriptName, breakpoint.Script))?.GetFrameVariables();
+            var frameVariables = hit.Frame.GetFrameVariables();
             for (var index = 0; index < values.Length; index++)
             {
                 var name = registration.Info.Variables[index];
@@ -142,7 +144,7 @@ public sealed partial class PowerShellSession
                     continue;
                 }
 
-                var variable = frameVariables?.GetValueOrDefault(lookup);
+                var variable = frameVariables.GetValueOrDefault(lookup);
                 // The action has a child scope. Its own automatic variables are not hit values.
                 if (variable is null && !ActionAutomaticVariables.Contains(lookup))
                 {
