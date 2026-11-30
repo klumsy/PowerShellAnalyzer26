@@ -6,7 +6,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
+using Avalonia.Interactivity;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -21,6 +23,133 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ExplorerWorkspaceUiTests
 {
+    [AvaloniaFact]
+    public async Task KeyboardCopiesExactExplorerPathsWithoutOpeningAndRetiredRowsCannotCopyOrOpen()
+    {
+        using var paths = new WorkspacePaths();
+        using var otherPaths = new WorkspacePaths();
+        var folder = paths.Root.CreateSubdirectory("scripts");
+        var file = Path.Combine(folder.FullName, "Z [east]'s draft.ps1");
+        File.WriteAllText(file, "'on disk'");
+        File.WriteAllText(Path.Combine(otherPaths.Root.FullName, "other.ps1"), "");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var clipboard = window.Clipboard!;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        window.SetSidebarPaneWidth(180);
+        var document = Assert.Single(vm.Documents);
+        document.Text = "# untouched draft";
+        await vm.OpenFolderAsync(paths.Root.FullName);
+        var directory = Assert.Single(vm.FileExplorerItems);
+        await vm.ActivateFileExplorerItemAsync(directory);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        TreeViewItem? row = null;
+        await UiTestHost.WaitForAsync(() => (row = tree.GetVisualDescendants().OfType<TreeViewItem>()
+            .SingleOrDefault(candidate => candidate.DataContext is FileExplorerItemViewModel item && item.FullPath == file &&
+                candidate.IsEffectivelyVisible && candidate.Bounds.Height > 0)) is not null);
+        Assert.True(row!.Focus(NavigationMethod.Directional));
+        var selection = vm.SelectedFileExplorerItem;
+
+        foreach (var modifier in new[] { RawInputModifiers.Control, RawInputModifiers.Meta })
+        {
+            await clipboard.SetTextAsync("before");
+            Press(window, Key.C, PhysicalKey.C, modifier | RawInputModifiers.Shift);
+            Assert.Equal(file, await clipboard.TryGetTextAsync());
+            Assert.Same(row, window.FocusManager!.GetFocusedElement());
+            Assert.Same(selection, vm.SelectedFileExplorerItem);
+        }
+
+        var menu = await OpenMenuAsync(Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        var relative = FindAction(menu, "Copy Relative Path");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-keyboard-copy-700.png", shell.ContentRoot)));
+        var menuHost = TopLevel.GetTopLevel(relative)!;
+        var point = relative.TranslatePoint(new Point(relative.Bounds.Width / 2, relative.Bounds.Height / 2), menuHost)!.Value;
+        menuHost.MouseDown(point, MouseButton.Left);
+        menuHost.MouseUp(point, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => !menu.IsOpen);
+        Assert.Equal(Path.Combine("scripts", Path.GetFileName(file)), await clipboard.TryGetTextAsync());
+        Assert.Same(selection, vm.SelectedFileExplorerItem);
+        Assert.Same(document, Assert.Single(vm.Documents));
+
+        menu = await OpenMenuAsync(Key.Apps, PhysicalKey.ContextMenu, RawInputModifiers.None);
+        var staleCopy = FindAction(menu, "Copy Path");
+        var staleRelative = FindAction(menu, "Copy Relative Path");
+        var staleOpen = FindAction(menu, "Open");
+        await vm.OpenFolderAsync(otherPaths.Root.FullName);
+        await clipboard.SetTextAsync("unmodified");
+        foreach (var action in new[] { staleCopy, staleRelative, staleOpen })
+        {
+            action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+        Assert.Equal("unmodified", await clipboard.TryGetTextAsync());
+        Assert.Same(document, Assert.Single(vm.Documents));
+        Assert.Same(document, vm.SelectedDocument);
+        Assert.Equal("# untouched draft", document.Text);
+        Assert.True(document.IsDirty);
+
+        async Task<ContextMenu> OpenMenuAsync(Key key, PhysicalKey physicalKey, RawInputModifiers modifiers)
+        {
+            Assert.True(row.Focus(NavigationMethod.Directional));
+            Press(window, key, physicalKey, modifiers);
+            await UiTestHost.WaitForAsync(() => row.ContextMenu is { IsOpen: true } menu &&
+                FindAction(menu, "Copy Relative Path").Bounds.Width > 0);
+            return row.ContextMenu!;
+        }
+
+        static MenuItem FindAction(ContextMenu menu, string name) =>
+            Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, name));
+
+        static void Press(Window host, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers)
+        {
+            host.KeyPress(key, modifiers, physicalKey, null);
+            host.KeyRelease(key, modifiers, physicalKey, null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ExplorerCopyTargetDoesNotFollowAReplacementRowWithTheSamePath()
+    {
+        using var paths = new WorkspacePaths();
+        var folder = paths.Root.CreateSubdirectory("scripts");
+        var file = Path.Combine(folder.FullName, "station.ps1");
+        File.WriteAllText(file, "'first'");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(paths.Root.FullName);
+        var directory = Assert.Single(vm.FileExplorerItems);
+        await vm.ActivateFileExplorerItemAsync(directory);
+        await UiTestHost.WaitForAsync(() => directory.ChildrenLoaded);
+        var original = Assert.Single(directory.Children);
+        var target = vm.CaptureExplorerRow(original);
+        Assert.NotNull(target);
+        Assert.True(target.Value.IsCurrent());
+
+        directory.IsExpanded = false;
+        Assert.False(target.Value.IsCurrent());
+        directory.IsExpanded = true;
+        File.Delete(file);
+        await vm.RefreshFileExplorerCommand.ExecuteAsync(null);
+        Assert.Empty(directory.Children);
+        Assert.False(target.Value.IsCurrent());
+
+        File.WriteAllText(file, "'replacement'");
+        await vm.RefreshFileExplorerCommand.ExecuteAsync(null);
+        if (!directory.IsExpanded)
+        {
+            await vm.ActivateFileExplorerItemAsync(directory);
+        }
+        await UiTestHost.WaitForAsync(() => directory.ChildrenLoaded);
+        var replacement = Assert.Single(directory.Children);
+        Assert.NotSame(original, replacement);
+        Assert.False(target.Value.IsCurrent());
+        var newTarget = vm.CaptureExplorerRow(replacement);
+        Assert.NotNull(newTarget);
+        Assert.True(newTarget.Value.IsCurrent());
+        Assert.Equal(target.Value.RelativePath, newTarget.Value.RelativePath);
+    }
+
     [AvaloniaFact]
     public async Task ShortcutRevealsAnOffscreenFileWithoutMovingEditorFocus()
     {

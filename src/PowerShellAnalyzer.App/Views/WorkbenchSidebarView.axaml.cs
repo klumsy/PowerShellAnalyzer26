@@ -14,6 +14,8 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class WorkbenchSidebarView : UserControl
 {
+    private ContextMenu? _explorerRowMenu;
+
     public event EventHandler<RoutedEventArgs>? OpenFolderRequested;
     public event EventHandler<RoutedEventArgs>? QuickOpenRequested;
 
@@ -26,6 +28,7 @@ public partial class WorkbenchSidebarView : UserControl
     {
         InitializeComponent();
         SidebarExplorerTree.AddHandler(KeyDownEvent, OnExplorerKeyDown, RoutingStrategies.Tunnel);
+        SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerContextKeyUp, RoutingStrategies.Tunnel);
         SidebarExplorerTree.ContextRequested += OnExplorerContextRequested;
     }
 
@@ -153,12 +156,33 @@ public partial class WorkbenchSidebarView : UserControl
 
     private async void OnExplorerKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None &&
-            FindRow(e.Source)?.DataContext is FileExplorerItemViewModel { IsPlaceholder: false } item &&
-            DataContext is MainWindowViewModel viewModel)
+        if (FindRow(e.Source)?.DataContext is not FileExplorerItemViewModel { IsPlaceholder: false } item ||
+            DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
         {
             e.Handled = true;
             await viewModel.ActivateFileExplorerItemAsync(item);
+        }
+        else if (e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift) &&
+            viewModel.CaptureExplorerRow(item) is not null && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            e.Handled = true;
+            await clipboard.SetTextAsync(item.FullPath);
+        }
+    }
+
+    private void OnExplorerContextKeyUp(object? sender, KeyEventArgs e)
+    {
+        if ((e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None ||
+             e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) &&
+            FindRow(e.Source) is { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row &&
+            DataContext is MainWindowViewModel viewModel)
+        {
+            e.Handled = OpenExplorerRowMenu(row, item, viewModel, fromPointer: false);
         }
     }
 
@@ -171,54 +195,95 @@ public partial class WorkbenchSidebarView : UserControl
             return;
         }
 
+        e.Handled = OpenExplorerRowMenu(row, item, viewModel, e.TryGetPosition(row, out _));
+    }
+
+    private bool OpenExplorerRowMenu(TreeViewItem row, FileExplorerItemViewModel item, MainWindowViewModel viewModel, bool fromPointer)
+    {
+        if (viewModel.CaptureExplorerRow(item) is not { } target || TopLevel.GetTopLevel(this) is not { } topLevel)
+        {
+            return false;
+        }
+
+        if (_explorerRowMenu?.IsOpen == true)
+        {
+            return true;
+        }
+
+        var menu = new ContextMenu { Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom };
         var open = new MenuItem
         {
             Header = item.IsDirectory ? item.IsExpanded ? "Collapse" : "Expand" : "Open",
             IsEnabled = !item.IsDirectory || item.HasChildren
         };
-        open.Click += async (_, _) => await viewModel.ActivateFileExplorerItemAsync(item);
-
-        var copyPath = new MenuItem { Header = "Copy Path" };
-        copyPath.Click += async (_, _) =>
+        open.Click += async (_, _) =>
         {
-            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            if (IsCurrent())
             {
-                await clipboard.SetTextAsync(item.FullPath);
+                await viewModel.ActivateFileExplorerItemAsync(item);
             }
         };
 
         var actions = new List<Control> { open };
-        if (item.IsDirectory && TopLevel.GetTopLevel(this) is Window owner &&
-            viewModel.CaptureNewExplorerScript(item) is { } create)
+        if (item.IsDirectory && topLevel is Window owner && viewModel.CaptureNewExplorerScript(item) is { } create)
         {
             var newScript = new MenuItem { Header = "New Script…" };
             newScript.Click += async (_, _) =>
-                await new ExplorerNewScriptWindow(item.FullPath, create).ShowDialog(owner);
-            actions.Add(newScript);
-        }
-        actions.Add(copyPath);
-        if (viewModel.GetRelativeExplorerPath(item) is { } relativePath)
-        {
-            var workspacePath = viewModel.WorkspaceFolderPath;
-            var copyRelative = new MenuItem { Header = "Copy Relative Path" };
-            copyRelative.Click += async (_, _) =>
             {
-                if (ReferenceEquals(DataContext, viewModel) && viewModel.WorkspaceFolderPath == workspacePath &&
-                    TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                if (IsCurrent())
                 {
-                    await clipboard.SetTextAsync(relativePath);
+                    await new ExplorerNewScriptWindow(item.FullPath, create).ShowDialog(owner);
                 }
             };
-            actions.Add(copyRelative);
+            actions.Add(newScript);
         }
-        actions.Add(new Separator());
-        actions.Add(new MenuItem { Header = "Refresh Explorer", Command = viewModel.RefreshFileExplorerCommand });
 
-        e.Handled = true;
-        var menu = new ContextMenu { ItemsSource = actions };
-        menu.Closed += (_, _) => row.ClearValue(ContextMenuProperty);
+        var copyGesture = new KeyGesture(Key.C, KeyModifiers.Shift | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control));
+        actions.Add(CopyAction("Copy Path", item.FullPath, copyGesture));
+        actions.Add(CopyAction("Copy Relative Path", target.RelativePath));
+        actions.Add(new Separator());
+        var refresh = new MenuItem { Header = "Refresh Explorer", IsEnabled = viewModel.RefreshFileExplorerCommand.CanExecute(null) };
+        refresh.Click += async (_, _) =>
+        {
+            if (IsCurrent() && viewModel.RefreshFileExplorerCommand.CanExecute(null))
+            {
+                await viewModel.RefreshFileExplorerCommand.ExecuteAsync(null);
+            }
+        };
+        actions.Add(refresh);
+
+        _explorerRowMenu = menu;
+        menu.ItemsSource = actions;
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_explorerRowMenu, menu))
+            {
+                _explorerRowMenu = null;
+            }
+            if (ReferenceEquals(row.ContextMenu, menu))
+            {
+                row.ClearValue(ContextMenuProperty);
+            }
+        };
         row.ContextMenu = menu;
         menu.Open(row);
+        return true;
+
+        bool IsCurrent() => ReferenceEquals(DataContext, viewModel) && ReferenceEquals(_explorerRowMenu, menu) &&
+            ReferenceEquals(row.DataContext, item) && IsEffectivelyVisible && target.IsCurrent();
+
+        MenuItem CopyAction(string header, string text, KeyGesture? gesture = null)
+        {
+            var copy = new MenuItem { Header = header, InputGesture = gesture };
+            copy.Click += async (_, _) =>
+            {
+                if (IsCurrent() && topLevel.Clipboard is { } clipboard)
+                {
+                    await clipboard.SetTextAsync(text);
+                }
+            };
+            return copy;
+        }
     }
 
     private static TreeViewItem? FindRow(object? source) =>

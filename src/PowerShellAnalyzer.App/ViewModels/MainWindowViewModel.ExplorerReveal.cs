@@ -120,9 +120,48 @@ public sealed partial class MainWindowViewModel
     }
 
     internal string? GetRelativeExplorerPath(FileExplorerItemViewModel item) =>
-        item is { IsPlaceholder: false } && GetWorkspaceFileSegments(WorkspaceFolderPath, item.FullPath) is { } segments
+        !item.IsPlaceholder && GetWorkspaceFileSegments(WorkspaceFolderPath, item.FullPath) is { } segments
             ? string.Join(Path.DirectorySeparatorChar, segments)
             : null;
+
+    internal (string RelativePath, Func<bool> IsCurrent)? CaptureExplorerRow(FileExplorerItemViewModel item)
+    {
+        var root = WorkspaceFolderPath;
+        var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
+        var treeRevision = _workspaceTreeRevision;
+        if (item.IsPlaceholder || GetWorkspaceFileSegments(root, item.FullPath) is not { } segments || !IsCurrent())
+        {
+            return null;
+        }
+
+        return (string.Join(Path.DirectorySeparatorChar, segments), IsCurrent);
+
+        bool IsCurrent()
+        {
+            if (_isDisposing || !IsFileExplorerVisible || root != WorkspaceFolderPath || treeRevision != _workspaceTreeRevision ||
+                workspaceRequest != Volatile.Read(ref _workspaceOpenRequest))
+            {
+                return false;
+            }
+
+            IEnumerable<FileExplorerItemViewModel> siblings = FileExplorerItems;
+            var path = root;
+            for (var i = 0; i < segments.Length - 1; i++)
+            {
+                path = Path.Combine(path, segments[i]);
+                var folder = siblings.FirstOrDefault(candidate => candidate.IsDirectory && !candidate.IsPlaceholder &&
+                    PathsEqual(candidate.FullPath, path));
+                if (folder is null || !folder.IsExpanded)
+                {
+                    return false;
+                }
+
+                siblings = folder.Children;
+            }
+
+            return siblings.Contains(item);
+        }
+    }
 
     private static string[]? GetWorkspaceFileSegments(string workspacePath, string filePath)
     {
