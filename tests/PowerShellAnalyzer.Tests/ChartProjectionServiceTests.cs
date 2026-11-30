@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.Application.Models;
 
@@ -46,6 +47,20 @@ public sealed class ChartProjectionServiceTests
         Assert.Collection(
             valueSeries.Points,
             item => Assert.Equal(("beta", 7.5d), (item.Label, item.Y)));
+    }
+
+    [Fact]
+    public void ProjectsNotePropertiesWithoutEvaluatingScriptProperties()
+    {
+        var row = new PSObject();
+        row.Properties.Add(new PSNoteProperty("Name", "alpha"));
+        row.Properties.Add(new PSNoteProperty("Count", 7));
+        row.Properties.Add(new PSScriptProperty("Unavailable", ScriptBlock.Create("throw 'must not execute'")));
+
+        var series = Assert.Single(_service.Project([row]).Series);
+        var point = Assert.Single(series.Points);
+        Assert.Equal("Count", series.Name);
+        Assert.Equal(("alpha", 7d), (point.Label, point.Y));
     }
 
     [Fact]

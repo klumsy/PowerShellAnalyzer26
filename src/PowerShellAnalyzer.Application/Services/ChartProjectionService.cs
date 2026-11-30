@@ -280,12 +280,26 @@ public sealed class ChartProjectionService : IChartProjectionService
             return [];
         }
 
-        return PSObject.AsPSObject(value).Properties
-            .Where(static property => property is not null && property.IsGettable)
-            .ToDictionary(
-                property => property.Name,
-                property => (object?)property.Value,
-                StringComparer.OrdinalIgnoreCase);
+        // Chart discovery runs without a runspace and must not evaluate script properties.
+        var properties = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in PSObject.AsPSObject(value).Properties)
+        {
+            if (property is null or PSScriptProperty || !property.IsGettable)
+            {
+                continue;
+            }
+
+            try
+            {
+                properties[property.Name] = property.Value;
+            }
+            catch (GetValueException)
+            {
+                // An unreadable property should not prevent charting the rest of the object.
+            }
+        }
+
+        return properties;
     }
 
     private static string? TryGetString(IReadOnlyDictionary<string, object?> properties, string name)

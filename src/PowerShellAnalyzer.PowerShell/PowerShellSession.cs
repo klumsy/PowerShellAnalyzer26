@@ -86,17 +86,19 @@ public sealed class PowerShellSession : IPowerShellSession
 
         var channel = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions
         {
-            SingleReader = false,
+            SingleReader = true,
             SingleWriter = false
         });
+        var projected = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions { SingleWriter = true });
 
-        var outputObjects = new List<object?>();
         var errors = new List<string>();
-        var resultVariableName = "__psaResults_" + Guid.NewGuid().ToString("N");
         var powerShell = System.Management.Automation.PowerShell.Create();
         _activeEventWriter = channel.Writer;
         powerShell.Runspace = _runspace;
-        powerShell.AddScript(BuildExecutionScript(request, resultVariableName), useLocalScope: false);
+        powerShell.AddScript(BuildExecutionScript(request), useLocalScope: false);
+
+        void CaptureOutput(PSObject? item) =>
+            WriteEvent(channel.Writer, new CapturedOutputEvent(item, DateTimeOffset.UtcNow));
 
         var stopped = false;
         ResetPendingConsoleBuffer();
@@ -158,6 +160,8 @@ public sealed class PowerShellSession : IPowerShellSession
             _debuggerEntry = debuggerEntry;
         }
 
+        // Keep preview generation out of the runspace's execution context (ETS can invoke script code).
+        _ = Task.Run(() => ProjectExecutionEventsAsync(channel.Reader, projected.Writer));
         _ = Task.Run(() =>
         {
             try
@@ -176,6 +180,11 @@ public sealed class PowerShellSession : IPowerShellSession
 
                     powerShell.AddArgument(ast.GetScriptBlock());
                 }
+
+                // Add by type, without registering a command in the user's runspace.
+                powerShell.AddCommand(CapturePipelineOutputCommand.CommandInfo)
+                    .AddParameter(nameof(CapturePipelineOutputCommand.Capture), (Action<PSObject?>)CaptureOutput)
+                    .AddCommand("Microsoft.PowerShell.Core\\Out-Default");
 
                 IAsyncResult asyncResult;
                 lock (_pipelineSync)
@@ -215,30 +224,10 @@ public sealed class PowerShellSession : IPowerShellSession
             {
                 _runspace.Debugger.SetDebuggerStepMode(false);
 
-                try
-                {
-                    FlushPendingConsoleBuffer();
+                FlushPendingConsoleBuffer();
 
-                    foreach (var rawOutput in ReadCapturedOutput(resultVariableName))
-                    {
-                        var value = UnwrapPsObject(rawOutput);
-                        outputObjects.Add(value);
-                        WriteEvent(channel.Writer, new OutputReceivedEvent(GetOutputDisplayText(rawOutput), value, DateTimeOffset.UtcNow));
-                    }
-                }
-                catch (Exception exception)
-                {
-                    errors.Add(exception.Message);
-                    WriteEvent(channel.Writer, new ErrorReceivedEvent(exception.Message, DateTimeOffset.UtcNow));
-                }
-
-                var summary = new ExecutionSummary(
-                    request.ScriptText,
-                    stopped || debuggerEntry?.WasStoppedInDebugger == true,
-                    outputObjects.AsReadOnly(),
-                    errors.AsReadOnly());
-
-                WriteEvent(channel.Writer, new ExecutionCompletedEvent(summary, DateTimeOffset.UtcNow));
+                WriteEvent(channel.Writer, new PipelineFinishedEvent(request.ScriptText,
+                    stopped || debuggerEntry?.WasStoppedInDebugger == true, errors.AsReadOnly(), DateTimeOffset.UtcNow));
                 channel.Writer.TryComplete();
                 lock (_pipelineSync)
                 {
@@ -255,7 +244,7 @@ public sealed class PowerShellSession : IPowerShellSession
             }
         });
 
-        return channel.Reader;
+        return projected.Reader;
     }
 
     public Task StopAsync(CancellationToken cancellationToken = default)
@@ -1231,40 +1220,52 @@ public sealed class PowerShellSession : IPowerShellSession
         WriteEvent(_activeEventWriter, new ConsoleClearedEvent(DateTimeOffset.UtcNow));
     }
 
-    private static string BuildExecutionScript(ExecutionRequest request, string resultVariableName) =>
+    private static string BuildExecutionScript(ExecutionRequest request) =>
         $$"""
-        {{(request.FileTextOverride is null ? "" : "param($__psaDebugScript)\n")}}$global:{{resultVariableName}} = [System.Collections.ArrayList]::new()
-        $PSStyle.OutputRendering = 'PlainText'
+        {{(request.FileTextOverride is null ? "" : "param($__psaDebugScript)\n")}}$PSStyle.OutputRendering = 'PlainText'
         . {
         {{(request.FileTextOverride is null ? request.ScriptText : "& $__psaDebugScript")}}
-        } | ForEach-Object {
-            [void]$global:{{resultVariableName}}.Add($_)
-            $_
-        } | Out-Default
+        }
         """;
 
-    private IReadOnlyList<object?> ReadCapturedOutput(string resultVariableName)
+    private sealed record CapturedOutputEvent(PSObject? Input, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+    private sealed record PipelineFinishedEvent(string ScriptText, bool WasStopped, IReadOnlyList<string> Errors, DateTimeOffset Timestamp)
+        : SessionEvent(Timestamp);
+
+    private static async Task ProjectExecutionEventsAsync(ChannelReader<SessionEvent> source, ChannelWriter<SessionEvent> destination)
     {
-        var captured = _runspace.SessionStateProxy.GetVariable(resultVariableName);
-        _runspace.SessionStateProxy.SetVariable(resultVariableName, null);
-
-        if (captured is null)
+        var outputObjects = new List<object?>();
+        await foreach (var sessionEvent in source.ReadAllAsync().ConfigureAwait(false))
         {
-            return Array.Empty<object?>();
-        }
-
-        if (captured is not string && captured is IEnumerable enumerable)
-        {
-            var results = new List<object?>();
-            foreach (var item in enumerable)
+            if (sessionEvent is CapturedOutputEvent captured)
             {
-                results.Add(item);
-            }
+                object? value = captured.Input;
+                string text;
+                try
+                {
+                    value = UnwrapPsObject(captured.Input);
+                    text = GetOutputDisplayText(captured.Input);
+                }
+                catch (Exception)
+                {
+                    text = value?.GetType().Name ?? string.Empty;
+                }
 
-            return results;
+                outputObjects.Add(value);
+                WriteEvent(destination, new OutputReceivedEvent(text, value, captured.Timestamp));
+            }
+            else if (sessionEvent is PipelineFinishedEvent finished)
+            {
+                var summary = new ExecutionSummary(finished.ScriptText, finished.WasStopped, outputObjects.AsReadOnly(), finished.Errors);
+                WriteEvent(destination, new ExecutionCompletedEvent(summary, finished.Timestamp));
+            }
+            else
+            {
+                WriteEvent(destination, sessionEvent);
+            }
         }
 
-        return [captured];
+        destination.TryComplete();
     }
 
     private static object? UnwrapPsObject(object? value)

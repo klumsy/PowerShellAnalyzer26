@@ -15,6 +15,50 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ResultsExplorerSelectionUiTests
 {
     [AvaloniaFact]
+    public async Task FirstResultCanBeSelectedAndInspectedWhilePipelineWaitsAtBarrier()
+    {
+        using var barrier = new PipelineTestBarrier();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(shell.Window);
+        var tabs = workspace.FindControl<TabControl>("ResultTabControl")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var picker = UiTestHost.FindRequiredDescendant<ComboBox>(shell.Window, "InspectorTargetPicker");
+        tabs.SelectedIndex = (int)RunspaceWorkspaceTab.ResultsExplorer;
+
+        runspace.CommandText = $$"""
+            [pscustomobject]@{ Name = 'early'; Count = 7 }
+            {{barrier.WaitScript}}
+            [pscustomobject]@{ Name = 'late'; Count = 8 }
+            """;
+        try
+        {
+            await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => barrier.IsReached && runspace.IsBusy && runspace.VisibleResultRows.Count == 1);
+            runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+
+            TreeDataGridRow? firstRow = null;
+            await UiTestHost.WaitForAsync(() =>
+                (firstRow = FindRow(grid, model => model is ResultTreeNodeViewModel { Row.OutputIndex: 0 })) is not null);
+            await ClickAsync(shell.Window, firstRow!);
+            await UiTestHost.WaitForAsync(() => firstRow!.IsSelected && runspace.SelectedResultRow?.OutputIndex == 0 &&
+                picker.SelectedItem is InspectorTargetViewModel target && ReferenceEquals(runspace.ResultRows[0], target.RawValue) &&
+                runspace.InspectorEntries.Any(property => property.Name == "Name" && property.DisplayValue == "early"));
+            Assert.True(runspace.IsBusy);
+            Assert.False(barrier.IsReleased);
+            Assert.Single(runspace.ResultRows);
+        }
+        finally
+        {
+            barrier.Release();
+        }
+
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 2);
+        Assert.Equal(0, runspace.SelectedResultRow?.OutputIndex);
+        Assert.Same(runspace.ResultRows[0], runspace.CurrentInspectorRawValue);
+    }
+
+    [AvaloniaFact]
     public async Task ResultsExplorerKeepsTheSelectedOccurrenceAndInspectorAlignedAcrossSortAndModes()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

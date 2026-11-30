@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Management.Automation;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Infrastructure;
@@ -27,7 +28,7 @@ public sealed class PowerShellSessionIntegrationTests
         var reader = await session.ExecuteAsync(new ExecutionRequest(script));
         var firstMeaningfulEvent = await ReadUntilAsync(
             reader,
-            static item => item is ConsoleTextReceivedEvent or ProgressUpdatedEvent,
+            static item => item is OutputReceivedEvent,
             TimeSpan.FromSeconds(2));
 
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1));
@@ -41,12 +42,93 @@ public sealed class PowerShellSessionIntegrationTests
 
         var outputs = events.OfType<OutputReceivedEvent>().Select(static output => output.Text).ToArray();
 
-        Assert.Contains("tick:1", outputs);
-        Assert.Contains("tick:2", outputs);
-        Assert.Contains("tick:3", outputs);
+        Assert.Equal(["tick:1", "tick:2", "tick:3"], outputs);
         Assert.NotEmpty(events.OfType<ProgressUpdatedEvent>());
         Assert.Single(events.OfType<WarningReceivedEvent>(), static warning => warning.Text.Contains("warning-finished", StringComparison.Ordinal));
         Assert.Single(events.OfType<ExecutionCompletedEvent>());
+    }
+
+    [Fact]
+    public async Task PublishesRawObjectsBeforeBarrierAndPreservesEveryOccurrence()
+    {
+        using var barrier = new PipelineTestBarrier();
+        await using var session = new PowerShellSession("integration-raw-streaming");
+        var script = $$"""
+            $row = [pscustomobject]@{ PSTypeName = 'PSA.TestRow'; Name = 'early'; Count = 7 }
+            $row
+            {{barrier.WaitScript}}
+            $builder = [System.Text.StringBuilder]::new('decorated')
+            $builder | Add-Member NoteProperty Label 'extra'
+            $builder
+            ,@('not', 'enumerated')
+            $null
+            [int]42
+            $row
+            $builder
+            """;
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script), cancellationToken);
+        await barrier.WaitUntilReachedAsync(cancellationToken);
+        var first = Assert.IsType<OutputReceivedEvent>(await ReadUntilAsync(
+            reader, static item => item is OutputReceivedEvent or ExecutionCompletedEvent, TimeSpan.FromSeconds(5)));
+        Assert.False(barrier.IsReleased);
+        Assert.False(reader.Completion.IsCompleted);
+        var row = Assert.IsType<PSObject>(first.Value);
+        Assert.Equal("PSA.TestRow", row.TypeNames[0]);
+        Assert.Equal("early", row.Properties["Name"].Value);
+        Assert.Equal(7, row.Properties["Count"].Value);
+
+        barrier.Release();
+        var events = await ReadRemainingAsync(reader);
+        var outputs = new[] { first }.Concat(events.OfType<OutputReceivedEvent>()).ToArray();
+        Assert.Collection(outputs,
+            output => Assert.Same(row, output.Value),
+            output =>
+            {
+                var builder = Assert.IsType<PSObject>(output.Value);
+                Assert.IsType<System.Text.StringBuilder>(builder.BaseObject);
+                Assert.Equal("extra", builder.Properties["Label"].Value);
+            },
+            output => Assert.Equal(["not", "enumerated"], Assert.IsType<object[]>(output.Value)),
+            output => Assert.Null(output.Value),
+            output => Assert.Equal(42, Assert.IsType<int>(output.Value)),
+            output => Assert.Same(row, output.Value),
+            output =>
+            {
+                var builder = Assert.IsType<PSObject>(output.Value);
+                Assert.Same(((PSObject)outputs[1].Value!).BaseObject, builder.BaseObject);
+                Assert.Equal("extra", builder.Properties["Label"].Value);
+            });
+        Assert.Contains(events.OfType<ConsoleTextReceivedEvent>(), static item =>
+            item.Text.Contains("Name", StringComparison.Ordinal) && item.Text.Contains("Count", StringComparison.Ordinal));
+        var completed = Assert.IsType<ExecutionCompletedEvent>(events.Last());
+        Assert.False(completed.Summary.WasStopped);
+        Assert.Empty(completed.Summary.Errors);
+        Assert.Equal(outputs.Length, completed.Summary.OutputObjects.Count);
+        for (var index = 0; index < outputs.Length; index++)
+        {
+            Assert.Same(outputs[index].Value, completed.Summary.OutputObjects[index]);
+        }
+    }
+
+    [Fact]
+    public async Task ResultPreviewDoesNotInvokeScriptToStringInTheFormattingPipeline()
+    {
+        await using var session = new PowerShellSession("integration-live-preview");
+        var events = await ReadRemainingAsync(await session.ExecuteAsync(new ExecutionRequest("""
+            $global:previewCalls = 0
+            $row = [pscustomobject]@{ Name = 'formatter-row' }
+            $row | Add-Member ScriptMethod ToString { $global:previewCalls++; 'script-tostring' } -Force
+            $row
+            $global:previewCalls
+            """), TestContext.Current.CancellationToken));
+
+        var completed = Assert.IsType<ExecutionCompletedEvent>(events.Last());
+        Assert.Empty(completed.Summary.Errors);
+        Assert.Equal(2, completed.Summary.OutputObjects.Count);
+        Assert.Equal(0, Assert.IsType<int>(completed.Summary.OutputObjects[1]));
+        Assert.Contains(events.OfType<ConsoleTextReceivedEvent>(), item => item.Text.Contains("formatter-row", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -436,35 +518,43 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
-    public async Task StopsLongRunningStreamingCommand()
+    public async Task StopsAtBarrierWithPartialResultsAndStartsTheNextCommandCleanly()
     {
+        using var barrier = new PipelineTestBarrier();
         await using var session = new PowerShellSession("integration-stop");
-
-        var script = """
-            1..20 | ForEach-Object {
-                Write-Output "tick:$($_)"
-                Start-Sleep -Milliseconds 125
-            }
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var script = $$"""
+            'before-stop'
+            {{barrier.WaitScript}}
+            'after-stop'
             """;
 
-        var reader = await session.ExecuteAsync(new ExecutionRequest(script, ExecutionKind.SingleLine));
-        var firstOutput = await ReadUntilAsync(
-            reader,
-            static item => item is ConsoleTextReceivedEvent,
-            TimeSpan.FromSeconds(2));
-
-        Assert.NotNull(firstOutput);
-
-        await session.StopAsync();
+        var reader = await session.ExecuteAsync(new ExecutionRequest(script), cancellationToken);
+        await barrier.WaitUntilReachedAsync(cancellationToken);
+        var first = Assert.IsType<OutputReceivedEvent>(await ReadUntilAsync(
+            reader, static item => item is OutputReceivedEvent or ExecutionCompletedEvent, TimeSpan.FromSeconds(5)));
+        Assert.Equal("before-stop", first.Value);
+        await session.StopAsync(cancellationToken);
 
         var remainingEvents = await ReadRemainingAsync(reader);
-        if (firstOutput is not null)
-        {
-            remainingEvents = [firstOutput, .. remainingEvents];
-        }
-
         var completed = Assert.Single(remainingEvents.OfType<ExecutionCompletedEvent>());
         Assert.True(completed.Summary.WasStopped);
+        Assert.Same(first.Value, Assert.Single(completed.Summary.OutputObjects));
+        Assert.Empty(completed.Summary.Errors);
+        Assert.Empty(remainingEvents.OfType<OutputReceivedEvent>());
+
+        var next = await ReadRemainingAsync(await session.ExecuteAsync(new ExecutionRequest("""
+            if (Get-Command Publish-PSAResult -ErrorAction Ignore) { throw 'Capture command leaked' }
+            if (Get-Variable -Scope Global | Where-Object Name -Like '__psaResults_*') { throw 'Capture variable leaked' }
+            function Publish-PSAResult { 'user-command' }
+            $nested = & { Publish-PSAResult }
+            "next:$nested"
+            """), cancellationToken));
+        Assert.Equal("next:user-command", Assert.Single(next.OfType<OutputReceivedEvent>()).Value);
+        var nextSummary = Assert.Single(next.OfType<ExecutionCompletedEvent>()).Summary;
+        Assert.False(nextSummary.WasStopped);
+        Assert.Equal("next:user-command", Assert.Single(nextSummary.OutputObjects));
+        Assert.Empty(nextSummary.Errors);
     }
 
     [Fact]
@@ -962,12 +1052,13 @@ public sealed class PowerShellSessionIntegrationTests
             cancellationToken: cancellationToken);
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, cancellationToken);
         var events = await ReadRemainingAsync(reader);
-        Assert.Contains(events, static item => item is OutputReceivedEvent { Text: "debug-console-value" });
+        Assert.Single(events, static item => item is OutputReceivedEvent { Text: "debug-console-value" });
         Assert.Contains(events, static item => item is ConsoleTextReceivedEvent { Text: "script-prefix:debug-console-host" });
         Assert.Single(events.OfType<DebuggerCommandCompletedEvent>());
         Assert.DoesNotContain(events, static item => item is ConsoleClearedEvent);
         Assert.DoesNotContain(events, static item => item.ToString()!.Contains("watch-", StringComparison.Ordinal));
-        Assert.Contains("post-break", Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
+        Assert.Equal(["pre-break", "hello-Debugger", "post-break"],
+            Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
     }
 
     [Fact]

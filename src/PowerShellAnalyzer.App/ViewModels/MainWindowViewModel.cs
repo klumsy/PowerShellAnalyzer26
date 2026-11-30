@@ -1468,20 +1468,45 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task ConsumeEventsAsync(RunspaceTabViewModel runspace, ChannelReader<SessionEvent> reader)
     {
         var batch = new List<SessionEvent>(EventBatchSize);
-        var stopwatch = Stopwatch.StartNew();
+        var batchAge = new Stopwatch();
 
-        await foreach (var sessionEvent in reader.ReadAllAsync().ConfigureAwait(false))
+        while (true)
         {
-            batch.Add(sessionEvent);
-
-            // A paused pipeline may never send the next event needed to flush Debug Console output.
-            if (batch.Count >= EventBatchSize ||
-                stopwatch.Elapsed >= EventBatchInterval ||
-                sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or
-                    DebuggerResumedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent)
+            var available = reader.WaitToReadAsync();
+            if (batch.Count > 0 && !available.IsCompleted)
             {
-                await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
-                stopwatch.Restart();
+                // A pipeline can go idle after a single result; flush without waiting for its next event.
+                var pendingRead = available.AsTask();
+                var remaining = EventBatchInterval - batchAge.Elapsed;
+                if (remaining <= TimeSpan.Zero ||
+                    await Task.WhenAny(pendingRead, Task.Delay(remaining)).ConfigureAwait(false) != pendingRead)
+                {
+                    await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
+                }
+
+                available = new ValueTask<bool>(pendingRead);
+            }
+
+            if (!await available.ConfigureAwait(false))
+            {
+                break;
+            }
+
+            while (reader.TryRead(out var sessionEvent))
+            {
+                if (batch.Count == 0)
+                {
+                    batchAge.Restart();
+                }
+
+                batch.Add(sessionEvent);
+                if (batch.Count >= EventBatchSize ||
+                    batchAge.Elapsed >= EventBatchInterval ||
+                    sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or
+                        DebuggerResumedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent)
+                {
+                    await FlushEventBatchAsync(runspace, batch).ConfigureAwait(false);
+                }
             }
         }
 
