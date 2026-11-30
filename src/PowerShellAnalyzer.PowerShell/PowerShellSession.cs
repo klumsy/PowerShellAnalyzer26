@@ -35,7 +35,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private readonly object _consoleSync = new();
     private readonly Queue<IDebuggerRequest> _debugCommandQueue = new();
     private readonly object _breakpointSync = new();
-    private readonly Dictionary<int, BreakpointInfo> _breakpoints = new();
+    private readonly Dictionary<int, (BreakpointInfo Info, Breakpoint Native)> _breakpoints = new();
     private readonly StringBuilder _pendingConsoleLine = new();
     private List<string>? _capturedConsoleLines;
     private bool _suppressWatchHostOutput;
@@ -777,7 +777,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         lock (_breakpointSync)
         {
-            return _breakpoints.Values.ToArray();
+            // Hits do not raise BreakpointUpdated, and an action can hit without stopping.
+            return _breakpoints.Values.Select(static entry => entry.Info with { HitCount = entry.Native.HitCount }).ToArray();
         }
     }
 
@@ -1039,8 +1040,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
     private void HandleDebuggerStop(object? sender, DebuggerStopEventArgs eventArgs)
     {
-        // Breakpoints in a private property accessor have no user execution to resume.
-        if (_suppressInspectorBreakpoint)
+        // Background queries and private property accessors have no user execution to resume.
+        if (_activeEventWriter is null || _suppressInspectorBreakpoint)
         {
             eventArgs.ResumeAction = DebuggerResumeAction.Continue;
             return;
@@ -1195,7 +1196,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
             else
             {
-                _breakpoints[breakpoint.Id] = breakpoint;
+                _breakpoints[breakpoint.Id] = (breakpoint, eventArgs.Breakpoint);
             }
         }
 
@@ -1991,18 +1992,6 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         return false;
     }
-
-    private BreakpointInfo ToBreakpointInfo(Breakpoint breakpoint) =>
-        breakpoint switch
-        {
-            LineBreakpoint lineBreakpoint => ToLineBreakpointInfo(lineBreakpoint),
-            _ => new BreakpointInfo(
-                breakpoint.Id,
-                breakpoint.Script ?? string.Empty,
-                0,
-                0,
-                breakpoint.Enabled)
-        };
 
     private static void WriteEvent(ChannelWriter<SessionEvent>? writer, SessionEvent sessionEvent)
     {

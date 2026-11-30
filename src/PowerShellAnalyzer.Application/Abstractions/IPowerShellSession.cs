@@ -54,6 +54,14 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<BreakpointInfo> AddLineBreakpointAsync(
         string sourcePath, int line, CancellationToken cancellationToken = default, bool deferBinding = false);
 
+    Task<BreakpointInfo> AddNamedBreakpointAsync(
+        BreakpointKind kind,
+        string target,
+        VariableBreakpointAccess access = VariableBreakpointAccess.Write,
+        string? sourcePath = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromException<BreakpointInfo>(new NotSupportedException("This session does not support named breakpoints."));
+
     IReadOnlyList<BreakpointInfo> GetBreakpointSnapshot();
 
     Task<bool> SetBreakpointEnabledAsync(int breakpointId, bool enabled, CancellationToken cancellationToken = default);

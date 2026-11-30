@@ -19,10 +19,10 @@ public sealed class BreakpointConditionIntegrationTests
         Assert.True(await session.SetLineBreakpointConditionAsync(loop.Id, initial, ct));
 
         var events = await session.ExecuteAsync(new ExecutionRequest(script.Invocation, ExecutionKind.File, script.Path, script.Path), ct);
-        await AssertLoopStopAsync(2, initial);
+        await AssertLoopStopAsync(2, initial, hitCount: 2);
         await Assert.ThrowsAsync<InvalidOperationException>(() => session.SetLineBreakpointConditionAsync(loop.Id, "$item -eq (", ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => session.SetLineBreakpointConditionAsync(loop.Id, "$true; break", ct));
-        Assert.Contains(loop with { Condition = initial }, session.GetBreakpointSnapshot());
+        Assert.Contains(loop with { Condition = initial, HitCount = 2 }, session.GetBreakpointSnapshot());
 
         const string updated = "$item -eq 4";
         Assert.True(await session.SetLineBreakpointConditionAsync(loop.Id, updated, ct));
@@ -31,26 +31,26 @@ public sealed class BreakpointConditionIntegrationTests
         Assert.Equal(loop with { Condition = updated }, changed.Breakpoint);
         Assert.Contains(after, session.GetBreakpointSnapshot());
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
-        await AssertLoopStopAsync(4, updated);
+        await AssertLoopStopAsync(4, updated, hitCount: 2);
 
         Assert.True(await session.SetLineBreakpointConditionAsync(loop.Id, "  ", ct));
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
-        await AssertLoopStopAsync(5, null);
+        await AssertLoopStopAsync(5, null, hitCount: 1);
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
         var lastStop = Assert.IsType<DebuggerStoppedEvent>(await ReadStopOrCompletionAsync(events, ct)).StopInfo;
-        Assert.Equal(after, Assert.Single(lastStop.Breakpoints));
+        Assert.Equal(after with { HitCount = 1 }, Assert.Single(lastStop.Breakpoints));
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
         var summary = Assert.IsType<ExecutionCompletedEvent>(await ReadStopOrCompletionAsync(events, ct)).Summary;
         Assert.Empty(summary.Errors);
         Assert.Equal(new object[] { "item=1", "item=2", "item=3", "item=4", "item=5", "after" }, summary.OutputObjects);
 
-        async Task AssertLoopStopAsync(int item, string? condition)
+        async Task AssertLoopStopAsync(int item, string? condition, int hitCount)
         {
             var stop = Assert.IsType<DebuggerStoppedEvent>(await ReadStopOrCompletionAsync(events, ct)).StopInfo;
             Assert.Equal(script.Path, stop.ScriptPath);
             Assert.Equal(4, stop.Line);
             Assert.Contains(stop.Locals, local => local.Name == "item" && local.DisplayValue == item.ToString());
-            Assert.Equal(loop with { Condition = condition }, Assert.Single(stop.Breakpoints));
+            Assert.Equal(loop with { Condition = condition, HitCount = hitCount }, Assert.Single(stop.Breakpoints));
         }
     }
 
@@ -73,7 +73,7 @@ public sealed class BreakpointConditionIntegrationTests
         Assert.Contains(loop with { Enabled = false, Condition = "$true" }, session.GetBreakpointSnapshot());
         events = await session.ExecuteAsync(new ExecutionRequest(script.Invocation, ExecutionKind.File, script.Path, script.Path), ct);
         var stop = Assert.IsType<DebuggerStoppedEvent>(await ReadStopOrCompletionAsync(events, ct)).StopInfo;
-        Assert.Equal(custom, Assert.Single(stop.Breakpoints));
+        Assert.Equal(custom with { HitCount = 1 }, Assert.Single(stop.Breakpoints));
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
         Assert.IsType<ExecutionCompletedEvent>(await ReadStopOrCompletionAsync(events, ct));
     }

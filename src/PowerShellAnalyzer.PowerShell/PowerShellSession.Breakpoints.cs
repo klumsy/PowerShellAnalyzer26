@@ -12,6 +12,73 @@ public sealed partial class PowerShellSession
     private readonly Dictionary<int, bool> _suppressedLineBreakpoints = [];
     private int? _replacingBreakpointId;
 
+    public Task<BreakpointInfo> AddNamedBreakpointAsync(
+        BreakpointKind kind,
+        string target,
+        VariableBreakpointAccess access = VariableBreakpointAccess.Write,
+        string? sourcePath = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (kind is not (BreakpointKind.Command or BreakpointKind.Variable))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind), "Choose a command or variable breakpoint.");
+        }
+
+        var nativeAccess = access switch
+        {
+            VariableBreakpointAccess.Write => VariableAccessMode.Write,
+            VariableBreakpointAccess.Read => VariableAccessMode.Read,
+            VariableBreakpointAccess.ReadWrite => VariableAccessMode.ReadWrite,
+            _ => throw new ArgumentOutOfRangeException(nameof(access))
+        };
+        ArgumentException.ThrowIfNullOrWhiteSpace(target);
+        target = target.Trim();
+        var path = string.IsNullOrWhiteSpace(sourcePath) ? null : Path.GetFullPath(sourcePath);
+
+        return RunBreakpointOperationAsync(() =>
+        {
+            var debugger = _runspace.Debugger;
+            if (kind == BreakpointKind.Variable)
+            {
+                return ToBreakpointInfo(debugger.SetVariableBreakpoint(
+                    NormalizeVariableBreakpointTarget(target), nativeAccess, action: null, path));
+            }
+
+            if (target.Any(char.IsControl))
+            {
+                throw new ArgumentException("Enter a command name or wildcard pattern.", nameof(target));
+            }
+
+            try
+            {
+                // WildcardPattern normally parses on first match, after the breakpoint is registered.
+                _ = new WildcardPattern(target, WildcardOptions.IgnoreCase).IsMatch(string.Empty);
+            }
+            catch (WildcardPatternException exception)
+            {
+                throw new ArgumentException(exception.Message, nameof(target), exception);
+            }
+
+            return ToBreakpointInfo(debugger.SetCommandBreakpoint(target, action: null, path));
+        }, cancellationToken);
+    }
+
+    private static string NormalizeVariableBreakpointTarget(string target)
+    {
+        var reference = target.StartsWith('$') ? target : "$" + target;
+        Parser.ParseInput(reference, out var tokens, out var errors);
+        if (errors.Length == 0 &&
+            tokens is [VariableToken variable, { Kind: TokenKind.EndOfInput }] &&
+            variable.Extent.Text == reference &&
+            variable.VariablePath is { IsUnqualified: true, UserPath: { Length: > 0 } name } &&
+            !string.IsNullOrWhiteSpace(name) && !name.Any(char.IsControl))
+        {
+            return name;
+        }
+
+        throw new ArgumentException("Enter a single unqualified PowerShell variable name.", nameof(target));
+    }
+
     public Task<bool> SetLineBreakpointConditionAsync(
         int breakpointId, string? condition, CancellationToken cancellationToken = default) =>
         RunBreakpointOperationAsync(() => SetLineBreakpointCondition(breakpointId, condition), cancellationToken);
@@ -92,7 +159,7 @@ public sealed partial class PowerShellSession
         var snapshot = ToLineBreakpointInfo(breakpoint);
         lock (_breakpointSync)
         {
-            _breakpoints[snapshot.Id] = snapshot;
+            _breakpoints[snapshot.Id] = (snapshot, breakpoint);
         }
 
         WriteEvent(_activeEventWriter, new BreakpointChangedEvent(snapshot, false, DateTimeOffset.UtcNow));
@@ -224,7 +291,39 @@ public sealed partial class PowerShellSession
         {
             Condition = condition,
             HasCustomAction = breakpoint.Action is not null && condition is null,
-            IsBindingSuppressed = suppressed
+            IsBindingSuppressed = suppressed,
+            HitCount = breakpoint.HitCount
+        };
+    }
+
+    private BreakpointInfo ToBreakpointInfo(Breakpoint breakpoint)
+    {
+        if (breakpoint is LineBreakpoint line)
+        {
+            return ToLineBreakpointInfo(line);
+        }
+
+        var snapshot = new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, 0, 0, breakpoint.Enabled)
+        {
+            HasCustomAction = breakpoint.Action is not null,
+            HitCount = breakpoint.HitCount
+        };
+        return breakpoint switch
+        {
+            CommandBreakpoint command => snapshot with { Kind = BreakpointKind.Command, Target = command.Command },
+            VariableBreakpoint variable => snapshot with
+            {
+                Kind = BreakpointKind.Variable,
+                Target = variable.Variable,
+                Access = variable.AccessMode switch
+                {
+                    VariableAccessMode.Write => VariableBreakpointAccess.Write,
+                    VariableAccessMode.Read => VariableBreakpointAccess.Read,
+                    VariableAccessMode.ReadWrite => VariableBreakpointAccess.ReadWrite,
+                    _ => null
+                }
+            },
+            _ => throw new NotSupportedException($"Unexpected PowerShell breakpoint type: {breakpoint.GetType().Name}.")
         };
     }
 

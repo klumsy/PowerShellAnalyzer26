@@ -7,6 +7,14 @@ public sealed record BreakpointInfo(
     int Column,
     bool Enabled)
 {
+    public BreakpointKind Kind { get; init; } = BreakpointKind.Line;
+
+    public string? Target { get; init; }
+
+    public VariableBreakpointAccess? Access { get; init; }
+
+    public int HitCount { get; init; }
+
     public string? Condition { get; init; }
 
     public bool HasCustomAction { get; init; }
