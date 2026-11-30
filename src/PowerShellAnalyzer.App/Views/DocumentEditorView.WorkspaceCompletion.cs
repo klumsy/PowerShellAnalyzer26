@@ -11,7 +11,7 @@ public partial class DocumentEditorView
 
     private WorkspaceIntelliSenseContext? CaptureWorkspaceIntelliSense(
         MainWindowViewModel owner, RunspaceTabViewModel runspace, DocumentTabViewModel caller, string text, int caret,
-        Action invalidate, bool requireOpenSibling = false)
+        Action invalidate)
     {
         // No parser or filesystem work on the UI thread. The runtime resolver
         // proves the dot-source and selects just its exact sibling snapshot.
@@ -30,8 +30,7 @@ public partial class DocumentEditorView
                 string.Equals(Path.GetDirectoryName(path), directory, comparison))
             .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))
             .ToArray();
-        return requireOpenSibling && siblings.Length == 0
-            ? null : new WorkspaceIntelliSenseContext(owner, runspace, caller, text, caret, siblings, invalidate);
+        return new WorkspaceIntelliSenseContext(owner, runspace, caller, text, caret, siblings, invalidate);
     }
 
     private sealed class WorkspaceIntelliSenseContext : IDisposable

@@ -163,6 +163,74 @@ public sealed class EditorSignatureHelpUiTests
     }
 
     [AvaloniaFact]
+    public async Task ShortcutShowsASavedDotSourcedFileWithoutOpeningATabAndPrefersItOnlyWhileClosed()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        var marker = files.ExecutedMarker.Replace("'", "''", StringComparison.Ordinal);
+        var saved = DirtySibling.Replace("DirtyName", "SavedName", StringComparison.Ordinal)
+            .Replace("throw 'Do not run this helper'", $"[IO.File]::WriteAllText('{marker}', 'ran')", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(files.Helper, saved, TestContext.Current.CancellationToken);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1080;
+        shell.Window.Height = 780;
+        var owner = shell.ViewModel;
+        var caller = await OpenCallerForSiblingAsync(shell, files);
+        var runspace = owner.SelectedRunspace!;
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        Assert.True(UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window).FocusEditor());
+
+        Press(shell, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard(shell) is { Bounds.Height: > 0 });
+        var card = FindCard(shell)!;
+        Assert.Equal("Dot-sourced file | Helpers.ps1", card.FindControl<TextBlock>("SignatureOrigin")!.Text);
+        Assert.Equal("-SavedName", card.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-disk-sibling-signature-help.png", shell.ContentRoot)));
+        Assert.DoesNotContain(owner.Documents, document => document.SourcePath == files.Helper);
+        Assert.Same(caller, owner.SelectedDocument);
+        Assert.Equal(SiblingDraft, caller.Text);
+        Assert.Equal(SiblingPrefix.Length, caller.CaretOffset);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        Assert.False(File.Exists(files.ExecutedMarker));
+
+        await owner.OpenDocumentFromPathAsync(files.Helper, TestContext.Current.CancellationToken);
+        Assert.Null(FindCard(shell));
+        owner.SelectedDocument!.Text = DirtySibling;
+        owner.SelectedDocument = caller;
+        Assert.True(UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window).FocusEditor());
+        Press(shell, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard(shell)?.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-DirtyName");
+        Assert.Equal("Dot-sourced draft | Helpers.ps1", FindCard(shell)!.FindControl<TextBlock>("SignatureOrigin")!.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task OpeningTheHelperCancelsAPendingDiskSignatureEvenAfterReturningToTheCaller()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        var session = new DelayedSignatureSession();
+        await using var shell = await LaunchAsync(session);
+        var owner = shell.ViewModel;
+        var caller = await OpenCallerForSiblingAsync(shell, files);
+        Assert.True(UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window).FocusEditor());
+        var pending = await RequestAsync(shell, session);
+        Assert.Empty(Assert.IsType<WorkspaceSignatureHelpRequest>(pending.Workspace).OpenScripts);
+        Assert.False(pending.Token.IsCancellationRequested);
+
+        await owner.OpenDocumentFromPathAsync(files.Helper, TestContext.Current.CancellationToken);
+        owner.SelectedDocument!.Text = DirtySibling;
+        owner.SelectedDocument = caller;
+        Assert.True(UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window).FocusEditor());
+        Assert.True(pending.Token.IsCancellationRequested);
+        pending.Reply.SetResult(CreateHelp("Get-WorkspaceWidget") with
+        {
+            Source = CommandSignatureSource.DotSourcedDisk,
+            SourceFileName = "Helpers.ps1"
+        });
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.Null(FindCard(shell));
+        Assert.Equal(SiblingDraft, caller.Text);
+    }
+
+    [AvaloniaFact]
     public async Task PendingDotSourcedHelpIsRejectedAfterSiblingOrWorkspaceChanges()
     {
         using var files = new DotSourcedDefinitionFiles();
@@ -374,11 +442,23 @@ public sealed class EditorSignatureHelpUiTests
         await owner.OpenDocumentFromPathAsync(files.Helper, cancellationToken);
         var sibling = owner.SelectedDocument!;
         sibling.Text = DirtySibling;
+        return (await OpenCallerForSiblingAsync(shell, files, openWorkspace: false), sibling);
+    }
+
+    private static async Task<DocumentTabViewModel> OpenCallerForSiblingAsync(
+        UiShellHandle shell, DotSourcedDefinitionFiles files, bool openWorkspace = true)
+    {
+        var owner = shell.ViewModel;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        if (openWorkspace)
+        {
+            await owner.OpenFolderAsync(files.Workspace, cancellationToken);
+        }
         await owner.OpenDocumentFromPathAsync(files.Main, cancellationToken);
         var caller = owner.SelectedDocument!;
         caller.Text = SiblingDraft;
         caller.CaretOffset = SiblingPrefix.Length;
-        return (caller, sibling);
+        return caller;
     }
 
     private static Task<UiShellHandle> LaunchAsync(DelayedSignatureSession session) =>

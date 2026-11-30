@@ -94,8 +94,7 @@ public partial class DocumentEditorView
         var version = textDocument.Version;
         var caret = Editor.CaretOffset;
         var text = textDocument.Text;
-        var workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissSignatureHelp,
-            requireOpenSibling: true);
+        var workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissSignatureHelp);
         _signatureHelpWorkspace = workspace;
         try
         {
@@ -115,7 +114,7 @@ public partial class DocumentEditorView
                 return;
             }
 
-            if (help.Source != CommandSignatureSource.DotSourcedDraft)
+            if (help.Source is not (CommandSignatureSource.DotSourcedDraft or CommandSignatureSource.DotSourcedDisk))
             {
                 ReleaseSignatureWorkspace();
             }

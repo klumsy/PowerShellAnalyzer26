@@ -87,6 +87,9 @@ public sealed class EditorDraftCommandShadowTests
             var workspace = new WorkspaceSignatureHelpRequest(files.Workspace, new(files.Main, caller, 1), caller.Length,
                 [new(files.Helper, draft, 1)]);
             Assert.Null(await session.GetEditorCommandSignatureHelpAsync(workspace, TestContext.Current.CancellationToken));
+            await File.WriteAllTextAsync(files.Helper, draft, TestContext.Current.CancellationToken);
+            Assert.Null(await session.GetEditorCommandSignatureHelpAsync(workspace with { OpenScripts = [] },
+                TestContext.Current.CancellationToken));
             Assert.Equal(0, signatureLookupCalls);
             Assert.False(File.Exists(marker));
         }

@@ -161,7 +161,7 @@ public sealed partial class PowerShellSession
             return null;
         }
 
-        var siblingHelp = context.DraftFunction is null && workspace is not null
+        var sibling = context.DraftFunction is null && workspace is not null
             ? DotSourcedSignatureHelp.Project(workspace, context, cancellationToken) : null;
 
         var handoff = Stopwatch.StartNew();
@@ -202,12 +202,12 @@ public sealed partial class PowerShellSession
             // Nested and sibling draft help follow editor completion's live precedence.
             // Top-level help still describes a fresh edit of a loaded function.
             var command = ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
-                cancellationToken, out var blocksDraft, preferLive: context.HasNestedDraft || siblingHelp is not null);
+                cancellationToken, out var blocksDraft, preferLive: context.HasNestedDraft || sibling is not null);
             var help = !blocksDraft && context.DraftFunction is { } draft &&
                 DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
                 ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
                 : command is not null ? StaticCommandSignatures.Project(command, context, cancellationToken)
-                : blocksDraft ? null : siblingHelp;
+                : blocksDraft ? null : sibling?.GetCurrentHelp(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)
             {

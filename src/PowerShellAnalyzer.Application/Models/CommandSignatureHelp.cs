@@ -16,7 +16,8 @@ public enum CommandSignatureSource
     Runspace,
     EditorDraft,
     DebuggerFrame,
-    DotSourcedDraft
+    DotSourcedDraft,
+    DotSourcedDisk
 }
 
 public sealed record WorkspaceSignatureHelpRequest(
