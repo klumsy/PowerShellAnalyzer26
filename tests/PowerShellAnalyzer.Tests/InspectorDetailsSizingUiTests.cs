@@ -127,7 +127,7 @@ public sealed class InspectorDetailsSizingUiTests
         await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && grip.IsEffectivelyVisible);
         Assert.InRange(inspector.Bounds.Height, 170, 250);
         await EditAtClampAsync(44);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-details-short-dock.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-single-footer-short-dock.png", shell.ContentRoot)));
 
         async Task EditAtClampAsync(int nextValue)
         {
@@ -150,18 +150,24 @@ public sealed class InspectorDetailsSizingUiTests
             Assert.Equal("bad capacity", draft.Text);
             Assert.Equal(original, target.Properties["Capacity"].Value);
             await PressAsync(window, Key.Enter, PhysicalKey.Enter);
-            await UiTestHost.WaitForAsync(() => error.IsEffectivelyVisible && error.Bounds.Height > 0);
+            TextBox? corrected = null;
+            await UiTestHost.WaitForAsync(() => error.IsEffectivelyVisible && error.Bounds.Height > 0 &&
+                list.ContainerFromItem(entry) is ListBoxItem current &&
+                (corrected = current.GetVisualDescendants().OfType<TextBox>().SingleOrDefault(box => box.IsFocused)) is not null);
+            draft = Assert.IsType<TextBox>(corrected);
             Assert.Contains("Capacity:", error.Text);
             Assert.True(!shelf.IsEffectivelyVisible || shelf.Bounds.Height < beforeValidation);
-            Assert.True(draft.IsFocused);
+            Assert.True(entry.IsEditing);
+            Assert.Equal("bad capacity", draft.Text);
+            Assert.Equal(original, target.Properties["Capacity"].Value);
             Assert.True(BoundsIn(filter, inspector).Bottom <= BoundsIn(header, inspector).Top);
             Assert.True(BoundsIn(header, inspector).Bottom <= BoundsIn(draft, inspector).Top);
             Assert.True(BoundsIn(draft, inspector).Bottom <= BoundsIn(list, inspector).Bottom,
                 $"Draft {BoundsIn(draft, inspector)}, list {BoundsIn(list, inspector)}, error {BoundsIn(error, inspector)}, shelf {shelf.Bounds}.");
             Assert.True(BoundsIn(draft, inspector).Right <= inspector.Bounds.Width);
             Assert.True(BoundsIn(error, inspector).Bottom <= BoundsIn(path, inspector).Top);
-            Assert.True(BoundsIn(path, inspector).Bottom <= BoundsIn(toggle, inspector).Top);
-            Assert.True(BoundsIn(toggle, inspector).Bottom <= inspector.Bounds.Height);
+            Assert.True(BoundsIn(path, inspector).Contains(BoundsIn(toggle, inspector)));
+            Assert.True(BoundsIn(path, inspector).Bottom <= inspector.Bounds.Height);
 
             draft.SelectAll();
             window.KeyTextInput(nextValue.ToString(System.Globalization.CultureInfo.InvariantCulture));

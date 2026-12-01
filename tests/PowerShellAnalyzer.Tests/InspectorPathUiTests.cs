@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -143,6 +144,9 @@ public sealed class InspectorPathUiTests
         const string leaf = collection + "[1]";
 
         Assert.False(copy.IsEffectivelyEnabled);
+        Assert.Equal("Copy Path", AutomationProperties.GetName(copy));
+        Assert.Equal("Copy Name", AutomationProperties.GetName(copyName));
+        Assert.Equal("Copy Value", AutomationProperties.GetName(copyValue));
         window.SetInspectorPaneWidth(220);
         runspace.CommandText = "[pscustomobject]@{ DeploymentConfiguration = [ordered]@{ " +
             "\"Regional worker's pool\" = @('Standby', 'Ready for rollout') } }";
@@ -161,6 +165,7 @@ public sealed class InspectorPathUiTests
         await SelectAsync(collection, expand: true);
         await SelectAsync(leaf);
         await AssertPathAsync(leaf, collapsed: true);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-single-row-footer-220.png", shell.ContentRoot)));
         Assert.Equal("Ready for rollout", runspace.SelectedPropertyValue);
         Assert.Null(runspace.ActiveInspectorEntry);
         var focus = window.FocusManager!.GetFocusedElement();
@@ -202,7 +207,7 @@ public sealed class InspectorPathUiTests
         var captured = inspector.FindControl<TextBox>("InspectorCapturedValue")!;
         await UiTestHost.WaitForAsync(() => captured.IsEffectivelyVisible && captured.Text == "Ready for rollout");
         Assert.Equal(leaf, path.Text);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-captured-path-docked.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-single-row-footer-docked.png", shell.ContentRoot)));
 
         Click(window, Tab("Tree"));
         filter.Text = "Ready for rollout";
@@ -256,13 +261,22 @@ public sealed class InspectorPathUiTests
                 Assert.DoesNotContain("DeploymentConfiguration", rendered);
             }
 
-            var text = BoundsIn(path, pathBar);
-            var button = BoundsIn(copy, pathBar);
-            Assert.InRange(pathBar.Bounds.Height, 18, 28);
-            Assert.True(text.Width > 90 && text.Right < button.Left);
-            Assert.InRange(button.Right - pathBar.Bounds.Width, -1, 0.5);
+            var footer = inspector.FindControl<Border>("InspectorActionBar")!;
+            Assert.InRange(footer.Bounds.Height, 24, 27);
+            Assert.InRange(path.Bounds.Width, 82, double.PositiveInfinity);
+            var items = new Control[] { path, copy, copyName, copyValue, details }.Select(item => BoundsIn(item, pathBar)).ToArray();
+            var row = new Rect(pathBar.Bounds.Size);
+            Assert.All(items, item =>
+            {
+                Assert.True(row.Inflate(0.25).Contains(item), $"Footer item {item} is outside {row}.");
+                Assert.InRange(Math.Abs(item.Center.Y - row.Center.Y), 0, 1);
+            });
+            for (var i = 1; i < items.Length; i++)
+            {
+                Assert.True(items[i - 1].Right < items[i].Left);
+            }
+            Assert.InRange(items[^1].Right - pathBar.Bounds.Width, -1, 0.5);
             Assert.True(BoundsIn(list, inspector).Bottom <= BoundsIn(pathBar, inspector).Top);
-            Assert.True(BoundsIn(pathBar, inspector).Bottom <= BoundsIn(details, inspector).Top);
         }
 
         void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)

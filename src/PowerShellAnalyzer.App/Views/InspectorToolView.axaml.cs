@@ -29,6 +29,7 @@ public partial class InspectorToolView : UserControl
     });
 
     private EditSession? _edit;
+    private EditSession? _validationRefocus;
 
     public InspectorToolView()
     {
@@ -220,6 +221,7 @@ public partial class InspectorToolView : UserControl
 
     public void CancelActiveEdit()
     {
+        _validationRefocus = null;
         if (_edit is { } edit)
         {
             _edit = null;
@@ -250,8 +252,7 @@ public partial class InspectorToolView : UserControl
             return false;
         }
 
-        var editor = row.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
-            control.Classes.Contains(entry.IsTextEditor ? "inspector-text-editor" : "inspector-enum-editor"));
+        var editor = FindValueEditor(row, entry);
         if (editor is null)
         {
             entry.CancelEdit();
@@ -348,6 +349,12 @@ public partial class InspectorToolView : UserControl
             if (ReferenceEquals(_edit, edit) && edit.Entry.IsEditing && !edit.Entry.IsCommitting &&
                 !edit.Editor.IsKeyboardFocusWithin && edit.Editor is not ComboBox { IsDropDownOpen: true })
             {
+                if (ReferenceEquals(_validationRefocus, edit) && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null or TopLevel)
+                {
+                    // Layout can temporarily lose focus while the validation row resizes the sheet.
+                    return;
+                }
+
                 if (InspectorTargetPicker.IsKeyboardFocusWithin || InspectorTargetPicker.IsDropDownOpen)
                 {
                     CancelActiveEdit();
@@ -361,7 +368,12 @@ public partial class InspectorToolView : UserControl
 
     private bool IsCurrent(EditSession edit) =>
         ReferenceEquals(_edit, edit) && HasSameTarget(edit) &&
-        edit.Runspace.InspectorEntries.Contains(edit.Entry) && edit.Editor.IsEffectivelyVisible;
+        edit.Runspace.InspectorEntries.Contains(edit.Entry) && edit.Editor.IsEffectivelyVisible &&
+        ReferenceEquals(edit.Editor.FindAncestorOfType<ListBoxItem>()?.DataContext, edit.Entry);
+
+    private static Control? FindValueEditor(ListBoxItem row, PropertyEntryViewModel entry) =>
+        row.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
+            control.Classes.Contains(entry.IsTextEditor ? "inspector-text-editor" : "inspector-enum-editor"));
 
     private bool HasSameTarget(EditSession edit) =>
         IsEffectivelyVisible && DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } &&
@@ -378,6 +390,12 @@ public partial class InspectorToolView : UserControl
             return;
         }
 
+        var retainFocus = restoreFocus && edit.Editor.IsKeyboardFocusWithin;
+        if (retainFocus)
+        {
+            _validationRefocus = edit;
+        }
+
         if (await edit.Entry.CommitEditAsync() && ReferenceEquals(_edit, edit))
         {
             _edit = null;
@@ -386,6 +404,47 @@ public partial class InspectorToolView : UserControl
                 RestoreRowFocus(edit);
             }
         }
+
+        if (retainFocus && ReferenceEquals(_validationRefocus, edit))
+        {
+            if (ReferenceEquals(_edit, edit) && edit.Entry is { IsEditing: true, HasError: true })
+            {
+                Dispatcher.UIThread.Post(() => RestoreInvalidDraftFocus(edit, reveal: true), DispatcherPriority.Background);
+            }
+            else
+            {
+                _validationRefocus = null;
+            }
+        }
+    }
+
+    private void RestoreInvalidDraftFocus(EditSession edit, bool reveal)
+    {
+        if (!ReferenceEquals(_validationRefocus, edit))
+        {
+            return;
+        }
+
+        if (ReferenceEquals(_edit, edit) && HasSameTarget(edit) && edit.Entry is { IsEditing: true, HasError: true } &&
+            ReferenceEquals(InspectorPropertySheetList.SelectedItem, edit.Entry) &&
+            TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null or TopLevel)
+        {
+            // Growing validation chrome may recycle the focused visual. The draft belongs
+            // to the selected entry, so restore it in the current container, not the old one.
+            if (InspectorPropertySheetList.ContainerFromItem(edit.Entry) is ListBoxItem row &&
+                ReferenceEquals(row.DataContext, edit.Entry) && FindValueEditor(row, edit.Entry) is { IsEffectivelyVisible: true } editor)
+            {
+                edit.Editor = editor;
+                editor.Focus();
+            }
+            else if (reveal)
+            {
+                InspectorPropertySheetList.ScrollIntoView(edit.Entry);
+                Dispatcher.UIThread.Post(() => RestoreInvalidDraftFocus(edit, reveal: false), DispatcherPriority.Background);
+                return;
+            }
+        }
+        _validationRefocus = null;
     }
 
     private void RestoreRowFocus(EditSession edit)
@@ -409,5 +468,11 @@ public partial class InspectorToolView : UserControl
         }, DispatcherPriority.Background);
     }
 
-    private sealed record EditSession(RunspaceTabViewModel Runspace, object Target, PropertyEntryViewModel Entry, Control Editor);
+    private sealed class EditSession(RunspaceTabViewModel runspace, object target, PropertyEntryViewModel entry, Control editor)
+    {
+        public RunspaceTabViewModel Runspace { get; } = runspace;
+        public object Target { get; } = target;
+        public PropertyEntryViewModel Entry { get; } = entry;
+        public Control Editor { get; set; } = editor;
+    }
 }
