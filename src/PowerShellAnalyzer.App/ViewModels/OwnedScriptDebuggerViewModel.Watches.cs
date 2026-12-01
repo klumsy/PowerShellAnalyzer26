@@ -62,10 +62,11 @@ public sealed partial class OwnedScriptDebuggerViewModel
     public bool CanSubmitWatchInput => !_closing && WatchExpression.Trim().Length is > 0 and <= OwnedDebuggerWatchValue.ExpressionLimit &&
         (IsEditingWatch || Watches.Count < WatchLimit || Watches.Any(row => row.Expression == WatchExpression.Trim()));
     public bool HasSelectedWatch => SelectedWatch is not null;
-    public bool CanEvaluateWatch => !IsEditingWatch && CanResume && SelectedWatch is not null && GetWatchContext() is not null;
+    public bool CanEvaluateWatch => !IsEditingWatch && CanResume && SelectedWatch is { IsEnabled: true } && GetWatchContext() is not null;
     public string WatchPinLabel => SelectedWatch is { IsPinned: true } ? "Unpin" : "Pin";
     public string WatchAvailability => IsEditingWatch ? _watchEditError ?? "Enter applies. Esc cancels." :
-        _watchBusy ? "Evaluating Watch..." : GetWatchContext() is null
+        _watchBusy ? "Evaluating Watch..." : SelectedWatch is { IsEnabled: false } ? "Disabled. Use the row menu to enable."
+        : GetWatchContext() is null
         ? "Waiting for a verified frame. Pins keep values."
         : "Auto reads stored values. Eval runs code.";
 
@@ -168,9 +169,12 @@ public sealed partial class OwnedScriptDebuggerViewModel
             Watches.Add(row);
         }
 
-        // Use this exact capture, not a preceding read that is still in flight.
-        ++row.Version;
-        row.ShowCapture(capture.Local.Value, "Captured", capture.Frame);
+        if (row.IsEnabled)
+        {
+            // Use this exact capture, not a preceding read that is still in flight.
+            row.RetireRead();
+            row.ShowCapture(capture.Local.Value, "Captured", capture.Frame);
+        }
         if (pin && !row.IsPinned)
         {
             row.TogglePin();
@@ -208,6 +212,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         }
 
         var position = Watches.IndexOf(row);
+        row.RetireRead();
         SelectedWatch = null;
         Watches.Remove(row);
         SelectedWatch = Watches.Count == 0 ? null : Watches[Math.Min(position, Watches.Count - 1)];
@@ -219,6 +224,18 @@ public sealed partial class OwnedScriptDebuggerViewModel
         if (SelectedWatch is { } row)
         {
             row.TogglePin();
+            NotifyWatchActions();
+        }
+    }
+
+    internal bool CanSetWatchEnabled(WatchRow row) => !_closing && !_watchBusy && IsWatchPaneOpen &&
+        !IsEditingWatch && ReferenceEquals(SelectedWatch, row);
+
+    internal void SetWatchEnabled(WatchRow row, bool enabled)
+    {
+        if (CanSetWatchEnabled(row) && row.IsEnabled != enabled)
+        {
+            row.SetEnabled(enabled);
             NotifyWatchActions();
         }
     }
@@ -259,6 +276,12 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private void RefreshWatchRow(WatchRow row, WatchContext? context)
     {
+        row.RetireRead();
+        if (!row.IsEnabled)
+        {
+            return;
+        }
+
         row.ShowUnavailable(context is null ? "No frame" : "Reading...");
         if (context is { } capture)
         {
@@ -268,8 +291,12 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private async Task ReadWatchAsync(WatchRow row, WatchContext context, DebuggerWatchEvaluationMode mode)
     {
-        var version = ++row.Version;
-        var token = _shutdown.Token;
+        using var passiveRead = mode == DebuggerWatchEvaluationMode.Automatic
+            ? CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token) : null;
+        row.RetireRead();
+        row.PassiveRead = passiveRead;
+        var version = row.Version;
+        var token = passiveRead?.Token ?? _shutdown.Token;
         OwnedDebuggerWatchValue? result;
         try
         {
@@ -283,8 +310,15 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             result = new OwnedDebuggerWatchValue("The Watch could not be read.", OwnedDebuggerWatchValueKind.Error);
         }
+        finally
+        {
+            if (passiveRead is not null && ReferenceEquals(row.PassiveRead, passiveRead))
+            {
+                row.PassiveRead = null;
+            }
+        }
 
-        if (row.Version == version && Watches.Contains(row) && GetWatchContext() == context)
+        if (row.IsEnabled && row.Version == version && Watches.Contains(row) && GetWatchContext() == context)
         {
             if (result is { Kind: OwnedDebuggerWatchValueKind.Value } value)
             {
@@ -341,19 +375,22 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
         public string Expression { get; private set; } = expression;
         public bool IsPinned { get; private set; }
-        public string State => _currentCapture is null && IsPinned && _lastCapture is not null ? "Last value" : _state;
-        public string Value => _currentCapture ?? (IsPinned ? _lastCapture : null) ?? _message ?? string.Empty;
+        public bool IsEnabled { get; private set; } = true;
+        private bool HasRetainedCapture => _currentCapture is null && (IsPinned || !IsEnabled) && _lastCapture is not null;
+        public string State => !IsEnabled ? "Disabled" : HasRetainedCapture ? "Last value" : _state;
+        public string Value => _currentCapture ?? (HasRetainedCapture ? _lastCapture : null) ?? _message ?? string.Empty;
         public string ValuePreview => Value.Replace('\r', ' ').Replace('\n', ' ');
-        public string Details => _currentCapture is null && IsPinned && _lastCapture is not null
+        public string Details => HasRetainedCapture
             ? $"Last value from {_captureFrame}: {_lastCapture}\n{_state}: {_message}"
             : _currentCapture is not null ? $"{_state}, {_captureFrame}: {Value}" : $"{_state}: {Value}";
-        internal long Version { get; set; }
+        internal long Version { get; private set; }
+        internal CancellationTokenSource? PassiveRead { get; set; }
         internal long DisplayRevision { get; private set; }
 
         internal WatchValueCapture? CaptureValue(long frameRevision) => _currentCapture is { } current
             ? new(this, frameRevision, DisplayRevision, "Captured Watch Value", Expression, $"{_state} in {_captureFrame}", current, null)
-            : IsPinned && _lastCapture is { } last
-                ? new(this, frameRevision, DisplayRevision, "Last Captured Watch Value", Expression,
+            : HasRetainedCapture && _lastCapture is { } last
+                ? new(this, frameRevision, DisplayRevision, IsEnabled ? "Last Captured Watch Value" : "Frozen Watch Value", Expression,
                     $"Retained from {_captureFrame}", last, _message is { Length: > 0 } ? $"{_state}: {_message}" : _state)
                 : _message is { Length: > 0 } message
                     ? new(this, frameRevision, DisplayRevision, _state == "Error" ? "Watch Error" : "Watch Details",
@@ -362,11 +399,27 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
         internal void ReplaceExpression(string expression)
         {
-            ++Version;
+            RetireRead();
             Expression = expression;
             _lastCapture = _captureFrame = null;
-            ShowUnavailable("Reading...");
+            ShowUnavailable(IsEnabled ? "Reading..." : "Disabled");
             OnPropertyChanged(nameof(Expression));
+        }
+
+        internal void SetEnabled(bool enabled)
+        {
+            RetireRead();
+            IsEnabled = enabled;
+            ShowUnavailable(enabled ? "Deferred" : "Disabled");
+            OnPropertyChanged(nameof(IsEnabled));
+        }
+
+        internal void RetireRead()
+        {
+            ++Version;
+            var read = PassiveRead;
+            PassiveRead = null;
+            read?.Cancel();
         }
 
         internal void ShowCapture(string capture, string state, Frame frame)

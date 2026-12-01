@@ -464,7 +464,7 @@
                         ItemsSource="{Binding Watches}" SelectedItem="{Binding SelectedWatch, Mode=TwoWay}"
                         IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
                         CanUserSortColumns="False" AutomationProperties.Name="Private debugger watches"
-                        AutomationProperties.HelpText="Enter shows the captured value. F2 edits the expression. Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
+                        AutomationProperties.HelpText="Enter shows the captured value. F2 edits the expression. Shift+F10 opens the row menu to enable or disable a watch. Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
                 <DataGrid.Columns>
                   <DataGridTemplateColumn Header="" Width="22">
                     <DataGridTemplateColumn.CellTemplate>

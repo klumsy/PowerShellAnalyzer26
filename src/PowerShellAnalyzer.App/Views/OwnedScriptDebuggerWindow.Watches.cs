@@ -199,6 +199,18 @@ public partial class OwnedScriptDebuggerWindow
                         StartWatchEdit();
                     }
                 }, DispatcherPriority.Loaded));
+                if (item is ViewModels.OwnedScriptDebuggerViewModel.WatchRow watch && owner.CanSetWatchEnabled(watch))
+                {
+                    var expression = watch.Expression;
+                    var enable = !watch.IsEnabled;
+                    AddAction(enable ? "Enable Watch" : "Disable Watch", () =>
+                    {
+                        if (watch.Expression == expression)
+                        {
+                            owner.SetWatchEnabled(watch, enable);
+                        }
+                    });
+                }
             }
 
             row.DetachedFromVisualTree += Retire;

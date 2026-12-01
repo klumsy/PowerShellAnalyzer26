@@ -17,6 +17,136 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task OwnedWatchCanFreezeAnUnpinnedValueAcrossRealStepsAndEnableWithoutReading()
+    {
+        using var files = new ScriptFile("$reading = 12\n$reading = 24\n$reading = 36\n$reading\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var token = TestContext.Current.CancellationToken;
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.WatchExpression = "$reading";
+        debugger.AddWatch();
+        var row = Assert.Single(debugger.Watches);
+        var launch = Button(window, "OwnedDebugLaunch");
+        await UiTestHost.WaitForAsync(() => launch.Bounds.Width > 0);
+        Click(window, launch);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry && row.Value == "12");
+        var frozenStop = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugWatchTab"));
+        await UseWatchStateAction(window, "Disable Watch");
+        var eval = Button(window, "OwnedDebugEvaluateWatch");
+        Assert.False(row.IsEnabled);
+        Assert.False(row.IsPinned);
+        Assert.Equal("Disabled", row.State);
+        Assert.False(eval.IsEffectivelyEnabled);
+
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != frozenStop &&
+            debugger.VisibleLocals.Any(local => local is { Name: "reading", Value: "24" }));
+        var secondStop = debugger.StopId;
+        Assert.Equal("12", row.Value);
+        Assert.Contains($"stop {frozenStop}", row.Details);
+        Assert.Equal("Frozen Watch Value", debugger.CaptureSelectedWatchValue()?.Caption);
+        Assert.Equal(new Size(640, 480), window.ClientSize);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-watch-disabled-640.png", shell.ContentRoot)));
+
+        await UseWatchStateAction(window, "Enable Watch");
+        Assert.True(row.IsEnabled);
+        Assert.Equal("Deferred", row.State);
+        Assert.True(eval.IsEffectivelyEnabled);
+        Assert.Equal(secondStop, debugger.StopId);
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != secondStop && row.Value == "36");
+        Assert.Equal("Stored", row.State);
+        Assert.Same(row, debugger.SelectedWatch);
+    }
+
+    [AvaloniaFact]
+    public async Task DisablingOwnedWatchCancelsPendingReadAndRetiresItsReplyAcrossEnableAndEdit()
+    {
+        using var files = new ScriptFile("'target'\n");
+        var late = new TaskCompletionSource<OwnedDebuggerWatchValue?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new List<(int Frame, string Expression, DebuggerWatchEvaluationMode Mode, CancellationToken Token)>();
+        var launcher = new ControlledLauncher
+        {
+            ReadWatch = (_, frame, expression, mode, token) =>
+            {
+                requests.Add((frame, expression, mode, token));
+                return frame == 1 ? late.Task : Task.FromResult<OwnedDebuggerWatchValue?>(new("original", OwnedDebuggerWatchValueKind.Value));
+            }
+        };
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        var token = TestContext.Current.CancellationToken;
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        debugger.WatchExpression = "$reading";
+        debugger.AddWatch();
+        debugger.ToggleWatchPin();
+        var row = Assert.Single(debugger.Watches);
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+        var active = new DebugCallStackFrameInfo(0, "Active", files.Path, 1, 1, "", []) { HasVerifiedLocalScope = true };
+        var caller = new DebugCallStackFrameInfo(1, "Caller", files.Path, 2, 1, "", []) { HasVerifiedLocalScope = true };
+        launcher.SendStop(new(files.Path, 1, 1, "Active", "Active", 0, [], [active, caller], []) { StopId = 31 });
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && row.State == "Stored" && Button(window, "OwnedDebugWatchTab").Bounds.Width > 0);
+        Click(window, Button(window, "OwnedDebugWatchTab"));
+        var stack = window.FindControl<DataGrid>("OwnedDebugFrames")!;
+        stack.SelectedItem = Assert.Single(debugger.Frames, frame => frame.Index == 1);
+        await UiTestHost.WaitForAsync(() => requests.Count == 2);
+        var pending = requests[1];
+        Assert.False(pending.Token.IsCancellationRequested);
+        await UseWatchStateAction(window, "Disable Watch");
+        Assert.True(pending.Token.IsCancellationRequested);
+        Assert.False(debugger.CanEvaluateWatch);
+        await debugger.EvaluateWatchAsync();
+        stack.SelectedItem = Assert.Single(debugger.Frames, frame => frame.Index == 0);
+        Assert.Equal(2, requests.Count);
+        Assert.Equal("original", row.Value);
+        Assert.Contains("frame #0", row.Details);
+
+        await UseWatchStateAction(window, "Enable Watch");
+        late.SetResult(new("obsolete value", OwnedDebuggerWatchValueKind.Value));
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.Equal("original", row.Value);
+        Assert.True(debugger.CanEvaluateWatch);
+        Assert.Equal(2, requests.Count);
+        await UseWatchStateAction(window, "Disable Watch");
+        Assert.True(debugger.BeginWatchEdit());
+        debugger.WatchExpression = "$newReading";
+        debugger.SubmitWatchInput();
+        Assert.True(row.IsPinned);
+        Assert.False(row.IsEnabled);
+        Assert.Equal("$newReading", row.Expression);
+        Assert.Equal("Disabled", row.State);
+        Assert.Empty(row.Value);
+        Assert.Equal(2, requests.Count);
+    }
+
+    private static async Task UseWatchStateAction(Window window, string label)
+    {
+        var grid = window.FindControl<DataGrid>("OwnedDebugWatches")!;
+        await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && grid.Bounds.Width > 0 && grid.ContextMenu is null &&
+            grid.GetVisualDescendants().OfType<DataGridRow>().Any(row => ReferenceEquals(row.DataContext, grid.SelectedItem)));
+        Assert.True(grid.Focus());
+        PressWatchKey(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        MenuItem? action = null;
+        await UiTestHost.WaitForAsync(() => grid.ContextMenu is { IsOpen: true } menu && (action = menu.Items.OfType<MenuItem>()
+            .SingleOrDefault(item => Equals(item.Header, label) && item.Bounds.Width > 0)) is not null);
+        var entry = Assert.IsType<MenuItem>(action);
+        var popup = TopLevel.GetTopLevel(entry)!;
+        var point = entry.TranslatePoint(new Point(entry.Bounds.Width / 2, entry.Bounds.Height / 2), popup)!.Value;
+        popup.MouseDown(point, MouseButton.Left);
+        popup.MouseUp(point, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => grid.ContextMenu is null);
+    }
+
+    [AvaloniaFact]
     public async Task OwnedWatchEditPreservesDraftAndPinButRejectsTheOldCaptureAndLateRead()
     {
         using var files = new ScriptFile("'target'\n");
