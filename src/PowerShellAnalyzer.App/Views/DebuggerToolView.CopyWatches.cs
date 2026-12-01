@@ -23,21 +23,31 @@ public partial class DebuggerToolView
         }
 
         e.Handled = true;
+        if (TryGetFocusedWatch(list, e.Source, out var runspace) is { } entry)
+        {
+            await CopyWatchAsync(WatchClipboardCapture.From(entry), details);
+        }
+    }
+
+    private DebuggerWatchEntryViewModel? TryGetFocusedWatch(Control list, object? source, out RunspaceTabViewModel? owner)
+    {
+        owner = null;
         if (_owner?.SelectedRunspace is not { IsWatchResumePending: false, SelectedWatchEntry: { } entry } runspace ||
             !IsCurrentWatchList(list, runspace, entry) ||
             !ReferenceEquals(ReferenceEquals(list, WatchList) ? WatchList.SelectedItem : PinnedWatchList.SelectedItem, entry))
         {
-            return;
+            return null;
         }
 
-        if (e.Source is Visual origin && origin.GetSelfAndVisualAncestors()
+        if (source is Visual origin && origin.GetSelfAndVisualAncestors()
                 .OfType<Control>().FirstOrDefault(control => control is DataGridRow or ListBoxItem) is { } row &&
             !ReferenceEquals(row.DataContext, entry))
         {
-            return;
+            return null;
         }
 
-        await CopyWatchAsync(WatchClipboardCapture.From(entry), details);
+        owner = runspace;
+        return entry;
     }
 
     private async void OnCopyWatchMenuClick(object? sender, RoutedEventArgs e)
@@ -89,6 +99,8 @@ public partial class DebuggerToolView
     private readonly record struct WatchClipboardCapture(string Expression, string State, string Source, string TypeName, string? Value,
         string? Error, bool IsStale)
     {
+        public string ValueCaption => IsStale ? "Last value" : "Value";
+
         public static WatchClipboardCapture From(DebuggerWatchEntryViewModel entry)
         {
             var (value, error) = entry.GetCapturedCopyText();
@@ -104,7 +116,7 @@ public partial class DebuggerToolView
                 {
                     lines.Add($"Type: {TypeName}");
                 }
-                lines.Add($"{(IsStale ? "Last value" : "Value")}: {Value}");
+                lines.Add($"{ValueCaption}: {Value}");
             }
             else if (Error is not null)
             {

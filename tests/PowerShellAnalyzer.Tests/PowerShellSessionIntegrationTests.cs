@@ -1072,9 +1072,17 @@ public sealed class PowerShellSessionIntegrationTests
         Assert.Empty(scope.Errors);
         Assert.Equal(new object?[] { null, 1 }, scope.OutputObjects);
 
-        var terminating = await Assert.ThrowsAnyAsync<RuntimeException>(() =>
-            session.ExecuteWatchExpressionAsync("$(throw 'live watch terminating error')", ct));
-        Assert.Contains("live watch terminating error", terminating.Message, StringComparison.Ordinal);
+        var terminating = await session.ExecuteWatchExpressionAsync("""
+            $(Write-Error 'before terminating' -ErrorAction Continue; throw 'live watch terminating error')
+            """, ct);
+        Assert.False(terminating.WasStopped);
+        Assert.Empty(terminating.OutputObjects);
+        Assert.Collection(terminating.Errors,
+            error => Assert.Contains("before terminating", error, StringComparison.Ordinal),
+            error => Assert.Contains("live watch terminating error", error, StringComparison.Ordinal));
+        var next = await session.ExecuteWatchExpressionAsync("$script:watchValue", ct);
+        Assert.Empty(next.Errors);
+        Assert.Equal(42, Assert.IsType<int>(Assert.Single(next.OutputObjects)));
     }
 
     [Fact]

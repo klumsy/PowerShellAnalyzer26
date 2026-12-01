@@ -29,6 +29,7 @@ public partial class DebuggerToolView : UserControl
         DebuggerLocalsList.AddHandler(KeyDownEvent, OnCopyDebuggerDetailsKeyDown, RoutingStrategies.Tunnel);
         WatchList.AddHandler(KeyDownEvent, OnCopyWatchKeyDown, RoutingStrategies.Tunnel);
         PinnedWatchList.AddHandler(KeyDownEvent, OnCopyWatchKeyDown, RoutingStrategies.Tunnel);
+        ConfigureWatchValue();
         ViewLocalValueButton.PropertyChanged += (_, change) =>
         {
             if (change.Property == IsVisibleProperty && !ViewLocalValueButton.IsVisible ||
@@ -97,6 +98,7 @@ public partial class DebuggerToolView : UserControl
 
     private void TrackWatchRunspace()
     {
+        _watchValueFlyout.Hide();
         if (_watchRunspace is not null)
         {
             _watchRunspace.PinnedWatchEntries.CollectionChanged -= OnPinnedWatchEntriesChanged;
@@ -132,6 +134,13 @@ public partial class DebuggerToolView : UserControl
         else if (e.PropertyName == nameof(RunspaceTabViewModel.DebuggerLocalsSummary))
         {
             Dispatcher.UIThread.Post(RestoreDebuggerLocalSelection, DispatcherPriority.Loaded);
+        }
+
+        if (e.PropertyName is nameof(RunspaceTabViewModel.WatchContextVersion) or
+            nameof(RunspaceTabViewModel.IsWatchResumePending) or nameof(RunspaceTabViewModel.SelectedWatchEntry) or
+            nameof(RunspaceTabViewModel.IsDebuggerWatchExpanded) or nameof(RunspaceTabViewModel.IsDebuggerPinnedWatchesExpanded))
+        {
+            ValidateWatchValue();
         }
     }
 
@@ -407,6 +416,7 @@ public partial class DebuggerToolView : UserControl
                 "MovePinnedWatchDownAction" => pinnedIndex >= 0 && pinnedIndex < runspace.PinnedWatchEntries.Count - 1,
                 "RefreshWatchAction" => entry.IsEnabled,
                 "CopyWatchValueAction" => capture.Value is not null,
+                "ViewWatchValueAction" => capture.Value is not null || capture.Error is not null,
                 _ => true
             };
             if (item.Name == "PinWatchAction")
@@ -416,6 +426,11 @@ public partial class DebuggerToolView : UserControl
             else if (item.Name == "CopyWatchValueAction")
             {
                 item.Header = capture.IsStale && capture.Value is not null ? "Copy Last Value" : "Copy Value";
+            }
+            else if (item.Name == "ViewWatchValueAction")
+            {
+                item.Header = capture.Value is not null && capture.IsStale ? "View Last Value" :
+                    capture.Error is not null ? "View Error" : "View Value";
             }
             else if (item.Name == "ToggleWatchEnabledAction")
             {

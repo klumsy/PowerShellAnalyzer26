@@ -1261,9 +1261,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
             // binding's conversion of PowerShell's no-output sentinel to a single null.
             powerShell.AddScript($"(({expression}) ?? $null)", useLocalScope: true);
 
-            var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
-            outputObjects.AddRange(result.Select(UnwrapPsObject));
+            string? terminatingError = null;
+            try
+            {
+                var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
+                outputObjects.AddRange(result.Select(UnwrapPsObject));
+            }
+            catch (RuntimeException exception) when (exception is not PipelineStoppedException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                terminatingError = exception.ErrorRecord?.ToString() ?? exception.Message;
+            }
             errors.AddRange(powerShell.Streams.Error.Select(static error => error.ToString()));
+            if (terminatingError is not null && !errors.Contains(terminatingError, StringComparer.Ordinal))
+            {
+                errors.Add(terminatingError);
+            }
         }
         finally
         {

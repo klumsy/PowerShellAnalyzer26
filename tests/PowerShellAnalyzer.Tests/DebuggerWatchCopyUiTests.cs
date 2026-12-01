@@ -6,6 +6,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
@@ -15,6 +16,165 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerWatchCopyUiTests
 {
+    [AvaloniaFact]
+    public async Task WatchErrorUsesCapturedErrorTextAndClosesWhenTheDebuggerIsHidden()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var window = shell.Window;
+        var toggle = window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!;
+        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var view = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var grid = view.FindControl<DataGrid>("WatchList")!;
+        runspace.WatchExpressionInput = "$(throw 'Station not available')";
+        await shell.ViewModel.EvaluateWatchNowCommand.ExecuteAsync(null);
+        var entry = Assert.Single(runspace.WatchEntries);
+        Assert.Equal(DebuggerWatchEvaluationState.Error, entry.EvaluationState);
+        Assert.Contains("Station not available", entry.DisplayValue, StringComparison.Ordinal);
+        var menu = await OpenMenuAsync(grid, "WatchRowActionsButton", entry, window);
+        Assert.False(FindAction(menu, "CopyWatchValueAction").IsEffectivelyEnabled);
+        var viewAction = FindAction(menu, "ViewWatchValueAction");
+        Assert.Equal("View Error", viewAction.Header);
+        ClickMenu(viewAction);
+        var flyout = Assert.IsType<Flyout>(view.Resources["WatchValueFlyout"]);
+        var content = Assert.IsAssignableFrom<Control>(flyout.Content);
+        var box = Assert.Single(content.GetLogicalDescendants().OfType<TextBox>());
+        await UiTestHost.WaitForAsync(() => flyout.IsOpen && box.IsFocused);
+        Assert.Equal(entry.DisplayValue, box.Text);
+        Assert.Equal("Error", content.GetLogicalDescendants().OfType<TextBlock>().Single(text => text.Name == "WatchValueCaption").Text);
+        window.FindControl<ToggleButton>("InspectorPropertiesModeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UiTestHost.WaitForAsync(() => !view.IsEffectivelyVisible && !flyout.IsOpen);
+        Assert.Null(box.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task MultilineWatchStaysCompactAndOpensTheExactCaptureWithoutEvaluation()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var document = Assert.Single(vm.Documents);
+        var window = shell.Window;
+        window.Width = 1050;
+        window.Height = 850;
+        window.SetInspectorPaneWidth(220);
+        window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var view = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var grid = view.FindControl<DataGrid>("WatchList")!;
+        var pins = view.FindControl<ListBox>("PinnedWatchList")!;
+        var value = string.Join("\n", Enumerable.Range(1, 12).Select(i => $"  Station reading {i:D2}  "));
+        document.Text = "$signal = @'\n" + value + "\n'@\n$null = $signal\n$signal = 'Changed after resume'\n";
+
+        foreach (var expression in new[] { "$signal", "$signal.ToUpperInvariant()" })
+        {
+            runspace.WatchExpressionInput = expression;
+            await vm.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        }
+        var captured = runspace.WatchEntries[0];
+        var manual = runspace.WatchEntries[1];
+        vm.TogglePinWatchEntryCommand.Execute(captured);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        editor.CaretOffset = document.Text.IndexOf("$null", StringComparison.Ordinal);
+        Assert.True(editor.TextArea.Focus());
+        Press(window, Key.F9, PhysicalKey.F9);
+        await UiTestHost.WaitForAsync(() => document.BreakpointLines.Contains(15));
+        Press(window, Key.F5, PhysicalKey.F5);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && captured.EvaluationState == DebuggerWatchEvaluationState.Ready);
+        Assert.Equal(value, captured.DisplayValue);
+        var stop = runspace.CurrentDebuggerStop;
+        var transcriptCount = runspace.TranscriptBlocks.Count;
+        var clipboard = window.Clipboard!;
+        await clipboard.SetTextAsync("unchanged clipboard");
+
+        runspace.SelectedWatchEntry = captured;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.SelectedItem, captured) && ReferenceEquals(pins.SelectedItem, captured) &&
+            FindRowButton(grid, "WatchRowActionsButton", captured) is { Bounds.Width: > 0 });
+        var row = Assert.IsType<DataGridRow>(FindRowButton(grid, "WatchRowActionsButton", captured)!.FindAncestorOfType<DataGridRow>());
+        Assert.InRange(row.Bounds.Height, 26, 68);
+        var pin = Assert.IsType<ListBoxItem>(pins.ContainerFromIndex(0));
+        Assert.InRange(pin.Bounds.Height, 26, 68);
+        Assert.True(grid.Focus());
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        var flyout = Assert.IsType<Flyout>(view.Resources["WatchValueFlyout"]);
+        var box = await FocusedCaptureAsync();
+        Assert.Equal(value, box.Text);
+        Assert.True(box.IsReadOnly);
+        Assert.Equal("Value", CaptureLabel());
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(transcriptCount, runspace.TranscriptBlocks.Count);
+        Assert.Equal("unchanged clipboard", await clipboard.TryGetTextAsync());
+        var popup = TopLevel.GetTopLevel(box)!;
+        popup.KeyTextInput("must not change the value");
+        Assert.Equal(value, box.Text);
+        if (Environment.GetEnvironmentVariable("PSA_WATCH_VALUE_ARTIFACT_ROOT") is { Length: > 0 } root)
+        {
+            await UiTestHost.CaptureAsync(window, "debugger-watch-value-workbench.png", root);
+            if (!ReferenceEquals(popup, window))
+            {
+                await UiTestHost.CaptureAsync(popup, "debugger-watch-value-popup.png", root);
+            }
+        }
+        Press(popup, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && grid.IsKeyboardFocusWithin);
+
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal(value, (await FocusedCaptureAsync()).Text);
+        runspace.SelectedWatchEntry = manual;
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && ReferenceEquals(grid.SelectedItem, manual));
+        Assert.True(grid.Focus());
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.False(flyout.IsOpen);
+        var manualMenu = await OpenMenuAsync(grid, "WatchRowActionsButton", manual, window);
+        Assert.False(FindAction(manualMenu, "ViewWatchValueAction").IsEffectivelyEnabled);
+        manualMenu.Hide();
+
+        var menu = await OpenMenuAsync(pins, "PinnedWatchActionsButton", captured, window);
+        var action = FindAction(menu, "ViewWatchValueAction");
+        ClickMenu(action);
+        Assert.Equal(value, (await FocusedCaptureAsync()).Text);
+        Assert.Same(manual, runspace.SelectedWatchEntry);
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && !ReferenceEquals(vm.SelectedRunspace, runspace));
+        vm.SelectedRunspace = runspace;
+        action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.False(flyout.IsOpen);
+
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.ItemsSource, runspace.WatchEntries) &&
+            ReferenceEquals(pins.ItemsSource, runspace.PinnedWatchEntries) && pins.ContainerFromIndex(0) is ListBoxItem);
+        pin = Assert.IsType<ListBoxItem>(pins.ContainerFromIndex(0));
+        pin.BringIntoView();
+        await UiTestHost.WaitForAsync(() => pin.TranslatePoint(new Point(30, pin.Bounds.Height / 2), window) is { Y: > 0 } pt &&
+            pt.Y < window.ClientSize.Height);
+        var pinPoint = pin.TranslatePoint(new Point(30, pin.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(pinPoint, MouseButton.Left);
+        window.MouseUp(pinPoint, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(pins.SelectedItem, captured) && pins.IsKeyboardFocusWithin);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal(value, (await FocusedCaptureAsync()).Text);
+        await vm.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && !runspace.IsBusy && captured.IsStale);
+        menu = await OpenMenuAsync(pins, "PinnedWatchActionsButton", captured, window);
+        action = FindAction(menu, "ViewWatchValueAction");
+        Assert.Equal("View Last Value", action.Header);
+        ClickMenu(action);
+        Assert.Equal(value, (await FocusedCaptureAsync()).Text);
+        Assert.Equal("Last value", CaptureLabel());
+        Assert.Equal("unchanged clipboard", await clipboard.TryGetTextAsync());
+        runspace.IsDebuggerPinnedWatchesExpanded = false;
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen);
+
+        async Task<TextBox> FocusedCaptureAsync()
+        {
+            var content = Assert.IsAssignableFrom<Control>(flyout.Content);
+            var box = Assert.Single(content.GetLogicalDescendants().OfType<TextBox>());
+            await UiTestHost.WaitForAsync(() => flyout.IsOpen && box.IsFocused);
+            return box;
+        }
+
+        string? CaptureLabel() => Assert.IsAssignableFrom<Control>(flyout.Content).GetLogicalDescendants()
+            .OfType<TextBlock>().Single(text => text.Name == "WatchValueCaption").Text;
+    }
+
     [AvaloniaFact]
     public async Task WatchAndPinnedCardsCopyTheCapturedPreviewWithoutEvaluatingOrChangingSelection()
     {
@@ -155,7 +315,7 @@ public sealed class DebuggerWatchCopyUiTests
         popup.MouseUp(point, MouseButton.Left);
     }
 
-    private static void Press(Window window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None)
+    private static void Press(TopLevel window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None)
     {
         window.KeyPress(key, modifiers, physicalKey, null);
         window.KeyRelease(key, modifiers, physicalKey, null);

@@ -25,6 +25,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
             _lastCapture = null;
             _retainedDisplayState = null;
             SetProperty(ref _expression, value);
+            OnPropertyChanged(nameof(ExpressionPreview));
             OnPropertyChanged(nameof(Summary));
         }
     }
@@ -108,9 +109,19 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
             if (SetProperty(ref _displayValue, value))
             {
                 _retainedDisplayState = null;
+                OnPropertyChanged(nameof(ValuePreview));
                 OnPropertyChanged(nameof(Summary));
             }
         }
+    }
+
+    public string ExpressionPreview => FirstLine(Expression);
+    public string ValuePreview => FirstLine(DisplayValue);
+
+    private static string FirstLine(string text)
+    {
+        var end = text.AsSpan().IndexOfAny('\r', '\n');
+        return end < 0 ? text : text[..end].TrimEnd() + "\u2026";
     }
 
     private object? _rawValue;
