@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Management.Automation;
+using System.Runtime.Serialization;
+using LegacyOrderedDictionary = System.Collections.Specialized.OrderedDictionary;
 
 namespace PowerShellAnalyzer.PowerShell;
 
@@ -15,26 +17,33 @@ public sealed partial class PowerShellSession
             return new(element, (Array)array.Clone());
         }
 
-        if (collection is not IDictionary map || collection.GetType() is not { IsGenericType: true } type ||
-            type.GetGenericTypeDefinition() is not { } definition ||
-            (definition != typeof(Dictionary<,>) && definition != typeof(OrderedDictionary<,>)) ||
-            type.GetGenericArguments() is not [var key, var value] || key != typeof(string) || !IsCollectionScalar(value) ||
-            map.Count is not (> 0 and <= MaxEditableCollectionItems and var count))
+        if (collection is not IDictionary map || GetEditableDictionaryValueType(map.GetType()) is not { } value ||
+            map.IsReadOnly || map.Count is not (> 0 and <= MaxEditableCollectionItems and var count))
         {
             return null;
         }
 
-        // Only exact BCL containers and known string comparers may take the copy-on-write path.
-        var comparer = (IEqualityComparer<string>)type.GetProperty("Comparer")!.GetValue(collection)!;
-        if (!ReferenceEquals(comparer, EqualityComparer<string>.Default) &&
-            !ReferenceEquals(comparer, StringComparer.Ordinal) &&
-            !ReferenceEquals(comparer, StringComparer.OrdinalIgnoreCase))
+        object? comparer;
+        var mixed = value == typeof(object);
+        if (mixed)
         {
-            return null;
+            if (!TryReadLegacyComparer(map, out comparer))
+            {
+                return null;
+            }
+        }
+        else
+        {
+            comparer = map.GetType().GetProperty("Comparer")!.GetValue(map);
+            if (!ReferenceEquals(comparer, EqualityComparer<string>.Default) && !IsTrustedStringComparer(comparer))
+            {
+                return null;
+            }
         }
 
         var keys = new string[count];
         var values = Array.CreateInstance(value, count);
+        var itemTypes = mixed ? new Type[count] : null;
         var entries = map.GetEnumerator();
         try
         {
@@ -45,9 +54,19 @@ public sealed partial class PowerShellSession
                     return null;
                 }
                 keys[i] = text;
-                values.SetValue(entries.Value, i);
+                var item = entries.Value;
+                if (itemTypes is not null)
+                {
+                    var itemType = item?.GetType() ?? typeof(string);
+                    if (!IsCollectionScalar(itemType))
+                    {
+                        return null;
+                    }
+                    itemTypes[i] = itemType;
+                }
+                values.SetValue(item, i);
             }
-            return entries.MoveNext() || map.Count != count ? null : new(value, values, keys, comparer);
+            return entries.MoveNext() || map.Count != count ? null : new(value, values, keys, comparer, itemTypes);
         }
         catch (InvalidOperationException)
         {
@@ -59,12 +78,90 @@ public sealed partial class PowerShellSession
         }
     }
 
+    private static Type? GetEditableDictionaryValueType(Type type)
+    {
+        if (type == typeof(Hashtable) || type == typeof(LegacyOrderedDictionary))
+        {
+            return typeof(object);
+        }
+        return type.IsGenericType && type.GetGenericTypeDefinition() is var definition &&
+            (definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>)) &&
+            type.GetGenericArguments() is [var key, var value] && key == typeof(string) && IsCollectionScalar(value)
+                ? value : null;
+    }
+
+    private static bool IsTrustedStringComparer(object? comparer) =>
+        ReferenceEquals(comparer, StringComparer.Ordinal) || ReferenceEquals(comparer, StringComparer.OrdinalIgnoreCase);
+
+    // Only exact BCL types reach this metadata read. No formatter or deserialization is run.
+#pragma warning disable SYSLIB0050
+    private static bool TryReadLegacyComparer(IDictionary map, out object? comparer)
+    {
+        comparer = null;
+        // Hashtable.GetObjectData locks SyncRoot (itself). Do not wait on a competing owner.
+        if (!ReferenceEquals(map.SyncRoot, map) || !Monitor.TryEnter(map))
+        {
+            return false;
+        }
+        try
+        {
+            if (map.Count is <= 0 or > MaxEditableCollectionItems)
+            {
+                return false;
+            }
+            var data = new SerializationInfo(map.GetType(), new FormatterConverter());
+            if (map is Hashtable table)
+            {
+                table.GetObjectData(data, default);
+            }
+            else
+            {
+                ((LegacyOrderedDictionary)map).GetObjectData(data, default);
+            }
+
+            var hasKeyComparer = false;
+            var hasDefaultComparer = false;
+            var hasDefaultHashProvider = false;
+            foreach (SerializationEntry entry in data)
+            {
+                switch (entry.Name)
+                {
+                    case "KeyComparer":
+                        hasKeyComparer = true;
+                        comparer = entry.Value;
+                        break;
+                    case "Comparer":
+                        hasDefaultComparer = entry.Value is null;
+                        break;
+                    case "HashCodeProvider":
+                        hasDefaultHashProvider = entry.Value is null;
+                        break;
+                }
+            }
+            return hasKeyComparer ? comparer is null || IsTrustedStringComparer(comparer) :
+                map is Hashtable && hasDefaultComparer && hasDefaultHashProvider;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or SerializationException or NotSupportedException)
+        {
+            return false;
+        }
+        finally
+        {
+            Monitor.Exit(map);
+        }
+    }
+#pragma warning restore SYSLIB0050
+
     private static IDictionary BuildReplacementDictionary(object original, CollectionEditState state,
         IReadOnlyList<object?> values)
     {
         var type = (original is PSObject wrapper ? wrapper.BaseObject : original).GetType();
         var keys = state.Keys!;
-        var replacement = (IDictionary)Activator.CreateInstance(type, keys.Length, state.Comparer)!;
+        IDictionary replacement = type == typeof(Hashtable)
+            ? new Hashtable(keys.Length, (IEqualityComparer?)state.Comparer)
+            : type == typeof(LegacyOrderedDictionary)
+                ? new LegacyOrderedDictionary(keys.Length, (IEqualityComparer?)state.Comparer)
+                : (IDictionary)Activator.CreateInstance(type, keys.Length, state.Comparer)!;
         for (var i = 0; i < keys.Length; i++)
         {
             replacement.Add(keys[i], values[i]);

@@ -12,8 +12,8 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class InspectorCollectionEditorWindow : Window
 {
-    private readonly bool _allowsNull;
     private readonly bool _isDictionary;
+    private readonly bool _hasItemTypes;
     private string StagedMessage => _isDictionary
         ? "Values are staged here. Keys and their order stay fixed."
         : "Values and order are staged here. Nothing changes until you apply.";
@@ -37,20 +37,22 @@ public partial class InspectorCollectionEditorWindow : Window
     {
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(apply);
-        _allowsNull = draft.AllowsNull;
         _isDictionary = draft.Keys is not null;
+        _hasItemTypes = draft.ItemTypes is not null;
         _apply = apply;
-        _slots = new(draft.Items.Select((value, index) => new StagedSlot(index, value, _allowsNull, draft.Keys?[index])));
+        var commonType = new InspectorCollectionValueType(draft.ElementTypeName, draft.AllowsNull);
+        _slots = new(draft.Items.Select((value, index) => new StagedSlot(index, value,
+            draft.ItemTypes?[index] ?? commonType, draft.Keys?[index])));
 
         InitializeComponent();
         CollectionPropertyName.Text = draft.PropertyName;
         ToolTip.SetTip(CollectionPropertyName, draft.PropertyName);
-        CollectionElementType.Text = $"{(_isDictionary ? "Value" : "Element")} type: {draft.ElementTypeName}";
-        ToolTip.SetTip(CollectionElementType, draft.ElementTypeName);
+        CollectionElementType.Text = _hasItemTypes ? "Value types vary by key" :
+            $"{(_isDictionary ? "Value" : "Element")} type: {draft.ElementTypeName}";
+        ToolTip.SetTip(CollectionElementType, CollectionElementType.Text);
         CollectionSlotCount.Text = $"{_slots.Count.ToString(CultureInfo.InvariantCulture)} {(_slots.Count == 1 ? "slot" : "slots")} / Fixed size";
         CollectionEmptyMessage.IsVisible = _slots.Count == 0;
         CollectionSlots.IsTabStop = _slots.Count > 0;
-        CollectionSetNull.IsVisible = _allowsNull;
         if (_isDictionary)
         {
             CollectionSlotCount.Text = $"{_slots.Count} {(_slots.Count == 1 ? "key" : "keys")} / Fixed";
@@ -61,10 +63,6 @@ public partial class InspectorCollectionEditorWindow : Window
             CollectionEmptyMessage.Text = "This dictionary has no entries.";
             AutomationProperties.SetHelpText(CollectionSlots, "Use Up and Down to select a fixed key.");
         }
-        CollectionValueHint.Text = _allowsNull
-            ? "Leave Value blank for an empty string. Use Set to null for no value."
-            : "Enter a literal value. Numbers use invariant formatting (decimal point: .).";
-        AutomationProperties.SetHelpText(CollectionValue, CollectionValueHint.Text);
 
         CollectionValue.TextChanging += (_, _) => StageValue();
         CollectionSetNull.IsCheckedChanged += (_, _) => StageNull();
@@ -127,6 +125,16 @@ public partial class InspectorCollectionEditorWindow : Window
         CollectionNoSelection.Text = _slots.Count == 0 ? "No values to edit." : "Select an item to edit its value.";
         CollectionNoSelection.IsVisible = slot is null;
         CollectionValuePane.IsVisible = slot is not null;
+        CollectionSetNull.IsVisible = slot is { AllowsNull: true };
+        CollectionValueHeading.Text = _hasItemTypes && slot is not null ? $"VALUE / {slot.TypeName.ToUpperInvariant()}" : "VALUE";
+        CollectionValueHint.Text = slot switch
+        {
+            { AllowsNull: true } => "Leave Value blank for an empty string. Use Set to null for no value.",
+            { TypeName: "Boolean" } => "Enter true or false.",
+            { TypeName: "Char" } => "Enter one character.",
+            _ => "Enter a literal value. Numbers use invariant formatting (decimal point: .)."
+        };
+        AutomationProperties.SetHelpText(CollectionValue, CollectionValueHint.Text);
         UpdateControls();
     }
 
@@ -138,7 +146,7 @@ public partial class InspectorCollectionEditorWindow : Window
         CollectionCancel.IsEnabled = editing;
         CollectionMoveUp.IsEnabled = _editorSlot is { Position: > 0 };
         CollectionMoveDown.IsEnabled = _editorSlot is { } slot && slot.Position < _slots.Count - 1;
-        CollectionSetNull.IsEnabled = _editorSlot is not null && _allowsNull;
+        CollectionSetNull.IsEnabled = _editorSlot is { AllowsNull: true };
         CollectionValue.IsEnabled = _editorSlot is { IsNull: false };
     }
 
@@ -153,7 +161,7 @@ public partial class InspectorCollectionEditorWindow : Window
 
     private void StageNull()
     {
-        if (!_loadingEditor && _pendingApply is null && _allowsNull && _editorSlot is { } slot)
+        if (!_loadingEditor && _pendingApply is null && _editorSlot is { AllowsNull: true } slot)
         {
             slot.SetValue(slot.Text, CollectionSetNull.IsChecked == true);
             UpdateControls();
@@ -310,7 +318,7 @@ public partial class InspectorCollectionEditorWindow : Window
         ToolTip.SetTip(CollectionStatusBand, isError ? text : null);
     }
 
-    private sealed class StagedSlot(int index, string? value, bool isString, string? key) : INotifyPropertyChanged
+    private sealed class StagedSlot(int index, string? value, InspectorCollectionValueType type, string? key) : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -322,6 +330,8 @@ public partial class InspectorCollectionEditorWindow : Window
         public string PositionLabel => IndexLabel(Position);
         public bool IsArraySlot => key is null;
         public bool HasKey => key is not null;
+        public bool AllowsNull => type.AllowsNull;
+        public string TypeName => type.Name;
         public string? KeyLabel { get; } = key is null ? null : key.Length == 0 ? "(empty key)" :
             key.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
         public string AccessibleName => HasKey ? $"Key {KeyLabel}: {Preview}" :
@@ -338,7 +348,7 @@ public partial class InspectorCollectionEditorWindow : Window
 
                 if (Text.Length == 0)
                 {
-                    return isString ? "(empty string)" : "(blank)";
+                    return AllowsNull ? "(empty string)" : "(blank)";
                 }
 
                 var length = Math.Min(Text.Length, 80);
@@ -349,7 +359,7 @@ public partial class InspectorCollectionEditorWindow : Window
 
                 var preview = Text[..length].Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
                 var suffix = length < Text.Length ? "..." : string.Empty;
-                return isString ? $"\"{preview.Replace("\"", "\\\"")}{suffix}\"" : preview + suffix;
+                return AllowsNull ? $"\"{preview.Replace("\"", "\\\"")}{suffix}\"" : preview + suffix;
             }
         }
 

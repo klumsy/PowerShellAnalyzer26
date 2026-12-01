@@ -25,8 +25,10 @@ public sealed class InspectorCollectionEditorUiTests
     private const string ItemPath = "$.Samples[1]";
     private const string OtherItemsPath = "$.OtherItems";
 
-    [AvaloniaFact]
-    public async Task FixedKeysStageOnlyValuesAndRefreshTheExactExpandedResultsBranch()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FixedKeysStageOnlyValuesAndRefreshTheExactExpandedResultsBranch(bool mixed)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
@@ -37,7 +39,11 @@ public sealed class InspectorCollectionEditorUiTests
         var runspace = Assert.Single(vm.Runspaces);
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         runspace.IsHierarchicalResultsMode = true;
-        runspace.CommandText = """
+        runspace.CommandText = mixed ? """
+            $routes = [ordered]@{ 'North pier' = $true; "O'Brien gate" = 38; 'South terminal' = 'Inbound' }
+            [pscustomobject]@{ Label = 'Selected station'; Routes = $routes }
+            [pscustomobject]@{ Label = 'Shared reference'; Routes = $routes }
+            """ : """
             $routes = [System.Collections.Generic.OrderedDictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
             $routes.Add('North pier', 74)
             $routes.Add("O'Brien gate", 38)
@@ -64,19 +70,20 @@ public sealed class InspectorCollectionEditorUiTests
         var draftSnapshot = runspace.CurrentInspectorSnapshot;
 
         Click(edit);
-        var dialog = await FindDialogAsync(window, "Routes", "Value type: Int32", "3 keys / Fixed");
+        var typeLabel = mixed ? "Value types vary by key" : "Value type: Int32";
+        var dialog = await FindDialogAsync(window, "Routes", typeLabel, "3 keys / Fixed");
         await StageAsync(dialog);
         Assert.Same(draftSnapshot, runspace.CurrentInspectorSnapshot);
         Assert.Equal("38", key.Contents);
         Assert.Equal("38", siblingKey.Contents);
-        await CaptureAsync(dialog, "inspector-dictionary-staged.png", shell.ContentRoot);
+        await CaptureAsync(dialog, mixed ? "inspector-literal-map-staged.png" : "inspector-dictionary-staged.png", shell.ContentRoot);
         dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         await WaitForDismissalAsync(window, dialog);
         Assert.Same(original, first.RawValue);
         Assert.Equal("38", key.Contents);
 
         Click(await FindEditAsync());
-        dialog = await FindDialogAsync(window, "Routes", "Value type: Int32", "3 keys / Fixed");
+        dialog = await FindDialogAsync(window, "Routes", typeLabel, "3 keys / Fixed");
         await StageAsync(dialog);
         dialog.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
         await WaitForDismissalAsync(window, dialog);
@@ -92,7 +99,7 @@ public sealed class InspectorCollectionEditorUiTests
         var snapshot = Assert.IsType<ObjectInspectionSnapshot>(runspace.CurrentInspectorSnapshot);
         var route = Assert.Single(Assert.Single(snapshot.Tree).Children, child => child.Name == "Routes");
         Assert.Equal("46", Assert.Single(route.Children, child => child.CapturedPath == "$.Routes['O''Brien gate']").DisplayValue);
-        await CaptureAsync(window, "inspector-dictionary-applied-220.png", shell.ContentRoot);
+        await CaptureAsync(window, mixed ? "inspector-literal-map-applied-220.png" : "inspector-dictionary-applied-220.png", shell.ContentRoot);
 
         async Task<HierarchicalResultNodeViewModel> ExpandMap(int index)
         {
@@ -115,14 +122,26 @@ public sealed class InspectorCollectionEditorUiTests
             return button!;
         }
 
-        static async Task StageAsync(InspectorCollectionEditorWindow dialog)
+        async Task StageAsync(InspectorCollectionEditorWindow dialog)
         {
             var slots = DialogControl<ListBox>(dialog, "CollectionSlots");
             var editor = DialogControl<TextBox>(dialog, "CollectionValue");
+            var heading = DialogControl<TextBlock>(dialog, "CollectionValueHeading");
+            var nullToggle = DialogControl<CheckBox>(dialog, "CollectionSetNull");
             Assert.False(DialogControl<Button>(dialog, "CollectionMoveUp").IsEffectivelyVisible);
             Assert.False(DialogControl<Button>(dialog, "CollectionMoveDown").IsEffectivelyVisible);
-            await UiTestHost.WaitForAsync(() => slots.ContainerFromIndex(1) is { Bounds.Height: > 0 });
+            await UiTestHost.WaitForAsync(() => slots.ContainerFromIndex(2) is { Bounds.Height: > 0 });
+            if (mixed)
+            {
+                Assert.Equal("VALUE / BOOLEAN", heading.Text);
+                Assert.False(nullToggle.IsEffectivelyVisible);
+                Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(2)));
+                Assert.Equal("VALUE / STRING", heading.Text);
+                Assert.True(nullToggle.IsEffectivelyVisible);
+            }
             Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(1)));
+            Assert.Equal(mixed ? "VALUE / INT32" : "VALUE", heading.Text);
+            Assert.False(nullToggle.IsEffectivelyVisible);
             Assert.Equal("O'Brien gate", DialogControl<TextBlock>(dialog, "CollectionSelectedIdentity").Text);
             Assert.Equal("38", editor.Text);
             Click(editor);

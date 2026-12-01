@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
@@ -59,7 +60,9 @@ public sealed partial class PowerShellSession
                         state.ElementType == typeof(string),
                         Array.AsReadOnly(state.Values.Cast<object?>().Select(FormatCollectionItem).ToArray()))
                     {
-                        Keys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null
+                        Keys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null,
+                        ItemTypes = state.ItemTypes is { } types ? Array.AsReadOnly(types.Select(type =>
+                            new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()) : null
                     };
                     _collectionEditLeases.Add(draft, new(snapshot, owner, captured, stamp));
                     return draft;
@@ -116,10 +119,11 @@ public sealed partial class PowerShellSession
         var parsed = Array.CreateInstance(state.ElementType, items.Count);
         for (var index = 0; index < items.Count; index++)
         {
-            if (!TryParseCollectionItem(items[index], state.ElementType, out var value))
+            var type = state.ItemTypes?[index] ?? state.ElementType;
+            if (!TryParseCollectionItem(items[index], type, out var value))
             {
                 var label = state.Keys is { } keys ? $"Value for '{keys[index]}'" : $"Item {index + 1}";
-                return new(null, $"{label} must be a valid {state.ElementType.Name} value.");
+                return new(null, $"{label} must be a valid {type.Name} value.");
             }
             parsed.SetValue(value, index);
         }
@@ -283,6 +287,7 @@ public sealed partial class PowerShellSession
             var node = branch.Children[index];
             if (value is float f && !float.IsFinite(f) || value is double d && !double.IsFinite(d) ||
                 text is { Length: > MaxEditableCollectionTextLength } ||
+                node.TypeName != (value?.GetType().Name ?? "null") ||
                 node.CapturedPath != (state.Keys is { } keys
                     ? CapturedPropertyPath.DictionaryKey(path, keys[index], index)
                     : CapturedPropertyPath.Index(path, index)) || node.DisplayValue != (text ?? "<null>"))
@@ -307,8 +312,21 @@ public sealed partial class PowerShellSession
             return false;
         }
         var original = captured.State;
-        return live.ElementType == original.ElementType && ReferenceEquals(live.Comparer, original.Comparer) &&
-            (live.Keys is { } keys ? original.Keys is { } previous && keys.SequenceEqual(previous, StringComparer.Ordinal)
+        if (live.ElementType != original.ElementType || !ReferenceEquals(live.Comparer, original.Comparer))
+        {
+            return false;
+        }
+
+        // Hashtable does not promise enumeration order, including after a same-type copy.
+        if (UnwrapEditableCollection(captured.RawValue) is Hashtable && live.Keys is { } liveKeys &&
+            original.Keys is { } originalKeys)
+        {
+            return liveKeys.Length == originalKeys.Length && originalKeys.Select((key, index) =>
+                Array.IndexOf(liveKeys, key) is >= 0 and var other &&
+                SameCollectionValue(original.Values.GetValue(index), live.Values.GetValue(other))).All(static equal => equal);
+        }
+
+        return (live.Keys is { } keys ? original.Keys is { } previous && keys.SequenceEqual(previous, StringComparer.Ordinal)
                 : original.Keys is null) && SameCollectionValues(live.Values, original.Values);
     }
 
@@ -321,21 +339,20 @@ public sealed partial class PowerShellSession
 
         for (var index = 0; index < leftArray.Length; index++)
         {
-            var item = leftArray.GetValue(index);
-            var expected = rightArray.GetValue(index);
-            var same = (item, expected) switch
-            {
-                (float left, float right) => BitConverter.SingleToInt32Bits(left) == BitConverter.SingleToInt32Bits(right),
-                (double left, double right) => BitConverter.DoubleToInt64Bits(left) == BitConverter.DoubleToInt64Bits(right),
-                _ => Equals(item, expected)
-            };
-            if (!same)
+            if (!SameCollectionValue(leftArray.GetValue(index), rightArray.GetValue(index)))
             {
                 return false;
             }
         }
         return true;
     }
+
+    private static bool SameCollectionValue(object? left, object? right) => (left, right) switch
+    {
+        (float a, float b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b),
+        (double a, double b) => BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b),
+        _ => Equals(left, right)
+    };
 
     private static string? FormatCollectionItem(object? item) =>
         item is IFormattable formatted ? formatted.ToString(null, CultureInfo.InvariantCulture) : item?.ToString();
@@ -389,7 +406,7 @@ public sealed partial class PowerShellSession
     private sealed record CollectionEditSlot(ObjectInspectionEntry Entry, PSNoteProperty Note, object RawValue,
         CollectionEditState State);
     private sealed record CollectionEditState(Type ElementType, Array Values,
-        string[]? Keys = null, IEqualityComparer<string>? Comparer = null);
+        string[]? Keys = null, object? Comparer = null, Type[]? ItemTypes = null);
     private sealed record CollectionEditLease(ObjectInspectionSnapshot Snapshot, CollectionEditOwner Owner,
         CollectionEditSlot Slot, CollectionEditStamp Stamp);
 }

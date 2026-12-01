@@ -122,7 +122,7 @@
                      Foreground="{StaticResource CollectionMuted}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
           <Grid x:Name="CollectionValuePane" Grid.Row="1" RowDefinitions="Auto,*,Auto" RowSpacing="5">
             <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="VALUE" Classes="collection-caption" VerticalAlignment="Center"/>
+              <TextBlock x:Name="CollectionValueHeading" Text="VALUE" Classes="collection-caption" VerticalAlignment="Center"/>
               <CheckBox x:Name="CollectionSetNull" Grid.Column="1" Content="Set to null" MinHeight="22" TabIndex="3"
                         AutomationProperties.AutomationId="CollectionSetNull" AutomationProperties.Name="Set value to null"/>
             </Grid>

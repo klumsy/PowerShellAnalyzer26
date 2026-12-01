@@ -106,9 +106,7 @@ internal static class ResultHierarchyProjection
                     child.CapturedScalarNoteType = GetScalarType(child.RawValue);
                     var stored = child.RawValue is PSObject wrapper ? wrapper.BaseObject : child.RawValue;
                     child.IsCapturedArrayNote = stored is Array array && array.GetType().IsSZArray;
-                    child.IsCapturedDictionaryNote = stored is IDictionary && stored.GetType() is { IsGenericType: true } mapType &&
-                        mapType.GetGenericTypeDefinition() is var definition &&
-                        (definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>));
+                    child.IsCapturedDictionaryNote = stored is IDictionary && IsDictionaryNoteShape(stored.GetType());
                 }
                 return child;
             }
@@ -119,6 +117,11 @@ internal static class ResultHierarchyProjection
             }
         }
     }
+
+    private static bool IsDictionaryNoteShape(Type type) =>
+        type == typeof(Hashtable) || type == typeof(System.Collections.Specialized.OrderedDictionary) ||
+        type.IsGenericType && type.GetGenericTypeDefinition() is var definition &&
+        (definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>));
 
     private static bool IsPageableCollection(Type type)
     {

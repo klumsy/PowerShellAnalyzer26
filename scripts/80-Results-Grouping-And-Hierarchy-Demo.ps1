@@ -123,10 +123,11 @@ $services
 #region @6 Edit Named Values
 # Pick Harbor desk in Properties and use the pencil on Routes. Change a value, not its key.
 # In Results Explorer > Hierarchy, expand both Routes branches to compare Apply with the shared reference.
-$routes = [System.Collections.Generic.OrderedDictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
-$routes.Add('North pier', 74)
-$routes.Add("O'Brien gate", 38)
-$routes.Add('South terminal', 61)
+$routes = [ordered]@{
+    'North pier'     = $true
+    "O'Brien gate"   = 38
+    'South terminal' = 'Inbound'
+}
 [pscustomobject]@{ Station = 'Harbor desk'; Routes = $routes }
 [pscustomobject]@{ Station = 'Shared reference'; Routes = $routes }
 #endregion

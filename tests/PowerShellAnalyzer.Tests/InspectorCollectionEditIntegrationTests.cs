@@ -67,6 +67,66 @@ public sealed class InspectorCollectionEditIntegrationTests
     private static IDictionary Map(PSObject owner) =>
         Assert.IsAssignableFrom<IDictionary>(UnwrapScalar(owner.Properties["Routes"].Value));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PowerShellLiteralEditPreservesMixedValueTypesAndReopensByKey(bool ordered)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-ps-literal");
+        var shape = ordered ? "[ordered]" : "";
+        var output = await RunAsync(session, $$"""
+            $map = {{shape}}@{ Enabled = $true; Total = 7; Nick = 'Harbor'; Memo = $null }
+            [pscustomobject]@{ Routes = $map; Label = 'selected' }
+            [pscustomobject]@{ Routes = $map; Label = 'sibling' }
+            """, ct);
+        var first = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var second = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Map(first);
+        var capture = await CaptureAsync(session, first, ct);
+        Assert.True(Entry(capture, "Routes").CanEditCollection);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(first, capture, "Routes", ct));
+        var keys = original.Keys.Cast<string>().ToArray();
+        Assert.Equal(keys, draft.Keys);
+        var expectedTypes = new Dictionary<string, InspectorCollectionValueType>
+        {
+            ["Enabled"] = new("Boolean", false), ["Total"] = new("Int32", false),
+            ["Nick"] = new("String", true), ["Memo"] = new("String", true)
+        };
+        Assert.Equal(keys.Select(key => expectedTypes[key]), draft.ItemTypes);
+        var staged = keys.Select(key => key switch
+        {
+            "Enabled" => "false",
+            "Total" => "12",
+            "Nick" => "",
+            _ => "New note"
+        }).ToArray();
+        var invalid = (string[])staged.Clone();
+        invalid[Array.IndexOf(keys, "Enabled")] = "1";
+        Assert.Contains("Boolean", (await session.ApplyInspectorCollectionEditAsync(draft, invalid, ct)).Error);
+        Assert.Same(original, Map(first));
+        var result = await session.ApplyInspectorCollectionEditAsync(draft, staged, ct);
+        Assert.True(result.Snapshot is not null, result.Error);
+        var replacement = Map(first);
+        Assert.Equal(original.GetType(), replacement.GetType());
+        if (ordered)
+        {
+            Assert.Equal(keys, replacement.Keys.Cast<string>());
+        }
+        Assert.False(Assert.IsType<bool>(replacement["enabled"]));
+        Assert.Equal(12, Assert.IsType<int>(replacement["total"]));
+        Assert.Equal("", Assert.IsType<string>(replacement["nick"]));
+        Assert.Equal("New note", replacement["memo"]);
+        Assert.Same(original, Map(second));
+        Assert.Equal(7, original["total"]);
+        Assert.Null(original["memo"]);
+        var reopened = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(first, result.Snapshot!, "Routes", ct));
+        Assert.Equal(keys, reopened.Keys);
+        Assert.Equal("12", reopened.Items[Array.IndexOf(keys, "Total")]);
+    }
+
     [Fact]
     public async Task NamedStringSlotsDistinguishNullAndEmptyAndRetireOnAnAliasWrite()
     {
@@ -107,13 +167,17 @@ public sealed class InspectorCollectionEditIntegrationTests
         await using var session = new PowerShellSession("collection-map-denied");
         var counter = new CountingComparer();
         var custom = new Dictionary<string, int>(counter) { ["north"] = 3 };
+        var legacyCustom = new Hashtable(counter) { ["north"] = 3 };
+        var ordered = new System.Collections.Specialized.OrderedDictionary { ["north"] = 3 };
         var paged = Enumerable.Range(0, 21).ToDictionary(i => i.ToString(CultureInfo.InvariantCulture));
         var target = new PSObject();
         target.Properties.Add(new PSNoteProperty("Custom", custom));
+        target.Properties.Add(new PSNoteProperty("LegacyCustom", legacyCustom));
+        target.Properties.Add(new PSNoteProperty("ReadOnly", ordered.AsReadOnly()));
         target.Properties.Add(new PSNoteProperty("Paged", paged));
         var before = counter.Calls;
         var capture = await CaptureAsync(session, target, ct);
-        foreach (var name in new[] { "Custom", "Paged" })
+        foreach (var name in new[] { "Custom", "LegacyCustom", "ReadOnly", "Paged" })
         {
             Assert.False(Entry(capture, name).CanEditCollection);
             Assert.Null(await session.OpenInspectorCollectionEditAsync(target, capture, name, ct));
@@ -121,7 +185,41 @@ public sealed class InspectorCollectionEditIntegrationTests
         Assert.Equal(before, counter.Calls);
     }
 
-    private sealed class CountingComparer : IEqualityComparer<string>
+    [Fact]
+    public async Task HashtableComparerProbeDoesNotWaitForACompetingMonitorOwner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-map-monitor");
+        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var map = new Hashtable { ["North"] = 3 };
+        var target = new PSObject();
+        target.Properties.Add(new PSNoteProperty("Routes", map));
+        var contender = Task.Run(() =>
+        {
+            lock (map)
+            {
+                locked.SetResult();
+                release.Task.GetAwaiter().GetResult();
+            }
+        }, ct);
+        try
+        {
+            await locked.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            var captured = await CaptureAsync(session, target, ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.False(Entry(captured, "Routes").CanEditCollection);
+            Assert.Equal("3", Assert.Single(Child(captured, "Routes").Children).DisplayValue);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await contender;
+        }
+        var fresh = await CaptureAsync(session, target, ct);
+        Assert.True(Entry(fresh, "Routes").CanEditCollection);
+    }
+
+    private sealed class CountingComparer : IEqualityComparer<string>, IEqualityComparer
     {
         public int Calls { get; private set; }
 
@@ -136,6 +234,9 @@ public sealed class InspectorCollectionEditIntegrationTests
             Calls++;
             return StringComparer.Ordinal.GetHashCode(value);
         }
+
+        bool IEqualityComparer.Equals(object? x, object? y) => Equals((string?)x, (string?)y);
+        int IEqualityComparer.GetHashCode(object obj) => GetHashCode((string)obj);
     }
 
     [Fact]
@@ -298,7 +399,7 @@ public sealed class InspectorCollectionEditIntegrationTests
                 Matrix = [int[,]]::new(1, 2)
                 Offset = [Array]::CreateInstance([int], [int[]]@(2), [int[]]@(1))
                 List = [System.Collections.Generic.List[int]]::new([int[]](4, 7))
-                Dictionary = @{ a = 4; b = 7 }
+                Dictionary = @{ a = 4; b = @{ nested = 7 } }
             }
             $bag | Add-Member AliasProperty Alias Direct
             $bag | Add-Member ScriptProperty Computed { ,$this.Direct } { $this.Direct = $args[0] }
