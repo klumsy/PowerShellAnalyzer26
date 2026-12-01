@@ -26,6 +26,10 @@ public interface IPowerShellSession : IAsyncDisposable
         int cursorIndex,
         CancellationToken cancellationToken = default);
 
+    ResultVariableContext? CaptureResultVariableContext() => null;
+    Task<ResultVariableAssignment> TryStoreResultVariableAsync(ResultVariableContext context, string name, object? value,
+        CancellationToken cancellationToken = default) => Task.FromResult(ResultVariableAssignment.Unavailable);
+
     Task<IReadOnlyList<CompletionItem>> CompleteEditorAsync(
         string scriptText,
         int cursorIndex,

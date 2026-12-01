@@ -15,7 +15,7 @@ using PowerShellAnalyzer.App.Views;
 
 namespace PowerShellAnalyzer.Tests;
 
-public sealed class ResultsExplorerRowActionsUiTests
+public sealed partial class ResultsExplorerRowActionsUiTests
 {
     [AvaloniaTheory]
     [InlineData(700)]

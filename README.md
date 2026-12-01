@@ -22,6 +22,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 - Keep several runspaces open. Each has its own console transcript, provider browser, help view, and results.
 - Answer `Read-Host`, `Get-Credential`, confirmations, and supported mandatory parameters in the requesting runspace. Forms support typed scalars, masked credentials, and ordered arrays, including paths with commas. The private debugger can ask for input before its first stop. Try the [workbench demo](scripts/62-Interactive-Input-Demo.ps1) or the [private debugger demo](scripts/93-Owned-Debugger-Input-Demo.ps1).
 - Follow live pipeline, progress, and diagnostic output. Inspect the original objects in grouped or hierarchical grids and the property pane.
+- Store a result or a filtered group in a runspace variable from Results Explorer. Reuse the live objects in the next command without rerunning the original pipeline.
 - Use **File > Export Grouped Results as CSV** to save the captured table after a run. The CSV follows the displayed column order and includes rows in collapsed groups. Existing files are never replaced.
 - View XML, render HTML with `Out-PSAhtml`, and plot numeric output with `Out-PSAchart`.
 - Debug with breakpoints, stepping, call-stack frames, locals, and pinned watches. **Debug > Pause** requests a stop at a PowerShell step rather than canceling the pipeline. It cannot interrupt a blocked native call, and PowerShell stepping can take precedence over a breakpoint on the same visit. Try the [sensor sweep demo](scripts/99-Debugger-Pause-Demo.ps1).

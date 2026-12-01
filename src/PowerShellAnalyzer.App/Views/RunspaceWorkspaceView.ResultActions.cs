@@ -344,6 +344,23 @@ public partial class RunspaceWorkspaceView
             }
         }
 
+        if (CanStoreResultVariable(runspace, model))
+        {
+            var store = new MenuItem
+            {
+                Header = model is ResultTreeNodeViewModel { IsGroup: true } ? "Store Group in Variable..." : "Store Result in Variable...",
+                StaysOpenOnClick = true
+            };
+            store.Click += async (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current)
+                    await ShowResultVariableAsync(grid, runspace, target.Row);
+            };
+            menu.Items.Add(store);
+        }
+
         var find = new MenuItem { Header = "Find in Results", InputGesture = new KeyGesture(Key.F, primary), StaysOpenOnClick = true };
         find.Click += (_, _) =>
         {
