@@ -23,7 +23,7 @@ internal sealed class PausedEditorMemberSlice
 
     internal static PausedEditorMemberSlice? TryCreate(string source, int caret, int line, int column)
     {
-        if ((uint)caret > (uint)source.Length)
+        if ((uint)caret > (uint)source.Length || line < 1 || column < 1)
         {
             return null;
         }
@@ -39,10 +39,30 @@ internal sealed class PausedEditorMemberSlice
         return null;
     }
 
+    internal static PausedEditorMemberSlice? TryCreateDraftSlot(string source, int caret, ScriptBlockAst script)
+    {
+        var slots = FindSlots(source, 0, 0, script).Where(slot => slot.Start <= caret && caret <= slot.End)
+            .Take(2).ToArray();
+        if (slots is [var slot])
+        {
+            return new PausedEditorMemberSlice(slot, slot.End);
+        }
+
+        const string placeholder = "PsaImmediateMember";
+        if (slots.Length != 0 || caret <= 0 || caret > source.Length || source[caret - 1] != '.')
+        {
+            return null;
+        }
+        var probe = source.Insert(caret, placeholder);
+        return CommandSignatureContext.ParseWithoutDiscovery(probe) is { } parsed &&
+            FindSlots(probe, 0, 0, parsed).FirstOrDefault(item => item.Start == caret && item.End == caret + placeholder.Length) is { } emptySlot
+                ? new PausedEditorMemberSlice(emptySlot, caret) : null;
+    }
+
     internal static PausedEditorMemberSlice? TryCreateOverlay(string frozenSource, string editorText, int caret, int line, int column,
         ScriptBlockAst? parsedSource = null)
     {
-        if ((uint)caret > (uint)editorText.Length)
+        if ((uint)caret > (uint)editorText.Length || line < 1 || column < 1)
         {
             return null;
         }
@@ -80,7 +100,7 @@ internal sealed class PausedEditorMemberSlice
 
     private static IEnumerable<MemberSlot> FindSlots(string source, int line, int column, ScriptBlockAst? parsedSource = null)
     {
-        if (line < 1 || column < 1 || (parsedSource ?? ParseFrozenSource(source)) is not { } script)
+        if ((parsedSource ?? ParseFrozenSource(source)) is not { } script)
         {
             yield break;
         }
@@ -91,9 +111,8 @@ internal sealed class PausedEditorMemberSlice
                 {
                     Expression: var receiver,
                     Member: StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } member
-                } access ||
-                GetStatement(node) is not { StartLineNumber: var startLine, StartColumnNumber: var startColumn } ||
-                startLine != line || startColumn != column)
+                } access || line > 0 && (GetStatement(node) is not { } statement ||
+                    statement.StartLineNumber != line || statement.StartColumnNumber != column))
             {
                 continue;
             }

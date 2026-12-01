@@ -62,7 +62,7 @@ public sealed partial class MainWindowViewModel
             _ = StopOwnedScriptDebuggerAsync(previous);
         }
         return OwnedScriptDebugger = new OwnedScriptDebuggerViewModel(
-            _ownedScriptDebugLauncher, path, savedText, CanLaunchSource, CaptureBreakpointsAsync);
+            _ownedScriptDebugLauncher, path, savedText, CanLaunchSource, CaptureBreakpointsAsync, _commandTextEditService);
 
         bool CanLaunchSource() => !_isDisposing && ReferenceEquals(SelectedDocument, document) && Documents.Contains(document) &&
             !document.IsDirty && document.SourcePath == path && document.TextRevision == revision &&

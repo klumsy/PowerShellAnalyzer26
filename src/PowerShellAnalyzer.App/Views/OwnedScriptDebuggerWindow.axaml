@@ -298,7 +298,8 @@
                             IsChecked="{Binding IsTracePaneOpen, Mode=TwoWay}" MinHeight="22" Padding="6,1"
                             AutomationProperties.HelpText="Switch between private trace captures and script output."/>
             </Grid>
-            <Grid Grid.Row="1" RowDefinitions="*,Auto,Auto" RowSpacing="2" IsVisible="{Binding IsImmediatePaneOpen}">
+            <Grid Grid.Row="1" x:Name="OwnedDebugImmediatePane" RowDefinitions="*,Auto,Auto" RowSpacing="2"
+                  IsVisible="{Binding IsImmediatePaneOpen}">
               <TextBox x:Name="OwnedDebugImmediateOutput" Classes="owned-text"
                        Text="{Binding ImmediateTranscript, Mode=OneWay}" AutomationProperties.Name="Immediate transcript"
                        PlaceholderText="No evaluations yet"
@@ -309,11 +310,39 @@
                          Text="{Binding ImmediateDraft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
                          FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace"
                          TextWrapping="Wrap" PlaceholderText="PowerShell command"
-                         AutomationProperties.Name="Immediate input" AutomationProperties.HelpText="Enter evaluates. Shift+Enter adds a line."/>
+                         AutomationProperties.Name="Immediate input"
+                         AutomationProperties.HelpText="Enter evaluates. Shift+Enter adds a line. Ctrl+Space opens completion."/>
                 <Button Grid.Column="1" x:Name="OwnedDebugImmediateAction" Classes="workbench toolbar"
                         Content="{Binding ImmediateActionLabel}" IsEnabled="{Binding CanUseImmediateAction}"
                         HorizontalContentAlignment="Center" Width="88" MinHeight="24"
                         Click="OnOwnedImmediateActionClick"/>
+                <Popup x:Name="OwnedDebugImmediateSuggestions" PlacementTarget="{Binding #OwnedDebugImmediateInput}"
+                       Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="TopRight"
+                       PlacementConstraintAdjustment="SlideX,FlipY" ShouldUseOverlayLayer="True"
+                       TakesFocusFromNativeControl="False">
+                  <Border Background="{DynamicResource ToolTipBackground}" BorderBrush="{DynamicResource ToolTipBorderBrush}" BorderThickness="1">
+                    <Grid RowDefinitions="*,Auto">
+                      <ListBox x:Name="OwnedDebugImmediateSuggestionList" Classes="compact-list" Focusable="False"
+                               AutomationProperties.Name="Immediate completions"
+                               AutomationProperties.HelpText="Arrow keys select. Tab or Enter inserts. Escape dismisses."
+                               ItemsSource="{Binding ImmediateSuggestions}" SelectedItem="{Binding SelectedImmediateSuggestion, Mode=TwoWay}"
+                               ScrollViewer.HorizontalScrollBarVisibility="Disabled" Background="Transparent" Padding="2">
+                        <ListBox.Styles>
+                          <Style Selector="ListBoxItem">
+                            <Setter Property="Focusable" Value="False"/>
+                          </Style>
+                        </ListBox.Styles>
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:CompletionSuggestionViewModel">
+                            <views:CompletionCandidateRow/>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                      <views:CompletionCandidateDetails x:Name="OwnedDebugImmediateCompletionDetails" Grid.Row="1"
+                                                        DataContext="{Binding SelectedImmediateSuggestion}"/>
+                    </Grid>
+                  </Border>
+                </Popup>
               </Grid>
               <TextBlock Grid.Row="2" Text="{Binding ImmediateNotice}" Margin="6,0,4,3" FontSize="10"
                          Foreground="#A2B5CC" TextTrimming="CharacterEllipsis"

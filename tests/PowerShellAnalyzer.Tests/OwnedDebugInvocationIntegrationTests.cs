@@ -12,6 +12,109 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Fact]
+    public async Task OwnedImmediateCompletionUsesNativeActiveAndIsolatedStoredCallerScope()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("""
+            function Get-Reading {
+                $label = 'active'
+                $item = [pscustomobject]@{ ActiveName = 'active' }
+                $map = @{ ActiveKey = 1 }
+                $reading = 20
+                $reading
+            }
+            Set-Alias psaOwnedLookup Get-Item
+            $item = [pscustomobject]@{ CallerName = 'caller' }
+            $map = @{ CallerKey = 2 }
+            $callerOnly = 'caller'
+            Get-Reading
+            """);
+        await using var session = new PowerShellSession("owned-immediate-completion");
+        var invocation = Prepare(session, script, new(6));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        var active = stop.ActiveFrameIndex;
+        var caller = Assert.Single(stop.CallStack, frame => frame.ScriptPath == script.Path && frame.Index != active).Index;
+
+        await CheckAsync(active, "Get-I| # keep", "Get-Item", CompletionKind.Command, 0, 5);
+        await CheckAsync(active, "psaOwnedLook|", "psaOwnedLookup", CompletionKind.Command, 0, 12);
+        await CheckAsync(active, "Get-Item -Lit|", "-LiteralPath", CompletionKind.ParameterName, 9, 4);
+        await CheckAsync(active, "$read| # keep", "$reading", CompletionKind.Variable, 0, 5);
+        await CheckAsync(active, "$item.Act|", "ActiveName", CompletionKind.Property, 6, 3);
+        await CheckAsync(active, "$label.Subst|", "Substring(", CompletionKind.Method, 7, 5);
+        await CheckAsync(active, "[string]::IsNullOrWhi|", "IsNullOrWhiteSpace(", CompletionKind.Method, 10, 11);
+        await CheckAsync(caller, "$call| # keep", "$callerOnly", CompletionKind.Variable, 0, 5);
+        await CheckAsync(caller, "$item.Call| # keep", "CallerName", CompletionKind.Property, 6, 4);
+        await CheckAsync(caller, "$item.| # keep", "CallerName", CompletionKind.Property, 6, 0);
+        await CheckAsync(caller, "$map['Ca|'] # keep", "'CallerKey'", CompletionKind.Property, 5, 4);
+        Assert.Empty(await lease.CompleteConsoleAsync(stop.StopId, caller, "$read", 5, token));
+        Assert.Empty(await lease.CompleteConsoleAsync(entry.StopId, active, "$read", 5, token));
+        Assert.Empty(await lease.CompleteConsoleAsync(stop.StopId, 975, "$read", 5, token));
+        Assert.False(events.TryPeek(out _));
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        var result = await FinishAsync(events, token);
+        Assert.Equal(20, Assert.Single(result.OutputObjects));
+
+        async Task CheckAsync(int frame, string marked, string text, CompletionKind kind, int start, int length)
+        {
+            var caret = marked.IndexOf('|');
+            var rows = await lease.CompleteConsoleAsync(stop.StopId, frame, marked.Remove(caret, 1), caret, token);
+            var row = Assert.Single(rows, item => item.CompletionText == text);
+            Assert.Equal((kind, start, length), (row.Kind, row.ReplacementIndex, row.ReplacementLength));
+        }
+    }
+
+    [Fact]
+    public async Task OwnedImmediateCompletionCancellationDoesNotReleaseRunningCompleterOrPublishItsOutput()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var completionToken = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var gate = new DebuggerPauseTestGate();
+        using var script = new Script($$"""
+            function Invoke-CompletionWitness { param([string] $Value) }
+            Register-ArgumentCompleter -CommandName Invoke-CompletionWitness -ParameterName Value -ScriptBlock {
+                $Host.UI.WriteLine('private completer output')
+                {{gate.Call}}
+                Start-Sleep -Seconds 20
+                'late-result'
+            }
+            'script output'
+            """);
+        await using var session = new PowerShellSession("owned-immediate-completer-cancel");
+        var invocation = Prepare(session, script, new(8));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        const string draft = "Invoke-CompletionWitness -Value ";
+        var completion = lease.CompleteConsoleAsync(stop.StopId, stop.ActiveFrameIndex, draft, draft.Length, completionToken.Token);
+        try
+        {
+            await gate.Entered.WaitAsync(TimeSpan.FromSeconds(4), token);
+            Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+            Assert.False(lease.TryDetach(stop.StopId));
+            Assert.False(await lease.TryEvaluateConsoleAsync(new(Guid.NewGuid(), stop.StopId, stop.ActiveFrameIndex, "42"), token));
+            await completionToken.CancelAsync();
+            Assert.False(completion.IsCompleted);
+            Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
+        }
+        finally
+        {
+            gate.Release();
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => completion.WaitAsync(TimeSpan.FromSeconds(4), token));
+        Assert.False(events.TryPeek(out _));
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        Assert.Equal("script output", Assert.Single((await FinishAsync(events, token)).OutputObjects));
+    }
+
+    [Fact]
     public async Task ImmediateEvaluatesTheCapturedCallerAndNeverPublishesIntoScriptOutput()
     {
         using var deadline = Deadline();

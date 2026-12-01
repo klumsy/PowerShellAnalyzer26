@@ -686,7 +686,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private const string StoredCompletionReceiver = "${__psaStoredCompletionReceiver}";
 
     private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex, CancellationToken cancellationToken,
-        object? storedReceiver = null)
+        object? storedReceiver = null, Func<string?, bool>? trackCommand = null)
     {
         if (_attachedStopDebugger is not null)
         {
@@ -695,16 +695,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         // Match SDK debugger completion: the draft is an argument, never a debugger command or script.
-        var command = storedReceiver is null
+        var command = storedReceiver is null && trackCommand is null
             ? new PSCommand().AddCommand("TabExpansion2")
                 .AddParameter("inputScript", scriptText)
                 .AddParameter("cursorColumn", cursorIndex)
-            : new PSCommand()
-                .AddScript($"param({StoredCompletionReceiver}, $completionText, $completionCaret) " +
-                    "TabExpansion2 -inputScript $completionText -cursorColumn $completionCaret", useLocalScope: true)
-                .AddArgument(storedReceiver)
-                .AddArgument(scriptText)
-                .AddArgument(cursorIndex);
+            : null;
+        if (command is null)
+        {
+            var script = new string(("param(" + StoredCompletionReceiver + ", $completionText, $completionCaret) " +
+                "TabExpansion2 -inputScript $completionText -cursorColumn $completionCaret").AsSpan());
+            if (trackCommand?.Invoke(script) == true)
+            {
+                return [];
+            }
+            command = new PSCommand().AddScript(script, useLocalScope: true).AddArgument(storedReceiver)
+                .AddArgument(scriptText).AddArgument(cursorIndex);
+        }
         using var output = new PSDataCollection<PSObject>();
         try
         {
@@ -721,6 +727,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
         catch (RuntimeException)
         {
             return [];
+        }
+        finally
+        {
+            trackCommand?.Invoke(null);
         }
     }
 

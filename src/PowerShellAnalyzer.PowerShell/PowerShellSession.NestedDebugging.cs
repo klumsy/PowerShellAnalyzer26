@@ -48,8 +48,8 @@ public sealed partial class PowerShellSession
         lock (_debugSync)
         {
             console = _workbenchConsoleEvaluation;
-            ownedConsole = _activeOwnedDebugInvocation is { Lease: { } lease, ImmediateEvaluation: { } evaluation }
-                ? (lease, evaluation) : null;
+            ownedConsole = _activeOwnedDebugInvocation is { Lease: { } lease } owner &&
+                (owner.ImmediateEvaluation ?? owner.ImmediateCompletion) is { } evaluation ? (lease, evaluation) : null;
             attachedStopExit = _attachedCallbackExit?.Task;
             if (attachedStopExit is not null)
             {

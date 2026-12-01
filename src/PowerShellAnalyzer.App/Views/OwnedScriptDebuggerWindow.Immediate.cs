@@ -44,6 +44,10 @@ public partial class OwnedScriptDebuggerWindow
             debugger.IsImmediatePaneOpen = true;
             OwnedDebugImmediateInput.Focus();
         }
+        else if (OwnedDebugImmediateInput.IsKeyboardFocusWithin && await HandleOwnedImmediateCompletionKeyAsync(debugger, e))
+        {
+            return;
+        }
         else if (OwnedDebugImmediateInput.IsKeyboardFocusWithin && e.KeyModifiers == KeyModifiers.None &&
             e.Key == Key.Enter)
         {

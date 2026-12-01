@@ -24,6 +24,10 @@ public sealed partial class OwnedScriptDebuggerViewModel
                 {
                     IsTracePaneOpen = false;
                 }
+                else
+                {
+                    DismissImmediateCompletion();
+                }
                 OnPropertyChanged(nameof(IsOutputPaneOpen));
                 OnPropertyChanged(nameof(CanUseImmediateAction));
             }
@@ -40,6 +44,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
             if (SetProperty(ref _immediateDraft, value ?? string.Empty))
             {
                 _immediateDraftRevision++;
+                DismissImmediateCompletion();
                 OnPropertyChanged(nameof(CanUseImmediateAction));
             }
         }
@@ -48,7 +53,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
     public string ImmediateScope => _immediateEvaluation is { } evaluation
         ? $"Evaluating {evaluation.Frame.FrameLabel}"
         : GetWatchContext() is { } context ? context.Frame.FrameLabel : "Select a verified paused frame";
-    public string ImmediateNotice => _immediateNotice ?? "Enter evaluates. Shift+Enter adds a line. Expressions can change state.";
+    public string ImmediateNotice => _immediateCompletionNotice ?? _immediateNotice ?? "Enter evaluates. Ctrl+Space completes.";
     public string ImmediateActionLabel => _immediateEvaluation is null ? "Eval" : "Cancel Eval";
     public bool CanUseImmediateAction => IsImmediatePaneOpen && (CanEvaluateImmediate || CanCancelImmediate);
 
@@ -66,6 +71,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         }
 
         var request = new DebuggerConsoleRequest(Guid.NewGuid(), context.Frame.StopId, context.Frame.Index, ImmediateDraft.Trim());
+        DismissImmediateCompletion();
         var evaluation = _immediateEvaluation = new(context.Invocation, context.Frame, request, _immediateDraftRevision);
         _immediateNotice = "Evaluating in the selected frame. The script remains paused.";
         Publish();
@@ -188,6 +194,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private void RetireImmediate()
     {
+        DismissImmediateCompletion();
         _immediateEvaluation?.Applied.TrySetResult();
         _immediateEvaluation = null;
         _immediateNotice = null;

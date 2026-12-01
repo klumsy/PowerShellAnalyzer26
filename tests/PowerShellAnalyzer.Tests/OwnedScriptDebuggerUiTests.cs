@@ -89,7 +89,8 @@ public sealed partial class OwnedScriptDebuggerUiTests
         var capture = new TaskCompletionSource<OwnedScriptDebuggerViewModel.BreakpointCapture?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         await using var debugger = new OwnedScriptDebuggerViewModel(launcher, files.Path, "'target'\n", () => true,
-            (_, _, cancellationToken) => capture.Task.WaitAsync(cancellationToken))
+            (_, _, cancellationToken) => capture.Task.WaitAsync(cancellationToken),
+            new PowerShellAnalyzer.Application.Services.CommandTextEditService())
         {
             ReviewBreakpointConditions = true
         };
@@ -1890,6 +1891,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
         public Guid LastExplicitWatchEvaluationId { get; private set; }
         public Func<long, int, string, DebuggerWatchEvaluationMode, CancellationToken, Task<OwnedDebuggerWatchValue?>>? ReadWatch { get; init; }
         public Func<long, Guid, Task<bool>>? InterruptWatch { get; init; }
+        public Func<long, int, string, int, CancellationToken, Task<IReadOnlyList<CompletionItem>>>? CompleteImmediate { get; init; }
 
         public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, IReadOnlyList<OwnedScriptBreakpoint> breakpoints,
             CancellationToken ownerCancellation)
@@ -1930,6 +1932,11 @@ public sealed partial class OwnedScriptDebuggerUiTests
 
         public Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) =>
             InterruptWatch?.Invoke(stopId, evaluationId) ?? Task.FromResult(false);
+
+        public Task<IReadOnlyList<CompletionItem>> CompleteConsoleAsync(long stopId, int frameIndex, string draft, int caret,
+            CancellationToken cancellationToken) =>
+            CompleteImmediate?.Invoke(stopId, frameIndex, draft, caret, cancellationToken) ??
+            Task.FromResult<IReadOnlyList<CompletionItem>>([]);
 
         public void SendStop(long id, string path) =>
             SendStop(new DebugStopInfo(path, 1, 1, "Script", "Script", 0, [], [], []) { StopId = id });

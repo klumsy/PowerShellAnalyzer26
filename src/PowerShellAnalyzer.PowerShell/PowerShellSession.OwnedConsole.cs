@@ -140,7 +140,7 @@ public sealed partial class PowerShellSession
         Task.Run(() => InterruptWatchCommandAsync(stopId, submissionId, () =>
             (disposing ? ReferenceEquals(_activeOwnedDebugInvocation, lease.Invocation) &&
                 ReferenceEquals(lease.Invocation.Lease, lease) : OwnsRunningInvocation(lease))
-                ? lease.Invocation.ImmediateEvaluation : null, allowReleasingStop: disposing));
+                ? lease.Invocation.ImmediateEvaluation ?? lease.Invocation.ImmediateCompletion : null, allowReleasingStop: disposing));
 
     private static string DescribeImmediateOutput(object? value) => value switch
     {

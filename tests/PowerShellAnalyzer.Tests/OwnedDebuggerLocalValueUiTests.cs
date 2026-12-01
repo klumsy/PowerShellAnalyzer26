@@ -243,7 +243,8 @@ public sealed class OwnedDebuggerLocalValueUiTests
         private Fixture()
         {
             Debugger = new(_invocation, SourcePath, "'captured locals'\n", () => true,
-                (_, _, _) => Task.FromResult<OwnedScriptDebuggerViewModel.BreakpointCapture?>(null))
+                (_, _, _) => Task.FromResult<OwnedScriptDebuggerViewModel.BreakpointCapture?>(null),
+                new PowerShellAnalyzer.Application.Services.CommandTextEditService())
                 { CopyWorkspaceBreakpoints = false };
             Window = new OwnedScriptDebuggerWindow { Width = 640, Height = 480, DataContext = Debugger };
         }

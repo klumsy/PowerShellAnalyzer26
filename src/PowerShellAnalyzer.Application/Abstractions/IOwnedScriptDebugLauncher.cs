@@ -34,6 +34,9 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
 
     Task<bool> TryInterruptConsoleAsync(long stopId, Guid submissionId) => Task.FromResult(false);
 
+    Task<IReadOnlyList<CompletionItem>> CompleteConsoleAsync(long stopId, int frameIndex, string draft,
+        int caret, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<CompletionItem>>([]);
+
     bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => false;
 
     Task<bool> TryCancelHostPromptAsync(Guid requestId) => Task.FromResult(false);
