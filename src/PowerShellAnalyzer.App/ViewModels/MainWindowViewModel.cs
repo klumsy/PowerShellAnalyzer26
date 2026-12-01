@@ -162,6 +162,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RemoveWatchExpressionCommand = new RelayCommand(RemoveSelectedWatchExpression, CanRemoveSelectedWatchExpression);
         RefreshDebuggerStateCommand = new AsyncRelayCommand(RefreshSelectedDebuggerFrameAsync, CanResumeDebugger);
         ExportChartCommand = new AsyncRelayCommand(ExportChartAsync, CanExportChart);
+        ExportGroupedResultsCommand = new AsyncRelayCommand(ExportGroupedResultsAsync, CanExportGroupedResults);
         ToggleFileExplorerCommand = new RelayCommand(ToggleFileExplorer);
         RefreshFileExplorerCommand = new AsyncRelayCommand(
             RefreshFileExplorerAsync, CanRefreshFileExplorer, AsyncRelayCommandOptions.AllowConcurrentExecutions);
@@ -819,10 +820,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 ApplyActiveResultSelection(runspace, inspect: true);
             }
-            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
-                runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart && ReferenceEquals(SelectedRunspace, runspace))
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab)
+                or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.ShowGroupedResults))
             {
-                PublishRichOutputPresentation(runspace, forceChart: true);
+                if (ReferenceEquals(SelectedRunspace, runspace))
+                {
+                    ExportGroupedResultsCommand.NotifyCanExecuteChanged();
+                    if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
+                        runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)
+                    {
+                        PublishRichOutputPresentation(runspace, forceChart: true);
+                    }
+                }
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.ActiveResultGroupKeys)
                 or nameof(RunspaceTabViewModel.ActiveResultSort))
@@ -2846,6 +2855,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OnPropertyChanged(nameof(CanOpenQuickWatch));
         RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
         ExportChartCommand.NotifyCanExecuteChanged();
+        ExportGroupedResultsCommand.NotifyCanExecuteChanged();
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();
     }

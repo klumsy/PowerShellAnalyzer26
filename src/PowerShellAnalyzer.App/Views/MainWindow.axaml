@@ -116,6 +116,8 @@
                 <MenuItem x:Name="SaveAllMenuItem" Header="Save All" Click="OnSaveAllMenuItemClick"/>
                 <MenuItem Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
                 <MenuItem x:Name="RevertFileMenuItem" Header="Revert File" Command="{Binding RevertSelectedDocumentCommand}"/>
+                <MenuItem x:Name="ExportGroupedResultsMenuItem" Header="Export Grouped Results as CSV..."
+                          Command="{Binding ExportGroupedResultsCommand}"/>
                 <Separator/>
                 <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>

@@ -1,6 +1,7 @@
 using System.Text;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Infrastructure;
 
@@ -142,6 +143,46 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
     {
         var segments = parentSegments.ToArray();
         return Task.Run(() => WorkspaceDirectoryCreation.Create(workspaceRoot, segments, name, cancellationToken), cancellationToken);
+    }
+
+    public Task WriteNewResultsCsvAsync(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => WriteNewResultsCsv(path, columns, rows, cancellationToken), cancellationToken);
+
+    private static void WriteNewResultsCsv(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
+        CancellationToken token)
+    {
+        var destination = Path.GetFullPath(path);
+        var staging = Path.Combine(Path.GetDirectoryName(destination)!, $".psa-results-{Guid.NewGuid():N}.tmp");
+        var ownsStaging = false;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            using (var file = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsStaging = true;
+                using var writer = new StreamWriter(file, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true));
+                ResultsCsvWriter.Write(writer, columns, rows, token);
+            }
+            // Publish only a complete file, without replacing even a newly created destination.
+            token.ThrowIfCancellationRequested();
+            File.Move(staging, destination, overwrite: false);
+            ownsStaging = false;
+        }
+        finally
+        {
+            if (ownsStaging)
+            {
+                try
+                {
+                    File.Delete(staging);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // Preserve the original error if the destination directory has become unavailable.
+                }
+            }
+        }
     }
 
     // A leading literal BOM character needs a separate encoding preamble to round-trip.

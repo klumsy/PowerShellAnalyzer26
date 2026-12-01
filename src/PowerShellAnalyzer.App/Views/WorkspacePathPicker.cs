@@ -8,6 +8,7 @@ public interface IWorkspacePathPicker
     Task<string?> PickFolderAsync(Window owner);
     Task<string?> PickFileAsync(Window owner);
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
+    Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
@@ -38,6 +39,20 @@ internal sealed class WorkspacePathPicker : IWorkspacePathPicker
         {
             Title = "Save Script As",
             SuggestedFileName = suggestedName
+        });
+        return GetLocalPath(item);
+    }
+
+    public async Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName)
+    {
+        var csv = new FilePickerFileType("CSV data") { Patterns = ["*.csv"], MimeTypes = ["text/csv"] };
+        var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Grouped Results as CSV",
+            SuggestedFileName = suggestedName,
+            DefaultExtension = "csv",
+            FileTypeChoices = [csv],
+            ShowOverwritePrompt = false
         });
         return GetLocalPath(item);
     }

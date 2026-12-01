@@ -19,4 +19,7 @@ public interface IWorkspaceFileService
     // Create only the last component, and fail if it already exists.
     Task CreateNewDirectoryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string name,
         CancellationToken cancellationToken = default) => throw new NotSupportedException("Folder creation is unavailable.");
+
+    Task WriteNewResultsCsvAsync(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
+        CancellationToken cancellationToken = default) => throw new NotSupportedException("Results export is unavailable.");
 }

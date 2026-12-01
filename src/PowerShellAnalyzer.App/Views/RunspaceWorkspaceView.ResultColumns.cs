@@ -156,6 +156,22 @@ public partial class RunspaceWorkspaceView
             }
         };
         menu.Items.Add(resetOrder);
+        menu.Items.Add(new Separator());
+        var export = new MenuItem
+        {
+            Header = "Export Grouped Results as CSV...",
+            IsEnabled = viewModel.ExportGroupedResultsCommand.CanExecute(null),
+            StaysOpenOnClick = true
+        };
+        export.Click += async (_, _) =>
+        {
+            if (IsCurrent() && viewModel.ExportGroupedResultsCommand.CanExecute(null))
+            {
+                menu.Close();
+                await viewModel.ExportGroupedResultsCommand.ExecuteAsync(null);
+            }
+        };
+        menu.Items.Add(export);
         UpdateChecks();
         menu.Closed += (_, _) =>
         {

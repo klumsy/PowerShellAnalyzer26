@@ -13,7 +13,7 @@ using System.ComponentModel;
 
 namespace PowerShellAnalyzer.App.Views;
 
-public partial class MainWindow : Window, IDocumentFileInteraction
+public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExportInteraction
 {
     private const double MinimumSidebarWidth = 180d;
     private const double MinimumInspectorWidth = 220d;
@@ -150,6 +150,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceTextSearch;
         viewModel.SourceNavigationRequested += OnSourceNavigationRequested;
         viewModel.DocumentFileInteraction = this;
+        viewModel.ResultsExportInteraction = this;
     }
 
     private void UnsubscribeFromViewModel(MainWindowViewModel? viewModel)
@@ -167,6 +168,10 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
             viewModel.DocumentFileInteraction = null;
+        }
+        if (ReferenceEquals(viewModel.ResultsExportInteraction, this))
+        {
+            viewModel.ResultsExportInteraction = null;
         }
     }
 
@@ -897,6 +902,11 @@ public partial class MainWindow : Window, IDocumentFileInteraction
     Task<string?> IDocumentFileInteraction.PickSavePathAsync(string suggestedName) =>
         DataContext is MainWindowViewModel viewModel && IsVisible
             ? PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickSavePathAsync(this, suggestedName))
+            : Task.FromResult<string?>(null);
+
+    Task<string?> IResultsExportInteraction.PickResultsExportPathAsync(string suggestedName) =>
+        DataContext is MainWindowViewModel viewModel && IsVisible
+            ? PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickResultsExportPathAsync(this, suggestedName))
             : Task.FromResult<string?>(null);
 
     private async Task<T> ShowDocumentDialogAsync<T>(Func<Task<T>> show, T cancel)
