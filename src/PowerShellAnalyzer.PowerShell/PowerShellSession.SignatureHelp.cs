@@ -38,10 +38,21 @@ public sealed partial class PowerShellSession
             }
         }
 
-        var context = await Task.Run(() => scriptText.Length <= 32_768 && !CommandSignatureContext.MayProbeAssembly(scriptText)
-            ? CommandSignatureContext.Find(scriptText, cursorIndex, includeDraft: false) : null, cancellationToken).ConfigureAwait(false);
+        var parsed = await Task.Run(() => scriptText.Length <= 32_768
+            ? CommandSignatureContext.FindSignature(scriptText, cursorIndex, includeDraft: false) : default,
+            cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (context is null)
+        if (parsed.Method is { } method)
+        {
+            var pending = TryQueueDebuggerOperation(() => IsCurrent() ? ProjectMethodSignature(method,
+                    (VariablePath path, out object? value) => TryReadStoredWatchVariable(path, frameIndex: 0, out value),
+                    CommandSignatureSource.DebuggerFrame) : null,
+                cancellationToken, expectedStopId: stop.StopId, onRetired: static () => null);
+            var help = pending is null ? null : await pending.ConfigureAwait(false);
+            return IsCurrent() ? help : null;
+        }
+
+        if (parsed.Command is not { } context)
         {
             return null;
         }
@@ -154,14 +165,14 @@ public sealed partial class PowerShellSession
         string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken,
         WorkspaceSignatureHelpRequest? workspace)
     {
-        var context = CommandSignatureContext.Find(scriptText, cursorIndex, includeDraft);
+        var (method, context) = CommandSignatureContext.FindSignature(scriptText, cursorIndex, includeDraft, allowLegacyCommandFallback: true);
         cancellationToken.ThrowIfCancellationRequested();
-        if (context is null)
+        if (method is null && context is null)
         {
             return null;
         }
 
-        var sibling = context.DraftFunction is null && workspace is not null
+        var sibling = context is { DraftFunction: null } && workspace is not null
             ? DotSourcedSignatureHelp.Project(workspace, context, cancellationToken) : null;
 
         var handoff = Stopwatch.StartNew();
@@ -199,6 +210,21 @@ public sealed partial class PowerShellSession
                 return null;
             }
 
+            if (method is not null)
+            {
+                var overloads = ProjectMethodSignature(method, ReadLiveMethodReceiver, CommandSignatureSource.Runspace);
+                cancellationToken.ThrowIfCancellationRequested();
+                lock (_pipelineSync)
+                {
+                    return _disposed ? null : overloads;
+                }
+            }
+
+            if (context is null)
+            {
+                return null;
+            }
+
             // Nested and sibling draft help follow editor completion's live precedence.
             // Top-level help still describes a fresh edit of a loaded function.
             var command = ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
@@ -223,6 +249,38 @@ public sealed partial class PowerShellSession
         finally
         {
             _executionGate.Release();
+        }
+    }
+
+    private bool ReadLiveMethodReceiver(VariablePath path, out object? value)
+    {
+        value = null;
+        if (!(path.IsUnqualified || path.IsLocal || path.IsGlobal) ||
+            _watchSessionState.PSVariable.Get(path.UserPath) is not { } slot || !IsStoredDebuggerVariable(slot))
+        {
+            return false;
+        }
+
+        value = slot.Value;
+        return true;
+    }
+
+    private CommandSignatureHelp? ProjectMethodSignature(MethodSignatureContext method, MethodSignatureContext.ReadVariable read,
+        CommandSignatureSource source)
+    {
+        var previous = Runspace.DefaultRunspace;
+        try
+        {
+            Runspace.DefaultRunspace = _runspace;
+            return method.Project(read, source);
+        }
+        catch (Exception error) when (error is RuntimeException or TypeLoadException or System.IO.FileLoadException or System.IO.FileNotFoundException)
+        {
+            return null;
+        }
+        finally
+        {
+            Runspace.DefaultRunspace = previous;
         }
     }
 

@@ -26,6 +26,7 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     }
 
     public string CommandName => _help.CommandName;
+    public bool IsDotNetMethod => _help.IsDotNetMethod;
 
     public bool IsRefreshing
     {
@@ -44,6 +45,11 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     {
         get
         {
+            if (IsDotNetMethod)
+            {
+                var suffix = _help.Source == CommandSignatureSource.DebuggerFrame ? " | Stopped frame" : string.Empty;
+                return $".NET method | {_help.ModuleName}{suffix}";
+            }
             if (_help.Source == CommandSignatureSource.EditorDraft)
             {
                 return "Editor draft";
@@ -67,14 +73,15 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     public string Syntax => SelectedSignature.Syntax;
     public bool HasMultipleSets => _help.Signatures.Count > 1;
     public string SetCounter => $"{SelectedIndex + 1}/{_help.Signatures.Count}";
-    public string SetName => SelectedSignature.Name is "" or "__AllParameterSets" ? "All parameters" : SelectedSignature.Name;
+    public string SetName => IsDotNetMethod ? "Overload" :
+        SelectedSignature.Name is "" or "__AllParameterSets" ? "All parameters" : SelectedSignature.Name;
     public string SetLabel => SelectedSignature.IsDefault && HasMultipleSets ? SetName + " (default)" : SetName;
 
     public CommandSignatureParameter? ActiveParameter => SelectedSignature.Parameters.FirstOrDefault(parameter =>
         string.Equals(parameter.Name, SelectedSignature.ActiveParameter, StringComparison.OrdinalIgnoreCase));
 
     public bool HasActiveParameter => ActiveParameter is not null;
-    public string ActiveParameterLabel => ActiveParameter is { } parameter ? "-" + parameter.Name : string.Empty;
+    public string ActiveParameterLabel => ActiveParameter is { } parameter ? (IsDotNetMethod ? "" : "-") + parameter.Name : string.Empty;
     public string ActiveParameterDetails
     {
         get
@@ -87,7 +94,8 @@ public sealed class CommandSignatureViewModel : ViewModelBase
             var details = new List<string> { parameter.TypeName, parameter.IsMandatory ? "Required" : "Optional" };
             if (parameter.Position is { } position)
             {
-                details.Add("Position " + position.ToString(CultureInfo.InvariantCulture));
+                details.Add((IsDotNetMethod ? "Argument " : "Position ") +
+                    (IsDotNetMethod ? position + 1 : position).ToString(CultureInfo.InvariantCulture));
             }
             if (parameter.TakesPipelineInput)
             {
@@ -98,7 +106,11 @@ public sealed class CommandSignatureViewModel : ViewModelBase
         }
     }
 
-    public string KeyboardHint => HasMultipleSets ? "PgUp/PgDn: sets | Esc: close" : "Esc: close";
+    public string KeyboardHint => !HasMultipleSets ? "Esc: close" :
+        IsDotNetMethod ? "PgUp/PgDn: overloads | Esc: close" : "PgUp/PgDn: sets | Esc: close";
+    public string PreviousLabel => IsDotNetMethod ? "Previous overload" : "Previous parameter set";
+    public string NextLabel => IsDotNetMethod ? "Next overload" : "Next parameter set";
+    public string SyntaxLabel => IsDotNetMethod ? "Method signature" : "Command syntax";
     public IRelayCommand PreviousSetCommand { get; }
     public IRelayCommand NextSetCommand { get; }
 
@@ -109,7 +121,9 @@ public sealed class CommandSignatureViewModel : ViewModelBase
         {
             for (var index = 0; index < help.Signatures.Count; index++)
             {
-                if (string.Equals(help.Signatures[index].Name, _preferredSetName, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(help.Signatures[index].Name, _preferredSetName, StringComparison.OrdinalIgnoreCase) &&
+                    (!help.IsDotNetMethod || help.Signatures[index].ActiveParameter is not null ||
+                        refreshed.SelectedSignature.ActiveParameter is null))
                 {
                     refreshed._selectedIndex = index;
                     refreshed._preferredSetName = _preferredSetName;

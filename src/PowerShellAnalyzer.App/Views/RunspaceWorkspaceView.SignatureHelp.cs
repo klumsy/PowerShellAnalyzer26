@@ -98,6 +98,7 @@ public partial class RunspaceWorkspaceView
             if (!IsCommandSignatureScopeCurrent(scope) || string.IsNullOrWhiteSpace(text) ||
                 refresh && (_commandSignatureAnchor is not { } anchor || anchor.Text != text || caret <= anchor.Start ||
                     CommandBox.SelectionStart != CommandBox.SelectionEnd ||
+                    ReplSignatureCard.DataContext is not CommandSignatureViewModel { IsDotNetMethod: true } &&
                     !await Task.Run(() => PowerShellScriptParseService.CanParseGuardedEditorSource(text), request.Token)))
             {
                 return;
@@ -141,7 +142,7 @@ public partial class RunspaceWorkspaceView
             else if (!refresh)
             {
                 scope.ViewModel.StatusText = scope.Stop is not null ? "No loaded static signature at the caret." :
-                    "No command signature is available at the caret.";
+                    "No signature is available at the caret.";
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)

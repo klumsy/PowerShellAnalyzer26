@@ -31,13 +31,13 @@
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center"
                       IsVisible="{Binding HasMultipleSets}">
-            <Button Classes="signature-nav workbench" AutomationProperties.Name="Previous parameter set"
-                    ToolTip.Tip="Previous parameter set (Page Up)" Command="{Binding PreviousSetCommand}">
+            <Button Classes="signature-nav workbench" AutomationProperties.Name="{Binding PreviousLabel}"
+                    ToolTip.Tip="{Binding PreviousLabel, StringFormat='{}{0} (Page Up)'}" Command="{Binding PreviousSetCommand}">
               <PathIcon Width="8" Height="10" Data="M6,1 2,5 6,9 7.4,7.6 4.7,5 7.4,2.4 Z"/>
             </Button>
             <TextBlock Classes="signature-meta" Text="{Binding SetCounter}" VerticalAlignment="Center"/>
-            <Button Classes="signature-nav workbench" AutomationProperties.Name="Next parameter set"
-                    ToolTip.Tip="Next parameter set (Page Down)" Command="{Binding NextSetCommand}">
+            <Button Classes="signature-nav workbench" AutomationProperties.Name="{Binding NextLabel}"
+                    ToolTip.Tip="{Binding NextLabel, StringFormat='{}{0} (Page Down)'}" Command="{Binding NextSetCommand}">
               <PathIcon Width="8" Height="10" Data="M2,1 6,5 2,9 .6,7.6 3.3,5 .6,2.4 Z"/>
             </Button>
           </StackPanel>
@@ -47,7 +47,7 @@
         <StackPanel Margin="9,6" Spacing="5">
           <TextBlock x:Name="SignatureSetLabel" Classes="signature-meta" Text="{Binding SetLabel}" FontWeight="SemiBold"/>
           <TextBlock x:Name="SignatureSyntax" Text="{Binding Syntax}" TextWrapping="Wrap" FontSize="11.5"
-                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas" AutomationProperties.Name="Command syntax"/>
+                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas" AutomationProperties.Name="{Binding SyntaxLabel}"/>
         </StackPanel>
       </ScrollViewer>
       <TextBlock Grid.Row="2" x:Name="SignatureRefreshStatus" Classes="signature-meta"

@@ -14,6 +14,32 @@ public sealed class PausedSignatureHelpIntegrationTests
     internal const string AliasDraft = "psa-frame-signature -LeafId 42";
 
     [Fact]
+    public async Task DotNetSignatureReadsOnlyTheVerifiedActiveStopAndNeverEvaluatesArguments()
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        await using var session = new PowerShellSession("paused-method-signature");
+        await RunAsync(session, "$global:psaMethodText = 'north'; $global:psaMethodEffects = 0", token);
+        var reader = await StartAsync(session, token);
+        var first = await ReadStopAsync(reader, token);
+        var draft = "$psaMethodText.Substring($($global:psaMethodEffects++; 1), ";
+        var help = Assert.IsType<CommandSignatureHelp>(await DescribeAsync(session, first, draft, token));
+        Assert.True(help.IsDotNetMethod);
+        Assert.Equal(CommandSignatureSource.DebuggerFrame, help.Source);
+        Assert.Equal("length", help.Signatures[help.SelectedIndex].ActiveParameter);
+        Assert.False(reader.TryPeek(out _));
+        var witness = await session.TryEvaluatePausedWatchAsync(first.StopId, "$global:psaMethodEffects", 0,
+            DebuggerWatchEvaluationMode.Automatic, token);
+        Assert.Equal(0, Assert.Single(Assert.IsType<DebuggerWatchResult>(witness).OutputObjects));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, first.StopId, token));
+        var second = await ReadStopAsync(reader, token);
+        Assert.Null(await DescribeAsync(session, first, draft, token));
+        Assert.NotNull(await DescribeAsync(session, second, draft, token));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, second.StopId, token));
+        await foreach (var _ in reader.ReadAllAsync(token)) { }
+    }
+
+    [Fact]
     public async Task ResolvesLoadedLeafScopeWithoutRunningArgumentsOrImportingCommands()
     {
         using var timeout = CreateTimeout();

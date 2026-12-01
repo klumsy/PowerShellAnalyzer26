@@ -1,0 +1,123 @@
+using System.Management.Automation.Language;
+using System.Reflection;
+using System.Runtime.Loader;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class MethodSignatureHelpIntegrationTests
+{
+    [Theory]
+    [InlineData("('abc').Substring(1, <caret>)", "Substring", "length", 1)]
+    [InlineData("Write-Output ([string]::Join('a,b', <caret>))", "Join", "value", 1)]
+    [InlineData("[Math]::Max([Math]::Min(1, 2), <caret>)", "Max", "val2", 1)]
+    [InlineData("[System.Collections.Generic.KeyValuePair[string,int]]::new('a', <caret>)", "new", "value", 1)]
+    [InlineData("[Array]::IndexOf[int](@(1, 2), <caret>)", "IndexOf", "value", 1)]
+    [InlineData("([string]$undefined)?.PadLeft(10, <caret>)", "PadLeft", "paddingChar", 1)]
+    [InlineData("[string]::Join('a,b', <caret>", "Join", "value", 1)]
+    public async Task FindsOverloadsAndCountsOnlySeparatorsBelongingToTheInvocation(string marked, string member,
+        string parameter, int position)
+    {
+        await using var session = new PowerShellSession("method-signature");
+        var caret = marked.IndexOf("<caret>", StringComparison.Ordinal);
+        var text = marked.Replace("<caret>", string.Empty, StringComparison.Ordinal);
+        var help = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(text, caret, Token));
+        Assert.True(help.IsDotNetMethod);
+        Assert.Equal(member, help.CommandName);
+        var selected = help.Signatures[help.SelectedIndex];
+        Assert.Equal(parameter, selected.ActiveParameter);
+        Assert.Equal(position, Assert.Single(selected.Parameters, item => item.Name == parameter).Position);
+        Assert.Contains(parameter, selected.Syntax);
+        Assert.True(help.InvocationStartOffset < help.InvocationNameEndOffset && help.InvocationNameEndOffset <= caret);
+        Assert.Equal('(', text[help.InvocationNameEndOffset!.Value - 1]);
+        if (member == "IndexOf")
+        {
+            Assert.Equal("int", selected.Parameters[position].TypeName);
+        }
+    }
+
+    [Fact]
+    public async Task ACommandInsideAnArgumentKeepsItsOwnSignature()
+    {
+        await using var session = new PowerShellSession("method-signature-nesting");
+        await RunAsync(session, "Import-Module Microsoft.PowerShell.Utility");
+        const string head = "[Math]::Max($(Get-Random -Maximum 4";
+        const string tail = "), 2)";
+        var help = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(head + tail, head.Length, Token));
+        Assert.False(help.IsDotNetMethod);
+        Assert.Equal("Get-Random", help.CommandName);
+        Assert.Equal("Maximum", help.Signatures[help.SelectedIndex].ActiveParameter);
+    }
+
+    [Fact]
+    public async Task LiveVariableOverloadsAgreeWithSdkCompletionWithoutExecutingTheDraft()
+    {
+        await using var session = new PowerShellSession("method-signature-live");
+        await RunAsync(session, "$global:message = 'hello'; $global:signatureHits = 0");
+        const string completionText = "$message.Substring";
+        var completion = await session.CompleteAsync(completionText, completionText.Length, Token);
+        var candidate = Assert.Single(completion, item => item.Kind == CompletionKind.Method && item.ListItemText == "Substring");
+        await RunAsync(session, """
+            function TabExpansion2 { $global:signatureHits++; throw 'must not invoke completion' }
+            function Get-Receiver { $global:signatureHits++; 'secret' }
+            $global:holder = [pscustomobject]@{ Id = 1 }
+            Add-Member -InputObject $holder -MemberType ScriptProperty -Name Message -Value { $global:signatureHits++; 'secret' }
+            """);
+        const string draft = "$message.Substring($($global:signatureHits++; 1), ";
+        var help = Assert.IsType<CommandSignatureHelp>(await session.GetCommandSignatureHelpAsync(draft, draft.Length, Token));
+        Assert.Equal("string", help.ModuleName);
+        Assert.Equal(candidate.ToolTip.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            help.Signatures.Select(signature => signature.Syntax));
+        Assert.Equal("length", help.Signatures[help.SelectedIndex].ActiveParameter);
+        foreach (var unsupported in new[] { "(Get-Receiver).Substring(", "$holder.Message.Substring(",
+            "$message.$dynamic(", "([string]::Empty).Substring(", "$message.Substring(1)", "$message.Substring(1 # comment" })
+        {
+            Assert.Null(await session.GetCommandSignatureHelpAsync(unsupported, unsupported.Length, Token));
+        }
+        await RunAsync(session, "if ($global:signatureHits -ne 0) { throw 'Signature evaluated draft code' }");
+    }
+
+    [Fact]
+    public async Task DeclinesAssemblyQualifiedDraftsBeforeEitherSignatureParserAttemptsDiscovery()
+    {
+        await using var session = new PowerShellSession("method-signature-no-discovery");
+        var assembly = "PsaMethodSignatureAbsent" + Guid.NewGuid().ToString("N");
+        var loadContext = AssemblyLoadContext.GetLoadContext(typeof(Parser).Assembly)!;
+        var attempts = 0;
+        Assembly? OnResolve(AssemblyLoadContext _, AssemblyName request)
+        {
+            if (request.Name == assembly)
+            {
+                Interlocked.Increment(ref attempts);
+            }
+            return null;
+        }
+
+        loadContext.Resolving += OnResolve;
+        try
+        {
+            var draft = $"[PsaTest.MissingType, {assembly}]::Something(";
+            Assert.Null(await session.GetEditorCommandSignatureHelpAsync(draft, draft.Length, Token));
+            Assert.Equal(0, Volatile.Read(ref attempts));
+        }
+        finally
+        {
+            loadContext.Resolving -= OnResolve;
+        }
+    }
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static async Task RunAsync(PowerShellSession session, string script)
+    {
+        var events = await session.ExecuteAsync(new ExecutionRequest(script), Token);
+        await foreach (var item in events.ReadAllAsync(Token))
+        {
+            if (item is ExecutionCompletedEvent completed)
+            {
+                Assert.Empty(completed.Summary.Errors);
+            }
+        }
+    }
+}

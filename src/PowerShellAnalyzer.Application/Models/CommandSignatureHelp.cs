@@ -9,6 +9,7 @@ public sealed record CommandSignatureHelp(
     CommandSignatureSource Source = CommandSignatureSource.Runspace)
 {
     public string? SourceFileName { get; init; }
+    public bool IsDotNetMethod { get; init; }
 
     /// <summary>The start of the command invocation in the caller text, not the declaration.</summary>
     public int? InvocationStartOffset { get; init; }

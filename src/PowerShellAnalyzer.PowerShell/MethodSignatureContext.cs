@@ -1,0 +1,230 @@
+using System.Globalization;
+using System.Management.Automation;
+using System.Management.Automation.Language;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, string Name, int OpenEnd, int ArgumentIndex)
+{
+    private static readonly Regex InstanceCall = new(
+        @"\.\s*(?:\$?[\p{L}_][\p{L}\p{Nd}_]*|['""][^\r\n]*?['""])\s*[\[(]",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal delegate bool ReadVariable(VariablePath path, out object? value);
+
+    internal static bool MayContainInvocation(string source) => source.Contains('(') &&
+        (source.Contains("::", StringComparison.Ordinal) || InstanceCall.IsMatch(source));
+
+    internal static MethodSignatureContext? Find(string source, int caret, ScriptBlockAst ast, Token[] tokens)
+    {
+        if (source.Length > 131_072 || !source.Contains('(') ||
+            (!source.Contains('.') && !source.Contains("::", StringComparison.Ordinal)) ||
+            source.Contains("#requires", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        foreach (var call in ast.FindAll(node => node is InvokeMemberExpressionAst && node.Extent.StartOffset < caret, true)
+                     .Cast<InvokeMemberExpressionAst>().OrderByDescending(node => node.Member.Extent.StartOffset))
+        {
+            if (call.Member.Extent.EndOffset >= caret ||
+                (caret > call.Extent.EndOffset && !source.AsSpan(call.Extent.EndOffset, caret - call.Extent.EndOffset).IsWhiteSpace()))
+            {
+                continue;
+            }
+
+            var nameEnd = call.GenericTypeArguments is { Count: > 0 } generic ? generic[^1].Extent.EndOffset : call.Member.Extent.EndOffset;
+            var openIndex = Array.FindIndex(tokens, token => token.Kind == TokenKind.LParen &&
+                token.Extent.StartOffset >= nameEnd && token.Extent.EndOffset <= Math.Min(caret, call.Extent.EndOffset));
+            if (openIndex >= 0 && CountArgument(tokens, openIndex, caret) is int index)
+            {
+                // A dynamic member is still a real invocation, but never evaluate its name to recover metadata.
+                var name = (call.Member as StringConstantExpressionAst)?.Value ?? string.Empty;
+                return new(call, name, tokens[openIndex].Extent.EndOffset, index);
+            }
+        }
+
+        return null;
+    }
+
+    private static int? CountArgument(Token[] tokens, int openIndex, int caret)
+    {
+        var pairs = new Stack<TokenKind>();
+        var argument = 0;
+        foreach (var token in tokens.AsSpan(openIndex + 1))
+        {
+            if (token.Extent.EndOffset > caret || token.Kind == TokenKind.EndOfInput)
+            {
+                break;
+            }
+
+            switch (token.Kind)
+            {
+                case TokenKind.LParen or TokenKind.AtParen or TokenKind.DollarParen:
+                    pairs.Push(TokenKind.RParen);
+                    break;
+                case TokenKind.LCurly or TokenKind.AtCurly:
+                    pairs.Push(TokenKind.RCurly);
+                    break;
+                case TokenKind.LBracket or TokenKind.QuestionLBracket:
+                    pairs.Push(TokenKind.RBracket);
+                    break;
+                case TokenKind.RParen or TokenKind.RCurly or TokenKind.RBracket:
+                    if (!pairs.TryPop(out var expected) || expected != token.Kind)
+                    {
+                        return null;
+                    }
+                    break;
+                case TokenKind.Comma when pairs.Count == 0:
+                    argument++;
+                    break;
+            }
+        }
+
+        return argument;
+    }
+
+    internal CommandSignatureHelp? Project(ReadVariable read, CommandSignatureSource source)
+    {
+        if (Name.Length == 0 || ResolveReceiver(Call.Expression, read, Call.Static) is not { } type ||
+            type.GetType() != typeof(string).GetType())
+        {
+            return null;
+        }
+
+        var isConstructor = Call.Static && Name.Equals("new", StringComparison.OrdinalIgnoreCase);
+        const BindingFlags shared = BindingFlags.Public | BindingFlags.FlattenHierarchy;
+        IEnumerable<MethodBase> members = isConstructor ? type.GetConstructors(shared | BindingFlags.Instance)
+            : type.GetMethods(shared | (Call.Static ? BindingFlags.Static : BindingFlags.Instance))
+                .Where(method => !method.IsSpecialName && method.Name.Equals(Name, StringComparison.OrdinalIgnoreCase));
+        var canonicalName = Name;
+        var signatures = new List<CommandSignatureSet>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var selected = 0;
+        var bestScore = int.MaxValue;
+        var argumentCount = Math.Max(ArgumentIndex + 1, Call.Arguments?.Count ?? 0);
+        var typeArguments = Call.GenericTypeArguments is { Count: > 0 } generic
+            ? generic.Select(ResolveType).ToArray() : null;
+        if (typeArguments?.Any(argument => argument is null) == true)
+        {
+            return null;
+        }
+
+        foreach (var original in members)
+        {
+            var member = original;
+            if (typeArguments is not null)
+            {
+                if (member is not MethodInfo { IsGenericMethodDefinition: true } definition ||
+                    definition.GetGenericArguments().Length != typeArguments.Length)
+                {
+                    continue;
+                }
+                try
+                {
+                    member = definition.MakeGenericMethod(typeArguments!);
+                }
+                catch (ArgumentException)
+                {
+                    continue; // This overload does not accept the supplied type arguments.
+                }
+            }
+
+            var metadata = member.GetParameters();
+            var variadic = metadata.Length > 0 && metadata[^1].CustomAttributes.Any(attribute =>
+                attribute.AttributeType == typeof(ParamArrayAttribute) ||
+                attribute.AttributeType.FullName == "System.Runtime.CompilerServices.ParamCollectionAttribute");
+            var active = ArgumentIndex < metadata.Length ? ArgumentIndex : variadic ? metadata.Length - 1 : -1;
+            var parameters = metadata.Select((parameter, index) => new CommandSignatureParameter(
+                parameter.Name ?? "arg" + (index + 1).ToString(CultureInfo.InvariantCulture),
+                FormatType(parameter.ParameterType), !parameter.IsOptional && (!variadic || index != metadata.Length - 1),
+                index, TakesPipelineInput: false)).ToArray();
+            canonicalName = isConstructor ? "new" : member.Name;
+            var suffix = member is MethodInfo { IsGenericMethod: true } method
+                ? $"[{string.Join(", ", method.GetGenericArguments().Select(FormatType))}]" : string.Empty;
+            var prefix = member is MethodInfo callable
+                ? (Call.Static ? "static " : string.Empty) + FormatType(callable.ReturnType) : FormatType(type);
+            var arguments = parameters.Select((parameter, index) =>
+                (variadic && index == parameters.Length - 1 ? "params " : string.Empty) +
+                parameter.TypeName + " " + parameter.Name + (metadata[index].IsOptional ? " = ..." : string.Empty));
+            var syntax = $"{prefix} {canonicalName}{suffix}({string.Join(", ", arguments)})";
+            if (!seen.Add(syntax))
+            {
+                continue;
+            }
+
+            var score = metadata.Length >= argumentCount ? metadata.Length - argumentCount
+                : variadic ? 100 : 200 + argumentCount - metadata.Length;
+            if (score < bestScore)
+            {
+                selected = signatures.Count;
+                bestScore = score;
+            }
+            signatures.Add(new(syntax, syntax, false, active < 0 ? null : parameters[active].Name, parameters));
+            if (signatures.Count == 100)
+            {
+                break;
+            }
+        }
+
+        return signatures.Count == 0 ? null : new CommandSignatureHelp(canonicalName, Name, FormatType(type), signatures, selected, source)
+        {
+            IsDotNetMethod = true,
+            InvocationStartOffset = Call.Expression.Extent.StartOffset,
+            InvocationNameEndOffset = OpenEnd
+        };
+    }
+
+    private static Type? ResolveReceiver(ExpressionAst expression, ReadVariable read, bool isStatic, int depth = 0)
+    {
+        if (depth == 16)
+        {
+            return null;
+        }
+        if (isStatic)
+        {
+            return expression is TypeExpressionAst type ? ResolveType(type.TypeName) : null;
+        }
+
+        return expression switch
+        {
+            ParenExpressionAst
+            {
+                Pipeline: PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } inner] }
+            } => ResolveReceiver(inner.Expression, read, false, depth + 1),
+            ConvertExpressionAst cast => ResolveType(cast.Type.TypeName),
+            ConstantExpressionAst literal => literal.Value?.GetType(),
+            ExpandableStringExpressionAst { NestedExpressions.Count: 0 } => typeof(string),
+            VariableExpressionAst { Splatted: false } variable when read(variable.VariablePath, out var value) =>
+                (value is PSObject wrapped ? wrapped.BaseObject : value)?.GetType(),
+            _ => null
+        };
+    }
+
+    private static Type? ResolveType(ITypeName name) => SignatureMetadataSafety.IsUnqualifiedType(name) ? name.GetReflectionType() : null;
+
+    private static string FormatType(Type type)
+    {
+        if (type.IsByRef) return "[ref] " + FormatType(type.GetElementType()!);
+        if (type.IsArray) return FormatType(type.GetElementType()!) + "[" + new string(',', type.GetArrayRank() - 1) + "]";
+        if (type.IsGenericType)
+        {
+            var definition = type.GetGenericTypeDefinition();
+            var name = definition.FullName ?? definition.Name;
+            return name.Split('`', 2)[0] + "[" + string.Join(", ", type.GetGenericArguments().Select(FormatType)) + "]";
+        }
+
+        if (type == typeof(string)) return "string";
+        if (type == typeof(object)) return "object";
+        if (type == typeof(int)) return "int";
+        if (type == typeof(long)) return "long";
+        if (type == typeof(bool)) return "bool";
+        if (type == typeof(double)) return "double";
+        if (type == typeof(char)) return "char";
+        if (type == typeof(void)) return "void";
+        return type.FullName ?? type.Name;
+    }
+}

@@ -75,6 +75,32 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         return FindCommand(source, caret, includeDraft, script, tokens, errors);
     }
 
+    internal static (MethodSignatureContext? Method, CommandSignatureContext? Command) FindSignature(
+        string source, int caret, bool includeDraft, bool allowLegacyCommandFallback = false)
+    {
+        if ((uint)caret > (uint)source.Length || MayDiscoverFromKeyword(source))
+        {
+            return default;
+        }
+        if (MayProbeAssembly(source, allowUnqualifiedTypeLists: true))
+        {
+            // Preserve idle live-command help for a rejected draft declaration without attempting method inference.
+            return allowLegacyCommandFallback && !MethodSignatureContext.MayContainInvocation(source)
+                ? (null, Find(source, caret, includeDraft: false)) : default;
+        }
+        if (ParseWithIsolatedDynamicKeywords(source, out var tokens, out var errors) is not { } script ||
+            tokens.Any(token => token.Kind == TokenKind.Comment && token.Extent.StartOffset <= caret && caret <= token.Extent.EndOffset))
+        {
+            return default;
+        }
+
+        var method = MethodSignatureContext.Find(source, caret, script, tokens);
+        var command = FindCommand(source, caret, includeDraft, script, tokens, errors);
+        // A cmdlet inside an argument's subexpression belongs to that argument, not to the outer method.
+        return method is not null && (command is null || method.OpenEnd > command.Command.Extent.StartOffset)
+            ? (method, null) : (null, command);
+    }
+
     internal static ScriptBlockAst? ParseStaticDeclaration(string source)
     {
         if (!CanParseWithoutDiscovery(source))
