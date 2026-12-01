@@ -1,7 +1,8 @@
 # Open this saved script with Debug > Start Owned Script Debugger.
 # Copy workspace breakpoints and Continue to the marked statement.
 # In Locals, select $snapshot and press Enter. Expand Sensors and [0].
-# Then select the caller in Call Stack to compare its own $snapshot.
+# Select Reading and click Pin to track it. Step Over to see its new capture.
+# Return to Locals and select the caller in Call Stack to compare its own $snapshot.
 
 function Inspect-Relay {
     $snapshot = [pscustomobject]@{
@@ -13,7 +14,8 @@ function Inspect-Relay {
         State = 'Online'
     }
     $snapshot | Add-Member ScriptProperty LiveProbe { 'Only read by an explicit evaluation' }
-    $null = $snapshot # Set a breakpoint here.
+    $snapshot.Sensors[0]['Reading'] = 2.55 # Set a breakpoint here.
+    $null = $snapshot
 }
 
 $snapshot = [pscustomobject]@{

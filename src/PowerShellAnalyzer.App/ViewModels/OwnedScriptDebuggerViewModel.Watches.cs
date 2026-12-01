@@ -177,8 +177,41 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             return null;
         }
+        return PublishCapturedWatch(capture, expression, capture.Local.Value, FindLocalWatch(expression), pin);
+    }
 
-        var row = FindLocalWatch(expression);
+    internal bool CanWatchLocalMember(LocalCapture capture, DebugCapturedLocalMember member) =>
+        GetLocalMemberWatchExpression(capture, member) is { } expression &&
+        (Watches.Count < WatchLimit || Watches.Any(row => row.Expression == expression));
+
+    internal WatchRow? WatchLocalMember(LocalCapture capture, DebugCapturedLocalMember member, bool pin)
+    {
+        if (GetLocalMemberWatchExpression(capture, member) is not { } expression)
+        {
+            return null;
+        }
+        // Dictionary key case and spelling carry meaning. Do not merge different paths by display text.
+        var row = Watches.FirstOrDefault(candidate => candidate.Expression == expression);
+        return row is not null || Watches.Count < WatchLimit
+            ? PublishCapturedWatch(capture, expression, member.Value, row, pin) : null;
+    }
+
+    private string? GetLocalMemberWatchExpression(LocalCapture capture, DebugCapturedLocalMember member)
+    {
+        if (_watchBusy || IsWatchPaneOpen || !capture.Frame.HasVerifiedLocalScope || !capture.IsSameCapture(GetLocalCapture()) ||
+            capture.Local.Structure is not { } structure || member.WatchSuffix is not { Length: > 0 } suffix ||
+            GetLocalWatchExpression(capture.Local.Name) is not { } root || !OwnsMember(structure.Members, member))
+        {
+            return null;
+        }
+        return root.Length + suffix.Length <= OwnedDebuggerWatchValue.ExpressionLimit ? root + suffix : null;
+
+        static bool OwnsMember(IReadOnlyList<DebugCapturedLocalMember> members, DebugCapturedLocalMember expected) =>
+            members.Any(current => ReferenceEquals(current, expected) || OwnsMember(current.Children, expected));
+    }
+
+    private WatchRow PublishCapturedWatch(LocalCapture capture, string expression, string value, WatchRow? row, bool pin)
+    {
         if (row is null)
         {
             row = new WatchRow(expression);
@@ -189,7 +222,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             // Use this exact capture, not a preceding read that is still in flight.
             row.RetireRead();
-            row.ShowCapture(capture.Local.Value, "Captured", capture.Frame);
+            row.ShowCapture(value, "Captured", capture.Frame);
         }
         if (pin && !row.IsPinned)
         {

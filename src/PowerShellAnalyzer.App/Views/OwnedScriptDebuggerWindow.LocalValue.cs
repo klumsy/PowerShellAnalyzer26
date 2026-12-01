@@ -80,6 +80,10 @@ public partial class OwnedScriptDebuggerWindow
         {
             _ownedLocalValueFlyout.Hide();
         }
+        else if (_ownedLocalValue is { } current)
+        {
+            SyncOwnedLocalMemberActions(current);
+        }
     }
 
     private void FocusOwnedLocalValue()
@@ -111,6 +115,48 @@ public partial class OwnedScriptDebuggerWindow
 
     private TreeView? GetOwnedLocalMembersTree() => _ownedLocalValueContent.GetVisualDescendants().OfType<TreeView>()
         .FirstOrDefault(tree => tree.Name == "OwnedDebugCapturedMembers");
+
+    private void OnOwnedLocalMemberSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_ownedLocalValue is { } presentation)
+        {
+            SyncOwnedLocalMemberActions(presentation);
+        }
+    }
+
+    private void SyncOwnedLocalMemberActions(LocalValuePresentation presentation)
+    {
+        var enabled = IsCurrent(presentation) && GetOwnedLocalMembersTree()?.SelectedItem is DebugCapturedLocalMember member &&
+            presentation.Owner.CanWatchLocalMember(presentation.Capture, member);
+        foreach (var button in _ownedLocalValueContent.GetVisualDescendants().OfType<Button>().Where(button =>
+            button.Name is "OwnedDebugAddLocalMemberWatch" or "OwnedDebugPinLocalMemberWatch"))
+        {
+            button.IsEnabled = enabled;
+        }
+    }
+
+    private void OnOwnedLocalMemberWatchClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { IsEffectivelyEnabled: true } button || !_ownedLocalValueFlyout.IsOpen ||
+            _ownedLocalValue is not { } presentation || !IsCurrent(presentation) ||
+            GetOwnedLocalMembersTree()?.SelectedItem is not DebugCapturedLocalMember member ||
+            presentation.Owner.WatchLocalMember(presentation.Capture, member, pin: button.Name == "OwnedDebugPinLocalMemberWatch")
+                is not { } watch)
+        {
+            return;
+        }
+        Dispatcher.UIThread.Post(() =>
+        {
+            var owner = presentation.Owner;
+            var focus = FocusManager?.GetFocusedElement();
+            if (ReferenceEquals(_debuggerOwner, owner) && owner.IsWatchPaneOpen && owner.StopId == presentation.Capture.Frame.StopId &&
+                ReferenceEquals(owner.SelectedWatch, watch) && OwnedDebugWatches.IsEffectivelyVisible &&
+                (focus is null or TopLevel || ReferenceEquals(focus, presentation.Origin) || OwnedDebugLocals.IsKeyboardFocusWithin))
+            {
+                OwnedDebugWatches.Focus(NavigationMethod.Tab);
+            }
+        }, DispatcherPriority.Loaded);
+    }
 
     private async void OnOwnedLocalValueKeyDown(object? sender, KeyEventArgs e)
     {

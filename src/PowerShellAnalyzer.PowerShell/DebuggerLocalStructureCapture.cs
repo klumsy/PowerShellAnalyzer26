@@ -33,23 +33,28 @@ internal sealed class DebuggerLocalStructureCapture
         }
 
         _localNodesRemaining = MaxNodesPerLocal;
-        return CaptureStructure(value, depth: 0);
+        return CaptureStructure(value, depth: 0, string.Empty);
     }
 
-    private DebugCapturedLocalStructure? CaptureStructure(object? value, int depth)
+    private DebugCapturedLocalStructure? CaptureStructure(object? value, int depth, string? parentSuffix)
     {
         var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
         if (raw is Array array && array.GetType() is { IsSZArray: true } type &&
             type.GetElementType() is { } element && element != typeof(PSCredential) && element != typeof(SecureString))
         {
-            return CaptureContainer(array, Count(array.Length, "item"), depth,
+            return CaptureContainer(array, Count(array.Length, "item"), depth, parentSuffix,
                 Enumerable.Range(0, Math.Min(array.Length, MaxMembersPerBranch + 1))
-                    .Select(index => new Slot($"[{index.ToString(CultureInfo.InvariantCulture)}]", array.GetValue(index))));
+                    .Select(index =>
+                    {
+                        var segment = $"[{index.ToString(CultureInfo.InvariantCulture)}]";
+                        return new Slot(segment, array.GetValue(index), WatchSegment: segment);
+                    }));
         }
         if (raw?.GetType() == typeof(OrderedDictionary))
         {
             var map = (OrderedDictionary)raw;
-            return CaptureContainer(map, Count(map.Count, "entry", "entries"), depth, OrderedEntries(map));
+            return CaptureContainer(map, Count(map.Count, "entry", "entries"), depth, parentSuffix,
+                OrderedEntries(map, permitWatch: parentSuffix is not null));
         }
         if (raw is PSCustomObject && value is PSObject bag &&
             InstanceMembers?.GetValue(bag) is IEnumerable<PSMemberInfo> stored)
@@ -57,14 +62,14 @@ internal sealed class DebuggerLocalStructureCapture
             // InstanceMembers contains no adapted members or merged type data.
             const string summary = "PowerShell property bag";
             return InstanceMemberCount?.GetValue(stored) is int count && count <= MaxStoredMemberTable
-                ? CaptureContainer(bag, summary, depth, StoredMembers(stored), incomplete: count > MaxMembersPerBranch + 1)
+                ? CaptureContainer(bag, summary, depth, parentSuffix, StoredMembers(stored), incomplete: count > MaxMembersPerBranch + 1)
                 : new($"{summary} (capture limit)", []);
         }
         return null;
     }
 
-    private DebugCapturedLocalStructure CaptureContainer(object identity, string summary, int depth, IEnumerable<Slot> slots,
-        bool incomplete = false)
+    private DebugCapturedLocalStructure CaptureContainer(object identity, string summary, int depth, string? parentSuffix,
+        IEnumerable<Slot> slots, bool incomplete = false)
     {
         if (_ancestors.Contains(identity))
         {
@@ -87,7 +92,7 @@ internal sealed class DebuggerLocalStructureCapture
                 }
                 _localNodesRemaining--;
                 _stopNodesRemaining--;
-                children.Add(CaptureMember(slot, depth + 1));
+                children.Add(CaptureMember(slot, depth + 1, parentSuffix));
             }
         }
         catch (InvalidOperationException)
@@ -101,7 +106,7 @@ internal sealed class DebuggerLocalStructureCapture
         return new(incomplete ? $"{summary} (capture limit)" : summary, children.AsReadOnly());
     }
 
-    private DebugCapturedLocalMember CaptureMember(Slot slot, int depth)
+    private DebugCapturedLocalMember CaptureMember(Slot slot, int depth, string? parentSuffix)
     {
         var name = SingleLine(slot.Name, NameLimit);
         if (slot.NotRead)
@@ -115,12 +120,13 @@ internal sealed class DebuggerLocalStructureCapture
         {
             return new(name, marker, type, []);
         }
-        if (CaptureStructure(slot.Value, depth) is { } structure)
+        var suffix = parentSuffix is not null && slot.WatchSegment is { } segment ? parentSuffix + segment : null;
+        if (CaptureStructure(slot.Value, depth, suffix) is { } structure)
         {
-            return new(name, structure.Summary, SingleLine(type, TextLimit), structure.Members);
+            return new(name, structure.Summary, SingleLine(type, TextLimit), structure.Members) { WatchSuffix = suffix };
         }
         var (_, display) = DebuggerLocalPreview.Describe(raw);
-        return new(name, SingleLine(display ?? "<type only>", TextLimit), SingleLine(type, TextLimit), []);
+        return new(name, SingleLine(display ?? "<type only>", TextLimit), SingleLine(type, TextLimit), []) { WatchSuffix = suffix };
     }
 
     private static IEnumerable<Slot> StoredMembers(IEnumerable<PSMemberInfo> members)
@@ -129,7 +135,7 @@ internal sealed class DebuggerLocalStructureCapture
         {
             if (member is PSNoteProperty note && note.GetType() == typeof(PSNoteProperty))
             {
-                yield return new(note.Name, note.Value);
+                yield return new(note.Name, note.Value, WatchSegment: FormatWatchSegment(note.Name, isKey: false));
             }
             else if (member is PSPropertyInfo)
             {
@@ -138,17 +144,38 @@ internal sealed class DebuggerLocalStructureCapture
         }
     }
 
-    private static IEnumerable<Slot> OrderedEntries(OrderedDictionary map)
+    private static IEnumerable<Slot> OrderedEntries(OrderedDictionary map, bool permitWatch)
     {
         // Enumerate this exact BCL type in insertion order without a key lookup or comparer call.
+        var canWatch = permitWatch && map.Count is > 0 and <= 64 && KnownStringDictionary.CaptureStoredKeys(map).Length == map.Count;
         var entries = map.GetEnumerator();
         for (var index = 0; index <= MaxMembersPerBranch && entries.MoveNext(); index++)
         {
-            var label = entries.Key is string key
+            var key = entries.Key as string;
+            var label = key is not null
                 ? $"['{SingleLine(key, NameLimit - 4).Replace("'", "''", StringComparison.Ordinal)}']"
                 : $"[entry {index.ToString(CultureInfo.InvariantCulture)}]";
-            yield return new(label, entries.Value);
+            yield return new(label, entries.Value,
+                WatchSegment: key is not null && canWatch ? FormatWatchSegment(key, isKey: true) : null);
         }
+    }
+
+    private static string? FormatWatchSegment(string name, bool isKey)
+    {
+        // Store a literal segment, not the clipped and escaped display label. Printable ASCII avoids
+        // PowerShell's alternate Unicode quote delimiters; unsupported names remain browsable.
+        if (name.Length > NameLimit || !name.All(ch => ch is >= ' ' and <= '~') ||
+            AutomaticWatchExpression.MayDiscoverFromText(name))
+        {
+            return null;
+        }
+        var quoted = "'" + name.Replace("'", "''", StringComparison.Ordinal) + "'";
+        if (isKey)
+        {
+            return "[" + quoted + "]";
+        }
+        return name.Length == 0 ? null :
+            char.IsAsciiLetter(name[0]) && name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_') ? "." + name : "." + quoted;
     }
 
     private static string Count(int count, string singular, string? plural = null) =>
@@ -173,5 +200,5 @@ internal sealed class DebuggerLocalStructureCapture
         });
     }
 
-    private readonly record struct Slot(string Name, object? Value, bool NotRead = false);
+    private readonly record struct Slot(string Name, object? Value, string? WatchSegment = null, bool NotRead = false);
 }

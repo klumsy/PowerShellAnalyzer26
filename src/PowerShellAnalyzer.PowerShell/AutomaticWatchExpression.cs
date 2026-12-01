@@ -14,7 +14,7 @@ internal static partial class AutomaticWatchExpression
     public static ExpressionAst? Parse(string text)
     {
         // PowerShell's full parser can resolve modules and dynamic keywords before it returns an AST.
-        if (ParserDirectives().IsMatch(text))
+        if (MayDiscoverFromText(text))
         {
             return null;
         }
@@ -30,6 +30,8 @@ internal static partial class AutomaticWatchExpression
         }
         return GetSingleExpression(statement);
     }
+
+    internal static bool MayDiscoverFromText(string text) => ParserDirectives().IsMatch(text);
 
     [GeneratedRegex(@"\b(?:using|configuration)\b|#\s*requires\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ParserDirectives();

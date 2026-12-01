@@ -9,6 +9,39 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerLocalStructureCaptureTests
 {
     [Fact]
+    public void WatchPathsRoundTripLiteralKeysAndDoNotInferAnAddressFromDisplayText()
+    {
+        var bag = new PSObject();
+        var map = new OrderedDictionary(StringComparer.Ordinal)
+        {
+            ["O'Brien"] = "upper",
+            ["o'Brien"] = "lower",
+            ["relay'; Get-Date; '"] = "literal text",
+            ["configuration"] = "cannot parse passively",
+        };
+        bag.Properties.Add(new PSNoteProperty("Relay map", new object[] { map }));
+        bag.Properties.Add(new PSScriptProperty("Computed", ScriptBlock.Create("throw 'must not call'")));
+        var capture = new DebuggerLocalStructureCapture().Capture(bag)!;
+        var entries = Assert.Single(capture.Members[0].Children).Children;
+        Assert.Equal(".'Relay map'[0]['O''Brien']", entries[0].WatchSuffix);
+        foreach (var (entry, value) in entries.Take(3).Zip(new[] { "upper", "lower", "literal text" }))
+        {
+            var parsed = AutomaticWatchExpression.Parse("$bag" + entry.WatchSuffix);
+            Assert.NotNull(parsed);
+            var result = AutomaticWatchExpression.Read(parsed, (VariablePath path, out object? target) =>
+            {
+                Assert.Equal("bag", path.UserPath);
+                target = bag;
+                return true;
+            });
+            Assert.Equal(value, result.DisplayValue);
+            Assert.False(result.RequiresExplicitEvaluation);
+        }
+        Assert.Null(entries[3].WatchSuffix);
+        Assert.Null(capture.Members[1].WatchSuffix);
+    }
+
+    [Fact]
     public void ReadsStoredMembersWithoutInvokingGettersOrFormatting()
     {
         var probe = new ThrowingProbe();

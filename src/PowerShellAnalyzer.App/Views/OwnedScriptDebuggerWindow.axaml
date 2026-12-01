@@ -39,6 +39,8 @@
           <Border Background="#0D121A" BorderBrush="#273446" BorderThickness="1" CornerRadius="4" Padding="2">
             <TreeView x:Name="OwnedDebugCapturedMembers" Classes="compact-tree" MaxHeight="168"
                       AutomationProperties.Name="Captured local members"
+                      AutomationProperties.HelpText="Ctrl or Cmd+C copies the selected preview. Add to Watch or Pin tracks a stored value."
+                      SelectionChanged="OnOwnedLocalMemberSelectionChanged"
                       ItemsSource="{Binding Structure.Members}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
               <TreeView.Resources>
                 <x:Double x:Key="TreeViewItemIndent">10</x:Double>
@@ -56,8 +58,17 @@
               </TreeView.ItemTemplate>
             </TreeView>
           </Border>
-          <TextBlock Text="Read-only snapshot. Ctrl/Cmd+C copies the selected preview."
-                     Foreground="#A2B5CC" FontSize="10" TextWrapping="Wrap"/>
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+            <TextBlock Text="Read-only snapshot" Foreground="#A2B5CC" FontSize="10" VerticalAlignment="Center"
+                       ToolTip.Tip="Ctrl/Cmd+C copies the selected preview."/>
+            <Button Grid.Column="1" x:Name="OwnedDebugAddLocalMemberWatch" Classes="workbench toolbar"
+                    Content="Add to Watch" Padding="5,1" IsEnabled="False" Click="OnOwnedLocalMemberWatchClick"
+                    ToolTip.Tip="Track the selected stored member without evaluating it."/>
+            <Button Grid.Column="2" x:Name="OwnedDebugPinLocalMemberWatch" Classes="workbench toolbar"
+                    Content="Pin" Padding="5,1" IsEnabled="False" Click="OnOwnedLocalMemberWatchClick"
+                    AutomationProperties.Name="Pin captured member in Watch"
+                    ToolTip.Tip="Track this member and keep its latest capture when a frame is no longer available."/>
+          </Grid>
         </StackPanel>
         <TextBlock Text="{Binding ChangeDescription}" Foreground="#F4C97A" FontSize="11"
                    IsVisible="{Binding HasChange}"/>
