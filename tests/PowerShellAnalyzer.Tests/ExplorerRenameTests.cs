@@ -97,7 +97,8 @@ public sealed class ExplorerRenameTests
         input.SelectAll();
         dialog.KeyTextInput("Deployment Dashboard.ps1");
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "explorer-rename-file-modal.png", shell.ContentRoot)));
-        Press(dialog, Key.Enter, PhysicalKey.Enter);
+        // A successful submit can dispose the headless window before key release.
+        dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         var renamedFile = Path.Combine(files.Root, "Runbooks", "Deployment Dashboard.ps1");
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedFileExplorerItem?.FullPath == renamedFile);
         Assert.False(File.Exists(files.Script));
@@ -118,7 +119,7 @@ public sealed class ExplorerRenameTests
         var second = await FindDialog();
         Assert.Equal("Runbooks", second.FindControl<TextBox>("ScriptName")!.SelectedText);
         second.KeyTextInput("Release Tasks");
-        Press(second, Key.Enter, PhysicalKey.Enter);
+        second.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         var nextFolder = Path.Combine(files.Root, "Release Tasks");
         var movedFile = Path.Combine(nextFolder, Path.GetFileName(renamedFile));
         await UiTestHost.WaitForAsync(() => !second.IsVisible && vm.SelectedFileExplorerItem?.FullPath == nextFolder);
