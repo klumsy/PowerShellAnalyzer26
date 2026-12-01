@@ -18,7 +18,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
 
     // The public parser runs symbol resolution over the entire buffer, not just the caret expression.
     // Be conservative about assembly-qualified type syntax; comments can split the tokens.
-    internal static bool MayProbeAssembly(string source)
+    internal static bool MayProbeAssembly(string source, bool allowUnqualifiedTypeLists = false)
     {
         if (!source.Contains(',') || !source.Contains('['))
         {
@@ -30,6 +30,10 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         {
             switch (source[index])
             {
+                case '[' when allowUnqualifiedTypeLists && typeDepth == 0 &&
+                    UnqualifiedTypeLiteral.TryFindEnd(source.AsSpan(index), out var end):
+                    index += end;
+                    break;
                 case '[':
                     typeDepth++;
                     break;

@@ -113,6 +113,59 @@ public sealed class PausedEditorMemberOverlayUiTests
     }, receiver);
 
     [AvaloniaTheory]
+    [InlineData("[System.DayOfWeek]::", "Friday", "Fri", "", CompletionKind.Property)]
+    [InlineData("[System.Console]::", "CancelKeyPress", "CancelKeyP", "", CompletionKind.Property)]
+    [InlineData("[string]::", "Empty", "", "", CompletionKind.Property)]
+    [InlineData("[Math]::", "Pow", "Po", "(2, 3)", CompletionKind.Method)]
+    [InlineData("[System.Collections.Generic.List[int]]::", "new", "ne", "(2)", CompletionKind.Method)]
+    [InlineData("[System.Collections.Generic.Dictionary[string, int]]::", "new", "ne", "(2)", CompletionKind.Method)]
+    public Task CtrlSpaceCompletesStaticMembersWithoutRunningTheStatement(string receiver, string member, string prefix,
+        string arguments, CompletionKind kind) => WithStoppedEditorAsync(async ui =>
+    {
+        var window = ui.Shell.Window;
+        var start = ui.PlaceMemberCaret(member);
+        ui.Editor.Select(start, member.Length);
+        if (prefix.Length == 0)
+        {
+            Press(window, Key.Back, PhysicalKey.Backspace);
+        }
+        else
+        {
+            window.KeyTextInput(prefix);
+        }
+        var suffix = arguments + Comment;
+        var draft = SourceWithMember(prefix, receiver, suffix);
+        ui.AssertEditorState(draft, start + prefix.Length, dirty: true);
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => ui.View.IsCompletionWindowOpen);
+
+        var completionText = kind == CompletionKind.Method ? member + "(" : member;
+        var choices = ui.View.VisibleCompletionItems.ToArray();
+        var index = Array.IndexOf(choices, completionText);
+        Assert.True(index >= 0, $"Expected {completionText} in {string.Join(", ", choices)}.");
+        for (var i = 0; i < index; i++)
+        {
+            Press(window, Key.Down, PhysicalKey.ArrowDown);
+        }
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        var item = Assert.IsType<CompletionSuggestionViewModel>(details.DataContext).Item;
+        Assert.Equal((completionText, kind, start, prefix.Length),
+            (item.CompletionText, item.Kind, item.ReplacementIndex, item.ReplacementLength));
+        ui.AssertStillParked();
+        if (receiver == "[Math]::" &&
+            Environment.GetEnvironmentVariable("PSA_PAUSED_STATIC_ARTIFACT_ROOT") is { Length: > 0 } artifactRoot)
+        {
+            await UiTestHost.CaptureAsync(window, "paused-static-member-completion.png", artifactRoot);
+        }
+
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        ui.AssertNoPopup();
+        ui.AssertEditorState(SourceWithMember(member, receiver, suffix), start + completionText.Length, dirty: true);
+        ui.AssertStillParked();
+        await ui.AssertSavedBytesAsync();
+    }, receiver, member, arguments + Comment);
+
+    [AvaloniaTheory]
     [InlineData(EarlierCode, "$psaOverlayValue = $null", SavedPrefix)]
     [InlineData(EarlierCode, "$psaOverlayValue = $null", DirtyPrefix)]
     [InlineData(LaterCode, "Write-Output 'different code after the stop'", SavedPrefix)]
@@ -148,10 +201,11 @@ public sealed class PausedEditorMemberOverlayUiTests
             await ui.AssertSavedBytesAsync();
         });
 
-    private static async Task WithStoppedEditorAsync(Func<StoppedEditor, Task> test, string receiver = Receiver)
+    private static async Task WithStoppedEditorAsync(Func<StoppedEditor, Task> test, string receiver = Receiver,
+        string savedMember = SavedPrefix, string suffix = Comment)
     {
         var token = TestContext.Current.CancellationToken;
-        var source = SourceWithMember(SavedPrefix, receiver);
+        var source = SourceWithMember(savedMember, receiver, suffix);
         var directory = Directory.CreateTempSubdirectory("psa-paused-editor-member-overlay-");
         try
         {
@@ -195,7 +249,7 @@ public sealed class PausedEditorMemberOverlayUiTests
             command.Text = ConsoleDraft;
             command.CaretIndex = ConsoleCaret;
             await test(new(shell, runspace, document, view, editor, command, stop, frame,
-                runspace.ConsoleTranscript, path, bytes, receiver));
+                runspace.ConsoleTranscript, path, bytes, receiver, suffix));
         }
         finally
         {
@@ -203,13 +257,17 @@ public sealed class PausedEditorMemberOverlayUiTests
         }
     }
 
-    private static string SourceWithMember(string member, string receiver = Receiver)
+    private static string SourceWithMember(string member, string receiver = Receiver, string suffix = Comment)
     {
+        var result = Source.Replace(Receiver + SavedPrefix + Comment, receiver + member + suffix, StringComparison.Ordinal);
+        if (receiver.StartsWith('['))
+        {
+            return result;
+        }
         var assignment = receiver.StartsWith("${", StringComparison.Ordinal)
             ? receiver[..(receiver.IndexOf('}') + 1)]
             : receiver[..^1];
-        return Source.Replace(EarlierCode, assignment + " = $value", StringComparison.Ordinal)
-            .Replace(Receiver + SavedPrefix + Comment, receiver + member + Comment, StringComparison.Ordinal);
+        return result.Replace(EarlierCode, assignment + " = $value", StringComparison.Ordinal);
     }
 
     private static void Press(Window window, Key key, PhysicalKey physicalKey,
@@ -221,12 +279,13 @@ public sealed class PausedEditorMemberOverlayUiTests
 
     private sealed record StoppedEditor(UiShellHandle Shell, RunspaceTabViewModel Runspace, DocumentTabViewModel Document,
         DocumentEditorView View, TextEditor Editor, TextBox Command, DebugStopInfo Stop,
-        DebuggerCallStackFrameViewModel Frame, string Transcript, string Path, byte[] SavedBytes, string ReceiverSyntax)
+        DebuggerCallStackFrameViewModel Frame, string Transcript, string Path, byte[] SavedBytes, string ReceiverSyntax,
+        string MemberSuffix)
     {
         public int PlaceMemberCaret(string prefix)
         {
             var line = Editor.Document.GetLineByNumber(StopLine);
-            Assert.Equal("    " + ReceiverSyntax + prefix + Comment, Editor.Document.GetText(line.Offset, line.Length));
+            Assert.Equal("    " + ReceiverSyntax + prefix + MemberSuffix, Editor.Document.GetText(line.Offset, line.Length));
             var start = line.Offset + 4 + ReceiverSyntax.Length;
             Editor.CaretOffset = start + prefix.Length;
             Assert.True(View.FocusEditor());

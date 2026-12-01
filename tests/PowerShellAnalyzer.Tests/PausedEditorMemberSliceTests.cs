@@ -57,6 +57,31 @@ public sealed class PausedEditorMemberSliceTests
     }
 
     [Theory]
+    [InlineData("[string]::", "Join")]
+    [InlineData("[System.Console]::", "CancelKeyPress")]
+    [InlineData("[System.Collections.Generic.Dictionary[string, int[]]]::", "new")]
+    [InlineData("[int[,]]::", "new")]
+    public void ProjectsOnlyTheMemberOnALiteralStaticReceiver(string receiver, string member)
+    {
+        var frozen = receiver + member + " # keep";
+        var caret = receiver.Length + member.Length;
+        var original = Assert.IsType<PausedEditorMemberSlice>(PausedEditorMemberSlice.TryCreate(frozen, caret, 1, 1));
+        Assert.Null(original.ReceiverName);
+        Assert.Equal((0, receiver.Length, caret), (original.ReceiverStart, original.MemberStart, original.MemberEnd));
+
+        var draft = receiver + " # keep";
+        var edited = Assert.IsType<PausedEditorMemberSlice>(
+            PausedEditorMemberSlice.TryCreateOverlay(frozen, draft, receiver.Length, 1, 1));
+        Assert.Equal((receiver.Length, receiver.Length), (edited.MemberStart, edited.MemberEnd));
+        Assert.Null(PausedEditorMemberSlice.TryCreateOverlay(frozen, draft.Replace("keep", "changed", StringComparison.Ordinal),
+            receiver.Length, 1, 1));
+        Assert.Null(PausedEditorMemberSlice.TryCreateOverlay(frozen, "[object]::" + member + " # keep",
+            "[object]::".Length, 1, 1));
+        Assert.Null(PausedEditorMemberSlice.TryCreateOverlay(frozen, receiver[..^1] + member + " # keep",
+            receiver.Length - 1, 1, 1));
+    }
+
+    [Theory]
     [InlineData("$value^.In", 1, 1)]
     [InlineData("$value.In ^# keep", 1, 1)]
     [InlineData("$value.In # ke^ep", 1, 1)]
@@ -72,7 +97,16 @@ public sealed class PausedEditorMemberSliceTests
     [InlineData("$value[0].I^n", 1, 1)]
     [InlineData("(Get-Thing).I^n", 1, 1)]
     [InlineData("$(Get-Thing).I^n", 1, 1)]
-    [InlineData("[string]::Jo^in", 1, 1)]
+    [InlineData("$type::Jo^in", 1, 1)]
+    [InlineData("([string])::Jo^in", 1, 1)]
+    [InlineData("[string]::'Jo^in'", 1, 1)]
+    [InlineData("[string]::<# keep #>Jo^in", 1, 1)]
+    [InlineData("[System.String, System.Private.CoreLib]::Jo^in", 1, 1)]
+    [InlineData("[System.Collections.Generic.List[[System.String, System.Private.CoreLib]]]::ne^w", 1, 1)]
+    [InlineData("[System.Collections.Generic.Dictionary[string, int[]], Unknown.Assembly]::ne^w", 1, 1)]
+    [InlineData("[int[,], Unknown.Assembly]::ne^w", 1, 1)]
+    [InlineData("[string, Unknown.Assembly]; [string]::Jo^in", 1, 29)]
+    [InlineData("[string]::Jo^in; [string, Unknown.Assembly]", 1, 1)]
     [InlineData("${value?}.I^n", 1, 1)]
     [InlineData("$value?.I^n", 1, 1)]
     [InlineData("${va`lue}?.I^n", 1, 1)]

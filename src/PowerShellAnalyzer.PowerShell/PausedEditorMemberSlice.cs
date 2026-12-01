@@ -4,15 +4,15 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal sealed class PausedEditorMemberSlice
 {
-    private PausedEditorMemberSlice(VariableExpressionAst receiver, int memberStart, int memberEnd)
+    private PausedEditorMemberSlice(ExpressionAst receiver, int memberStart, int memberEnd)
     {
-        ReceiverName = receiver.VariablePath.UserPath;
+        ReceiverName = (receiver as VariableExpressionAst)?.VariablePath.UserPath;
         ReceiverStart = receiver.Extent.StartOffset;
         MemberStart = memberStart;
         MemberEnd = memberEnd;
     }
 
-    internal string ReceiverName { get; }
+    internal string? ReceiverName { get; }
     internal int ReceiverStart { get; }
     internal int MemberStart { get; }
     internal int MemberEnd { get; }
@@ -46,7 +46,7 @@ internal sealed class PausedEditorMemberSlice
         var lengthDelta = editorText.Length - frozenSource.Length;
         foreach (var (receiver, start, frozenEnd) in FindSlots(frozenSource, line, column))
         {
-            // The entire length change must fit in this slot, leaving the dot and all other text intact.
+            // The entire length change must fit in this slot, leaving the operator and all other text intact.
             var draftEnd = frozenEnd + lengthDelta;
             if (caret < start || caret > draftEnd ||
                 !editorText.AsSpan(0, start).SequenceEqual(frozenSource.AsSpan(0, start)) ||
@@ -72,11 +72,13 @@ internal sealed class PausedEditorMemberSlice
         return match;
     }
 
-    private static IEnumerable<(VariableExpressionAst Receiver, int Start, int End)> FindSlots(string source, int line, int column)
+    private static IEnumerable<(ExpressionAst Receiver, int Start, int End)> FindSlots(string source, int line, int column)
     {
         if (line < 1 || column < 1 ||
             source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
-            CommandSignatureContext.ParseWithoutDiscovery(source, out _, out var errors) is not { } script || errors.Length != 0)
+            CommandSignatureContext.MayDiscoverFromKeyword(source) ||
+            CommandSignatureContext.MayProbeAssembly(source, allowUnqualifiedTypeLists: true) ||
+            CommandSignatureContext.ParseWithIsolatedDynamicKeywords(source, out _, out var errors) is not { } script || errors.Length != 0)
         {
             yield break;
         }
@@ -85,10 +87,9 @@ internal sealed class PausedEditorMemberSlice
         {
             if (node is not MemberExpressionAst
                 {
-                    Static: false, NullConditional: var nullConditional,
-                    Expression: VariableExpressionAst { Splatted: false } receiver,
+                    Expression: var receiver,
                     Member: StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } member
-                } ||
+                } access ||
                 GetStatement(node) is not { StartLineNumber: var startLine, StartColumnNumber: var startColumn } ||
                 startLine != line || startColumn != column)
             {
@@ -96,9 +97,16 @@ internal sealed class PausedEditorMemberSlice
             }
 
             // The AST must agree with the exact receiver and operator spelling, including braces.
-            var memberOperator = nullConditional ? "?." : ".";
+            var memberOperator = access switch
+            {
+                { Static: false, Expression: VariableExpressionAst { Splatted: false } variable }
+                    when IsLiteralLocalReceiver(variable) => access.NullConditional ? "?." : ".",
+                { Static: true, NullConditional: false, Expression: TypeExpressionAst type }
+                    when SignatureMetadataSafety.IsUnqualifiedType(type.TypeName) => "::",
+                _ => null
+            };
             var memberText = member.Extent.Text.AsSpan();
-            if (IsLiteralLocalReceiver(receiver) && member.Extent.StartOffset == receiver.Extent.EndOffset + memberOperator.Length &&
+            if (memberOperator is not null && member.Extent.StartOffset == receiver.Extent.EndOffset + memberOperator.Length &&
                 source.AsSpan(receiver.Extent.EndOffset, memberOperator.Length).SequenceEqual(memberOperator) &&
                 CommandSignatureContext.IsBareName(memberText) && memberText.SequenceEqual(member.Value))
             {

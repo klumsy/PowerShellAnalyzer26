@@ -111,7 +111,7 @@ internal static class SignatureMetadataSafety
         _ => false
     };
 
-    private static bool IsUnqualifiedType(ITypeName name) => string.IsNullOrEmpty(name.AssemblyName) && name switch
+    internal static bool IsUnqualifiedType(ITypeName name) => string.IsNullOrEmpty(name.AssemblyName) && name switch
     {
         ArrayTypeName array => IsUnqualifiedType(array.ElementType),
         GenericTypeName generic => IsUnqualifiedType(generic.TypeName) && generic.GenericArguments.All(IsUnqualifiedType),

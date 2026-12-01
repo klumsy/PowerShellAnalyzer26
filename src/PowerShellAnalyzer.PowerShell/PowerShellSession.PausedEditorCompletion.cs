@@ -33,7 +33,7 @@ public sealed partial class PowerShellSession
         var fragment = editorText[slice.ReceiverStart..slice.MemberEnd];
         var cursor = caretOffset - slice.ReceiverStart;
         var memberStart = slice.MemberStart - slice.ReceiverStart;
-        var receiver = new VariablePath(slice.ReceiverName);
+        var receiver = slice.ReceiverName is { } name ? new VariablePath(name) : null;
         Task<IReadOnlyList<CompletionItem>>? request;
         lock (_debugSync)
         {
@@ -44,7 +44,8 @@ public sealed partial class PowerShellSession
 
             revision = ++_pausedSignatureRevision;
             request = TryQueueDebuggerOperation<IReadOnlyList<CompletionItem>>(
-                () => IsCurrent() && TryReadStoredWatchVariable(receiver, frameIndex: 0, out var value) && value is not null
+                () => IsCurrent() &&
+                    (receiver is null || TryReadStoredWatchVariable(receiver, frameIndex: 0, out var value) && value is not null)
                     ? CompleteFragment() : [],
                 cancellationToken, expectedStopId: stop.StopId, onRetired: static () => []);
         }
@@ -70,7 +71,7 @@ public sealed partial class PowerShellSession
 
         IReadOnlyList<CompletionItem> CompleteFragment()
         {
-            // TabExpansion2 receives just the admitted variable/member expression, never the source file.
+            // TabExpansion2 receives just the admitted member expression, never the source file.
             cancellationToken.ThrowIfCancellationRequested();
             return CompleteInDebugger(fragment, cursor, cancellationToken)
                 .Where(item => item.Kind is CompletionKind.Property or CompletionKind.Method &&
