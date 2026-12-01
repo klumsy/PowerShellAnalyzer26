@@ -6,6 +6,28 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class TreeDataGridColumnLayoutTests
 {
+    [Fact]
+    public void BatchWidthsInvalidateOnceAfterAllActualWidthsAreCommitted()
+    {
+        var columns = new ColumnList<string> { new TextColumn<string, string>("Left", value => value),
+            new TextColumn<string, string>("Right", value => value) };
+        columns.ViewportChanged(new Rect(0, 0, 300, 160));
+        var notifications = 0;
+        columns.LayoutInvalidated += (_, _) =>
+        {
+            notifications++;
+            Assert.Equal(168, columns[0].ActualWidth);
+            Assert.Equal(126, columns[1].ActualWidth);
+        };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => columns.SetColumnWidths([(0, new(168)), (2, new(126))]));
+        Assert.Equal(0, notifications);
+        Assert.NotEqual(new GridLength(168), columns[0].Width);
+        columns.SetColumnWidths([(0, new(168)), (1, new(126))]);
+        columns.SetColumnWidths([(0, new(168)), (1, new(126))]);
+        Assert.Equal(1, notifications);
+    }
+
     [Theory]
     [InlineData(254, 98, false)]
     [InlineData(242, 96, false)]

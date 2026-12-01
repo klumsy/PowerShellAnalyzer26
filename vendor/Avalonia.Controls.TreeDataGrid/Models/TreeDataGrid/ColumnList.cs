@@ -100,6 +100,32 @@ namespace Avalonia.Controls.Models.TreeDataGrid
             }
         }
 
+        /// <summary>
+        /// Applies a set of widths before recalculating the column layout once.
+        /// </summary>
+        public void SetColumnWidths(IReadOnlyList<(int Index, GridLength Width)> widths)
+        {
+            foreach (var (index, _) in widths)
+            {
+                if ((uint)index >= (uint)Count)
+                    throw new ArgumentOutOfRangeException(nameof(widths));
+            }
+
+            var changed = false;
+            foreach (var (index, width) in widths)
+            {
+                var column = (IUpdateColumnLayout)this[index];
+                if (column.Width != width)
+                {
+                    column.SetWidth(width);
+                    changed = true;
+                }
+            }
+
+            if (changed)
+                UpdateColumnSizes(forceInvalidate: true);
+        }
+
         public void ViewportChanged(Rect viewport)
         {
             if (_viewportWidth != viewport.Width)
@@ -113,7 +139,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
         IColumn IReadOnlyList<IColumn>.this[int index] => this[index];
         IEnumerator<IColumn> IEnumerable<IColumn>.GetEnumerator() => GetEnumerator();
 
-        private void UpdateColumnSizes()
+        private void UpdateColumnSizes(bool forceInvalidate = false)
         {
             var totalStars = 0.0;
             var availableSpace = _viewportWidth;
@@ -188,7 +214,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
                 }
             }
 
-            if (invalidated)
+            if (invalidated || forceInvalidate)
                 LayoutInvalidated?.Invoke(this, EventArgs.Empty);
         }
 

@@ -102,8 +102,11 @@ public partial class RunspaceWorkspaceView
         var history = runspace.ResultHistory;
         var fitSource = runspace.GroupedResultsTreeSource;
         var fitColumns = (IColumns?)fitSource?.Columns;
-        var fitColumn = activeColumn is not null ? fitColumns?.FirstOrDefault(column => Equals(column.Tag, activeColumn)) : null;
-        var fitWidth = fitColumn?.Width;
+        var fitTargets = fitColumns?.Select((column, index) => (Column: column, Index: index))
+            .Where(item => item.Column.Tag is string && (item.Column.CanUserResize ?? grid.CanUserResizeColumns))
+            .Select(item => new GroupedColumnFitTarget(item.Index, item.Column, (string)item.Column.Tag!, item.Column.Width))
+            .ToArray() ?? [];
+        var fitActive = fitTargets.Where(target => target.Key == activeColumn).ToArray();
         var fitContext = _resultHeaderFocusRequest;
         var menu = new ContextMenu
         {
@@ -114,7 +117,11 @@ public partial class RunspaceWorkspaceView
         var moveRight = CreateMoveAction("Move Column Right", right: true);
         var resetOrder = new MenuItem { Header = "Reset Column Order", StaysOpenOnClick = true };
         var fit = new MenuItem { Header = "Fit to Captured Values", StaysOpenOnClick = true };
+        var fitAll = new MenuItem { Header = "Fit Visible Columns", StaysOpenOnClick = true };
+        var resetWidths = new MenuItem { Header = "Reset Visible Column Widths", StaysOpenOnClick = true };
         menu.Items.Add(fit);
+        menu.Items.Add(fitAll);
+        menu.Items.Add(resetWidths);
         menu.Items.Add(new Separator());
         var choices = new List<(string Name, MenuItem Item)>();
         foreach (var name in names)
@@ -154,13 +161,19 @@ public partial class RunspaceWorkspaceView
         };
         menu.Items.Add(restore);
         menu.Items.Add(new Separator());
-        fit.Click += async (_, _) =>
+        fit.Click += async (_, _) => await FitAsync(fitActive);
+        fitAll.Click += async (_, _) => await FitAsync(fitTargets);
+        resetWidths.Click += (_, _) =>
         {
-            if (menu.IsOpen && IsCurrent() && CanFit() && fitSource is not null && fitColumn is not null &&
-                activeColumn is not null && fitWidth is { } expectedWidth)
+            if (menu.IsOpen && IsCurrent() && CanFit(fitTargets) && fitSource is not null)
             {
                 menu.Close();
-                await FitGroupedColumnAsync(runspace, history, fitSource, fitColumn, activeColumn, expectedWidth);
+                ++_capturedColumnFitRequest;
+                if (IsCurrent() && CanFit(fitTargets))
+                {
+                    fitSource.Columns.SetColumnWidths(fitTargets.Select(target =>
+                        (target.Index, RunspaceTabViewModel.DefaultResultColumnWidth(false, target.Index))).ToArray());
+                }
             }
         };
         menu.Items.Add(moveLeft);
@@ -214,11 +227,27 @@ public partial class RunspaceWorkspaceView
             moveLeft.IsEnabled = activeColumn is not null && GetAdjacentGroupedColumn(runspace, activeColumn, right: false) is not null;
             moveRight.IsEnabled = activeColumn is not null && GetAdjacentGroupedColumn(runspace, activeColumn, right: true) is not null;
             resetOrder.IsEnabled = runspace.HasGroupedResultColumnOrder;
-            fit.IsEnabled = CanFit();
+            fit.IsEnabled = CanFit(fitActive);
+            fitAll.IsEnabled = CanFit(fitTargets);
+            resetWidths.IsEnabled = fitAll.IsEnabled && fitTargets.Any(target =>
+                target.Width != RunspaceTabViewModel.DefaultResultColumnWidth(false, target.Index));
         }
 
-        bool CanFit() => fitContext == _resultHeaderFocusRequest && !runspace.IsBusy && runspace.VisibleResultRows.Count > 0 && fitColumn is not null &&
-            fitWidth == fitColumn.Width && (fitColumn.CanUserResize ?? grid.CanUserResizeColumns) && ReferenceEquals(grid.Source, fitSource);
+        bool CanFit(GroupedColumnFitTarget[] targets) => fitContext == _resultHeaderFocusRequest && !runspace.IsBusy &&
+            runspace.VisibleResultRows.Count > 0 && ReferenceEquals(grid.Source, fitSource) && fitColumns is not null &&
+            targets.Length > 0 && targets.All(target => target.IsCurrent(fitColumns));
+
+        async Task FitAsync(GroupedColumnFitTarget[] targets)
+        {
+            if (menu.IsOpen && IsCurrent() && CanFit(targets) && fitSource is not null)
+            {
+                menu.Close();
+                if (IsCurrent() && CanFit(targets))
+                {
+                    await FitGroupedColumnsAsync(runspace, history, fitSource, targets);
+                }
+            }
+        }
 
         MenuItem CreateMoveAction(string caption, bool right)
         {

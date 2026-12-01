@@ -17,6 +17,109 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ResultsCapturedColumnFitUiTests
 {
     [AvaloniaFact]
+    public async Task FitAndResetVisibleWidthsPreserveTheGroupedCaptureAndHiddenPreference()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = 640;
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        owner.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        owner.CommandText = """
+            [pscustomobject]@{ Station='North'; Report='Ready'; Reading='12 V'; Hidden='north note' }
+            [pscustomobject]@{ Station='South'; Report='Night watch requires a replacement amplifier'; Reading='28 V'; Hidden='south note' }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.VisibleResultRows.Count == 2);
+        owner.SetResultGroupingKeys(["Station"]);
+        var columns = owner.GroupedResultsTreeSource!.Columns;
+        var hidden = new GridLength(221);
+        columns.SetColumnWidth(Enumerable.Range(0, columns.Count).Single(i => Equals(columns[i].Tag, "Hidden")), hidden);
+        vm.SetGroupedResultColumnVisible(owner, "Hidden", false);
+        var source = owner.GroupedResultsTreeSource!;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.Source, source) && grid.IsEffectivelyVisible && grid.Bounds.Width > 0);
+        source.Expand(new IndexPath(0));
+        source.RowSelection!.SelectedIndex = new IndexPath(0, 0);
+        var selected = source.RowSelection.SelectedItem;
+        var inspection = owner.SelectedInspectorTarget;
+        var order = Columns().Select(column => column.Tag).ToArray();
+        var fit = await OpenFitAsync(window, grid, "Station", keyboard: true, label: "Fit Visible Columns");
+        Click(fit);
+        await UiTestHost.WaitForAsync(() => Columns().All(column => column.Width.IsAbsolute && double.IsFinite(column.ActualWidth)));
+        Assert.Contains(Columns(), column => Equals(column.Tag, "Report") && column.Width.Value is > 195 and < 480);
+        Assert.True(Columns().Sum(column => column.ActualWidth) > grid.Bounds.Width);
+        AssertPreserved();
+
+        window.Width = 1120;
+        await UiTestHost.WaitForAsync(() => window.ClientSize.Width >= 1100);
+        source.Expand(new IndexPath(1));
+        var reportIndex = Enumerable.Range(0, Columns().Count).Single(i => Equals(Columns()[i].Tag, "Report"));
+        TextBlock? longReport = null;
+        await UiTestHost.WaitForAsync(() => (longReport = grid.GetVisualDescendants().OfType<TreeDataGridRow>()
+            .FirstOrDefault(row => row.Model is ResultTreeNodeViewModel { Row: { } result } && result["Station"] == "South")?
+            .TryGetCell(reportIndex)?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(text => text.IsEffectivelyVisible))
+            is { Bounds.Width: > 0 });
+        Assert.False(Assert.Single(longReport!.TextLayout.TextLines).HasCollapsed);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-fit-visible-columns.png", shell.ContentRoot)));
+        source.Collapse(new IndexPath(1));
+        var reset = await OpenFitAsync(window, grid, "Station", keyboard: false, label: "Reset Visible Column Widths");
+        Click(reset);
+        await UiTestHost.WaitForAsync(() => Columns().All(column => column.Width.IsStar));
+        AssertPreserved();
+        vm.SetGroupedResultColumnVisible(owner, "Hidden", true);
+        await UiTestHost.WaitForAsync(() => Columns().Any(column => Equals(column.Tag, "Hidden")));
+        Assert.Equal(hidden, Columns().Single(column => Equals(column.Tag, "Hidden")).Width);
+
+        IColumns Columns() => grid.Source!.Columns;
+
+        void AssertPreserved()
+        {
+            Assert.Same(source, grid.Source);
+            Assert.Same(selected, source.RowSelection.SelectedItem);
+            Assert.Same(inspection, owner.SelectedInspectorTarget);
+            Assert.False(source.Items.Skip(1).Single().IsGroupExpanded);
+            Assert.Equal(order, Columns().Select(column => column.Tag));
+            Assert.DoesNotContain(Columns(), column => Equals(column.Tag, "Hidden"));
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task FitBatchYieldsByCellsEvenWithFewerThanThirtyTwoRowsAndHonorsManualResize()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        owner.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        owner.CommandText = """
+            1..16 | ForEach-Object { [pscustomobject]@{ Note="Reading $_"; Score=$_ } }
+            [pscustomobject]@{ Note='The final relay requires a replacement amplifier before the morning pass'; Score=17 }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.VisibleResultRows.Count == 17);
+        owner.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.Source, owner.GroupedResultsTreeSource));
+        var columns = grid.Source!.Columns;
+        var score = Enumerable.Range(0, columns.Count).Single(i => Equals(columns[i].Tag, "Score"));
+        var note = columns.Single(column => Equals(column.Tag, "Note"));
+        var fit = await OpenFitAsync(shell.Window, grid, "Note", keyboard: true, label: "Fit Visible Columns");
+        fit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.True(note.Width.IsStar);
+        var manual = new GridLength(181);
+        columns.SetColumnWidth(score, manual);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert.Equal(manual, columns[score].Width);
+        Assert.All(columns.Where(column => !ReferenceEquals(column, columns[score])), column => Assert.True(column.Width.IsStar));
+        Click(await OpenFitAsync(shell.Window, grid, "Note", keyboard: true, label: "Fit Visible Columns"));
+        await UiTestHost.WaitForAsync(() => note.Width.IsAbsolute);
+        Assert.InRange(note.Width.Value, 240, 479);
+    }
+
+    [AvaloniaFact]
     public async Task FitsAFoldedValueWithoutChangingTheSourceSelectionOrExecution()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -137,7 +240,8 @@ public sealed class ResultsCapturedColumnFitUiTests
         Assert.Same(source, grid.Source);
     }
 
-    private static async Task<MenuItem> OpenFitAsync(Window window, TreeDataGrid grid, string key, bool keyboard)
+    private static async Task<MenuItem> OpenFitAsync(Window window, TreeDataGrid grid, string key, bool keyboard,
+        string label = "Fit to Captured Values")
     {
         var current = grid.Source!;
         var index = Enumerable.Range(0, current.Columns.Count).Single(i => Equals(current.Columns[i].Tag, key));
@@ -156,7 +260,7 @@ public sealed class ResultsCapturedColumnFitUiTests
         }
         MenuItem? action = null;
         await UiTestHost.WaitForAsync(() => grid.ContextMenu is { IsOpen: true } menu &&
-            (action = menu.Items.OfType<MenuItem>().SingleOrDefault(item => Equals(item.Header, "Fit to Captured Values"))) is
+            (action = menu.Items.OfType<MenuItem>().SingleOrDefault(item => Equals(item.Header, label))) is
                 { Bounds.Width: > 0, IsEnabled: true });
         return action!;
     }
