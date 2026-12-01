@@ -40,6 +40,14 @@ public partial class OwnedScriptDebuggerWindow
     private void OnPinWatchClick(object? sender, RoutedEventArgs e) => _debuggerOwner?.ToggleWatchPin();
     private void OnRemoveWatchClick(object? sender, RoutedEventArgs e) => _debuggerOwner?.RemoveSelectedWatch();
 
+    private async void OnEvaluateAllWatchesClick(object? sender, RoutedEventArgs e)
+    {
+        if (_debuggerOwner is { } owner)
+        {
+            await owner.EvaluateAllWatchesAsync();
+        }
+    }
+
     private async void OnEvaluateWatchClick(object? sender, RoutedEventArgs e)
     {
         if (_debuggerOwner is { } owner)

@@ -24,9 +24,13 @@ public sealed partial class OwnedScriptDebuggerViewModel
         get => _isWatchPaneOpen;
         set
         {
-            if (SetProperty(ref _isWatchPaneOpen, value) && !value)
+            if (SetProperty(ref _isWatchPaneOpen, value))
             {
-                CancelWatchEdit();
+                if (!value)
+                {
+                    CancelWatchEdit();
+                }
+                OnPropertyChanged(nameof(CanEvaluateAllWatches));
             }
         }
     }
@@ -64,12 +68,16 @@ public sealed partial class OwnedScriptDebuggerViewModel
         (IsEditingWatch || Watches.Count < WatchLimit || Watches.Any(row => row.Expression == WatchExpression.Trim()));
     public bool HasSelectedWatch => SelectedWatch is not null;
     public bool CanEvaluateWatch => !IsEditingWatch && CanResume && SelectedWatch is { IsEnabled: true } && GetWatchContext() is not null;
+    public bool CanEvaluateAllWatches => IsWatchPaneOpen && !IsEditingWatch && CanResume && PendingHostPrompt is null &&
+        GetWatchContext() is not null && Watches.Any(static row => row.IsEnabled);
     public bool CanInterruptWatch => !_closing && _watchEvaluation is { InterruptPending: false, InterruptAccepted: false } evaluation &&
         StopId == evaluation.Context.Frame.StopId && ReferenceEquals(_invocation, evaluation.Context.Invocation);
     public bool CanInvokeWatchAction => CanEvaluateWatch || CanInterruptWatch;
     public string WatchActionLabel => _watchBusy ? "Cancel Eval" : "Eval";
     public string WatchActionName => _watchBusy ? "Cancel watch evaluation" : "Evaluate selected watch";
-    public string WatchActionDescription => _watchBusy ? "Cancel the evaluation without resuming the script." :
+    public string WatchActionDescription => _watchEvaluation is { IsBatch: true } ?
+        "Cancel the current evaluation and skip the remaining watches without resuming the script." :
+        _watchBusy ? "Cancel the evaluation without resuming the script." :
         "Run the selected expression in this paused private frame. This can change state.";
     public string WatchPinLabel => SelectedWatch is { IsPinned: true } ? "Unpin" : "Pin";
     public string WatchAvailability => IsEditingWatch ? _watchEditError ?? "Enter applies. Esc cancels." :
@@ -248,18 +256,47 @@ public sealed partial class OwnedScriptDebuggerViewModel
         }
     }
 
-    internal async Task EvaluateWatchAsync()
-    {
-        if (!CanEvaluateWatch || SelectedWatch is not { } row || GetWatchContext() is not { } context)
-        {
-            return;
-        }
+    internal Task EvaluateWatchAsync() =>
+        CanEvaluateWatch && SelectedWatch is { } row && GetWatchContext() is { } context
+            ? EvaluateWatchRowsAsync(context, [row], isBatch: false) : Task.CompletedTask;
 
-        var evaluation = _watchEvaluation = new WatchEvaluation(context);
-        Publish();
+    internal Task EvaluateAllWatchesAsync() =>
+        CanEvaluateAllWatches && GetWatchContext() is { } context
+            ? EvaluateWatchRowsAsync(context, Watches.Where(static row => row.IsEnabled).ToArray(), isBatch: true)
+            : Task.CompletedTask;
+
+    private async Task EvaluateWatchRowsAsync(WatchContext context, WatchRow[] rows, bool isBatch)
+    {
+        var evaluation = _watchEvaluation = new WatchEvaluation(context, isBatch);
         try
         {
-            await ReadWatchAsync(row, context, DebuggerWatchEvaluationMode.Explicit, evaluation.Id);
+            for (var i = 0; i < rows.Length; i++)
+            {
+                if (evaluation.StopAfterCurrent || GetWatchContext() != context)
+                {
+                    break;
+                }
+                var row = rows[i];
+                if (!row.IsEnabled || !Watches.Contains(row))
+                {
+                    continue;
+                }
+
+                // Reserve the stop for the entire batch, but expose only this native Eval's cancellation ID.
+                evaluation.Id = Guid.NewGuid();
+                evaluation.Notice = isBatch ? $"Evaluating watch {i + 1} of {rows.Length}..." : "Evaluating Watch...";
+                row.SetEvaluating(true);
+                try
+                {
+                    var read = ReadWatchAsync(row, context, DebuggerWatchEvaluationMode.Explicit, evaluation.Id);
+                    Publish();
+                    await read;
+                }
+                finally
+                {
+                    row.SetEvaluating(false);
+                }
+            }
         }
         finally
         {
@@ -279,6 +316,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         }
 
         evaluation.InterruptPending = true;
+        evaluation.StopAfterCurrent = true;
         evaluation.Notice = "Requesting evaluation cancellation...";
         Publish();
         var accepted = false;
@@ -295,7 +333,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
             evaluation.InterruptPending = false;
             evaluation.InterruptAccepted = accepted;
             evaluation.Notice = accepted ? "Cancellation requested. Waiting for Eval to return." :
-                "This part of Eval cannot be interrupted.";
+                evaluation.IsBatch ? "Waiting for this Eval. Remaining watches will be skipped." :
+                    "This part of Eval cannot be interrupted.";
             Publish();
         }
     }
@@ -304,6 +343,10 @@ public sealed partial class OwnedScriptDebuggerViewModel
     {
         ++_watchFrameRevision;
         var context = GetWatchContext();
+        if (_watchEvaluation is { IsBatch: true, StopAfterCurrent: false } batch)
+        {
+            batch.Notice = "Frame changed. Waiting for this Eval to return.";
+        }
         foreach (var row in Watches)
         {
             RefreshWatchRow(row, context);
@@ -394,6 +437,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         OnPropertyChanged(nameof(CanSubmitWatchInput));
         OnPropertyChanged(nameof(HasSelectedWatch));
         OnPropertyChanged(nameof(CanEvaluateWatch));
+        OnPropertyChanged(nameof(CanEvaluateAllWatches));
         OnPropertyChanged(nameof(CanInvokeWatchAction));
         OnPropertyChanged(nameof(WatchPinLabel));
         OnPropertyChanged(nameof(WatchAvailability));
@@ -401,10 +445,12 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private readonly record struct WatchContext(IOwnedScriptDebugInvocation Invocation, Frame Frame, long Revision);
 
-    private sealed class WatchEvaluation(WatchContext context)
+    private sealed class WatchEvaluation(WatchContext context, bool isBatch)
     {
         public WatchContext Context { get; } = context;
-        public Guid Id { get; } = Guid.NewGuid();
+        public Guid Id { get; set; }
+        public bool IsBatch { get; } = isBatch;
+        public bool StopAfterCurrent { get; set; }
         public bool InterruptPending { get; set; }
         public bool InterruptAccepted { get; set; }
         public string Notice { get; set; } = "Evaluating Watch...";
@@ -424,12 +470,14 @@ public sealed partial class OwnedScriptDebuggerViewModel
         private string? _message;
         private string _state = string.Empty;
         private string? _captureFrame;
+        private bool _isEvaluating;
 
         public string Expression { get; private set; } = expression;
         public bool IsPinned { get; private set; }
         public bool IsEnabled { get; private set; } = true;
         private bool HasRetainedCapture => _currentCapture is null && (IsPinned || !IsEnabled) && _lastCapture is not null;
-        public string State => !IsEnabled ? "Disabled" : HasRetainedCapture && _state != "Canceled" ? "Last value" : _state;
+        public string State => !IsEnabled ? "Disabled" : _isEvaluating ? "Evaluating" :
+            HasRetainedCapture && _state != "Canceled" ? "Last value" : _state;
         public string Value => _currentCapture ?? (HasRetainedCapture ? _lastCapture : null) ?? _message ?? string.Empty;
         public string ValuePreview => Value.Replace('\r', ' ').Replace('\n', ' ');
         public string Details => HasRetainedCapture
@@ -465,6 +513,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
             ShowUnavailable(enabled ? "Deferred" : "Disabled");
             OnPropertyChanged(nameof(IsEnabled));
         }
+
+        internal void SetEvaluating(bool value) => SetProperty(ref _isEvaluating, value, nameof(State));
 
         internal void RetireRead()
         {

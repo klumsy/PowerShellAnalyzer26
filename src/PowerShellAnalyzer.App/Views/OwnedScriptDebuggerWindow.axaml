@@ -439,16 +439,23 @@
         </Border>
         <Border Grid.Row="1" Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
-            <StackPanel Orientation="Horizontal" Spacing="3" Margin="5,3,5,2">
-              <Button x:Name="OwnedDebugLocalsTab" Classes="workbench toolbar owned-inspection-tab"
-                      Classes.active="{Binding !IsWatchPaneOpen}" Click="OnShowLocalsClick"
-                      AutomationProperties.Name="Show Locals">
-                <TextBlock x:Name="OwnedDebugLocalsHeading" Text="{Binding LocalsHeading}" FontWeight="SemiBold"/>
-              </Button>
-              <Button x:Name="OwnedDebugWatchTab" Classes="workbench toolbar owned-inspection-tab"
-                      Classes.active="{Binding IsWatchPaneOpen}" Click="OnShowWatchClick" Content="Watch"
-                      AutomationProperties.Name="Show Watch"/>
-            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="3" Margin="5,3,5,2">
+              <StackPanel Orientation="Horizontal" Spacing="3">
+                <Button x:Name="OwnedDebugLocalsTab" Classes="workbench toolbar owned-inspection-tab"
+                        Classes.active="{Binding !IsWatchPaneOpen}" Click="OnShowLocalsClick"
+                        AutomationProperties.Name="Show Locals">
+                  <TextBlock x:Name="OwnedDebugLocalsHeading" Text="{Binding LocalsHeading}" FontWeight="SemiBold"/>
+                </Button>
+                <Button x:Name="OwnedDebugWatchTab" Classes="workbench toolbar owned-inspection-tab"
+                        Classes.active="{Binding IsWatchPaneOpen}" Click="OnShowWatchClick" Content="Watch"
+                        AutomationProperties.Name="Show Watch"/>
+              </StackPanel>
+              <Button Grid.Column="1" x:Name="OwnedDebugEvaluateAllWatches" Classes="workbench toolbar"
+                      Content="Eval All" Padding="5,1" IsVisible="{Binding IsWatchPaneOpen}"
+                      IsEnabled="{Binding CanEvaluateAllWatches}" Click="OnEvaluateAllWatchesClick"
+                      AutomationProperties.Name="Evaluate all enabled watches"
+                      ToolTip.Tip="Run each enabled watch in order in the selected paused frame. Expressions can change state."/>
+            </Grid>
             <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding !IsWatchPaneOpen}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4" Margin="6,2,4,2">
               <TextBlock x:Name="OwnedDebugLocalsCount" Text="{Binding LocalsCountLabel}"

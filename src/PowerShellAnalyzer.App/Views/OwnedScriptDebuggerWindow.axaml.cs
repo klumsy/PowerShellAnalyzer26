@@ -303,6 +303,12 @@ public partial class OwnedScriptDebuggerWindow : Window
             await debugger.CancelImmediateAsync();
             return;
         }
+        if (e is { Key: Key.F5, KeyModifiers: KeyModifiers.Shift } && debugger.CanInterruptWatch)
+        {
+            e.Handled = true;
+            await debugger.InterruptWatchAsync();
+            return;
+        }
         if (e.Key == Key.F5 &&
             e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift) &&
             debugger.CanRestart)
