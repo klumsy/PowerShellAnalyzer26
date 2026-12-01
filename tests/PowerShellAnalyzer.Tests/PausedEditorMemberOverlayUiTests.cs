@@ -35,9 +35,12 @@ public sealed class PausedEditorMemberOverlayUiTests
         """;
 
     [AvaloniaTheory]
-    [InlineData(DirtyPrefix)]
-    [InlineData("")]
-    public Task CtrlSpaceAndTabCompleteOnlyTheDirtyMember(string prefix) => WithStoppedEditorAsync(async ui =>
+    [InlineData(DirtyPrefix, Receiver)]
+    [InlineData("", Receiver)]
+    [InlineData(DirtyPrefix, "${psaOverlayValue}.")]
+    [InlineData("", "${psaOverlayValue}?.")]
+    [InlineData(DirtyPrefix, "$local:psaOverlayValue.")]
+    public Task CtrlSpaceAndTabCompleteOnlyTheDirtyMember(string prefix, string receiver) => WithStoppedEditorAsync(async ui =>
     {
         var window = ui.Shell.Window;
         var start = ui.PlaceMemberCaret(SavedPrefix);
@@ -51,7 +54,7 @@ public sealed class PausedEditorMemberOverlayUiTests
             window.KeyTextInput(prefix);
         }
 
-        var draft = SourceWithMember(prefix);
+        var draft = SourceWithMember(prefix, receiver);
         var caret = start + prefix.Length;
         ui.AssertEditorState(draft, caret, dirty: true);
         Assert.True(ui.Editor.TextArea.Selection.IsEmpty);
@@ -96,10 +99,10 @@ public sealed class PausedEditorMemberOverlayUiTests
         Press(window, Key.Tab, PhysicalKey.Tab);
 
         ui.AssertNoPopup();
-        ui.AssertEditorState(SourceWithMember(Member), start + Member.Length, dirty: true);
+        ui.AssertEditorState(SourceWithMember(Member, receiver), start + Member.Length, dirty: true);
         ui.AssertStillParked();
         await ui.AssertSavedBytesAsync();
-    });
+    }, receiver);
 
     [AvaloniaTheory]
     [InlineData(EarlierCode, "$psaOverlayValue = $null", SavedPrefix)]
@@ -137,14 +140,15 @@ public sealed class PausedEditorMemberOverlayUiTests
             await ui.AssertSavedBytesAsync();
         });
 
-    private static async Task WithStoppedEditorAsync(Func<StoppedEditor, Task> test)
+    private static async Task WithStoppedEditorAsync(Func<StoppedEditor, Task> test, string receiver = Receiver)
     {
         var token = TestContext.Current.CancellationToken;
+        var source = SourceWithMember(SavedPrefix, receiver);
         var directory = Directory.CreateTempSubdirectory("psa-paused-editor-member-overlay-");
         try
         {
             var path = Path.Combine(directory.FullName, "paused-editor-overlay.ps1");
-            await File.WriteAllTextAsync(path, Source, token);
+            await File.WriteAllTextAsync(path, source, token);
             var bytes = await File.ReadAllBytesAsync(path, token);
             await using var shell = await UiTestHost.LaunchMainWindowAsync(artifactRoot: directory.FullName);
             var vm = shell.ViewModel;
@@ -155,7 +159,7 @@ public sealed class PausedEditorMemberOverlayUiTests
             Assert.False(document.IsDirty);
             var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
             var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
-            Assert.Equal(Source, editor.Text);
+            Assert.Equal(source, editor.Text);
             editor.CaretOffset = editor.Document.GetLineByNumber(StopLine).Offset + 4;
             Assert.True(view.FocusEditor());
 
@@ -177,13 +181,13 @@ public sealed class PausedEditorMemberOverlayUiTests
             Assert.Equal(stop.ActiveFrameIndex, frame.Index);
             Assert.Equal(Leaf, frame.FunctionName);
             Assert.True(frame.FrameInfo.HasVerifiedLocalScope);
-            Assert.Equal(Source, frame.FrameInfo.DataTips?.SourceText);
+            Assert.Equal(source, frame.FrameInfo.DataTips?.SourceText);
 
             var command = UiTestHost.FindRequiredDescendant<TextBox>(shell.Window, "CommandBox");
             command.Text = ConsoleDraft;
             command.CaretIndex = ConsoleCaret;
             await test(new(shell, runspace, document, view, editor, command, stop, frame,
-                runspace.ConsoleTranscript, path, bytes));
+                runspace.ConsoleTranscript, path, bytes, receiver));
         }
         finally
         {
@@ -191,8 +195,8 @@ public sealed class PausedEditorMemberOverlayUiTests
         }
     }
 
-    private static string SourceWithMember(string member) =>
-        Source.Replace(Receiver + SavedPrefix + Comment, Receiver + member + Comment, StringComparison.Ordinal);
+    private static string SourceWithMember(string member, string receiver = Receiver) =>
+        Source.Replace(Receiver + SavedPrefix + Comment, receiver + member + Comment, StringComparison.Ordinal);
 
     private static void Press(Window window, Key key, PhysicalKey physicalKey,
         RawInputModifiers modifiers = RawInputModifiers.None)
@@ -203,13 +207,13 @@ public sealed class PausedEditorMemberOverlayUiTests
 
     private sealed record StoppedEditor(UiShellHandle Shell, RunspaceTabViewModel Runspace, DocumentTabViewModel Document,
         DocumentEditorView View, TextEditor Editor, TextBox Command, DebugStopInfo Stop,
-        DebuggerCallStackFrameViewModel Frame, string Transcript, string Path, byte[] SavedBytes)
+        DebuggerCallStackFrameViewModel Frame, string Transcript, string Path, byte[] SavedBytes, string ReceiverSyntax)
     {
         public int PlaceMemberCaret(string prefix)
         {
             var line = Editor.Document.GetLineByNumber(StopLine);
-            Assert.Equal("    " + Receiver + prefix + Comment, Editor.Document.GetText(line.Offset, line.Length));
-            var start = line.Offset + 4 + Receiver.Length;
+            Assert.Equal("    " + ReceiverSyntax + prefix + Comment, Editor.Document.GetText(line.Offset, line.Length));
+            var start = line.Offset + 4 + ReceiverSyntax.Length;
             Editor.CaretOffset = start + prefix.Length;
             Assert.True(View.FocusEditor());
             return start;

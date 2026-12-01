@@ -41,6 +41,19 @@ public sealed class PausedEditorMemberSliceTests
     }
 
     [Theory]
+    [InlineData("${value}.", "value")]
+    [InlineData("${value}?.", "value")]
+    [InlineData("$local:value.", "local:value")]
+    [InlineData("${LOCAL:value}?.", "LOCAL:value")]
+    public void AdmitsAnExactBracedOrLocalReceiver(string receiver, string variablePath)
+    {
+        var source = receiver + "In # keep";
+        var slice = Assert.IsType<PausedEditorMemberSlice>(PausedEditorMemberSlice.TryCreate(source, receiver.Length + 2, 1, 1));
+        Assert.Equal((variablePath, 0, receiver.Length, receiver.Length + 2),
+            (slice.ReceiverName, slice.ReceiverStart, slice.MemberStart, slice.MemberEnd));
+    }
+
+    [Theory]
     [InlineData("$value^.In", 1, 1)]
     [InlineData("$value.In ^# keep", 1, 1)]
     [InlineData("$value.In # ke^ep", 1, 1)]
@@ -57,10 +70,12 @@ public sealed class PausedEditorMemberSliceTests
     [InlineData("(Get-Thing).I^n", 1, 1)]
     [InlineData("$(Get-Thing).I^n", 1, 1)]
     [InlineData("[string]::Jo^in", 1, 1)]
-    [InlineData("${value}?.I^n", 1, 1)]
-    [InlineData("${value}.I^n", 1, 1)]
+    [InlineData("${value?}.I^n", 1, 1)]
+    [InlineData("$value?.I^n", 1, 1)]
+    [InlineData("${va`lue}?.I^n", 1, 1)]
+    [InlineData("${value}?.<# comment #>I^n", 1, 1)]
     [InlineData("$global:value.I^n", 1, 1)]
-    [InlineData("$local:value.I^n", 1, 1)]
+    [InlineData("${global:value}?.I^n", 1, 1)]
     [InlineData("$script:value.I^n", 1, 1)]
     [InlineData("$env:value.I^n", 1, 1)]
     [InlineData("$using:value.I^n", 1, 1)]

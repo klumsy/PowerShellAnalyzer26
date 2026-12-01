@@ -85,8 +85,8 @@ internal sealed class PausedEditorMemberSlice
         {
             if (node is not MemberExpressionAst
                 {
-                    Static: false, NullConditional: false,
-                    Expression: VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } receiver,
+                    Static: false, NullConditional: var nullConditional,
+                    Expression: VariableExpressionAst { Splatted: false } receiver,
                     Member: StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } member
                 } ||
                 GetStatement(node) is not { StartLineNumber: var startLine, StartColumnNumber: var startColumn } ||
@@ -95,17 +95,35 @@ internal sealed class PausedEditorMemberSlice
                 continue;
             }
 
-            // Require the exact literal spelling, with no trivia between the receiver, dot and member.
-            var name = receiver.VariablePath.UserPath.AsSpan();
-            var variableText = receiver.Extent.Text.AsSpan();
+            // The AST must agree with the exact receiver and operator spelling, including braces.
+            var memberOperator = nullConditional ? "?." : ".";
             var memberText = member.Extent.Text.AsSpan();
-            if (CommandSignatureContext.IsBareName(name) && variableText[0] == '$' && variableText[1..].SequenceEqual(name) &&
-                member.Extent.StartOffset == receiver.Extent.EndOffset + 1 && source[receiver.Extent.EndOffset] == '.' &&
+            if (IsLiteralLocalReceiver(receiver) && member.Extent.StartOffset == receiver.Extent.EndOffset + memberOperator.Length &&
+                source.AsSpan(receiver.Extent.EndOffset, memberOperator.Length).SequenceEqual(memberOperator) &&
                 CommandSignatureContext.IsBareName(memberText) && memberText.SequenceEqual(member.Value))
             {
                 yield return (receiver, member.Extent.StartOffset, member.Extent.EndOffset);
             }
         }
+    }
+
+    private static bool IsLiteralLocalReceiver(VariableExpressionAst receiver)
+    {
+        var path = receiver.VariablePath;
+        var name = path.UserPath.AsSpan();
+        if (!path.IsUnqualified && !(path.IsLocal && name.StartsWith("local:", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        if (!CommandSignatureContext.IsBareName(path.IsUnqualified ? name : name["local:".Length..]))
+        {
+            return false;
+        }
+
+        var text = receiver.Extent.Text.AsSpan();
+        return text.Length > 1 && text[0] == '$' && (text[1..].SequenceEqual(name) ||
+            text.Length == name.Length + 3 && text[1] == '{' && text[^1] == '}' && text[2..^1].SequenceEqual(name));
     }
 
     private static IScriptExtent? GetStatement(Ast member)
