@@ -22,6 +22,39 @@ public sealed class ResultTableProjectionServiceTests
     }
 
     [Fact]
+    public void ConfirmedArrayPreviewChangesOnlyMatchingCapturedCellsWithoutReprojection()
+    {
+        var array = new[] { 4, 7, 9 };
+        var replacement = new[] { 4, 10, 7 };
+        var owner = ArrayOwner();
+        var other = ArrayOwner();
+        var observed = new CountedProperty();
+        var service = new ResultTableProjectionService();
+        var before = service.Project([owner, other, observed, owner]);
+        owner.Properties["Samples"].Value = replacement;
+        var display = ResultTableProjectionService.DescribeConfirmedArrayItems(replacement.Cast<object?>());
+        var after = ResultTableProjectionService.ReplaceCapturedArrayPreview(before, owner, "Samples", array, replacement, display);
+
+        Assert.Same(before.Columns, after.Columns);
+        Assert.Same(before.Rows[1], after.Rows[1]);
+        Assert.Same(before.Rows[2], after.Rows[2]);
+        Assert.Equal(1, observed.GetReadCount());
+        Assert.Equal(new[] { "4, 10, 7", "4, 7, 9", "", "4, 10, 7" }, after.Rows.Select(row => row["Samples"]));
+        Assert.Equal(new[] { 0, 1, 2, 3 }, after.Rows.Select(row => row.OutputIndex));
+        Assert.NotEqual(before.Rows[0].GetGroupingKey("Samples"), after.Rows[0].GetGroupingKey("Samples"));
+        Assert.Equal(before.Rows[0].GetGroupingKey("Rank"), after.Rows[0].GetGroupingKey("Rank"));
+        Assert.Same(after, ResultTableProjectionService.ReplaceCapturedArrayPreview(after, owner, "Samples", array, replacement, display));
+
+        PSObject ArrayOwner()
+        {
+            var value = new PSObject();
+            value.Properties.Add(new PSNoteProperty("Samples", array));
+            value.Properties.Add(new PSNoteProperty("Rank", 50));
+            return value;
+        }
+    }
+
+    [Fact]
     public void CapturedClassUsesClrIdentityAndDoesNotConsumeReservedLookingProperties()
     {
         var wrapper = PSObject.AsPSObject(new FirstNamespace.Item());

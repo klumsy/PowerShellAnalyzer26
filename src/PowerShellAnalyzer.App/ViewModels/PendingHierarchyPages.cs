@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 // UI-thread only. Keep confirmed readbacks only as long as an older page can publish.
 internal sealed class PendingHierarchyPages
 {
-    private readonly List<NoteEdit> _edits = [];
+    private readonly List<Action<object?, HierarchicalResultNodeViewModel>> _edits = [];
     private int _pending;
 
     public int BeginRead()
@@ -26,7 +26,36 @@ internal sealed class PendingHierarchyPages
             return;
         }
 
-        _edits.Add(new(owner, confirmed.Name, type, previous, value, confirmed.Value, before.PassiveObjectIdentity, caption));
+        var member = confirmed.Name;
+        var text = confirmed.Value;
+        var previousCaption = before.PassiveObjectIdentity;
+        _edits.Add((parent, child) =>
+        {
+            if (ReferenceEquals(parent, owner) && child.CapturedScalarNoteType == type && child.Name == member &&
+                SameStoredValue(child.RawValue, previous))
+            {
+                child.RefreshCapturedScalarNote(value, text);
+            }
+            if (caption is not null && previousCaption is not null && child.HasPassiveObjectCaption &&
+                ReferenceEquals(child.RawValue, owner) && child.Contents == previousCaption)
+            {
+                child.RefreshContents(caption);
+            }
+        });
+    }
+
+    public void RecordArrayEdit(ResultHierarchyArrayEdit edit)
+    {
+        if (_pending > 0)
+        {
+            _edits.Add((parent, child) =>
+            {
+                if (ReferenceEquals(parent, edit.Owner))
+                {
+                    edit.Apply(child);
+                }
+            });
+        }
     }
 
     public void CompleteRead(int start, object? parent, IReadOnlyList<HierarchicalResultNodeViewModel>? page)
@@ -35,20 +64,9 @@ internal sealed class PendingHierarchyPages
         {
             for (var i = start; i < _edits.Count; i++)
             {
-                var edit = _edits[i];
-                var sameParent = ReferenceEquals(parent, edit.Owner);
                 foreach (var child in page)
                 {
-                    if (sameParent && child.CapturedScalarNoteType == edit.Type && child.Name == edit.Member &&
-                        SameStoredValue(child.RawValue, edit.Previous))
-                    {
-                        child.RefreshCapturedScalarNote(edit.Value, edit.Text);
-                    }
-                    if (edit.Caption is { } caption && edit.PreviousCaption is { } previousCaption &&
-                        child.HasPassiveObjectCaption && ReferenceEquals(child.RawValue, edit.Owner) && child.Contents == previousCaption)
-                    {
-                        child.RefreshContents(caption);
-                    }
+                    _edits[i](parent, child);
                 }
             }
         }
@@ -87,7 +105,4 @@ internal sealed class PendingHierarchyPages
         decimal.GetBits(right, b);
         return a.SequenceEqual(b);
     }
-
-    private sealed record NoteEdit(object Owner, string Member, Type Type, object Previous, object Value, string Text,
-        string? PreviousCaption, string? Caption);
 }

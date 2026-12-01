@@ -120,6 +120,7 @@ public sealed partial class PowerShellSession
         var updated = SameCollectionValues(replacement, original.Values) ? null :
             ObjectInspectionService.ReplaceCapturedArray(snapshot, original.Entry, replacement);
         var updatedSlots = updated is null ? null : AdvanceCollectionEditSlots(owner, original, updated, replacement);
+        var confirmedItems = updated is null ? null : Array.AsReadOnly(replacement.Cast<object?>().ToArray());
 
         // Linearize the last check and exact note assignment against new execution admission.
         lock (_pipelineSync)
@@ -146,7 +147,7 @@ public sealed partial class PowerShellSession
             {
                 RememberInspectionOwner(updated, inspectionOwner);
             }
-            return new(updated, null);
+            return new(updated, null) { ConfirmedItems = confirmedItems };
         }
     }
 

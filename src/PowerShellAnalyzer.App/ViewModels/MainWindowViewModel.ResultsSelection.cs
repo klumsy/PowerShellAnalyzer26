@@ -15,6 +15,7 @@ public sealed partial class MainWindowViewModel
     private readonly ConditionalWeakTable<CancellationTokenSource,
         ConditionalWeakTable<object, PublishedHierarchyObject>> _publishedHierarchyObjects = new();
     private readonly ConditionalWeakTable<CancellationTokenSource, PendingHierarchyPages> _pendingHierarchyPages = new();
+    private readonly ConditionalWeakTable<object, List<ResultHierarchyArrayEdit>> _pendingTableArrayEdits = new();
 
     private sealed class PublishedHierarchyObject
     {
@@ -140,6 +141,14 @@ public sealed partial class MainWindowViewModel
                 runspace.TableProjectionRequest = null;
                 if (table is not null && roots is not null)
                 {
+                    if (_pendingTableArrayEdits.TryGetValue(request, out var edits))
+                    {
+                        foreach (var edit in edits)
+                        {
+                            table = edit.ApplyToTable(table);
+                        }
+                        _pendingTableArrayEdits.Remove(request);
+                    }
                     runspace.CachedResultProjection = table;
                     TrackHierarchyCaptions(history, roots);
                     runspace.HierarchicalResultRoots.AddRange(roots);
@@ -251,7 +260,7 @@ public sealed partial class MainWindowViewModel
         TrackHierarchyCaptions(history, page);
         foreach (var child in page)
         {
-            if (child.CapturedScalarNoteType is null)
+            if (child.CapturedScalarNoteType is null && !child.IsCapturedArrayNote)
             {
                 continue;
             }
@@ -325,6 +334,41 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(runspace.ResultHistory, history) && !history.IsCancellationRequested;
     }
 
+    private void RefreshResultsAfterArrayEdit(RunspaceTabViewModel runspace, CancellationTokenSource history,
+        ResultHierarchyArrayEdit edit)
+    {
+        if (_isDisposing || !ReferenceEquals(runspace.ResultHistory, history) || history.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (_pendingHierarchyPages.TryGetValue(history, out var pending))
+        {
+            pending.RecordArrayEdit(edit);
+        }
+        if (_publishedHierarchyObjects.TryGetValue(history, out var owners) && owners.TryGetValue(edit.Owner, out var published) &&
+            published.Notes.TryGetValue(edit.Member, out var notes))
+        {
+            foreach (var note in notes)
+            {
+                edit.Apply(note);
+            }
+        }
+        if (runspace.TableProjectionRequest is { } request)
+        {
+            _pendingTableArrayEdits.GetOrCreateValue(request).Add(edit);
+        }
+        if (runspace.CachedResultProjection is { } table)
+        {
+            var patched = edit.ApplyToTable(table);
+            if (!ReferenceEquals(patched, table))
+            {
+                runspace.CachedResultProjection = patched;
+                RefreshVisibleResultRows(runspace);
+            }
+        }
+    }
+
     private void LoadHierarchyBranch(RunspaceTabViewModel runspace, HierarchicalResultNodeViewModel node)
     {
         if (_isDisposing || node.TakeLoader() is not { } readBranch)
@@ -336,6 +380,7 @@ public sealed partial class MainWindowViewModel
         var lifetime = history.Token;
         var pending = _pendingHierarchyPages.GetOrCreateValue(history);
         var readStart = pending.BeginRead();
+        var valueAtRead = node.RawValue;
         _ = LoadAsync();
 
         async Task LoadAsync()
@@ -350,6 +395,11 @@ public sealed partial class MainWindowViewModel
             {
                 if (!_isDisposing && !lifetime.IsCancellationRequested)
                 {
+                    if (!ReferenceEquals(valueAtRead, node.RawValue))
+                    {
+                        pending.CompleteRead(readStart, null, null);
+                        return;
+                    }
                     pending.CompleteRead(readStart, node.RawValue, children);
                     TrackHierarchyPage(history, node, children);
                     node.CompleteLoading(children);

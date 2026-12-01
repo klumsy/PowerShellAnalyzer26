@@ -70,6 +70,66 @@ public sealed class PendingHierarchyPagesTests
         Assert.Equal("12", freshLeaf.Contents);
     }
 
+    [Fact]
+    public void RepairsAnArrayNoteInALatePageWithoutChangingAnAliasOrANewerCapture()
+    {
+        string?[] array = ["old", "stay"];
+        string?[] replacement = [null, "new"];
+        string?[] newer = ["external", "keep"];
+        var owner = ArrayOwner();
+        var peer = ArrayOwner();
+        var pages = new PendingHierarchyPages();
+        var pendingOwner = pages.BeginRead();
+        var pendingPeer = pages.BeginRead();
+        var pendingNewer = pages.BeginRead();
+        var oldNote = CaptureLeaf(owner);
+        var aliasedNote = CaptureLeaf(peer);
+        owner.Properties["Samples"].Value = replacement;
+        pages.RecordArrayEdit(new ResultHierarchyArrayEdit(owner, "Samples", array, replacement, replacement));
+        owner.Properties["Samples"].Value = newer;
+        var newerNote = CaptureLeaf(owner);
+
+        pages.CompleteRead(pendingOwner, owner, [oldNote]);
+        pages.CompleteRead(pendingPeer, peer, [aliasedNote]);
+        pages.CompleteRead(pendingNewer, owner, [newerNote]);
+
+        Assert.Same(replacement, oldNote.RawValue);
+        Assert.Same(array, aliasedNote.RawValue);
+        Assert.Same(newer, newerNote.RawValue);
+        var loaded = oldNote.TakeLoader()!(TestContext.Current.CancellationToken);
+        Assert.Equal(("null", "<null>", (object?)null), (loaded[0].TypeName, loaded[0].Contents, loaded[0].RawValue));
+        Assert.Equal("new", loaded[1].RawValue);
+
+        PSObject ArrayOwner()
+        {
+            var value = new PSObject();
+            value.Properties.Add(new PSNoteProperty("Samples", array));
+            return value;
+        }
+    }
+
+    [Fact]
+    public void RebindPublishesReplacementWhenTheOldArrayLoaderHasAlreadyBeenTaken()
+    {
+        string?[] array = ["old", null];
+        string?[] replacement = [null, "new"];
+        var owner = new PSObject();
+        owner.Properties.Add(new PSNoteProperty("Samples", array));
+        var node = CaptureLeaf(owner);
+        var oldLoad = node.TakeLoader()!;
+        var captured = oldLoad(TestContext.Current.CancellationToken);
+        Assert.True(Assert.Single(node.Children).IsPlaceholder);
+
+        new ResultHierarchyArrayEdit(owner, "Samples", array, replacement, replacement).Apply(node);
+
+        Assert.Same(replacement, node.RawValue);
+        Assert.Null(node.TakeLoader());
+        Assert.Equal("old", captured[0].RawValue);
+        Assert.Equal(("null", "<null>"), (node.Children[0].TypeName, node.Children[0].Contents));
+        Assert.True(node.Children[0].StartsBranch);
+        Assert.Equal("new", node.Children[1].RawValue);
+    }
+
     private static HierarchicalResultNodeViewModel CaptureLeaf(PSObject owner) =>
         Assert.Single(ResultHierarchyProjection.Project(0, owner).TakeLoader()!(TestContext.Current.CancellationToken));
 }

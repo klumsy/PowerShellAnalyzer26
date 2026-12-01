@@ -52,7 +52,9 @@ public sealed partial class MainWindowViewModel
             return "The collection is no longer selected.";
         }
 
-        var result = await context.Runspace.Session.ApplyInspectorCollectionEditAsync(draft, items, cancellationToken)
+        var runspace = context.Runspace;
+        var history = runspace.ResultHistory;
+        var result = await runspace.Session.ApplyInspectorCollectionEditAsync(draft, items, cancellationToken)
             .ConfigureAwait(false);
         if (result.Snapshot is not { } updated)
         {
@@ -63,11 +65,18 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
+        var member = context.Entry.Name;
+        var previous = context.Authority.SummaryEntries.FirstOrDefault(entry => entry.Name == member && entry.CanEditCollection);
+        var confirmed = updated.SummaryEntries.FirstOrDefault(entry => entry.Name == member && entry.CanEditCollection);
+        var resultsEdit = previous?.RawValue is { } oldValue && confirmed?.RawValue is Array replacement &&
+            result.ConfirmedItems is { } values && values.Count == replacement.Length
+            ? new ResultHierarchyArrayEdit(context.Target.RawValue, member, oldValue, replacement, values)
+            : null;
+
         await _uiDispatcher.InvokeAsync(() =>
         {
             if (!cancellationToken.IsCancellationRequested && IsInspectorCollectionContextCurrent(context))
             {
-                var runspace = context.Runspace;
                 context.IsPublishing = true;
                 try
                 {
@@ -78,6 +87,10 @@ public sealed partial class MainWindowViewModel
                 {
                     context.IsPublishing = false;
                 }
+            }
+            if (resultsEdit is not null)
+            {
+                RefreshResultsAfterArrayEdit(runspace, history, resultsEdit);
             }
         });
         return null;

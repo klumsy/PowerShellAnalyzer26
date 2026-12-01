@@ -2,7 +2,9 @@ using System.Management.Automation;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -13,6 +15,7 @@ using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
+using ShapePath = Avalonia.Controls.Shapes.Path;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -82,6 +85,135 @@ public sealed class InspectorCollectionEditorUiTests
         Assert.Equal(pagedSibling, fixture.CapturedItems(OtherItemsPath));
         await fixture.AssertClipboardSelectionAsync("10");
         await CaptureAsync(fixture.Window, "inspector-edit-items-applied-220.png", shell.ContentRoot);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApplyRefreshesTheExactResultsArrayWithoutResettingBranches(bool expandBeforeApply)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var fixture = await SeedAsync(shell);
+        var window = fixture.Window;
+        window.Width = 1080;
+        window.Height = 960;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.IsHierarchicalResultsMode = true;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
+        var source = runspace.HierarchicalResultsTreeSource!;
+        var firstPath = new IndexPath(0);
+        var secondPath = new IndexPath(1);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.Source, source) && grid.IsEffectivelyVisible &&
+            runspace.HierarchicalResultRoots.Count == 2);
+        var splitter = window.FindControl<GridSplitter>("EditorSplitter")!;
+        var splitAt = splitter.TranslatePoint(new Rect(splitter.Bounds.Size).Center, window)!.Value;
+        var beforeSplit = grid.Bounds.Height;
+        window.MouseDown(splitAt, MouseButton.Left);
+        window.MouseMove(splitAt + new Vector(0, 205), RawInputModifiers.LeftMouseButton);
+        window.MouseUp(splitAt + new Vector(0, 205), MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => grid.Bounds.Height > beforeSplit + 140);
+        var first = Node(firstPath);
+        var second = Node(secondPath);
+        await ExpandAsync(firstPath, first, () => first.Children.Any(child => child.Name == "Samples"));
+        await ExpandAsync(secondPath, second, () => second.Children.Any(child => child.Name == "Samples"));
+        var firstArray = Assert.Single(first.Children, child => child.Name == "Samples");
+        var secondArray = Assert.Single(second.Children, child => child.Name == "Samples");
+        var firstArrayPath = firstPath.Append(first.Children.IndexOf(firstArray));
+        var secondArrayPath = secondPath.Append(second.Children.IndexOf(secondArray));
+        await ExpandAsync(secondArrayPath, secondArray, () => secondArray.Children.Count == 3);
+        if (expandBeforeApply)
+        {
+            await ExpandAsync(firstArrayPath, firstArray, () => firstArray.Children.Count == 3);
+        }
+        var originalItem = expandBeforeApply ? firstArray.Children[1] : null;
+        var siblingItem = secondArray.Children[1];
+        Assert.Same(fixture.Original, Unwrap(firstArray.RawValue));
+        Assert.Same(fixture.Original, Unwrap(secondArray.RawValue));
+        Click(UiTestHost.FindRequiredDescendant<TextBlock>(await RowAsync(firstPath, first), "HierarchyNameText"));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(source.RowSelection?.SelectedItem, first) &&
+            fixture.RowAction("InspectorEditCollectionButton") is not null);
+
+        Click(fixture.EditButton);
+        var dialog = await FindDialogAsync(window);
+        await StageReplacementAsync(dialog);
+        Click(DialogControl<Button>(dialog, "CollectionApply"));
+        await WaitForDismissalAsync(window, dialog);
+
+        fixture.AssertApplied();
+        var replacement = CapturedArray(fixture.Snapshot);
+        Assert.Same(source, grid.Source);
+        Assert.Same(first, Node(firstPath));
+        Assert.Same(second, Node(secondPath));
+        Assert.Same(first, source.RowSelection!.SelectedItem);
+        Assert.Same(firstArray, Node(firstArrayPath));
+        Assert.Same(secondArray, Node(secondArrayPath));
+        Assert.Equal(expandBeforeApply, Expanded(firstArrayPath));
+        Assert.True(Expanded(secondArrayPath));
+        Assert.Same(siblingItem, Node(secondArrayPath.Append(1)));
+        Assert.Same(fixture.Original, Unwrap(secondArray.RawValue));
+        if (!expandBeforeApply)
+        {
+            await ExpandAsync(firstArrayPath, firstArray, () => firstArray.Children.Count == 3);
+        }
+        var itemPath = firstArrayPath.Append(1);
+        var item = Node(itemPath);
+        if (originalItem is not null)
+        {
+            Assert.Same(originalItem, item);
+        }
+        var itemRow = await RowAsync(itemPath, item);
+        var cell = UiTestHost.FindRequiredDescendant<TextBlock>(itemRow, "HierarchyContentsText");
+        var clipboard = window.Clipboard!;
+        await clipboard.SetTextAsync("clipboard sentinel");
+        var point = cell.TranslatePoint(new Rect(cell.Bounds.Size).Center, window)!.Value;
+        window.MouseDown(point, MouseButton.Right);
+        window.MouseUp(point, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => itemRow.ContextMenu?.IsOpen == true);
+        var copyCell = Assert.Single(itemRow.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Copy Cell"));
+        await UiTestHost.WaitForAsync(() => copyCell.IsEffectivelyVisible && copyCell.Bounds.Height > 0);
+        Click(copyCell);
+        await UiTestHost.WaitForAsync(() => itemRow.ContextMenu?.IsOpen != true);
+        Assert.Equal(("10", "10"), (cell.Text, await clipboard.TryGetTextAsync()));
+        Assert.Same(replacement, Unwrap(firstArray.RawValue));
+        Assert.Equal(new[] { "4", "10", "7" }, firstArray.Children.Select(child => child.Contents));
+        Assert.Equal(new[] { "4", "7", "9" }, secondArray.Children.Select(child => child.Contents));
+        await UiTestHost.WaitForAsync(() => runspace.VisibleResultRows.Any(row => row.OutputIndex == 0 && row["Samples"] == "4, 10, 7"));
+        Assert.Equal("4, 7, 9", Assert.Single(runspace.VisibleResultRows, row => row.OutputIndex == 1)["Samples"]);
+        if (expandBeforeApply)
+        {
+            await CaptureAsync(window, "inspector-edit-items-results.png", shell.ContentRoot);
+        }
+
+        HierarchicalResultNodeViewModel Node(IndexPath path)
+        {
+            Assert.True(source.TryGetModelAt(path, out var node));
+            return node;
+        }
+
+        bool Expanded(IndexPath path) =>
+            Assert.IsAssignableFrom<IExpander>(source.Rows[source.Rows.ModelIndexToRowIndex(path)]).IsExpanded;
+
+        async Task ExpandAsync(IndexPath path, HierarchicalResultNodeViewModel model, Func<bool> ready)
+        {
+            if (!Expanded(path))
+            {
+                Click(UiTestHost.FindRequiredDescendant<ShapePath>(await RowAsync(path, model), "ChevronPath"));
+            }
+            await UiTestHost.WaitForAsync(ready);
+        }
+
+        async Task<TreeDataGridRow> RowAsync(IndexPath path, HierarchicalResultNodeViewModel model)
+        {
+            var index = source.Rows.ModelIndexToRowIndex(path);
+            Assert.True(index >= 0);
+            grid.RowsPresenter!.BringIntoView(index);
+            TreeDataGridRow? row = null;
+            await UiTestHost.WaitForAsync(() => (row = grid.TryGetRow(index)) is { IsEffectivelyVisible: true } &&
+                ReferenceEquals(row.Model, model));
+            return row!;
+        }
     }
 
     [AvaloniaFact]

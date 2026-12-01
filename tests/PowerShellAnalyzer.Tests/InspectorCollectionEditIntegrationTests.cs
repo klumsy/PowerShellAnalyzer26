@@ -63,6 +63,10 @@ public sealed class InspectorCollectionEditIntegrationTests
         var replacement = Samples(target);
         Assert.NotSame(original, replacement);
         Assert.Equal(new[] { 4, 10, 7 }, replacement);
+        Assert.Equal(new object?[] { 4, 10, 7 }, result.ConfirmedItems);
+        replacement[1] = 90;
+        Assert.Equal(10, result.ConfirmedItems![1]);
+        replacement[1] = 10;
         Assert.Same(original, Samples(sibling));
         Assert.Equal(new[] { 4, 7, 9 }, original);
         Assert.Same(replacement, Entry(updated, "Samples").RawValue);
@@ -107,6 +111,7 @@ public sealed class InspectorCollectionEditIntegrationTests
         // Different spellings of the same typed values are still a no-op.
         var result = await session.ApplyInspectorCollectionEditAsync(draft, ["04", "+7", " 9 "], ct);
         Assert.True(result.Snapshot is not null, result.Error);
+        Assert.Null(result.ConfirmedItems);
         Assert.Same(original, Entry(result.Snapshot!, "Samples").RawValue);
         Assert.Same(original, Samples(target));
         Assert.Same(original, Samples(sibling));

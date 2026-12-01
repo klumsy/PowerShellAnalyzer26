@@ -4,4 +4,7 @@ namespace PowerShellAnalyzer.Application.Models;
 public sealed record InspectorCollectionEditDraft(
     string PropertyName, string ElementTypeName, bool AllowsNull, IReadOnlyList<string?> Items);
 
-public sealed record InspectorCollectionEditResult(ObjectInspectionSnapshot? Snapshot, string? Error);
+public sealed record InspectorCollectionEditResult(ObjectInspectionSnapshot? Snapshot, string? Error)
+{
+    public IReadOnlyList<object?>? ConfirmedItems { get; init; }
+}

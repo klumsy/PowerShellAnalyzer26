@@ -11,6 +11,7 @@ public enum ResultHierarchyRowShape
 
 public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 {
+    private string _typeName;
     private string _contents;
     private object? _rawValue;
     private Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>? _loadChildren;
@@ -28,7 +29,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
         ResultHierarchyRowShape shape = ResultHierarchyRowShape.Sequence)
     {
         Name = name;
-        TypeName = typeName;
+        _typeName = typeName;
         _contents = contents;
         _rawValue = rawValue;
         IsPlaceholder = isPlaceholder;
@@ -43,13 +44,14 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 
     public string Name { get; }
 
-    public string TypeName { get; }
+    public string TypeName => _typeName;
 
     public string Contents => _contents;
 
     public object? RawValue => _rawValue;
 
     internal Type? CapturedScalarNoteType { get; set; }
+    internal bool IsCapturedArrayNote { get; set; }
     internal bool HasPassiveObjectCaption { get; init; }
 
     public bool IsPlaceholder { get; }
@@ -97,7 +99,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 
     public AvaloniaList<HierarchicalResultNodeViewModel> Children { get; } = [];
 
-    internal void RefreshCapturedScalarNote(object value, string contents)
+    internal void RefreshCapturedScalarNote(object? value, string contents)
     {
         var valueChanged = !ReferenceEquals(_rawValue, value);
         _rawValue = value;
@@ -106,6 +108,43 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
         {
             OnPropertyChanged(nameof(RawValue));
         }
+    }
+
+    internal void RefreshCapturedArrayItem(ResultHierarchyArrayItem item)
+    {
+        if (SetProperty(ref _typeName, item.TypeName, nameof(TypeName)))
+        {
+            OnPropertyChanged(nameof(MiddleText));
+        }
+        RefreshCapturedScalarNote(item.Value, item.Contents);
+    }
+
+    internal void RebindCapturedArray(Array replacement, ResultHierarchyArrayItem[] items)
+    {
+        _rawValue = replacement;
+        HierarchicalResultNodeViewModel[] NewItems() => items.Select(static item => item.CreateNode()).ToArray();
+
+        if (_loadChildren is not null)
+        {
+            _loadChildren = lifetime =>
+            {
+                lifetime.ThrowIfCancellationRequested();
+                return NewItems();
+            };
+        }
+        else if (Children.Count == 1 && Children[0].IsPlaceholder)
+        {
+            // The old load is already in flight. Publish the prepared capture, not its old values.
+            CompleteLoading(NewItems());
+        }
+        else
+        {
+            for (var i = 0; i < Children.Count; i++)
+            {
+                Children[i].RefreshCapturedArrayItem(items[i]);
+            }
+        }
+        OnPropertyChanged(nameof(RawValue));
     }
 
     internal void RefreshContents(string contents)

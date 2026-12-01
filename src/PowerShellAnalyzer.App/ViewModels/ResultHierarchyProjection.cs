@@ -104,6 +104,8 @@ internal static class ResultHierarchyProjection
                 if (property.GetType() == typeof(PSNoteProperty))
                 {
                     child.CapturedScalarNoteType = GetScalarType(child.RawValue);
+                    child.IsCapturedArrayNote = (child.RawValue is PSObject arrayWrapper ? arrayWrapper.BaseObject : child.RawValue)
+                        is Array array && array.GetType().IsSZArray;
                 }
                 return child;
             }

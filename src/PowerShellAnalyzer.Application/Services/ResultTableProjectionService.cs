@@ -46,7 +46,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 }
             }
 
-            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys, outputClass));
+            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys, outputClass, cells.ArrayNotes));
         }
 
         if (columns.Count == 1)
@@ -55,6 +55,31 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         }
 
         return new ResultTableProjection(columns, rows);
+    }
+
+    public static string DescribeConfirmedArrayItems(IEnumerable<object?> confirmedItems) =>
+        string.Join(", ", confirmedItems.Take(5).Select(DescribeInlineValue));
+
+    public static ResultTableProjection ReplaceCapturedArrayPreview(ResultTableProjection projection, object owner,
+        string member, object previous, Array replacement, string display)
+    {
+        var column = ResultTableColumn.PropertyKey(member);
+        ResultTableRow[]? rows = null;
+        for (var i = 0; i < projection.Rows.Count; i++)
+        {
+            var row = projection.Rows[i];
+            if (!ReferenceEquals(row.Source, owner))
+            {
+                continue;
+            }
+            var updated = row.WithConfirmedArray(column, previous, replacement, display);
+            if (!ReferenceEquals(row, updated))
+            {
+                rows ??= projection.Rows.ToArray();
+                rows[i] = updated;
+            }
+        }
+        return rows is null ? projection : projection with { Rows = rows };
     }
 
     private static RowCells BuildCells(object? value, string outputClass)
@@ -113,7 +138,13 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 }
                 else if (property.IsGettable)
                 {
-                    cell = CaptureValue(property.Value);
+                    var raw = property.Value;
+                    cell = CaptureValue(raw);
+                    if (property.GetType() == typeof(PSNoteProperty) && raw is not null &&
+                        (raw is PSObject wrapper ? wrapper.BaseObject : raw) is Array array && array.GetType().IsSZArray)
+                    {
+                        cell = cell with { ArrayNote = raw };
+                    }
                 }
                 else
                 {
@@ -135,13 +166,14 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         return new(display, ResultSortKey.CaptureTyped(value, display));
     }
 
-    private readonly record struct ProjectedCell(string Display, ResultSortKey? SortKey);
+    private readonly record struct ProjectedCell(string Display, ResultSortKey? SortKey, object? ArrayNote = null);
 
     private sealed class RowCells(string outputClass)
     {
         public Dictionary<string, string> Display { get; } =
             new(StringComparer.Ordinal) { [ResultTableColumn.OutputClassKey] = outputClass };
         public Dictionary<string, ResultSortKey>? SortKeys { get; private set; }
+        public Dictionary<string, object>? ArrayNotes { get; private set; }
 
         public void Set(string name, ProjectedCell cell)
         {
@@ -153,6 +185,14 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             else
             {
                 SortKeys?.Remove(name);
+            }
+            if (cell.ArrayNote is { } raw)
+            {
+                (ArrayNotes ??= new(StringComparer.Ordinal))[name] = raw;
+            }
+            else
+            {
+                ArrayNotes?.Remove(name);
             }
         }
     }

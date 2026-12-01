@@ -4,6 +4,7 @@ public sealed class ResultTableRow
 {
     private readonly IReadOnlyDictionary<string, string> _cells;
     private readonly IReadOnlyDictionary<string, ResultSortKey>? _typedSortKeys;
+    private readonly IReadOnlyDictionary<string, object>? _capturedArrayNotes;
 
     public ResultTableRow(object? source, IReadOnlyDictionary<string, string> cells, int outputIndex)
         : this(source, cells, outputIndex, null)
@@ -11,11 +12,13 @@ public sealed class ResultTableRow
     }
 
     internal ResultTableRow(object? source, IReadOnlyDictionary<string, string> cells, int outputIndex,
-        IReadOnlyDictionary<string, ResultSortKey>? typedSortKeys, Type? outputClass = null)
+        IReadOnlyDictionary<string, ResultSortKey>? typedSortKeys, Type? outputClass = null,
+        IReadOnlyDictionary<string, object>? capturedArrayNotes = null)
     {
         Source = source;
         _cells = cells;
         _typedSortKeys = typedSortKeys;
+        _capturedArrayNotes = capturedArrayNotes;
         OutputIndex = outputIndex;
         OutputClass = outputClass;
     }
@@ -32,6 +35,17 @@ public sealed class ResultTableRow
     public IReadOnlyDictionary<string, string> Cells => _cells;
 
     public ResultGroupingKey GetGroupingKey(string columnName) => GetSortKey(columnName).ToGroupingKey();
+
+    internal ResultTableRow WithConfirmedArray(string column, object previous, Array replacement, string display)
+    {
+        if (_capturedArrayNotes?.TryGetValue(column, out var captured) != true || !ReferenceEquals(captured, previous))
+        {
+            return this;
+        }
+        var cells = new Dictionary<string, string>(_cells, StringComparer.Ordinal) { [column] = display };
+        var arrays = new Dictionary<string, object>(_capturedArrayNotes, StringComparer.Ordinal) { [column] = replacement };
+        return new ResultTableRow(Source, cells, OutputIndex, _typedSortKeys, OutputClass, arrays);
+    }
 
     internal ResultSortKey GetSortKey(string columnName) =>
         columnName == ResultTableColumn.OutputClassKey && _cells.TryGetValue(columnName, out var outputClass)
