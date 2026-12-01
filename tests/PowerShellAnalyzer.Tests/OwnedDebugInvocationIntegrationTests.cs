@@ -20,14 +20,16 @@ public sealed class OwnedDebugInvocationIntegrationTests
             function Invoke-PsaReading {
                 param([string] $Station)
                 $value = 42
+                $stationData = [pscustomobject]@{ Metadata = @{ Names = @(42) } }
                 $value
             }
             Set-Alias psaReading Invoke-PsaReading
             $value = 'Harbor'
+            $stationData = [pscustomobject]@{ Metadata = @{ Names = @('Harbor') } }
             Invoke-PsaReading
             """);
         await using var session = new PowerShellSession("owned-immediate-signature");
-        var invocation = Prepare(session, script, new(4));
+        var invocation = Prepare(session, script, new(5));
         var lease = Acquire(session, invocation);
         var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
         var entry = await ReadStopAsync(events, token);
@@ -48,6 +50,11 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.True(method.IsDotNetMethod);
         Assert.Equal("string", method.ModuleName);
         Assert.Contains(method.Signatures, set => set.Syntax.Contains("startIndex", StringComparison.Ordinal));
+        const string nested = "$stationData.Metadata['Names'][0].Substring(";
+        Assert.Null(await Query(active, nested));
+        var nestedCaller = Assert.IsType<CommandSignatureHelp>(await Query(caller, nested));
+        Assert.Equal(CommandSignatureSource.DebuggerCaller, nestedCaller.Source);
+        Assert.Equal("string", nestedCaller.ModuleName);
         Assert.Null(await Query(caller, "$global:value.Substring("));
         Assert.Null(await Query(active, "using module './missing.psm1'\npsaReading -Sta"));
         Assert.Null(await lease.GetConsoleSignatureAsync(entry.StopId, active, "psaReading -Sta", 15, token));

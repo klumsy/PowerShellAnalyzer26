@@ -16,6 +16,74 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class MethodSignatureHelpUiTests
 {
     [AvaloniaTheory]
+    [InlineData(true, "([System.Text.StringBuilder]::new()).Append", "Append", "System.Text.StringBuilder")]
+    [InlineData(false, "$station.Metadata['Names'][0].Substring", "Substring", "string")]
+    public async Task TypedParenShowsSignatureForAProvenConstructorOrStoredPath(bool editorSurface, string receiver, string name, string type)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 960;
+        window.Height = 640;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        if (!editorSurface)
+        {
+            var token = TestContext.Current.CancellationToken;
+            var events = await runspace.Session.ExecuteAsync(new ExecutionRequest(
+                "$global:station = [pscustomobject]@{ Metadata = @{ Names = @('Harbor station') } }"), token);
+            await foreach (var item in events.ReadAllAsync(token))
+            {
+                Assert.IsNotType<ErrorReceivedEvent>(item);
+            }
+        }
+
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSignaturePopup")!;
+        const string tail = ") | Out-String # keep";
+        if (editorSurface)
+        {
+            editor.Text = receiver + tail;
+            editor.CaretOffset = receiver.Length;
+            Assert.True(editorView.FocusEditor());
+        }
+        else
+        {
+            Assert.True(command.Focus());
+            command.Text = receiver + tail;
+            command.CaretIndex = receiver.Length;
+        }
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => Card()?.DataContext is CommandSignatureViewModel { IsRefreshing: false } model &&
+            model.CommandName == name && model.Origin == ".NET method | " + type);
+        Assert.Equal((receiver + "(" + tail, receiver.Length + 1),
+            editorSurface ? (editor.Text, editor.CaretOffset) : (command.Text, command.CaretIndex));
+        Assert.True(editorSurface ? editorView.IsEditorFocused : command.IsFocused);
+        if (!editorSurface)
+        {
+            await UiTestHost.WaitForAsync(CardFitsWorkspace);
+            var originalWidth = workspace.Bounds.Width;
+            window.SetInspectorPaneWidth(300);
+            await UiTestHost.WaitForAsync(() => workspace.Bounds.Width < originalWidth && CardFitsWorkspace());
+            Assert.True(command.IsFocused);
+            Assert.Equal(receiver.Length + 1, command.CaretIndex);
+        }
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            editorSurface ? "editor-constructor-chain-signature.png" : "command-stored-receiver-signature.png", shell.ContentRoot)));
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.Null(Card());
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        CommandSignatureCard? Card() => editorSurface ? editorView.GetVisualDescendants().OfType<CommandSignatureCard>().FirstOrDefault()
+            : popup.IsOpen ? workspace.FindControl<CommandSignatureCard>("ReplSignatureCard") : null;
+
+        bool CardFitsWorkspace() => Card() is { Bounds.Width: >= 180 } card &&
+            card.TranslatePoint(default, workspace) is { X: >= 0 } point && point.X + card.Bounds.Width <= workspace.Bounds.Width + 1;
+    }
+
+    [AvaloniaTheory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task CollectionSignaturesOpenFromTypingAndNativeTabAcceptance(bool editorSurface)

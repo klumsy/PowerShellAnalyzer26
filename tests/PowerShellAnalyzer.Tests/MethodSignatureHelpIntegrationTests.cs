@@ -62,6 +62,41 @@ public sealed class MethodSignatureHelpIntegrationTests
     }
 
     [Fact]
+    public async Task ResolvesConstructorAndNestedStoredReceiversWithoutExecutingAnything()
+    {
+        await using var session = new PowerShellSession("method-signature-stored-path");
+        await RunAsync(session, """
+            $global:signatureHits = 0
+            $global:station = [pscustomobject]@{ Metadata = @{ Names = @('North relay', 'Harbor relay'); Empty = $null } }
+            Add-Member -InputObject $station -MemberType ScriptProperty -Name Computed -Value { $global:signatureHits++; 'unavailable' }
+            """);
+        const string created = "([System.Text.StringBuilder]::new($($global:signatureHits++; 'draft'))).Append(";
+        var constructor = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(created, created.Length, Token));
+        Assert.Equal("Append", constructor.CommandName);
+        Assert.Equal("System.Text.StringBuilder", constructor.ModuleName);
+        Assert.Contains(constructor.Signatures, set => set.Syntax.Contains("char", StringComparison.Ordinal));
+
+        const string stored = "$station.Metadata['Names'][0].Substring(1, ";
+        var path = Assert.IsType<CommandSignatureHelp>(await session.GetCommandSignatureHelpAsync(stored, stored.Length, Token));
+        Assert.Equal("Substring", path.CommandName);
+        Assert.Equal("string", path.ModuleName);
+        Assert.Equal("length", path.Signatures[path.SelectedIndex].ActiveParameter);
+        Assert.Equal(0, path.InvocationStartOffset);
+        Assert.Equal(stored.IndexOf('(') + 1, path.InvocationNameEndOffset);
+
+        foreach (var unsupported in new[]
+        {
+            "$station.Computed.Substring(", "$station.Metadata['Empty'].Substring(", "$station.Metadata['Names'][9].Substring(",
+            "$station.Metadata[$($global:signatureHits++; 'Names')][0].Substring(", "$station.Metadata['Names'][0].Length.ToString(",
+            "[string]::Copy('a').Substring(", "[System.IO.Stream]::new().Read(", "[Nullable[int]]::new(2).GetValueOrDefault("
+        })
+        {
+            Assert.Null(await session.GetCommandSignatureHelpAsync(unsupported, unsupported.Length, Token));
+        }
+        await RunAsync(session, "if ($global:signatureHits -ne 0) { throw 'Signature evaluated a receiver or argument' }");
+    }
+
+    [Fact]
     public async Task ACommandInsideAnArgumentKeepsItsOwnSignature()
     {
         await using var session = new PowerShellSession("method-signature-nesting");

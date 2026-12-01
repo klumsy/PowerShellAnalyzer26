@@ -7,7 +7,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, string Name, int OpenEnd, int ArgumentIndex)
+internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, string Name, int OpenEnd, int ArgumentIndex, string SourceText)
 {
     private static readonly Regex InstanceCall = new(
         @"\.\s*(?:\$?[\p{L}_][\p{L}\p{Nd}_]*|['""][^\r\n]*?['""])\s*[\[(]",
@@ -43,7 +43,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             {
                 // A dynamic member is still a real invocation, but never evaluate its name to recover metadata.
                 var name = (call.Member as StringConstantExpressionAst)?.Value ?? string.Empty;
-                return new(call, name, tokens[openIndex].Extent.EndOffset, index);
+                return new(call, name, tokens[openIndex].Extent.EndOffset, index, source);
             }
         }
 
@@ -89,7 +89,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
 
     internal CommandSignatureHelp? Project(ReadVariable read, CommandSignatureSource source)
     {
-        if (Name.Length == 0 || ResolveReceiver(Call.Expression, read, Call.Static) is not { } receiver ||
+        if (Name.Length == 0 || ResolveReceiver(Call.Expression, read, Call.Static, SourceText) is not { } receiver ||
             receiver.Type.GetType() != typeof(string).GetType())
         {
             return null;
@@ -199,7 +199,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
 
     private readonly record struct Receiver(Type Type, object? StoredValue = null);
 
-    private static Receiver? ResolveReceiver(ExpressionAst expression, ReadVariable read, bool isStatic, int depth = 0)
+    private static Receiver? ResolveReceiver(ExpressionAst expression, ReadVariable read, bool isStatic, string source, int depth = 0)
     {
         if (depth == 16)
         {
@@ -215,19 +215,59 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             ParenExpressionAst
             {
                 Pipeline: PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } inner] }
-            } => ResolveReceiver(inner.Expression, read, false, depth + 1),
+            } => ResolveReceiver(inner.Expression, read, false, source, depth + 1),
             ConvertExpressionAst cast when ResolveType(cast.Type.TypeName) is { } target => new(target),
             ConstantExpressionAst { Value: { } literal } => new(literal.GetType()),
             ExpandableStringExpressionAst { NestedExpressions.Count: 0 } => new(typeof(string)),
             ArrayLiteralAst or ArrayExpressionAst or UnaryExpressionAst { TokenKind: TokenKind.Comma } => new(typeof(object[])),
             BinaryExpressionAst { Operator: TokenKind.DotDot, Left: ConstantExpressionAst, Right: ConstantExpressionAst } =>
                 new(typeof(object[])),
-            VariableExpressionAst { Splatted: false } variable when read(variable.VariablePath, out var value) =>
-                (value is PSObject wrapped ? wrapped.BaseObject : value) is { } baseObject
-                    ? new(baseObject.GetType(), value) : null,
+            VariableExpressionAst { Splatted: false } variable when read(variable.VariablePath, out var value) => FromStored(value),
+            InvokeMemberExpressionAst constructor => ResolveConstructorReceiver(constructor),
+            IndexExpressionAst or MemberExpressionAst => ResolveStoredReceiver(source, expression, read),
             _ => null
         };
     }
+
+    private static Receiver? ResolveConstructorReceiver(InvokeMemberExpressionAst constructor)
+    {
+        if (constructor is not
+            {
+                Static: true, GenericTypeArguments: null or { Count: 0 }, Expression: TypeExpressionAst type,
+                Member: StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name
+            } || !name.Extent.Text.Equals("new", StringComparison.OrdinalIgnoreCase) ||
+            !constructor.Extent.Text.EndsWith(')') ||
+            ResolveType(type.TypeName) is not
+                { IsAbstract: false, IsInterface: false, ContainsGenericParameters: false, IsByRefLike: false } resolved ||
+            resolved.GetType() != typeof(string).GetType() || resolved == typeof(void) ||
+            Nullable.GetUnderlyingType(resolved) is not null || typeof(PSObject).IsAssignableFrom(resolved))
+        {
+            return null;
+        }
+
+        // A constructor has an explicit result type. Do not invoke it or bind/evaluate its arguments.
+        return resolved.IsValueType || resolved.GetConstructors().Length > 0 ? new(resolved) : null;
+    }
+
+    private static Receiver? ResolveStoredReceiver(string source, ExpressionAst expression, ReadVariable read)
+    {
+        if (PausedEditorMemberSlice.TryReadLocalReceiver(source, expression) is not { Accesses.Length: > 0 and <= 16 } path ||
+            !read(new VariablePath(path.Name), out var value))
+        {
+            return null;
+        }
+        foreach (var access in path.Accesses)
+        {
+            if (!access.TryRead(value, out value))
+            {
+                return null;
+            }
+        }
+        return FromStored(value);
+    }
+
+    private static Receiver? FromStored(object? value) =>
+        (value is PSObject wrapper ? wrapper.BaseObject : value) is { } raw ? new(raw.GetType(), value) : null;
 
     private static Type? ResolveType(ITypeName name) => SignatureMetadataSafety.IsUnqualifiedType(name) ? name.GetReflectionType() : null;
 

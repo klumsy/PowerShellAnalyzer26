@@ -252,6 +252,7 @@ public partial class RunspaceWorkspaceView
 
         if (TopLevel.GetTopLevel(CommandBox) is not { } topLevel ||
             CommandBox.TranslatePoint(default, topLevel) is not { } origin ||
+            CommandBox.TranslatePoint(default, this) is not { } inWorkspace ||
             CommandBox.Bounds.Width <= 0 || CommandBox.Bounds.Height <= 0)
         {
             return;
@@ -259,12 +260,15 @@ public partial class RunspaceWorkspaceView
 
         var presenter = CommandBox.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
         var caretX = presenter?.TranslatePoint(presenter.TextLayout.HitTestTextPosition(CommandBox.CaretIndex).TopLeft, CommandBox)?.X;
-        var anchorX = Math.Clamp(caretX ?? 0, 0, Math.Max(0, CommandBox.Bounds.Width - 1));
+        // Fit the card inside the center pane, not the full desktop window beside the inspector.
+        var available = Math.Max(0, Bounds.Width - inWorkspace.X - 2);
+        var width = Math.Min(480, available);
+        var anchorX = Math.Clamp(caretX ?? 0, 0, Math.Max(0, Math.Min(CommandBox.Bounds.Width - 1, available - width)));
         var spaceBelow = topLevel.ClientSize.Height - origin.Y - CommandBox.Bounds.Height;
         CommandSignaturePopup.PlacementRect = new Rect(anchorX, 0, 1, CommandBox.Bounds.Height);
-        CommandSignaturePopup.Width = Math.Max(0, Math.Min(480, topLevel.ClientSize.Width - 12));
+        CommandSignaturePopup.Width = width;
         CommandSignaturePopup.MaxHeight = Math.Clamp(Math.Max(origin.Y, spaceBelow), 0, 176);
-        CommandSignaturePopup.IsOpen = CommandSignaturePopup.Width > 0 && CommandSignaturePopup.MaxHeight >= 88;
+        CommandSignaturePopup.IsOpen = width >= 180 && CommandSignaturePopup.MaxHeight >= 88;
     }
 
     private void DismissCommandSignatureHelp() => DismissCommandSignatureHelp(cancelOpening: true);
