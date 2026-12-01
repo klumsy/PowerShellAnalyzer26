@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -32,8 +33,9 @@ public partial class DocumentEditorView
 
     private static bool CanResolveWorkspaceDefinition(MainWindowViewModel owner, DocumentTabViewModel document) =>
         Path.IsPathFullyQualified(owner.WorkspaceFolderPath) && document.SourcePath is { } sourcePath &&
-        Path.IsPathFullyQualified(sourcePath) && sourcePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
-        document.Text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase);
+        Path.IsPathFullyQualified(sourcePath) &&
+        (sourcePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || sourcePath.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase)) &&
+        PowerShellScriptParseService.MightImportWorkspaceModule(document.Text);
 
     private async Task GoToDefinitionAsync(int offset)
     {
@@ -107,6 +109,23 @@ public partial class DocumentEditorView
 
             if (definition is not { } result)
             {
+                var module = workspaceRequest is null ? null : await runspace.Session.GetWorkspaceModuleDefinitionAsync(
+                    new(workspaceRequest.WorkspaceRoot, workspaceRequest.Caller, offset, workspaceRequest.OpenScripts), request.Token);
+                if (!CanApplyReply()) return;
+                if (module is not null)
+                {
+                    if ((uint)module.NameOffset >= (uint)module.Target.Text.Length || !await VerifySourcesAsync(module.DiskWitness))
+                        return;
+                    var moduleTarget = module.FromOpenDraft
+                        ? Array.Find(snapshots, candidate => ReferenceEquals(candidate.Snapshot, module.Target)).Document
+                        : owner.OpenVerifiedModuleDefinition(module);
+                    if (moduleTarget is not null && (!module.FromOpenDraft || owner.Documents.Contains(moduleTarget) && Matches(moduleTarget, module.Target)))
+                        ApplyDefinition(moduleTarget, module.Name, module.NameOffset, module.IsLoaded, module.ModuleName);
+                    else
+                        owner.StatusText = "The open document differs from the module definition. No edits were changed.";
+                    return;
+                }
+
                 var loaded = await runspace.Session.GetLoadedDefinitionAsync(text, offset, request.Token);
                 if (!CanApplyReply())
                 {
@@ -114,7 +133,7 @@ public partial class DocumentEditorView
                 }
                 if (loaded is null)
                 {
-                    owner.StatusText = "No verified definition found in this draft, its helpers, or the selected runspace.";
+                    owner.StatusText = "No verified definition found in this draft, its helpers or local modules, or the selected runspace.";
                 }
                 else if ((uint)loaded.NameOffset < (uint)loaded.Target.Text.Length &&
                     await VerifySourcesAsync(loaded.DiskWitness))
@@ -204,7 +223,7 @@ public partial class DocumentEditorView
             return isCurrent;
         }
 
-        void ApplyDefinition(DocumentTabViewModel target, string name, int nameOffset, bool loaded = false)
+        void ApplyDefinition(DocumentTabViewModel target, string name, int nameOffset, bool loaded = false, string? module = null)
         {
             if ((uint)nameOffset >= (uint)target.Text.Length)
             {
@@ -216,7 +235,8 @@ public partial class DocumentEditorView
             var targetPath = target.SourcePath;
             target.CaretOffset = nameOffset;
             owner.SelectedDocument = target;
-            owner.StatusText = $"{(loaded ? "Loaded definition" : "Definition")}: {name} in {target.Title}";
+            var origin = loaded ? "Loaded definition" : module is null ? "Definition" : $"Module definition ({module})";
+            owner.StatusText = $"{origin}: {name} in {target.Title}";
             area.RevealSourceLocation(target, nameOffset, () =>
                 IsCurrentWorkspace() && ReferenceEquals(owner.SelectedDocument, target) && owner.Documents.Contains(target) &&
                 target.TextRevision == targetRevision && target.SourcePath == targetPath && target.CaretOffset == nameOffset);

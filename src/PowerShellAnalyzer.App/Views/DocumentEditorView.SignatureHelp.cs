@@ -208,7 +208,8 @@ public partial class DocumentEditorView
             var caret = Editor.CaretOffset;
             var text = textDocument.Text;
             if (refresh && _signatureHelpCard?.DataContext is not CommandSignatureViewModel { IsMethodSignature: true } &&
-                !await Task.Run(() => PowerShellScriptParseService.CanParseGuardedEditorSource(text), request.Token))
+                !await Task.Run(() => PowerShellScriptParseService.CanParseGuardedEditorSource(
+                    PowerShellScriptParseService.MaskWorkspaceModulePreamble(text)), request.Token))
             {
                 return;
             }
@@ -218,6 +219,8 @@ public partial class DocumentEditorView
             var help = workspace is null
                 ? await runspace.Session.GetEditorCommandSignatureHelpAsync(text, caret, request.Token)
                 : await runspace.Session.GetEditorCommandSignatureHelpAsync(workspace.SignatureRequest, request.Token);
+            if (help?.SourceDiskWitness is { } witness && !await witness.IsCurrentAsync(request.Token))
+                return;
             // The request is the generation marker, even if the editor returns to the same state.
             if (help is not { Signatures.Count: > 0 } ||
                 !ReferenceEquals(_signatureHelpRequest, request) || request.IsCancellationRequested ||
@@ -232,7 +235,8 @@ public partial class DocumentEditorView
                 return;
             }
 
-            if (help.Source is not (CommandSignatureSource.DotSourcedDraft or CommandSignatureSource.DotSourcedDisk))
+            if (help.Source is not (CommandSignatureSource.DotSourcedDraft or CommandSignatureSource.DotSourcedDisk or
+                CommandSignatureSource.LocalModuleDraft or CommandSignatureSource.LocalModuleDisk))
             {
                 ReleaseSignatureWorkspace();
             }

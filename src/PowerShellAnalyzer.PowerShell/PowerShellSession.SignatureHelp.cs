@@ -178,7 +178,12 @@ public sealed partial class PowerShellSession
         string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken,
         WorkspaceSignatureHelpRequest? workspace, bool openingOnly)
     {
-        var (method, context) = CommandSignatureContext.FindSignature(scriptText, cursorIndex, includeDraft,
+        var preamble = includeDraft && !openingOnly && workspace is not null
+            ? WorkspaceModuleCompletion.MaskLocalUsingPreamble(scriptText) : null;
+        var source = preamble?.Text ?? scriptText;
+        if (preamble is not null && !PowerShellScriptParseService.CanParseGuardedEditorSource(source))
+            return null;
+        var (method, context) = CommandSignatureContext.FindSignature(source, cursorIndex, includeDraft,
             allowLegacyCommandFallback: true, openingOnly: openingOnly);
         cancellationToken.ThrowIfCancellationRequested();
         if (method is null && context is null)
@@ -188,6 +193,8 @@ public sealed partial class PowerShellSession
 
         var sibling = context is { DraftFunction: null } && workspace is not null
             ? DotSourcedSignatureHelp.Project(workspace, context, cancellationToken) : null;
+        var module = context is { DraftFunction: null } && workspace is not null && sibling is null
+            ? ReadWorkspaceModuleSignature(workspace, source, preamble, context, cancellationToken) : null;
 
         var handoff = Stopwatch.StartNew();
         while (true)
@@ -217,6 +224,7 @@ public sealed partial class PowerShellSession
                 cancellationToken).ConfigureAwait(false);
         }
 
+        CommandSignatureHelp? result;
         try
         {
             if (_runspace.RunspaceAvailability != RunspaceAvailability.Available)
@@ -239,19 +247,22 @@ public sealed partial class PowerShellSession
                 return null;
             }
 
-            // Nested and sibling draft help follow editor completion's live precedence.
+            // Nested, sibling, and module draft help follow editor completion's live precedence.
             // Top-level help still describes a fresh edit of a loaded function.
-            var command = ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, context.InvocationName,
-                cancellationToken, out var blocksDraft, preferLive: context.PrefersLiveCommand || sibling is not null);
+            var commands = _runspace.SessionStateProxy.InvokeCommand;
+            var command = ResolveLoadedCommand(commands, context.InvocationName, cancellationToken, out var blocksDraft,
+                preferLive: context.PrefersLiveCommand || sibling is not null || module is not null);
             var help = !blocksDraft && context.DraftFunction is { } draft &&
                 DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
                 ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
                 : command is not null ? StaticCommandSignatures.Project(command, context, cancellationToken)
-                : blocksDraft ? null : sibling?.GetCurrentHelp(cancellationToken);
+                : blocksDraft ? null : sibling?.GetCurrentHelp(cancellationToken) ??
+                    (module is not null && module.Importers.All(importer => IsNativeModuleImporter(commands, importer, cancellationToken))
+                        ? module.Help : null);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)
             {
-                return _disposed ? null : help;
+                result = _disposed ? null : help;
             }
         }
         catch (RuntimeException)
@@ -264,6 +275,10 @@ public sealed partial class PowerShellSession
         {
             _executionGate.Release();
         }
+
+        if (result?.SourceDiskWitness is { } witness && !await witness.IsCurrentAsync(cancellationToken).ConfigureAwait(false))
+            return null;
+        return result;
     }
 
     private bool ReadLiveMethodReceiver(VariablePath path, out object? value)

@@ -22,6 +22,9 @@ public sealed record DotSourcedDefinitionLocation(WorkspaceScriptSnapshot Target
 public sealed record LoadedDefinitionLocation(WorkspaceScriptSnapshot Target, string Name, int NameOffset,
     IDefinitionDiskWitness DiskWitness);
 
+public sealed record WorkspaceModuleDefinitionLocation(WorkspaceScriptSnapshot Target, string Name, int NameOffset,
+    string? ModuleName, bool FromOpenDraft, bool IsLoaded, IDefinitionDiskWitness DiskWitness);
+
 public interface IDefinitionDiskWitness
 {
     Task<bool> IsCurrentAsync(CancellationToken cancellationToken);

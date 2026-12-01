@@ -14,11 +14,23 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly List<(string Path, DiskSiblingSource.Stamp? Stamp)> _reads = [];
 
-    internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues);
+    internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues,
+        WorkspaceScriptSnapshot Source, bool FromDraft, int NameOffset);
 
-    public bool IsCurrent() => DiskSiblingSource.IsOrdinaryFile(request.Caller.SourcePath, token) &&
-        _reads.All(read => read.Stamp is { } stamp
-            ? DiskSiblingSource.IsCurrent(read.Path, stamp, token) : DiskSiblingSource.IsOrdinaryFile(read.Path, token));
+    public bool IsCurrent() => CheckSources(request.Caller.SourcePath, _reads, token);
+
+    internal IDefinitionDiskWitness CreateWitness() => new Witness(request.Caller.SourcePath, _reads.ToArray());
+
+    private static bool CheckSources(string caller, IReadOnlyList<(string Path, DiskSiblingSource.Stamp? Stamp)> reads,
+        CancellationToken cancellationToken) => DiskSiblingSource.IsOrdinaryFile(caller, cancellationToken) &&
+        reads.All(read => read.Stamp is { } stamp ? DiskSiblingSource.IsCurrent(read.Path, stamp, cancellationToken) :
+            DiskSiblingSource.IsOrdinaryFile(read.Path, cancellationToken));
+
+    private sealed record Witness(string Caller, (string Path, DiskSiblingSource.Stamp? Stamp)[] Reads) : IDefinitionDiskWitness
+    {
+        public Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
+            Task.Run(() => CheckSources(Caller, Reads, cancellationToken), cancellationToken);
+    }
 
     internal static string? ResolvePath(string workspace, string directory, string relative, bool scriptModuleOnly = false)
     {
@@ -59,7 +71,7 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         string[]? functions = null, aliases = null;
         if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
         {
-            if (ReadSource(path) is not { } data || ReadManifest(data) is not { } manifest ||
+            if (ReadSource(path) is not { } data || ReadManifest(data.Snapshot.Text) is not { } manifest ||
                 ResolvePath(workspace, Path.GetDirectoryName(path)!, manifest.Root, scriptModuleOnly: true) is not { } root)
                 return null;
             sourcePath = root;
@@ -67,10 +79,10 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             aliases = manifest.Aliases;
         }
 
-        if (ReadSource(sourcePath) is not { } source || ParseScript(source, out var tokens, out var errors) is not
+        if (ReadSource(sourcePath) is not { } source || ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not
             { EndBlock.Statements.Count: <= 512 } script)
             return null;
-        var definitions = new Dictionary<string, FunctionDefinitionAst>(Names);
+        var definitions = new Dictionary<string, (FunctionDefinitionAst Function, int Offset)>(Names);
         var localAliases = new Dictionary<string, string>(Names);
         var functionExports = new List<string>();
         var aliasExports = new List<string>();
@@ -78,10 +90,10 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         foreach (var statement in script.EndBlock!.Statements)
         {
             token.ThrowIfCancellationRequested();
-            if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(script.EndBlock, definition,
-                    CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, script.Extent.EndOffset, allowFilter: true))
+            if (statement is FunctionDefinitionAst definition && CommandSignatureContext.GetFunctionNameToken(definition, tokens) is { } nameToken &&
+                CommandSignatureContext.IsDeclarationIn(script.EndBlock, definition, nameToken, tokens, errors, script.Extent.EndOffset, allowFilter: true))
             {
-                if (explicitExports || !definitions.TryAdd(definition.Name, definition)) return null;
+                if (explicitExports || !definitions.TryAdd(definition.Name, (definition, nameToken.Extent.StartOffset))) return null;
                 continue;
             }
             if (statement is TypeDefinitionAst || IsLiteralInitializer(statement))
@@ -113,18 +125,21 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         foreach (var (name, definition) in definitions)
         {
             if ((!explicitExports || Matches(name, functionExports)) && (functions is null || Matches(name, functions)))
-                result.Add(new(name, module, relative, definition, literalValues));
+                result.Add(Project(name, definition));
         }
         foreach (var (name, target) in localAliases)
         {
             if (explicitExports && Matches(name, aliasExports) && (aliases is null || Matches(name, aliases)) &&
                 !definitions.ContainsKey(name) && definitions.TryGetValue(target, out var definition))
-                result.Add(new(name, module, relative, definition, literalValues));
+                result.Add(Project(name, definition));
         }
         return result;
+
+        Export Project(string name, (FunctionDefinitionAst Function, int Offset) definition) =>
+            new(name, module, relative, definition.Function, literalValues, source.Snapshot, source.FromDraft, definition.Offset);
     }
 
-    private string? ReadSource(string path)
+    private (WorkspaceScriptSnapshot Snapshot, bool FromDraft)? ReadSource(string path)
     {
         var open = request.OpenScripts.Where(buffer => DiskSiblingSource.NormalizeLocalPath(buffer.SourcePath) is { } resolved &&
             Paths.Equals(path, resolved)).Take(2).ToArray();
@@ -133,11 +148,11 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             if (open is not [var draft] || draft.Text.Length > DiskSiblingSource.MaximumBytes || !DiskSiblingSource.IsOrdinaryFile(path, token))
                 return null;
             _reads.Add((path, null));
-            return draft.Text;
+            return (draft, true);
         }
         if (DiskSiblingSource.Read(path, token) is not { } disk) return null;
         _reads.Add((path, disk.Version));
-        return disk.Text;
+        return (new(path, disk.Text, 0), false);
     }
 
     private static (string Root, string[]? Functions, string[]? Aliases)? ReadManifest(string source)

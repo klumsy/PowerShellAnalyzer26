@@ -1,0 +1,117 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class WorkspaceModuleSourceUiTests
+{
+    [AvaloniaFact]
+    public async Task SignatureFollowsTheArgumentThenDefinitionJumpsAndBackReturnsToTheCall()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 1050;
+        window.Height = 720;
+        vm.AutoParse = false;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var caller = vm.SelectedDocument!;
+        const string text = WorkspaceModuleSourceTests.ManifestImport +
+            "\nNetwork\\Get-PsaRouteStatus -Region 'East Lab' -RouteId 'relay-17'";
+        caller.Text = text;
+        caller.CaretOffset = text.IndexOf("East Lab", StringComparison.Ordinal) + 2;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        Assert.True(view.FocusEditor());
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard() is { Bounds.Height: > 0 });
+        Assert.Equal("Module file | Network | Route.psm1", FindCard()!.FindControl<TextBlock>("SignatureOrigin")!.Text);
+        Assert.Equal("-Region", FindCard()!.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
+        Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == files.ModulePath || doc.SourcePath == files.ManifestPath);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        editor.CaretOffset = text.IndexOf("relay-17", StringComparison.Ordinal) + 2;
+        await UiTestHost.WaitForAsync(() => FindCard()?.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-RouteId");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-module-signature-1050.png", shell.ContentRoot)));
+
+        var callOffset = text.IndexOf("Get-PsaRouteStatus", StringComparison.Ordinal) + 3;
+        editor.CaretOffset = callOffset;
+        Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+        var source = await File.ReadAllTextAsync(files.ModulePath, token);
+        var offset = source.IndexOf("Get-PsaRouteStatus", StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == files.ModulePath &&
+            UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == offset);
+        Assert.False(vm.SelectedDocument!.IsDirty);
+        Assert.Contains("Module definition (Network)", vm.StatusText);
+        Assert.Null(FindCard());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-module-definition-1050.png", shell.ContentRoot)));
+
+        Press(Key.OemMinus, PhysicalKey.Minus, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(caller, vm.SelectedDocument) &&
+            UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == callOffset);
+        Assert.Equal(text, caller.Text);
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+
+        CommandSignatureCard? FindCard() => window.GetVisualDescendants().OfType<CommandSignatureCard>().SingleOrDefault();
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ManifestDraftEditRetiresTheCardAndJumpUsesTheExactOpenModuleDraft()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        vm.AutoParse = false;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.ModulePath, token);
+        var module = vm.SelectedDocument!;
+        var savedModule = module.Text;
+        module.Text = "# Unsaved module definition\n\n" + module.Text;
+        await vm.OpenDocumentFromPathAsync(files.ManifestPath, token);
+        var manifest = vm.SelectedDocument!;
+        var originalManifest = manifest.Text;
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var caller = vm.SelectedDocument!;
+        caller.Text = WorkspaceModuleSourceTests.ManifestImport + "gpRoute -Region 'East Lab'";
+        caller.CaretOffset = caller.Text.Length;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        Assert.True(view.FocusEditor());
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => FindCard()?.FindControl<TextBlock>("SignatureOrigin")?.Text == "Module draft | Network | Route.psm1");
+        manifest.Text = originalManifest.Replace("@('gpRoute')", "@()", StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => FindCard() is null);
+
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        editor.CaretOffset = caller.Text.IndexOf("gpRoute", StringComparison.Ordinal) + 2;
+        await view.GoToDefinitionAtCaretAsync();
+        Assert.Same(caller, vm.SelectedDocument);
+        manifest.Text = originalManifest + "\n# Unsaved manifest note";
+        await view.GoToDefinitionAtCaretAsync();
+        var offset = module.Text.IndexOf("Get-PsaRouteStatus", StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(module, vm.SelectedDocument) &&
+            UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == offset);
+        Assert.True(module.IsDirty);
+        Assert.Equal(savedModule, await File.ReadAllTextAsync(files.ModulePath, token));
+        Assert.Single(vm.Documents, document => document.SourcePath == files.ModulePath);
+
+        CommandSignatureCard? FindCard() => window.GetVisualDescendants().OfType<CommandSignatureCard>().SingleOrDefault();
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+}

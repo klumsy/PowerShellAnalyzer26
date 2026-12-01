@@ -9,6 +9,8 @@ public sealed record CommandSignatureHelp(
     CommandSignatureSource Source = CommandSignatureSource.Runspace)
 {
     public string? SourceFileName { get; init; }
+    /// <summary>Validates the disk dependencies of source-only help before it is presented.</summary>
+    public IDefinitionDiskWitness? SourceDiskWitness { get; init; }
     public bool IsDotNetMethod { get; init; }
     public bool IsPowerShellMethod { get; init; }
     public bool IsMethodSignature => IsDotNetMethod || IsPowerShellMethod;
@@ -27,7 +29,9 @@ public enum CommandSignatureSource
     DebuggerFrame,
     DotSourcedDraft,
     DotSourcedDisk,
-    DebuggerCaller
+    DebuggerCaller,
+    LocalModuleDraft,
+    LocalModuleDisk
 }
 
 public sealed record WorkspaceSignatureHelpRequest(

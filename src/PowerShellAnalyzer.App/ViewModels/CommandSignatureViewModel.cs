@@ -67,6 +67,11 @@ public sealed class CommandSignatureViewModel : ViewModelBase
                 var badge = _help.Source == CommandSignatureSource.DotSourcedDisk ? "Dot-sourced file" : "Dot-sourced draft";
                 return _help.SourceFileName is { Length: > 0 } file ? $"{badge} | {file}" : badge;
             }
+            if (_help.Source is CommandSignatureSource.LocalModuleDraft or CommandSignatureSource.LocalModuleDisk)
+            {
+                var badge = _help.Source == CommandSignatureSource.LocalModuleDraft ? "Module draft" : "Module file";
+                return string.Join(" | ", new[] { badge, _help.ModuleName, _help.SourceFileName }.Where(label => !string.IsNullOrEmpty(label)));
+            }
 
             var alias = string.IsNullOrWhiteSpace(_help.InvocationName) ||
                 string.Equals(_help.InvocationName, CommandName, StringComparison.OrdinalIgnoreCase)

@@ -54,6 +54,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<LoadedDefinitionLocation?> GetLoadedDefinitionAsync(string scriptText, int caretOffset,
         CancellationToken cancellationToken = default) => Task.FromResult<LoadedDefinitionLocation?>(null);
 
+    Task<WorkspaceModuleDefinitionLocation?> GetWorkspaceModuleDefinitionAsync(
+        WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult<WorkspaceModuleDefinitionLocation?>(null);
+
     Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);

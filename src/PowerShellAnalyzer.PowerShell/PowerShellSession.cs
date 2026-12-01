@@ -1528,7 +1528,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 {
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
                     baseline = WorkspaceModuleCompletion.Append(workspace, scriptText, modulePreamble, baseline,
-                        HasLiveCommand, IsNativeModuleImporter, cancellationToken);
+                        HasLiveCommand, name => IsNativeModuleImporter(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken),
+                        cancellationToken);
                 }
 
                 baseline = LiveModuleQualifierCompletion.CompleteIfMissing(
@@ -1559,10 +1560,6 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
-
-            bool IsNativeModuleImporter(string name) => ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name,
-                cancellationToken, out _, preferLive: true) is CmdletInfo { ImplementingType: var type } &&
-                type == typeof(Microsoft.PowerShell.Commands.ImportModuleCommand);
 
             CommandInfo? FindContextCommand(string name, Func<string, bool> isDraftName) =>
                 ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken, out _,

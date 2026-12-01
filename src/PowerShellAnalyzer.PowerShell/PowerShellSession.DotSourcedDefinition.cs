@@ -11,7 +11,8 @@ public sealed partial class PowerShellSession
         DotSourcedDefinitionRequest? workspace = null, CancellationToken cancellationToken = default) =>
         Task.Run(async () =>
         {
-            if (BufferDefinitionResolver.Resolve(scriptText, caretOffset, workspace, cancellationToken) is not { } location)
+            var source = workspace is null ? scriptText : PowerShellScriptParseService.MaskWorkspaceModulePreamble(scriptText);
+            if (BufferDefinitionResolver.Resolve(source, caretOffset, workspace, cancellationToken) is not { } location)
             {
                 return null;
             }
@@ -28,7 +29,8 @@ public sealed partial class PowerShellSession
         string scriptText, int caretOffset, CancellationToken cancellationToken = default) =>
         Task.Run(async () =>
         {
-            if (LoadedCommandDefinition.FindCall(scriptText, caretOffset, cancellationToken) is not { } call)
+            var text = PowerShellScriptParseService.MaskWorkspaceModulePreamble(scriptText);
+            if (LoadedCommandDefinition.FindCall(text, caretOffset, cancellationToken) is not { } call)
             {
                 return null;
             }
