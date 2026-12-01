@@ -22,8 +22,12 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private string _phaseStatus = "Ready to start";
     private string _notice = "Copies verified workspace line breakpoints and hit rules. Conditions require separate approval.";
     private bool _verifiedEntry;
+    private bool _finishedRunCanRestart;
     private bool _actionPending;
+    private bool _restartPending;
     private bool _pausePending;
+    private LaunchOptions _launchOptions;
+    private long _launchGeneration;
     private bool _copyWorkspaceBreakpoints = true;
     private bool _reviewBreakpointConditions;
     private Frame? _selectedFrame;
@@ -34,8 +38,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public string SourcePath { get; } = sourcePath;
     public string SourceName => Path.GetFileName(SourcePath);
     public HostPromptRequest? PendingHostPrompt => _pendingHostPrompt?.Request;
-    public string Status => PendingHostPrompt is null ? _phaseStatus : "Waiting for input";
-    public string Notice => PendingHostPrompt is null ? _notice : "Respond to the PowerShell prompt or cancel it to stop the invocation.";
+    public string Status => PendingHostPrompt is not null ? "Waiting for input" : _restartPending ? "Restarting" : _phaseStatus;
+    public string Notice => PendingHostPrompt is not null ? "Respond to the PowerShell prompt or cancel it to stop the invocation."
+        : _restartPending ? "Waiting for the previous private invocation to finish." : _notice;
     public string Output { get; private set; } = string.Empty;
     public OwnedSourceExcerpt? SourceExcerpt { get; private set; }
     public bool IsCapturedSourceUnavailable => StopId is not null && SourceExcerpt is null;
@@ -95,16 +100,17 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public bool CanRequestConditionReview => CanLaunch && CopyWorkspaceBreakpoints;
     public bool IsReviewingConditions => !_closing && _phase == Phase.Reviewing;
     public string ConditionReviewText { get; private set; } = string.Empty;
-    public bool CanLaunch => !_closing && _phase == Phase.Ready;
-    public bool CanPause => !_closing && !_actionPending && !_pausePending && PendingHostPrompt is null &&
+    public bool CanLaunch => !_closing && !_restartPending && _phase == Phase.Ready;
+    public bool CanPause => !_closing && !_restartPending && !_actionPending && !_pausePending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
-    public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
-    public bool CanStop => CanResume || !_closing && !_actionPending && PendingHostPrompt is null &&
+    public bool CanResume => !_closing && !_restartPending && _phase == Phase.Paused && StopId is not null && !_actionPending;
+    public bool CanStop => CanResume || !_closing && !_restartPending && !_actionPending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
+    public bool CanRestart => CanStop || !_closing && !_restartPending && !_actionPending && _finishedRunCanRestart && _phase == Phase.Finished;
     public bool CanGoToExecutionFrame => ExecutionFrameToRestore is not null;
-    public bool CanDetach => !_closing && !_actionPending && PendingHostPrompt is null &&
+    public bool CanDetach => !_closing && !_restartPending && !_actionPending && PendingHostPrompt is null &&
         (CanResume || _phase == Phase.Running && _verifiedEntry);
-    internal bool CanReplace => _execution?.IsCompleted ?? true;
+    internal bool CanReplace => !_restartPending && (_execution?.IsCompleted ?? true);
     internal bool IsCleanupPending => !CanReplace || _disposal is { IsCompleted: false };
 
     private Frame? ExecutionFrameToRestore =>
@@ -129,6 +135,13 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             return;
         }
 
+        BeginLaunch(new(CopyWorkspaceBreakpoints, CopyWorkspaceBreakpoints && ReviewBreakpointConditions,
+            CopyWorkspaceBreakpoints && CopyWorkspaceTracepoints));
+    }
+
+    private void BeginLaunch(LaunchOptions options)
+    {
+        _finishedRunCanRestart = false;
         if (!canLaunchSource())
         {
             SetPhase(Phase.Finished, "Script changed", "Reopen the debugger with the current saved script.");
@@ -136,11 +149,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             return;
         }
 
-        var copyBreakpoints = CopyWorkspaceBreakpoints;
-        var reviewConditions = copyBreakpoints && ReviewBreakpointConditions;
-        var copyTracepoints = copyBreakpoints && CopyWorkspaceTracepoints;
+        _launchOptions = options;
         SetPhase(Phase.Starting, "Starting", "Waiting for the first verified script stop.");
-        _execution = StartAsync(copyBreakpoints, reviewConditions, copyTracepoints, _shutdown.Token);
+        _execution = StartAsync(options, ++_launchGeneration, _shutdown.Token);
         Publish();
     }
 
@@ -152,8 +163,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         }
     }
 
-    private async Task StartAsync(bool copyBreakpoints, bool reviewConditions, bool copyTracepoints, CancellationToken token)
+    private async Task StartAsync(LaunchOptions options, long generation, CancellationToken token)
     {
+        var (copyBreakpoints, reviewConditions, copyTracepoints) = options;
         try
         {
             var captured = copyBreakpoints ? await captureBreakpoints(reviewConditions, copyTracepoints, token) : null;
@@ -185,10 +197,16 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                     return;
                 }
             }
-            HasTracePlan = breakpoints.Any(point => point.Tracepoint is not null);
-            CanShowTracePane = copyTracepoints;
+            if (!canLaunchSource())
+            {
+                SetPhase(Phase.Finished, "Script changed", "Reopen the debugger with the current saved script.");
+                Publish();
+                return;
+            }
+
+            ResetInvocationDisplay(copyTracepoints, breakpoints.Any(point => point.Tracepoint is not null));
             Publish();
-            await Task.Run(() => ReadEventsAsync(breakpoints, token));
+            await Task.Run(() => ReadEventsAsync(breakpoints, generation, token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -315,7 +333,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             : Task.CompletedTask;
     }
 
-    private async Task RunActionAsync(Func<Task<bool>> apply, long? expectedStop, DebugResumeActionKind? action, bool detach)
+    private async Task<bool> RunActionAsync(Func<Task<bool>> apply, long? expectedStop, DebugResumeActionKind? action, bool detach)
     {
         var invocation = _invocation;
         _actionPending = true;
@@ -326,7 +344,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             if (_closing || _phase == Phase.Finished || !ReferenceEquals(_invocation, invocation) ||
                 detach && PendingHostPrompt is not null)
             {
-                return;
+                return accepted;
             }
             if (!accepted)
             {
@@ -346,6 +364,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 ClearStop();
                 SetRunning(action);
             }
+            return accepted;
         }
         catch (Exception error)
         {
@@ -354,6 +373,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             {
                 _notice = $"Could not apply debugger action: {error.Message}";
             }
+            return false;
         }
         finally
         {
@@ -365,7 +385,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         }
     }
 
-    private async Task ReadEventsAsync(IReadOnlyList<OwnedScriptBreakpoint> breakpoints, CancellationToken token)
+    private async Task ReadEventsAsync(IReadOnlyList<OwnedScriptBreakpoint> breakpoints, long generation, CancellationToken token)
     {
         try
         {
@@ -407,7 +427,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             // Shutdown may occur before a queued failure is shown.
             Dispatcher.UIThread.Post(() =>
             {
-                if (!_closing && !token.IsCancellationRequested)
+                if (!_closing && !token.IsCancellationRequested && generation == _launchGeneration)
                 {
                     _invocation = null;
                     Fail(error.Message);
@@ -532,6 +552,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
     private void Finish(ExecutionSummary summary)
     {
+        _finishedRunCanRestart = _verifiedEntry && summary.DebugSourceError is null;
         ClearStop();
         if (summary.DebugSourceError is { Length: > 0 } sourceError)
         {

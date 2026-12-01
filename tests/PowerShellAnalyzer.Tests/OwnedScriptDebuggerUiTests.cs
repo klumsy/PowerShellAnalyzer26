@@ -21,7 +21,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
-public sealed class OwnedScriptDebuggerUiTests
+public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
     public async Task KeyboardReviewFocusesTheExpressionAndEscapeCancelsWithoutRunning()
@@ -449,6 +449,21 @@ public sealed class OwnedScriptDebuggerUiTests
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-restored-trace-640x480.png", reopened.ContentRoot)));
         Click(window, Button(window, "OwnedDebugContinue"));
         await UiTestHost.WaitForAsync(() => debugger.Status == "Completed" && debugger.Output.Contains("done"));
+
+        Click(window, Button(window, "OwnedDebugRestart"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Location.Contains(":1:"));
+        Assert.Empty(debugger.TraceCaptures);
+        Assert.Empty(debugger.Output);
+        Assert.Null(debugger.SelectedTraceCapture);
+        Assert.True(debugger.IsTracePaneOpen);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Location.Contains(":3:"));
+        var fresh = Assert.Single(debugger.TraceCaptures);
+        Assert.NotSame(hit, fresh);
+        Assert.Equal((1, 2, "Station health"), (fresh.Number, fresh.Line, fresh.Description));
+        Assert.Empty(restored.TraceCaptures);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
     }
 
     [AvaloniaTheory]

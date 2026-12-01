@@ -105,6 +105,9 @@
               IsEnabled="{Binding CanResume}" AutomationProperties.Name="Step out" Click="OnStepOutClick"/>
       <Button x:Name="OwnedDebugStop" Classes="workbench toolbar" Content="Stop"
               IsEnabled="{Binding CanStop}" ToolTip.Tip="Stop this private invocation (Shift+F5)" Click="OnStopClick"/>
+      <Button x:Name="OwnedDebugRestart" Classes="workbench toolbar" Content="Restart"
+              IsEnabled="{Binding CanRestart}" ToolTip.Tip="Restart the unchanged saved script in a fresh private runspace (Ctrl+Shift+F5)"
+              Click="OnRestartClick"/>
       <Button x:Name="OwnedDebugDetach" Classes="workbench toolbar" Content="Detach"
               IsEnabled="{Binding CanDetach}" ToolTip.Tip="Let this script continue without debugger control" Click="OnDetachClick"/>
     </StackPanel>

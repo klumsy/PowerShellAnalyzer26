@@ -27,7 +27,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         Activated += (_, _) => RetryReviewFocus();
         AddHandler(KeyDownEvent, OnReviewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnStopNavigationKeyDown, RoutingStrategies.Tunnel);
-        AddHandler(KeyDownEvent, OnStopKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnExecutionControlKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnOwnedTraceKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugFrames.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugLocals.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
@@ -264,12 +264,25 @@ public partial class OwnedScriptDebuggerWindow : Window
     private async void OnStopClick(object? sender, RoutedEventArgs e) =>
         await ((DataContext as OwnedScriptDebuggerViewModel)?.StopAsync() ?? Task.CompletedTask);
 
-    private async void OnStopKeyDown(object? sender, KeyEventArgs e)
+    private async void OnRestartClick(object? sender, RoutedEventArgs e) =>
+        await ((DataContext as OwnedScriptDebuggerViewModel)?.RestartAsync() ?? Task.CompletedTask);
+
+    private async void OnExecutionControlKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e is { Key: Key.F5, KeyModifiers: KeyModifiers.Shift } && _debuggerOwner is { CanStop: true } debugger)
+        if (e.Key != Key.F5 || _debuggerOwner is not { } debugger)
+        {
+            return;
+        }
+
+        if (e.KeyModifiers == KeyModifiers.Shift && debugger.CanStop)
         {
             e.Handled = true;
             await debugger.StopAsync();
+        }
+        else if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && debugger.CanRestart)
+        {
+            e.Handled = true;
+            await debugger.RestartAsync();
         }
     }
     private async void OnDetachClick(object? sender, RoutedEventArgs e) =>
