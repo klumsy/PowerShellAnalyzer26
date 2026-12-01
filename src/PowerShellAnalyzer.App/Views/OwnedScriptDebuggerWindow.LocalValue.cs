@@ -49,7 +49,7 @@ public partial class OwnedScriptDebuggerWindow
         {
             return true;
         }
-        if (!IsVisible || _debuggerOwner is not { } owner || owner.GetLocalCapture() is not { } capture ||
+        if (!IsVisible || _debuggerOwner is not { IsWatchPaneOpen: false } owner || owner.GetLocalCapture() is not { } capture ||
             !ReferenceEquals(OwnedDebugLocals.ItemsSource, owner.VisibleLocals) ||
             !ReferenceEquals(OwnedDebugLocals.SelectedItem, capture.Local))
         {
@@ -69,7 +69,8 @@ public partial class OwnedScriptDebuggerWindow
     }
 
     private bool IsCurrent(LocalValuePresentation presentation) => IsVisible &&
-        ReferenceEquals(_debuggerOwner, presentation.Owner) && presentation.Capture.IsSameCapture(presentation.Owner.GetLocalCapture());
+        ReferenceEquals(_debuggerOwner, presentation.Owner) && !presentation.Owner.IsWatchPaneOpen &&
+        presentation.Capture.IsSameCapture(presentation.Owner.GetLocalCapture());
 
     private void SyncOwnedLocalValue()
     {

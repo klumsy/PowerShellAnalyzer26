@@ -22,6 +22,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         InitializeComponent();
         ConfigureOwnedHostPrompt();
         ConfigureOwnedLocalValue();
+        ConfigureOwnedWatches();
         DataContextChanged += (_, _) => SetDebuggerOwner(DataContext as OwnedScriptDebuggerViewModel);
         Closed += (_, _) => SetDebuggerOwner(null);
         Activated += (_, _) => RetryReviewFocus();

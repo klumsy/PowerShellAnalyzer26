@@ -1862,6 +1862,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
         public bool IsDisposed { get; private set; }
         public CancellationToken OwnerToken { get; private set; }
         public bool HoldDisposal { get; init; }
+        public Func<long, int, string, DebuggerWatchEvaluationMode, CancellationToken, Task<OwnedDebuggerWatchValue?>>? ReadWatch { get; init; }
 
         public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, IReadOnlyList<OwnedScriptBreakpoint> breakpoints,
             CancellationToken ownerCancellation)
@@ -1889,6 +1890,10 @@ public sealed partial class OwnedScriptDebuggerUiTests
             PauseRequested.TrySetResult();
             return PauseOutcome.Task;
         }
+
+        public Task<OwnedDebuggerWatchValue?> TryReadWatchAsync(long stopId, int frameIndex, string expression,
+            DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken) =>
+            ReadWatch?.Invoke(stopId, frameIndex, expression, mode, cancellationToken) ?? Task.FromResult<OwnedDebuggerWatchValue?>(null);
 
         public void SendStop(long id, string path) =>
             SendStop(new DebugStopInfo(path, 1, 1, "Script", "Script", 0, [], [], []) { StopId = id });

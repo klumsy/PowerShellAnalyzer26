@@ -187,7 +187,8 @@ public sealed partial class PowerShellSession
     {
         lock (_debugSync)
         {
-            if (stopId <= 0 || !OwnsRunningInvocation(lease) || lease.Invocation.PauseArming || _completionDebugStop?.StopId != stopId ||
+            if (stopId <= 0 || !OwnsRunningInvocation(lease) || lease.Invocation.PauseArming || lease.Invocation.EvaluatingWatch ||
+                _completionDebugStop?.StopId != stopId ||
                 _debugResumeSource?.TrySetResult(action) != true)
             {
                 return false;
@@ -206,7 +207,7 @@ public sealed partial class PowerShellSession
             bool stoppedAtBreakpoint;
             lock (_debugSync)
             {
-                if (!OwnsRunningInvocation(lease) || !lease.Invocation.HasResumed ||
+                if (!OwnsRunningInvocation(lease) || !lease.Invocation.HasResumed || lease.Invocation.EvaluatingWatch ||
                     lease.Invocation.Pipeline is not { } active || HasOwnedHostPrompt(lease))
                 {
                     return false;
@@ -237,7 +238,7 @@ public sealed partial class PowerShellSession
             {
                 // Host admission takes the same locks in this order. Detach must not orphan a request.
                 if (!OwnsRunningInvocation(lease) || HasOwnedHostPrompt(lease) || lease.Invocation.PauseArming ||
-                    lease.Invocation.PauseStepOutPending || lease.Invocation.EvaluatingCondition is not null ||
+                    lease.Invocation.PauseStepOutPending || lease.Invocation.EvaluatingCondition is not null || lease.Invocation.EvaluatingWatch ||
                     _debuggerPauseRequested && _runspace.Debugger.InBreakpoint)
                 {
                     return false;
@@ -294,6 +295,7 @@ public sealed partial class PowerShellSession
         internal bool PauseStepOutPending { get; set; } // _debugSync
         internal bool UsedLocalPause { get; set; } // _pipelineSync
         internal OwnedConditionAdmission? EvaluatingCondition { get; set; } // _debugSync
+        internal bool EvaluatingWatch { get; set; } // _debugSync
         internal string? SourceVerificationError { get; set; }
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.Select(point =>
             point.Tracepoint is { Variables: { } names } trace
@@ -335,6 +337,9 @@ public sealed partial class PowerShellSession
         internal Task<bool> TryCancelHostPromptAsync(Guid requestId) => Invocation.Owner.TryCancelHostPromptAsync(requestId, this);
         internal Task<bool> TryPauseAsync() => Invocation.Owner.RequestDebuggerPauseCoreAsync(this, CancellationToken.None);
         internal Task<bool> TryStopRunningAsync() => Task.Run(() => Invocation.Owner.TryStopRunningOwnedDebugInvocation(this));
+        internal Task<OwnedDebuggerWatchValue?> TryReadWatchAsync(long stopId, int frameIndex, string expression,
+            DebuggerWatchEvaluationMode mode, CancellationToken token) =>
+            Invocation.Owner.TryReadOwnedWatchAsync(this, stopId, frameIndex, expression, mode, token);
         internal void Retire(OwnedDebugLeaseEnd reason) => _completion.TrySetResult(reason);
     }
 }

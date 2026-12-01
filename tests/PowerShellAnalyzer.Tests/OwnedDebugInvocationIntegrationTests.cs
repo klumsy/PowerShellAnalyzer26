@@ -11,6 +11,96 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Fact]
+    public async Task OwnedWatchReadsTheExactActiveOrCallerFrameWithoutReturningLiveObjects()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("function Get-Reading {\n    $reading = 20\n    $status = @{ Count = 7 }\n    $reading\n}\n$reading = 10\nGet-Reading\n$reading\n");
+        await using var session = new PowerShellSession("owned-watch");
+        var invocation = Prepare(session, script, new(4));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        Assert.Equal(4, stop.Line);
+        var active = Assert.Single(stop.CallStack, frame => frame.Index == stop.ActiveFrameIndex);
+        var caller = Assert.Single(stop.CallStack, frame => frame.ScriptPath == script.Path && frame.Index != active.Index);
+        Assert.True(active.HasVerifiedLocalScope);
+        Assert.True(caller.HasVerifiedLocalScope);
+        Assert.Null(await lease.TryReadWatchAsync(entry.StopId, active.Index, "$reading", DebuggerWatchEvaluationMode.Automatic, token));
+        Assert.Null(await lease.TryReadWatchAsync(stop.StopId, 999, "$reading", DebuggerWatchEvaluationMode.Automatic, token));
+        Assert.Null(await session.TryEvaluatePausedWatchAsync(stop.StopId, "$reading", active.Index, DebuggerWatchEvaluationMode.Explicit, token));
+        Assert.Equal(new("20", OwnedDebuggerWatchValueKind.Value), await ReadAsync(active.Index, "$reading"));
+        Assert.Equal(new("10", OwnedDebuggerWatchValueKind.Value), await ReadAsync(caller.Index, "$reading"));
+        Assert.Equal(new("7", OwnedDebuggerWatchValueKind.Value), await ReadAsync(active.Index, "$status['Count']"));
+        Assert.Equal(OwnedDebuggerWatchValueKind.ManualOnly, (await ReadAsync(active.Index, "$($global:WatchWitness = 1)"))?.Kind);
+        Assert.Equal(OwnedDebuggerWatchValueKind.ManualOnly, (await ReadAsync(active.Index, "$global:WatchWitness"))?.Kind);
+        Assert.Equal(new("20", OwnedDebuggerWatchValueKind.Value), await ReadAsync(caller.Index, "$reading * 2", DebuggerWatchEvaluationMode.Explicit));
+        var longValue = Assert.IsType<OwnedDebuggerWatchValue>(await ReadAsync(active.Index, "'x' * 5000", DebuggerWatchEvaluationMode.Explicit));
+        Assert.Equal(OwnedDebuggerWatchValueKind.Value, longValue.Kind);
+        Assert.Equal(OwnedDebuggerWatchValue.TextLimit, longValue.Text.Length);
+        Assert.EndsWith("...", longValue.Text);
+        var failure = Assert.IsType<OwnedDebuggerWatchValue>(await ReadAsync(active.Index, "$(throw 'watch-only-error')",
+            DebuggerWatchEvaluationMode.Explicit));
+        Assert.Equal(OwnedDebuggerWatchValueKind.Error, failure.Kind);
+        Assert.Contains("watch-only-error", failure.Text);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        Assert.Null(await lease.TryReadWatchAsync(stop.StopId, active.Index, "$reading", DebuggerWatchEvaluationMode.Automatic, token));
+        var tail = new List<SessionEvent>();
+        await foreach (var item in events.ReadAllAsync(token))
+        {
+            tail.Add(item);
+        }
+        var summary = Assert.Single(tail.OfType<ExecutionCompletedEvent>()).Summary;
+        Assert.Empty(summary.Errors);
+        Assert.DoesNotContain(tail, item => item is ErrorReceivedEvent error && error.Text.Contains("watch-only-error", StringComparison.Ordinal));
+        Assert.Equal(new object[] { 20, 10 }, summary.OutputObjects);
+
+        Task<OwnedDebuggerWatchValue?> ReadAsync(int frameIndex, string expression,
+            DebuggerWatchEvaluationMode mode = DebuggerWatchEvaluationMode.Automatic) =>
+            lease.TryReadWatchAsync(stop.StopId, frameIndex, expression, mode, token);
+    }
+
+    [Fact]
+    public async Task OwnedExplicitWatchReservesTheNativeStopUntilItsEvaluationReturns()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var release = new ManualResetEventSlim();
+        using var started = new ManualResetEventSlim();
+        using var script = new Script("'script output'\n");
+        await using var session = new PowerShellSession("owned-watch-admission");
+        session.NativeRunspace.SessionStateProxy.SetVariable("WatchStarted", started);
+        session.NativeRunspace.SessionStateProxy.SetVariable("WatchRelease", release);
+        var invocation = Prepare(session, script);
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var stop = await ReadStopAsync(events, token);
+        var reading = lease.TryReadWatchAsync(stop.StopId, stop.ActiveFrameIndex,
+            "$($global:WatchStarted.Set(); [void]$global:WatchRelease.Wait(8000); 42)",
+            DebuggerWatchEvaluationMode.Explicit, token);
+        try
+        {
+            Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), token), token));
+            Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
+            Assert.False(lease.TryDetach(stop.StopId));
+        }
+        finally
+        {
+            release.Set();
+        }
+        Assert.Equal(new("42", OwnedDebuggerWatchValueKind.Value), await reading);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        var tail = new List<SessionEvent>();
+        await foreach (var item in events.ReadAllAsync(token))
+        {
+            tail.Add(item);
+        }
+        Assert.Equal("script output", Assert.Single(Assert.Single(tail.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects));
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

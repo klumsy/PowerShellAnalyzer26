@@ -52,6 +52,17 @@
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
+    <Style Selector="Button.owned-inspection-tab">
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="Padding" Value="7,1"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#A2B5CC"/>
+    </Style>
+    <Style Selector="Button.owned-inspection-tab.active">
+      <Setter Property="Background" Value="#223952"/>
+      <Setter Property="Foreground" Value="#EFF6FF"/>
+    </Style>
     <Style Selector="TextBox.owned-text">
       <Setter Property="FontFamily" Value="Cascadia Code, Menlo, Monaco, Consolas, monospace"/>
       <Setter Property="FontSize" Value="11.5"/>
@@ -262,17 +273,26 @@
           </Grid>
         </Border>
         <Border Grid.Row="1" Classes="owned-section">
-          <Grid RowDefinitions="Auto,Auto,*">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="4" Margin="6,2,4,2">
-              <TextBlock x:Name="OwnedDebugLocalsHeading" Text="{Binding LocalsHeading}" Classes="owned-label"
-                         FontSize="11.5" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="1" x:Name="OwnedDebugLocalsCount" Text="{Binding LocalsCountLabel}"
+          <Grid RowDefinitions="Auto,*">
+            <StackPanel Orientation="Horizontal" Spacing="3" Margin="5,3,5,2">
+              <Button x:Name="OwnedDebugLocalsTab" Classes="workbench toolbar owned-inspection-tab"
+                      Classes.active="{Binding !IsWatchPaneOpen}" Click="OnShowLocalsClick"
+                      AutomationProperties.Name="Show Locals">
+                <TextBlock x:Name="OwnedDebugLocalsHeading" Text="{Binding LocalsHeading}" FontWeight="SemiBold"/>
+              </Button>
+              <Button x:Name="OwnedDebugWatchTab" Classes="workbench toolbar owned-inspection-tab"
+                      Classes.active="{Binding IsWatchPaneOpen}" Click="OnShowWatchClick" Content="Watch"
+                      AutomationProperties.Name="Show Watch"/>
+            </StackPanel>
+            <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding !IsWatchPaneOpen}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4" Margin="6,2,4,2">
+              <TextBlock x:Name="OwnedDebugLocalsCount" Text="{Binding LocalsCountLabel}"
                          IsVisible="{Binding HasCapturedStop}" Foreground="#A2B5CC" FontSize="10" VerticalAlignment="Center"/>
-              <TextBox Grid.Column="2" x:Name="OwnedDebugLocalsFilter" Classes="workbench-input"
+              <TextBox Grid.Column="1" x:Name="OwnedDebugLocalsFilter" Classes="workbench-input"
                        Text="{Binding LocalsFilter, Mode=TwoWay}" PlaceholderText="Filter" FontSize="11" Padding="6,2"
                        IsVisible="{Binding HasCapturedStop}" AutomationProperties.Name="Filter captured locals"
                        ToolTip.Tip="Filter captured locals by name or type. Escape clears the filter."/>
-              <Button Grid.Column="3" x:Name="OwnedDebugViewLocalButton" Classes="workbench toolbar" Content="View Value" Padding="4,2"
+              <Button Grid.Column="2" x:Name="OwnedDebugViewLocalButton" Classes="workbench toolbar" Content="View Value" Padding="4,2"
                       IsVisible="{Binding HasCapturedStop}" IsEnabled="{Binding CanViewLocalValue}" Click="OnViewLocalValueClick"
                       AutomationProperties.Name="View selected local value" ToolTip.Tip="Read the selected local's captured value."/>
             </Grid>
@@ -297,6 +317,62 @@
                 </DataGridTemplateColumn>
               </DataGrid.Columns>
             </DataGrid>
+            </Grid>
+            <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsWatchPaneOpen}">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="3" Margin="5,2,5,3">
+                <TextBox x:Name="OwnedDebugWatchExpression" Classes="workbench-input" MinWidth="0" FontSize="11" Padding="5,2"
+                         MaxLength="{x:Static models:OwnedDebuggerWatchValue.ExpressionLimit}"
+                         Text="{Binding WatchExpression, Mode=TwoWay}" PlaceholderText="Expression"
+                         AutomationProperties.Name="Watch expression" ToolTip.Tip="Enter adds the expression without executing code."/>
+                <Button Grid.Column="1" x:Name="OwnedDebugAddWatch" Classes="workbench toolbar" Content="Add" Padding="5,1"
+                        IsEnabled="{Binding CanAddWatch}" Click="OnAddWatchClick" AutomationProperties.Name="Add watch"/>
+                <Button Grid.Column="2" x:Name="OwnedDebugEvaluateWatch" Classes="workbench toolbar" Content="Eval" Padding="5,1"
+                        IsEnabled="{Binding CanEvaluateWatch}" Click="OnEvaluateWatchClick" AutomationProperties.Name="Evaluate selected watch"
+                        ToolTip.Tip="Run the selected expression in this paused private frame. This can change state."/>
+                <Button Grid.Column="3" x:Name="OwnedDebugPinWatch" Classes="workbench toolbar" Content="{Binding WatchPinLabel}" Padding="5,1"
+                        IsEnabled="{Binding HasSelectedWatch}" Click="OnPinWatchClick"
+                        ToolTip.Tip="Keep the last captured value when no current frame value is available."/>
+                <Button Grid.Column="4" x:Name="OwnedDebugRemoveWatch" Classes="workbench toolbar" Padding="6,1"
+                        IsEnabled="{Binding HasSelectedWatch}" Click="OnRemoveWatchClick"
+                        AutomationProperties.Name="Remove selected watch" ToolTip.Tip="Remove selected watch (Delete).">
+                  <PathIcon Width="9" Height="9" Data="M2,1 L5,4 L8,1 L9,2 L6,5 L9,8 L8,9 L5,6 L2,9 L1,8 L4,5 L1,2 Z"/>
+                </Button>
+              </Grid>
+              <TextBlock Grid.Row="1" Margin="8,0,8,4" FontSize="10" Foreground="#A2B5CC"
+                         Text="{Binding WatchAvailability}" ToolTip.Tip="{Binding WatchAvailability}"
+                         TextTrimming="CharacterEllipsis" MaxLines="1"/>
+              <DataGrid Grid.Row="2" x:Name="OwnedDebugWatches" Classes="compact-grid owned-trace"
+                        ItemsSource="{Binding Watches}" SelectedItem="{Binding SelectedWatch, Mode=TwoWay}"
+                        IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
+                        CanUserSortColumns="False" AutomationProperties.Name="Private debugger watches"
+                        AutomationProperties.HelpText="Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Header="" Width="22">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+WatchRow">
+                        <PathIcon Width="9" Height="10" Foreground="#F4C97A" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  IsVisible="{Binding IsPinned}" AutomationProperties.Name="Pinned"
+                                  Data="M3,1 H9 V2.5 H8 V5 L10,7 V8 H6.75 V11 L6,12 L5.25,11 V8 H2 V7 L4,5 V2.5 H3 Z"/>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+WatchRow" Header="Expression" Width="1.7*" Binding="{Binding Expression}"/>
+                  <DataGridTemplateColumn Header="Value" Width="*">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+WatchRow">
+                        <TextBlock Text="{Binding ValuePreview}" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                          <ToolTip.Tip>
+                            <TextBlock Text="{Binding Details}" MaxWidth="320" MaxLines="12"
+                                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
+                          </ToolTip.Tip>
+                        </TextBlock>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+WatchRow" Header="State" Width="74" Binding="{Binding State}"/>
+                </DataGrid.Columns>
+              </DataGrid>
+            </Grid>
           </Grid>
         </Border>
       </Grid>

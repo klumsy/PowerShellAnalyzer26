@@ -1618,8 +1618,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         var steppedTrace = ownedInvocation is not null && parameterStop is null
             ? SnapshotSteppedTrace(ownedInvocation, eventArgs, writer)
             : null;
+        var ownedWatchScopes = ownedInvocation is not null && parameterStop is null ? new Dictionary<int, PSVariable[]>() : null;
         var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id,
-            readOnlySnapshot: ownedInvocation is not null);
+            readOnlySnapshot: ownedInvocation is not null, ownedWatchScopes: ownedWatchScopes);
         if (reachedCursor)
         {
             var runningSource = stopInfo.CallStack.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex)?.DataTips?.SourceText;
@@ -1725,6 +1726,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             _isDebuggerStopped = true;
             _currentDebugStopInfo = stopInfo;
             _completionDebugStop = stopInfo;
+            _ownedWatchScopes = ownedWatchScopes;
             _attachedStopDebugger = attachedDebugger;
             _attachedCallbackExit = attachedCallbackExit;
             // Admission and publication are one decision; a running detach cannot slip between them.
@@ -1846,6 +1848,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 _isDebuggerStopped = false;
                 _currentDebugStopInfo = null;
                 _completionDebugStop = null;
+                _ownedWatchScopes = null;
                 _debuggerLocalEditSlots = null;
                 _attachedStopDebugger = null;
                 _attachedCallbackExit = null;
@@ -1966,7 +1969,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     }
 
     private DebugStopInfo BuildDebugStopInfo(DebuggerStopEventArgs eventArgs, Debugger? attachedDebugger, bool newStop = true,
-        int? hiddenBreakpointId = null, bool readOnlySnapshot = false)
+        int? hiddenBreakpointId = null, bool readOnlySnapshot = false, Dictionary<int, PSVariable[]>? ownedWatchScopes = null)
     {
         var owner = attachedDebugger ?? _runspace.Debugger;
         var callStack = owner.GetCallStack().ToArray();
@@ -1988,6 +1991,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 });
                 frameLocals[index] = locals ?? CaptureStoredFrameLocals(frame);
                 verifiedScopes[index] = scoped is not null;
+                if (scoped is not null)
+                {
+                    ownedWatchScopes?.Add(index, scoped);
+                }
                 if (index == 0)
                 {
                     activeScope = scoped;

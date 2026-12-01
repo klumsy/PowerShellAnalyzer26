@@ -59,6 +59,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             }
 
             DisplayFrame(value);
+            RefreshWatchFrame();
             OnPropertyChanged(nameof(SelectedFrame));
             OnPropertyChanged(nameof(SourceExcerpt));
             OnPropertyChanged(nameof(IsCapturedSourceUnavailable));
@@ -103,7 +104,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public bool CanLaunch => !_closing && !_restartPending && _phase == Phase.Ready;
     public bool CanPause => !_closing && !_restartPending && !_actionPending && !_pausePending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
-    public bool CanResume => !_closing && !_restartPending && _phase == Phase.Paused && StopId is not null && !_actionPending;
+    public bool CanResume => !_closing && !_restartPending && _phase == Phase.Paused && StopId is not null && !_actionPending && !_watchBusy;
     public bool CanStop => CanResume || !_closing && !_restartPending && !_actionPending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
     public bool CanRestart => CanStop || !_closing && !_restartPending && !_actionPending && _finishedRunCanRestart && _phase == Phase.Finished;
@@ -538,6 +539,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             : stop.WasPauseRequested ? "Pause requested" : "Verified stop";
         var rule = stop.HitDetail is { } detail ? $" ({detail})" : string.Empty;
         SetPhase(Phase.Paused, "Paused", $"{reason} {stop.StopId}{rule}. Locals are captured values, not live evaluations.");
+        RefreshWatchFrame();
     }
 
     private void DisplayFrame(Frame? selection)
@@ -586,6 +588,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         ProjectVisibleLocals(preserveSelection: false);
         Location = "No verified stop";
         SourceExcerpt = null;
+        RefreshWatchFrame();
     }
 
     private void SetPhase(Phase phase, string status, string notice)
