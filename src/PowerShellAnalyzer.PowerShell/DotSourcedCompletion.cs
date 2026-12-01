@@ -9,11 +9,30 @@ internal static class DotSourcedCompletion
     public static CompletionItem[] Append(WorkspaceCompletionRequest request, CompletionItem[] baseline,
         Func<string, bool> hasLiveCommand, CancellationToken cancellationToken)
     {
-        if (DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
-                cancellationToken) is not { } site ||
-            EditorDraftCompletion.FindSlot(request.Caller.Text, request.CaretOffset, site.Script, site.Tokens) is not
-                { Kind: EditorDraftCompletion.SlotKind.CommandName or EditorDraftCompletion.SlotKind.ParameterName } slot ||
-            !ReferenceEquals(slot.Command, site.Command) ||
+        var text = request.Caller.Text;
+        var caret = request.CaretOffset;
+        if ((uint)caret > (uint)text.Length)
+        {
+            return baseline;
+        }
+        // Trailing spaces are outside the command AST. The value binder must still
+        // prove that the full command ends with an unoccupied named parameter.
+        var anchor = caret;
+        while (anchor > 0 && text[anchor - 1] is ' ' or '\t')
+        {
+            anchor--;
+        }
+        if (DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, anchor,
+                cancellationToken) is not { } site)
+        {
+            return baseline;
+        }
+        if (EditorDraftCompletion.FindSlot(text, caret, site.Script, site.Tokens) is not
+            { Kind: EditorDraftCompletion.SlotKind.CommandName or EditorDraftCompletion.SlotKind.ParameterName } slot)
+        {
+            return DotSourcedLiteralValues.Append(request, site, baseline, hasLiveCommand, cancellationToken);
+        }
+        if (!ReferenceEquals(slot.Command, site.Command) ||
             slot.Kind == EditorDraftCompletion.SlotKind.ParameterName && EditorDraftScope.HasUncertainParameters(site.Command) ||
             !EditorDraftCompletion.HasCompatibleSpan(slot, baseline) ||
             DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph)
@@ -22,6 +41,7 @@ internal static class DotSourcedCompletion
         }
 
         var usingCommandName = slot.Kind == EditorDraftCompletion.SlotKind.CommandName;
+        var allowLiteralValidateSet = !usingCommandName && site.CanReadLiteralValidateSet;
         var seen = baseline.Select(item => item.CompletionText).ToHashSet(Names);
         var additions = new List<CompletionItem>();
         foreach (var declaration in graph.Declarations.Where(item => slot.Matches(item.Definition.Name)))
@@ -40,7 +60,8 @@ internal static class DotSourcedCompletion
             }
             else
             {
-                foreach (var parameter in EditorDraftCompletion.MatchDeclaredParameters(declaration.Definition, slot, cancellationToken))
+                foreach (var parameter in EditorDraftCompletion.MatchDeclaredParameters(
+                    declaration.Definition, slot, cancellationToken, allowLiteralValidateSet))
                 {
                     Add("-" + parameter, parameter, $"Declared parameter of {name} in {helperPath}", CompletionKind.ParameterName);
                 }

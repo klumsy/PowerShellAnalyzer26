@@ -48,6 +48,18 @@ public sealed class DotSourcedSignatureHelpTests
     }
 
     [Fact]
+    public async Task LiteralValidateSetDoesNotHideAnImportedSignature()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await using var session = new PowerShellSession("dot-sourced-validate-set-signature");
+        var request = Request(files, Import + "Get-WorkspaceWidget -Name ^", Definition.Replace(
+            "[Alias('Title')]", "[Alias('Title')][ValidateSet('Relay Lab','Relay Ready')]", StringComparison.Ordinal));
+        var help = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(request, Token));
+        Assert.Equal(CommandSignatureSource.DotSourcedDraft, help.Source);
+        Assert.Equal("Name", Assert.Single(help.Signatures).ActiveParameter);
+    }
+
+    [Fact]
     public async Task UnopenedSiblingProvidesStaticSetsWithoutRunningOrLoadingEitherScript()
     {
         using var files = new DotSourcedDefinitionFiles();

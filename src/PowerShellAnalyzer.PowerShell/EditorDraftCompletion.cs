@@ -167,9 +167,9 @@ internal static class EditorDraftCompletion
             item.ReplacementLength == slot.Extent.EndOffset - slot.Extent.StartOffset);
 
     internal static IEnumerable<string> MatchDeclaredParameters(FunctionDefinitionAst definition, CompletionSlot slot,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool allowLiteralValidateSet = false)
     {
-        if (DraftFunctionSignature.Read(definition, cancellationToken) is not { } declaration)
+        if (DraftFunctionSignature.Read(definition, cancellationToken, allowLiteralValidateSet: allowLiteralValidateSet) is not { } declaration)
         {
             yield break;
         }

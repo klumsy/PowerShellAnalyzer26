@@ -10,6 +10,7 @@ public sealed class DotSourcedCompletionTests
     private const string Import = ". \"$PSScriptRoot/Helpers.ps1\"\n";
     private const string BracedImport = ". \"${PSScriptRoot}/Helpers.ps1\"\n";
     private const string Definition = "function Get-WorkspaceWidget { param([string]$Name, [string]$Note) }";
+    private const string LiteralModes = "function Get-WorkspaceWidget { param([Alias('State')][ValidateSet('Relay Lab','Relay Ready','Rack')][string]$Mode) }";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -39,6 +40,103 @@ public sealed class DotSourcedCompletionTests
         Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(
             "Get-WorkspaceWidget", CommandTypes.Function, nameIsPattern: false));
         Assert.False(File.Exists(files.ExecutedMarker));
+    }
+
+    [Fact]
+    public async Task CompletesLiteralValidateSetValuesFromTheVerifiedHelperWithoutRunningIt()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await using var session = new PowerShellSession("dot-sourced-literal-values");
+        foreach (var (syntax, token, insertion) in new[]
+        {
+            ("Get-WorkspaceWidget -Mode Re^Typo # keep", "ReTypo", "'Relay Lab'"),
+            ("Get-WorkspaceWidget -State 'Relay^Typo' # keep", "'RelayTypo'", "'Relay Lab'"),
+            ("Get-WorkspaceWidget -Mode:\"Relay^Typo\" # keep", "\"RelayTypo\"", "\"Relay Lab\""),
+            ("Get-WorkspaceWidget Relay^Typo # keep", "RelayTypo", "'Relay Lab'")
+        })
+        {
+            var request = Request(files, "function Invoke-Inventory {\n" + Import + syntax + "\n}", LiteralModes);
+            var baseline = await BaselineAsync(session, request);
+            var items = await session.CompleteEditorAsync(request, Token);
+            Assert.Equal(baseline, items.Take(baseline.Count));
+            var values = items.Skip(baseline.Count).ToArray();
+            Assert.Equal(["Relay Lab", "Relay Ready"], values.Select(item => item.ListItemText));
+            Assert.Equal(insertion, values[0].CompletionText);
+            Assert.All(values, item =>
+            {
+                Assert.Equal(CompletionKind.ParameterValue, item.Kind);
+                Assert.Equal(request.Caller.Text.LastIndexOf(token, StringComparison.Ordinal), item.ReplacementIndex);
+                Assert.Equal(token.Length, item.ReplacementLength);
+                Assert.Contains("Helpers.ps1", item.ToolTip);
+            });
+        }
+        Assert.False(File.Exists(files.ExecutedMarker));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(
+            "Get-WorkspaceWidget", CommandTypes.Function, nameIsPattern: false));
+    }
+
+    [Fact]
+    public async Task CompletesAnEmptyNamedValueAndStillShowsTheValidatedParameterName()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await using var session = new PowerShellSession("dot-sourced-empty-values");
+        var empty = Request(files, Import + "Get-WorkspaceWidget -Mode ^ # keep", LiteralModes);
+        var baseline = await BaselineAsync(session, empty);
+        var completed = await session.CompleteEditorAsync(empty, Token);
+        Assert.Equal(baseline, completed.Take(baseline.Count));
+        var values = completed.Skip(baseline.Count).ToArray();
+        Assert.Equal(["Rack", "Relay Lab", "Relay Ready"], values.Select(item => item.ListItemText));
+        Assert.All(values, item => Assert.Equal((empty.CaretOffset, 0), (item.ReplacementIndex, item.ReplacementLength)));
+
+        var name = Request(files, Import + "Get-WorkspaceWidget -Mo^Typo", LiteralModes);
+        Assert.Contains(await session.CompleteEditorAsync(name, Token), item =>
+            item.Kind == CompletionKind.ParameterName && item.CompletionText == "-Mode");
+    }
+
+    [Theory]
+    [InlineData("Get-WorkspaceWidget -Mode ^Rack # occupied", LiteralModes)]
+    [InlineData("Get-WorkspaceWidget -Mo Ra^Typo", LiteralModes)]
+    [InlineData("Get-WorkspaceWidget @arguments -Mode Ra^Typo", LiteralModes)]
+    [InlineData("Get-WorkspaceWidget -Mode a -State Ra^Typo", LiteralModes)]
+    [InlineData("Get-WorkspaceWidget -Mode Ra^Typo", "function Get-WorkspaceWidget { param([ValidateSet([PsaValueGenerator])]$Mode) }")]
+    [InlineData("Get-WorkspaceWidget -Mode Ra^Typo", "function Get-WorkspaceWidget { param([ValidateSet('Rack', IgnoreCase=$false)]$Mode) }")]
+    public async Task LiteralValuesNeverGuessBindingsOrDynamicAttributes(string call, string definition)
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await using var session = new PowerShellSession("dot-sourced-literal-values-guards");
+        var request = Request(files, Import + call, definition);
+        Assert.Equal(await BaselineAsync(session, request), await session.CompleteEditorAsync(request, Token));
+    }
+
+    [Fact]
+    public async Task NativeValuesRemainAuthoritativeEvenWithAHelperValidateSet()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await using var session = new PowerShellSession("dot-sourced-live-value-precedence");
+        await RunAsync(session, "function Get-WorkspaceWidget { param([ValidateSet('Relay Live')]$Mode) }");
+        var request = Request(files, Import + "Get-WorkspaceWidget -Mode Rel^", LiteralModes);
+        var baseline = await BaselineAsync(session, request);
+        Assert.Contains(baseline, item => item.ListItemText == "Relay Live");
+        Assert.Equal(baseline, await session.CompleteEditorAsync(request, Token));
+    }
+
+    [Fact]
+    public async Task QuotesSpecialHelperValuesAndPreservesSignificantWhitespace()
+    {
+        const string literals = """
+            function Get-WorkspaceWidget { param([ValidateSet('T $1','T ''quote''','T `tick','prod','prod ')][string]$Mode) }
+            """;
+        using var files = new DotSourcedDefinitionFiles();
+        await using var session = new PowerShellSession("dot-sourced-special-values");
+        var single = Request(files, Import + "Get-WorkspaceWidget -Mode 'T^old'", literals);
+        var doubleQuoted = Request(files, Import + "Get-WorkspaceWidget -Mode \"T^old\"", literals);
+        var edges = Request(files, Import + "Get-WorkspaceWidget -Mode pro^", literals);
+        Assert.Equal(["'T $1'", "'T ''quote'''", "'T `tick'"], await Values(single));
+        Assert.Equal(["\"T `$1\"", "\"T 'quote'\"", "\"T ``tick\""], await Values(doubleQuoted));
+        Assert.Equal(["prod", "'prod '"], await Values(edges));
+
+        async Task<string[]> Values(WorkspaceCompletionRequest request) => (await session.CompleteEditorAsync(request, Token))
+            .Where(item => item.Kind == CompletionKind.ParameterValue).Select(item => item.CompletionText).ToArray();
     }
 
     [Fact]

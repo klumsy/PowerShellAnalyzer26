@@ -24,6 +24,46 @@ public sealed class DotSourcedCompletionUiTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptsAnExactQuotedHelperChoiceWithoutLoadingTheHelper(bool openDirtyHelper)
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        const string declaration = "function Get-WorkspaceWidget { param([ValidateSet('Relay Lab','Relay Ready')][string]$Mode) }";
+        if (!openDirtyHelper)
+        {
+            await File.WriteAllTextAsync(files.Helper, declaration, Token);
+        }
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var owner = shell.ViewModel;
+        shell.Window.Width = 1080;
+        shell.Window.Height = 760;
+        await owner.OpenFolderAsync(files.Workspace, Token);
+        if (openDirtyHelper)
+        {
+            await owner.OpenDocumentFromPathAsync(files.Helper, Token);
+            owner.SelectedDocument!.Text = declaration;
+        }
+        await owner.OpenDocumentFromPathAsync(files.Main, Token);
+        var caller = owner.SelectedDocument!;
+        var start = "function Invoke-Inventory {\n    " + Import + "    Get-WorkspaceWidget -Mode ";
+        const string end = " # keep\n}\n";
+        var (view, editor) = await SetCallerAsync(shell, caller, start + "'RelayTypo'" + end, start.Length + "'Relay".Length);
+        ExplicitCompletion(shell.Window);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems.Count == 2);
+        Assert.Equal(["'Relay Lab'", "'Relay Ready'"], view.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window,
+            openDirtyHelper ? "dot-sourced-validate-set-draft.png" : "dot-sourced-validate-set-disk.png", shell.ContentRoot)));
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(start + "'Relay Ready'" + end, caller.Text);
+        Assert.Equal(start.Length + "'Relay Ready'".Length, editor.CaretOffset);
+        Assert.Equal(openDirtyHelper, owner.Documents.Any(document => document.SourcePath == files.Helper));
+        Assert.False(File.Exists(files.ExecutedMarker));
+        Assert.DoesNotContain(owner.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+    }
+
+    [AvaloniaTheory]
     [InlineData("Helpers.ps1")]
     [InlineData("lib/Inventory Tools/Helpers.ps1")]
     public async Task UnopenedSiblingCompletesInTheEditorAndDoesNotCreateATab(string relativePath)

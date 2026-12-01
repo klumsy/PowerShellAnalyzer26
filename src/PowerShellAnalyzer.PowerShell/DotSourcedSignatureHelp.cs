@@ -22,7 +22,8 @@ internal static class DotSourcedSignatureHelp
         }
 
         var source = match.Source.DiskVersion is null ? CommandSignatureSource.DotSourcedDraft : CommandSignatureSource.DotSourcedDisk;
-        return DraftFunctionSignature.Read(match.Definition, cancellationToken) is { } signature &&
+        return DraftFunctionSignature.Read(match.Definition, cancellationToken,
+                allowLiteralValidateSet: site.CanReadLiteralValidateSet) is { } signature &&
             StaticCommandSignatures.ProjectDeclaration(match.Definition.Name, signature, context, moduleName: null, source) is { } help
             ? new(help with { SourceFileName = match.Source.RelativePath }, graph)
             : null;

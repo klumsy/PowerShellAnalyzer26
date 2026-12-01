@@ -204,7 +204,12 @@ internal static class DotSourcedDefinitionResolver
             ? name : null;
 
     internal sealed record CallSite(string WorkspaceRoot, string CallerPath, IReadOnlyList<string> Imports, ScriptBlockAst Script, Token[] Tokens,
-        CommandAst Command, StringConstantExpressionAst Name, IReadOnlySet<string> LocalNames);
+        CommandAst Command, StringConstantExpressionAst Name, IReadOnlySet<string> LocalNames)
+    {
+        public bool CanReadLiteralValidateSet => Script.Find(static node => node is TypeDefinitionAst type &&
+            (type.Name.Equals("ValidateSet", StringComparison.OrdinalIgnoreCase) ||
+             type.Name.Equals("ValidateSetAttribute", StringComparison.OrdinalIgnoreCase)), searchNestedScriptBlocks: true) is null;
+    }
 
     internal sealed record Declaration(HelperSource Source, FunctionDefinitionAst Definition, Token NameToken);
 
