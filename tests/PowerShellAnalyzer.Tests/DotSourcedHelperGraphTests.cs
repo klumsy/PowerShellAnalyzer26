@@ -99,7 +99,7 @@ public sealed class DotSourcedHelperGraphTests
         var request = new DotSourcedDefinitionRequest(files.Workspace, caller, Intro.Length + 2, []);
         var location = Assert.IsType<DotSourcedDefinitionLocation>(await session.GetDotSourcedDefinitionAsync(request, Token));
         Assert.Equal(leaf, location.Target.SourcePath);
-        var witness = Assert.IsAssignableFrom<IDotSourcedDiskWitness>(location.DiskWitness);
+        var witness = Assert.IsAssignableFrom<IDefinitionDiskWitness>(location.DiskWitness);
         Assert.True(await witness.IsCurrentAsync(Token));
 
         File.AppendAllText(loader, "\nfunction Get-PsaGraphReport { param($Changed) }");

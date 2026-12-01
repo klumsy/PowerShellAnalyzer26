@@ -51,6 +51,9 @@ public interface IPowerShellSession : IAsyncDisposable
         DotSourcedDefinitionRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult<DotSourcedDefinitionLocation?>(null);
 
+    Task<LoadedDefinitionLocation?> GetLoadedDefinitionAsync(string scriptText, int caretOffset,
+        CancellationToken cancellationToken = default) => Task.FromResult<LoadedDefinitionLocation?>(null);
+
     Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);

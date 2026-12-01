@@ -106,7 +106,27 @@ public partial class DocumentEditorView
 
             if (definition is not { } result)
             {
-                owner.StatusText = "No verified definition found in this document or its imported workspace helpers.";
+                var loaded = await runspace.Session.GetLoadedDefinitionAsync(text, offset, request.Token);
+                if (!CanApplyReply())
+                {
+                    return;
+                }
+                if (loaded is null)
+                {
+                    owner.StatusText = "No verified definition found in this draft, its helpers, or the selected runspace.";
+                }
+                else if ((uint)loaded.NameOffset < (uint)loaded.Target.Text.Length &&
+                    await VerifySourcesAsync(loaded.DiskWitness))
+                {
+                    if (owner.OpenVerifiedLoadedDefinition(loaded) is { } loadedTarget)
+                    {
+                        ApplyDefinition(loadedTarget, loaded.Name, loaded.NameOffset, loaded: true);
+                    }
+                    else
+                    {
+                        owner.StatusText = "The open document differs from the loaded definition. No edits were changed.";
+                    }
+                }
                 return;
             }
 
@@ -169,7 +189,7 @@ public partial class DocumentEditorView
             }
         }
 
-        async Task<bool> VerifySourcesAsync(IDotSourcedDiskWitness witness)
+        async Task<bool> VerifySourcesAsync(IDefinitionDiskWitness witness)
         {
             var isCurrent = await witness.IsCurrentAsync(request.Token);
             if (!CanApplyReply())
@@ -183,7 +203,7 @@ public partial class DocumentEditorView
             return isCurrent;
         }
 
-        void ApplyDefinition(DocumentTabViewModel target, string name, int nameOffset)
+        void ApplyDefinition(DocumentTabViewModel target, string name, int nameOffset, bool loaded = false)
         {
             if ((uint)nameOffset >= (uint)target.Text.Length)
             {
@@ -195,7 +215,7 @@ public partial class DocumentEditorView
             var targetPath = target.SourcePath;
             target.CaretOffset = nameOffset;
             owner.SelectedDocument = target;
-            owner.StatusText = $"Definition: {name} in {target.Title}";
+            owner.StatusText = $"{(loaded ? "Loaded definition" : "Definition")}: {name} in {target.Title}";
             area.RevealSourceLocation(target, nameOffset, () =>
                 IsCurrentWorkspace() && ReferenceEquals(owner.SelectedDocument, target) && owner.Documents.Contains(target) &&
                 target.TextRevision == targetRevision && target.SourcePath == targetPath && target.CaretOffset == nameOffset);

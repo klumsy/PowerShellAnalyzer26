@@ -24,6 +24,22 @@ public sealed partial class PowerShellSession
         DotSourcedDefinitionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindDotSourcedDefinition(request, cancellationToken), cancellationToken);
 
+    public Task<LoadedDefinitionLocation?> GetLoadedDefinitionAsync(
+        string scriptText, int caretOffset, CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
+        {
+            if (LoadedCommandDefinition.FindCall(scriptText, caretOffset, cancellationToken) is not { } call)
+            {
+                return null;
+            }
+
+            var source = await ConfirmDefinitionAsync(commands =>
+                ResolveLoadedCommand(commands, call.Name, cancellationToken, out _, isDraftName: call.MayBeShadowed)
+                    is FunctionInfo function ? LoadedCommandDefinition.Capture(function) : null,
+                cancellationToken).ConfigureAwait(false);
+            return source?.Verify(cancellationToken);
+        }, cancellationToken);
+
     private async Task<DotSourcedDefinitionLocation?> FindDotSourcedDefinition(
         DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
     {
@@ -75,8 +91,8 @@ public sealed partial class PowerShellSession
                 return null;
             }
 
-            // Only loaded, in-memory entries. Do not follow aliases or probe PATH,
-            // module discovery hooks, or script metadata for an editor-only jump.
+            // Inspect already-loaded entries only. Do not run lookup hooks, probe
+            // PATH, discover modules, or read script files under this gate.
             var location = check(_runspace.SessionStateProxy.InvokeCommand);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)

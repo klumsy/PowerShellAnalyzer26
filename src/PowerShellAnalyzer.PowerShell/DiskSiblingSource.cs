@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-// Only used with absolute, canonical paths from the dot-source resolver.
+// Bounded source snapshots require absolute, canonical local paths.
 internal static class DiskSiblingSource
 {
     internal const int MaximumBytes = 128 * 1024;
@@ -13,6 +13,27 @@ internal static class DiskSiblingSource
     internal sealed record Snapshot(string Text, Stamp Version);
     internal readonly record struct Stamp(ulong Device, ulong File, ulong Length,
         long Modified, long ModifiedFraction, long Changed, long ChangedFraction);
+
+    internal static string? NormalizeLocalPath(string path)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path) ||
+                OperatingSystem.IsWindows() && (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':'))
+            {
+                return null;
+            }
+
+            var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            // Normalizing away link/../script.ps1 would change the file we're proving.
+            return string.Equals(fullPath, Path.TrimEndingDirectorySeparator(path), comparison) ? fullPath : null;
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     public static Snapshot? Read(string path, CancellationToken cancellationToken)
     {

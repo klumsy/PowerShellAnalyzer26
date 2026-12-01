@@ -38,7 +38,7 @@ public sealed class DiskSiblingCompletionTests
             new(definition.WorkspaceRoot, definition.Caller, definition.CaretOffset, []), Token));
         Assert.Equal(files.Helper, location.Target.SourcePath);
         Assert.Equal(Declaration.IndexOf(DiskName, StringComparison.Ordinal), location.NameOffset);
-        Assert.True(await Assert.IsAssignableFrom<IDotSourcedDiskWitness>(location.DiskWitness).IsCurrentAsync(Token));
+        Assert.True(await Assert.IsAssignableFrom<IDefinitionDiskWitness>(location.DiskWitness).IsCurrentAsync(Token));
         Assert.False(File.Exists(files.ExecutedMarker));
     }
 

@@ -397,7 +397,7 @@ public sealed class DotSourcedDefinitionUiTests
         public TaskCompletionSource<BufferDefinitionLocation?> Reply { get; } = new();
     }
 
-    private sealed class PendingDiskWitness : IDotSourcedDiskWitness
+    private sealed class PendingDiskWitness : IDefinitionDiskWitness
     {
         public TaskCompletionSource<CancellationToken> Entered { get; } = new();
         public TaskCompletionSource<bool> Reply { get; } = new();

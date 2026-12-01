@@ -4,7 +4,7 @@ public sealed record WorkspaceScriptSnapshot(string SourcePath, string Text, lon
 
 public sealed record BufferDefinitionLocation(string Name, int NameOffset)
 {
-    public IDotSourcedDiskWitness? ImportWitness { get; init; }
+    public IDefinitionDiskWitness? ImportWitness { get; init; }
 }
 
 public sealed record DotSourcedDefinitionRequest(
@@ -16,10 +16,13 @@ public sealed record WorkspaceCompletionRequest(
 public sealed record DotSourcedDefinitionLocation(WorkspaceScriptSnapshot Target, string Name, int NameOffset)
 {
     // Without a witness, Target must be the exact open snapshot supplied in the request.
-    public IDotSourcedDiskWitness? DiskWitness { get; init; }
+    public IDefinitionDiskWitness? DiskWitness { get; init; }
 }
 
-public interface IDotSourcedDiskWitness
+public sealed record LoadedDefinitionLocation(WorkspaceScriptSnapshot Target, string Name, int NameOffset,
+    IDefinitionDiskWitness DiskWitness);
+
+public interface IDefinitionDiskWitness
 {
     Task<bool> IsCurrentAsync(CancellationToken cancellationToken);
 }

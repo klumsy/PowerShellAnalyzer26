@@ -8,17 +8,31 @@ public sealed partial class MainWindowViewModel
 
     internal DocumentTabViewModel? AddVerifiedDefinitionDocument(DotSourcedDefinitionLocation definition)
     {
-        var snapshot = definition.Target;
-        if (_isDisposing || definition.DiskWitness is null || !Path.IsPathFullyQualified(snapshot.SourcePath) ||
-            Documents.Any(document => PathsEqual(document.SourcePath, snapshot.SourcePath)))
+        if (definition.DiskWitness is null)
         {
             return null;
+        }
+        return OpenVerifiedDefinition(definition.Target, definition.NameOffset, reuseExactOpenDocument: false);
+    }
+
+    internal DocumentTabViewModel? OpenVerifiedLoadedDefinition(LoadedDefinitionLocation definition) =>
+        OpenVerifiedDefinition(definition.Target, definition.NameOffset, reuseExactOpenDocument: true);
+
+    private DocumentTabViewModel? OpenVerifiedDefinition(WorkspaceScriptSnapshot snapshot, int nameOffset, bool reuseExactOpenDocument)
+    {
+        if (_isDisposing || !Path.IsPathFullyQualified(snapshot.SourcePath))
+        {
+            return null;
+        }
+        if (Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, snapshot.SourcePath)) is { } open)
+        {
+            return reuseExactOpenDocument && open.Text == snapshot.Text ? open : null;
         }
 
         // The resolver checked this exact text and all of its dependencies. Reopening the path
         // through the general file reader can pick up a different file and an invalid offset.
         var document = CreateDocumentTab(Path.GetFileName(snapshot.SourcePath), snapshot.Text, snapshot.SourcePath);
-        document.CaretOffset = definition.NameOffset;
+        document.CaretOffset = nameOffset;
         Documents.Add(document);
         return document;
     }

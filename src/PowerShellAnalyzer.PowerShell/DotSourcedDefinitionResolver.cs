@@ -37,8 +37,8 @@ internal static class DotSourcedDefinitionResolver
         CancellationToken cancellationToken)
     {
         if ((uint)caret > (uint)caller.Text.Length || !caller.Text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
-            NormalizeLocalPath(workspaceRoot) is not { } workspace ||
-            NormalizeLocalPath(caller.SourcePath) is not { } callerPath ||
+            DiskSiblingSource.NormalizeLocalPath(workspaceRoot) is not { } workspace ||
+            DiskSiblingSource.NormalizeLocalPath(caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) ||
             PowerShellScriptParseService.ParseGuardedEditorSource(caller.Text, out var tokens, out var errors) is not
@@ -181,8 +181,8 @@ internal static class DotSourcedDefinitionResolver
     internal static HelperGraph? ReadVerifiedBufferImports(DotSourcedDefinitionRequest request, ScriptBlockAst script,
         IReadOnlyList<CommandAst> precedingDots, ParseError[] errors, CancellationToken cancellationToken)
     {
-        if (NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
-            NormalizeLocalPath(request.Caller.SourcePath) is not { } callerPath ||
+        if (DiskSiblingSource.NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
+            DiskSiblingSource.NormalizeLocalPath(request.Caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) || script.EndBlock?.Statements is not { } statements ||
             ReadImports(workspace, callerPath, statements, cancellationToken) is not { Count: > 0 } imports ||
@@ -209,7 +209,7 @@ internal static class DotSourcedDefinitionResolver
         foreach (var snapshot in snapshots)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (NormalizeLocalPath(snapshot.SourcePath) is { } path && !open.TryAdd(path, snapshot))
+            if (DiskSiblingSource.NormalizeLocalPath(snapshot.SourcePath) is { } path && !open.TryAdd(path, snapshot))
             {
                 open[path] = null;
             }
@@ -308,9 +308,9 @@ internal static class DotSourcedDefinitionResolver
             Graph.IsCurrent(cancellationToken) ? Location : null;
     }
 
-    internal static IDotSourcedDiskWitness CreateWitness(HelperGraph graph) => new DiskWitness(graph);
+    internal static IDefinitionDiskWitness CreateWitness(HelperGraph graph) => new DiskWitness(graph);
 
-    private sealed class DiskWitness(HelperGraph graph) : IDotSourcedDiskWitness
+    private sealed class DiskWitness(HelperGraph graph) : IDefinitionDiskWitness
     {
         public Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
             Task.Run(() => graph.IsCurrent(cancellationToken), cancellationToken);
@@ -349,7 +349,7 @@ internal static class DotSourcedDefinitionResolver
             }
             if (imports.Count == MaximumImports || command.CommandElements is not [ExpandableStringExpressionAst path] ||
                 GetHelperRelativePath(path) is not { } relative ||
-                NormalizeLocalPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar))) is not { } helper ||
+                DiskSiblingSource.NormalizeLocalPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar))) is not { } helper ||
                 Paths.Equals(sourcePath, helper) || !IsWithinWorkspace(workspace, helper))
             {
                 return null;
@@ -384,26 +384,6 @@ internal static class DotSourcedDefinitionResolver
 
         var suffix = raw[(variable.Length + 1)..^1];
         return suffix.Length <= 4096 && HelperSuffix.IsMatch(suffix) ? suffix[1..].ToString() : null;
-    }
-
-    private static string? NormalizeLocalPath(string path)
-    {
-        try
-        {
-            if (!Path.IsPathFullyQualified(path) ||
-                OperatingSystem.IsWindows() && (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':'))
-            {
-                return null;
-            }
-            var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-            // Don't turn an open path such as link/../Helpers.ps1 into proof
-            // that it came from the workspace's actual sibling entry.
-            return Paths.Equals(fullPath, Path.TrimEndingDirectorySeparator(path)) ? fullPath : null;
-        }
-        catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException)
-        {
-            return null;
-        }
     }
 
     private static bool IsWithinWorkspace(string workspace, string path)
