@@ -27,22 +27,50 @@ public sealed class UsingPreambleCompletionTests
         runspace.Open();
         using var native = System.Management.Automation.PowerShell.Create();
         native.Runspace = runspace;
-        var nativeRows = CommandCompletion.CompleteInput(query, query.Length, options: null, native).CompletionMatches;
-        Assert.Contains(nativeRows, row => row.CompletionText == witness);
+        CompletionItem[] before = [];
+        var projected = UsingPreambleCompletion.Complete(source, caret, (probe, index) =>
+        {
+            Assert.Equal(query, probe);
+            Assert.Equal(query.Length, index);
+            return before = CompleteNative();
+        });
+        Assert.Contains(before, row => row.CompletionText == witness);
+        Assert.Equal(before.Select(Metadata), Assert.IsType<CompletionItem[]>(projected).Select(Metadata));
 
         await using var session = new PowerShellSession("using-preamble-completion");
         var token = TestContext.Current.CancellationToken;
         var editor = await session.CompleteEditorAsync(source, caret, token);
-        Assert.Equal(editor, await session.CompleteAsync(source, caret, token));
-        Assert.Equal(nativeRows.Select(row => (row.CompletionText, row.ListItemText, row.ToolTip, (CompletionKind)row.ResultType)),
-            editor.Select(row => (row.CompletionText, row.ListItemText, row.ToolTip, row.Kind)));
-        Assert.All(editor, row =>
+        var command = await session.CompleteAsync(source, caret, token);
+
+        // Namespace discovery is process-wide: concurrently starting Avalonia can load
+        // more assemblies between queries. Check stable SDK rows and their relative order.
+        var after = CompleteNative();
+        var stableOrder = before.Select(Metadata).Intersect(after.Select(Metadata)).ToArray();
+        var stable = stableOrder.ToHashSet();
+        var observed = before.Select(Metadata).Union(after.Select(Metadata)).ToHashSet();
+        foreach (var rows in new[] { editor, command })
         {
-            Assert.Equal(start, row.ReplacementIndex);
-            Assert.Equal(replacement.Length, row.ReplacementLength);
-            Assert.Equal(replacement, source.Substring(row.ReplacementIndex, row.ReplacementLength));
-            Assert.DoesNotContain('*', row.CompletionText);
-        });
+            Assert.Contains(rows, row => row.CompletionText == witness);
+            Assert.Equal(stableOrder, rows.Select(Metadata).Where(stable.Contains));
+            Assert.All(rows, row =>
+            {
+                Assert.Contains(Metadata(row), observed);
+                Assert.Equal(start, row.ReplacementIndex);
+                Assert.Equal(replacement.Length, row.ReplacementLength);
+                Assert.Equal(replacement, source.Substring(row.ReplacementIndex, row.ReplacementLength));
+                Assert.DoesNotContain('*', row.CompletionText);
+            });
+        }
+
+        CompletionItem[] CompleteNative()
+        {
+            var result = CommandCompletion.CompleteInput(query, query.Length, options: null, native);
+            return result.CompletionMatches.Select(row => new CompletionItem(row.CompletionText, row.ListItemText, row.ToolTip,
+                result.ReplacementIndex, result.ReplacementLength, (CompletionKind)row.ResultType)).ToArray();
+        }
+
+        static (string, string, string, CompletionKind) Metadata(CompletionItem row) =>
+            (row.CompletionText, row.ListItemText, row.ToolTip, row.Kind);
     }
 
     [Theory]
