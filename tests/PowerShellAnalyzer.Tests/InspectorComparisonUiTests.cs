@@ -1,0 +1,162 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class InspectorComparisonUiTests
+{
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ComparedPropertiesAreFrozenAcrossRerunsAndNeverInvokeAGetter(bool docked)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var window = shell.Window;
+        window.Width = 1050;
+        window.Height = 710;
+        var inspector = window.FindControl<InspectorToolView>("InspectorPropertiesView")!;
+        var menu = inspector.FindControl<Button>("InspectorPropertyLayoutButton")!;
+        await RunAsync(shell, runspace, """
+            $global:comparisonGetterCalls = 0
+            $reading = [pscustomobject]@{ Name = 'Harbor baseline'; State='Stable'; Reading=23; Retired='North sensor'; Location='West Dock' }
+            $reading | Add-Member ScriptProperty RawProbe { $global:comparisonGetterCalls++; 99 }
+            $reading
+            """, "Harbor baseline");
+        if (docked)
+        {
+            var workbench = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            Click(workbench.FindControl<ToggleButton>("DockPropertiesButton")!);
+            var pane = workbench.FindControl<Border>("OutputPropertiesPane")!;
+            await UiTestHost.WaitForAsync(() => pane.IsEffectivelyVisible && pane.IsVisualAncestorOf(inspector));
+        }
+
+        var session = Assert.IsType<PowerShellSession>(runspace.Session);
+        var reads = session.NativeRunspace.SessionStateProxy.GetVariable("comparisonGetterCalls");
+        Click(await OpenMenuAsync(menu, "Set Comparison Baseline"));
+        await UiTestHost.WaitForAsync(() => runspace.InspectorBaseline is not null);
+        var frozen = runspace.InspectorBaseline!;
+        Assert.Equal(reads, session.NativeRunspace.SessionStateProxy.GetVariable("comparisonGetterCalls"));
+        Assert.Equal("23", frozen.Properties["Reading"].Display);
+        Assert.True(frozen.Properties["RawProbe"].IsUnavailable);
+        await RunAsync(shell, runspace, """
+            $reading = [pscustomobject]@{ Name = 'Harbor latest'; State='Stable'; Reading=37; Alerts=2; Location='West Dock' }
+            $reading | Add-Member ScriptProperty RawProbe { $global:comparisonGetterCalls++; 42 }
+            $reading
+            """, "Harbor latest");
+        reads = session.NativeRunspace.SessionStateProxy.GetVariable("comparisonGetterCalls");
+        var live = runspace.SelectedInspectorTarget;
+        Assert.Same(frozen, runspace.InspectorBaseline);
+
+        Click(await OpenMenuAsync(menu, "Compare with Baseline..."));
+        InspectorComparisonWindow? dialog = null;
+        await UiTestHost.WaitForAsync(() => (dialog = window.OwnedWindows.OfType<InspectorComparisonWindow>().SingleOrDefault()) is
+            { IsVisible: true, Bounds.Width: > 0 });
+        var comparison = Assert.IsType<InspectorComparisonViewModel>(dialog!.DataContext);
+        var grid = dialog.FindControl<DataGrid>("ComparisonGrid")!;
+        Assert.True(grid.IsReadOnly);
+        Assert.Contains("Harbor baseline", comparison.BaselineLabel, StringComparison.Ordinal);
+        Assert.Contains("Harbor latest", comparison.CurrentLabel, StringComparison.Ordinal);
+        Assert.Equal(new[] { "Alerts", "Name", "RawProbe", "Reading", "Retired" }, comparison.VisibleRows.Select(row => row.Name));
+        var change = comparison.VisibleRows.Single(row => row.Name == "Reading");
+        Assert.Equal(("Changed", "23", "37"), (change.Status, change.BaselineValue, change.CurrentValue));
+        var deferred = comparison.VisibleRows.Single(row => row.Name == "RawProbe");
+        Assert.Equal(("Unavailable", "Not read", "Not read"), (deferred.Status, deferred.BaselineValue, deferred.CurrentValue));
+        Assert.Equal("2 changed  /  1 added  /  1 removed  /  1 unavailable", comparison.Summary);
+        if (docked)
+        {
+            dialog.Width = dialog.MinWidth;
+            dialog.Height = dialog.MinHeight;
+        }
+        await UiTestHost.WaitForAsync(() => grid.GetVisualDescendants().OfType<DataGridRow>().Count() >= 5);
+        if (!docked)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "inspector-compare-captured-properties.png", shell.ContentRoot)));
+        }
+        grid.SelectedItem = change;
+        Assert.True(grid.Focus());
+        var copy = Assert.Single(dialog.GetPlatformSettings()!.HotkeyConfiguration.Copy, gesture => gesture.Key == Key.C);
+        dialog.KeyPress(copy.Key, copy.KeyModifiers == KeyModifiers.Meta ? RawInputModifiers.Meta : RawInputModifiers.Control,
+            PhysicalKey.C, null);
+        Assert.Contains("\"Changed\"\t\"Reading\"\t\"23\"\t\"37\"", await dialog.Clipboard!.TryGetTextAsync());
+
+        Click(dialog.FindControl<CheckBox>("ComparisonShowSame")!);
+        await UiTestHost.WaitForAsync(() => comparison.ShowSameDisplay && comparison.VisibleRows.Count == 7);
+        Assert.Equal("Same display", comparison.VisibleRows.Single(row => row.Name == "State").Status);
+        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
+        Assert.Same(frozen, runspace.InspectorBaseline);
+        Assert.Same(live, runspace.SelectedInspectorTarget);
+        Assert.Equal(reads, session.NativeRunspace.SessionStateProxy.GetVariable("comparisonGetterCalls"));
+    }
+
+    [AvaloniaFact]
+    public async Task AStaleMenuCannotChangeTheBaselineInEitherRunspace()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var original = Assert.Single(vm.Runspaces);
+        var menu = shell.Window.FindControl<InspectorToolView>("InspectorPropertiesView")!
+            .FindControl<Button>("InspectorPropertyLayoutButton")!;
+        await RunAsync(shell, original, "[pscustomobject]@{ Name='North' }", "North");
+        Click(await OpenMenuAsync(menu, "Set Comparison Baseline"));
+        await UiTestHost.WaitForAsync(() => original.InspectorBaseline is not null);
+        var baseline = original.InspectorBaseline;
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var peer = vm.SelectedRunspace!;
+        await RunAsync(shell, peer, "[pscustomobject]@{ Name='South' }", "South");
+        Assert.False((await OpenMenuAsync(menu, "Compare with Baseline...")).IsEffectivelyEnabled);
+        Click(FindChoice(menu, "Set Comparison Baseline"));
+        await UiTestHost.WaitForAsync(() => peer.InspectorBaseline is not null);
+        var peerBaseline = peer.InspectorBaseline;
+        var clear = await OpenMenuAsync(menu, "Clear Comparison Baseline");
+        vm.SelectedRunspace = original;
+        clear.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Same(baseline, original.InspectorBaseline);
+        Assert.Same(peerBaseline, peer.InspectorBaseline);
+        menu.Flyout!.Hide();
+        Click(await OpenMenuAsync(menu, "Clear Comparison Baseline"));
+        Assert.Null(original.InspectorBaseline);
+        Assert.Same(peerBaseline, peer.InspectorBaseline);
+    }
+
+    private static async Task RunAsync(UiShellHandle shell, RunspaceTabViewModel runspace, string command, string name)
+    {
+        runspace.CommandText = command;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.InspectionRequest is null &&
+            runspace.CurrentInspectorSnapshot is { IsPreview: false } snapshot &&
+            snapshot.SummaryEntries.Any(entry => entry.Name == "Name" && Equals(entry.RawValue, name)));
+    }
+
+    private static async Task<MenuItem> OpenMenuAsync(Button button, string header)
+    {
+        Click(button);
+        var item = FindChoice(button, header);
+        await UiTestHost.WaitForAsync(() => button.Flyout!.IsOpen && item.IsEffectivelyVisible && item.Bounds.Width > 0);
+        return item;
+    }
+
+    private static MenuItem FindChoice(Button button, string header) =>
+        Assert.Single(((MenuFlyout)button.Flyout!).Items.OfType<MenuItem>(), item => Equals(item.Header, header));
+
+    private static void Click(Control control)
+    {
+        var top = TopLevel.GetTopLevel(control)!;
+        var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), top)!.Value;
+        top.MouseDown(point, MouseButton.Left);
+        top.MouseUp(point, MouseButton.Left);
+    }
+}

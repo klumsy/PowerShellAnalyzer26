@@ -1403,6 +1403,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _currentInspectorSnapshot, value))
             {
                 OnPropertyChanged(nameof(HasDeferredInspectorReads));
+                OnPropertyChanged(nameof(CanCompareInspectorBaseline));
                 NotifyInspectorSelectionLockAvailability();
             }
         }

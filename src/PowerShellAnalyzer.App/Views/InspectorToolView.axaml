@@ -297,8 +297,8 @@
                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                     GettingFocus="OnInspectorControlGettingFocus"
                     AutomationProperties.Name="Property layout"
-                    AutomationProperties.HelpText="Choose Flat or Categorized, or expand or collapse all categories without reading values again."
-                    ToolTip.Tip="Property layout and category disclosure">
+                    AutomationProperties.HelpText="Choose Flat or Categorized, control category disclosure, or compare captured properties."
+                    ToolTip.Tip="Property layout and comparison">
               <PathIcon Width="9" Height="9" Foreground="#9CBDE4" Data="M0,3 L9,3 4.5,8 Z"/>
               <Button.Flyout>
                 <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnInspectorPropertyLayoutOpening"
@@ -318,6 +318,13 @@
                             IsVisible="{Binding SelectedRunspace.IsInspectorCategorized}"
                             IsEnabled="{Binding SelectedRunspace.CanCollapseInspectorCategories}"
                             Click="OnInspectorCollapseCategoriesClick"/>
+                  <Separator/>
+                  <MenuItem Header="Set Comparison Baseline"
+                            IsEnabled="{Binding !!SelectedRunspace.CurrentInspectorSnapshot}" Click="OnSetInspectorBaselineClick"/>
+                  <MenuItem Header="Compare with Baseline..."
+                            IsEnabled="{Binding SelectedRunspace.CanCompareInspectorBaseline}" Click="OnCompareInspectorBaselineClick"/>
+                  <MenuItem Header="Clear Comparison Baseline"
+                            IsEnabled="{Binding !!SelectedRunspace.InspectorBaseline}" Click="OnClearInspectorBaselineClick"/>
                 </MenuFlyout>
               </Button.Flyout>
             </Button>

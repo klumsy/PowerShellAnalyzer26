@@ -1,0 +1,129 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
+        x:Class="PowerShellAnalyzer.App.Views.InspectorComparisonWindow"
+        x:DataType="vm:InspectorComparisonViewModel"
+        Title="Compare Captured Properties" Width="780" Height="460" MinWidth="590" MinHeight="340"
+        RequestedThemeVariant="Dark" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#10151D" Foreground="#E6EDF7"
+        AutomationProperties.AutomationId="InspectorComparisonWindow">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="MinHeight" Value="0"/>
+      <Setter Property="Padding" Value="7,0"/>
+    </Style>
+    <Style Selector="TextBlock#CellTextBlock">
+      <Setter Property="Margin" Value="7,0"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="Border.capture-card">
+      <Setter Property="Background" Value="#151D28"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="#304053"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="Padding" Value="10,7"/>
+    </Style>
+    <Style Selector="TextBlock.capture-caption">
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#9FB2CD"/>
+    </Style>
+    <Style Selector="TextBlock.capture-cell">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="MaxLines" Value="1"/>
+      <Setter Property="Margin" Value="7,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.capture-status"><Setter Property="Foreground" Value="#B4C4D8"/></Style>
+    <Style Selector="TextBlock.capture-status.added"><Setter Property="Foreground" Value="#9DDBB4"/></Style>
+    <Style Selector="TextBlock.capture-status.removed"><Setter Property="Foreground" Value="#FFB8B8"/></Style>
+    <Style Selector="TextBlock.capture-status.changed"><Setter Property="Foreground" Value="#F5CF94"/></Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="8" KeyboardNavigation.TabNavigation="Cycle">
+    <StackPanel Spacing="2">
+      <TextBlock Text="PROPERTIES / COMPARE" Classes="capture-caption" Foreground="#9CD2FA"/>
+      <TextBlock Text="Captured properties" FontSize="19" FontWeight="SemiBold"/>
+    </StackPanel>
+    <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="8">
+      <Border Classes="capture-card">
+        <StackPanel Spacing="1">
+          <TextBlock Text="BASELINE" Classes="capture-caption" Foreground="#F5CF94"/>
+          <TextBlock Text="{Binding BaselineLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding BaselineLabel}"/>
+          <TextBlock Text="{Binding BaselineType}" FontSize="11" Foreground="#A4B5C9"
+                     TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding BaselineType}"/>
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="1" Classes="capture-card">
+        <StackPanel Spacing="1">
+          <TextBlock Text="CURRENT" Classes="capture-caption" Foreground="#88DDD5"/>
+          <TextBlock Text="{Binding CurrentLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding CurrentLabel}"/>
+          <TextBlock Text="{Binding CurrentType}" FontSize="11" Foreground="#A4B5C9"
+                     TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding CurrentType}"/>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="#B4C4D8" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis"/>
+      <CheckBox x:Name="ComparisonShowSame" Grid.Column="1" Content="Show same display"
+                IsChecked="{Binding ShowSameDisplay, Mode=TwoWay}" FontSize="11" MinHeight="24" Padding="4,0"/>
+    </Grid>
+    <Border Grid.Row="3" BorderBrush="#304053" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <Grid>
+        <DataGrid x:Name="ComparisonGrid" Classes="compact-grid" ItemsSource="{Binding VisibleRows}"
+                  IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single"
+                  CanUserSortColumns="False" HeadersVisibility="Column" RowHeight="25" ClipboardCopyMode="IncludeHeader"
+                  AutomationProperties.Name="Captured differences">
+          <DataGrid.Columns>
+            <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
+                                    Header="Status" Width="100" ClipboardContentBinding="{Binding Status}">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="models:CapturedPropertyComparison+Row">
+                  <TextBlock Text="{Binding Status}" Classes="capture-cell capture-status" FontSize="11"
+                             Classes.added="{Binding IsAdded}" Classes.removed="{Binding IsRemoved}"
+                             Classes.changed="{Binding IsChanged}"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn x:DataType="models:CapturedPropertyComparison+Row"
+                                Header="Property" Width="1*" MinWidth="96" Binding="{Binding Name}"/>
+            <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
+                                    Header="Baseline value" Width="1.35*" MinWidth="125"
+                                    ClipboardContentBinding="{Binding BaselineValue}">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="models:CapturedPropertyComparison+Row">
+                  <TextBlock Classes="capture-cell" Text="{Binding BaselineCell}">
+                    <ToolTip.Tip><TextBlock Text="{Binding BaselineDetails}" TextWrapping="Wrap" MaxWidth="380" MaxLines="16"/></ToolTip.Tip>
+                  </TextBlock>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
+                                    Header="Current value" Width="1.35*" MinWidth="125"
+                                    ClipboardContentBinding="{Binding CurrentValue}">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="models:CapturedPropertyComparison+Row">
+                  <TextBlock Classes="capture-cell" Text="{Binding CurrentCell}">
+                    <ToolTip.Tip><TextBlock Text="{Binding CurrentDetails}" TextWrapping="Wrap" MaxWidth="380" MaxLines="16"/></ToolTip.Tip>
+                  </TextBlock>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock IsVisible="{Binding IsEmpty}" Text="No differences in the captured display."
+                   Foreground="#B4C4D8" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <TextBlock Text="Only captured values are compared. Unread properties are not evaluated."
+                 TextWrapping="Wrap" FontSize="11" Foreground="#9FB2CD" VerticalAlignment="Center"/>
+      <Button Grid.Column="1" x:Name="ComparisonClose" Classes="workbench toolbar" Content="Close"
+              Padding="12,3" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

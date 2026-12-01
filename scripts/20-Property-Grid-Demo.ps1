@@ -1,3 +1,4 @@
+#region @1 Nested process and system properties
 $proc = Get-Process | Sort-Object CPU -Descending | Select-Object -First 1
 
 [pscustomobject]@{
@@ -15,3 +16,24 @@ $proc = Get-Process | Sort-Object CPU -Descending | Select-Object -First 1
     }
     Tags = @("property-grid", "nested-object", "demo")
 }
+#endregion
+
+#region @2 Baseline station readings
+[pscustomobject]@{
+    Name     = "Harbor baseline"
+    State    = "Stable"
+    Reading  = 23
+    Location = "West Dock"
+    Retired  = "North sensor"
+}
+#endregion
+
+#region @3 Latest station readings
+[pscustomobject]@{
+    Name     = "Harbor latest"
+    State    = "Stable"
+    Reading  = 37
+    Location = "West Dock"
+    Alerts   = 2
+}
+#endregion

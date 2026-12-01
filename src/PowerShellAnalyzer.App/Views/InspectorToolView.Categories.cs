@@ -24,6 +24,8 @@ public partial class InspectorToolView
         _inspectorLayoutOwner = HasActiveInspectorEdit ? null : GetCurrentPropertySheetRunspace();
         _inspectorLayoutProjection = _inspectorLayoutOwner?.InspectorSheetItems;
         _inspectorLayoutTarget = _inspectorLayoutOwner?.SelectedInspectorTarget;
+        _inspectorMenuSnapshot = _inspectorLayoutOwner?.CurrentInspectorSnapshot;
+        _inspectorMenuBaseline = _inspectorLayoutOwner?.InspectorBaseline;
     }
 
     private void OnInspectorPropertyLayoutClosed(object? sender, EventArgs e)
@@ -31,6 +33,8 @@ public partial class InspectorToolView
         _inspectorLayoutOwner = null;
         _inspectorLayoutProjection = null;
         _inspectorLayoutTarget = null;
+        _inspectorMenuSnapshot = null;
+        _inspectorMenuBaseline = null;
     }
 
     private void OnInspectorFlatLayoutClick(object? sender, RoutedEventArgs e) => SetInspectorLayout(false);
