@@ -860,7 +860,7 @@ public partial class DocumentEditorView : UserControl
         {
             StartOffset = start,
             EndOffset = start + length,
-            Width = 320,
+            Width = CompletionPopupPlacement.PreferredWidth,
             MaxHeight = 168,
             ShouldUseOverlayLayer = true,
             TakesFocusFromNativeControl = false,
@@ -870,7 +870,15 @@ public partial class DocumentEditorView : UserControl
                 // AvaloniaEdit offsets the text-view rectangle to the caret's line bottom.
                 // Flip around the line itself, not around the far edge of the text view.
                 var bottom = placement.AnchorRectangle.TopLeft + (Vector)placement.Offset;
-                placement.AnchorRectangle = new Rect(bottom.X, bottom.Y - lineHeight, 1, lineHeight);
+                var x = bottom.X;
+                // Custom placement for an overlay is in top-level coordinates, not text-view coordinates.
+                if (TopLevel.GetTopLevel(textView) is { } topLevel &&
+                    textView.TranslatePoint(default, topLevel) is { } left &&
+                    textView.TranslatePoint(new Point(textView.Bounds.Width, 0), topLevel) is { } right)
+                {
+                    x = left.X + CompletionPopupPlacement.ConstrainAnchorX(x - left.X, right.X - left.X, placement.PopupSize.Width);
+                }
+                placement.AnchorRectangle = new Rect(x, bottom.Y - lineHeight, 1, lineHeight);
                 placement.Offset = default;
                 placement.Anchor = PopupAnchor.BottomLeft;
                 placement.Gravity = PopupGravity.BottomRight;

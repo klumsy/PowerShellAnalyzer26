@@ -14,6 +14,57 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class CommandCompletionPopupUiTests
 {
+    [AvaloniaFact]
+    public async Task PopupStaysInsideTheCommandBoxWhenTheInspectorChangesWidth()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1080;
+        window.Height = 840;
+        window.SetSidebarPaneWidth(220);
+        window.SetInspectorPaneWidth(240);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup) = GetCommandControls(window);
+        var prefix = "'" + new string('x', 49) + "'; [string]::";
+        const string member = "IsNullOr";
+        const string suffix = " # keep";
+        var draft = prefix + member + suffix;
+        SetDraft(commandBox, draft, prefix.Length + member.Length);
+        RequestCompletion(window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && popup.Child!.Bounds.Height > 0);
+
+        var viewport = GetWindowBounds(commandBox, window);
+        Assert.True(viewport.Width > 350);
+        var presenter = UiTestHost.FindRequiredDescendant<TextPresenter>(commandBox);
+        var caret = presenter.TranslatePoint(presenter.TextLayout.HitTestTextPosition(commandBox.CaretIndex).TopLeft, commandBox);
+        Assert.True(caret!.Value.X + 320 > viewport.Width, "The fixture must require a horizontal adjustment.");
+        AssertInsideCommandBox();
+
+        var selection = runspace.SelectedCommandSuggestion;
+        var originalLeft = GetWindowBounds(popup.Child!, window).Left;
+        window.SetInspectorPaneWidth(280);
+        await UiTestHost.WaitForAsync(() => commandBox.Bounds.Width < viewport.Width &&
+            GetWindowBounds(popup.Child!, window).Left < originalLeft);
+        AssertInsideCommandBox();
+        Assert.Same(selection, runspace.SelectedCommandSuggestion);
+        Assert.True(commandBox.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "command-completion-beside-inspector.png", shell.ContentRoot)));
+
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(prefix + selection!.CompletionText + suffix, commandBox.Text);
+        Assert.False(popup.IsOpen);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        void AssertInsideCommandBox()
+        {
+            var box = GetWindowBounds(commandBox, window);
+            var bounds = GetWindowBounds(popup.Child!, window);
+            Assert.InRange(bounds.Width, 318, 320);
+            Assert.True(bounds.Left >= box.Left && bounds.Right <= box.Right - 2,
+                $"Popup {bounds} extends beyond command box {box}.");
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("::Now", false)]
     [InlineData(" ::Now", false)]

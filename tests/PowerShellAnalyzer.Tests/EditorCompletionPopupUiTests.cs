@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -6,12 +7,84 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
+using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.Views;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class EditorCompletionPopupUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AlignsToTheEditorViewportWhenItCanFitTheFullCandidateList(bool viewportFits)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = viewportFits ? 1080 : window.MinWidth;
+        window.Height = 840;
+        window.SetSidebarPaneWidth(220);
+        window.SetInspectorPaneWidth(240);
+        var inspector = window.FindControl<Control>("InspectorPane")!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window);
+        var textView = editor.TextArea.TextView;
+        var document = Assert.Single(vm.Documents);
+        var prefix = "'" + new string('x', 51) + "'; [string]::";
+        const string member = "IsNullOr";
+        const string suffix = " # keep";
+        var draft = prefix + member + suffix;
+        document.Text = draft;
+        Assert.True(view.FocusEditor());
+        editor.CaretOffset = prefix.Length + member.Length;
+        await UiTestHost.WaitForAsync(() => inspector.IsEffectivelyVisible &&
+            textView.Bounds.Width > 0 && (textView.Bounds.Width >= 328) == viewportFits);
+
+        var caretX = textView.GetVisualPosition(editor.TextArea.Caret.Position, VisualYPosition.LineBottom).X -
+            textView.ScrollOffset.X;
+        Assert.True(caretX + 320 > textView.Bounds.Width, "The fixture must require a horizontal adjustment.");
+
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen &&
+            window.GetVisualDescendants().OfType<CompletionCandidateDetails>().Any(details => details.Bounds.Height > 0));
+        var list = UiTestHost.FindRequiredDescendant<CompletionList>(window);
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Equal(2, view.VisibleCompletionItems.Count);
+        Assert.True(view.IsEditorFocused);
+        var selected = list.SelectedItem;
+
+        var viewport = BoundsInWindow(textView);
+        var popup = PopupBounds();
+        Assert.InRange(popup.Width, 318, 320);
+        Assert.InRange(popup.Left, 0, window.ClientSize.Width - popup.Width + 1);
+        if (viewportFits)
+        {
+            AssertInsideViewport(popup, viewport);
+            window.SetInspectorPaneWidth(265);
+            await UiTestHost.WaitForAsync(() => textView.Bounds.Width < viewport.Width && PopupBounds().Left < popup.Left);
+            AssertInsideViewport(PopupBounds(), BoundsInWindow(textView));
+            Assert.Same(selected, list.SelectedItem);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+                "editor-completion-beside-inspector.png", shell.ContentRoot)));
+        }
+        else
+        {
+            Assert.True(popup.Right > viewport.Right || popup.Left < viewport.Left);
+        }
+
+        var candidate = view.VisibleCompletionItems[0];
+        window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Assert.Equal(prefix + candidate + suffix, document.Text);
+        Assert.True(view.IsEditorFocused);
+        Assert.False(view.IsCompletionWindowOpen);
+
+        Rect BoundsInWindow(Control control) => new(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
+        Rect PopupBounds() => BoundsInWindow(list).Union(BoundsInWindow(details));
+        static void AssertInsideViewport(Rect popupBounds, Rect viewBounds) =>
+            Assert.True(popupBounds.Left >= viewBounds.Left && popupBounds.Right <= viewBounds.Right - 2,
+                $"Popup {popupBounds} extends beyond editor viewport {viewBounds}.");
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

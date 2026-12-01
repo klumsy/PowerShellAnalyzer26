@@ -589,11 +589,13 @@ public partial class RunspaceWorkspaceView : UserControl
         var presenter = CommandBox.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
         var caretX = presenter?.TranslatePoint(presenter.TextLayout.HitTestTextPosition(CommandBox.CaretIndex).TopLeft, CommandBox)?.X;
         var anchorX = Math.Clamp(caretX ?? 0, 0, Math.Max(0, CommandBox.Bounds.Width - 1));
+        var width = Math.Min(CompletionPopupPlacement.PreferredWidth, topLevel.ClientSize.Width);
+        anchorX = CompletionPopupPlacement.ConstrainAnchorX(anchorX, CommandBox.Bounds.Width, width);
         var spaceAbove = origin.Y;
         var spaceBelow = topLevel.ClientSize.Height - origin.Y - CommandBox.Bounds.Height;
 
         CommandSuggestionPopup.PlacementRect = new Rect(anchorX, 0, 1, CommandBox.Bounds.Height);
-        CommandSuggestionPopup.Width = Math.Min(320, topLevel.ClientSize.Width);
+        CommandSuggestionPopup.Width = width;
         CommandSuggestionPopup.MaxHeight = Math.Clamp(Math.Max(spaceAbove, spaceBelow), 0, 168);
         CommandSuggestionDetails.IsVisible = CommandSuggestionPopup.MaxHeight >= CommandSuggestionDetails.MaxHeight + 24;
         CommandSuggestionPopup.IsOpen = CommandSuggestionPopup.Width > 0 && CommandSuggestionPopup.MaxHeight >= 28;
