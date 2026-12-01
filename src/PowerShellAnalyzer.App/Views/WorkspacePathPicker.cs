@@ -10,10 +10,31 @@ public interface IWorkspacePathPicker
     Task<string?> PickFileAsync(Window owner);
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
+    Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export)
+    {
+        var json = new FilePickerFileType("Debugger watch set") { Patterns = ["*.json"], MimeTypes = ["application/json"] };
+        if (export)
+        {
+            using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export Debugger Watch Set", SuggestedFileName = "debugger-watch-set.json",
+                DefaultExtension = "json", FileTypeChoices = [json], ShowOverwritePrompt = false
+            });
+            return GetLocalPath(item);
+        }
+        var items = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import Debugger Watch Set", AllowMultiple = false, FileTypeFilter = [json]
+        });
+        using var selected = items.FirstOrDefault();
+        return GetLocalPath(selected);
+    }
+
     public async Task<string?> PickMoveFolderAsync(Window owner, string workspaceRoot)
     {
         using var root = await owner.StorageProvider.TryGetFolderFromPathAsync(workspaceRoot);

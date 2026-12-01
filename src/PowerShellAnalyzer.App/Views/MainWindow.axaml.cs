@@ -941,6 +941,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             ? PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickResultsExportPathAsync(this, suggestedName))
             : Task.FromResult<string?>(null);
 
+    internal Task<string?> PickWatchSetFileAsync(MainWindowViewModel owner, bool export) =>
+        PickWorkspacePathAsync(owner, () => _workspacePicker.PickDebuggerWatchSetPathAsync(this, export));
+
     private async Task<T> ShowDocumentDialogAsync<T>(Func<Task<T>> show, T cancel)
     {
         if (DataContext is not MainWindowViewModel viewModel || !IsVisible || _isWorkspacePickerOpen)

@@ -388,7 +388,7 @@
 
           <StackPanel x:Name="DebuggerWatchSection" Spacing="4">
             <Border Classes="debugger-section">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="5">
                 <ToggleButton x:Name="DebuggerWatchDisclosure" Theme="{StaticResource DebuggerDisclosureTheme}"
                               Content="Watch" AutomationProperties.Name="Watch section"
                               AutomationProperties.HeadingLevel="2"
@@ -406,6 +406,15 @@
                         ToolTip.Tip="Filter watch expressions (Ctrl+F / Cmd+F)" Click="OnWatchFilterClick">
                   <PathIcon Data="{StaticResource WatchFilterIcon}" Width="12" Height="12"
                             Foreground="{StaticResource DebuggerDetailBrush}"/>
+                </Button>
+                <Button Grid.Column="3" x:Name="WatchSetsButton" Classes="workbench icon" Padding="3" MinWidth="22" MinHeight="22"
+                        Content="..." Background="Transparent" AutomationProperties.Name="Watch Sets" ToolTip.Tip="Import or export watch expressions">
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem x:Name="ImportWatchSetAction" Header="Import Watch Set..." Click="OnImportWatchSetClick"/>
+                      <MenuItem x:Name="ExportWatchSetAction" Header="Export Watch Set..." Click="OnExportWatchSetClick"/>
+                    </MenuFlyout>
+                  </Button.Flyout>
                 </Button>
               </Grid>
             </Border>

@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class OwnedScriptDebuggerViewModel
 {
-    private const int WatchLimit = 32;
+    private const int WatchLimit = DebuggerWatchSet.MaxEntries;
     private WatchEvaluation? _watchEvaluation;
     private bool _watchBusy => _watchEvaluation is not null;
     private bool _isWatchPaneOpen;
@@ -16,6 +16,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
     private WatchRow? _editingWatch;
     private string _watchAddDraft = string.Empty;
     private string? _watchEditError;
+    private string? _watchSetNotice;
 
     public ObservableCollection<WatchRow> Watches { get; } = [];
 
@@ -81,10 +82,11 @@ public sealed partial class OwnedScriptDebuggerViewModel
         "Run the selected expression in this paused private frame. This can change state.";
     public string WatchPinLabel => SelectedWatch is { IsPinned: true } ? "Unpin" : "Pin";
     public string WatchAvailability => IsEditingWatch ? _watchEditError ?? "Enter applies. Esc cancels." :
-        _watchEvaluation is { } evaluation ? evaluation.Notice : SelectedWatch is { IsEnabled: false } ? "Disabled. Use the row menu to enable."
+        _watchEvaluation is { } evaluation ? evaluation.Notice : _watchSetNotice ??
+        (SelectedWatch is { IsEnabled: false } ? "Disabled. Use the row menu to enable."
         : GetWatchContext() is null
         ? "Waiting for a verified frame. Pins keep values."
-        : "Auto reads stored values. Eval runs code.";
+        : "Auto reads stored values. Eval runs code.");
 
     internal void AddWatch()
     {
@@ -465,6 +467,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private void NotifyWatchActions()
     {
+        _watchSetNotice = null;
         OnPropertyChanged(nameof(IsEditingWatch));
         OnPropertyChanged(nameof(WatchInputActionLabel));
         OnPropertyChanged(nameof(CanSubmitWatchInput));

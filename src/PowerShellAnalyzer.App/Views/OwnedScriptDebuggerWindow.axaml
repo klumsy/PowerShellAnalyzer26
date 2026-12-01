@@ -563,6 +563,15 @@
                         IsEnabled="{Binding CanEvaluateAllWatches}" Click="OnEvaluateAllWatchesClick"
                         AutomationProperties.Name="Evaluate all enabled watches"
                         ToolTip.Tip="Run every enabled watch, including filtered-out rows, in order in the selected paused frame. Expressions can change state."/>
+                <Button x:Name="OwnedDebugWatchSetsButton" Classes="workbench toolbar" Padding="5,1" Content="..."
+                        AutomationProperties.Name="Watch Sets" ToolTip.Tip="Import or export watch expressions">
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem x:Name="OwnedImportWatchSetAction" Header="Import Watch Set..." Click="OnOwnedImportWatchSetClick"/>
+                      <MenuItem x:Name="OwnedExportWatchSetAction" Header="Export Watch Set..." Click="OnOwnedExportWatchSetClick"/>
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
               </StackPanel>
             </Grid>
             <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding !IsWatchPaneOpen}">
