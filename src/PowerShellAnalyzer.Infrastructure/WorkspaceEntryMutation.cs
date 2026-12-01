@@ -75,16 +75,7 @@ internal static class WorkspaceEntryMutation
         using var parent = OpenUnixParent(root, segments, token);
         RequireSource();
         token.ThrowIfCancellationRequested();
-        const uint macExclusiveNoLinks = 0x00000004 | 0x00000010;
-        const uint linuxNoReplace = 1;
-        var result = OperatingSystem.IsMacOS()
-            ? RenameAtMac(parent, oldName, parent, newName, macExclusiveNoLinks)
-            : RenameAtLinux(parent, oldName, parent, newName, linuxNoReplace);
-        if (result != 0)
-        {
-            var error = Marshal.GetLastPInvokeError();
-            throw CreateError(error == 17, error);
-        }
+        PublishUnixExclusive(parent, oldName, newName);
 
         void RequireSource()
         {
@@ -93,6 +84,127 @@ internal static class WorkspaceEntryMutation
             {
                 throw new IOException("The item changed type, or is a link. Refresh Explorer and try again.");
             }
+        }
+    }
+
+    internal static void DuplicateFile(string root, string[] segments, string sourceName, string copyName, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!Path.IsPathFullyQualified(root) || !IsComponent(sourceName) || !WorkspaceEntryName.IsPortable(copyName) ||
+            segments.Any(part => !IsComponent(part)))
+        {
+            throw new ArgumentException("Duplicate File requires an existing file and a single portable name.");
+        }
+        if (string.Equals(sourceName, copyName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IOException("Choose a different name for the copy.");
+        }
+
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var temporaryName = $".psa-copy-{Guid.NewGuid():N}.tmp";
+        if (OperatingSystem.IsWindows())
+        {
+            var parentPath = segments.Length == 0 ? root : Path.Combine(root, Path.Combine(segments));
+            var drive = Path.GetPathRoot(parentPath)!;
+            CheckWindowsParent(drive, Path.GetRelativePath(drive, parentPath).Split(Path.DirectorySeparatorChar)
+                .Where(part => part != ".").ToArray(), token);
+            var source = Path.Combine(parentPath, sourceName);
+            if ((File.GetAttributes(source) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            {
+                throw new IOException("Only ordinary, unlinked files can be duplicated.");
+            }
+            var staging = Path.Combine(parentPath, temporaryName);
+            var ownsStaging = false;
+            try
+            {
+                using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    ownsStaging = true;
+                    CopyBytes(input, output, token);
+                }
+                token.ThrowIfCancellationRequested();
+                File.Move(staging, Path.Combine(parentPath, copyName), overwrite: false);
+                ownsStaging = false;
+            }
+            finally
+            {
+                if (ownsStaging)
+                {
+                    try { File.Delete(staging); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                }
+            }
+            return;
+        }
+
+        using var parent = OpenUnixParent(root, segments, token);
+        var mac = OperatingSystem.IsMacOS();
+        var noFollow = mac ? 0x100 : RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0x8000 : 0x20000;
+        var closeOnExec = mac ? 0x01000000 : 0x80000;
+        var nonBlockingNoTty = mac ? 0x4 | 0x20000 : 0x800 | 0x100;
+        using var inputHandle = new SafeFileHandle((IntPtr)OpenAt(parent, sourceName, noFollow | closeOnExec | nonBlockingNoTty), true);
+        if (!UnixWorkspaceSearchAnchor.IsRegularFile(inputHandle))
+        {
+            throw new IOException("Only existing, ordinary, unlinked files can be duplicated.");
+        }
+        using var inputFile = new FileStream(inputHandle, FileAccess.Read);
+        // Stage and publish relative to the same retained parent. A partial file never gets the requested name.
+        // The runtime shim uses a fixed signature, unlike Darwin's variadic openat.
+        const int writeExclusiveUnlinked = 0x0001 | 0x0010 | 0x0020 | 0x0040 | 0x0200;
+        const int ownerReadWrite = (int)(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        using var outputHandle = new SafeFileHandle(CreateAt(parent, temporaryName, writeExclusiveUnlinked, ownerReadWrite), true);
+        if (outputHandle.IsInvalid)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            throw CreateError(error == 17, error);
+        }
+        var published = false;
+        try
+        {
+            using (var outputFile = new FileStream(outputHandle, FileAccess.Write))
+            {
+                CopyBytes(inputFile, outputFile, token);
+            }
+            token.ThrowIfCancellationRequested();
+            PublishUnixExclusive(parent, temporaryName, copyName);
+            published = true;
+        }
+        finally
+        {
+            if (!published)
+            {
+                UnlinkAt(parent, temporaryName, 0);
+            }
+        }
+    }
+
+    private static void CopyBytes(Stream input, Stream output, CancellationToken token)
+    {
+        var buffer = new byte[64 * 1024];
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var count = input.Read(buffer);
+            if (count == 0)
+            {
+                return;
+            }
+            output.Write(buffer, 0, count);
+        }
+    }
+
+    private static void PublishUnixExclusive(SafeFileHandle parent, string from, string to)
+    {
+        const uint macExclusiveNoLinks = 0x00000004 | 0x00000010;
+        const uint linuxNoReplace = 1;
+        var result = OperatingSystem.IsMacOS()
+            ? RenameAtMac(parent, from, parent, to, macExclusiveNoLinks)
+            : RenameAtLinux(parent, from, parent, to, linuxNoReplace);
+        if (result != 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            throw CreateError(error == 17, error);
         }
     }
 
@@ -185,6 +297,12 @@ internal static class WorkspaceEntryMutation
 
     [DllImport("libc", EntryPoint = "openat")]
     private static extern int OpenAt(SafeFileHandle parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
+
+    [DllImport("System.Native", EntryPoint = "SystemNative_OpenAt", SetLastError = true)]
+    private static extern IntPtr CreateAt(SafeFileHandle parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags, int mode);
+
+    [DllImport("libc", EntryPoint = "unlinkat")]
+    private static extern int UnlinkAt(SafeFileHandle parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
 
     [DllImport("libc", EntryPoint = "mkdirat", SetLastError = true)]
     private static extern int MkdirAtMac(SafeFileHandle parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, ushort mode);

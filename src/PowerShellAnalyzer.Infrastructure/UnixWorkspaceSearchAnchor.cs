@@ -305,6 +305,8 @@ internal sealed class UnixWorkspaceSearchAnchor(
             ? LinuxWorkspaceSearchNative.ReadStat(handle)
             : FStat(handle, out var stat) == 0 ? new FileStat(new(unchecked((uint)stat.Device), stat.Inode), stat.Mode) : null;
 
+    internal static bool IsRegularFile(SafeFileHandle handle) => GetStat(handle) is { } stat && (stat.Mode & TypeMask) == RegularFile;
+
     internal readonly record struct FileId(ulong Device, ulong Inode);
     internal readonly record struct FileStat(FileId Identity, ushort Mode);
     internal sealed record UnixFileIdentity(FileId File, FileId Parent) : WorkspaceSearchFileIdentity;

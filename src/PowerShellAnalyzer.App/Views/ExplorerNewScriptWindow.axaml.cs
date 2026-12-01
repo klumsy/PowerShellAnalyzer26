@@ -29,19 +29,20 @@ public partial class ExplorerNewScriptWindow : Window
         Closing += (_, e) => e.Cancel |= _creating;
     }
 
-    internal ExplorerNewScriptWindow(string path, string name, Func<string?, Task<string?>> rename) : this()
+    internal ExplorerNewScriptWindow(string path, string name, Func<string?, Task<string?>> editName, bool duplicate = false) : this()
     {
-        _create = rename;
+        _create = editName;
         _selectName = true;
-        Title = "Rename";
+        Title = duplicate ? "Duplicate File" : "Rename";
         TargetFolder.Text = path;
         AutomationProperties.SetName(TargetFolder, "Current path");
         ToolTip.SetTip(TargetFolder, path);
         AutomationProperties.SetName(ScriptName, "New name");
         ScriptName.Text = name;
         ScriptName.PlaceholderText = "New name";
-        NameHint.Text = "Enter a name in the same folder, including any file extension.";
-        CreateScriptButton.Content = "Rename";
+        NameHint.Text = duplicate ? "Copies the saved file, not unsaved edits."
+            : "Enter a name in the same folder, including any file extension.";
+        CreateScriptButton.Content = duplicate ? "Duplicate" : "Rename";
     }
 
     internal ExplorerNewScriptWindow(string folderPath, Func<string?, Task<string?>> create, bool isDirectory) : this()

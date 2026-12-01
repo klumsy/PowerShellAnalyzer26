@@ -7,7 +7,7 @@
     <TextBlock x:Name="TargetFolder" AutomationProperties.Name="Destination folder"
                TextTrimming="LeadingCharacterEllipsis" MaxLines="1"/>
     <TextBox x:Name="ScriptName" AutomationProperties.Name="Script filename" PlaceholderText="example.ps1"/>
-    <TextBlock x:Name="NameHint" Text="A .ps1 extension is added if omitted." FontSize="11" Opacity="0.8"/>
+    <TextBlock x:Name="NameHint" Text="A .ps1 extension is added if omitted." TextWrapping="Wrap" FontSize="11" Opacity="0.8"/>
     <TextBlock x:Name="CreateError" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" IsVisible="False"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
       <Button x:Name="CreateScriptButton" Content="Create" Click="OnCreateClick" IsDefault="True"/>

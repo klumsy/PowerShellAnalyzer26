@@ -157,6 +157,14 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         CancellationToken cancellationToken = default) =>
         Task.Run(() => WriteNewResultsCsv(path, columns, rows, cancellationToken), cancellationToken);
 
+    public Task DuplicateWorkspaceFileAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string sourceName, string copyName,
+        CancellationToken cancellationToken = default)
+    {
+        var segments = parentSegments.ToArray();
+        return Task.Run(() => WorkspaceEntryMutation.DuplicateFile(workspaceRoot, segments, sourceName, copyName,
+            cancellationToken), cancellationToken);
+    }
+
     private static void WriteNewResultsCsv(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
         CancellationToken token)
     {

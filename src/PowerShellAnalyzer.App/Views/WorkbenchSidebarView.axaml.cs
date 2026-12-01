@@ -380,6 +380,20 @@ public partial class WorkbenchSidebarView : UserControl
             actions.Add(action);
         }
 
+        if (topLevel is Window copyOwner && viewModel.CaptureExplorerDuplicate(item) is { } duplicate)
+        {
+            var action = new MenuItem { Header = "Duplicate File..." };
+            action.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                {
+                    await new ExplorerNewScriptWindow(item.FullPath, duplicate.SuggestedName, duplicate.Duplicate, duplicate: true)
+                        .ShowDialog(copyOwner);
+                }
+            };
+            actions.Add(action);
+        }
+
         actions.Add(new Separator());
         var refresh = new MenuItem { Header = "Refresh Explorer", IsEnabled = viewModel.RefreshFileExplorerCommand.CanExecute(null) };
         refresh.Click += async (_, _) =>
