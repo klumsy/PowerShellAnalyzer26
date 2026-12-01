@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Application.Services;
 
@@ -46,29 +47,37 @@ public sealed class ObjectDisplayTextService : IObjectDisplayTextService
         {
             // A direct note already contains its value. Looking up an adapted property and
             // then calling ToString could run arbitrary code while rendering a picker.
-            foreach (var name in PreferredIdentityProperties)
-            {
-                if (bag.Properties[name] is PSNoteProperty note && note.GetType() == typeof(PSNoteProperty) &&
-                    FormatPassiveValue(note.Value) is { Length: > 0 } label)
-                {
-                    return label;
-                }
-            }
-
-            var summary = bag.Properties.OfType<PSNoteProperty>()
-                .Where(note => note.GetType() == typeof(PSNoteProperty))
-                .Select(note => (note.Name, Value: FormatPassiveValue(note.Value)))
-                .Where(note => !string.IsNullOrWhiteSpace(note.Value))
-                .Take(2)
-                .Select(note => $"{note.Name}={note.Value}");
-            var display = string.Join("; ", summary);
-            if (display.Length > 0)
-            {
-                return display;
-            }
+            return DescribePassiveNotes(
+                name => bag.Properties[name] is PSNoteProperty note && note.GetType() == typeof(PSNoteProperty)
+                    ? FormatPassiveValue(note.Value) : null,
+                () => bag.Properties.OfType<PSNoteProperty>().Where(note => note.GetType() == typeof(PSNoteProperty))
+                    .Select(note => (note.Name, FormatPassiveValue(note.Value))));
         }
 
         return raw?.GetType().Name ?? "<null>";
+    }
+
+    internal static string DescribeCapturedNoteIdentity(IReadOnlyList<ObjectInspectionEntry> entries) =>
+        DescribePassiveNotes(
+            name => entries.FirstOrDefault(entry => entry.IsDirectNote && !entry.IsError &&
+                string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase)) is { } note
+                    ? FormatPassiveValue(note.RawValue) : null,
+            () => entries.Where(entry => entry.IsDirectNote && !entry.IsError)
+                .Select(note => (note.Name, FormatPassiveValue(note.RawValue))));
+
+    private static string DescribePassiveNotes(Func<string, string?> find, Func<IEnumerable<(string Name, string? Text)>> summarize)
+    {
+        foreach (var name in PreferredIdentityProperties)
+        {
+            if (find(name) is { Length: > 0 } label)
+            {
+                return label;
+            }
+        }
+
+        var summary = string.Join("; ", summarize().Where(note => !string.IsNullOrWhiteSpace(note.Text))
+            .Take(2).Select(note => $"{note.Name}={note.Text}"));
+        return summary.Length > 0 ? summary : nameof(PSCustomObject);
     }
 
     private static string? FormatPassiveValue(object? value)

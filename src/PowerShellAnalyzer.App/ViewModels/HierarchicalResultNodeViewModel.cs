@@ -50,6 +50,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
     public object? RawValue => _rawValue;
 
     internal Type? CapturedScalarNoteType { get; set; }
+    internal bool HasPassiveObjectCaption { get; init; }
 
     public bool IsPlaceholder { get; }
 
@@ -99,16 +100,19 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
     internal void RefreshCapturedScalarNote(object value, string contents)
     {
         var valueChanged = !ReferenceEquals(_rawValue, value);
-        var contentsChanged = _contents != contents;
         _rawValue = value;
-        _contents = contents;
-        if (contentsChanged)
-        {
-            OnPropertyChanged(nameof(Contents));
-        }
+        RefreshContents(contents);
         if (valueChanged)
         {
             OnPropertyChanged(nameof(RawValue));
+        }
+    }
+
+    internal void RefreshContents(string contents)
+    {
+        if (SetProperty(ref _contents, contents, nameof(Contents)) && UsesKeyValueLayout)
+        {
+            OnPropertyChanged(nameof(MiddleText));
         }
     }
 

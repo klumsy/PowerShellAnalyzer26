@@ -9,5 +9,6 @@ public sealed record ObjectInspectionSnapshot(
     bool IsPreview,
     bool HasDeferredReads = false)
 {
+    public string? PassiveObjectIdentity { get; internal init; }
     internal bool HasDeferredTreeReads { get; init; }
 }

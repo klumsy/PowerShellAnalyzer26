@@ -35,6 +35,8 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         return new ObjectInspectionSnapshot(details, entries, [tree], typeName, raw, previewOnly,
             projection.HasDeferredTreeReads || entries.Any(static entry => entry.IsDeferred))
         {
+            PassiveObjectIdentity = target.BaseObject is PSCustomObject
+                ? ObjectDisplayTextService.DescribeCapturedNoteIdentity(entries) : null,
             HasDeferredTreeReads = projection.HasDeferredTreeReads
         };
     }
@@ -183,7 +185,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     var unwrapped = raw is PSObject { BaseObject: not PSCustomObject } wrapper ? wrapper.BaseObject : raw;
                     var type = ResolveValueType(target, property, unwrapped);
                     result.Add(new ObjectInspectionEntry(property.Name, DescribeValue(raw, evaluate),
-                        raw, type, !previewOnly && property.IsSettable) { Category = category });
+                        raw, type, !previewOnly && property.IsSettable) { Category = category, IsDirectNote = direct });
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {

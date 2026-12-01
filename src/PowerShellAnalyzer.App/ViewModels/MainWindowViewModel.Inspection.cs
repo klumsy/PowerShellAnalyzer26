@@ -200,7 +200,7 @@ public sealed partial class MainWindowViewModel
                 var confirmedEdit = resultHistoryAtRequest is not null && committingEntry is { Name: var name } &&
                     snapshot is { IsPreview: false }
                     ? snapshot.SummaryEntries.FirstOrDefault(entry => entry.Name == name &&
-                        entry is { IsWritable: true, IsError: false, RawValue: not null, CanReadLive: false })
+                        entry is { IsDirectNote: true, IsWritable: true, IsError: false, RawValue: not null })
                     : null;
                 await _uiDispatcher.InvokeAsync(() =>
                 {
@@ -233,7 +233,8 @@ public sealed partial class MainWindowViewModel
                             ReferenceEquals(runspace.InspectedTarget, target) &&
                             ReferenceEquals(runspace.SelectedInspectorTarget, target) && CanInspectTargetLive(runspace, target))
                         {
-                            RefreshLoadedHierarchyNote(runspace, resultHistoryAtRequest, value, confirmedEdit);
+                            RefreshHierarchyAfterNoteEdit(runspace, resultHistoryAtRequest, target, confirmedEdit,
+                                snapshot.PassiveObjectIdentity);
                         }
                         applied = true;
                     }

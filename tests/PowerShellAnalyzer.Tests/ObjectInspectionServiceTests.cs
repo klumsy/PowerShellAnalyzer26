@@ -212,7 +212,27 @@ public sealed class ObjectInspectionServiceTests
         Assert.DoesNotContain(preview.SummaryEntries, entry => entry.Name == "Name");
         Assert.Equal(nameof(TrappedEnumerable), Assert.Single(preview.SummaryEntries, entry => entry.Name == "Children").Value);
         Assert.Equal("Identity=Known", new ObjectDisplayTextService().DescribePassiveIdentity(target));
+        Assert.Equal("Identity=Known", preview.PassiveObjectIdentity);
         Assert.Equal(0, trap.Calls);
+    }
+
+    [Fact]
+    public void PassiveIdentityUsesConfirmedNotesRatherThanDeferredMembersOrLiveObjects()
+    {
+        var target = new PSObject();
+        target.Properties.Add(new PSScriptProperty("Name", ScriptBlock.Create("throw 'must not run'")));
+        target.Properties.Add(new PSNoteProperty("Count", 5));
+        target.Properties.Add(new PSNoteProperty("displayname", "Before"));
+
+        var before = _service.Inspect(target, evaluateDeferred: false);
+        target.Properties["displayname"].Value = "After";
+        var after = _service.Inspect(target, evaluateDeferred: false);
+
+        Assert.Equal("Before", before.PassiveObjectIdentity);
+        Assert.Equal("After", after.PassiveObjectIdentity);
+        Assert.Equal(new ObjectDisplayTextService().DescribePassiveIdentity(target), after.PassiveObjectIdentity);
+        Assert.False(Assert.Single(after.SummaryEntries, entry => entry.Name == "Name").IsDirectNote);
+        Assert.True(Assert.Single(after.SummaryEntries, entry => entry.Name == "displayname").IsDirectNote);
     }
 
     [Fact]

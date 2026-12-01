@@ -13,7 +13,13 @@ public sealed partial class MainWindowViewModel
 {
     private static readonly TimeSpan RichOutputCadence = TimeSpan.FromMilliseconds(90);
     private readonly ConditionalWeakTable<CancellationTokenSource,
-        ConditionalWeakTable<object, Dictionary<string, List<HierarchicalResultNodeViewModel>>>> _loadedHierarchyNotes = new();
+        ConditionalWeakTable<object, PublishedHierarchyObject>> _publishedHierarchyObjects = new();
+
+    private sealed class PublishedHierarchyObject
+    {
+        public List<HierarchicalResultNodeViewModel> Captions { get; } = [];
+        public Dictionary<string, List<HierarchicalResultNodeViewModel>> Notes { get; } = new(StringComparer.Ordinal);
+    }
 
     private void QueueRichOutputPresentation(RunspaceTabViewModel runspace)
     {
@@ -81,7 +87,8 @@ public sealed partial class MainWindowViewModel
         var start = Math.Min(tableStart, hierarchyStart);
         var values = runspace.ResultRows.Skip(start).ToArray();
         var end = start + values.Length;
-        var lifetime = runspace.ResultHistory.Token;
+        var history = runspace.ResultHistory;
+        var lifetime = history.Token;
         var request = runspace.TableProjectionRequest = new object();
         runspace.LastRichOutputPresentationAt = Stopwatch.GetTimestamp();
         runspace.ResultsPresentationDirty = false;
@@ -133,6 +140,7 @@ public sealed partial class MainWindowViewModel
                 if (table is not null && roots is not null)
                 {
                     runspace.CachedResultProjection = table;
+                    TrackHierarchyCaptions(history, roots);
                     runspace.HierarchicalResultRoots.AddRange(roots);
                     RefreshVisibleResultRows(runspace);
                 }
@@ -220,7 +228,18 @@ public sealed partial class MainWindowViewModel
         QueueRichOutputPresentation(runspace);
     }
 
-    private void TrackLoadedHierarchyNotes(CancellationTokenSource history, HierarchicalResultNodeViewModel parent,
+    private void TrackHierarchyCaptions(CancellationTokenSource history, IReadOnlyList<HierarchicalResultNodeViewModel> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            if (node is { HasPassiveObjectCaption: true, RawValue: { } owner })
+            {
+                _publishedHierarchyObjects.GetOrCreateValue(history).GetOrCreateValue(owner).Captions.Add(node);
+            }
+        }
+    }
+
+    private void TrackHierarchyPage(CancellationTokenSource history, HierarchicalResultNodeViewModel parent,
         IReadOnlyList<HierarchicalResultNodeViewModel> page)
     {
         if (history.IsCancellationRequested || parent.RawValue is not { } owner)
@@ -228,6 +247,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        TrackHierarchyCaptions(history, page);
         foreach (var child in page)
         {
             if (child.CapturedScalarNoteType is null)
@@ -236,7 +256,7 @@ public sealed partial class MainWindowViewModel
             }
 
             // Index published leaves as their pages arrive; refresh need not traverse the result tree.
-            var members = _loadedHierarchyNotes.GetOrCreateValue(history).GetOrCreateValue(owner);
+            var members = _publishedHierarchyObjects.GetOrCreateValue(history).GetOrCreateValue(owner).Notes;
             if (!members.TryGetValue(child.Name, out var leaves))
             {
                 members.Add(child.Name, leaves = []);
@@ -245,28 +265,58 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private void RefreshLoadedHierarchyNote(RunspaceTabViewModel runspace, CancellationTokenSource history, object owner,
-        ObjectInspectionEntry confirmed)
+    private void RefreshHierarchyAfterNoteEdit(RunspaceTabViewModel runspace, CancellationTokenSource history,
+        InspectorTargetViewModel target, ObjectInspectionEntry confirmed, string? caption)
     {
-        if (_isDisposing || !ReferenceEquals(SelectedRunspace, runspace) || !ReferenceEquals(runspace.ResultHistory, history) ||
-            history.IsCancellationRequested || !_loadedHierarchyNotes.TryGetValue(history, out var owners) ||
-            !owners.TryGetValue(owner, out var members) || !members.TryGetValue(confirmed.Name, out var leaves) ||
-            confirmed is not { RawValue: { } value, ValueType: { } type } || ResultHierarchyProjection.GetScalarType(value) != type)
+        if (!IsCurrent() || confirmed is not { RawValue: { } value, ValueType: { } type } ||
+            ResultHierarchyProjection.GetScalarType(value) != type)
         {
             return;
         }
 
-        foreach (var leaf in leaves)
+        if (caption is not null)
         {
-            if (history.IsCancellationRequested)
+            target.RefreshPassiveIdentity(caption);
+            if (IsCurrent() && ReferenceEquals(runspace.SelectedInspectorTarget, target))
             {
-                break;
-            }
-            if (leaf.CapturedScalarNoteType == type)
-            {
-                leaf.RefreshCapturedScalarNote(value, confirmed.Value);
+                runspace.InspectorSourceDetailText = target.DetailText;
             }
         }
+
+        if (!_publishedHierarchyObjects.TryGetValue(history, out var owners) || !owners.TryGetValue(target.RawValue, out var published))
+        {
+            return;
+        }
+
+        if (caption is not null)
+        {
+            foreach (var node in published.Captions)
+            {
+                if (!IsCurrent())
+                {
+                    return;
+                }
+                node.RefreshContents(caption);
+            }
+        }
+
+        if (published.Notes.TryGetValue(confirmed.Name, out var leaves))
+        {
+            foreach (var leaf in leaves)
+            {
+                if (!IsCurrent())
+                {
+                    return;
+                }
+                if (leaf.CapturedScalarNoteType == type)
+                {
+                    leaf.RefreshCapturedScalarNote(value, confirmed.Value);
+                }
+            }
+        }
+
+        bool IsCurrent() => !_isDisposing && ReferenceEquals(SelectedRunspace, runspace) &&
+            ReferenceEquals(runspace.ResultHistory, history) && !history.IsCancellationRequested;
     }
 
     private void LoadHierarchyBranch(RunspaceTabViewModel runspace, HierarchicalResultNodeViewModel node)
@@ -293,7 +343,7 @@ public sealed partial class MainWindowViewModel
                 if (!_isDisposing && !lifetime.IsCancellationRequested)
                 {
                     node.CompleteLoading(children);
-                    TrackLoadedHierarchyNotes(history, node, children);
+                    TrackHierarchyPage(history, node, children);
                 }
             }, DispatcherPriority.Background);
         }
@@ -333,7 +383,7 @@ public sealed partial class MainWindowViewModel
             var reveal = ReferenceEquals(SelectedRunspace, runspace) && runspace.ShowHierarchicalResults &&
                 ReferenceEquals(selection.SelectedItem, continuation);
             parent.AppendPage(continuation, page);
-            TrackLoadedHierarchyNotes(history, parent, page);
+            TrackHierarchyPage(history, parent, page);
             if (reveal && page.FirstOrDefault() is { IsPlaceholder: false, IsContinuation: false } first &&
                 source.Rows.ModelIndexToRowIndex(path) >= 0)
             {
@@ -402,7 +452,7 @@ public sealed partial class MainWindowViewModel
 
     private void RetireResultHistory(RunspaceTabViewModel runspace)
     {
-        _loadedHierarchyNotes.Remove(runspace.ResultHistory);
+        _publishedHierarchyObjects.Remove(runspace.ResultHistory);
         runspace.ResultHistory.Cancel();
         runspace.ResultHistory.Dispose();
     }

@@ -17,8 +17,10 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorHierarchyEditUiTests
 {
-    [AvaloniaFact]
-    public async Task ConfirmedNoteEditRefreshesOnlyTheLoadedHierarchyChildAndItsClipboardValue()
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConfirmedNoteEditRefreshesTheExactObjectCaptionAndCell(bool editExpandedBranch)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
@@ -53,19 +55,28 @@ public sealed class InspectorHierarchyEditUiTests
         Assert.Same(runspace.ResultRows[1], editedObject);
 
         await ExpandAsync(otherRoot);
-        await ExpandAsync(editedRoot);
+        if (editExpandedBranch)
+        {
+            await ExpandAsync(editedRoot);
+        }
         var otherChild = Model(otherChildPath);
-        var editedChild = Model(editedChildPath);
+        var loadedChild = editExpandedBranch ? Model(editedChildPath) : null;
         Assert.Equal("Count", otherChild.Name);
-        Assert.Equal("Count", editedChild.Name);
         Assert.Equal("5", Contents(await RowAsync(otherChild)).Text);
-        Assert.Equal("5", Contents(await RowAsync(editedChild)).Text);
+        if (loadedChild is not null)
+        {
+            Assert.Equal("Count", loadedChild.Name);
+            Assert.Equal("5", Contents(await RowAsync(loadedChild)).Text);
+        }
 
         var editedRootRow = await RowAsync(editedRoot);
         Click(window, UiTestHost.FindRequiredDescendant<TextBlock>(editedRootRow, "HierarchyNameText"));
         await UiTestHost.WaitForAsync(() => editedRootRow.IsSelected &&
             ReferenceEquals(runspace.CurrentInspectorRawValue, editedObject) && runspace.InspectionRequest is null &&
             PropertyRow()?.DataContext is PropertyEntryViewModel { IsEditable: true, DisplayValue: "5" });
+        var picker = inspector.FindControl<ComboBox>("InspectorTargetPicker")!;
+        var targetBefore = Assert.IsType<InspectorTargetViewModel>(picker.SelectedItem);
+        Assert.Equal("(2) Output: Count=5", targetBefore.DisplayName);
         var beforeSnapshot = runspace.CurrentInspectorSnapshot;
         var beforeEntry = Assert.IsType<PropertyEntryViewModel>(PropertyRow()!.DataContext);
 
@@ -87,15 +98,29 @@ public sealed class InspectorHierarchyEditUiTests
         Assert.Same(otherRoot, Model(otherPath));
         Assert.Same(editedRoot, Model(editedPath));
         Assert.Same(otherChild, Model(otherChildPath));
-        Assert.Same(editedChild, Model(editedChildPath));
-        AssertExpanded(otherPath);
-        AssertExpanded(editedPath);
+        if (loadedChild is not null)
+        {
+            Assert.Same(loadedChild, Model(editedChildPath));
+        }
+        AssertExpansion(otherPath, true);
+        AssertExpansion(editedPath, editExpandedBranch);
         AssertSelectedRoot();
-        if (Environment.GetEnvironmentVariable("PSA_INSPECTOR_HIERARCHY_EDIT_ARTIFACT_ROOT") is { Length: > 0 } artifactRoot)
+        if (editExpandedBranch && Environment.GetEnvironmentVariable("PSA_INSPECTOR_HIERARCHY_EDIT_ARTIFACT_ROOT") is { Length: > 0 } artifactRoot)
         {
             await UiTestHost.CaptureAsync(window, "inspector-hierarchy-confirmed-edit.png", artifactRoot);
         }
 
+        Assert.Same(targetBefore, picker.SelectedItem);
+        Assert.Equal(("Count=9", "(2) Output: Count=9"), (Contents(editedRootRow).Text, targetBefore.DisplayName));
+        Assert.Equal("Count=5", Contents(await RowAsync(otherRoot)).Text);
+        Assert.Equal("(2) Output: Count=9", UiTestHost.FindRequiredDescendant<TextBlock>(picker, "InspectorTargetIdentity").Text);
+        Assert.Equal("Count=9", await CopyContentsAsync(editedRootRow));
+
+        if (!editExpandedBranch)
+        {
+            await ExpandAsync(editedRoot);
+        }
+        var editedChild = Model(editedChildPath);
         var otherRow = await RowAsync(otherChild);
         var editedRow = await RowAsync(editedChild);
         var otherCopy = await CopyContentsAsync(otherRow);
@@ -111,11 +136,11 @@ public sealed class InspectorHierarchyEditUiTests
             return node;
         }
 
-        void AssertExpanded(IndexPath path)
+        void AssertExpansion(IndexPath path, bool expanded)
         {
             var index = source.Rows.ModelIndexToRowIndex(path);
             Assert.True(index >= 0);
-            Assert.True(Assert.IsAssignableFrom<IExpander>(source.Rows[index]).IsExpanded);
+            Assert.Equal(expanded, Assert.IsAssignableFrom<IExpander>(source.Rows[index]).IsExpanded);
         }
 
         void AssertSelectedRoot()

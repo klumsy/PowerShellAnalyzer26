@@ -88,7 +88,7 @@ internal static class ResultHierarchyProjection
         return new(name, type.Name, contents, value,
             properties.Any() ? new PageReader(properties.GetEnumerator, (item, _) => ReadProperty((PSPropertyInfo)item!),
                 ResultHierarchyRowShape.Properties, resumable: true).Read : null,
-            shape: rowShape);
+            shape: rowShape) { HasPassiveObjectCaption = shape is PSCustomObject };
 
         HierarchicalResultNodeViewModel ReadProperty(PSPropertyInfo property)
         {
