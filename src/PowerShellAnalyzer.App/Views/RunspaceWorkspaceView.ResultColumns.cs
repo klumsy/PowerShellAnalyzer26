@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -99,6 +100,11 @@ public partial class RunspaceWorkspaceView
         var names = runspace.VisibleResultColumns.ToArray();
         var activeColumn = GetGroupedColumnKey(origin);
         var history = runspace.ResultHistory;
+        var fitSource = runspace.GroupedResultsTreeSource;
+        var fitColumns = (IColumns?)fitSource?.Columns;
+        var fitColumn = activeColumn is not null ? fitColumns?.FirstOrDefault(column => Equals(column.Tag, activeColumn)) : null;
+        var fitWidth = fitColumn?.Width;
+        var fitContext = _resultHeaderFocusRequest;
         var menu = new ContextMenu
         {
             Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.TopEdgeAlignedLeft,
@@ -107,6 +113,9 @@ public partial class RunspaceWorkspaceView
         var moveLeft = CreateMoveAction("Move Column Left", right: false);
         var moveRight = CreateMoveAction("Move Column Right", right: true);
         var resetOrder = new MenuItem { Header = "Reset Column Order", StaysOpenOnClick = true };
+        var fit = new MenuItem { Header = "Fit to Captured Values", StaysOpenOnClick = true };
+        menu.Items.Add(fit);
+        menu.Items.Add(new Separator());
         var choices = new List<(string Name, MenuItem Item)>();
         foreach (var name in names)
         {
@@ -145,6 +154,15 @@ public partial class RunspaceWorkspaceView
         };
         menu.Items.Add(restore);
         menu.Items.Add(new Separator());
+        fit.Click += async (_, _) =>
+        {
+            if (menu.IsOpen && IsCurrent() && CanFit() && fitSource is not null && fitColumn is not null &&
+                activeColumn is not null && fitWidth is { } expectedWidth)
+            {
+                menu.Close();
+                await FitGroupedColumnAsync(runspace, history, fitSource, fitColumn, activeColumn, expectedWidth);
+            }
+        };
         menu.Items.Add(moveLeft);
         menu.Items.Add(moveRight);
         resetOrder.Click += (_, _) =>
@@ -196,7 +214,11 @@ public partial class RunspaceWorkspaceView
             moveLeft.IsEnabled = activeColumn is not null && GetAdjacentGroupedColumn(runspace, activeColumn, right: false) is not null;
             moveRight.IsEnabled = activeColumn is not null && GetAdjacentGroupedColumn(runspace, activeColumn, right: true) is not null;
             resetOrder.IsEnabled = runspace.HasGroupedResultColumnOrder;
+            fit.IsEnabled = CanFit();
         }
+
+        bool CanFit() => fitContext == _resultHeaderFocusRequest && !runspace.IsBusy && runspace.VisibleResultRows.Count > 0 && fitColumn is not null &&
+            fitWidth == fitColumn.Width && (fitColumn.CanUserResize ?? grid.CanUserResizeColumns) && ReferenceEquals(grid.Source, fitSource);
 
         MenuItem CreateMoveAction(string caption, bool right)
         {
