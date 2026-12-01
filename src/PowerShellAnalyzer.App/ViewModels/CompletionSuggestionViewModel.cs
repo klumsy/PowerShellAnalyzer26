@@ -5,6 +5,9 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class CompletionSuggestionViewModel
 {
     private static readonly CandidateStyle FallbackStyle = new("Completion", "M8,1 L15,8 8,15 1,8 Z");
+    private static readonly CandidateStyle SplatStyle = new("Splat",
+        "F0 M8,1 A7,7 0 1 0 8,15 H11 V13 H8 A5,5 0 1 1 13,8 V9.5 A1,1 0 0 1 11,9.5 V5 H9.5 V5.7 " +
+        "A3,3 0 1 0 9.6,10.4 A2.7,2.7 0 0 0 15,9.4 V8 A7,7 0 0 0 8,1 Z M7.5,6.5 A1.5,1.5 0 1 1 7.5,9.5 A1.5,1.5 0 0 1 7.5,6.5 Z");
     private static readonly IReadOnlyDictionary<CompletionKind, CandidateStyle> KindStyles =
         new Dictionary<CompletionKind, CandidateStyle>
         {
@@ -29,8 +32,9 @@ public sealed class CompletionSuggestionViewModel
     public CompletionSuggestionViewModel(CompletionItem item)
     {
         Item = item;
-        _style = KindStyles.GetValueOrDefault(item.Kind, FallbackStyle);
-        DisplayText = string.IsNullOrWhiteSpace(ListItemText) ? CompletionText : ListItemText;
+        var splat = item.Kind == CompletionKind.Variable && item.CompletionText.StartsWith('@');
+        _style = splat ? SplatStyle : KindStyles.GetValueOrDefault(item.Kind, FallbackStyle);
+        DisplayText = splat || string.IsNullOrWhiteSpace(ListItemText) ? CompletionText : ListItemText;
         DetailsText = string.IsNullOrWhiteSpace(item.ToolTip) ? item.CompletionText : item.ToolTip.Trim();
         if (item.Kind == CompletionKind.ParameterValue && ShowEdgeWhitespace(ListItemText) is { } visible)
         {

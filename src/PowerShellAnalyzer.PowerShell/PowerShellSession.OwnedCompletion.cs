@@ -111,7 +111,7 @@ public sealed partial class PowerShellSession
 
                 // Never ask a completer in the executing frame to resolve the caller's variables.
                 return _ownedWatchScopes?.GetValueOrDefault(frameIndex) is { } scope
-                    ? CompleteStoredVariable(parsed, scope, caret) : [];
+                    ? CompleteStoredVariable(draft, parsed, scope, caret) : [];
             });
         }
 
@@ -140,12 +140,18 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private static CompletionItem[] CompleteStoredVariable(ScriptBlockAst script, PSVariable[] scope, int caret)
+    private static CompletionItem[] CompleteStoredVariable(string draft, ScriptBlockAst script, PSVariable[] scope, int caret)
     {
-        var matches = script.FindAll(node => node is VariableExpressionAst { Splatted: false } &&
+        if (SplatVariableCompletion.OpensSlot(draft, caret))
+        {
+            return Match(string.Empty, string.Empty, braced: false, splatted: true, caret - 1, 1);
+        }
+
+        var matches = script.FindAll(node => node is VariableExpressionAst &&
             node.Extent.StartOffset < caret && caret <= node.Extent.EndOffset, searchNestedScriptBlocks: true)
             .OfType<VariableExpressionAst>().Take(2).ToArray();
-        if (matches is not [var variable] || !(variable.VariablePath.IsUnqualified || variable.VariablePath.IsLocal))
+        if (matches is not [var variable] || !(variable.VariablePath.IsUnqualified || variable.VariablePath.IsLocal) ||
+            variable.Splatted && !SplatVariableCompletion.IsCommandArgument(variable))
         {
             return [];
         }
@@ -160,18 +166,19 @@ public sealed partial class PowerShellSession
             return [];
         }
         var prefix = text[nameStart..caretInName];
-        if (!prefix.All(IsIdentifierCharacter))
+        if (!SplatVariableCompletion.IsSimpleName(prefix))
         {
             return [];
         }
 
-        return scope.Where(item => IsStoredDebuggerVariable(item) && item.Name.Length > 0 &&
-                item.Name.All(IsIdentifierCharacter) && item.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            .Select(item => item.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
-            .Select(name => new CompletionItem(braced ? "${" + qualifier + name + "}" : "$" + qualifier + name,
-                name, "Stored caller variable", variable.Extent.StartOffset, text.Length, CompletionKind.Variable)).ToArray();
+        return Match(prefix, qualifier, braced, variable.Splatted, variable.Extent.StartOffset, text.Length);
 
-        static bool IsIdentifierCharacter(char c) => char.IsLetterOrDigit(c) || c == '_';
+        CompletionItem[] Match(string prefix, string qualifier, bool braced, bool splatted, int start, int length) =>
+            scope.Where(item => IsStoredDebuggerVariable(item) && item.Name.Length > 0 &&
+                    SplatVariableCompletion.IsSimpleName(item.Name) && item.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .Select(item => item.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
+                .Select(name => new CompletionItem(braced ? "${" + qualifier + name + "}" : (splatted ? "@" : "$") + qualifier + name,
+                    name, "Stored caller variable", start, length, CompletionKind.Variable)).ToArray();
     }
 }

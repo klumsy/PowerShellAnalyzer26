@@ -47,6 +47,21 @@ public sealed class CompletionMetadataTests
         Assert.Equal("'two words'", noMetadata.DetailsText);
     }
 
+    [Fact]
+    public void SplatRowsShowTheirExactSigilAndKeepTheNativeVariableMetadata()
+    {
+        var item = new CompletionItem("@stationArgs", "stationArgs", "[hashtable]$stationArgs", Kind: CompletionKind.Variable);
+        var candidate = new CompletionSuggestionViewModel(item);
+        Assert.Same(item, candidate.Item);
+        Assert.Equal("@stationArgs", candidate.DisplayText);
+        Assert.Equal("stationArgs", candidate.ListItemText);
+        Assert.Equal("Splat", candidate.KindName);
+        Assert.Equal("[hashtable]$stationArgs", candidate.DetailsText);
+        var ordinary = new CompletionSuggestionViewModel(item with { CompletionText = "$stationArgs" });
+        Assert.Equal("Variable", ordinary.KindName);
+        Assert.NotEqual(ordinary.KindIconPath, candidate.KindIconPath);
+    }
+
     [Theory]
     [InlineData(" prod", "\u2420prod")]
     [InlineData("prod\t", "prod\u2409")]

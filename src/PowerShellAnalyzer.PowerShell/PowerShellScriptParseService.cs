@@ -8,6 +8,8 @@ public sealed class PowerShellScriptParseService : IScriptParseService
 {
     public static bool OpensDirectIndexKeySlot(string source, int caret) => IndexKeyCompletion.OpensDirectSlot(source, caret);
 
+    public static bool OpensSplatVariableSlot(string source, int caret) => SplatVariableCompletion.OpensSlot(source, caret);
+
     public static bool? CheckRequiresDirectiveTrigger(string source, int caret) => RequiresDirectiveCompletion.CheckTrigger(source, caret);
 
     public static bool? CheckUsingPreambleTrigger(string source, int caret) => UsingPreambleCompletion.CheckSpaceTrigger(source, caret);

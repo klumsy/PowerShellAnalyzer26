@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.Editor;
 internal static class EditorCompletionTrigger
 {
     public static bool IsCandidate(char character) =>
-        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>' or '[' or ']' or '\'' or '"';
+        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '@' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>' or '[' or ']' or '\'' or '"';
 
     public static bool IsEligible(string text, int caret)
     {
@@ -28,6 +28,10 @@ internal static class EditorCompletionTrigger
         if (typed == '[')
         {
             return PowerShellScriptParseService.OpensDirectIndexKeySlot(text, caret);
+        }
+        if (typed == '@')
+        {
+            return PowerShellScriptParseService.OpensSplatVariableSlot(text, caret);
         }
         if (typed is '\'' or '"')
         {

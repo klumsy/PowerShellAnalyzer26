@@ -16,6 +16,66 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task ImmediateSplatVariableCompletionKeepsTheCallerScopeAndDoesNotRunTheDraft()
+    {
+        using var files = new ScriptFile("""
+            function Invoke-PsaLeaf {
+                $aaActiveOptions = @{ Path = 'active.txt' }
+                'leaf output'
+            }
+            function Invoke-PsaCaller {
+                $aaCallerOptions = @{ Path = 'caller.txt' }
+                Invoke-PsaLeaf
+            }
+            Invoke-PsaCaller
+            """);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        await ToggleLineAsync(shell.ViewModel, 3);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Press(window, Key.F5, PhysicalKey.F5);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry);
+        var stop = debugger.StopId;
+        var location = debugger.Location;
+        var caller = Assert.Single(debugger.Frames, frame => frame.Name == "Invoke-PsaCaller");
+        Assert.True(caller.HasVerifiedLocalScope);
+        debugger.SelectedFrame = caller;
+        Press(window, Key.I, PhysicalKey.I, RawInputModifiers.Control | RawInputModifiers.Alt);
+        var input = window.FindControl<TextBox>("OwnedDebugImmediateInput")!;
+        var popup = window.FindControl<Popup>("OwnedDebugImmediateSuggestions")!;
+        var list = window.FindControl<ListBox>("OwnedDebugImmediateSuggestionList")!;
+        await UiTestHost.WaitForAsync(() => input.IsFocused);
+        const string prefix = "Get-Item @";
+        const string suffix = " # keep the draft";
+        const string name = "@aaCallerOptions";
+        window.KeyTextInput(prefix + suffix);
+        input.CaretIndex = prefix.Length;
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && debugger.ImmediateSuggestions.Any(row => row.CompletionText == name));
+        Assert.DoesNotContain(debugger.ImmediateSuggestions, row => row.CompletionText == "@aaActiveOptions");
+        var target = debugger.ImmediateSuggestions.Select(row => row.CompletionText).ToList().IndexOf(name);
+        for (var i = list.SelectedIndex; i < target; ++i)
+        {
+            Press(window, Key.Down, PhysicalKey.ArrowDown);
+        }
+        Assert.Equal(name, Assert.IsType<CompletionSuggestionViewModel>(list.SelectedItem).CompletionText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-caller-splat-completion-640.png", shell.ContentRoot)));
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal(prefix[..^1] + name + suffix, input.Text);
+        Assert.Equal(prefix.Length - 1 + name.Length, input.CaretIndex);
+        Assert.False(popup.IsOpen);
+        Assert.Equal(stop, debugger.StopId);
+        Assert.Equal(location, debugger.Location);
+        Assert.Same(caller, debugger.SelectedFrame);
+        Assert.Empty(debugger.ImmediateTranscript);
+    }
+
+    [AvaloniaFact]
     public async Task ImmediateCompletionAcceptsExactNativeSpanAtMinimumSizeWithoutRunningDraft()
     {
         using var files = new ScriptFile("$reading = 21\n'after pause'\n");

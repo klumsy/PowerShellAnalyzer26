@@ -2,6 +2,8 @@
 # The explicit -Dock argument is an alias for Station, so only ByStation's
 # OutputColor matches. OutputFormat belongs to the other parameter set.
 # Press Tab to accept the key without changing its quotes or value.
+# To try splat variable completion, replace @briefing on the last line with @.
+# Select @briefing and press Tab. The following -Verbose stays in the draft.
 function Get-DockBriefing {
     [CmdletBinding()]
     param(

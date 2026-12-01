@@ -688,6 +688,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex, CancellationToken cancellationToken,
         object? storedReceiver = null, Func<string?, bool>? trackCommand = null)
     {
+        return SplatVariableCompletion.Complete(scriptText, cursorIndex, Complete, cancellationToken) ?? Complete(scriptText, cursorIndex);
+
+        IReadOnlyList<CompletionItem> Complete(string text, int caret) =>
+            CompleteInDebuggerCore(text, caret, cancellationToken, storedReceiver, trackCommand);
+    }
+
+    private IReadOnlyList<CompletionItem> CompleteInDebuggerCore(string scriptText, int cursorIndex, CancellationToken cancellationToken,
+        object? storedReceiver = null, Func<string?, bool>? trackCommand = null)
+    {
         if (_attachedStopDebugger is not null)
         {
             // The attached runspace owns its completers and breakpoint configuration.
@@ -1451,6 +1460,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 if (IndexKeyCompletion.CompleteEmptyConditionalSlot(scriptText, cursorIndex, Complete, cancellationToken) is { } keys)
                 {
                     return keys;
+                }
+                if (SplatVariableCompletion.Complete(scriptText, cursorIndex, Complete, cancellationToken) is { } splats)
+                {
+                    return splats;
                 }
 
                 var baseline = editor

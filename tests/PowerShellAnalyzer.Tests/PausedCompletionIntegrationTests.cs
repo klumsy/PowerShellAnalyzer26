@@ -55,6 +55,13 @@ public sealed class PausedCompletionIntegrationTests
         var variables = await session.CompletePausedDebuggerAsync(first, "$psaPausedLoc", "$psaPausedLoc".Length, token);
         Assert.Contains(variables, candidate => candidate.CompletionText == "$psaPausedLocalMarker" &&
             candidate.Kind == CompletionKind.Variable);
+        const string splat = "Get-Item @";
+        const string splatTail = " | Out-String # keep";
+        var splatItem = Assert.Single(await session.CompletePausedDebuggerAsync(first, splat + splatTail, splat.Length, token),
+            candidate => candidate is { CompletionText: "@psaPausedLocalMarker", Kind: CompletionKind.Variable });
+        Assert.Equal((splat.Length - 1, 1), (splatItem.ReplacementIndex, splatItem.ReplacementLength));
+        Assert.Equal(splat[..^1] + "@psaPausedLocalMarker" + splatTail,
+            new CommandTextEditService().ApplyCompletion(splat + splatTail, splatItem, splat.Length).Text);
         await session.CompletePausedDebuggerAsync(first, "continue", "continue".Length, token);
         Assert.Empty(await session.CompleteAsync(prefix, prefix.Length, token));
         Assert.False(reader.TryRead(out _));

@@ -175,6 +175,12 @@ public sealed class OwnedDebugInvocationIntegrationTests
         await CheckAsync(caller, "$item.Call| # keep", "CallerName", CompletionKind.Property, 6, 4);
         await CheckAsync(caller, "$item.| # keep", "CallerName", CompletionKind.Property, 6, 0);
         await CheckAsync(caller, "$map['Ca|'] # keep", "'CallerKey'", CompletionKind.Property, 5, 4);
+        await CheckAsync(active, "Get-Item @| # keep", "@reading", CompletionKind.Variable, 9, 1);
+        await CheckAsync(caller, "Get-Item @| # keep", "@callerOnly", CompletionKind.Variable, 9, 1);
+        await CheckAsync(caller, "Get-Item @cal|lerOnly # keep", "@callerOnly", CompletionKind.Variable, 9, 11);
+        Assert.DoesNotContain(await lease.CompleteConsoleAsync(stop.StopId, caller, "Get-Item @", 10, token),
+            item => item.CompletionText == "@reading");
+        Assert.Empty(await lease.CompleteConsoleAsync(stop.StopId, caller, "Get-Item @global:cal", 20, token));
         Assert.Empty(await lease.CompleteConsoleAsync(stop.StopId, caller, "$read", 5, token));
         Assert.Empty(await lease.CompleteConsoleAsync(entry.StopId, active, "$read", 5, token));
         Assert.Empty(await lease.CompleteConsoleAsync(stop.StopId, 975, "$read", 5, token));
