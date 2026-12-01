@@ -1909,6 +1909,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionStartedEvent started:
+                runspace.SetInspectorSelectionLock(false);
                 runspace.PendingHostPrompt = null;
                 runspace.StatusText = $"Started {started.CommandText}.";
                 runspace.ClearProgress();
@@ -2321,7 +2322,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void UpdateInspectorFromSelection(RunspaceTabViewModel runspace)
     {
-        if (runspace.IsDebuggerStopped)
+        if (runspace.IsDebuggerStopped || runspace.IsInspectorSelectionLocked)
         {
             return;
         }
@@ -2381,6 +2382,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunspaceTabViewModel runspace, object rawValue, string sourceKind, string? detailText, bool select = false,
         string? capturedDisplayText = null, DebuggerInspectorScope? debuggerScope = null)
     {
+        if (select && runspace.IsInspectorSelectionLocked)
+        {
+            return;
+        }
+
         var existing = debuggerScope is null ? runspace.FindInspectorTarget(rawValue) :
             runspace.DebuggerInspectorTargets.FirstOrDefault(target => target.SourceKind == sourceKind && target.DetailText == detailText &&
                 target.DebuggerScope is { } origin && ReferenceEquals(origin.Stop, debuggerScope.Stop) &&

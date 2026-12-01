@@ -104,6 +104,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             {
                 IndexTarget(target);
             }
+            SetInspectorSelectionLock(false);
+            NotifyInspectorSelectionLockAvailability();
             return;
         }
 
@@ -127,6 +129,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             {
                 IndexTarget(target);
             }
+        }
+        if (args.OldItems?.Contains(SelectedInspectorTarget) == true)
+        {
+            SetInspectorSelectionLock(false);
+            NotifyInspectorSelectionLockAvailability();
         }
 
         void IndexTarget(InspectorTargetViewModel target)
@@ -978,6 +985,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         get => _isDebuggerStopped;
         set
         {
+            if (value)
+            {
+                SetInspectorSelectionLock(false);
+            }
             if (SetProperty(ref _isDebuggerStopped, value))
             {
                 OnPropertyChanged(nameof(CanManageBreakpoints));
@@ -989,6 +1000,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(DebuggerStateSummary));
                 OnPropertyChanged(nameof(DebuggerFooterStatus));
                 OnPropertyChanged(nameof(WatchInteractionHint));
+                NotifyInspectorSelectionLockAvailability();
                 NotifyDebuggerLocalRowsChanged();
             }
         }
@@ -1105,7 +1117,15 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public InspectorTargetViewModel? SelectedInspectorTarget
     {
         get => _selectedInspectorTarget;
-        set => SetProperty(ref _selectedInspectorTarget, value);
+        set
+        {
+            if (!ReferenceEquals(_selectedInspectorTarget, value))
+            {
+                SetInspectorSelectionLock(false);
+                SetProperty(ref _selectedInspectorTarget, value);
+                NotifyInspectorSelectionLockAvailability();
+            }
+        }
     }
 
     private ResultGroupViewModel? _selectedResultGroup;
@@ -1383,6 +1403,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _currentInspectorSnapshot, value))
             {
                 OnPropertyChanged(nameof(HasDeferredInspectorReads));
+                NotifyInspectorSelectionLockAvailability();
             }
         }
     }

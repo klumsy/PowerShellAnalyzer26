@@ -321,6 +321,7 @@ public sealed partial class MainWindowViewModel
 
     private void InvalidateInspectorSnapshot(RunspaceTabViewModel runspace)
     {
+        runspace.SetInspectorSelectionLock(false);
         CancelInspectorInspection(runspace);
         runspace.InspectedTarget = null;
         runspace.CurrentInspectorRawValue = null;

@@ -158,6 +158,16 @@ public partial class InspectorToolView
         }
     }
 
+    private void OnInspectorSelectionLockClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } viewModel &&
+            ReferenceEquals(InspectorTargetPicker.ItemsSource, runspace.InspectorTargets))
+        {
+            viewModel.ToggleInspectorSelectionLock(runspace);
+            InspectorSelectionLock.SetCurrentValue(ToggleButton.IsCheckedProperty, runspace.IsInspectorSelectionLocked);
+        }
+    }
+
     private void OnPropertySheetSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (!ReferenceEquals(e.Source, InspectorPropertySheetList) || GetCurrentPropertySheetRunspace() is not { } runspace)

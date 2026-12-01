@@ -14,6 +14,8 @@
     <StreamGeometry x:Key="InspectorCopyPathIcon">M0,1 H4 V5 H0 Z M1,2 V4 H3 V2 Z M2,5 H3 V9 H7 V10 H2 Z M7,7 H12 V12 H7 Z M8,8 V11 H11 V8 Z</StreamGeometry>
     <StreamGeometry x:Key="InspectorCopyNameIcon">M0,2 H7 L12,7 7,12 0,5 Z M1.5,3.5 V4.5 L7,10 10,7 6.5,3.5 Z M2.5,4.5 H4 V6 H2.5 Z</StreamGeometry>
     <StreamGeometry x:Key="InspectorCopyValueIcon">M3,0 H12 V9 H10.5 V1.5 H3 Z M0,3.5 H8.5 V12 H0 Z M1.5,5 V10.5 H7 V5 Z M2.5,6 H6 V7 H2.5 Z M2.5,8.5 H6 V9.5 H2.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="InspectorLockIcon">F1 M3,6 V4 A4,4 0 0 1 11,4 V6 H13 V14 H1 V6 Z M9,6 V4 A2,2 0 0 0 5,4 V6 Z M6.25,9 V12 H7.75 V9 Z</StreamGeometry>
+    <StreamGeometry x:Key="InspectorUnlockIcon">F1 M3,6 V4 A4,4 0 0 1 11,4 H9 A2,2 0 0 0 5,4 V6 H13 V14 H1 V6 Z M6.25,9 V12 H7.75 V9 Z</StreamGeometry>
     <Flyout x:Key="InspectorRowValueFlyout" Placement="LeftEdgeAlignedTop">
       <StackPanel x:DataType="views:InspectorToolView+InspectorRowCapture" Width="314" Margin="8" Spacing="5">
         <TextBlock Text="Captured Property Value" FontSize="14" FontWeight="SemiBold"/>
@@ -108,6 +110,11 @@
     <Style Selector="Button.inspector-copy:disabled PathIcon">
       <Setter Property="Opacity" Value="0.4"/>
     </Style>
+    <Style Selector="ToggleButton.inspector-selection-lock:checked">
+      <Setter Property="Background" Value="#214160"/>
+      <Setter Property="Foreground" Value="#CDEAFF"/>
+      <Setter Property="BorderBrush" Value="#5C94C0"/>
+    </Style>
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,*,Auto,Auto,Auto"
@@ -170,7 +177,7 @@
           </ComboBox.ItemTemplate>
         </ComboBox>
 
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="2,0">
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="2,0">
           <TextBlock x:Name="InspectorSourceLabel"
                      Classes="inspector-line secondary"
                      MaxWidth="128"
@@ -183,6 +190,22 @@
                      Text="{Binding SelectedRunspace.InspectorTypeName}"
                      TextAlignment="Right"
                      ToolTip.Tip="{Binding SelectedRunspace.InspectorTypeName}"/>
+          <ToggleButton Grid.Column="2" x:Name="InspectorSelectionLock" Classes="workbench icon inspector-selection-lock"
+                        Width="20" Height="16" MinWidth="20" MinHeight="16" Margin="0,-1" Padding="3,0"
+                        VerticalAlignment="Center" HorizontalContentAlignment="Center"
+                        IsChecked="{Binding SelectedRunspace.IsInspectorSelectionLocked, Mode=OneWay}"
+                        IsEnabled="{Binding SelectedRunspace.CanToggleInspectorSelectionLock}"
+                        AutomationProperties.Name="{Binding SelectedRunspace.InspectorSelectionLockAction}"
+                        AutomationProperties.HelpText="{Binding SelectedRunspace.InspectorSelectionLockHint}"
+                        ToolTip.Tip="{Binding SelectedRunspace.InspectorSelectionLockHint}"
+                        Click="OnInspectorSelectionLockClick">
+            <Panel>
+              <PathIcon Data="{StaticResource InspectorUnlockIcon}" Width="11" Height="11"
+                        IsVisible="{Binding !SelectedRunspace.IsInspectorSelectionLocked}"/>
+              <PathIcon Data="{StaticResource InspectorLockIcon}" Width="11" Height="11"
+                        IsVisible="{Binding SelectedRunspace.IsInspectorSelectionLocked}"/>
+            </Panel>
+          </ToggleButton>
         </Grid>
 
         <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3">
