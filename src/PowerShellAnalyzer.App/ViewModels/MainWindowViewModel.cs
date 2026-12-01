@@ -2315,14 +2315,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var targetName = debuggerScope is null ? identity : $"{detailText ?? identity}" +
                 (debuggerScope.FrameIndex is { } index ? $" (frame {index})" : " (captured text)");
             var previousIndex = existing is null ? -1 : runspace.InspectorTargets.IndexOf(existing);
-            var displayIndex = previousIndex >= 0 ? previousIndex + 1 : runspace.InspectorTargets.Count + 1;
+            var displayIndex = existing?.PickerOrdinal ?? runspace.NextInspectorTargetOrdinal;
             var prefix = $"({displayIndex}) {sourceKind}: ";
             existing = new InspectorTargetViewModel(
                 prefix + targetName,
                 rawValue,
                 sourceKind,
                 DescribeObjectType(rawValue),
-                detailText ?? identity)
+                detailText ?? identity,
+                pickerIdentity: targetName,
+                pickerOrdinal: displayIndex)
             {
                 DebuggerScope = debuggerScope,
                 PassiveIdentityPrefix = debuggerScope is null && baseValue is PSCustomObject ? prefix : null,

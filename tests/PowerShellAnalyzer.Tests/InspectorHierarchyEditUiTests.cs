@@ -166,7 +166,8 @@ public sealed class InspectorHierarchyEditUiTests
         Assert.Equal("(2) Output: Count=9", targetBefore.DisplayName);
         var otherRootRow = holdContinuation ? await BringRowAsync(otherPath, otherRoot) : await RowAsync(otherRoot);
         Assert.Equal("Count=5", Contents(otherRootRow).Text);
-        Assert.Equal("(2) Output: Count=9", UiTestHost.FindRequiredDescendant<TextBlock>(picker, "InspectorTargetIdentity").Text);
+        Assert.Equal("Count=9", UiTestHost.FindRequiredDescendant<TextBlock>(picker, "InspectorTargetIdentity").Text);
+        Assert.Equal("#2", UiTestHost.FindRequiredDescendant<TextBlock>(picker, "InspectorTargetOrdinal").Text);
         if (!holdFirstPage)
         {
             editedRootRow = holdContinuation ? await BringRowAsync(editedPath, editedRoot) : editedRootRow;

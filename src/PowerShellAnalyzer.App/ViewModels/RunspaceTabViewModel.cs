@@ -92,14 +92,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<InspectorTargetViewModel> InspectorTargets { get; } = [];
     private readonly Dictionary<object, InspectorTargetViewModel> _inspectorTargetsByValue = new(ReferenceEqualityComparer.Instance);
+    private int _lastInspectorTargetOrdinal;
     internal List<InspectorTargetViewModel> DebuggerInspectorTargets { get; } = [];
 
     internal InspectorTargetViewModel? FindInspectorTarget(object value) => _inspectorTargetsByValue.GetValueOrDefault(value);
+    internal int NextInspectorTargetOrdinal => _lastInspectorTargetOrdinal + 1;
 
     private void OnInspectorTargetsChanged(object? sender, NotifyCollectionChangedEventArgs args)
     {
         if (args.Action == NotifyCollectionChangedAction.Reset)
         {
+            _lastInspectorTargetOrdinal = 0;
             _inspectorTargetsByValue.Clear();
             DebuggerInspectorTargets.Clear();
             foreach (var target in InspectorTargets)
@@ -133,6 +136,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
         void IndexTarget(InspectorTargetViewModel target)
         {
+            _lastInspectorTargetOrdinal = Math.Max(_lastInspectorTargetOrdinal, target.PickerOrdinal ?? 0);
             if (target.DebuggerScope is null)
             {
                 _inspectorTargetsByValue.TryAdd(target.RawValue, target);

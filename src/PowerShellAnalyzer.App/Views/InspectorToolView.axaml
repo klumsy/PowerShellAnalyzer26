@@ -23,6 +23,17 @@
       <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}"/>
       <Setter Property="Opacity" Value="0.82"/>
     </Style>
+    <Style Selector="Border.inspector-target-ordinal">
+      <Setter Property="Background" Value="{StaticResource InspectorGridHeaderBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource InspectorGridRuleBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="Padding" Value="4,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="ComboBox#InspectorTargetPicker /template/ Popup#PART_Popup">
+      <Setter Property="MaxWidth" Value="{ReflectionBinding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}"/>
+    </Style>
     <Style Selector="TabControl.inspector-secondary-tabs TabItem">
       <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}"/>
       <Setter Property="MinHeight" Value="22"/>
@@ -68,9 +79,13 @@
         <ComboBox x:Name="InspectorTargetPicker"
                   Classes="workbench-input"
                   AutomationProperties.Name="Inspection target"
+                  AutomationProperties.HelpText="Type an object name to find it. Use the row numbers to distinguish objects with the same name."
+                  IsTextSearchEnabled="True"
+                  TextSearch.TextBinding="{ReflectionBinding PickerIdentity}"
                   PlaceholderText="Select an object"
                   HorizontalAlignment="Stretch"
                   MinHeight="24"
+                  MaxDropDownHeight="264"
                   Padding="7,2,0,2"
                   ClipToBounds="True"
                   ToolTip.Tip="{Binding SelectedRunspace.SelectedInspectorTarget.DisplayName}"
@@ -79,23 +94,36 @@
                   SelectionChanged="OnInspectionTargetChanged">
           <ComboBox.SelectionBoxItemTemplate>
             <DataTemplate x:DataType="vm:InspectorTargetViewModel">
-              <TextBlock x:Name="InspectorTargetIdentity"
-                         Classes="inspector-line"
-                         Text="{Binding DisplayName}"
-                         FontWeight="SemiBold"/>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                <TextBlock x:Name="InspectorTargetIdentity"
+                           Classes="inspector-line" Text="{Binding PickerIdentity}" FontWeight="SemiBold"/>
+                <Border Grid.Column="1" Classes="inspector-target-ordinal"
+                        IsVisible="{Binding PickerOrdinal, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <TextBlock x:Name="InspectorTargetOrdinal" Classes="inspector-line secondary"
+                             Text="{Binding PickerOrdinal, StringFormat='#{0}'}"/>
+                </Border>
+              </Grid>
             </DataTemplate>
           </ComboBox.SelectionBoxItemTemplate>
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="vm:InspectorTargetViewModel">
-              <StackPanel MaxWidth="400" Spacing="1" HorizontalAlignment="Left"
-                          ToolTip.Tip="{Binding DetailText}">
-                <TextBlock Classes="inspector-line"
-                           Text="{Binding DisplayName}"
+              <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="5"
+                    ToolTip.Tip="{Binding DetailText}">
+                <TextBlock x:Name="InspectorTargetOptionIdentity" Classes="inspector-line"
+                           Text="{Binding PickerIdentity}" FontWeight="SemiBold"
                            ToolTip.Tip="{Binding DisplayName}"/>
-                <TextBlock Classes="inspector-line secondary"
-                           Text="{Binding TypeName}"
-                           ToolTip.Tip="{Binding TypeName}"/>
-              </StackPanel>
+                <Border Grid.Column="1" Classes="inspector-target-ordinal"
+                        IsVisible="{Binding PickerOrdinal, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <TextBlock x:Name="InspectorTargetOptionOrdinal" Classes="inspector-line secondary"
+                             Text="{Binding PickerOrdinal, StringFormat='#{0}'}"/>
+                </Border>
+                <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                  <TextBlock Classes="inspector-line secondary" Text="{Binding SourceKind}"/>
+                  <TextBlock Grid.Column="1" x:Name="InspectorTargetOptionType" Classes="inspector-line secondary"
+                             Text="{Binding TypeName}" TextTrimming="LeadingCharacterEllipsis"
+                             ToolTip.Tip="{Binding TypeName}"/>
+                </Grid>
+              </Grid>
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
