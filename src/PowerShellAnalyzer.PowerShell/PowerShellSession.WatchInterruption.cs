@@ -31,7 +31,7 @@ public sealed partial class PowerShellSession
             }
             _workbenchWatchEvaluation = evaluation;
             _pausedSignatureRevision++;
-            request = new(Evaluate, cancellationToken, static () => null);
+            request = new(Evaluate, CancellationToken.None, static () => null);
             _debugCommandQueue.Enqueue(request);
         }
 
@@ -66,6 +66,10 @@ public sealed partial class PowerShellSession
                 if (evaluation.InterruptRequested)
                 {
                     return InterruptedWatch;
+                }
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return null;
                 }
                 evaluation.Started = true;
             }

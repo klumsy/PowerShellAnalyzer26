@@ -62,7 +62,7 @@ public partial class MainWindow
                     if (IsVisible && _quickWatchWindow is null && ReferenceEquals(DataContext, viewModel) &&
                         ReferenceEquals(viewModel.SelectedDocument, originDocument) &&
                         ReferenceEquals(viewModel.SelectedRunspace, quickWatch.Runspace) &&
-                        viewModel.CanOpenQuickWatch && quickWatch.Context.IsCurrent(quickWatch.Runspace) &&
+                        quickWatch.Context.IsCurrent(quickWatch.Runspace) &&
                         (currentFocus is null || ReferenceEquals(currentFocus, focusOnClose)))
                     {
                         DocumentArea.FocusActiveEditor();

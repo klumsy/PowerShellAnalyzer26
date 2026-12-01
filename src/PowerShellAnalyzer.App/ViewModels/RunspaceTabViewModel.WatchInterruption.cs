@@ -23,11 +23,13 @@ public sealed partial class RunspaceTabViewModel
 
     internal void NotifyWatchInterruptionChanged() => OnPropertyChanged(nameof(CanInterruptPausedWatch));
 
-    internal sealed class ActiveWatchEvaluation(long stopId)
+    internal sealed class ActiveWatchEvaluation(long stopId, QuickWatchViewModel? origin)
     {
         internal long StopId { get; } = stopId;
+        internal QuickWatchViewModel? Origin { get; } = origin;
         internal Guid Id { get; } = Guid.NewGuid();
         internal bool InterruptPending { get; set; }
         internal bool InterruptAccepted { get; set; }
+        internal bool InterruptRejected { get; set; }
     }
 }

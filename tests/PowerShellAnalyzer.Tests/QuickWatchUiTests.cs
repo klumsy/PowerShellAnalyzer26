@@ -11,11 +11,135 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class QuickWatchUiTests
 {
+    [AvaloniaFact]
+    public async Task CancelEvalInterruptsTheRealPipelineAndAllowsAnotherEvaluationAtTheSameStop()
+    {
+        using var fixture = new QuickWatchFixture();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.DirectoryPath);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (popup, watch) = await OpenAtInnerStopAsync(shell, fixture);
+        popup.Width = popup.MinWidth;
+        popup.Height = popup.MinHeight;
+        var stop = runspace.CurrentDebuggerStop;
+        var rows = runspace.ResultRows.ToArray();
+        var transcript = runspace.ConsoleTranscript;
+        var started = Path.Combine(fixture.DirectoryPath, "started");
+        var afterSleep = Path.Combine(fixture.DirectoryPath, "finished");
+        var input = await GetFocusedInputAsync(popup, string.Empty);
+        popup.KeyTextInput("""
+            $(Set-Content "$watchProbe/started" 'running';
+              Start-Sleep -Seconds 15;
+              Set-Content "$watchProbe/finished" 'done';
+              $innerValue)
+            """);
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+
+        var cancel = popup.FindControl<Button>("EvaluateQuickWatchButton")!;
+        await UiTestHost.WaitForAsync(() => File.Exists(started) && Equals(cancel.Content, "Cancel Eval") && cancel.IsEffectivelyEnabled);
+        Assert.True(input.IsReadOnly);
+        Assert.False(shell.ViewModel.StepOverCommand.CanExecute(null));
+        Assert.False(shell.ViewModel.ContinueDebugCommand.CanExecute(null));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(popup, "debugger-quick-watch-cancel-eval-400.png", shell.ContentRoot)));
+        Click(popup, cancel);
+        await watch.EvaluateCommand.ExecutionTask!.WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
+        Assert.Equal(DebuggerWatchEvaluationState.Canceled, watch.Result?.EvaluationState);
+        Assert.Equal("<evaluation canceled>", watch.Result?.DisplayValue);
+        Assert.False(File.Exists(afterSleep));
+        Assert.False(watch.PinCommand.CanExecute(null));
+        Assert.False(runspace.IsPausedWatchActive);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(rows, runspace.ResultRows.ToArray());
+        Assert.Equal(transcript, runspace.ConsoleTranscript);
+        Assert.Empty(runspace.WatchEntries);
+        Assert.True(shell.ViewModel.ContinueDebugCommand.CanExecute(null));
+        Assert.Equal("Evaluate", cancel.Content);
+
+        await UiTestHost.WaitForAsync(() => !input.IsReadOnly);
+        Assert.True(input.Focus());
+        input.SelectAll();
+        popup.KeyTextInput("$innerValue");
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => watch.Result?.DisplayValue == "inner-value" && watch.PinCommand.CanExecute(null));
+        Click(popup, popup.FindControl<Button>("PinQuickWatchButton")!);
+        Assert.Equal("inner-value", Assert.Single(runspace.PinnedWatchEntries).DisplayValue);
+        Assert.Null(shell.ViewModel.QuickWatch);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DismissalKeepsTheOriginalStopReservedUntilBlockedManagedCodeReturns(bool switchRunspace)
+    {
+        using var fixture = new QuickWatchFixture();
+        using var gate = new DebuggerPauseTestGate();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.DirectoryPath);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var (popup, watch) = await OpenAtInnerStopAsync(shell, fixture);
+        var stop = runspace.CurrentDebuggerStop!;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+        await GetFocusedInputAsync(popup, string.Empty);
+        popup.KeyTextInput($"$({gate.Call}; 42)");
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        var task = watch.EvaluateCommand.ExecutionTask!;
+        try
+        {
+            await gate.Entered.WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
+            var request = Assert.IsType<RunspaceTabViewModel.ActiveWatchEvaluation>(runspace.PausedWatchEvaluation);
+            if (switchRunspace)
+            {
+                await vm.NewRunspaceCommand.ExecuteAsync(null);
+                Assert.NotSame(runspace, vm.SelectedRunspace);
+            }
+            else
+            {
+                Press(popup, Key.Escape, PhysicalKey.Escape);
+            }
+            await UiTestHost.WaitForAsync(() => vm.QuickWatch is null && request.InterruptAccepted);
+            Assert.Empty(shell.Window.OwnedWindows.OfType<QuickWatchWindow>());
+            Assert.False(vm.CanOpenQuickWatch);
+            Assert.False(vm.StepOverCommand.CanExecute(null));
+            Assert.False(await runspace.Session.TryResumeDebuggerAsync(DebugResumeActionKind.StepOver, stop.StopId));
+            if (switchRunspace)
+            {
+                var other = vm.SelectedRunspace!;
+                Assert.False(other.IsPausedWatchActive);
+                other.CommandText = "'the second runspace still runs'";
+                await vm.RunCommandCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
+                await UiTestHost.WaitForAsync(() => other.ResultRows.Contains("the second runspace still runs"), timeoutMs: 3000);
+                vm.SelectedRunspace = runspace;
+            }
+            else
+            {
+                await UiTestHost.WaitForAsync(() => editor.TextArea.IsKeyboardFocusWithin);
+            }
+            Assert.False(vm.StepOverCommand.CanExecute(null));
+            Press(shell.Window, Key.F10, PhysicalKey.F10);
+            Assert.Same(stop, runspace.CurrentDebuggerStop);
+            Assert.Same(request, runspace.PausedWatchEvaluation);
+            Assert.False(task.IsCompleted);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await task.WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.False(runspace.IsPausedWatchActive);
+        Assert.True(vm.CanOpenQuickWatch);
+        Assert.True(vm.StepOverCommand.CanExecute(null));
+        Assert.Empty(runspace.WatchEntries);
+        Assert.Null(watch.Result);
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
@@ -484,6 +608,20 @@ public sealed class QuickWatchUiTests
     private static QuickWatchWindow GetQuickWatchWindow(UiShellHandle shell) =>
         Assert.Single(shell.Window.OwnedWindows.OfType<QuickWatchWindow>());
 
+    private static async Task<(QuickWatchWindow Window, QuickWatchViewModel ViewModel)> OpenAtInnerStopAsync(
+        UiShellHandle shell, QuickWatchFixture fixture)
+    {
+        var vm = shell.ViewModel;
+        await vm.OpenDocumentFromPathAsync(fixture.ScriptPath, TestContext.Current.CancellationToken);
+        var document = vm.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+        Assert.True(editor.TextArea.Focus());
+        await PauseInInnerAsync(shell.Window, Assert.Single(vm.Runspaces), document, editor);
+        editor.CaretOffset = document.Text.IndexOf("    Write-Output $innerValue", StringComparison.Ordinal);
+        Press(shell.Window, Key.F9, PhysicalKey.F9, RawInputModifiers.Shift);
+        return (GetQuickWatchWindow(shell), Assert.IsType<QuickWatchViewModel>(vm.QuickWatch));
+    }
+
     private static async Task PauseInInnerAsync(
         MainWindow window, RunspaceTabViewModel runspace, DocumentTabViewModel document, TextEditor editor)
     {
@@ -537,7 +675,7 @@ public sealed class QuickWatchUiTests
         public QuickWatchFixture()
         {
             File.WriteAllText(ScriptPath, """"
-                $global:psaQuickWatchCalls = 0
+                $global:psaQuickWatchCalls = 0; $watchProbe = $PSScriptRoot
                 function Invoke-Caller {
                     $callerValue = 'caller-value'
                     Invoke-Inner

@@ -40,5 +40,20 @@ public partial class QuickWatchWindow : Window
         }
     }
 
+    private async void OnEvaluationActionClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is QuickWatchViewModel quickWatch)
+        {
+            if (quickWatch.IsInterruptibleEvaluation)
+            {
+                await quickWatch.InterruptEvaluationAsync();
+            }
+            else if (quickWatch.EvaluateCommand.CanExecute(null))
+            {
+                await quickWatch.EvaluateCommand.ExecuteAsync(null);
+            }
+        }
+    }
+
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 }

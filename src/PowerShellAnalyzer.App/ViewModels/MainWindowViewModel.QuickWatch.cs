@@ -23,8 +23,17 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        return QuickWatch ??= new QuickWatchViewModel(runspace, WatchContext.Capture(runspace), expression, PinQuickWatch);
+        return QuickWatch ??= new QuickWatchViewModel(this, runspace, WatchContext.Capture(runspace), expression);
     }
+
+    internal Task<DebuggerWatchResult?> EvaluateQuickWatchAsync(QuickWatchViewModel quickWatch, string expression, CancellationToken token) =>
+        ReferenceEquals(QuickWatch, quickWatch) && ReferenceEquals(SelectedRunspace, quickWatch.Runspace)
+            ? EvaluateExplicitPausedWatchAsync(quickWatch.Runspace, quickWatch.Context, expression, token, origin: quickWatch)
+            : Task.FromResult<DebuggerWatchResult?>(null);
+
+    internal Task InterruptQuickWatchAsync(QuickWatchViewModel quickWatch) =>
+        quickWatch.Runspace.PausedWatchEvaluation is { } evaluation && ReferenceEquals(evaluation.Origin, quickWatch)
+            ? InterruptPausedWatchAsync(quickWatch.Runspace, evaluation) : Task.CompletedTask;
 
     internal void DismissQuickWatch(QuickWatchViewModel quickWatch, DebuggerWatchEntryViewModel? pinnedEntry = null)
     {
@@ -35,7 +44,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private void PinQuickWatch(QuickWatchViewModel quickWatch, DebuggerWatchResult evaluated)
+    internal void PinQuickWatch(QuickWatchViewModel quickWatch, DebuggerWatchResult evaluated)
     {
         var runspace = quickWatch.Runspace;
         if (!ReferenceEquals(QuickWatch, quickWatch) || !ReferenceEquals(SelectedRunspace, runspace) ||

@@ -360,10 +360,6 @@ public sealed partial class MainWindowViewModel
         var inDebugger = context.Source == DebuggerWatchEvaluationSource.DebuggerFrame;
         DebuggerWatchResult? result;
         using var cancellation = new CancellationTokenSource();
-        var interruptible = inDebugger && mode == DebuggerWatchEvaluationMode.Explicit && runspace.Session.SupportsPausedWatchInterruption &&
-            runspace.CurrentDebuggerStop is { StopId: > 0, IsAttachedRunspace: false } stop &&
-            stop.CallStack.Any(frame => frame.Index == context.FrameIndex && !frame.IsHostInfrastructure && frame.HasVerifiedLocalScope)
-                ? new RunspaceTabViewModel.ActiveWatchEvaluation(context.StopId) : null;
         request.Entry.ActiveWatchEvaluations.Add(cancellation);
         try
         {
@@ -371,14 +367,7 @@ public sealed partial class MainWindowViewModel
             {
                 if (mode == DebuggerWatchEvaluationMode.Explicit)
                 {
-                    runspace.InvalidateDebuggerCommandContext();
-                }
-                if (interruptible is not null)
-                {
-                    runspace.PausedWatchEvaluation = interruptible;
-                    SetWatchStatus(runspace, "Evaluating Watch. Script remains paused.");
-                    result = await runspace.Session.TryEvaluateInterruptibleWatchAsync(context.StopId, request.Expression, context.FrameIndex,
-                        interruptible.Id, cancellation.Token);
+                    result = await EvaluateExplicitPausedWatchAsync(runspace, context, request.Expression, cancellation.Token);
                 }
                 else
                 {
@@ -394,7 +383,7 @@ public sealed partial class MainWindowViewModel
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            return interruptible?.InterruptAccepted == true;
+            return false;
         }
         catch (InvalidOperationException exception) when (inDebugger)
         {
@@ -404,10 +393,6 @@ public sealed partial class MainWindowViewModel
         finally
         {
             request.Entry.ActiveWatchEvaluations.Remove(cancellation);
-            if (interruptible is not null && ReferenceEquals(runspace.PausedWatchEvaluation, interruptible))
-            {
-                runspace.PausedWatchEvaluation = null;
-            }
         }
 
         if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
@@ -444,16 +429,59 @@ public sealed partial class MainWindowViewModel
         return result.WasCanceled;
     }
 
-    internal async Task InterruptPausedWatchAsync()
+    private async Task<DebuggerWatchResult?> EvaluateExplicitPausedWatchAsync(RunspaceTabViewModel runspace, WatchContext context,
+        string expression, CancellationToken token, QuickWatchViewModel? origin = null)
     {
-        if (SelectedRunspace is not { CanInterruptPausedWatch: true, PausedWatchEvaluation: { } evaluation } runspace)
+        if (_isDisposing || !context.IsCurrent(runspace) || !runspace.IsDebuggerStopped || runspace.IsPausedWatchActive ||
+            runspace.PendingDebuggerCommand is not null)
+        {
+            return null;
+        }
+
+        runspace.InvalidateDebuggerCommandContext();
+        if (!runspace.Session.SupportsPausedWatchInterruption ||
+            runspace.CurrentDebuggerStop is not { StopId: > 0, IsAttachedRunspace: false } stop ||
+            !stop.CallStack.Any(frame => frame.Index == context.FrameIndex && !frame.IsHostInfrastructure && frame.HasVerifiedLocalScope))
+        {
+            return await runspace.Session.TryEvaluatePausedWatchAsync(context.StopId, expression, context.FrameIndex,
+                DebuggerWatchEvaluationMode.Explicit, token);
+        }
+
+        var evaluation = new RunspaceTabViewModel.ActiveWatchEvaluation(context.StopId, origin);
+        runspace.PausedWatchEvaluation = evaluation;
+        if (origin is null)
+        {
+            SetWatchStatus(runspace, "Evaluating Watch. Script remains paused.");
+        }
+        try
+        {
+            return await runspace.Session.TryEvaluateInterruptibleWatchAsync(context.StopId, expression, context.FrameIndex, evaluation.Id, token);
+        }
+        finally
+        {
+            if (ReferenceEquals(runspace.PausedWatchEvaluation, evaluation))
+            {
+                runspace.PausedWatchEvaluation = null;
+            }
+        }
+    }
+
+    internal Task InterruptPausedWatchAsync() => SelectedRunspace is { PausedWatchEvaluation: { } evaluation } runspace
+        ? InterruptPausedWatchAsync(runspace, evaluation) : Task.CompletedTask;
+
+    private async Task InterruptPausedWatchAsync(RunspaceTabViewModel runspace, RunspaceTabViewModel.ActiveWatchEvaluation evaluation)
+    {
+        if (_isDisposing || !runspace.CanInterruptPausedWatch || !ReferenceEquals(runspace.PausedWatchEvaluation, evaluation))
         {
             return;
         }
 
         evaluation.InterruptPending = true;
         runspace.NotifyWatchInterruptionChanged();
-        SetWatchStatus(runspace, "Requesting Watch cancellation...");
+        if (evaluation.Origin is null)
+        {
+            SetWatchStatus(runspace, "Requesting Watch cancellation...");
+        }
         var accepted = false;
         try
         {
@@ -467,9 +495,13 @@ public sealed partial class MainWindowViewModel
         {
             evaluation.InterruptPending = false;
             evaluation.InterruptAccepted = accepted;
+            evaluation.InterruptRejected = !accepted;
             runspace.NotifyWatchInterruptionChanged();
-            SetWatchStatus(runspace, accepted ? "Watch cancellation requested. Waiting for Eval to return." :
-                "This part of Watch evaluation cannot be interrupted.");
+            if (evaluation.Origin is null)
+            {
+                SetWatchStatus(runspace, accepted ? "Watch cancellation requested. Waiting for Eval to return." :
+                    "This part of Watch evaluation cannot be interrupted.");
+            }
         }
     }
 
