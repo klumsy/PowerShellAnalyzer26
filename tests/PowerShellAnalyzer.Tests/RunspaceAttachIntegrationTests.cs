@@ -481,6 +481,8 @@ public sealed class RunspaceAttachIntegrationTests
             await child.ConsoleGate.WaitForEntryAsync(token);
             var started = await ReadUntilAsync<DebuggerCommandStartedEvent>(events, token);
             Assert.Equal(request, started.Request);
+            Assert.False(started.CanInterrupt);
+            Assert.False(await controller.TryInterruptDebuggerConsoleCommandAsync(first.StopId, request.SubmissionId));
 
             using var canceled = CancellationTokenSource.CreateLinkedTokenSource(token);
             var notStarted = controller.TryExecuteDebuggerCommandAsync(request with

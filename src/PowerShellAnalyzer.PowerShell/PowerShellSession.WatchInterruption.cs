@@ -25,7 +25,8 @@ public sealed partial class PowerShellSession
         DebuggerRequest<DebuggerWatchResult?> request;
         lock (_debugSync)
         {
-            if (_workbenchWatchEvaluation is not null || _admittedDebuggerConsoleCommands != 0 || !CanEvaluate())
+            if (_workbenchWatchEvaluation is not null || _workbenchConsoleEvaluation is not null ||
+                _admittedDebuggerConsoleCommands != 0 || !CanEvaluate())
             {
                 return null;
             }

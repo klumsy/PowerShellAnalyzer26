@@ -1183,7 +1183,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         ArgumentException.ThrowIfNullOrWhiteSpace(request.CommandText);
         cancellationToken.ThrowIfCancellationRequested();
 
-        return TryQueueDebuggerOperation(
+        return TryQueueInterruptibleDebuggerConsoleAsync(request, cancellationToken) ?? TryQueueDebuggerOperation(
             () => ExecuteDebuggerCommandWhileStopped(request.CommandText, request.FrameIndex, request) is not null,
             cancellationToken, invalidatesSignatures: true, expectedStopId: request.StopId, onRetired: static () => false,
             debuggerConsole: true)
@@ -1262,7 +1262,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         lock (_debugSync)
         {
             if (_disposed || _activeOwnedDebugInvocation is not null ||
-                (requiresNoWorkbenchWatch || debuggerConsole) && _workbenchWatchEvaluation is not null ||
+                (requiresNoWorkbenchWatch || debuggerConsole) &&
+                    (_workbenchWatchEvaluation is not null || _workbenchConsoleEvaluation is not null) ||
                 _debugResumeSource?.Task.IsCompleted != false ||
                 (expectedStop is not null && !ReferenceEquals(_debugResumeSource, expectedStop)) ||
                 (expectedStopId is { } stopId && _completionDebugStop?.StopId != stopId))
@@ -2183,7 +2184,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         lock (_debugSync)
         {
-            if (_activeOwnedDebugInvocation is not null || _workbenchWatchEvaluation is not null ||
+            if (_activeOwnedDebugInvocation is not null || _workbenchWatchEvaluation is not null || _workbenchConsoleEvaluation is not null ||
                 (expectedStopId is { } stopId && (_disposed || _completionDebugStop?.StopId != stopId)))
             {
                 return false;
@@ -2552,7 +2553,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return true;
     }
 
-    private ExecutionSummary? ExecuteDebuggerCommandWhileStopped(string commandText, int frameIndex, DebuggerConsoleRequest? request = null)
+    private ExecutionSummary? ExecuteDebuggerCommandWhileStopped(string commandText, int frameIndex,
+        DebuggerConsoleRequest? request = null, NativePausedWatchEvaluation? evaluation = null)
     {
         using var output = new PSDataCollection<PSObject>();
         var trimmedCommand = commandText.Trim();
@@ -2567,7 +2569,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         if (request is not null)
         {
-            WriteEvent(_activeEventWriter, new DebuggerCommandStartedEvent(request, DateTimeOffset.UtcNow));
+            WriteEvent(_activeEventWriter, new DebuggerCommandStartedEvent(request, DateTimeOffset.UtcNow)
+            {
+                CanInterrupt = evaluation is not null
+            });
         }
 
         var isResume = isDetach || NativeDebuggerResumeCommands.Contains(trimmedCommand);
@@ -2595,16 +2600,38 @@ public sealed partial class PowerShellSession : IPowerShellSession
             var commandTextToRun = isResume
                 ? trimmedCommand
                 : _attachedStopDebugger is not null || frameIndex <= 0 ? commandText : BuildFrameScopedDebuggerScript(commandText, frameIndex + 1);
-            var command = new PSCommand().AddScript(commandTextToRun, useLocalScope: true);
-            resumeAction = _runspace.Debugger.ProcessCommand(command, output).ResumeAction switch
+            if (evaluation is not null)
             {
-                DebuggerResumeAction.Continue => DebugResumeActionKind.Continue,
-                DebuggerResumeAction.StepInto => DebugResumeActionKind.StepInto,
-                DebuggerResumeAction.StepOver => DebugResumeActionKind.StepOver,
-                DebuggerResumeAction.StepOut => DebugResumeActionKind.StepOut,
-                DebuggerResumeAction.Stop => DebugResumeActionKind.Stop,
-                _ => null
-            };
+                // The SDK keeps this string by reference when it clones a command.
+                commandTextToRun = new string(commandTextToRun.AsSpan());
+            }
+            try
+            {
+                if (evaluation is null || !TrackDebuggerConsoleCommand(evaluation, commandTextToRun))
+                {
+                    var command = new PSCommand().AddScript(commandTextToRun, useLocalScope: true);
+                    resumeAction = _runspace.Debugger.ProcessCommand(command, output).ResumeAction switch
+                    {
+                        DebuggerResumeAction.Continue => DebugResumeActionKind.Continue,
+                        DebuggerResumeAction.StepInto => DebugResumeActionKind.StepInto,
+                        DebuggerResumeAction.StepOver => DebugResumeActionKind.StepOver,
+                        DebuggerResumeAction.StepOut => DebugResumeActionKind.StepOut,
+                        DebuggerResumeAction.Stop => DebugResumeActionKind.Stop,
+                        _ => null
+                    };
+                }
+            }
+            catch (PipelineStoppedException) when (WasDebuggerConsoleInterrupted(evaluation))
+            {
+                // Keep any output produced before the nested pipeline stopped.
+            }
+            finally
+            {
+                if (evaluation is not null && TrackDebuggerConsoleCommand(evaluation, null))
+                {
+                    resumeAction = null;
+                }
+            }
             if (isDetach)
             {
                 _debuggerLocalChanges.Reset();
@@ -2620,7 +2647,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 PublishValue(item.BaseObject, item);
             }
 
-            if (resumeAction is null && outputObjects.Count == 0 &&
+            if (resumeAction is null && !WasDebuggerConsoleInterrupted(evaluation) && outputObjects.Count == 0 &&
                 TryEvaluateStoppedExpression(commandText, frameIndex, out var evaluatedValue))
             {
                 PublishValue(evaluatedValue, evaluatedValue);
@@ -2647,10 +2674,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
         }
 
-        var summary = new ExecutionSummary(commandText, false, outputObjects.AsReadOnly(), errors.AsReadOnly(), updatedStopInfo)
+        var summary = new ExecutionSummary(commandText, WasDebuggerConsoleInterrupted(evaluation), outputObjects.AsReadOnly(), errors.AsReadOnly(), updatedStopInfo)
         {
             DebuggerResumeAction = resumeAction
         };
+        if (evaluation is not null)
+        {
+            ReleaseDebuggerConsoleEvaluation(evaluation);
+        }
         WriteEvent(_activeEventWriter, new DebuggerCommandCompletedEvent(DateTimeOffset.UtcNow)
         {
             SubmissionId = request?.SubmissionId,
@@ -2680,7 +2711,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 text = GetOutputDisplayText(displaySource);
             }
             outputObjects.Add(value);
-            WriteEvent(_activeEventWriter, new OutputReceivedEvent(text, value, DateTimeOffset.UtcNow));
+            WriteEvent(_activeEventWriter, new OutputReceivedEvent(text, value, DateTimeOffset.UtcNow)
+            {
+                WriteToTranscript = request is not null
+            });
         }
     }
 

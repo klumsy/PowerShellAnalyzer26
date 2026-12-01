@@ -273,8 +273,26 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal PendingDebuggerConsoleCommand? PendingDebuggerCommand
     {
         get => _pendingDebuggerCommand;
-        set => SetProperty(ref _pendingDebuggerCommand, value);
+        set
+        {
+            if (SetProperty(ref _pendingDebuggerCommand, value))
+            {
+                NotifyDebuggerConsoleStopActionChanged();
+            }
+        }
     }
+
+    internal void NotifyDebuggerConsoleStopActionChanged()
+    {
+        OnPropertyChanged(nameof(StopActionLabel));
+        OnPropertyChanged(nameof(StopActionHint));
+    }
+
+    public string StopActionLabel => PendingDebuggerCommand is { CanInterrupt: true } ? "Cancel Eval" : "Stop";
+
+    public string StopActionHint => PendingDebuggerCommand is { CanInterrupt: true }
+        ? "Cancel this Debug Console evaluation without resuming the script (Shift+F5)"
+        : "Stop execution (Shift+F5)";
 
     internal void FinishPendingDebuggerCommand(Guid? submissionId = null)
     {
@@ -285,9 +303,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         }
     }
 
-    internal sealed record PendingDebuggerConsoleCommand(Guid SubmissionId, long TextRevision)
+    internal sealed record PendingDebuggerConsoleCommand(Guid SubmissionId, long TextRevision, long StopId)
     {
         public TaskCompletionSource Applied { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool CanInterrupt { get; set; }
+        public bool InterruptRequested { get; set; }
     }
 
     public string CommandText

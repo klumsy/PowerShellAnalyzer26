@@ -26,6 +26,7 @@ public sealed partial class PowerShellSession
             lock (_debugSync)
             {
                 if (_activeOwnedDebugInvocation is not null || _attachedStopDebugger is not null ||
+                    _workbenchWatchEvaluation is not null || _workbenchConsoleEvaluation is not null ||
                     ReferenceEquals(_pipelineStopRequested, pipeline) || _debugResumeSource?.Task.IsCompleted == true)
                 {
                     return false;

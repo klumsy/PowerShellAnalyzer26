@@ -60,7 +60,7 @@ public sealed partial class PowerShellSession
         }
 
         var queued = TryQueueDebuggerOperation(InstallAndResume, cancellationToken, expectedStopId: request.StopId,
-            onRetired: static () => RunToCursorResult.StopChanged);
+            onRetired: static () => RunToCursorResult.StopChanged, requiresNoWorkbenchWatch: true);
         return queued is null ? RunToCursorResult.StopChanged : await queued.ConfigureAwait(false);
 
         RunToCursorResult InstallAndResume()

@@ -8,7 +8,10 @@ public sealed record HostPromptClosedEvent(Guid RequestId, DateTimeOffset Timest
 
 public sealed record ExecutionStartedEvent(string CommandText, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
-public sealed record OutputReceivedEvent(string Text, object? Value, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+public sealed record OutputReceivedEvent(string Text, object? Value, DateTimeOffset Timestamp) : SessionEvent(Timestamp)
+{
+    public bool WriteToTranscript { get; init; }
+}
 
 public sealed record ConsoleTextReceivedEvent(string Text, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
 
@@ -39,7 +42,10 @@ public sealed record DebuggerResumedEvent(DebugResumeActionKind Action, DateTime
     public int? RunToCursorLine { get; init; }
 }
 
-public sealed record DebuggerCommandStartedEvent(DebuggerConsoleRequest Request, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
+public sealed record DebuggerCommandStartedEvent(DebuggerConsoleRequest Request, DateTimeOffset Timestamp) : SessionEvent(Timestamp)
+{
+    public bool CanInterrupt { get; init; }
+}
 
 public sealed record DebuggerCommandCompletedEvent(DateTimeOffset Timestamp) : SessionEvent(Timestamp)
 {

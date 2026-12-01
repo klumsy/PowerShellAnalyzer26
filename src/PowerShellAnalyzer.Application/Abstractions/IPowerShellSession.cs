@@ -223,6 +223,8 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<bool> TryExecuteDebuggerCommandAsync(DebuggerConsoleRequest request,
         CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    Task<bool> TryInterruptDebuggerConsoleCommandAsync(long stopId, Guid submissionId) => Task.FromResult(false);
+
     Task<DebuggerWatchResult> EvaluatePausedWatchAsync(
         string expression,
         int frameIndex,

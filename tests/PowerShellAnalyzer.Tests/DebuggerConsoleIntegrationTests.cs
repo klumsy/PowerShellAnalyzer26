@@ -7,6 +7,85 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerConsoleIntegrationTests
 {
     [Theory]
+    [InlineData(false, "leaf-value")]
+    [InlineData(true, "caller-value")]
+    public async Task InterruptTargetsOnlyTheExactEvaluationAndKeepsPartialOutput(bool selectCaller, string expected)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        using var gate = new DebuggerPauseTestGate();
+        await using var session = new PowerShellSession("debug-console-interrupt");
+        var (reader, stop) = await StartStoppedAsync(session, token);
+        var index = selectCaller ? GetCallerFrame(stop).Index : stop.ActiveFrameIndex;
+        var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, index,
+            $"$sharedValue; {gate.Call}; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 15; 'must-not-run'");
+        var command = session.TryExecuteDebuggerCommandAsync(request, token);
+        try
+        {
+            var started = await ReadUntilAsync<DebuggerCommandStartedEvent>(reader, token);
+            Assert.Equal(request, started.Request);
+            Assert.True(started.CanInterrupt);
+            await gate.Entered.WaitAsync(TimeSpan.FromSeconds(4), token);
+            Assert.False(await session.TryInterruptDebuggerConsoleCommandAsync(stop.StopId + 1, request.SubmissionId));
+            Assert.False(await session.TryInterruptDebuggerConsoleCommandAsync(stop.StopId, Guid.NewGuid()));
+            Assert.False(await session.TryResumeDebuggerAsync(DebugResumeActionKind.StepOver, stop.StopId, token));
+            Assert.Null(await session.TryEvaluateInterruptibleWatchAsync(stop.StopId, "99", index, Guid.NewGuid(), token));
+            Assert.False(await session.TryExecuteDebuggerCommandAsync(request with { SubmissionId = Guid.NewGuid() }, token));
+            Assert.True(await session.TryInterruptDebuggerConsoleCommandAsync(stop.StopId, request.SubmissionId));
+            Assert.False(command.IsCompleted);
+            Assert.False(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, stop.StopId, token));
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        Assert.True(await command.WaitAsync(TimeSpan.FromSeconds(4), token));
+        var output = Assert.IsType<OutputReceivedEvent>(await reader.ReadAsync(token));
+        Assert.Equal(expected, output.Value);
+        Assert.True(output.WriteToTranscript);
+        var completed = await ReadUntilAsync<DebuggerCommandCompletedEvent>(reader, token);
+        Assert.Equal(request.SubmissionId, completed.SubmissionId);
+        var summary = Assert.IsType<ExecutionSummary>(completed.Summary);
+        Assert.True(summary.WasStopped);
+        Assert.Empty(summary.Errors);
+        Assert.Equal(expected, Assert.Single(summary.OutputObjects));
+        Assert.Null(summary.DebuggerResumeAction);
+        Assert.Equal(stop.StopId, summary.DebugStopInfo?.StopId);
+        Assert.Equal(stop.Line, summary.DebugStopInfo?.Line);
+        Assert.False(await session.TryInterruptDebuggerConsoleCommandAsync(stop.StopId, request.SubmissionId));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, stop.StopId, token));
+        var script = await ReadUntilAsync<ExecutionCompletedEvent>(reader, token);
+        Assert.False(script.Summary.WasStopped);
+        Assert.Empty(script.Summary.Errors);
+        Assert.Contains("after", script.Summary.OutputObjects);
+    }
+
+    [Fact]
+    public async Task DisposingTheControllerInterruptsItsLocalConsoleEvaluationBeforeClosingTheStop()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        var token = timeout.Token;
+        await using var session = new PowerShellSession("debug-console-close");
+        var (reader, stop) = await StartStoppedAsync(session, token);
+        var command = session.TryExecuteDebuggerCommandAsync(new DebuggerConsoleRequest(Guid.NewGuid(),
+            stop.StopId, stop.ActiveFrameIndex,
+            "$Host.UI.WriteLine('console-started'); Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 30; 'must-not-run'"), token);
+        var started = await ReadUntilAsync<DebuggerCommandStartedEvent>(reader, token);
+        Assert.True(started.CanInterrupt);
+        var marker = await ReadUntilAsync<ConsoleTextReceivedEvent>(reader, token);
+        Assert.Equal("console-started", marker.Text);
+
+        await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4), token);
+        Assert.True(await command.WaitAsync(token));
+        var result = await ReadUntilAsync<DebuggerCommandCompletedEvent>(reader, token);
+        Assert.True(result.Summary?.WasStopped);
+        Assert.DoesNotContain("must-not-run", result.Summary!.OutputObjects);
+    }
+
+    [Theory]
     [InlineData("c", false, DebugResumeActionKind.Continue, 0)]
     [InlineData("continue", true, DebugResumeActionKind.Continue, 0)]
     [InlineData("s", false, DebugResumeActionKind.StepInto, 1)]

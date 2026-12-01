@@ -99,7 +99,7 @@ public sealed partial class MainWindowViewModel
     private bool CanRunToCursor() => SelectedDocument is { } document && (SelectedRunspace switch
     {
         { IsBusy: false, IsDebuggerStopped: false } => true,
-        { IsDebuggerStopped: true, IsWatchResumePending: false, IsPausedWatchActive: false,
+        { IsDebuggerStopped: true, IsWatchResumePending: false, IsPausedWatchActive: false, PendingDebuggerCommand: null,
             CurrentDebuggerStop: { StopId: > 0, IsAttachedRunspace: false } stop } =>
             GetRunToCursorSourcePath(stop, document) is not null,
         _ => false
@@ -249,12 +249,49 @@ public sealed partial class MainWindowViewModel
             RefreshDebuggerScopes(runspace, refreshedStop);
         }
 
-        runspace.StatusText = summary.Errors.Count > 0
+        runspace.StatusText = summary.WasStopped
+            ? "Debug Console evaluation canceled. Script remains paused."
+            : summary.Errors.Count > 0
             ? $"Debugger command failed: {commandText}"
             : $"Debugger command completed: {commandText}";
         if (ReferenceEquals(SelectedRunspace, runspace))
         {
             StatusText = runspace.StatusText;
+        }
+    }
+
+    private bool CanStopOrCancelDebuggerCommand() =>
+        SelectedRunspace is { IsPausedWatchActive: false } runspace &&
+        (runspace.PendingDebuggerCommand is null ||
+            runspace.PendingDebuggerCommand is { CanInterrupt: true, InterruptRequested: false } pending &&
+            runspace.PendingHostPrompt is null && runspace.CurrentDebuggerStop?.StopId == pending.StopId);
+
+    private async Task CancelDebuggerConsoleCommandAsync(RunspaceTabViewModel runspace,
+        RunspaceTabViewModel.PendingDebuggerConsoleCommand pending)
+    {
+        if (!CanStopOrCancelDebuggerCommand() || !ReferenceEquals(runspace.PendingDebuggerCommand, pending))
+        {
+            return;
+        }
+
+        pending.InterruptRequested = true;
+        StopCommand.NotifyCanExecuteChanged();
+        SetWatchStatus(runspace, "Requesting Debug Console cancellation...");
+        bool accepted;
+        try
+        {
+            accepted = await runspace.Session.TryInterruptDebuggerConsoleCommandAsync(pending.StopId, pending.SubmissionId);
+        }
+        catch (InvalidOperationException)
+        {
+            accepted = false;
+        }
+        if (ReferenceEquals(runspace.PendingDebuggerCommand, pending))
+        {
+            pending.InterruptRequested = accepted;
+            StopCommand.NotifyCanExecuteChanged();
+            SetWatchStatus(runspace, accepted ? "Cancellation requested. Script remains paused until evaluation returns." :
+                "Could not interrupt this part of the Debug Console evaluation.");
         }
     }
 

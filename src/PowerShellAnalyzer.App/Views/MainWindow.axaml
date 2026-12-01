@@ -134,7 +134,8 @@
                 <MenuItem Header="Parse Now" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
                 <MenuItem x:Name="AutoParseMenuItem" Header="Auto Parse"
                           ToggleType="CheckBox" IsChecked="{Binding AutoParse, Mode=TwoWay}"/>
-                <MenuItem Header="Stop" Command="{Binding StopCommand}" InputGesture="Shift+F5"/>
+                <MenuItem Header="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}"
+                          Command="{Binding StopCommand}" InputGesture="Shift+F5"/>
             </MenuItem>
             <MenuItem Header="_Edit">
                 <MenuItem Header="Undo" Click="OnUndoMenuItemClick" InputGesture="Ctrl+Z"/>
@@ -334,7 +335,8 @@
                             </StackPanel>
                         </Button>
                         <Button Classes="workbench toolbar toolbar-action" Command="{Binding StopCommand}"
-                                AutomationProperties.Name="Stop execution" ToolTip.Tip="Stop execution (Shift+F5)">
+                                AutomationProperties.Name="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}"
+                                ToolTip.Tip="{Binding SelectedRunspace.StopActionHint}">
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource StopIcon}"/>
                         </Button>
                         <Button Classes="workbench toolbar toolbar-action" Command="{Binding ParseDocumentCommand}"

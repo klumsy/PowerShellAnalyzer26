@@ -43,8 +43,10 @@ public sealed partial class PowerShellSession
     private async Task StopForDisposalAsync()
     {
         Task? attachedStopExit;
+        NativePausedWatchEvaluation? console;
         lock (_debugSync)
         {
+            console = _workbenchConsoleEvaluation;
             attachedStopExit = _attachedCallbackExit?.Task;
             if (attachedStopExit is not null)
             {
@@ -63,6 +65,11 @@ public sealed partial class PowerShellSession
             {
                 // The debugger command or stop may already have ended.
             }
+        }
+
+        if (console is not null)
+        {
+            await InterruptDebuggerConsoleCommandAsync(console.StopId, console.Id, disposing: true).ConfigureAwait(false);
         }
 
         await StopAsync().ConfigureAwait(false);
