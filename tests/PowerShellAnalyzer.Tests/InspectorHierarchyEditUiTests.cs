@@ -18,9 +18,10 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class InspectorHierarchyEditUiTests
 {
     [AvaloniaTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ConfirmedNoteEditRefreshesTheExactObjectCaptionAndCell(bool editExpandedBranch)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ConfirmedNoteEditRefreshesTheExactObjectCaptionAndCell(bool editExpandedBranch, bool holdCapturedPage)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
@@ -54,13 +55,38 @@ public sealed class InspectorHierarchyEditUiTests
         Assert.Same(runspace.ResultRows[0], otherObject);
         Assert.Same(runspace.ResultRows[1], editedObject);
 
+        var token = TestContext.Current.CancellationToken;
+        var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capturedPage = new TaskCompletionSource<IReadOnlyList<HierarchicalResultNodeViewModel>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        if (holdCapturedPage)
+        {
+            var read = Assert.IsType<Func<CancellationToken, IReadOnlyList<HierarchicalResultNodeViewModel>>>(editedRoot.TakeLoader());
+            editedRoot = new(editedRoot.Name, editedRoot.TypeName, editedRoot.Contents, editedObject, lifetime =>
+            {
+                var page = read(lifetime);
+                capturedPage.SetResult(page);
+                releasePage.Task.WaitAsync(TimeSpan.FromSeconds(15), lifetime).GetAwaiter().GetResult();
+                return page;
+            });
+            // Wrap the real projection at its read boundary to hold a captured (not just queued) page.
+            runspace.HierarchicalResultRoots[1] = editedRoot;
+        }
+
         await ExpandAsync(otherRoot);
-        if (editExpandedBranch)
+        if (holdCapturedPage)
+        {
+            Click(window, UiTestHost.FindRequiredDescendant<ShapePath>(await RowAsync(editedRoot), "ChevronPath"));
+            var page = await capturedPage.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.Equal(5, Assert.IsType<int>(Assert.Single(page).RawValue));
+            Assert.True(Assert.Single(editedRoot.Children).IsPlaceholder);
+        }
+        else if (editExpandedBranch)
         {
             await ExpandAsync(editedRoot);
         }
         var otherChild = Model(otherChildPath);
-        var loadedChild = editExpandedBranch ? Model(editedChildPath) : null;
+        var loadedChild = editExpandedBranch && !holdCapturedPage ? Model(editedChildPath) : null;
         Assert.Equal("Count", otherChild.Name);
         Assert.Equal("5", Contents(await RowAsync(otherChild)).Text);
         if (loadedChild is not null)
@@ -105,18 +131,30 @@ public sealed class InspectorHierarchyEditUiTests
         AssertExpansion(otherPath, true);
         AssertExpansion(editedPath, editExpandedBranch);
         AssertSelectedRoot();
-        if (editExpandedBranch && Environment.GetEnvironmentVariable("PSA_INSPECTOR_HIERARCHY_EDIT_ARTIFACT_ROOT") is { Length: > 0 } artifactRoot)
+        if (editExpandedBranch && !holdCapturedPage && Environment.GetEnvironmentVariable("PSA_INSPECTOR_HIERARCHY_EDIT_ARTIFACT_ROOT") is { Length: > 0 } artifactRoot)
         {
             await UiTestHost.CaptureAsync(window, "inspector-hierarchy-confirmed-edit.png", artifactRoot);
         }
 
         Assert.Same(targetBefore, picker.SelectedItem);
-        Assert.Equal(("Count=9", "(2) Output: Count=9"), (Contents(editedRootRow).Text, targetBefore.DisplayName));
+        Assert.Equal("(2) Output: Count=9", targetBefore.DisplayName);
         Assert.Equal("Count=5", Contents(await RowAsync(otherRoot)).Text);
         Assert.Equal("(2) Output: Count=9", UiTestHost.FindRequiredDescendant<TextBlock>(picker, "InspectorTargetIdentity").Text);
-        Assert.Equal("Count=9", await CopyContentsAsync(editedRootRow));
+        if (!holdCapturedPage)
+        {
+            Assert.Equal("Count=9", Contents(editedRootRow).Text);
+            Assert.Equal("Count=9", await CopyContentsAsync(editedRootRow));
+        }
 
-        if (!editExpandedBranch)
+        if (holdCapturedPage)
+        {
+            Assert.True(Assert.Single(editedRoot.Children).IsPlaceholder);
+            releasePage.SetResult();
+            await UiTestHost.WaitForAsync(() => editedRoot.Children[0] is { Name: "Count", IsPlaceholder: false });
+            Assert.Same(Assert.Single(await capturedPage.Task), editedRoot.Children[0]);
+            AssertSelectedRoot();
+        }
+        else if (!editExpandedBranch)
         {
             await ExpandAsync(editedRoot);
         }

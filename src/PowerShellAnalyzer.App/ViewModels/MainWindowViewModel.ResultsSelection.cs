@@ -14,6 +14,7 @@ public sealed partial class MainWindowViewModel
     private static readonly TimeSpan RichOutputCadence = TimeSpan.FromMilliseconds(90);
     private readonly ConditionalWeakTable<CancellationTokenSource,
         ConditionalWeakTable<object, PublishedHierarchyObject>> _publishedHierarchyObjects = new();
+    private readonly ConditionalWeakTable<CancellationTokenSource, PendingHierarchyPages> _pendingHierarchyPages = new();
 
     private sealed class PublishedHierarchyObject
     {
@@ -266,12 +267,17 @@ public sealed partial class MainWindowViewModel
     }
 
     private void RefreshHierarchyAfterNoteEdit(RunspaceTabViewModel runspace, CancellationTokenSource history,
-        InspectorTargetViewModel target, ObjectInspectionEntry confirmed, string? caption)
+        InspectorTargetViewModel target, ObjectInspectionSnapshot? before, ObjectInspectionEntry confirmed, string? caption)
     {
         if (!IsCurrent() || confirmed is not { RawValue: { } value, ValueType: { } type } ||
             ResultHierarchyProjection.GetScalarType(value) != type)
         {
             return;
+        }
+
+        if (_pendingHierarchyPages.TryGetValue(history, out var pending))
+        {
+            pending.RecordEdit(target.RawValue, before, confirmed, caption);
         }
 
         if (caption is not null)
@@ -328,6 +334,8 @@ public sealed partial class MainWindowViewModel
 
         var history = runspace.ResultHistory;
         var lifetime = history.Token;
+        var pending = _pendingHierarchyPages.GetOrCreateValue(history);
+        var readStart = pending.BeginRead();
         _ = LoadAsync();
 
         async Task LoadAsync()
@@ -342,8 +350,9 @@ public sealed partial class MainWindowViewModel
             {
                 if (!_isDisposing && !lifetime.IsCancellationRequested)
                 {
-                    node.CompleteLoading(children);
+                    pending.CompleteRead(readStart, node.RawValue, children);
                     TrackHierarchyPage(history, node, children);
+                    node.CompleteLoading(children);
                 }
             }, DispatcherPriority.Background);
         }
@@ -363,6 +372,8 @@ public sealed partial class MainWindowViewModel
 
         var history = runspace.ResultHistory;
         var lifetime = history.Token;
+        var pending = _pendingHierarchyPages.GetOrCreateValue(history);
+        var readStart = pending.BeginRead();
         var page = await ReadHierarchyPageAsync(read, lifetime).ConfigureAwait(false);
         if (_isDisposing || lifetime.IsCancellationRequested || page is null)
         {
@@ -376,14 +387,16 @@ public sealed partial class MainWindowViewModel
                 !source.TryGetModelAt(path[..^1], out var currentParent) || !ReferenceEquals(currentParent, parent) ||
                 !ReferenceEquals(parent.Children.LastOrDefault(), continuation))
             {
+                pending.CompleteRead(readStart, null, null);
                 return;
             }
 
             var selection = source.RowSelection!;
             var reveal = ReferenceEquals(SelectedRunspace, runspace) && runspace.ShowHierarchicalResults &&
                 ReferenceEquals(selection.SelectedItem, continuation);
-            parent.AppendPage(continuation, page);
+            pending.CompleteRead(readStart, parent.RawValue, page);
             TrackHierarchyPage(history, parent, page);
+            parent.AppendPage(continuation, page);
             if (reveal && page.FirstOrDefault() is { IsPlaceholder: false, IsContinuation: false } first &&
                 source.Rows.ModelIndexToRowIndex(path) >= 0)
             {
@@ -453,6 +466,7 @@ public sealed partial class MainWindowViewModel
     private void RetireResultHistory(RunspaceTabViewModel runspace)
     {
         _publishedHierarchyObjects.Remove(runspace.ResultHistory);
+        _pendingHierarchyPages.Remove(runspace.ResultHistory);
         runspace.ResultHistory.Cancel();
         runspace.ResultHistory.Dispose();
     }
