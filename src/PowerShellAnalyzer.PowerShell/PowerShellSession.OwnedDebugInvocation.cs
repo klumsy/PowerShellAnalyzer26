@@ -297,7 +297,7 @@ public sealed partial class PowerShellSession
         internal OwnedConditionAdmission? EvaluatingCondition { get; set; } // _debugSync
         internal bool EvaluatingWatch => WatchEvaluation is not null || ExecutingWatch; // _debugSync
         internal bool ExecutingWatch { get; set; } // _debugSync
-        internal OwnedWatchEvaluation? WatchEvaluation { get; set; } // _debugSync
+        internal NativePausedWatchEvaluation? WatchEvaluation { get; set; } // _debugSync
         internal string? SourceVerificationError { get; set; }
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.Select(point =>
             point.Tracepoint is { Variables: { } names } trace

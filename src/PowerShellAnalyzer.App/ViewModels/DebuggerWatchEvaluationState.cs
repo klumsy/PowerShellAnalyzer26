@@ -7,5 +7,6 @@ public enum DebuggerWatchEvaluationState
     Evaluating,
     Ready,
     Empty,
-    Error
+    Error,
+    Canceled
 }

@@ -1171,7 +1171,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         return TryQueueDebuggerOperation(
             () => ExecuteDebuggerCommandWhileStopped(commandText, frameIndex) ??
-                throw new InvalidOperationException("The debugger is already resuming."), cancellationToken, invalidatesSignatures: true)
+                throw new InvalidOperationException("The debugger is already resuming."), cancellationToken,
+            invalidatesSignatures: true, debuggerConsole: true)
             ?? Task.FromException<ExecutionSummary>(new InvalidOperationException("The debugger is not currently stopped."));
     }
 
@@ -1184,7 +1185,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         return TryQueueDebuggerOperation(
             () => ExecuteDebuggerCommandWhileStopped(request.CommandText, request.FrameIndex, request) is not null,
-            cancellationToken, invalidatesSignatures: true, expectedStopId: request.StopId, onRetired: static () => false)
+            cancellationToken, invalidatesSignatures: true, expectedStopId: request.StopId, onRetired: static () => false,
+            debuggerConsole: true)
             ?? Task.FromResult(false);
     }
 
@@ -1248,17 +1250,20 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         var request = TryQueueDebuggerOperation(EvaluateAtStop, cancellationToken, stop,
             invalidatesSignatures: mode == DebuggerWatchEvaluationMode.Explicit, expectedStopId: expectedStopId,
-            onRetired: expectedStopId.HasValue ? static () => null : null);
+            onRetired: expectedStopId.HasValue ? static () => null : null,
+            requiresNoWorkbenchWatch: mode == DebuggerWatchEvaluationMode.Explicit);
         return request is null ? null : await request.ConfigureAwait(false);
     }
 
     private Task<T>? TryQueueDebuggerOperation<T>(Func<T> operation, CancellationToken cancellationToken,
         TaskCompletionSource<DebugResumeActionKind>? expectedStop = null, bool invalidatesSignatures = false,
-        long? expectedStopId = null, Func<T>? onRetired = null)
+        long? expectedStopId = null, Func<T>? onRetired = null, bool requiresNoWorkbenchWatch = false, bool debuggerConsole = false)
     {
         lock (_debugSync)
         {
-            if (_disposed || _activeOwnedDebugInvocation is not null || _debugResumeSource?.Task.IsCompleted != false ||
+            if (_disposed || _activeOwnedDebugInvocation is not null ||
+                (requiresNoWorkbenchWatch || debuggerConsole) && _workbenchWatchEvaluation is not null ||
+                _debugResumeSource?.Task.IsCompleted != false ||
                 (expectedStop is not null && !ReferenceEquals(_debugResumeSource, expectedStop)) ||
                 (expectedStopId is { } stopId && _completionDebugStop?.StopId != stopId))
             {
@@ -1270,8 +1275,28 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 _pausedSignatureRevision++;
             }
             var request = new DebuggerRequest<T>(operation, cancellationToken, onRetired);
+            if (debuggerConsole)
+            {
+                _admittedDebuggerConsoleCommands++;
+            }
             _debugCommandQueue.Enqueue(request);
-            return request.Completion.Task.WaitAsync(cancellationToken);
+            var completed = request.Completion.Task;
+            return (debuggerConsole ? ReleaseConsoleAdmissionAsync(completed) : completed).WaitAsync(cancellationToken);
+        }
+
+        async Task<T> ReleaseConsoleAdmissionAsync(Task<T> completion)
+        {
+            try
+            {
+                return await completion.ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (_debugSync)
+                {
+                    _admittedDebuggerConsoleCommands--;
+                }
+            }
         }
     }
 
@@ -2158,7 +2183,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         lock (_debugSync)
         {
-            if (_activeOwnedDebugInvocation is not null || (expectedStopId is { } stopId && (_disposed || _completionDebugStop?.StopId != stopId)))
+            if (_activeOwnedDebugInvocation is not null || _workbenchWatchEvaluation is not null ||
+                (expectedStopId is { } stopId && (_disposed || _completionDebugStop?.StopId != stopId)))
             {
                 return false;
             }

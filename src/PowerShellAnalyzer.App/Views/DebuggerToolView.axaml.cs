@@ -15,6 +15,14 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DebuggerToolView : UserControl
 {
+    private async void OnCancelWatchEvaluationClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel owner)
+        {
+            await owner.InterruptPausedWatchAsync();
+        }
+    }
+
     private const double FullLocalsGridWidth = 280;
     private const double WideWatchGridWidth = 560;
     private MainWindowViewModel? _owner;

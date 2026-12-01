@@ -244,6 +244,13 @@ public interface IPowerShellSession : IAsyncDisposable
         string expression,
         CancellationToken cancellationToken = default);
 
+    bool SupportsPausedWatchInterruption => false;
+
+    Task<DebuggerWatchResult?> TryEvaluateInterruptibleWatchAsync(long stopId, string expression, int frameIndex,
+        Guid evaluationId, CancellationToken cancellationToken = default) => Task.FromResult<DebuggerWatchResult?>(null);
+
+    Task<bool> TryInterruptPausedWatchAsync(long stopId, Guid evaluationId) => Task.FromResult(false);
+
     Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop, int debuggerFrame,
         CancellationToken cancellationToken = default, bool evaluateDeferred = false);
 

@@ -13,7 +13,8 @@ public sealed partial class MainWindowViewModel
     }
 
     public bool CanOpenQuickWatch =>
-        SelectedRunspace is { IsDebuggerStopped: true, IsWatchResumePending: false, CurrentDebuggerStop.IsAttachedRunspace: false };
+        SelectedRunspace is { IsDebuggerStopped: true, IsWatchResumePending: false, IsPausedWatchActive: false,
+            CurrentDebuggerStop.IsAttachedRunspace: false };
 
     internal QuickWatchViewModel? OpenQuickWatch(string? expression)
     {

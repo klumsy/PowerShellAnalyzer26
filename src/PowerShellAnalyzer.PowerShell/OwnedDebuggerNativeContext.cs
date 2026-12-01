@@ -45,6 +45,8 @@ internal static class OwnedDebuggerNativeContext
     // Unlike DisplayScriptPosition, this is the extent captured by the native sequence point.
     internal static IScriptExtent? GetSequencePoint(InvocationInfo invocation) => NativePosition?.GetValue(invocation) as IScriptExtent;
 
+    internal static bool CanIdentifyLocalCommand => NativeDebuggerCommand?.FieldType == typeof(NativePowerShell);
+
     internal static NativePowerShell? GetRunningLocalCommand(Runspace runspace, string exactScript)
     {
         try
@@ -52,8 +54,8 @@ internal static class OwnedDebuggerNativeContext
             var debugger = runspace.Debugger;
             // ProcessCommand clones the command but keeps its script string. StopProcessCommand can
             // forward to a pushed debugger, so interrupt only this proved local PowerShell instance.
-            return NativeDebugger == debugger.GetType() && NativeDebuggerCommand?.FieldType == typeof(NativePowerShell) &&
-                NativeDebuggerCommand.GetValue(debugger) is NativePowerShell command && command.IsNested &&
+            return NativeDebugger == debugger.GetType() && CanIdentifyLocalCommand &&
+                NativeDebuggerCommand?.GetValue(debugger) is NativePowerShell command && command.IsNested &&
                 command.InvocationStateInfo.State == PSInvocationState.Running && ReferenceEquals(command.Runspace, runspace) &&
                 command.Commands.Commands is [var script] && script.IsScript && ReferenceEquals(script.CommandText, exactScript)
                     ? command : null;

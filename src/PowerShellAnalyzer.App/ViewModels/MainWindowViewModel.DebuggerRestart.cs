@@ -16,7 +16,7 @@ public sealed partial class MainWindowViewModel
         !delivery.Completion.Task.IsCompleted && IsRestartEntryCurrent(delivery.Entry);
 
     private bool CanRestartDebug() => _pendingDebugRestart is null && HasRestartableDebugLaunch && SelectedRunspace is
-        { IsWatchResumePending: false, IsUpdatingReloadedBreakpoints: false, PendingDebuggerCommand: null };
+        { IsWatchResumePending: false, IsPausedWatchActive: false, IsUpdatingReloadedBreakpoints: false, PendingDebuggerCommand: null };
 
     private async Task RestartDebugAsync()
     {

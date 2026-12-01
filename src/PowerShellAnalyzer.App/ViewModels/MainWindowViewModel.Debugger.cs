@@ -99,7 +99,8 @@ public sealed partial class MainWindowViewModel
     private bool CanRunToCursor() => SelectedDocument is { } document && (SelectedRunspace switch
     {
         { IsBusy: false, IsDebuggerStopped: false } => true,
-        { IsDebuggerStopped: true, IsWatchResumePending: false, CurrentDebuggerStop: { StopId: > 0, IsAttachedRunspace: false } stop } =>
+        { IsDebuggerStopped: true, IsWatchResumePending: false, IsPausedWatchActive: false,
+            CurrentDebuggerStop: { StopId: > 0, IsAttachedRunspace: false } stop } =>
             GetRunToCursorSourcePath(stop, document) is not null,
         _ => false
     });

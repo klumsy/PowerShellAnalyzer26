@@ -115,7 +115,7 @@ public sealed partial class MainWindowViewModel
         // The session can still return a queued reply before its Resumed event reaches the UI.
         var version = await Dispatcher.UIThread.InvokeAsync<long?>(() =>
         {
-            if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending || !MatchesExpectedStop())
+            if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending || runspace.IsPausedWatchActive || !MatchesExpectedStop())
             {
                 return null;
             }
@@ -229,7 +229,8 @@ public sealed partial class MainWindowViewModel
     private Task EvaluateWatchInputAsync(bool evaluateLive)
     {
         var runspace = SelectedRunspace;
-        if (runspace is null || runspace.IsWatchResumePending || (evaluateLive && runspace.IsDebuggerStopped))
+        if (runspace is null || runspace.IsWatchResumePending || runspace.IsPausedWatchActive || runspace.PendingDebuggerCommand is not null ||
+            (evaluateLive && runspace.IsDebuggerStopped))
         {
             return Task.CompletedTask;
         }
@@ -288,7 +289,8 @@ public sealed partial class MainWindowViewModel
         });
 
     private bool CanRefreshWatchEntry(DebuggerWatchEntryViewModel? entry) =>
-        !_isDisposing && entry is { IsEnabled: true } && SelectedRunspace is { IsWatchResumePending: false } runspace &&
+        !_isDisposing && entry is { IsEnabled: true } && SelectedRunspace is
+            { IsWatchResumePending: false, IsPausedWatchActive: false, PendingDebuggerCommand: null } runspace &&
         runspace.WatchEntries.Contains(entry);
 
     private Task RefreshSelectedDebuggerFrameAsync() =>
@@ -298,7 +300,8 @@ public sealed partial class MainWindowViewModel
 
     private Task RefreshSelectedDebuggerFrameAsync(RunspaceTabViewModel runspace, DebuggerWatchEvaluationMode mode)
     {
-        if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending)
+        if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending ||
+            mode == DebuggerWatchEvaluationMode.Explicit && (runspace.IsPausedWatchActive || runspace.PendingDebuggerCommand is not null))
         {
             return Task.CompletedTask;
         }
@@ -325,18 +328,22 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            await EvaluateWatchRequestAsync(runspace, context, request, mode);
+            if (await EvaluateWatchRequestAsync(runspace, context, request, mode))
+            {
+                return;
+            }
         }
     }
 
-    private async Task EvaluateWatchRequestAsync(
+    private async Task<bool> EvaluateWatchRequestAsync(
         RunspaceTabViewModel runspace, WatchContext context, WatchRequest request,
         DebuggerWatchEvaluationMode mode, string? status = null)
     {
         // Request identity, collection membership, and result application stay on the UI thread.
-        if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
+        if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace) ||
+            mode == DebuggerWatchEvaluationMode.Explicit && (runspace.IsPausedWatchActive || runspace.PendingDebuggerCommand is not null))
         {
-            return;
+            return false;
         }
 
         ApplyWatchEvaluationState(runspace, request.Entry, context);
@@ -344,14 +351,19 @@ public sealed partial class MainWindowViewModel
         {
             runspace.SelectWatchIfShown(request.Entry);
         }
-        if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
+        if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace) ||
+            mode == DebuggerWatchEvaluationMode.Explicit && (runspace.IsPausedWatchActive || runspace.PendingDebuggerCommand is not null))
         {
-            return;
+            return false;
         }
 
         var inDebugger = context.Source == DebuggerWatchEvaluationSource.DebuggerFrame;
         DebuggerWatchResult? result;
         using var cancellation = new CancellationTokenSource();
+        var interruptible = inDebugger && mode == DebuggerWatchEvaluationMode.Explicit && runspace.Session.SupportsPausedWatchInterruption &&
+            runspace.CurrentDebuggerStop is { StopId: > 0, IsAttachedRunspace: false } stop &&
+            stop.CallStack.Any(frame => frame.Index == context.FrameIndex && !frame.IsHostInfrastructure && frame.HasVerifiedLocalScope)
+                ? new RunspaceTabViewModel.ActiveWatchEvaluation(context.StopId) : null;
         request.Entry.ActiveWatchEvaluations.Add(cancellation);
         try
         {
@@ -361,8 +373,18 @@ public sealed partial class MainWindowViewModel
                 {
                     runspace.InvalidateDebuggerCommandContext();
                 }
-                result = await runspace.Session.TryEvaluatePausedWatchAsync(context.StopId, request.Expression, context.FrameIndex,
-                    mode, cancellation.Token);
+                if (interruptible is not null)
+                {
+                    runspace.PausedWatchEvaluation = interruptible;
+                    SetWatchStatus(runspace, "Evaluating Watch. Script remains paused.");
+                    result = await runspace.Session.TryEvaluateInterruptibleWatchAsync(context.StopId, request.Expression, context.FrameIndex,
+                        interruptible.Id, cancellation.Token);
+                }
+                else
+                {
+                    result = await runspace.Session.TryEvaluatePausedWatchAsync(context.StopId, request.Expression, context.FrameIndex,
+                        mode, cancellation.Token);
+                }
             }
             else
             {
@@ -372,7 +394,7 @@ public sealed partial class MainWindowViewModel
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            return;
+            return interruptible?.InterruptAccepted == true;
         }
         catch (InvalidOperationException exception) when (inDebugger)
         {
@@ -382,17 +404,21 @@ public sealed partial class MainWindowViewModel
         finally
         {
             request.Entry.ActiveWatchEvaluations.Remove(cancellation);
+            if (interruptible is not null && ReferenceEquals(runspace.PausedWatchEvaluation, interruptible))
+            {
+                runspace.PausedWatchEvaluation = null;
+            }
         }
 
         if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
         {
-            return;
+            return result?.WasCanceled == true;
         }
 
         if (result is null)
         {
             DeferWatchEvaluation(runspace, request.Entry);
-            return;
+            return false;
         }
 
         if (!inDebugger && result.Errors.Count == 0)
@@ -407,9 +433,43 @@ public sealed partial class MainWindowViewModel
         {
             UpdateInspectorFromWatchEntry(runspace);
         }
-        if (status is not null && runspace.EditingWatchEntry is null)
+        if (result.WasCanceled)
+        {
+            SetWatchStatus(runspace, "Watch evaluation canceled. Script remains paused.");
+        }
+        else if (status is not null && runspace.EditingWatchEntry is null)
         {
             SetWatchStatus(runspace, $"{status}: {request.Expression}");
+        }
+        return result.WasCanceled;
+    }
+
+    internal async Task InterruptPausedWatchAsync()
+    {
+        if (SelectedRunspace is not { CanInterruptPausedWatch: true, PausedWatchEvaluation: { } evaluation } runspace)
+        {
+            return;
+        }
+
+        evaluation.InterruptPending = true;
+        runspace.NotifyWatchInterruptionChanged();
+        SetWatchStatus(runspace, "Requesting Watch cancellation...");
+        var accepted = false;
+        try
+        {
+            accepted = await runspace.Session.TryInterruptPausedWatchAsync(evaluation.StopId, evaluation.Id);
+        }
+        catch (Exception)
+        {
+            // A completed or disposed debugger is no longer interruptible.
+        }
+        if (!_isDisposing && ReferenceEquals(runspace.PausedWatchEvaluation, evaluation))
+        {
+            evaluation.InterruptPending = false;
+            evaluation.InterruptAccepted = accepted;
+            runspace.NotifyWatchInterruptionChanged();
+            SetWatchStatus(runspace, accepted ? "Watch cancellation requested. Waiting for Eval to return." :
+                "This part of Watch evaluation cannot be interrupted.");
         }
     }
 

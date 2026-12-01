@@ -1,22 +1,11 @@
 using System.Management.Automation;
 using PowerShellAnalyzer.Application.Models;
-using NativePowerShell = System.Management.Automation.PowerShell;
 
 namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
     private static readonly OwnedDebuggerWatchValue CanceledOwnedWatch = new("Evaluation canceled.", OwnedDebuggerWatchValueKind.Canceled);
-
-    internal sealed class OwnedWatchEvaluation(long stopId, Guid id)
-    {
-        internal long StopId { get; } = stopId;
-        internal Guid Id { get; } = id;
-        internal bool Started { get; set; }
-        internal bool InterruptRequested { get; set; }
-        internal bool CommandReturned { get; set; }
-        internal string? CommandText { get; set; }
-    }
 
     // Published/cleared under _debugSync, read by the stopped callback. Live slots never leave the stopped session.
     private Dictionary<int, PSVariable[]>? _ownedWatchScopes;
@@ -34,7 +23,7 @@ public sealed partial class PowerShellSession
         var explicitEvaluation = mode == DebuggerWatchEvaluationMode.Explicit;
         var parsed = explicitEvaluation ? null :
             await Task.Run(() => AutomaticWatchExpression.Parse(expression), token).ConfigureAwait(false);
-        var evaluation = explicitEvaluation ? new OwnedWatchEvaluation(stopId, evaluationId) : null;
+        var evaluation = explicitEvaluation ? new NativePausedWatchEvaluation(stopId, evaluationId) : null;
 
         DebuggerRequest<OwnedDebuggerWatchValue?> request;
         lock (_debugSync)
@@ -93,7 +82,7 @@ public sealed partial class PowerShellSession
             try
             {
                 var result = explicitEvaluation
-                    ? EvaluatePausedWatchWhileStopped(expression, frameIndex, TrackCommand)
+                    ? EvaluatePausedWatchWhileStopped(expression, frameIndex, script => TrackWatchCommand(evaluation!, script))
                     : RunPrivateInspectorOperation(() => AutomaticWatchExpression.Read(parsed, ReadVariable));
                 lock (_debugSync)
                 {
@@ -121,16 +110,6 @@ public sealed partial class PowerShellSession
             }
         }
 
-        bool TrackCommand(string? script)
-        {
-            lock (_debugSync)
-            {
-                evaluation!.CommandText = script;
-                evaluation.CommandReturned = script is null;
-                return evaluation.InterruptRequested;
-            }
-        }
-
         static string Bound(string text) => text.Length <= OwnedDebuggerWatchValue.TextLimit
             ? text : string.Concat(text.AsSpan(0, OwnedDebuggerWatchValue.TextLimit - 3), "...");
 
@@ -152,69 +131,6 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private async Task<bool> TryInterruptOwnedWatchAsync(OwnedDebugLease lease, long stopId, Guid evaluationId)
-    {
-        if (evaluationId == Guid.Empty)
-        {
-            return false;
-        }
-
-        NativePowerShell? command = null;
-        // Admission can race the SDK publishing its nested pipeline. Wait only for
-        // the named operation, and never wait under the lock used by its stopped thread.
-        for (var attempt = 0; attempt < 25; attempt++)
-        {
-            OwnedWatchEvaluation evaluation;
-            string? script;
-            lock (_debugSync)
-            {
-                if (FindCurrentEvaluation() is not { } current)
-                {
-                    return false;
-                }
-                evaluation = current;
-                if (!evaluation.Started)
-                {
-                    evaluation.InterruptRequested = true;
-                    return true;
-                }
-                script = evaluation.CommandText;
-            }
-
-            if (script is not null && OwnedDebuggerNativeContext.GetRunningLocalCommand(_runspace, script) is { } exact)
-            {
-                lock (_debugSync)
-                {
-                    if (!ReferenceEquals(FindCurrentEvaluation(), evaluation) || !ReferenceEquals(evaluation.CommandText, script))
-                    {
-                        return false;
-                    }
-                    command = exact;
-                    evaluation.InterruptRequested = true;
-                }
-                break;
-            }
-
-            await Task.Delay(10).ConfigureAwait(false);
-        }
-
-        if (command is null)
-        {
-            return false;
-        }
-        try
-        {
-            command.BeginStop(null, null);
-        }
-        catch (InvalidOperationException)
-        {
-            // The exact instance finished on its own during the handoff; it is not reused.
-        }
-        return true;
-
-        OwnedWatchEvaluation? FindCurrentEvaluation() => OwnsRunningInvocation(lease) &&
-            _debugResumeSource?.Task.IsCompleted == false && _completionDebugStop?.StopId == stopId && _attachedStopDebugger is null &&
-            lease.Invocation.WatchEvaluation is { InterruptRequested: false, CommandReturned: false } evaluation &&
-            evaluation.Id == evaluationId && evaluation.StopId == stopId ? evaluation : null;
-    }
+    private Task<bool> TryInterruptOwnedWatchAsync(OwnedDebugLease lease, long stopId, Guid evaluationId) =>
+        InterruptWatchCommandAsync(stopId, evaluationId, () => OwnsRunningInvocation(lease) ? lease.Invocation.WatchEvaluation : null);
 }

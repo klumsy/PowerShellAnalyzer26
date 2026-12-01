@@ -33,6 +33,9 @@ public sealed class RunspaceAttachIntegrationTests
 
             var stop = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
             Assert.True(stop.IsAttachedRunspace);
+            var watchId = Guid.NewGuid();
+            Assert.Null(await controller.TryEvaluateInterruptibleWatchAsync(stop.StopId, "42", stop.ActiveFrameIndex, watchId, token));
+            Assert.False(await controller.TryInterruptPausedWatchAsync(stop.StopId, watchId));
             Assert.False(await controller.TryStopDebugLaunchAsync(launchId, token));
             Assert.True(child.IsAttached);
             Assert.False(child.TailGate.HasEntered);

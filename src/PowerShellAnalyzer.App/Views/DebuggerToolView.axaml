@@ -429,7 +429,13 @@
                           Command="{Binding EvaluateWatchExpressionCommand}"/>
                   <Button Classes="workbench toolbar debugger-action"
                           Content="{Binding SelectedRunspace.WatchNowActionText}"
+                          IsVisible="{Binding !SelectedRunspace.IsPausedWatchActive}"
                           Command="{Binding EvaluateWatchNowCommand}"/>
+                  <Button x:Name="CancelWatchEvaluationButton" Classes="workbench toolbar debugger-action"
+                          Content="Cancel Eval" AutomationProperties.Name="Cancel watch evaluation"
+                          ToolTip.Tip="Cancel Watch evaluation without resuming the script. Changes already made are not undone."
+                          IsVisible="{Binding SelectedRunspace.IsPausedWatchActive}"
+                          IsEnabled="{Binding SelectedRunspace.CanInterruptPausedWatch}" Click="OnCancelWatchEvaluationClick"/>
                   <Button Classes="workbench toolbar debugger-action"
                           Content="Refresh All"
                           AutomationProperties.Name="Refresh all watches"

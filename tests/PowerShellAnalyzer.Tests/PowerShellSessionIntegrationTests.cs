@@ -1199,6 +1199,59 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
+    public async Task WorkbenchWatchAndDebugConsoleCannotReserveTheSameNativeStop()
+    {
+        await using var session = new PowerShellSession("interruptible-workbench-watch");
+        var token = TestContext.Current.CancellationToken;
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        session.NativeRunspace.SessionStateProxy.SetVariable("WatchGateStarted", started);
+        session.NativeRunspace.SessionStateProxy.SetVariable("WatchGateRelease", release);
+        var path = TestPaths.GetFixturePath("debug-script.ps1");
+        var escaped = path.Replace("'", "''", StringComparison.Ordinal);
+        Assert.NotNull(await session.ToggleLineBreakpointAsync(path, 6, cancellationToken: token));
+        var reader = await session.ExecuteAsync(new ExecutionRequest($"& '{escaped}'", ExecutionKind.File, path, path), token);
+        var stop = Assert.IsType<DebuggerStoppedEvent>(await ReadUntilAsync(reader,
+            static item => item is DebuggerStoppedEvent, TimeSpan.FromSeconds(5))).StopInfo;
+        const string gate = "$global:WatchGateStarted.Set(); [void]$global:WatchGateRelease.Wait(8000); 24";
+        var console = session.ExecuteDebuggerCommandAsync(gate, cancellationToken: token);
+        try
+        {
+            Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), token), token));
+            Assert.Null(await session.TryEvaluateInterruptibleWatchAsync(stop.StopId, "42", stop.ActiveFrameIndex, Guid.NewGuid(), token));
+        }
+        finally
+        {
+            release.Set();
+        }
+        Assert.Empty((await console).Errors);
+
+        started.Reset();
+        release.Reset();
+        var evaluationId = Guid.NewGuid();
+        var watch = session.TryEvaluateInterruptibleWatchAsync(stop.StopId, "$(" + gate + ")", stop.ActiveFrameIndex, evaluationId, token);
+        try
+        {
+            Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), token), token));
+            Assert.False(await session.TryExecuteDebuggerCommandAsync(new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId,
+                stop.ActiveFrameIndex, "continue"), token));
+            Assert.True(await session.TryInterruptPausedWatchAsync(stop.StopId, evaluationId));
+            Assert.False(watch.IsCompleted);
+            Assert.False(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, stop.StopId, token));
+        }
+        finally
+        {
+            release.Set();
+        }
+        Assert.True((await watch)?.WasCanceled);
+        Assert.False(await session.TryInterruptPausedWatchAsync(stop.StopId, evaluationId));
+        var next = await session.TryEvaluateInterruptibleWatchAsync(stop.StopId, "11 * 2", stop.ActiveFrameIndex, Guid.NewGuid(), token);
+        Assert.Equal(22, Assert.Single(next!.OutputObjects));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, stop.StopId, token));
+        await ReadRemainingAsync(reader);
+    }
+
+    [Fact]
     public async Task PausedWatchStreamsStayPrivateAndDebuggerConsoleStillPublishes()
     {
         await using var session = new PowerShellSession("integration-paused-watch-isolation");
