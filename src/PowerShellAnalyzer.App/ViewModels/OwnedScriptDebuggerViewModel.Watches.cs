@@ -54,7 +54,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         get => _selectedWatch;
         set
         {
-            if ((value is null || Watches.Contains(value)) && SetProperty(ref _selectedWatch, value))
+            if ((value is null || VisibleWatches.Contains(value)) && SetProperty(ref _selectedWatch, value))
             {
                 CancelWatchEdit();
                 NotifyWatchActions();
@@ -102,7 +102,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
             RefreshWatchRow(row, GetWatchContext());
         }
 
-        SelectedWatch = row;
+        RevealAddedOrEditedWatch(row);
         WatchExpression = string.Empty;
         NotifyWatchActions();
     }
@@ -151,6 +151,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
             RefreshWatchRow(row, GetWatchContext());
         }
         CancelWatchEdit();
+        RevealAddedOrEditedWatch(row);
     }
 
     internal void CancelWatchEdit()
@@ -230,8 +231,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         }
 
         IsWatchPaneOpen = true;
-        SelectedWatch = row;
-        NotifyWatchActions();
+        RevealAddedOrEditedWatch(row);
         return row;
     }
 
@@ -260,12 +260,12 @@ public sealed partial class OwnedScriptDebuggerViewModel
             return;
         }
 
-        var position = Watches.IndexOf(row);
+        var position = Array.IndexOf(VisibleWatches.ToArray(), row);
         row.RetireRead();
         SelectedWatch = null;
         Watches.Remove(row);
-        SelectedWatch = Watches.Count == 0 ? null : Watches[Math.Min(position, Watches.Count - 1)];
-        NotifyWatchActions();
+        ProjectVisibleWatches();
+        SelectedWatch = VisibleWatches.Count == 0 ? null : VisibleWatches[Math.Clamp(position, 0, VisibleWatches.Count - 1)];
     }
 
     internal void ToggleWatchPin()
@@ -273,7 +273,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         if (SelectedWatch is { } row)
         {
             row.TogglePin();
-            NotifyWatchActions();
+            ProjectVisibleWatches();
         }
     }
 

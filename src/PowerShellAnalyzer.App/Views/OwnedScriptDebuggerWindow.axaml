@@ -20,6 +20,8 @@
     <StreamGeometry x:Key="OwnedDebugRunToCursorIcon">M1,2 L7,6 1,10 Z M8,1 H11 V2.5 H9.75 V9.5 H11 V11 H8 V9.5 H8.5 V2.5 H8 Z</StreamGeometry>
     <StreamGeometry x:Key="OwnedDebugFullSourceIcon">M1,1 H5 V2.5 H2.5 V5 H1 Z M11,1 H15 V5 H13.5 V2.5 H11 Z M1,11 H2.5 V13.5 H5 V15 H1 Z M13.5,11 H15 V15 H11 V13.5 H13.5 Z M5,5 H11 V6.5 H5 Z M5,9 H11 V10.5 H5 Z</StreamGeometry>
     <StreamGeometry x:Key="OwnedDebugExcerptIcon">M1,3 H4 V1 H5.5 V5 H1 Z M11,1 H12.5 V3 H15 V5 H11 Z M1,11 H5.5 V15 H4 V13 H1 Z M11,11 H15 V13 H12.5 V15 H11 Z M5,7 H11 V9 H5 Z</StreamGeometry>
+    <StreamGeometry x:Key="OwnedDebugWatchFilterIcon">M7,1 A6,6 0 1 0 10.5,11.9 L14,15 L15,14 L11.8,10.6 A6,6 0 0 0 7,1 Z M7,2.5 A4.5,4.5 0 1 1 7,11.5 A4.5,4.5 0 0 1 7,2.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="OwnedDebugWatchPinIcon">M3,1 H9 V2.5 H8 V5 L10,7 V8 H6.75 V11 L6,12 L5.25,11 V8 H2 V7 L4,5 V2.5 H3 Z</StreamGeometry>
     <Flyout x:Key="OwnedDebugLocalValueFlyout" Placement="TopEdgeAlignedRight">
       <StackPanel x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Width="320" Spacing="4">
         <TextBlock Text="Captured Local Value" FontSize="14" FontWeight="SemiBold"/>
@@ -544,11 +546,24 @@
                         Classes.active="{Binding IsWatchPaneOpen}" Click="OnShowWatchClick" Content="Watch"
                         AutomationProperties.Name="Show Watch"/>
               </StackPanel>
-              <Button Grid.Column="1" x:Name="OwnedDebugEvaluateAllWatches" Classes="workbench toolbar"
-                      Content="Eval All" Padding="5,1" IsVisible="{Binding IsWatchPaneOpen}"
-                      IsEnabled="{Binding CanEvaluateAllWatches}" Click="OnEvaluateAllWatchesClick"
-                      AutomationProperties.Name="Evaluate all enabled watches"
-                      ToolTip.Tip="Run each enabled watch in order in the selected paused frame. Expressions can change state."/>
+              <StackPanel Grid.Column="1" x:Name="OwnedDebugWatchTools" Orientation="Horizontal" Spacing="3"
+                          IsVisible="{Binding IsWatchPaneOpen}">
+                <ToggleButton x:Name="OwnedDebugWatchFilterToggle" Classes="workbench toolbar" Padding="5,2"
+                              IsChecked="{Binding IsWatchFilterOpen, Mode=TwoWay}" IsEnabled="{Binding !IsEditingWatch}"
+                              Click="OnWatchFilterToggleClick" AutomationProperties.Name="Filter watch expressions"
+                              ToolTip.Tip="Filter watch expressions (Ctrl/Cmd+F).">
+                  <PathIcon Data="{StaticResource OwnedDebugWatchFilterIcon}" Width="12" Height="12"/>
+                </ToggleButton>
+                <ToggleButton x:Name="OwnedDebugPinnedOnlyToggle" Classes="workbench toolbar" Padding="5,2"
+                              IsChecked="{Binding ShowPinnedWatchesOnly, Mode=TwoWay}" IsEnabled="{Binding !IsEditingWatch}"
+                              AutomationProperties.Name="Show pinned watches only" ToolTip.Tip="Show pinned watches only.">
+                  <PathIcon Data="{StaticResource OwnedDebugWatchPinIcon}" Width="12" Height="12"/>
+                </ToggleButton>
+                <Button x:Name="OwnedDebugEvaluateAllWatches" Classes="workbench toolbar" Content="Eval All" Padding="5,1"
+                        IsEnabled="{Binding CanEvaluateAllWatches}" Click="OnEvaluateAllWatchesClick"
+                        AutomationProperties.Name="Evaluate all enabled watches"
+                        ToolTip.Tip="Run every enabled watch, including filtered-out rows, in order in the selected paused frame. Expressions can change state."/>
+              </StackPanel>
             </Grid>
             <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding !IsWatchPaneOpen}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4" Margin="6,2,4,2">
@@ -592,7 +607,7 @@
               </DataGrid.Columns>
             </DataGrid>
             </Grid>
-            <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsWatchPaneOpen}">
+            <Grid Grid.Row="1" x:Name="OwnedDebugWatchPane" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsWatchPaneOpen}">
               <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="3" Margin="5,2,5,3">
                 <TextBox x:Name="OwnedDebugWatchExpression" Classes="workbench-input" MinWidth="0" FontSize="11" Padding="5,2"
                          MaxLength="{x:Static models:OwnedDebuggerWatchValue.ExpressionLimit}"
@@ -616,11 +631,20 @@
                   <PathIcon Width="9" Height="9" Data="M2,1 L5,4 L8,1 L9,2 L6,5 L9,8 L8,9 L5,6 L2,9 L1,8 L4,5 L1,2 Z"/>
                 </Button>
               </Grid>
-              <TextBlock Grid.Row="1" Margin="8,0,8,4" FontSize="10" Foreground="#A2B5CC"
-                         Text="{Binding WatchAvailability}" ToolTip.Tip="{Binding WatchAvailability}"
-                         TextTrimming="CharacterEllipsis" MaxLines="1" AutomationProperties.LiveSetting="Polite"/>
-              <DataGrid Grid.Row="2" x:Name="OwnedDebugWatches" Classes="compact-grid owned-trace"
-                        ItemsSource="{Binding Watches}" SelectedItem="{Binding SelectedWatch, Mode=TwoWay}"
+              <TextBox Grid.Row="1" x:Name="OwnedDebugWatchFilterInput" Classes="workbench-input" Margin="5,0,5,3"
+                       FontSize="11" Padding="5,2" Text="{Binding WatchFilterText, Mode=TwoWay}"
+                       IsVisible="{Binding IsWatchFilterOpen}" IsEnabled="{Binding !IsEditingWatch}"
+                       PlaceholderText="Filter expressions" AutomationProperties.Name="Filter watch expressions"
+                       AutomationProperties.HelpText="Down focuses a match. Escape clears or closes the filter."/>
+              <Grid Grid.Row="2" Margin="8,0,8,4" ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                <TextBlock FontSize="10" Foreground="#A2B5CC" Text="{Binding WatchAvailability}"
+                           ToolTip.Tip="{Binding WatchAvailability}" TextTrimming="CharacterEllipsis"
+                           MaxLines="1" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Grid.Column="1" x:Name="OwnedDebugWatchFilterCount" FontSize="10" Foreground="#A2B5CC"
+                           Text="{Binding WatchFilterCount}" IsVisible="{Binding IsWatchFiltered}" AutomationProperties.LiveSetting="Polite"/>
+              </Grid>
+              <DataGrid Grid.Row="3" x:Name="OwnedDebugWatches" Classes="compact-grid owned-trace"
+                        SelectionChanged="OnOwnedWatchSelectionChanged"
                         IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
                         CanUserSortColumns="False" AutomationProperties.Name="Private debugger watches"
                         AutomationProperties.HelpText="Enter shows the captured value. F2 edits the expression. Shift+F10 opens the row menu to enable or disable a watch. Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
@@ -630,7 +654,7 @@
                       <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+WatchRow">
                         <PathIcon Width="9" Height="10" Foreground="#F4C97A" HorizontalAlignment="Center" VerticalAlignment="Center"
                                   IsVisible="{Binding IsPinned}" AutomationProperties.Name="Pinned"
-                                  Data="M3,1 H9 V2.5 H8 V5 L10,7 V8 H6.75 V11 L6,12 L5.25,11 V8 H2 V7 L4,5 V2.5 H3 Z"/>
+                                  Data="{StaticResource OwnedDebugWatchPinIcon}"/>
                       </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                   </DataGridTemplateColumn>
@@ -650,6 +674,9 @@
                   <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+WatchRow" Header="State" Width="74" Binding="{Binding State}"/>
                 </DataGrid.Columns>
               </DataGrid>
+              <TextBlock Grid.Row="3" x:Name="OwnedDebugWatchNoMatches" Margin="8,26,8,0" VerticalAlignment="Center"
+                         IsVisible="{Binding HasNoMatchingWatches}" IsHitTestVisible="False" TextWrapping="Wrap"
+                         Text="No watches match the current filters." Foreground="#A2B5CC" FontSize="11"/>
             </Grid>
           </Grid>
         </Border>

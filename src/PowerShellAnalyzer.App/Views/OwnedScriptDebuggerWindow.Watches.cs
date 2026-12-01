@@ -5,15 +5,51 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class OwnedScriptDebuggerWindow
 {
+    private bool _bindingOwnedWatches;
+
+    private void BindOwnedWatches()
+    {
+        // DataGrid resets selection on ItemsSource replacement; the filtered selection belongs to the model.
+        _bindingOwnedWatches = true;
+        try
+        {
+            var rows = _debuggerOwner?.VisibleWatches;
+            if (!ReferenceEquals(OwnedDebugWatches.ItemsSource, rows))
+            {
+                OwnedDebugWatches.ItemsSource = rows;
+            }
+            var selected = _debuggerOwner?.SelectedWatch;
+            if (!ReferenceEquals(OwnedDebugWatches.SelectedItem, selected))
+            {
+                OwnedDebugWatches.SelectedItem = selected;
+            }
+        }
+        finally
+        {
+            _bindingOwnedWatches = false;
+        }
+    }
+
+    private void OnOwnedWatchSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_bindingOwnedWatches && _debuggerOwner is { IsWatchPaneOpen: true } owner &&
+            ReferenceEquals(e.Source, OwnedDebugWatches) && ReferenceEquals(OwnedDebugWatches.ItemsSource, owner.VisibleWatches))
+        {
+            owner.SelectedWatch = OwnedDebugWatches.SelectedItem as OwnedScriptDebuggerViewModel.WatchRow;
+        }
+    }
+
     private void ConfigureOwnedWatches()
     {
         OwnedDebugWatchExpression.AddHandler(KeyDownEvent, OnWatchExpressionKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugWatches.AddHandler(KeyDownEvent, OnWatchGridKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnOwnedWatchFilterKeyDown, RoutingStrategies.Tunnel);
         ConfigureWatchRowMenu(OwnedDebugWatches, locals: false);
         ConfigureWatchRowMenu(OwnedDebugLocals, locals: true);
     }
@@ -39,6 +75,63 @@ public partial class OwnedScriptDebuggerWindow
     private void OnCancelWatchEditClick(object? sender, RoutedEventArgs e) => CancelWatchEdit();
     private void OnPinWatchClick(object? sender, RoutedEventArgs e) => _debuggerOwner?.ToggleWatchPin();
     private void OnRemoveWatchClick(object? sender, RoutedEventArgs e) => _debuggerOwner?.RemoveSelectedWatch();
+
+    private void OnWatchFilterToggleClick(object? sender, RoutedEventArgs e)
+    {
+        if (_debuggerOwner is { IsWatchFilterOpen: true })
+        {
+            FocusWatchFilter();
+        }
+    }
+
+    private void OnOwnedWatchFilterKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || _debuggerOwner is not { IsWatchPaneOpen: true, IsEditingWatch: false } owner)
+        {
+            return;
+        }
+
+        if (e.Key == Key.F && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta &&
+            (OwnedDebugWatchPane.IsKeyboardFocusWithin || OwnedDebugWatchTools.IsKeyboardFocusWithin))
+        {
+            owner.IsWatchFilterOpen = true;
+            e.Handled = FocusWatchFilter();
+        }
+        else if (OwnedDebugWatchFilterInput.IsFocused && e.KeyModifiers == KeyModifiers.None)
+        {
+            if (e.Key == Key.Escape)
+            {
+                if (owner.WatchFilterText.Length > 0)
+                {
+                    owner.WatchFilterText = string.Empty;
+                }
+                else
+                {
+                    owner.IsWatchFilterOpen = false;
+                    OwnedDebugWatchFilterToggle.Focus(NavigationMethod.Tab);
+                }
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Down &&
+                (owner.SelectedWatch ?? owner.VisibleWatches.FirstOrDefault()) is { } selected &&
+                OwnedDebugWatches.Focus(NavigationMethod.Tab))
+            {
+                owner.SelectedWatch = selected;
+                OwnedDebugWatches.ScrollIntoView(selected, column: null);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private bool FocusWatchFilter()
+    {
+        if (!OwnedDebugWatchFilterInput.Focus(NavigationMethod.Tab))
+        {
+            return false;
+        }
+        OwnedDebugWatchFilterInput.SelectAll();
+        return true;
+    }
 
     private async void OnEvaluateAllWatchesClick(object? sender, RoutedEventArgs e)
     {

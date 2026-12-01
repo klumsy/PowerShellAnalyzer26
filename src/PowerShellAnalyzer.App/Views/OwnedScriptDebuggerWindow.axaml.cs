@@ -86,6 +86,11 @@ public partial class OwnedScriptDebuggerWindow : Window
         {
             BindOwnedTraceHits();
         }
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(OwnedScriptDebuggerViewModel.VisibleWatches)
+            or nameof(OwnedScriptDebuggerViewModel.SelectedWatch))
+        {
+            BindOwnedWatches();
+        }
 
         SyncOwnedLocalValue();
         SyncOwnedWatchValue();
