@@ -41,7 +41,18 @@ internal static class DotSourcedDefinitionResolver
             NormalizeLocalPath(caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) ||
-            ParseScript(caller.Text, out var tokens, out var errors) is not { EndBlock.Statements: { } statements } script ||
+            ParseScript(caller.Text, out var tokens, out var errors) is not { } script ||
+            script.Find(node => node is CommandAst { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst pipeline } candidate &&
+                candidate.CommandElements[0] is StringConstantExpressionAst
+                    { StringConstantType: StringConstantType.BareWord } word &&
+                word.Extent.StartOffset <= caret && caret <= candidate.Extent.EndOffset &&
+                ReferenceEquals(GetDirectCommand(pipeline), candidate), searchNestedScriptBlocks: true) is not CommandAst command ||
+            command.CommandElements[0] is not StringConstantExpressionAst name ||
+            name.Value != name.Extent.Text || !CommandSignatureContext.IsCommandName(name.Value) || name.Value.Contains('\\') ||
+            EditorDraftScope.FindInvocationScope(script, command, tokens, errors) is not
+                { EndBlock: { Traps: null or { Count: 0 }, Statements: { } statements } block } scope ||
+            !ReferenceEquals(command.Parent?.Parent, block) ||
+            (!ReferenceEquals(scope, script) && !IsOrdinaryFunctionPrologue(scope, cancellationToken)) ||
             ReadImports(workspace, callerPath, statements, cancellationToken) is not { Count: > 0 } imports)
         {
             return null;
@@ -52,7 +63,7 @@ internal static class DotSourcedDefinitionResolver
         while (useIndex < statements.Count && statements[useIndex] is FunctionDefinitionAst definition)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (ReadDeclaration(script, definition, tokens, errors) is null)
+            if (ReadDeclaration(scope, definition, tokens, errors) is null)
             {
                 return null;
             }
@@ -60,16 +71,31 @@ internal static class DotSourcedDefinitionResolver
             useIndex++;
         }
 
-        if (useIndex == statements.Count ||
-            GetDirectCommand(statements[useIndex]) is not { InvocationOperator: TokenKind.Unknown } command ||
-            command.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
-            name.Value != name.Extent.Text || !CommandSignatureContext.IsCommandName(name.Value) || name.Value.Contains('\\') ||
-            caret < name.Extent.StartOffset || caret > command.Extent.EndOffset)
+        if (useIndex == statements.Count || !ReferenceEquals(GetDirectCommand(statements[useIndex]), command))
         {
             return null;
         }
 
         return new(workspace, callerPath, imports, script, tokens, command, name, localNames);
+    }
+
+    private static bool IsOrdinaryFunctionPrologue(ScriptBlockAst scope, CancellationToken cancellationToken)
+    {
+        // Only this body's own leading imports are known. Neither invocation order in the
+        // parent nor the runspace that will eventually call the function establishes a scope.
+        if (scope is not
+            {
+                Parent: FunctionDefinitionAst owner,
+                UsingStatements.Count: 0, BeginBlock: null, ProcessBlock: null, CleanBlock: null
+            })
+        {
+            return false;
+        }
+
+        var parameters = scope.ParamBlock?.Parameters ?? owner.Parameters;
+        return parameters?.Any(parameter => parameter.Name.VariablePath.UserPath.Equals(
+                "PSScriptRoot", StringComparison.OrdinalIgnoreCase)) != true &&
+            DraftFunctionSignature.Read(owner, cancellationToken) is not null;
     }
 
     internal static HelperGraph? ReadGraph(CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots,

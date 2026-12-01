@@ -65,7 +65,7 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
         element is VariableExpressionAst { Splatted: true } or CommandParameterAst { ParameterName: "-" or "--" } or
             StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" });
 
-    private static ScriptBlockAst? FindInvocationScope(ScriptBlockAst script, CommandAst command,
+    internal static ScriptBlockAst? FindInvocationScope(ScriptBlockAst script, CommandAst command,
         Token[] tokens, ParseError[] errors)
     {
         Ast child = command;

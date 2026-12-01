@@ -13,13 +13,14 @@ public sealed class DotSourcedDefinitionTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Theory]
-    [InlineData(Import)]
-    [InlineData(". \"${PSScriptRoot}/Helpers.ps1\"\r\n")]
-    public async Task ResolvesOnlyTheOpenDirtySnapshotWithoutImportingOrRunningIt(string prologue)
+    [InlineData(Import, "")]
+    [InlineData(". \"${PSScriptRoot}/Helpers.ps1\"\r\n", "")]
+    [InlineData("function Invoke-Nested {\n" + Import, "\n}")]
+    public async Task ResolvesOnlyTheOpenDirtySnapshotWithoutImportingOrRunningIt(string prologue, string tail)
     {
         using var files = new DotSourcedDefinitionFiles();
         await using var session = new PowerShellSession("dot-sourced-definition");
-        var request = files.Request(prologue + Call);
+        var request = files.Request(prologue + Call + tail);
         var result = Assert.IsType<DotSourcedDefinitionLocation>(await session.GetDotSourcedDefinitionAsync(request, Token));
         Assert.Same(request.OpenScripts[0], result.Target);
         Assert.Equal(7, result.Target.Revision);
@@ -42,7 +43,9 @@ public sealed class DotSourcedDefinitionTests
     [InlineData(". \"$PSScriptRoot/Helpers.ps1\" -Switch\n" + Call)]
     [InlineData(". \"$PSScriptRoot/Helpers.ps1\" > out.txt\n" + Call)]
     [InlineData("if ($true) {\n" + Import + "}\n" + Call)]
-    [InlineData("function Invoke-Nested {\n" + Import + Call + "\n}")]
+    [InlineData(Import + "function Invoke-Nested {\n" + Call + "\n}")]
+    [InlineData("function Invoke-Nested {\nparam($PSScriptRoot)\n" + Import + Call + "\n}")]
+    [InlineData("function Invoke-Nested {\n" + Import + "function Get-WorkspaceWidget {}\n" + Call + "\n}")]
     [InlineData(Import + "if ($true) { " + Call + " }")]
     [InlineData(Import + Call + " | Out-Null")]
     [InlineData(Import + "Set-Alias Get-WorkspaceWidget Get-Item\n" + Call)]

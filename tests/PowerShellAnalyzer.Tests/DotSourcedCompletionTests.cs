@@ -16,6 +16,8 @@ public sealed class DotSourcedCompletionTests
     [InlineData(Import + "Get-WorkspaceW^Typo -Name demo # keep", "Get-WorkspaceWTypo", "Get-WorkspaceWidget", CompletionKind.Command)]
     [InlineData(BracedImport + "Get-WorkspaceWidget -Na^Typo demo # keep", "-NaTypo", "-Name", CompletionKind.ParameterName)]
     [InlineData(Import + "Get-WorkspaceWidget -Name used -N^", "-N", "-Note", CompletionKind.ParameterName)]
+    [InlineData("function Invoke-Inventory {\n" + Import + "Get-WorkspaceW^Typo -Name demo # keep\n}", "Get-WorkspaceWTypo", "Get-WorkspaceWidget", CompletionKind.Command)]
+    [InlineData("function Invoke-Inventory {\n  param([string]$Group = 'default')\n" + BracedImport + "Get-WorkspaceWidget -Na^Typo demo # keep\n}", "-NaTypo", "-Name", CompletionKind.ParameterName)]
     public async Task OpenSnapshotSuppliesNamesAndParametersAtTheWholeCallerTokenSpan(
         string marked, string replaced, string expected, CompletionKind kind)
     {
@@ -37,6 +39,24 @@ public sealed class DotSourcedCompletionTests
         Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(
             "Get-WorkspaceWidget", CommandTypes.Function, nameIsPattern: false));
         Assert.False(File.Exists(files.ExecutedMarker));
+    }
+
+    [Fact]
+    public async Task PowerShellResolvesTheFunctionScriptsOwnHelperFromAnUnrelatedCaller()
+    {
+        using var files = new DotSourcedDefinitionFiles();
+        await File.WriteAllTextAsync(files.Helper, "function Get-WorkspaceWidget { param([string]$Name) $Name }", Token);
+        await File.WriteAllTextAsync(files.Main,
+            "function Invoke-Outer {\nfunction Invoke-Inventory {\n" + Import +
+            "Get-WorkspaceWidget -Name 'correct helper'\n}\nInvoke-Inventory\n}", Token);
+        var invoker = Path.Combine(files.Root, "Invoker.ps1");
+        var main = files.Main.Replace("'", "''", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(invoker,
+            $". '{main}'\nif ((Invoke-Outer) -cne 'correct helper') {{ throw 'Incorrect helper root' }}", Token);
+        var unrelated = files.Root.Replace("'", "''", StringComparison.Ordinal);
+        var invocation = invoker.Replace("'", "''", StringComparison.Ordinal);
+        await using var session = new PowerShellSession("dot-sourced-function-root");
+        await RunAsync(session, $"Set-Location -LiteralPath '{unrelated}'; & '{invocation}'");
     }
 
     [Fact]
@@ -93,6 +113,12 @@ public sealed class DotSourcedCompletionTests
     [InlineData(Import + "Get-WorkspaceWidget @splat -Na^")]
     [InlineData(Import + "Get-WorkspaceWidget -Name:^value")]
     [InlineData(Import + "Get-WorkspaceWidget -Name va^")]
+    [InlineData(Import + "function Invoke-Inventory { Get-WorkspaceW^ }")]
+    [InlineData("function Invoke-Inventory {\nparam($PSScriptRoot)\n" + Import + "Get-WorkspaceW^\n}")]
+    [InlineData("function Invoke-Inventory {\nparam($Input = $(Get-Location))\n" + Import + "Get-WorkspaceW^\n}")]
+    [InlineData("function Invoke-Inventory {\nprocess {\n" + Import + "Get-WorkspaceW^\n}\n}")]
+    [InlineData("function Invoke-Inventory {\n" + Import + "Set-Alias other Get-Item\nGet-WorkspaceW^\n}")]
+    [InlineData("function Invoke-Inventory {\n" + Import + "function Get-WorkspaceWidget { param($Own) }\nGet-WorkspaceWidget -Na^\n}")]
     public async Task UnsupportedCallerFormsLeaveNativeCompletionUntouched(string marked)
     {
         using var files = new DotSourcedDefinitionFiles();

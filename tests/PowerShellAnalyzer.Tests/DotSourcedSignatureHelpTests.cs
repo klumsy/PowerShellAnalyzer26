@@ -24,6 +24,8 @@ public sealed class DotSourcedSignatureHelpTests
     [InlineData(Import + "Get-WorkspaceWidget ^", "ByName", "Name")]
     [InlineData(BracedImport + "get-workspacewidget -Tit ^ # keep", "ByName", "Name")]
     [InlineData(Import + "Get-WorkspaceWidget -Id 10^", "ById", "Id")]
+    [InlineData("function Invoke-Inventory {\nparam([string]$Group = 'default')\n" + Import + "Get-WorkspaceWidget -Id ^ # keep\n}", "ById", "Id")]
+    [InlineData("function Invoke-Outer {\nfunction Invoke-Inventory {\n" + BracedImport + "Get-WorkspaceWidget -Tit ^ # keep\n}\n}", "ByName", "Name")]
     public async Task OpenSnapshotProvidesStaticSetsAndActiveParameter(string marked, string setName, string parameter)
     {
         using var files = new DotSourcedDefinitionFiles();
@@ -138,6 +140,9 @@ public sealed class DotSourcedSignatureHelpTests
     [InlineData(Import + "Get-WorkspaceWidget -- ^")]
     [InlineData(Import + "Get-WorkspaceWidget # ^")]
     [InlineData(Import + "Get-WorkspaceWidget\n^")]
+    [InlineData(Import + "function Invoke-Inventory { Get-WorkspaceWidget ^ }")]
+    [InlineData("function Invoke-Inventory {\nparam($PSScriptRoot)\n" + Import + "Get-WorkspaceWidget ^\n}")]
+    [InlineData("function Invoke-Inventory {\n" + Import + "function Get-WorkspaceWidget { param($Own) }\nGet-WorkspaceWidget ^\n}")]
     public async Task OnlyTheVerifiedDirectCallAndSupportedArgumentsCanUseTheSibling(string marked)
     {
         using var files = new DotSourcedDefinitionFiles();
