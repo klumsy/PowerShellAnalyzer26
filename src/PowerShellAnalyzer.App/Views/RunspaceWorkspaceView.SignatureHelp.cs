@@ -145,7 +145,7 @@ public partial class RunspaceWorkspaceView
             if (!IsCommandSignatureScopeCurrent(scope) || string.IsNullOrWhiteSpace(text) ||
                 refresh && (_commandSignatureAnchor is not { } anchor || anchor.Text != text || caret <= anchor.Start ||
                     CommandBox.SelectionStart != CommandBox.SelectionEnd ||
-                    ReplSignatureCard.DataContext is not CommandSignatureViewModel { IsDotNetMethod: true } &&
+                    ReplSignatureCard.DataContext is not CommandSignatureViewModel { IsMethodSignature: true } &&
                     !await Task.Run(() => PowerShellScriptParseService.CanParseGuardedEditorSource(text), request.Token)))
             {
                 return;

@@ -27,6 +27,7 @@ public sealed class CommandSignatureViewModel : ViewModelBase
 
     public string CommandName => _help.CommandName;
     public bool IsDotNetMethod => _help.IsDotNetMethod;
+    public bool IsMethodSignature => _help.IsMethodSignature;
 
     public bool IsRefreshing
     {
@@ -45,10 +46,11 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     {
         get
         {
-            if (IsDotNetMethod)
+            if (IsMethodSignature)
             {
                 var suffix = _help.Source == CommandSignatureSource.DebuggerFrame ? " | Stopped frame" : string.Empty;
-                return $".NET method | {_help.ModuleName}{suffix}";
+                var kind = IsDotNetMethod ? ".NET" : "PowerShell";
+                return $"{kind} method | {_help.ModuleName}{suffix}";
             }
             if (_help.Source == CommandSignatureSource.EditorDraft)
             {
@@ -73,7 +75,7 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     public string Syntax => SelectedSignature.Syntax;
     public bool HasMultipleSets => _help.Signatures.Count > 1;
     public string SetCounter => $"{SelectedIndex + 1}/{_help.Signatures.Count}";
-    public string SetName => IsDotNetMethod ? "Overload" :
+    public string SetName => IsMethodSignature ? "Overload" :
         SelectedSignature.Name is "" or "__AllParameterSets" ? "All parameters" : SelectedSignature.Name;
     public string SetLabel => SelectedSignature.IsDefault && HasMultipleSets ? SetName + " (default)" : SetName;
 
@@ -81,7 +83,7 @@ public sealed class CommandSignatureViewModel : ViewModelBase
         string.Equals(parameter.Name, SelectedSignature.ActiveParameter, StringComparison.OrdinalIgnoreCase));
 
     public bool HasActiveParameter => ActiveParameter is not null;
-    public string ActiveParameterLabel => ActiveParameter is { } parameter ? (IsDotNetMethod ? "" : "-") + parameter.Name : string.Empty;
+    public string ActiveParameterLabel => ActiveParameter is { } parameter ? (IsMethodSignature ? "" : "-") + parameter.Name : string.Empty;
     public string ActiveParameterDetails
     {
         get
@@ -94,8 +96,8 @@ public sealed class CommandSignatureViewModel : ViewModelBase
             var details = new List<string> { parameter.TypeName, parameter.IsMandatory ? "Required" : "Optional" };
             if (parameter.Position is { } position)
             {
-                details.Add((IsDotNetMethod ? "Argument " : "Position ") +
-                    (IsDotNetMethod ? position + 1 : position).ToString(CultureInfo.InvariantCulture));
+                details.Add((IsMethodSignature ? "Argument " : "Position ") +
+                    (IsMethodSignature ? position + 1 : position).ToString(CultureInfo.InvariantCulture));
             }
             if (parameter.TakesPipelineInput)
             {
@@ -107,10 +109,10 @@ public sealed class CommandSignatureViewModel : ViewModelBase
     }
 
     public string KeyboardHint => !HasMultipleSets ? "Esc: close" :
-        IsDotNetMethod ? "PgUp/PgDn: overloads | Esc: close" : "PgUp/PgDn: sets | Esc: close";
-    public string PreviousLabel => IsDotNetMethod ? "Previous overload" : "Previous parameter set";
-    public string NextLabel => IsDotNetMethod ? "Next overload" : "Next parameter set";
-    public string SyntaxLabel => IsDotNetMethod ? "Method signature" : "Command syntax";
+        IsMethodSignature ? "PgUp/PgDn: overloads | Esc: close" : "PgUp/PgDn: sets | Esc: close";
+    public string PreviousLabel => IsMethodSignature ? "Previous overload" : "Previous parameter set";
+    public string NextLabel => IsMethodSignature ? "Next overload" : "Next parameter set";
+    public string SyntaxLabel => IsMethodSignature ? "Method signature" : "Command syntax";
     public IRelayCommand PreviousSetCommand { get; }
     public IRelayCommand NextSetCommand { get; }
 
@@ -122,7 +124,7 @@ public sealed class CommandSignatureViewModel : ViewModelBase
             for (var index = 0; index < help.Signatures.Count; index++)
             {
                 if (string.Equals(help.Signatures[index].Name, _preferredSetName, StringComparison.OrdinalIgnoreCase) &&
-                    (!help.IsDotNetMethod || help.Signatures[index].ActiveParameter is not null ||
+                    (!help.IsMethodSignature || help.Signatures[index].ActiveParameter is not null ||
                         refreshed.SelectedSignature.ActiveParameter is null))
                 {
                     refreshed._selectedIndex = index;

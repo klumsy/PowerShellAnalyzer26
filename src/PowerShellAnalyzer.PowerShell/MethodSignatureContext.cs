@@ -89,8 +89,20 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
 
     internal CommandSignatureHelp? Project(ReadVariable read, CommandSignatureSource source)
     {
-        if (Name.Length == 0 || ResolveReceiver(Call.Expression, read, Call.Static) is not { } type ||
-            type.GetType() != typeof(string).GetType())
+        if (Name.Length == 0 || ResolveReceiver(Call.Expression, read, Call.Static) is not { } receiver ||
+            receiver.Type.GetType() != typeof(string).GetType())
+        {
+            return null;
+        }
+
+        var type = receiver.Type;
+        var intrinsic = !Call.Static && Call.GenericTypeArguments is not { Count: > 0 } &&
+            PowerShellCollectionSignatures.SupportsReceiver(type, receiver.StoredValue)
+            ? PowerShellCollectionSignatures.CanonicalName(Name) : null;
+        PSMemberInfo? collectionMember = null;
+        if (intrinsic is not null &&
+            (!PowerShellCollectionSignatures.TryReadMember(type, receiver.StoredValue, intrinsic, out collectionMember) ||
+                collectionMember is not null and not PSMethod))
         {
             return null;
         }
@@ -170,7 +182,14 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             }
         }
 
-        return signatures.Count == 0 ? null : new CommandSignatureHelp(canonicalName, Name, FormatType(type), signatures, selected, source)
+        if (signatures.Count == 0)
+        {
+            return intrinsic is not null && collectionMember is null
+                ? PowerShellCollectionSignatures.Project(this, intrinsic, FormatType(type), source)
+                : null;
+        }
+
+        return new CommandSignatureHelp(canonicalName, Name, FormatType(type), signatures, selected, source)
         {
             IsDotNetMethod = true,
             InvocationStartOffset = Call.Expression.Extent.StartOffset,
@@ -178,7 +197,9 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         };
     }
 
-    private static Type? ResolveReceiver(ExpressionAst expression, ReadVariable read, bool isStatic, int depth = 0)
+    private readonly record struct Receiver(Type Type, object? StoredValue = null);
+
+    private static Receiver? ResolveReceiver(ExpressionAst expression, ReadVariable read, bool isStatic, int depth = 0)
     {
         if (depth == 16)
         {
@@ -186,7 +207,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         }
         if (isStatic)
         {
-            return expression is TypeExpressionAst type ? ResolveType(type.TypeName) : null;
+            return expression is TypeExpressionAst type && ResolveType(type.TypeName) is { } resolved ? new(resolved) : null;
         }
 
         return expression switch
@@ -195,11 +216,15 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             {
                 Pipeline: PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } inner] }
             } => ResolveReceiver(inner.Expression, read, false, depth + 1),
-            ConvertExpressionAst cast => ResolveType(cast.Type.TypeName),
-            ConstantExpressionAst literal => literal.Value?.GetType(),
-            ExpandableStringExpressionAst { NestedExpressions.Count: 0 } => typeof(string),
+            ConvertExpressionAst cast when ResolveType(cast.Type.TypeName) is { } target => new(target),
+            ConstantExpressionAst { Value: { } literal } => new(literal.GetType()),
+            ExpandableStringExpressionAst { NestedExpressions.Count: 0 } => new(typeof(string)),
+            ArrayLiteralAst or ArrayExpressionAst or UnaryExpressionAst { TokenKind: TokenKind.Comma } => new(typeof(object[])),
+            BinaryExpressionAst { Operator: TokenKind.DotDot, Left: ConstantExpressionAst, Right: ConstantExpressionAst } =>
+                new(typeof(object[])),
             VariableExpressionAst { Splatted: false } variable when read(variable.VariablePath, out var value) =>
-                (value is PSObject wrapped ? wrapped.BaseObject : value)?.GetType(),
+                (value is PSObject wrapped ? wrapped.BaseObject : value) is { } baseObject
+                    ? new(baseObject.GetType(), value) : null,
             _ => null
         };
     }

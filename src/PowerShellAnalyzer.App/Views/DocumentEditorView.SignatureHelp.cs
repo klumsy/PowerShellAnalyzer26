@@ -207,7 +207,7 @@ public partial class DocumentEditorView
             var version = textDocument.Version;
             var caret = Editor.CaretOffset;
             var text = textDocument.Text;
-            if (refresh && _signatureHelpCard?.DataContext is not CommandSignatureViewModel { IsDotNetMethod: true } &&
+            if (refresh && _signatureHelpCard?.DataContext is not CommandSignatureViewModel { IsMethodSignature: true } &&
                 !await Task.Run(() => PowerShellScriptParseService.CanParseGuardedEditorSource(text), request.Token))
             {
                 return;

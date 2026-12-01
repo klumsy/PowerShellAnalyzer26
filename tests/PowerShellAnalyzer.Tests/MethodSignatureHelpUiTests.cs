@@ -18,6 +18,93 @@ public sealed class MethodSignatureHelpUiTests
     [AvaloniaTheory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task CollectionSignaturesOpenFromTypingAndNativeTabAcceptance(bool editorSurface)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var signaturePopup = workspace.FindControl<Popup>("CommandSignaturePopup")!;
+        var completionPopup = workspace.FindControl<Popup>("CommandSuggestionPopup")!;
+
+        const string head = "(1..6).PSWhere";
+        const string suffix = ") | Out-String # keep";
+        SetDraft(head + suffix, head.Length);
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => Active(Card()) == "expression");
+        Assert.Equal("PowerShell method | object[]", Model().Origin);
+        const string args = "{ $_ -gt 2 }, 'First', ";
+        window.KeyTextInput(args);
+        await UiTestHost.WaitForAsync(() => Active(Card()) == "numberToReturn");
+        Assert.Contains("Argument 3", Model().ActiveParameterDetails);
+        Assert.True(Model().IsMethodSignature);
+        Assert.False(Model().IsDotNetMethod);
+        AssertDraft(head + "(" + args + suffix, head.Length + 1 + args.Length);
+        Assert.False(editorSurface ? view.IsCompletionWindowOpen : completionPopup.IsOpen);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            editorSurface ? "editor-powershell-where-signature.png" : "repl-powershell-where-signature.png", shell.ContentRoot)));
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => Card() is null);
+
+        const string member = "@(1, 2).PSForE";
+        const string accepted = "@(1, 2).PSForEach(";
+        SetDraft(member, member.Length);
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => editorSurface ? view.IsCompletionWindowOpen : completionPopup.IsOpen);
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => Active(Card()) == "expression");
+        AssertDraft(accepted, accepted.Length);
+        Assert.Equal("1/7", Model().SetCounter);
+        window.KeyTextInput("{ param($offset) $_ + $offset }, ");
+        await UiTestHost.WaitForAsync(() => Active(Card()) == "arguments");
+        Assert.Equal("2/2", Model().SetCounter);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        CommandSignatureCard? Card() => editorSurface ? view.GetVisualDescendants().OfType<CommandSignatureCard>().FirstOrDefault() :
+            signaturePopup.IsOpen ? workspace.FindControl<CommandSignatureCard>("ReplSignatureCard") : null;
+
+        CommandSignatureViewModel Model() => Assert.IsType<CommandSignatureViewModel>(Card()!.DataContext);
+
+        void SetDraft(string text, int caret)
+        {
+            if (editorSurface)
+            {
+                editor.Text = text;
+                editor.CaretOffset = caret;
+                Assert.True(view.FocusEditor());
+            }
+            else
+            {
+                Assert.True(command.Focus());
+                command.Text = text;
+                command.CaretIndex = caret;
+            }
+        }
+
+        void AssertDraft(string text, int caret)
+        {
+            if (editorSurface)
+            {
+                Assert.True(view.IsEditorFocused);
+                Assert.Equal((text, caret), (editor.Text, editor.CaretOffset));
+            }
+            else
+            {
+                Assert.True(command.IsFocused);
+                Assert.Equal((text, caret), (runspace.CommandText, runspace.CommandCaretIndex));
+            }
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task TypingOnlyTheOpeningParenthesisShowsMethodHelp(bool editorSurface)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -102,8 +189,10 @@ public sealed class MethodSignatureHelpUiTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task DebugConsoleAutomaticallyShowsMethodHelpWithoutAdvancingTheStop()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DebugConsoleAutomaticallyShowsMethodHelpWithoutAdvancingTheStop(bool collection)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
@@ -124,14 +213,15 @@ public sealed class MethodSignatureHelpUiTests
         var popup = workspace.FindControl<Popup>("CommandSignaturePopup")!;
         var card = workspace.FindControl<CommandSignatureCard>("ReplSignatureCard")!;
         Assert.True(command.Focus());
-        command.Text = "[string]::Join";
+        var head = collection ? "@(1, 2).PSWhere" : "[string]::Join";
+        command.Text = head;
         command.CaretIndex = command.Text.Length;
         window.KeyTextInput("(");
-        await UiTestHost.WaitForAsync(() => popup.IsOpen && Active(card) == "separator");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && Active(card) == (collection ? "expression" : "separator"));
         Assert.Contains("Stopped frame", Assert.IsType<CommandSignatureViewModel>(card.DataContext).Origin);
         Assert.Same(stop, runspace.CurrentDebuggerStop);
         Assert.Equal(transcriptCount, runspace.TranscriptBlocks.Count);
-        Assert.Equal("[string]::Join(", runspace.CommandText);
+        Assert.Equal(head + "(", runspace.CommandText);
         Press(window, Key.Escape, PhysicalKey.Escape);
         Assert.False(popup.IsOpen);
         Assert.True(await runspace.Session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token));

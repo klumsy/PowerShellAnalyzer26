@@ -10,6 +10,8 @@ public sealed record CommandSignatureHelp(
 {
     public string? SourceFileName { get; init; }
     public bool IsDotNetMethod { get; init; }
+    public bool IsPowerShellMethod { get; init; }
+    public bool IsMethodSignature => IsDotNetMethod || IsPowerShellMethod;
 
     /// <summary>The start of the command invocation in the caller text, not the declaration.</summary>
     public int? InvocationStartOffset { get; init; }

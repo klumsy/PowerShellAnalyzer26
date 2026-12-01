@@ -89,7 +89,7 @@ internal sealed class MethodOpeningSignatureRequest
         {
             var help = await session.GetMethodOpeningSignatureHelpAsync(text, caret, stop, request.Token);
             return ReferenceEquals(_active, request) && !request.IsCancellationRequested &&
-                help is { IsDotNetMethod: true, Signatures.Count: > 0 } && help.InvocationNameEndOffset == caret ? help : null;
+                help is { IsMethodSignature: true, Signatures.Count: > 0 } && help.InvocationNameEndOffset == caret ? help : null;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
