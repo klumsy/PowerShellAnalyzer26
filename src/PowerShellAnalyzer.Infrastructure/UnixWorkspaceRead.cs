@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -5,6 +6,36 @@ namespace PowerShellAnalyzer.Infrastructure;
 
 internal static class UnixWorkspaceRead
 {
+    internal static FileStream OpenOrdinaryDocument(string path)
+    {
+        // The saved document may legitimately be a link, but the opened target must not be a FIFO or device.
+        var flags = OperatingSystem.IsMacOS() ? 0x4 | 0x20000 | 0x1000000 : 0x800 | 0x100 | 0x80000;
+        SafeFileHandle? handle = new((IntPtr)OpenNative(path, flags), ownsHandle: true);
+        try
+        {
+            if (handle.IsInvalid)
+            {
+                var error = Marshal.GetLastPInvokeError();
+                throw error switch
+                {
+                    2 or 20 => new FileNotFoundException("The file is missing.", path), // ENOENT, ENOTDIR
+                    _ => new IOException(new Win32Exception(error).Message)
+                };
+            }
+            if (!UnixWorkspaceSearchAnchor.IsRegularFile(handle))
+            {
+                throw new IOException("Only ordinary files can be compared.");
+            }
+            var stream = new FileStream(handle, FileAccess.Read);
+            handle = null;
+            return stream;
+        }
+        finally
+        {
+            handle?.Dispose();
+        }
+    }
+
     internal static FileStream? Open(string root, string path, CancellationToken cancellationToken)
     {
         var relative = Path.GetRelativePath(root, path);
@@ -59,7 +90,7 @@ internal static class UnixWorkspaceRead
         }
     }
 
-    [DllImport("libc", EntryPoint = "open")]
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int OpenNative([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
 
     [DllImport("libc", EntryPoint = "openat")]

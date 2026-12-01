@@ -447,6 +447,7 @@ public sealed partial class DirtyDocumentUiTests
     {
         private readonly WorkspaceFileService _inner = new();
         public Func<Task<string>>? Read { get; set; }
+        public Func<string, int, CancellationToken, Task<string?>>? ReadBounded { get; set; }
         public Func<Task>? BeforeWrite { get; set; }
         public string? RequestedReadPath { get; private set; }
 
@@ -458,6 +459,10 @@ public sealed partial class DirtyDocumentUiTests
             RequestedReadPath = filePath;
             return Read?.Invoke() ?? _inner.ReadAllTextAsync(filePath, cancellationToken);
         }
+
+        public Task<string?> ReadTextWithinLimitAsync(string filePath, int maxCharacters, CancellationToken cancellationToken = default) =>
+            ReadBounded?.Invoke(filePath, maxCharacters, cancellationToken) ??
+            _inner.ReadTextWithinLimitAsync(filePath, maxCharacters, cancellationToken);
 
         public async Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default)
         {

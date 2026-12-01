@@ -11,6 +11,10 @@ public interface IWorkspaceFileService
 
     Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default);
 
+    // Return null rather than a partial file if the decoded text exceeds the limit.
+    Task<string?> ReadTextWithinLimitAsync(string filePath, int maxCharacters, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Bounded file reading is unavailable.");
+
     Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
 
     // Compare decoded text at the write boundary; never create a missing original.

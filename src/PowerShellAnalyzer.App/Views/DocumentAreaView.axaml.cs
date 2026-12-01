@@ -18,6 +18,8 @@ public partial class DocumentAreaView : UserControl
     private Button? _tabOverflow;
     private bool _tabRevealQueued;
 
+    internal event Func<DocumentTabViewModel, Task>? CompareWithDiskRequested;
+
     public DocumentAreaView()
     {
         InitializeComponent();
@@ -146,6 +148,20 @@ public partial class DocumentAreaView : UserControl
                 }
             };
             menu.Items.Add(keep);
+            menu.Items.Add(new Separator());
+        }
+        if (document.SourcePath is { Length: > 0 } path)
+        {
+            var compare = new MenuItem { Header = "Compare with Disk..." };
+            compare.Click += async (_, _) =>
+            {
+                if (menu.IsOpen && ReferenceEquals(tab.DataContext, document) && ReferenceEquals(DataContext, viewModel) &&
+                    document.SourcePath == path && viewModel.Documents.Contains(document) && CompareWithDiskRequested is { } open)
+                {
+                    await open(document);
+                }
+            };
+            menu.Items.Add(compare);
             menu.Items.Add(new Separator());
         }
         menu.Items.Add(new MenuItem { Header = "Close File", Command = viewModel.CloseDocumentCommand, CommandParameter = document });

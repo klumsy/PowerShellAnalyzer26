@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="using:Avalonia.Data.Converters"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         xmlns:views="using:PowerShellAnalyzer.App.Views"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -119,6 +120,8 @@
                 <MenuItem Header="Save" Click="OnSaveMenuItemClick" InputGesture="Ctrl+S"/>
                 <MenuItem x:Name="SaveAllMenuItem" Header="Save All" Click="OnSaveAllMenuItemClick"/>
                 <MenuItem Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
+                <MenuItem x:Name="CompareWithDiskMenuItem" Header="Compare with Disk..." Click="OnCompareWithDiskClick"
+                          IsEnabled="{Binding SelectedDocument.SourcePath, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
                 <MenuItem x:Name="RevertFileMenuItem" Header="Revert File" Command="{Binding RevertSelectedDocumentCommand}"/>
                 <MenuItem x:Name="ExportGroupedResultsMenuItem" Header="Export Grouped Results as CSV..."
                           Command="{Binding ExportGroupedResultsCommand}"/>

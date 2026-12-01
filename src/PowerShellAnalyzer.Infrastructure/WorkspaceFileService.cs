@@ -52,6 +52,22 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         return File.ReadAllTextAsync(filePath, cancellationToken);
     }
 
+    public Task<string?> ReadTextWithinLimitAsync(string filePath, int maxCharacters, CancellationToken cancellationToken = default) =>
+        Task.Run(() => ReadTextWithinLimitCoreAsync(filePath, maxCharacters, cancellationToken), cancellationToken);
+
+    private static async Task<string?> ReadTextWithinLimitCoreAsync(string filePath, int maxCharacters, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxCharacters);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var stream = OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
+            ? UnixWorkspaceRead.OpenOrdinaryDocument(filePath)
+            : new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+        using var reader = new StreamReader(stream, leaveOpen: true);
+        var buffer = new char[checked(maxCharacters + 1)];
+        var count = await reader.ReadBlockAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+        return count > maxCharacters ? null : new string(buffer, 0, count);
+    }
+
     public async Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

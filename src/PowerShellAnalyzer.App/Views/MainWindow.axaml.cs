@@ -57,6 +57,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         DataContextChanged += OnDataContextChanged;
         WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
         WorkbenchSidebar.QuickOpenRequested += OnWorkspaceQuickOpenClick;
+        DocumentArea.CompareWithDiskRequested += ShowDiskComparisonAsync;
         RunspaceWorkspace.PropertiesPointerLayoutChange += (_, _) => InspectorPropertiesView.PrepareForLayoutChange();
         SizeChanged += (_, args) =>
         {
@@ -103,6 +104,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceQuickOpen();
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
+        CloseDiskComparison();
         if (_propertiesDockRunspace is not null)
         {
             _propertiesDockRunspace.PropertyChanged -= OnPropertiesDockRunspaceChanged;
@@ -128,6 +130,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceQuickOpen();
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
+        CloseDiskComparison();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         _localRunspacesWindow?.Close();

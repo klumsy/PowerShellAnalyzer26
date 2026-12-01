@@ -1,0 +1,83 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:diff="using:PowerShellAnalyzer.Application.Services"
+        x:Class="PowerShellAnalyzer.App.Views.DocumentDiskComparisonWindow"
+        x:DataType="vm:DocumentDiskComparisonViewModel"
+        Title="Compare with Disk" Width="760" Height="460" MinWidth="460" MinHeight="280"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Window.Styles>
+    <Style Selector="ListBox#ComparisonRows ListBoxItem">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="ScrollBar:vertical">
+      <Setter Property="Width" Value="16"/>
+    </Style>
+    <Style Selector="Border.diff-added">
+      <Setter Property="Background" Value="#193D34"/>
+    </Style>
+    <Style Selector="Border.diff-removed">
+      <Setter Property="Background" Value="#492B34"/>
+    </Style>
+    <Style Selector="Border.diff-gap">
+      <Setter Property="Background" Value="#172434"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected Border.diff-line">
+      <Setter Property="BorderBrush" Value="#7DBEFF"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+    <StackPanel Spacing="2">
+      <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding FilePath}" ToolTip.Tip="{Binding FilePath}" Foreground="#AEBBCD"
+                 TextTrimming="LeadingCharacterEllipsis" FontSize="11"/>
+    </StackPanel>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
+      <TextBlock x:Name="ComparisonSummary" Text="{Binding Summary}" VerticalAlignment="Center" TextWrapping="Wrap"
+                 AutomationProperties.LiveSetting="Polite" Foreground="#CEDFF0"/>
+      <Button Grid.Column="1" x:Name="PreviousChangeButton" Classes="workbench toolbar" Click="OnPreviousChangeClick"
+              Content="Previous Change" IsEnabled="False"/>
+      <Button Grid.Column="2" x:Name="NextChangeButton" Classes="workbench toolbar" Click="OnNextChangeClick"
+              Content="Next Change" IsEnabled="False"/>
+    </Grid>
+    <Border Grid.Row="2" Background="#101720" BorderBrush="#2A384B" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <Grid RowDefinitions="Auto,*">
+        <Border Background="#1A293B" Padding="9,4">
+          <Grid ColumnDefinitions="49,49,20,*,38,16">
+            <TextBlock Text="Disk" FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="1" Text="Editor" FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="3" x:Name="ComparisonTextHeading" Text="Text" FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="4" x:Name="ComparisonEndingHeading" Text="EOL" FontSize="11" FontWeight="SemiBold"/>
+          </Grid>
+        </Border>
+        <ListBox Grid.Row="1" x:Name="ComparisonRows" ItemsSource="{Binding Rows}" BorderThickness="0" Padding="0"
+                 Background="Transparent" SelectionMode="Single" Focusable="True"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.AllowAutoHide="False"
+                 ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Disk to editor text changes">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="diff:DocumentTextComparison+Line">
+              <Border Classes="diff-line" Classes.diff-added="{Binding IsAdded}" Classes.diff-removed="{Binding IsRemoved}"
+                      Classes.diff-gap="{Binding IsGap}" BorderThickness="2,0,0,0" Padding="7,2,9,2" MinHeight="22">
+                <Grid ColumnDefinitions="49,49,20,*,38" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding DiskNumber}" Foreground="#BAC9DB" FontSize="11"/>
+                  <TextBlock Grid.Column="1" Text="{Binding EditorNumber}" Foreground="#BAC9DB" FontSize="11"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Marker}" FontWeight="Bold" FontSize="12"/>
+                  <TextBlock Grid.Column="3" x:Name="ComparisonLineText" Text="{Binding Preview}" FontSize="12" TextTrimming="CharacterEllipsis"
+                             FontFamily="Cascadia Code, Menlo, Consolas, monospace"/>
+                  <TextBlock Grid.Column="4" x:Name="ComparisonLineEnding" Text="{Binding Ending}" Foreground="#BAC9DB" FontSize="10"/>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Text="Read-only snapshot. Ctrl/Cmd+C copies the selected line." Foreground="#AEBBCD"
+                 VerticalAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
+      <Button Grid.Column="1" x:Name="CloseComparisonButton" Classes="workbench toolbar" Content="Close" Click="OnCloseComparisonClick"/>
+    </Grid>
+  </Grid>
+</Window>
