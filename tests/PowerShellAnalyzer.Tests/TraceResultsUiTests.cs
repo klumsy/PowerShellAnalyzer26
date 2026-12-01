@@ -19,6 +19,93 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class TraceResultsUiTests
 {
     [AvaloniaFact]
+    public async Task TraceFilterKeepsMatchingSelectionAndNeverRetargetsHiddenActions()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 700;
+        window.Height = 560;
+        window.SetSidebarPaneWidth(640);
+        window.SetInspectorPaneWidth(640);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        var path = Path.Combine(shell.ContentRoot, "stations.ps1");
+        runspace.RecordTracepointHit(Capture(1, "North yard", "Healthy"));
+        runspace.RecordTracepointHit(Capture(2, "South yard", "Degraded"));
+        var north = runspace.TraceCaptures[0];
+        var south = runspace.TraceCaptures[1];
+        await ToggleTraceAsync(shell);
+        var view = FindView(shell);
+        var workspace = view.FindAncestorOfType<RunspaceWorkspaceView>()!;
+        var filter = workspace.FindControl<TextBox>("TraceFilterInput")!;
+        Assert.NotNull(filter);
+        var summary = workspace.FindControl<TextBlock>("TraceExplorerSummary")!;
+        var toggle = workspace.FindControl<ToggleButton>("TraceResultsToggle")!;
+        var hits = view.FindControl<DataGrid>("TraceCaptureGrid")!;
+        var source = view.FindControl<Button>("TraceCompactGoToSource")!;
+        await UiTestHost.WaitForAsync(() => hits.IsEffectivelyVisible && ReferenceEquals(hits.SelectedItem, north));
+        Assert.True(hits.Focus());
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        Assert.True(filter.IsFocused);
+        window.KeyTextInput("NORTH stations.ps1");
+        await UiTestHost.WaitForAsync(() => summary.Text == "1 of 2 captures shown");
+        Assert.Same(north, hits.SelectedItem);
+        Assert.Same(north, runspace.SelectedTraceCapture);
+        Assert.True(source.IsEffectivelyEnabled);
+        Assert.True((filter.TranslatePoint(default, toggle)?.X ?? 1) + filter.Bounds.Width <= 0);
+        Assert.InRange(filter.Bounds.Width, 84, 280);
+
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        window.KeyTextInput("south degraded");
+        await UiTestHost.WaitForAsync(() => hits.ItemsSource!.Cast<object>().SequenceEqual([south]));
+        Assert.Null(hits.SelectedItem);
+        Assert.Null(runspace.SelectedTraceCapture);
+        Assert.False(source.IsEffectivelyEnabled);
+        runspace.RecordTracepointHit(Capture(3, "Other yard", "Healthy"));
+        await UiTestHost.WaitForAsync(() => summary.Text == "1 of 3 captures shown");
+        Assert.Null(hits.SelectedItem);
+        Assert.Null(runspace.SelectedTraceCapture);
+        runspace.RecordTracepointHit(Capture(4, "South entrance", "Degraded"));
+        await UiTestHost.WaitForAsync(() => summary.Text == "2 of 4 captures shown");
+        Assert.Null(hits.SelectedItem);
+        Assert.Null(runspace.SelectedTraceCapture);
+
+        Press(window, Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => hits.IsKeyboardFocusWithin && ReferenceEquals(hits.SelectedItem, south));
+        var clipboard = window.Clipboard!;
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+        Assert.Contains("Capture 2: South yard", await clipboard.TryGetTextAsync());
+        Assert.True(source.IsEffectivelyEnabled);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "trace-filter-compact.png", shell.ContentRoot)));
+
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        window.KeyTextInput("missing");
+        await UiTestHost.WaitForAsync(() => hits.ItemsSource!.Cast<object>().Count() == 0);
+        Assert.True(view.FindControl<TextBlock>("TraceFilterEmptyState")!.IsEffectivelyVisible);
+        Assert.Null(runspace.SelectedTraceCapture);
+        Assert.False(source.IsEffectivelyEnabled);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => hits.ItemsSource!.Cast<object>().Count() == 4);
+        Assert.Null(hits.SelectedItem);
+        Press(window, Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedTraceCapture, north));
+
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => hits.ContextMenu is { IsOpen: true });
+        var oldCopy = Assert.Single(hits.ContextMenu!.Items.OfType<MenuItem>());
+        await clipboard.SetTextAsync("unchanged");
+        runspace.TraceFilter = "south";
+        await UiTestHost.WaitForAsync(() => hits.ContextMenu is null && hits.SelectedItem is null);
+        oldCopy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal("unchanged", await clipboard.TryGetTextAsync());
+        Assert.Null(runspace.SelectedTraceCapture);
+        Assert.False(source.IsEffectivelyEnabled);
+
+        TracepointHitEvent Capture(int hit, string message, string status) =>
+            new(new TracepointHit(4, hit, path, 9, message, [new("status", "System.String", status, true)]), DateTimeOffset.UtcNow);
+    }
+
+    [AvaloniaFact]
     public async Task TraceGridsCopyExactCapturesAndRetireMenusWhenTheCaptureIsCleared()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -152,6 +239,7 @@ public sealed class TraceResultsUiTests
             Assert.False(first.IsDebuggerStopped);
             Assert.Empty(first.ResultRows);
             Assert.Equal("73", Assert.Single(capture.Values).DisplayValue);
+            first.TraceFilter = "READING 73";
 
             await vm.NewRunspaceCommand.ExecuteAsync(null);
             var second = vm.SelectedRunspace!;
@@ -161,6 +249,8 @@ public sealed class TraceResultsUiTests
             await UiTestHost.WaitForAsync(() => !second.IsBusy && second.ResultRows.Count == 1);
             Assert.Empty(second.TraceCaptures);
             Assert.False(second.IsTraceResultsMode);
+            Assert.Empty(second.TraceFilter);
+            second.TraceFilter = "unrelated";
             barrier.Release();
             await UiTestHost.WaitForAsync(() => !first.IsBusy && first.ResultRows.Count == 1);
             Assert.Same(capture, Assert.Single(first.TraceCaptures));
@@ -171,11 +261,14 @@ public sealed class TraceResultsUiTests
             await UiTestHost.WaitForAsync(() => FindView(shell).IsEffectivelyVisible &&
                 ReferenceEquals(FindView(shell).FindControl<DataGrid>("TraceCaptureGrid")!.SelectedItem, capture));
             Assert.Same(capture, first.SelectedTraceCapture);
+            Assert.Equal("READING 73", shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!
+                .FindControl<TextBox>("TraceFilterInput")!.Text);
             first.CommandText = "'new execution'";
             await vm.RunCommandCommand.ExecuteAsync(null);
             await UiTestHost.WaitForAsync(() => !first.IsBusy && first.TraceCaptures.Count == 0);
             Assert.Null(first.SelectedTraceCapture);
             Assert.True(first.IsTraceResultsMode);
+            Assert.Equal("READING 73", first.TraceFilter);
             Assert.Equal("new execution", Assert.Single(first.ResultRows));
         }
         finally
@@ -317,6 +410,14 @@ public sealed class TraceResultsUiTests
             values.IsKeyboardFocusWithin);
         Assert.Equal(preferredWidth, layout.ColumnDefinitions[0].Width);
 
+        var filter = view.FindAncestorOfType<RunspaceWorkspaceView>()!.FindControl<TextBox>("TraceFilterInput")!;
+        Press(shell.Window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        Assert.True(filter.IsFocused);
+        shell.Window.KeyTextInput("relay degraded");
+        await UiTestHost.WaitForAsync(() => captures.ItemsSource!.Cast<object>().SequenceEqual([runspace.TraceCaptures[2]]) &&
+            ReferenceEquals(captures.SelectedItem, runspace.TraceCaptures[2]) && values.IsEffectivelyVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "trace-filter-station-scan.png", shell.ContentRoot)));
+
         await ToggleTraceAsync(shell);
         await UiTestHost.WaitForAsync(() => !view.IsEffectivelyVisible);
         Assert.Equal(3, runspace.ResultRows.Count);
@@ -369,10 +470,10 @@ public sealed class TraceResultsUiTests
             top >= -0.5 && top + row.Bounds.Height <= presenter.Bounds.Height + 0.5);
     }
 
-    private static void Press(Window window, Key key, PhysicalKey physical)
+    private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
     {
-        window.KeyPress(key, RawInputModifiers.None, physical, null);
-        window.KeyRelease(key, RawInputModifiers.None, physical, null);
+        window.KeyPress(key, modifiers, physical, null);
+        window.KeyRelease(key, modifiers, physical, null);
     }
 
     private static TraceResultsView FindView(UiShellHandle shell) =>

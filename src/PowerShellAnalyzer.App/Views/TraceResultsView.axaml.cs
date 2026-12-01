@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
@@ -20,6 +21,8 @@ public partial class TraceResultsView : UserControl
     private const double SplitterSize = 6;
     private TraceLayout _layout;
     private bool _selectionRevealQueued;
+    private bool _bindingTraceHits;
+    private RunspaceTabViewModel? _traceRunspace;
     private (GridLength Hits, GridLength Values) _verticalSplit = (GridLength.Star, GridLength.Star);
     private (GridLength Hits, GridLength Values) _horizontalSplit =
         (new(6, GridUnitType.Star), new(5, GridUnitType.Star));
@@ -31,15 +34,94 @@ public partial class TraceResultsView : UserControl
         TraceGridClipboard.Attach(TraceValuesGrid, values: true, GetTraceProjection);
         DataContextChanged += (_, _) =>
         {
+            TrackTraceRunspace(this.IsAttachedToVisualTree() ? DataContext as RunspaceTabViewModel : null);
             UpdatePaneVisibility();
             QueueTraceSelectionReveal();
         };
+        AttachedToVisualTree += (_, _) => TrackTraceRunspace(DataContext as RunspaceTabViewModel);
+        DetachedFromVisualTree += (_, _) => TrackTraceRunspace(null);
         TraceCaptureGrid.SizeChanged += OnTraceGridSizeChanged;
         TraceValuesGrid.SizeChanged += OnTraceGridSizeChanged;
     }
 
     private TraceGridClipboard.Projection? GetTraceProjection() => DataContext is RunspaceTabViewModel { IsTraceResultsMode: true } runspace
-        ? new(runspace, runspace.TraceCaptures, runspace.SelectedTraceCapture) : null;
+        ? new(runspace, runspace.VisibleTraceCaptures, runspace.SelectedTraceCapture) : null;
+
+    private void TrackTraceRunspace(RunspaceTabViewModel? runspace)
+    {
+        if (ReferenceEquals(_traceRunspace, runspace))
+        {
+            return;
+        }
+
+        if (_traceRunspace is not null)
+        {
+            _traceRunspace.PropertyChanged -= OnTraceRunspaceChanged;
+        }
+        _traceRunspace = runspace;
+        if (runspace is not null)
+        {
+            runspace.PropertyChanged += OnTraceRunspaceChanged;
+        }
+        BindTraceHits();
+        QueueTraceSelectionReveal();
+    }
+
+    private void OnTraceRunspaceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RunspaceTabViewModel.VisibleTraceCaptures) or nameof(RunspaceTabViewModel.SelectedTraceCapture))
+        {
+            BindTraceHits();
+        }
+    }
+
+    private void BindTraceHits()
+    {
+        // DataGrid currency can change during a source swap; only a deliberate selection may change the target.
+        _bindingTraceHits = true;
+        try
+        {
+            var hits = _traceRunspace?.VisibleTraceCaptures;
+            var selected = _traceRunspace?.SelectedTraceCapture;
+            if (!ReferenceEquals(TraceCaptureGrid.ItemsSource, hits))
+            {
+                TraceCaptureGrid.ItemsSource = hits;
+                QueueTraceSelectionReveal();
+            }
+            if (!ReferenceEquals(TraceCaptureGrid.SelectedItem, selected))
+            {
+                TraceCaptureGrid.SelectedItem = selected;
+            }
+        }
+        finally
+        {
+            _bindingTraceHits = false;
+        }
+    }
+
+    internal bool FocusVisibleTraceHit()
+    {
+        if (_traceRunspace is not { IsTraceResultsMode: true } runspace ||
+            runspace.VisibleTraceCaptures.FirstOrDefault() is not { } first)
+        {
+            return false;
+        }
+
+        var selected = runspace.SelectedTraceCapture ?? first;
+        if (_layout == TraceLayout.SinglePane)
+        {
+            runspace.PrefersTraceValuesPane = false;
+            UpdatePaneVisibility();
+        }
+        if (!TraceCaptureGrid.Focus(NavigationMethod.Tab))
+        {
+            return false;
+        }
+
+        TraceCaptureGrid.SelectedItem = selected;
+        TraceCaptureGrid.ScrollIntoView(selected, null);
+        return true;
+    }
 
     private void OnTraceGridSizeChanged(object? sender, SizeChangedEventArgs e)
     {
@@ -67,11 +149,11 @@ public partial class TraceResultsView : UserControl
     private void RestoreTraceSelection()
     {
         if (DataContext is RunspaceTabViewModel runspace &&
-            ReferenceEquals(TraceCaptureGrid.ItemsSource, runspace.TraceCaptures))
+            ReferenceEquals(TraceCaptureGrid.ItemsSource, runspace.VisibleTraceCaptures))
         {
             if (!ReferenceEquals(TraceCaptureGrid.SelectedItem, runspace.SelectedTraceCapture))
             {
-                TraceCaptureGrid.SetCurrentValue(DataGrid.SelectedItemProperty, runspace.SelectedTraceCapture);
+                BindTraceHits();
             }
             if (TraceCaptureGrid.IsEffectivelyVisible && runspace.SelectedTraceCapture is { } selected)
             {
@@ -88,8 +170,9 @@ public partial class TraceResultsView : UserControl
     private void OnTraceCaptureChanged(object? sender, SelectionChangedEventArgs e)
     {
         // Clearing a grid while attaching another runspace must not clear either runspace's saved selection.
-        if (DataContext is RunspaceTabViewModel runspace && TraceCaptureGrid.SelectedItem is TracepointHitViewModel capture &&
-            ReferenceEquals(TraceCaptureGrid.ItemsSource, runspace.TraceCaptures) && runspace.TraceCaptures.Contains(capture))
+        if (!_bindingTraceHits && _traceRunspace is { } runspace &&
+            ReferenceEquals(DataContext, runspace) && TraceCaptureGrid.SelectedItem is TracepointHitViewModel capture &&
+            ReferenceEquals(TraceCaptureGrid.ItemsSource, runspace.VisibleTraceCaptures) && runspace.VisibleTraceCaptures.Contains(capture))
         {
             runspace.SelectedTraceCapture = capture;
         }

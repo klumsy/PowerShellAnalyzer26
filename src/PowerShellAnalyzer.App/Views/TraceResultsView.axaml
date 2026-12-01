@@ -64,7 +64,6 @@
             <TextBlock Classes="trace-heading" Text="Trace hits"/>
           </Border>
           <DataGrid Grid.Row="1" x:Name="TraceCaptureGrid" Classes="compact-grid trace-grid"
-                    ItemsSource="{Binding TraceCaptures}" SelectedItem="{Binding SelectedTraceCapture, Mode=OneWay}"
                     SelectionChanged="OnTraceCaptureChanged"
                     AutomationProperties.Name="Trace hits" HeadersVisibility="Column"
                     AutomationProperties.HelpText="Press Ctrl/Cmd+C or open a row menu to copy the captured details."
@@ -93,6 +92,9 @@
               </DataGridTemplateColumn>
             </DataGrid.Columns>
           </DataGrid>
+          <TextBlock Grid.Row="1" x:Name="TraceFilterEmptyState" Classes="trace-meta"
+                     Text="No trace captures match the filter." Margin="8,30,8,0" VerticalAlignment="Top"
+                     IsHitTestVisible="False" IsVisible="{Binding HasNoTraceMatches}"/>
         </Grid>
       </Border>
       <GridSplitter Grid.Row="1" x:Name="TraceCaptureSplitter" ResizeDirection="Rows"
@@ -136,8 +138,12 @@
               </DataGridTemplateColumn>
             </DataGrid.Columns>
           </DataGrid>
-          <TextBlock Grid.Row="1" Classes="trace-meta" Margin="8,8" Text="No variable values were requested for this hit."
-                     IsVisible="{Binding !SelectedTraceCapture.HasValues, FallbackValue=True}"/>
+          <Panel Grid.Row="1" Margin="8" IsVisible="{Binding !SelectedTraceCapture.HasValues, FallbackValue=True}">
+            <TextBlock Classes="trace-meta" Text="Select a trace hit to see its values."
+                       IsVisible="{Binding SelectedTraceCapture, Converter={x:Static ObjectConverters.IsNull}}"/>
+            <TextBlock Classes="trace-meta" Text="No variable values were requested for this hit."
+                       IsVisible="{Binding SelectedTraceCapture, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+          </Panel>
         </Grid>
       </Border>
     </Grid>

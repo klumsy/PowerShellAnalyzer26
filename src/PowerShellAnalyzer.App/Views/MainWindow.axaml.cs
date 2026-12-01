@@ -442,8 +442,16 @@ public partial class MainWindow : Window, IDocumentFileInteraction
             return;
         }
 
-        if (DataContext is not MainWindowViewModel { SelectedDocument: not null } ||
-            e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta))
+        if (e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta))
+        {
+            return;
+        }
+        if (e.Key == Key.F && RunspaceWorkspace.TryFocusTraceFilter())
+        {
+            e.Handled = true;
+            return;
+        }
+        if (DataContext is not MainWindowViewModel { SelectedDocument: not null })
         {
             return;
         }
