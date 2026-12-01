@@ -172,6 +172,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var name = local.Name;
+        runspace.IsDebuggerWatchExpanded = true;
         // Quote a literal variable name, never a provider or scoped variable path.
         var braced = "${" + name.Replace("`", "``").Replace("{", "`{").Replace("}", "`}") + "}";
         var expression = name.All(static c => char.IsLetterOrDigit(c) || c == '_') ? "$" + name : braced;

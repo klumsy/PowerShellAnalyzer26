@@ -591,6 +591,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction
         InspectorPropertiesView.ResetDetailsSizing();
         RunspaceWorkspace.ResetOutputPropertiesLayout();
         viewModel.SelectedRunspace?.ResetResultColumnSizing();
+        viewModel.SelectedRunspace?.ResetDebuggerSections();
         SyncSidePaneLayout();
         CenterWorkbenchGrid.RowDefinitions[0].Height = _defaultRunspaceHeight;
         CenterWorkbenchGrid.RowDefinitions[2].Height = _defaultEditorHeight;

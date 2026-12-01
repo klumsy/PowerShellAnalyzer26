@@ -535,11 +535,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             ? "No frame selected."
             : $"Frame {SelectedCallStackFrame.Index}: {SelectedCallStackFrame.Summary}";
 
-    public string DebuggerWatchSummary =>
-        $"{WatchEntries.Count} watch expression{(WatchEntries.Count == 1 ? string.Empty : "s")} • {PinnedWatchEntries.Count} pinned";
+    public string DebuggerWatchSummary
+    {
+        get
+        {
+            var count = $"{WatchEntries.Count} expression{(WatchEntries.Count == 1 ? string.Empty : "s")}";
+            return PinnedWatchEntries.Count > 0 ? $"{count} • {PinnedWatchEntries.Count} pinned" : count;
+        }
+    }
 
     public string DebuggerPinnedWatchSummary =>
-        $"{PinnedWatchEntries.Count} pinned watch{(PinnedWatchEntries.Count == 1 ? string.Empty : "es")}";
+        $"{PinnedWatchEntries.Count} pinned";
 
     public string WatchActionText => EditingWatchEntry is null ? "Add Watch" : "Update Watch";
 

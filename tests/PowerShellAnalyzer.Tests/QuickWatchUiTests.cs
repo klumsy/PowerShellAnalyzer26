@@ -140,6 +140,7 @@ public sealed class QuickWatchUiTests
     [InlineData("hidden")]
     [InlineData("properties")]
     [InlineData("debugger")]
+    [InlineData("collapsed")]
     public async Task PinRevealsTheRealRowAtMinimumSizeOnlyWhenDebuggerIsShown(string initialPane)
     {
         using var fixture = new QuickWatchFixture();
@@ -158,10 +159,11 @@ public sealed class QuickWatchUiTests
         Assert.Equal(560, window.ClientSize.Height);
 
         const string expression = "$($global:psaQuickWatchCalls++; $innerValue)";
+        var debuggerShown = initialPane is "debugger" or "collapsed";
         DebuggerWatchEntryViewModel? existingPin = null;
         for (var i = 0; i < 12; i++)
         {
-            var isExistingCapture = initialPane == "debugger" && i == 11;
+            var isExistingCapture = debuggerShown && i == 11;
             var existing = new DebuggerWatchEntryViewModel(isExistingCapture ? expression : $"$prior{i:D2}")
                 { DisplayValue = $"Earlier capture {i:D2}" };
             runspace.WatchEntries.Add(existing);
@@ -178,13 +180,18 @@ public sealed class QuickWatchUiTests
         var details = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
         var list = debugger.FindControl<ListBox>("PinnedWatchList")!;
         var showPin = window.FindControl<Button>("ShowQuickWatchPinButton")!;
-        if (initialPane == "debugger")
+        if (debuggerShown)
         {
             Click(window, window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
             await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && details.Bounds.Height > 0);
             details.Offset = default;
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             Assert.Null(VisiblePinnedRow(list, details, existingPin!));
+            if (initialPane == "collapsed")
+            {
+                runspace.IsDebuggerPinnedWatchesExpanded = false;
+                await UiTestHost.WaitForAsync(() => !list.IsEffectivelyVisible);
+            }
         }
         else if (initialPane == "hidden")
         {
@@ -214,7 +221,7 @@ public sealed class QuickWatchUiTests
         Assert.Equal(caret, editor.CaretOffset);
         Assert.Equal(transcript, runspace.ConsoleTranscript);
 
-        if (initialPane != "debugger")
+        if (!debuggerShown)
         {
             await UiTestHost.WaitForAsync(() => showPin.IsEffectivelyVisible && showPin.Bounds.Width > 0);
             Assert.False(debugger.IsEffectivelyVisible);
@@ -235,6 +242,7 @@ public sealed class QuickWatchUiTests
         await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && VisiblePinnedRow(list, details, pinned) is not null &&
             !showPin.IsVisible);
         Assert.False(showPin.IsVisible);
+        Assert.True(runspace.IsDebuggerPinnedWatchesExpanded);
         Assert.Same(previousSelection, runspace.SelectedWatchEntry);
         Assert.Same(previousTarget, runspace.InspectedTarget);
         Assert.True(editor.TextArea.IsFocused);

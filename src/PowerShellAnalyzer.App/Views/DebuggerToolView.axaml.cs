@@ -118,12 +118,14 @@ public partial class DebuggerToolView : UserControl
 
     private void OnWatchRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!ReferenceEquals(sender, _watchRunspace))
+        if (sender is not RunspaceTabViewModel runspace || !ReferenceEquals(runspace, _watchRunspace))
         {
             return;
         }
 
-        if (e.PropertyName == nameof(RunspaceTabViewModel.WatchContextVersion))
+        if (e.PropertyName == nameof(RunspaceTabViewModel.WatchContextVersion) ||
+            e.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerWatchExpanded) && !runspace.IsDebuggerWatchExpanded ||
+            e.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerPinnedWatchesExpanded) && !runspace.IsDebuggerPinnedWatchesExpanded)
         {
             _openWatchActions?.Hide();
         }
@@ -135,13 +137,18 @@ public partial class DebuggerToolView : UserControl
 
     internal bool RevealPinnedWatch(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, Func<bool> canReveal)
     {
-        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) ||
+        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) || !canReveal() ||
             !ReferenceEquals(PinnedWatchList.ItemsSource, runspace.PinnedWatchEntries) ||
             runspace.PinnedWatchEntries.IndexOf(entry) is not (>= 0 and var index))
         {
             return false;
         }
 
+        runspace.IsDebuggerPinnedWatchesExpanded = true;
+        if (!PinnedWatchList.IsEffectivelyVisible)
+        {
+            return false;
+        }
         PinnedWatchList.ScrollIntoView(index);
         // Realizing a virtualized row can run layout before this call returns.
         if (!canReveal() || PinnedWatchList.ContainerFromIndex(index) is not ListBoxItem row ||
@@ -157,12 +164,17 @@ public partial class DebuggerToolView : UserControl
 
     internal bool RevealWatch(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, Func<bool> canReveal)
     {
-        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) ||
+        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) || !canReveal() ||
             !ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries))
         {
             return false;
         }
 
+        runspace.IsDebuggerWatchExpanded = true;
+        if (!WatchList.IsEffectivelyVisible)
+        {
+            return false;
+        }
         WatchList.ScrollIntoView(entry, column: null);
         if (!canReveal() || WatchList.GetVisualDescendants().OfType<DataGridRow>().FirstOrDefault(row =>
             row.IsEffectivelyVisible && ReferenceEquals(row.DataContext, entry)) is not { } row)
@@ -423,6 +435,11 @@ public partial class DebuggerToolView : UserControl
 
     private void OnWatchEditRequested(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, bool startingEdit)
     {
+        if (ReferenceEquals(_owner?.SelectedRunspace, runspace) && ReferenceEquals(runspace.EditingWatchEntry, entry))
+        {
+            runspace.IsDebuggerWatchExpanded = true;
+        }
+
         // Wait for the bindings and the flyout's return-focus behavior.
         Dispatcher.UIThread.Post(() =>
         {

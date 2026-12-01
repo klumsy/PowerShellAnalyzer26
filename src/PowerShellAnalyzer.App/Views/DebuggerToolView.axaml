@@ -13,6 +13,37 @@
     <SolidColorBrush x:Key="DebuggerDetailBrush" Color="#BAC7DA"/>
     <SolidColorBrush x:Key="DebuggerLocalChangeBrush" Color="#FFCE80"/>
     <x:Double x:Key="DataGridSortIconMinWidth">14</x:Double>
+    <StreamGeometry x:Key="DebuggerDisclosureRight">M 2,0 L 6,4 L 2,8 L 1,7 L 4,4 L 1,1 Z</StreamGeometry>
+    <StreamGeometry x:Key="DebuggerDisclosureDown">M 0,2 L 4,6 L 8,2 L 7,1 L 4,4 L 1,1 Z</StreamGeometry>
+    <ControlTheme x:Key="DebuggerDisclosureTheme" TargetType="ToggleButton">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="MinHeight" Value="22"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="DisclosureSurface" CornerRadius="3" BorderThickness="1" Padding="2,0,4,0"
+                  Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
+            <Grid ColumnDefinitions="8,Auto" ColumnSpacing="5">
+              <PathIcon x:Name="DisclosureGlyph" Width="8" Height="8" VerticalAlignment="Center"
+                        Foreground="{StaticResource DebuggerDetailBrush}" Data="{StaticResource DebuggerDisclosureRight}"/>
+              <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" VerticalAlignment="Center"
+                                FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}"/>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:checked /template/ PathIcon#DisclosureGlyph">
+        <Setter Property="Data" Value="{StaticResource DebuggerDisclosureDown}"/>
+      </Style>
+      <Style Selector="^:pointerover /template/ Border#DisclosureSurface">
+        <Setter Property="Background" Value="{StaticResource DebuggerDividerBrush}"/>
+      </Style>
+      <Style Selector="^:focus-visible /template/ Border#DisclosureSurface">
+        <Setter Property="BorderBrush" Value="{StaticResource DebuggerDetailBrush}"/>
+      </Style>
+    </ControlTheme>
   </UserControl.Resources>
   <UserControl.Styles>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
@@ -144,10 +175,14 @@
           <StackPanel Spacing="4">
             <Border Classes="debugger-section">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <TextBlock Classes="debugger-heading" Text="Call Stack" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1"
+                <ToggleButton x:Name="DebuggerCallStackDisclosure" Theme="{StaticResource DebuggerDisclosureTheme}"
+                              Content="Call Stack" AutomationProperties.Name="Call Stack section"
+                              AutomationProperties.HeadingLevel="2"
+                              VerticalAlignment="Center"
+                              IsChecked="{Binding SelectedRunspace.IsDebuggerCallStackExpanded, Mode=TwoWay}"/>
+                <TextBlock Grid.Column="1" x:Name="DebuggerCallStackSelection"
                            Classes="debugger-detail debugger-cell"
-                           Text="{Binding SelectedRunspace.SelectedCallStackFrame.Index, StringFormat='Frame {0} selected'}"
+                           Text="{Binding SelectedRunspace.SelectedCallStackFrame.Index, StringFormat='Frame {0}'}"
                            IsVisible="{Binding SelectedRunspace.SelectedCallStackFrame, Converter={x:Static ObjectConverters.IsNotNull}}"
                            ToolTip.Tip="{Binding SelectedRunspace.DebuggerFrameSummary}"
                            TextAlignment="Right"
@@ -169,50 +204,51 @@
                 </Button>
               </Grid>
             </Border>
-            <TextBlock Margin="8,0"
-                       Classes="debugger-detail"
-                       Text="Select a frame to view source and locals."
-                       TextWrapping="Wrap"
-                       IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"/>
-            <Button x:Name="ToggleHostFramesButton" Margin="8,0" HorizontalAlignment="Left"
-                    Classes="workbench toolbar" Content="{Binding SelectedRunspace.HostFramesToggleLabel}"
-                    IsVisible="{Binding SelectedRunspace.CanToggleHostFrames}"
-                    ToolTip.Tip="Only PowerShell Analyzer's generated wrapper frames are hidden. Copy Call Stack includes them."
-                    Click="OnToggleHostFramesClick"/>
-            <ListBox x:Name="CallStackList"
-                     Margin="6,0"
-                     Classes="compact-list debugger-list"
-                     AutomationProperties.Name="Call stack"
-                     AutomationProperties.HelpText="Select a frame to view its source and locals. Press Ctrl/Cmd+C here to copy frame details."
-                     ToolTip.Tip="Ctrl/Cmd+C copies the selected frame's details."
-                     ItemsSource="{Binding SelectedRunspace.VisibleCallStackFrames}"
-                     SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame, Mode=OneWay}"
-                     SelectionChanged="OnCallStackSelectionChanged"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     MaxHeight="136">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:DebuggerCallStackFrameViewModel">
-                  <StackPanel Spacing="1">
-                    <TextBlock Text="{Binding FunctionName}"
-                               Classes="debugger-cell"
-                               FontWeight="SemiBold"
-                               ToolTip.Tip="{Binding FunctionName}"/>
-                    <TextBlock Text="{Binding SourceDetail}"
-                               Classes="debugger-detail debugger-cell">
-                      <ToolTip.Tip>
-                        <TextBlock Text="{Binding SourceToolTip}" MaxWidth="340" TextWrapping="Wrap"/>
-                      </ToolTip.Tip>
-                    </TextBlock>
-                  </StackPanel>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
+            <StackPanel Spacing="4" IsVisible="{Binding SelectedRunspace.IsDebuggerCallStackExpanded}">
+              <Button x:Name="ToggleHostFramesButton" Margin="8,0" HorizontalAlignment="Left"
+                      Classes="workbench toolbar" Content="{Binding SelectedRunspace.HostFramesToggleLabel}"
+                      IsVisible="{Binding SelectedRunspace.CanToggleHostFrames}"
+                      ToolTip.Tip="Only PowerShell Analyzer's generated wrapper frames are hidden. Copy Call Stack includes them."
+                      Click="OnToggleHostFramesClick"/>
+              <ListBox x:Name="CallStackList"
+                       Margin="6,0"
+                       Classes="compact-list debugger-list"
+                       AutomationProperties.Name="Call stack"
+                       AutomationProperties.HelpText="Select a frame to view its source and locals. Press Ctrl/Cmd+C here to copy frame details."
+                       ToolTip.Tip="Ctrl/Cmd+C copies the selected frame's details."
+                       ItemsSource="{Binding SelectedRunspace.VisibleCallStackFrames}"
+                       SelectedItem="{Binding SelectedRunspace.SelectedCallStackFrame, Mode=OneWay}"
+                       SelectionChanged="OnCallStackSelectionChanged"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       MaxHeight="136">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:DebuggerCallStackFrameViewModel">
+                    <StackPanel Spacing="1">
+                      <TextBlock Text="{Binding FunctionName}"
+                                 Classes="debugger-cell"
+                                 FontWeight="SemiBold"
+                                 ToolTip.Tip="{Binding FunctionName}"/>
+                      <TextBlock Text="{Binding SourceDetail}"
+                                 Classes="debugger-detail debugger-cell">
+                        <ToolTip.Tip>
+                          <TextBlock Text="{Binding SourceToolTip}" MaxWidth="340" TextWrapping="Wrap"/>
+                        </ToolTip.Tip>
+                      </TextBlock>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </StackPanel>
           </StackPanel>
 
           <StackPanel Spacing="4">
             <Border Classes="debugger-section">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <TextBlock Classes="debugger-heading" Text="Locals" VerticalAlignment="Center"/>
+                <ToggleButton x:Name="DebuggerLocalsDisclosure" Theme="{StaticResource DebuggerDisclosureTheme}"
+                              Content="Locals" AutomationProperties.Name="Locals section"
+                              AutomationProperties.HeadingLevel="2"
+                              VerticalAlignment="Center"
+                              IsChecked="{Binding SelectedRunspace.IsDebuggerLocalsExpanded, Mode=TwoWay}"/>
                 <TextBlock Grid.Column="1" x:Name="DebuggerLocalsCount"
                            Text="{Binding SelectedRunspace.DebuggerLocalsSummary}"
                            Classes="debugger-detail"
@@ -269,221 +305,236 @@
                 </Button>
               </Grid>
             </Border>
-            <Grid x:Name="DebuggerLocalFilters" Margin="6,0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4"
-                  IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}">
-              <TextBox x:Name="DebuggerLocalFilterBox" Classes="workbench-input"
-                       Text="{Binding SelectedRunspace.DebuggerLocalFilter, Mode=TwoWay}"
-                       PlaceholderText="Filter locals" AutomationProperties.Name="Filter locals by name or type"
-                       ToolTip.Tip="Filter captured local names or types. Press Esc to clear." KeyDown="OnDebuggerLocalFilterKeyDown"/>
-              <ToggleButton x:Name="ChangedDebuggerLocalsButton" Grid.Column="1" Classes="workbench toolbar"
-                            IsChecked="{Binding SelectedRunspace.ShowChangedDebuggerLocals, Mode=TwoWay}"
-                            Content="Changed" VerticalAlignment="Center"
-                            AutomationProperties.Name="Show only new or changed locals"
-                            ToolTip.Tip="Show only locals that are new or changed since the previous stop"/>
-              <Button Grid.Column="2" x:Name="AddLocalToWatchButton" Classes="workbench toolbar" VerticalAlignment="Center"
-                      Content="+ Watch" AutomationProperties.Name="Add selected local to Watch"
-                      ToolTip.Tip="Add the selected local to Watch without evaluating it"
-                      Command="{Binding AddLocalToWatchCommand}"
-                      CommandParameter="{Binding SelectedRunspace.SelectedDebuggerLocal}"/>
-            </Grid>
-            <TextBlock x:Name="NoMatchingDebuggerLocals" Margin="8,1" Classes="debugger-detail"
-                       Text="No matching locals." TextWrapping="Wrap"
-                       IsVisible="{Binding SelectedRunspace.HasNoMatchingDebuggerLocals}"/>
-            <DataGrid x:Name="DebuggerLocalsList"
-                      Margin="6,0"
-                      Classes="compact-grid"
-                      AutomationProperties.Name="Debugger locals"
-                      AutomationProperties.HelpText="Press Ctrl/Cmd+C here to copy a selected local's captured details."
-                      ToolTip.Tip="Ctrl/Cmd+C copies the selected local and its frame details without evaluating it."
-                      IsVisible="{Binding !SelectedRunspace.HasNoMatchingDebuggerLocals}"
-                      ItemsSource="{Binding SelectedRunspace.DebuggerLocalRows}"
-                      SelectedItem="{Binding SelectedRunspace.SelectedDebuggerLocal, Mode=OneWay}"
-                      SelectionChanged="OnDebuggerLocalSelectionChanged"
-                      AutoGenerateColumns="False"
-                      ClipboardCopyMode="None"
-                      IsReadOnly="True"
-                      HeadersVisibility="Column"
-                      SizeChanged="OnLocalsGridSizeChanged"
-                      MaxHeight="160">
-              <DataGrid.Columns>
-                <DataGridTextColumn x:DataType="vm:DebuggerVariableViewModel" Header="Name" Binding="{Binding Name}" Width="*" MinWidth="48"/>
-                <DataGridTemplateColumn Header="Value" SortMemberPath="DisplayValue" Width="1.4*" MinWidth="48">
-                  <DataGridTemplateColumn.CellTemplate>
-                    <DataTemplate x:DataType="vm:DebuggerVariableViewModel">
-                      <Grid ColumnDefinitions="Auto,*" Margin="6,0" ToolTip.Tip="{Binding ValueTooltip}">
-                        <Ellipse x:Name="LocalChangeIndicator" Width="5" Height="5" Margin="0,0,4,0"
-                                 VerticalAlignment="Center" Fill="{StaticResource DebuggerLocalChangeBrush}"
-                                 IsVisible="{Binding HasChange}"/>
-                        <TextBlock x:Name="LocalCellValue" Grid.Column="1" Classes="debugger-cell"
-                                   Classes.debugger-local-changed="{Binding HasChange}"
-                                   AutomationProperties.HelpText="{Binding ChangeLabel}"
-                                   VerticalAlignment="Center" Text="{Binding DisplayValue}"/>
-                      </Grid>
-                    </DataTemplate>
-                  </DataGridTemplateColumn.CellTemplate>
-                </DataGridTemplateColumn>
-                <DataGridTextColumn x:DataType="vm:DebuggerVariableViewModel" Header="Type" Tag="secondary"
-                                    Binding="{Binding TypeName}" Width="*" MinWidth="65"/>
-              </DataGrid.Columns>
-            </DataGrid>
+            <StackPanel Spacing="4" IsVisible="{Binding SelectedRunspace.IsDebuggerLocalsExpanded}">
+              <Grid x:Name="DebuggerLocalFilters" Margin="6,0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4"
+                    IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}">
+                <TextBox x:Name="DebuggerLocalFilterBox" Classes="workbench-input"
+                         Text="{Binding SelectedRunspace.DebuggerLocalFilter, Mode=TwoWay}"
+                         PlaceholderText="Filter locals" AutomationProperties.Name="Filter locals by name or type"
+                         ToolTip.Tip="Filter captured local names or types. Press Esc to clear." KeyDown="OnDebuggerLocalFilterKeyDown"/>
+                <ToggleButton x:Name="ChangedDebuggerLocalsButton" Grid.Column="1" Classes="workbench toolbar"
+                              IsChecked="{Binding SelectedRunspace.ShowChangedDebuggerLocals, Mode=TwoWay}"
+                              Content="Changed" VerticalAlignment="Center"
+                              AutomationProperties.Name="Show only new or changed locals"
+                              ToolTip.Tip="Show only locals that are new or changed since the previous stop"/>
+                <Button Grid.Column="2" x:Name="AddLocalToWatchButton" Classes="workbench toolbar" VerticalAlignment="Center"
+                        Content="+ Watch" AutomationProperties.Name="Add selected local to Watch"
+                        ToolTip.Tip="Add the selected local to Watch without evaluating it"
+                        Command="{Binding AddLocalToWatchCommand}"
+                        CommandParameter="{Binding SelectedRunspace.SelectedDebuggerLocal}"/>
+              </Grid>
+              <TextBlock x:Name="NoMatchingDebuggerLocals" Margin="8,1" Classes="debugger-detail"
+                         Text="No matching locals." TextWrapping="Wrap"
+                         IsVisible="{Binding SelectedRunspace.HasNoMatchingDebuggerLocals}"/>
+              <DataGrid x:Name="DebuggerLocalsList"
+                        Margin="6,0"
+                        Classes="compact-grid"
+                        AutomationProperties.Name="Debugger locals"
+                        AutomationProperties.HelpText="Press Ctrl/Cmd+C here to copy a selected local's captured details."
+                        ToolTip.Tip="Ctrl/Cmd+C copies the selected local and its frame details without evaluating it."
+                        IsVisible="{Binding !SelectedRunspace.HasNoMatchingDebuggerLocals}"
+                        ItemsSource="{Binding SelectedRunspace.DebuggerLocalRows}"
+                        SelectedItem="{Binding SelectedRunspace.SelectedDebuggerLocal, Mode=OneWay}"
+                        SelectionChanged="OnDebuggerLocalSelectionChanged"
+                        AutoGenerateColumns="False"
+                        ClipboardCopyMode="None"
+                        IsReadOnly="True"
+                        HeadersVisibility="Column"
+                        SizeChanged="OnLocalsGridSizeChanged"
+                        MaxHeight="160">
+                <DataGrid.Columns>
+                  <DataGridTextColumn x:DataType="vm:DebuggerVariableViewModel" Header="Name" Binding="{Binding Name}" Width="*" MinWidth="48"/>
+                  <DataGridTemplateColumn Header="Value" SortMemberPath="DisplayValue" Width="1.4*" MinWidth="48">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="vm:DebuggerVariableViewModel">
+                        <Grid ColumnDefinitions="Auto,*" Margin="6,0" ToolTip.Tip="{Binding ValueTooltip}">
+                          <Ellipse x:Name="LocalChangeIndicator" Width="5" Height="5" Margin="0,0,4,0"
+                                   VerticalAlignment="Center" Fill="{StaticResource DebuggerLocalChangeBrush}"
+                                   IsVisible="{Binding HasChange}"/>
+                          <TextBlock x:Name="LocalCellValue" Grid.Column="1" Classes="debugger-cell"
+                                     Classes.debugger-local-changed="{Binding HasChange}"
+                                     AutomationProperties.HelpText="{Binding ChangeLabel}"
+                                     VerticalAlignment="Center" Text="{Binding DisplayValue}"/>
+                        </Grid>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn x:DataType="vm:DebuggerVariableViewModel" Header="Type" Tag="secondary"
+                                      Binding="{Binding TypeName}" Width="*" MinWidth="65"/>
+                </DataGrid.Columns>
+              </DataGrid>
+            </StackPanel>
           </StackPanel>
 
           <StackPanel Spacing="4">
             <Border Classes="debugger-section">
               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                <TextBlock Classes="debugger-heading" Text="Watch"/>
-                <TextBlock Grid.Column="1"
+                <ToggleButton x:Name="DebuggerWatchDisclosure" Theme="{StaticResource DebuggerDisclosureTheme}"
+                              Content="Watch" AutomationProperties.Name="Watch section"
+                              AutomationProperties.HeadingLevel="2"
+                              VerticalAlignment="Center"
+                              IsChecked="{Binding SelectedRunspace.IsDebuggerWatchExpanded, Mode=TwoWay}"/>
+                <TextBlock Grid.Column="1" x:Name="DebuggerWatchCount"
                            Text="{Binding SelectedRunspace.DebuggerWatchSummary}"
-                           Classes="debugger-detail"
+                           Classes="debugger-detail debugger-cell"
                            TextAlignment="Right"
-                           TextWrapping="Wrap"/>
+                           ToolTip.Tip="{Binding SelectedRunspace.DebuggerWatchSummary}"
+                           VerticalAlignment="Center"/>
               </Grid>
             </Border>
-            <StackPanel Margin="8,0" Spacing="4">
-              <TextBlock Classes="debugger-detail debugger-cell"
-                         IsVisible="{Binding SelectedRunspace.EditingWatchEntry, Converter={x:Static ObjectConverters.IsNotNull}}"
-                         Text="{Binding SelectedRunspace.EditingWatchEntry.Expression, StringFormat='Editing: {0}'}"
-                         ToolTip.Tip="{Binding SelectedRunspace.EditingWatchEntry.Expression}"/>
-              <TextBox x:Name="WatchExpressionInputBox"
-                       Classes="workbench-input"
-                       Text="{Binding SelectedRunspace.WatchExpressionInput}"
-                       PlaceholderText="PowerShell expression"
-                       AutomationProperties.Name="Watch expression"
-                       AutomationProperties.HelpText="Enter adds or updates the watch. Escape cancels an edit."
-                       KeyDown="OnWatchExpressionInputKeyDown"/>
-              <WrapPanel x:Name="WatchActionBar" ItemSpacing="4" LineSpacing="4">
-                <Button Classes="workbench toolbar debugger-action"
-                        Content="{Binding SelectedRunspace.WatchActionText}"
-                        ToolTip.Tip="Add or update watch (Enter in the expression field)"
-                        Command="{Binding EvaluateWatchExpressionCommand}"/>
-                <Button Classes="workbench toolbar debugger-action"
-                        Content="{Binding SelectedRunspace.WatchNowActionText}"
-                        Command="{Binding EvaluateWatchNowCommand}"/>
-                <Button Classes="workbench toolbar debugger-action"
-                        Content="Refresh All"
-                        AutomationProperties.Name="Refresh all watches"
-                        ToolTip.Tip="Explicitly evaluate all enabled watches in the selected frame, including manual-only expressions."
-                        Command="{Binding RefreshDebuggerStateCommand}"/>
-                <Button Classes="workbench toolbar debugger-action"
-                        Content="Remove Selected"
-                        AutomationProperties.Name="Remove selected watch"
-                        Command="{Binding RemoveWatchExpressionCommand}"/>
-              </WrapPanel>
+            <StackPanel Spacing="4" IsVisible="{Binding SelectedRunspace.IsDebuggerWatchExpanded}">
+              <StackPanel Margin="8,0" Spacing="4">
+                <TextBlock Classes="debugger-detail debugger-cell"
+                           IsVisible="{Binding SelectedRunspace.EditingWatchEntry, Converter={x:Static ObjectConverters.IsNotNull}}"
+                           Text="{Binding SelectedRunspace.EditingWatchEntry.Expression, StringFormat='Editing: {0}'}"
+                           ToolTip.Tip="{Binding SelectedRunspace.EditingWatchEntry.Expression}"/>
+                <TextBox x:Name="WatchExpressionInputBox"
+                         Classes="workbench-input"
+                         Text="{Binding SelectedRunspace.WatchExpressionInput}"
+                         PlaceholderText="PowerShell expression"
+                         AutomationProperties.Name="Watch expression"
+                         AutomationProperties.HelpText="Enter adds or updates the watch. Escape cancels an edit."
+                         KeyDown="OnWatchExpressionInputKeyDown"/>
+                <WrapPanel x:Name="WatchActionBar" ItemSpacing="4" LineSpacing="4">
+                  <Button Classes="workbench toolbar debugger-action"
+                          Content="{Binding SelectedRunspace.WatchActionText}"
+                          ToolTip.Tip="Add or update watch (Enter in the expression field)"
+                          Command="{Binding EvaluateWatchExpressionCommand}"/>
+                  <Button Classes="workbench toolbar debugger-action"
+                          Content="{Binding SelectedRunspace.WatchNowActionText}"
+                          Command="{Binding EvaluateWatchNowCommand}"/>
+                  <Button Classes="workbench toolbar debugger-action"
+                          Content="Refresh All"
+                          AutomationProperties.Name="Refresh all watches"
+                          ToolTip.Tip="Explicitly evaluate all enabled watches in the selected frame, including manual-only expressions."
+                          Command="{Binding RefreshDebuggerStateCommand}"/>
+                  <Button Classes="workbench toolbar debugger-action"
+                          Content="Remove Selected"
+                          AutomationProperties.Name="Remove selected watch"
+                          Command="{Binding RemoveWatchExpressionCommand}"/>
+                </WrapPanel>
+              </StackPanel>
+              <DataGrid x:Name="WatchList"
+                        Margin="6,0"
+                        Classes="compact-grid"
+                        AutomationProperties.Name="Watch expressions"
+                        AutomationProperties.HelpText="With a watch selected, press Ctrl/Cmd+C to copy its captured value, or Ctrl/Cmd+Shift+C for details."
+                        ItemsSource="{Binding SelectedRunspace.WatchEntries}"
+                        SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry, Mode=OneWay}"
+                        SelectionChanged="OnWatchSelectionChanged"
+                        AutoGenerateColumns="False"
+                        IsReadOnly="True"
+                        ClipboardCopyMode="None"
+                        HeadersVisibility="Column"
+                        RowHeight="NaN"
+                        MaxHeight="216"
+                        SizeChanged="OnWatchListSizeChanged">
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Header="Expression" SortMemberPath="Expression" Width="*" MinWidth="84">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
+                        <StackPanel Margin="6,3,4,3" Spacing="1" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Expression}"
+                                     Classes="debugger-cell"
+                                     FontWeight="SemiBold"
+                                     ToolTip.Tip="{Binding Expression}"/>
+                          <StackPanel Classes="watch-inline-detail" Spacing="1">
+                            <TextBlock Text="{Binding StateText}"
+                                       Classes="debugger-detail debugger-cell"
+                                       Classes.watch-stale="{Binding !IsEnabled}"
+                                       ToolTip.Tip="{Binding StateText}"/>
+                            <TextBlock Text="Pinned"
+                                       Classes="debugger-detail"
+                                       IsVisible="{Binding IsPinned}"/>
+                          </StackPanel>
+                        </StackPanel>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTemplateColumn Header="Value" SortMemberPath="DisplayValue" Width="1.15*" MinWidth="56">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
+                        <StackPanel Margin="6,3,4,3" Spacing="1" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding DisplayValue}"
+                                     Classes="debugger-cell"
+                                     ToolTip.Tip="{Binding DisplayValue}"/>
+                          <StackPanel Classes="watch-inline-detail" Spacing="1">
+                            <TextBlock Text="{Binding SourceText}"
+                                       Classes="debugger-detail debugger-cell"
+                                       Classes.watch-stale="{Binding IsStale}"
+                                       ToolTip.Tip="{Binding SourceText}"/>
+                            <TextBlock Text="{Binding TypeName}"
+                                       Classes="debugger-detail debugger-cell"
+                                       ToolTip.Tip="{Binding TypeName}"/>
+                          </StackPanel>
+                        </StackPanel>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Pin" Binding="{Binding PinGlyph}" Width="40" IsVisible="False"/>
+                  <DataGridTextColumn Header="State" Binding="{Binding StateText}" Width="76" IsVisible="False"/>
+                  <DataGridTextColumn Header="Source" Binding="{Binding SourceText}" Width="134" IsVisible="False"/>
+                  <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="96" IsVisible="False"/>
+                  <DataGridTemplateColumn Width="36" MinWidth="36" CanUserResize="False" CanUserSort="False">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
+                        <Button x:Name="WatchRowActionsButton"
+                                Classes="workbench toolbar debugger-action"
+                                Width="28"
+                                Padding="0"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                HorizontalContentAlignment="Center"
+                                Content="&#x2026;"
+                                Loaded="OnWatchRowActionsLoaded"
+                                AutomationProperties.Name="{Binding Expression, StringFormat='Actions for {0}'}"
+                                ToolTip.Tip="Watch actions">
+                          <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                              <MenuItem Name="PinWatchAction" Header="Pin Watch"/>
+                              <MenuItem Name="RefreshWatchAction" Header="Refresh Watch"/>
+                              <MenuItem Name="EditWatchAction" Header="Edit Watch"/>
+                              <MenuItem Name="ToggleWatchEnabledAction" Header="Disable Watch" Click="OnToggleWatchEnabledClick"/>
+                              <Separator/>
+                              <MenuItem Name="CopyWatchValueAction" Header="Copy Value" Click="OnCopyWatchMenuClick"/>
+                              <MenuItem Name="CopyWatchDetailsAction" Header="Copy Watch Details" Click="OnCopyWatchMenuClick"/>
+                              <Separator/>
+                              <MenuItem Name="RemoveWatchAction" Header="Remove Watch"/>
+                            </MenuFlyout>
+                          </Button.Flyout>
+                        </Button>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+              <TextBlock Margin="8,0"
+                         Text="{Binding SelectedRunspace.WatchInteractionHint}"
+                         Classes="debugger-detail"
+                         TextWrapping="Wrap"/>
             </StackPanel>
-            <DataGrid x:Name="WatchList"
-                      Margin="6,0"
-                      Classes="compact-grid"
-                      AutomationProperties.Name="Watch expressions"
-                      AutomationProperties.HelpText="With a watch selected, press Ctrl/Cmd+C to copy its captured value, or Ctrl/Cmd+Shift+C for details."
-                      ItemsSource="{Binding SelectedRunspace.WatchEntries}"
-                      SelectedItem="{Binding SelectedRunspace.SelectedWatchEntry, Mode=OneWay}"
-                      SelectionChanged="OnWatchSelectionChanged"
-                      AutoGenerateColumns="False"
-                      IsReadOnly="True"
-                      ClipboardCopyMode="None"
-                      HeadersVisibility="Column"
-                      RowHeight="NaN"
-                      MaxHeight="216"
-                      SizeChanged="OnWatchListSizeChanged">
-              <DataGrid.Columns>
-                <DataGridTemplateColumn Header="Expression" SortMemberPath="Expression" Width="*" MinWidth="84">
-                  <DataGridTemplateColumn.CellTemplate>
-                    <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
-                      <StackPanel Margin="6,3,4,3" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Expression}"
-                                   Classes="debugger-cell"
-                                   FontWeight="SemiBold"
-                                   ToolTip.Tip="{Binding Expression}"/>
-                        <StackPanel Classes="watch-inline-detail" Spacing="1">
-                          <TextBlock Text="{Binding StateText}"
-                                     Classes="debugger-detail debugger-cell"
-                                     Classes.watch-stale="{Binding !IsEnabled}"
-                                     ToolTip.Tip="{Binding StateText}"/>
-                          <TextBlock Text="Pinned"
-                                     Classes="debugger-detail"
-                                     IsVisible="{Binding IsPinned}"/>
-                        </StackPanel>
-                      </StackPanel>
-                    </DataTemplate>
-                  </DataGridTemplateColumn.CellTemplate>
-                </DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="Value" SortMemberPath="DisplayValue" Width="1.15*" MinWidth="56">
-                  <DataGridTemplateColumn.CellTemplate>
-                    <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
-                      <StackPanel Margin="6,3,4,3" Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding DisplayValue}"
-                                   Classes="debugger-cell"
-                                   ToolTip.Tip="{Binding DisplayValue}"/>
-                        <StackPanel Classes="watch-inline-detail" Spacing="1">
-                          <TextBlock Text="{Binding SourceText}"
-                                     Classes="debugger-detail debugger-cell"
-                                     Classes.watch-stale="{Binding IsStale}"
-                                     ToolTip.Tip="{Binding SourceText}"/>
-                          <TextBlock Text="{Binding TypeName}"
-                                     Classes="debugger-detail debugger-cell"
-                                     ToolTip.Tip="{Binding TypeName}"/>
-                        </StackPanel>
-                      </StackPanel>
-                    </DataTemplate>
-                  </DataGridTemplateColumn.CellTemplate>
-                </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Pin" Binding="{Binding PinGlyph}" Width="40" IsVisible="False"/>
-                <DataGridTextColumn Header="State" Binding="{Binding StateText}" Width="76" IsVisible="False"/>
-                <DataGridTextColumn Header="Source" Binding="{Binding SourceText}" Width="134" IsVisible="False"/>
-                <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="96" IsVisible="False"/>
-                <DataGridTemplateColumn Width="36" MinWidth="36" CanUserResize="False" CanUserSort="False">
-                  <DataGridTemplateColumn.CellTemplate>
-                    <DataTemplate x:DataType="vm:DebuggerWatchEntryViewModel">
-                      <Button x:Name="WatchRowActionsButton"
-                              Classes="workbench toolbar debugger-action"
-                              Width="28"
-                              Padding="0"
-                              HorizontalAlignment="Center"
-                              VerticalAlignment="Center"
-                              HorizontalContentAlignment="Center"
-                              Content="&#x2026;"
-                              Loaded="OnWatchRowActionsLoaded"
-                              AutomationProperties.Name="{Binding Expression, StringFormat='Actions for {0}'}"
-                              ToolTip.Tip="Watch actions">
-                        <Button.Flyout>
-                          <MenuFlyout Placement="BottomEdgeAlignedRight">
-                            <MenuItem Name="PinWatchAction" Header="Pin Watch"/>
-                            <MenuItem Name="RefreshWatchAction" Header="Refresh Watch"/>
-                            <MenuItem Name="EditWatchAction" Header="Edit Watch"/>
-                            <MenuItem Name="ToggleWatchEnabledAction" Header="Disable Watch" Click="OnToggleWatchEnabledClick"/>
-                            <Separator/>
-                            <MenuItem Name="CopyWatchValueAction" Header="Copy Value" Click="OnCopyWatchMenuClick"/>
-                            <MenuItem Name="CopyWatchDetailsAction" Header="Copy Watch Details" Click="OnCopyWatchMenuClick"/>
-                            <Separator/>
-                            <MenuItem Name="RemoveWatchAction" Header="Remove Watch"/>
-                          </MenuFlyout>
-                        </Button.Flyout>
-                      </Button>
-                    </DataTemplate>
-                  </DataGridTemplateColumn.CellTemplate>
-                </DataGridTemplateColumn>
-              </DataGrid.Columns>
-            </DataGrid>
-            <TextBlock Margin="8,0"
-                       Text="{Binding SelectedRunspace.WatchInteractionHint}"
-                       Classes="debugger-detail"
-                       TextWrapping="Wrap"/>
           </StackPanel>
 
           <StackPanel x:Name="PinnedWatchSection" Spacing="4"
                       IsVisible="{Binding !!SelectedRunspace.PinnedWatchEntries.Count}">
             <Border Classes="debugger-section">
               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                <TextBlock Classes="debugger-heading" Text="Pinned Watches"/>
+                <ToggleButton x:Name="DebuggerPinnedWatchesDisclosure" Theme="{StaticResource DebuggerDisclosureTheme}"
+                              Content="Pinned Watches" AutomationProperties.Name="Pinned Watches section"
+                              AutomationProperties.HeadingLevel="2"
+                              VerticalAlignment="Center"
+                              IsChecked="{Binding SelectedRunspace.IsDebuggerPinnedWatchesExpanded, Mode=TwoWay}"/>
                 <TextBlock Grid.Column="1"
                            Text="{Binding SelectedRunspace.DebuggerPinnedWatchSummary}"
-                           Classes="debugger-detail"
+                           Classes="debugger-detail debugger-cell"
                            TextAlignment="Right"
-                           TextWrapping="Wrap"/>
+                           ToolTip.Tip="{Binding SelectedRunspace.DebuggerPinnedWatchSummary}"
+                           VerticalAlignment="Center"/>
               </Grid>
             </Border>
             <ListBox x:Name="PinnedWatchList"
                      Margin="6,0"
+                     IsVisible="{Binding SelectedRunspace.IsDebuggerPinnedWatchesExpanded}"
                      Classes="compact-list debugger-list"
                      AutomationProperties.Name="Pinned watches"
                      AutomationProperties.HelpText="Pinned watches retain their last captured value. Use the row actions or press Ctrl/Cmd+C to copy a selected value. Add Shift for details."

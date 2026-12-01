@@ -15,6 +15,91 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerLocalChangesUiTests
 {
     [AvaloniaFact]
+    public async Task DebuggerSectionsMakeRoomForWatchWithoutLosingThePausedSelection()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 950;
+        window.Height = 700;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(vm.Runspaces);
+        var path = DebuggerLocalChangesTests.ScriptPath;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenDocumentFromPathAsync(path, token);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(path, DebuggerLocalChangesTests.BeforeSample,
+            cancellationToken: token));
+        window.KeyPress(Key.F5, RawInputModifiers.None, PhysicalKey.F5, null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.DebuggerLocals.Any(row => row.Name == "aReading"));
+        Click(window, window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+
+        var view = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var stack = view.FindControl<ListBox>("CallStackList")!;
+        var locals = view.FindControl<DataGrid>("DebuggerLocalsList")!;
+        var scroll = view.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
+        var expression = view.FindControl<TextBox>("WatchExpressionInputBox")!;
+        var actions = view.FindControl<WrapPanel>("DebugActionBar")!;
+        var local = Assert.Single(runspace.DebuggerLocals, row => row.Name == "aReading");
+        await UiTestHost.WaitForAsync(() => view.IsEffectivelyVisible && LocalRow() is { Bounds.Height: > 0 } && expression.Bounds.Width > 0);
+        Click(window, LocalRow()!);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedDebuggerLocal, local) && runspace.InspectionRequest is null);
+        var stop = runspace.CurrentDebuggerStop;
+        var frame = runspace.SelectedCallStackFrame;
+        var target = runspace.SelectedInspectorTarget;
+        var originalInputTop = WatchTop();
+        var actionsTop = actions.TranslatePoint(default, view)!.Value.Y;
+        var stackToggle = Assert.IsType<ToggleButton>(view.FindControl<ToggleButton>("DebuggerCallStackDisclosure"));
+        var localsToggle = Assert.IsType<ToggleButton>(view.FindControl<ToggleButton>("DebuggerLocalsDisclosure"));
+        var watchToggle = Assert.IsType<ToggleButton>(view.FindControl<ToggleButton>("DebuggerWatchDisclosure"));
+
+        Click(window, stackToggle);
+        Assert.True(localsToggle.Focus());
+        window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => !stack.IsEffectivelyVisible && !locals.IsEffectivelyVisible && WatchTop() < originalInputTop - 140);
+        Assert.Equal(actionsTop, actions.TranslatePoint(default, view)!.Value.Y);
+        Assert.True(localsToggle.IsFocused);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Same(frame, runspace.SelectedCallStackFrame);
+        Assert.Same(local, runspace.SelectedDebuggerLocal);
+        Assert.Same(target, runspace.SelectedInspectorTarget);
+
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => stackToggle.IsChecked == true && localsToggle.IsChecked == true);
+        vm.SelectedRunspace = runspace;
+        await UiTestHost.WaitForAsync(() => stackToggle.IsChecked == false && localsToggle.IsChecked == false);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Same(local, runspace.SelectedDebuggerLocal);
+        Assert.Same(target, runspace.SelectedInspectorTarget);
+
+        expression.Text = "$aReading";
+        await vm.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        var entry = Assert.Single(runspace.WatchEntries);
+        Assert.Equal("Warming up: 1/1", entry.DisplayValue);
+        var frameSummary = view.FindControl<TextBlock>("DebuggerCallStackSelection")!;
+        var watchSummary = view.FindControl<TextBlock>("DebuggerWatchCount")!;
+        Assert.Equal($"Frame {frame!.Index}", frameSummary.Text);
+        Assert.Equal("1 expression", watchSummary.Text);
+        Assert.False(Assert.Single(frameSummary.TextLayout.TextLines).HasCollapsed);
+        Assert.False(Assert.Single(watchSummary.TextLayout.TextLines).HasCollapsed);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-compact-watch-sections-220.png", shell.ContentRoot)));
+        Click(window, watchToggle);
+        await UiTestHost.WaitForAsync(() => !expression.IsEffectivelyVisible);
+        vm.EditWatchEntryCommand.Execute(entry);
+        await UiTestHost.WaitForAsync(() => watchToggle.IsChecked == true && expression.IsFocused);
+        Assert.Equal(entry.Expression, expression.SelectedText);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+
+        window.FindControl<Button>("ResetLayoutToolbarButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await UiTestHost.WaitForAsync(() => stackToggle.IsChecked == true && localsToggle.IsChecked == true && stack.IsEffectivelyVisible &&
+            locals.IsEffectivelyVisible && ReferenceEquals(locals.SelectedItem, local));
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+
+        double WatchTop() => expression.TranslatePoint(default, scroll)!.Value.Y + scroll.Offset.Y;
+        DataGridRow? LocalRow() => locals.GetVisualDescendants().OfType<DataGridRow>()
+            .FirstOrDefault(row => ReferenceEquals(row.DataContext, local));
+    }
+
+    [AvaloniaFact]
     public async Task NarrowLocalFiltersKeepTheExactSnapshotAndNeverRetargetProperties()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

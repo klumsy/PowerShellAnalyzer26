@@ -71,7 +71,10 @@ public sealed class LocalsToWatchUiTests
             var caret = vm.SelectedDocument!.CaretOffset;
             await UiTestHost.WaitForAsync(() => add.IsEffectivelyEnabled && add.Bounds.Width > 0);
 
+            runspace.IsDebuggerWatchExpanded = false;
+            await UiTestHost.WaitForAsync(() => !watch.IsEffectivelyVisible);
             Click(window, add);
+            await UiTestHost.WaitForAsync(() => watch.IsEffectivelyVisible);
             var entry = Assert.Single(runspace.WatchEntries, row => row.Expression == expression);
             Assert.Equal(("11", "System.Int32", caller.Index), (entry.DisplayValue, entry.TypeName, entry.LastUpdatedFrameIndex));
             Assert.Null(entry.RawValue);
