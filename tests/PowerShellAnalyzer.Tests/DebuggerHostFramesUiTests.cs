@@ -23,10 +23,14 @@ public sealed class DebuggerHostFramesUiTests
         await vm.OpenFolderAsync(scripts);
         await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, "98-Debugger-Locals-Demo.ps1"), TestContext.Current.CancellationToken);
         var document = vm.SelectedDocument!;
-        document.CaretLine = 7;
+        var lines = document.Text.Split('\n');
+        var stopLine = Array.FindIndex(lines, line => line.Contains("# Breakpoint 1: starting values", StringComparison.Ordinal)) + 1;
+        var callerLine = Array.FindIndex(lines, line => line.StartsWith("Invoke-StationReading -Station 'Harbor'", StringComparison.Ordinal)) + 1;
+        Assert.True(stopLine > 0 && callerLine > stopLine);
+        document.CaretLine = stopLine;
         await vm.ToggleBreakpointCommand.ExecuteAsync(null);
         await vm.DebugDocumentCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == 7);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && document.CurrentExecutionLine == stopLine);
         Click(window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
         var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
         var toggle = debugger.FindControl<Button>("ToggleHostFramesButton")!;
@@ -41,7 +45,7 @@ public sealed class DebuggerHostFramesUiTests
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-call-stack-user-frames.png", shell.ContentRoot)));
         var caller = runspace.VisibleCallStackFrames[1];
         stack.SelectedItem = caller;
-        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedCallStackFrame, caller) && document.CaretLine == 21);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedCallStackFrame, caller) && document.CaretLine == callerLine);
         var callerCaret = document.CaretOffset;
         Click(toggle);
         await UiTestHost.WaitForAsync(() => Equals(toggle.Content, "Hide 2 host frames") &&
@@ -49,7 +53,7 @@ public sealed class DebuggerHostFramesUiTests
         Assert.Equal(runspace.CallStackFrames.Select(frame => frame.Index), runspace.VisibleCallStackFrames.Select(frame => frame.Index));
         Assert.Same(caller, runspace.SelectedCallStackFrame);
         Assert.Equal(callerCaret, document.CaretOffset);
-        Assert.Equal(7, document.CurrentExecutionLine);
+        Assert.Equal(stopLine, document.CurrentExecutionLine);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-call-stack-host-frames.png", shell.ContentRoot)));
 
         stack.SelectedItem = hosts[0];
