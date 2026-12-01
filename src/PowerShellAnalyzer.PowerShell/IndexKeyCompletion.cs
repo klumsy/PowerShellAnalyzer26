@@ -111,16 +111,16 @@ internal static class IndexKeyCompletion
         text.AsSpan(1, text.Length - 2).SequenceEqual(item.ListItemText) &&
         item.ListItemText.AsSpan().IndexOfAny("'\u2018\u2019\u201a\u201b") >= 0;
 
-    private static bool TryGetBracket(string source, IndexExpressionAst index, out int bracket)
+    internal static bool TryGetBracket(string source, IndexExpressionAst index, out int bracket)
     {
         var start = index.Target.Extent.EndOffset;
         bracket = start + (index.NullConditional ? 1 : 0);
         return bracket < source.Length && source[bracket] == '[' && (!index.NullConditional || source[start] == '?');
     }
 
-    private static string QuoteKey(string key) => $"'{CodeGeneration.EscapeSingleQuotedStringContent(key)}'";
+    internal static string QuoteKey(string key) => $"'{CodeGeneration.EscapeSingleQuotedStringContent(key)}'";
 
-    private static bool IsEmptyIndex(string source, IndexExpressionAst index, int bracket)
+    internal static bool IsEmptyIndex(string source, IndexExpressionAst index, int bracket)
     {
         if (index.Index is not ErrorExpressionAst error || error.Extent.StartOffset != index.Target.Extent.EndOffset ||
             error.Extent.EndOffset != bracket + 1)

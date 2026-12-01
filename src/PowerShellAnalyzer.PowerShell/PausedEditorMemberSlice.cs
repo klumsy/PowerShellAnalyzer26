@@ -39,7 +39,8 @@ internal sealed class PausedEditorMemberSlice
         return null;
     }
 
-    internal static PausedEditorMemberSlice? TryCreateOverlay(string frozenSource, string editorText, int caret, int line, int column)
+    internal static PausedEditorMemberSlice? TryCreateOverlay(string frozenSource, string editorText, int caret, int line, int column,
+        ScriptBlockAst? parsedSource = null)
     {
         if ((uint)caret > (uint)editorText.Length)
         {
@@ -48,7 +49,7 @@ internal sealed class PausedEditorMemberSlice
 
         PausedEditorMemberSlice? match = null;
         var lengthDelta = editorText.Length - frozenSource.Length;
-        foreach (var slot in FindSlots(frozenSource, line, column))
+        foreach (var slot in FindSlots(frozenSource, line, column, parsedSource))
         {
             // The entire length change must fit in this slot, leaving the operator and all other text intact.
             var start = slot.Start;
@@ -77,13 +78,9 @@ internal sealed class PausedEditorMemberSlice
         return match;
     }
 
-    private static IEnumerable<MemberSlot> FindSlots(string source, int line, int column)
+    private static IEnumerable<MemberSlot> FindSlots(string source, int line, int column, ScriptBlockAst? parsedSource = null)
     {
-        if (line < 1 || column < 1 ||
-            source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
-            CommandSignatureContext.MayDiscoverFromKeyword(source) ||
-            CommandSignatureContext.MayProbeAssembly(source, allowUnqualifiedTypeLists: true) ||
-            CommandSignatureContext.ParseWithIsolatedDynamicKeywords(source, out _, out var errors) is not { } script || errors.Length != 0)
+        if (line < 1 || column < 1 || (parsedSource ?? ParseFrozenSource(source)) is not { } script)
         {
             yield break;
         }
@@ -120,7 +117,14 @@ internal sealed class PausedEditorMemberSlice
         }
     }
 
-    private static LocalReceiver? TryReadLocalReceiver(string source, ExpressionAst receiver)
+    internal static ScriptBlockAst? ParseFrozenSource(string source) =>
+        !source.Contains("#requires", StringComparison.OrdinalIgnoreCase) &&
+        !CommandSignatureContext.MayDiscoverFromKeyword(source) &&
+        !CommandSignatureContext.MayProbeAssembly(source, allowUnqualifiedTypeLists: true) &&
+        CommandSignatureContext.ParseWithIsolatedDynamicKeywords(source, out _, out var errors) is { } script && errors.Length == 0
+            ? script : null;
+
+    internal static LocalReceiver? TryReadLocalReceiver(string source, ExpressionAst receiver)
     {
         Stack<StoredDebuggerAccess>? accesses = null;
         while (true)
@@ -229,7 +233,7 @@ internal sealed class PausedEditorMemberSlice
         return hasIdentifierCharacter;
     }
 
-    private static IScriptExtent? GetStatement(Ast member)
+    internal static IScriptExtent? GetStatement(Ast member)
     {
         // Only accept direct expressions or arguments at the first pipeline element. An enclosing
         // assignment is the statement for its RHS, but a different pipeline element is not its start.
@@ -256,6 +260,6 @@ internal sealed class PausedEditorMemberSlice
         return statement.Parent is NamedBlockAst or StatementBlockAst ? statement.Extent : null;
     }
 
-    private sealed record LocalReceiver(string Name, StoredDebuggerAccess[] Accesses);
+    internal sealed record LocalReceiver(string Name, StoredDebuggerAccess[] Accesses);
     private readonly record struct MemberSlot(LocalReceiver? Local, int ReceiverStart, int ReceiverEnd, int Start, int End);
 }

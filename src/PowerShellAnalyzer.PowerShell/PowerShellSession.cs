@@ -638,8 +638,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             _pausedSignatureRevision++;
-            request = new(() => IsCompletionStopCurrent(stop) ? CompleteInDebugger(scriptText, cursorIndex, cancellationToken) : [],
-                cancellationToken);
+            request = new(CompleteDraft, cancellationToken);
             _debugCommandQueue.Enqueue(request);
         }
 
@@ -653,6 +652,23 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             // The stop loop discarded the queued request on resume.
             return [];
+        }
+
+        IReadOnlyList<CompletionItem> CompleteDraft()
+        {
+            if (!IsCompletionStopCurrent(stop) || _attachedStopDebugger is not null)
+            {
+                return [];
+            }
+
+            if (PausedIndexKeySlice.TryCreateConsoleSlot(scriptText, cursorIndex) is not { } key)
+            {
+                return CompleteInDebugger(scriptText, cursorIndex, cancellationToken);
+            }
+
+            return stop is { ActiveFrameIndex: 0, IsAttachedRunspace: false } &&
+                stop.CallStack.FirstOrDefault() is { Index: 0, HasVerifiedLocalScope: true, IsHostInfrastructure: false } &&
+                IsCompletionStopCurrent(stop) ? CapturePausedIndexKeys(key, cancellationToken) : [];
         }
     }
 

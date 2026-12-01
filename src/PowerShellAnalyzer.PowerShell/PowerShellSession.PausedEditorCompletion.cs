@@ -21,24 +21,23 @@ public sealed partial class PowerShellSession
             revision = _pausedSignatureRevision;
         }
 
-        var slice = await Task.Run(() => PausedEditorMemberSlice.TryCreateOverlay(frozenSource, editorText,
-                caretOffset, stop.Line, stop.Column),
-            cancellationToken).ConfigureAwait(false);
+        var (key, member) = await Task.Run(() =>
+        {
+            if (PausedEditorMemberSlice.ParseFrozenSource(frozenSource) is not { } script)
+            {
+                return (null, null);
+            }
+
+            var key = PausedIndexKeySlice.TryCreateOverlay(script, frozenSource, editorText, caretOffset, stop.Line, stop.Column);
+            return (key, key is null ? PausedEditorMemberSlice.TryCreateOverlay(frozenSource, editorText, caretOffset, stop.Line,
+                stop.Column, script) : null);
+        }, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (slice is null)
+        if (key is null && member is null)
         {
             return [];
         }
 
-        var fragment = editorText[slice.ReceiverStart..slice.MemberEnd];
-        var hasDictionaryKey = slice.ReceiverAccesses.Any(static access => access.Key is not null);
-        var receiverLength = slice.ReceiverEnd - slice.ReceiverStart;
-        // Complete against the captured value, not a dictionary path that the SDK would bind again.
-        var input = hasDictionaryKey ? string.Concat(StoredCompletionReceiver, fragment.AsSpan(receiverLength)) : fragment;
-        var delta = input.Length - fragment.Length;
-        var cursor = caretOffset - slice.ReceiverStart + delta;
-        var memberStart = slice.MemberStart - slice.ReceiverStart + delta;
-        var receiver = slice.ReceiverName is { } name ? new VariablePath(name) : null;
         Task<IReadOnlyList<CompletionItem>>? request;
         lock (_debugSync)
         {
@@ -49,8 +48,7 @@ public sealed partial class PowerShellSession
 
             revision = ++_pausedSignatureRevision;
             request = TryQueueDebuggerOperation<IReadOnlyList<CompletionItem>>(
-                () => IsCurrent() && TryResolveReceiver(out var value) && IsCurrent()
-                    ? CompleteFragment(value) : [],
+                CompleteSlot,
                 cancellationToken, expectedStopId: stop.StopId, onRetired: static () => []);
         }
 
@@ -73,30 +71,37 @@ public sealed partial class PowerShellSession
             }
         }
 
-        bool TryResolveReceiver(out object? value)
+        IReadOnlyList<CompletionItem> CompleteSlot()
         {
-            value = null;
-            if (receiver is null)
+            if (!IsCurrent())
             {
-                return true; // The admitted receiver is a type literal.
+                return [];
             }
-            if (!TryReadStoredWatchVariable(receiver, frameIndex: 0, out value))
-            {
-                return false;
-            }
-            foreach (var access in slice.ReceiverAccesses)
-            {
-                if (!access.TryRead(value, out value))
-                {
-                    return false;
-                }
-            }
-            return value is not null;
+
+            return key is not null ? CapturePausedIndexKeys(key, cancellationToken) : CompleteMember(member!);
         }
 
-        IReadOnlyList<CompletionItem> CompleteFragment(object? value)
+        IReadOnlyList<CompletionItem> CompleteMember(PausedEditorMemberSlice slice)
         {
+            object? value = null;
+            if (slice.ReceiverName is { } name && (!TryResolveStoredCompletionReceiver(name, slice.ReceiverAccesses, out value) || value is null))
+            {
+                return [];
+            }
+
+            var fragment = editorText[slice.ReceiverStart..slice.MemberEnd];
+            var hasDictionaryKey = slice.ReceiverAccesses.Any(static access => access.Key is not null);
+            // Complete against the captured value, not a dictionary path that the SDK would bind again.
+            var input = hasDictionaryKey
+                ? string.Concat(StoredCompletionReceiver, fragment.AsSpan(slice.ReceiverEnd - slice.ReceiverStart)) : fragment;
+            var delta = input.Length - fragment.Length;
+            var cursor = caretOffset - slice.ReceiverStart + delta;
+            var memberStart = slice.MemberStart - slice.ReceiverStart + delta;
             cancellationToken.ThrowIfCancellationRequested();
+            if (!IsCurrent())
+            {
+                return [];
+            }
             return CompleteInDebugger(input, cursor, cancellationToken, hasDictionaryKey ? value : null)
                 .Where(item => item.Kind is CompletionKind.Property or CompletionKind.Method &&
                     item.ReplacementIndex >= memberStart && item.ReplacementIndex <= cursor &&
@@ -105,6 +110,42 @@ public sealed partial class PowerShellSession
                 .Select(item => item with { ReplacementIndex = slice.ReceiverStart + (item.ReplacementIndex - delta) })
                 .ToArray();
         }
+    }
+
+    private IReadOnlyList<CompletionItem> CapturePausedIndexKeys(PausedIndexKeySlice key, CancellationToken token)
+    {
+        if (key.Receiver is not { } receiver || !TryResolveStoredCompletionReceiver(receiver.Name, receiver.Accesses, out var value))
+        {
+            return [];
+        }
+
+        var rows = new List<CompletionItem>();
+        foreach (var name in KnownStringDictionary.CaptureStoredKeys(value is PSObject wrapped ? wrapped.BaseObject : value))
+        {
+            token.ThrowIfCancellationRequested();
+            if (name.StartsWith(key.Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                rows.Add(new(IndexKeyCompletion.QuoteKey(name), name, "Stored dictionary key", key.Start, key.Length, CompletionKind.Property));
+            }
+        }
+        return rows;
+    }
+
+    private bool TryResolveStoredCompletionReceiver(string name, IReadOnlyList<StoredDebuggerAccess> accesses, out object? value)
+    {
+        if (!TryReadStoredWatchVariable(new VariablePath(name), frameIndex: 0, out value))
+        {
+            return false;
+        }
+
+        foreach (var access in accesses)
+        {
+            if (!access.TryRead(value, out value))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     // Caller holds _debugSync. Only the exact native stop may authorize its executing source.

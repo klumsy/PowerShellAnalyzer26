@@ -8,6 +8,45 @@ internal static class KnownStringDictionary
 {
     private const int MaxStoredLookupItems = 1024;
 
+    internal static string[] CaptureStoredKeys(object? source)
+    {
+        if (source is not IDictionary map || !TryReadComparer(map, MaxStoredLookupItems, out _))
+        {
+            return [];
+        }
+
+        IDictionaryEnumerator? entries = null;
+        try
+        {
+            var count = map.Count;
+            if (count is <= 0 or > MaxStoredLookupItems)
+            {
+                return [];
+            }
+
+            var keys = new string[count];
+            entries = map.GetEnumerator();
+            for (var i = 0; i < keys.Length; i++)
+            {
+                if (!entries.MoveNext() || entries.Key is not string key)
+                {
+                    return [];
+                }
+                keys[i] = key;
+            }
+
+            return entries.MoveNext() || map.Count != count ? [] : keys;
+        }
+        catch (InvalidOperationException)
+        {
+            return [];
+        }
+        finally
+        {
+            (entries as IDisposable)?.Dispose();
+        }
+    }
+
     internal static bool TryReadStoredValue(object? source, string key, out object? value)
     {
         value = null;

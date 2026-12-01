@@ -297,6 +297,60 @@ public sealed class PausedEditorCompletionIntegrationTests
             witness.OutputObjects.Select(static value => value is PSObject wrapped ? wrapped.BaseObject : value));
     }
 
+    [Theory]
+    [InlineData("$frameVar = [ordered]@{ 'North station' = 42; \"O'Brien dock\" = 137 }", "${frameVar}?[", true)]
+    [InlineData("$frameVar = [pscustomobject]@{ Map = [ordered]@{ 'North station' = 42; \"O'Brien dock\" = 137 } }", "$frameVar.Map[", true)]
+    [InlineData("$frameVar = [ordered]@{ Inner = [ordered]@{ 'North station' = 42; \"O'Brien dock\" = 137 } }", "$frameVar['Inner'][", true)]
+    [InlineData("$frameVar = [pscustomobject]@{}; $frameVar | Add-Member ScriptProperty Map { $global:psaKeyGetterCalls++; @{ Name = 1 } }", "$frameVar.Map[", false)]
+    [InlineData("$frameVar = [Collections.Generic.Dictionary[string, object]]::new($global:psaMapComparer); $frameVar.Add('North station', 1); $global:psaMapComparer.Reset()", "$frameVar[", false)]
+    [InlineData("$frameVar = @{ 'North station' = 1; 0 = 2 }", "$frameVar[", false)]
+    [InlineData("$frameVar = $null", "${frameVar}?[", false)]
+    [InlineData("$frameVar = [ordered]@{ 'North station' = 42 }", "($frameVar)[", false)]
+    public async Task CapturesStoredIndexKeysInBothSurfacesWithoutRunningHooks(string initializer, string opener, bool supported)
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        using var file = new SavedScript();
+        await using IPowerShellSession session = new PowerShellSession("paused-stored-index");
+        await CompleteExecutionAsync(await session.ExecuteAsync(new ExecutionRequest("""
+            $global:psaKeyGetterCalls = 0
+            $global:psaKeyCompletionCalls = 0
+            $global:psaMapComparer = [PowerShellAnalyzer.Tests.PausedEditorComparerTrap]::new()
+            function global:TabExpansion2 { $global:psaKeyCompletionCalls++; throw 'Unexpected completer' }
+            """), token), token);
+        const string key = "'North station'";
+        var source = Source.Replace("$frameVar = $value", initializer, StringComparison.Ordinal)
+            .Replace(Fragment, opener + key + "]", StringComparison.Ordinal);
+        var start = source.IndexOf(opener + key, StringComparison.Ordinal) + opener.Length;
+        var draft = source.Remove(start, key.Length);
+        var console = opener + "] | Out-Null # keep";
+        var reader = await StartAsync(session, file.Path, token, source);
+        var stop = await ReadStopAsync(reader, file.Path, token, source);
+        foreach (var (items, caret) in new[]
+        {
+            (await session.CompletePausedEditorAsync(stop, file.Path, draft, start, token), start),
+            (await session.CompletePausedDebuggerAsync(stop, console, opener.Length, token), opener.Length)
+        })
+        {
+            Assert.Equal(supported ? [key, "'O''Brien dock'"] : Array.Empty<string>(), items.Select(item => item.CompletionText));
+            Assert.All(items, item => Assert.Equal((caret, 0, CompletionKind.Property),
+                (item.ReplacementIndex, item.ReplacementLength, item.Kind)));
+        }
+        Assert.Empty(await session.CompletePausedEditorAsync(stop with { }, file.Path, draft, start, token));
+        Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, draft + "\n# unrelated change", start, token));
+        var editedOperator = draft.Remove(start - 1, 1).Insert(start - 1, "(");
+        Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, editedOperator, start, token));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token));
+        await foreach (var _ in reader.ReadAllAsync(token))
+        {
+        }
+        Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, draft, start, token));
+        Assert.Empty(await session.CompletePausedDebuggerAsync(stop, console, opener.Length, token));
+        var witness = await CompleteExecutionAsync(await session.ExecuteAsync(new ExecutionRequest(
+            "$global:psaKeyGetterCalls; $global:psaKeyCompletionCalls; $global:psaMapComparer.Calls"), token), token);
+        Assert.Equal(new object?[] { 0, 0, 0 }, witness.OutputObjects.Select(static value => value is PSObject wrapped ? wrapped.BaseObject : value));
+    }
+
     private static CancellationTokenSource CreateTimeout()
     {
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

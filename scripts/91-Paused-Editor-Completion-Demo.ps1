@@ -52,3 +52,16 @@ function Invoke-StationServicePreview {
 }
 
 Invoke-StationServicePreview
+
+# Dictionary keys: set F9 on the ${stationMap}?[...] line, then start with F5.
+# Erase just 'North station', leaving ?[] intact. Ctrl+Space, Down, then Tab
+# inserts 'O''Brien dock'. In the Debug Console, try ${stationMap}?[] as well.
+function Invoke-StationLookup {
+    $stationMap = [ordered]@{
+        'North station' = [pscustomobject]@{ Region = 'West'; LatencyMs = 42 }
+        "O'Brien dock" = [pscustomobject]@{ Region = 'South'; LatencyMs = 137 }
+    }
+    ${stationMap}?['North station'] # no lookup runs while you complete the key
+}
+
+Invoke-StationLookup
