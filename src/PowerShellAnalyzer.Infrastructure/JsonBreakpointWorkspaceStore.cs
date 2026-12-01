@@ -8,7 +8,8 @@ namespace PowerShellAnalyzer.Infrastructure;
 
 public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
 {
-    private const int SchemaVersion = 1;
+    private const int LegacySchemaVersion = 1;
+    private const int VerifiedSourceSchemaVersion = 2;
     private const int MaxFileBytes = 1024 * 1024;
     private const int MaxBreakpoints = 2048;
     private const int MaxJsonDepth = 8;
@@ -151,7 +152,7 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
                 throw new InvalidDataException("The breakpoint workspace file is missing a valid schema version.");
             }
 
-            if (schemaVersion != SchemaVersion)
+            if (schemaVersion is not (LegacySchemaVersion or VerifiedSourceSchemaVersion))
             {
                 throw new InvalidDataException($"Breakpoint workspace schema version {schemaVersion} is not supported.");
             }
@@ -169,6 +170,10 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
                 cancellationToken.ThrowIfCancellationRequested();
                 var breakpoint = element.Deserialize<SavedWorkspaceBreakpoint>(JsonOptions);
                 ValidateBreakpoint(breakpoint, index);
+                if (schemaVersion == LegacySchemaVersion && breakpoint!.Anchor is { VerifiedForPrivateLaunch: true })
+                {
+                    throw InvalidBreakpoint(index);
+                }
                 result[index++] = breakpoint!;
             }
 
@@ -188,7 +193,9 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
         writer.WriteStartObject();
-        writer.WriteNumber("schemaVersion", SchemaVersion);
+        // Profiles with no private-source proof remain readable by the legacy app.
+        writer.WriteNumber("schemaVersion", breakpoints.Any(item => item?.Anchor is { VerifiedForPrivateLaunch: true })
+            ? VerifiedSourceSchemaVersion : LegacySchemaVersion);
         writer.WriteStartArray("breakpoints");
         for (var index = 0; index < count; index++)
         {
@@ -230,7 +237,9 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
                 (breakpoint.Condition is null || (breakpoint.Tracepoint is null &&
                     !string.IsNullOrWhiteSpace(breakpoint.Condition) && IsText(breakpoint.Condition, 8192))) &&
                 (breakpoint.HitFilter is null || (breakpoint.Tracepoint is null && breakpoint.HitFilter.IsValid)) &&
-                IsTracepoint(breakpoint.Tracepoint) && IsAnchor(breakpoint.Anchor),
+                IsTracepoint(breakpoint.Tracepoint) && IsAnchor(breakpoint.Anchor) &&
+                (breakpoint.Anchor?.VerifiedForPrivateLaunch != true ||
+                    breakpoint.Column == 0 && Path.IsPathFullyQualified(breakpoint.SourcePath)),
             BreakpointKind.Command or BreakpointKind.Variable => breakpoint.Line == 0 && breakpoint.Column == 0 &&
                 IsIdentifier(breakpoint.Target, 1024) && breakpoint.Condition is null && breakpoint.Tracepoint is null &&
                 breakpoint.Anchor is null && breakpoint.HitFilter is null &&

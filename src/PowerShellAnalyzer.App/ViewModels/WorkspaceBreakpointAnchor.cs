@@ -58,6 +58,10 @@ internal sealed class WorkspaceBreakpointAnchor
         return contextual.Length == 1 ? contextual[0] + 1 : null;
     }
 
+    public bool MatchesExactSource(int savedLine, SavedBreakpointAnchor anchor) =>
+        Matches(_sourceHash, anchor.SourceHash) && !Matches(anchor.StatementHash, EmptyLineHash) &&
+        Matches(LineHash(savedLine - 1), anchor.StatementHash);
+
     private string? LineHash(int index) => index >= 0 && index < _lineHashes.Length ? _lineHashes[index] : null;
 
     private static bool Matches(string? actual, string? expected) =>

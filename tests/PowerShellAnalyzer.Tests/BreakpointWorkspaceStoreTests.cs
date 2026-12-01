@@ -72,6 +72,33 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task PrivateSourceVerificationUsesVersionTwoAndIsNotInferredForLegacyEntries()
+    {
+        var anchor = new SavedBreakpointAnchor(new string('A', 64), null, null, new string('C', 64));
+        var point = LineBreakpoint with { Anchor = anchor };
+        await _store.SaveAsync(ArtifactRoot, [point], Cancellation);
+        var legacy = await File.ReadAllTextAsync(JsonPath, Cancellation);
+        Assert.Contains("\"schemaVersion\":1", legacy);
+        Assert.DoesNotContain("verifiedForPrivateLaunch", legacy);
+        Assert.False(Assert.Single(await _store.LoadAsync(ArtifactRoot, Cancellation)).Anchor!.VerifiedForPrivateLaunch);
+
+        var verified = point with { Anchor = anchor with { VerifiedForPrivateLaunch = true } };
+        await _store.SaveAsync(ArtifactRoot, [verified], Cancellation);
+        var current = await File.ReadAllTextAsync(JsonPath, Cancellation);
+        Assert.Contains("\"schemaVersion\":2", current);
+        Assert.Equal(verified, Assert.Single(await _store.LoadAsync(ArtifactRoot, Cancellation)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => _store.SaveAsync(ArtifactRoot,
+            [verified with { Column = 4 }], Cancellation));
+        await Assert.ThrowsAsync<InvalidDataException>(() => _store.SaveAsync(ArtifactRoot,
+            [verified with { SourcePath = "relative.ps1" }], Cancellation));
+        Assert.Equal(current, await File.ReadAllTextAsync(JsonPath, Cancellation));
+
+        var falselyTaggedLegacy = current.Replace("\"schemaVersion\":2", "\"schemaVersion\":1", StringComparison.Ordinal);
+        await WriteRawAsync(falselyTaggedLegacy);
+        await Assert.ThrowsAsync<InvalidDataException>(() => _store.LoadAsync(ArtifactRoot, Cancellation));
+    }
+
+    [Fact]
     public async Task EmptySaveAtomicallyReplacesExistingSnapshotAndKeepsUnrelatedTemp()
     {
         await _store.SaveAsync(ArtifactRoot, [LineBreakpoint], Cancellation);

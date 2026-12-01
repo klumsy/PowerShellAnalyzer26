@@ -54,19 +54,20 @@ public sealed partial class MainWindowViewModel
         {
             var restored = new List<RestoredWorkspaceBreakpoint>();
             var failed = new List<SavedWorkspaceBreakpoint>();
-            var sourceFiles = new Dictionary<string, (string? Text, WorkspaceBreakpointAnchor? Index)>(StringComparer.Ordinal);
+            var sourceFiles = new Dictionary<string, BreakpointSourceSnapshot?>(StringComparer.Ordinal);
             foreach (var definition in definitions)
             {
                 string? source = null;
                 int? line = null;
+                SavedSourceBreakpointWitness? witness = null;
                 if (definition is { Kind: BreakpointKind.Line, SourcePath: { } path, Anchor: { } anchor })
                 {
                     if (!sourceFiles.TryGetValue(path, out var file))
                     {
                         try
                         {
-                            source = await _workspaceFileService.ReadAllTextAsync(path).ConfigureAwait(false);
-                            file = (source, new WorkspaceBreakpointAnchor(source));
+                            var text = await _workspaceFileService.ReadAllTextAsync(path).ConfigureAwait(false);
+                            file = new(text);
                         }
                         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                         {
@@ -74,14 +75,24 @@ public sealed partial class MainWindowViewModel
                         }
                         sourceFiles[path] = file;
                     }
-                    source = file.Text;
-                    line = file.Index?.Resolve(definition.Line, anchor);
+                    source = file?.Text;
+                    line = file?.Index.Resolve(definition.Line, anchor);
+                    // A relocated workbench anchor cannot certify the current script for a private launch.
+                    if (file is not null && anchor.VerifiedForPrivateLaunch && definition.Column == 0 &&
+                        line == definition.Line && Path.IsPathFullyQualified(path) &&
+                        file.Index.MatchesExactSource(definition.Line, anchor))
+                    {
+                        witness = new(path, file.GetWitnessHash(), definition.Line);
+                    }
                 }
 
                 try
                 {
                     var native = await session.RestoreWorkspaceBreakpointAsync(definition, line).ConfigureAwait(false);
-                    restored.Add(new(native.Id, definition, line, source));
+                    var exact = witness is not null &&
+                        native is { IsWorkspaceOwned: true, IsBindingSuppressed: false, Column: 0 } &&
+                        native.Line == witness.Line && PathsEqual(native.Path, witness.Path);
+                    restored.Add(new(native.Id, definition, line, source, exact ? witness : null));
                 }
                 catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException)
                 {
@@ -123,7 +134,7 @@ public sealed partial class MainWindowViewModel
                 {
                     anchor.Apply(text, document.Text, SourceTextEdit.Between(text, document.Text));
                 }
-                runspace.SourceBreakpointAnchors[restored.NativeId] = new(document, anchor);
+                runspace.SourceBreakpointAnchors[restored.NativeId] = new(document, anchor, restored.Witness);
             }
 
             var unbound = restore.Restored.Count(item => item.Definition.Kind == BreakpointKind.Line && item.BoundLine is null);
@@ -190,21 +201,30 @@ public sealed partial class MainWindowViewModel
             ? path : null;
         if (savedPath is not null && tracked?.Anchor.Line is { } savedLine)
         {
-            return new(definition with { SourcePath = savedPath, Line = savedLine }, tracked.Document.Text);
+            return new(definition with { SourcePath = savedPath, Line = savedLine }, tracked.Document.Text, tracked.Witness);
         }
 
         // A dirty line edit is not a new on-disk binding. Keep the last known source and current settings.
-        return previous is { } saved
-            ? saved with
+        if (previous is not { } saved)
+        {
+            return null;
+        }
+        var previousAnchor = saved.Definition.Anchor;
+        var targetPath = savedPath ?? saved.Definition.SourcePath;
+        if (previousAnchor is { VerifiedForPrivateLaunch: true } &&
+            (native.Column != 0 || !PathsEqual(targetPath, saved.Definition.SourcePath)))
+        {
+            previousAnchor = previousAnchor with { VerifiedForPrivateLaunch = false };
+        }
+        return saved with
+        {
+            Definition = definition with
             {
-                Definition = definition with
-                {
-                    SourcePath = savedPath ?? saved.Definition.SourcePath,
-                    Line = saved.Definition.Line,
-                    Anchor = saved.Definition.Anchor
-                }
+                SourcePath = targetPath,
+                Line = saved.Definition.Line,
+                Anchor = previousAnchor
             }
-            : null;
+        };
     }
 
     private async Task WriteBreakpointWorkspaceAsync(Task previous, BreakpointWorkspaceDraft[] pending, long revision)
@@ -217,7 +237,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var definitions = new List<SavedWorkspaceBreakpoint>(pending.Length);
-        var sourceIndexes = new Dictionary<string, WorkspaceBreakpointAnchor>(ReferenceEqualityComparer.Instance);
+        var sourceIndexes = new Dictionary<string, BreakpointSourceSnapshot>(ReferenceEqualityComparer.Instance);
         foreach (var draft in pending)
         {
             var item = draft.Definition;
@@ -225,9 +245,16 @@ public sealed partial class MainWindowViewModel
             {
                 if (!sourceIndexes.TryGetValue(text, out var index))
                 {
-                    sourceIndexes[text] = index = new WorkspaceBreakpointAnchor(text);
+                    sourceIndexes[text] = index = new(text);
                 }
-                item = item with { Anchor = index.Capture(item.Line) };
+                var anchor = index.Index.Capture(item.Line);
+                if (anchor is not null && item.Column == 0 && draft.Witness is { } witness &&
+                    item.Line == witness.Line && PathsEqual(item.SourcePath, witness.Path) &&
+                    index.GetWitnessHash() == witness.TextHash)
+                {
+                    anchor = anchor with { VerifiedForPrivateLaunch = true };
+                }
+                item = item with { Anchor = anchor };
             }
             if (draft.Source is null || item.Anchor is not null)
             {
@@ -251,7 +278,17 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private sealed record BreakpointWorkspaceDraft(SavedWorkspaceBreakpoint Definition, string? Source);
-    private sealed record RestoredWorkspaceBreakpoint(int NativeId, SavedWorkspaceBreakpoint Definition, int? BoundLine, string? Source);
+    private sealed class BreakpointSourceSnapshot(string text)
+    {
+        private string? _witnessHash;
+        public string Text { get; } = text;
+        public WorkspaceBreakpointAnchor Index { get; } = new(text);
+        public string GetWitnessHash() => _witnessHash ??= SavedSourceBreakpointWitness.Hash(Text);
+    }
+
+    private sealed record BreakpointWorkspaceDraft(SavedWorkspaceBreakpoint Definition, string? Source,
+        SavedSourceBreakpointWitness? Witness = null);
+    private sealed record RestoredWorkspaceBreakpoint(int NativeId, SavedWorkspaceBreakpoint Definition, int? BoundLine,
+        string? Source, SavedSourceBreakpointWitness? Witness);
     private sealed record BreakpointWorkspaceRestore(IReadOnlyList<RestoredWorkspaceBreakpoint> Restored, IReadOnlyList<SavedWorkspaceBreakpoint> Failed);
 }

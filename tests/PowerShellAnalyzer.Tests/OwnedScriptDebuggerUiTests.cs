@@ -404,6 +404,110 @@ public sealed class OwnedScriptDebuggerUiTests
     }
 
     [AvaloniaFact]
+    public async Task ReopenedExactProfileCopiesVerifiedTraceAndLineBreakpointsIntoPrivateLaunch()
+    {
+        using var files = new ScriptFile("$reading = 'Relay 07'\n'captured'\n'private stop'\n'done'\n");
+        var profile = Path.Combine(Path.GetDirectoryName(files.Path)!, "profile");
+        var ct = TestContext.Current.CancellationToken;
+        await using (var initial = await UiTestHost.LaunchMainWindowAsync(profile, persistBreakpoints: true))
+        {
+            var vm = initial.ViewModel;
+            var owner = Assert.Single(vm.Runspaces);
+            await vm.OpenDocumentFromPathAsync(files.Path, ct);
+            await ToggleLineAsync(vm, 2);
+            Assert.Null(await vm.ApplyBreakpointTracepointAsync(owner, Assert.Single(owner.Breakpoints),
+                new("Station health", ["reading"])));
+            await ToggleLineAsync(vm, 3);
+            await vm.FlushProfileWritesAsync();
+            var store = initial.Host.Services.GetRequiredService<IBreakpointWorkspaceStore>();
+            var saved = await store.LoadAsync(profile, ct);
+            Assert.Equal(2, saved.Count);
+            Assert.All(saved, point => Assert.True(point.Anchor!.VerifiedForPrivateLaunch));
+        }
+
+        await using var reopened = await UiTestHost.LaunchMainWindowAsync(profile, persistBreakpoints: true);
+        var workbench = reopened.ViewModel;
+        var restored = Assert.Single(workbench.Runspaces);
+        Assert.Equal(new[] { 2, 3 }, restored.Breakpoints.Select(row => row.Line));
+        await workbench.OpenDocumentFromPathAsync(files.Path, ct);
+        var (window, debugger) = OpenOwned(reopened.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        Click(window, window.FindControl<CheckBox>("OwnedDebugCopyTracepoints")!);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        var entry = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanReplace || (debugger.CanResume && debugger.StopId != entry));
+        Assert.True(debugger.CanResume, $"Expected private line 3 stop after reopening; debugger was {debugger.Status}.");
+        Assert.Contains(":3:", debugger.Location);
+        var hit = Assert.Single(debugger.TraceCaptures);
+        Assert.Equal((2, "Station health", "Relay 07"), (hit.Line, hit.Description, Assert.Single(hit.Values).DisplayValue));
+        Assert.Empty(restored.TraceCaptures);
+        Assert.All(restored.Session.GetBreakpointSnapshot(), point => Assert.Equal(0, point.HitCount));
+        Click(window, window.FindControl<ToggleButton>("OwnedDebugTraceToggle")!);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-restored-trace-640x480.png", reopened.ContentRoot)));
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed" && debugger.Output.Contains("done"));
+    }
+
+    [AvaloniaTheory]
+    [InlineData("same-line edit")]
+    [InlineData("relocated")]
+    [InlineData("legacy")]
+    public async Task UnverifiedBreakpointProfileIsNotPromotedEvenAfterAnotherRestart(string scenario)
+    {
+        const string source = "'entry'\n'private target'\n'done'\n";
+        using var files = new ScriptFile(source);
+        var profile = Path.Combine(Path.GetDirectoryName(files.Path)!, "profile");
+        var ct = TestContext.Current.CancellationToken;
+        await using (var initial = await UiTestHost.LaunchMainWindowAsync(profile, persistBreakpoints: true))
+        {
+            var vm = initial.ViewModel;
+            await vm.OpenDocumentFromPathAsync(files.Path, ct);
+            await ToggleLineAsync(vm, 2);
+            await vm.FlushProfileWritesAsync();
+            if (scenario == "legacy")
+            {
+                var store = initial.Host.Services.GetRequiredService<IBreakpointWorkspaceStore>();
+                var saved = Assert.Single(await store.LoadAsync(profile, ct));
+                await store.SaveAsync(profile, [saved with { Anchor = saved.Anchor! with { VerifiedForPrivateLaunch = false } }], ct);
+            }
+        }
+
+        var changed = scenario switch
+        {
+            "relocated" => "# external insertion\n" + source,
+            "same-line edit" => source.Replace("'entry'", "'updated entry'", StringComparison.Ordinal),
+            _ => source
+        };
+        await File.WriteAllTextAsync(files.Path, changed, ct);
+        for (var launch = 0; launch < 2; launch++)
+        {
+            await using var reopened = await UiTestHost.LaunchMainWindowAsync(profile, persistBreakpoints: true);
+            var vm = reopened.ViewModel;
+            var owner = Assert.Single(vm.Runspaces);
+            var point = Assert.Single(owner.Breakpoints);
+            Assert.Equal(scenario == "relocated" ? 3 : 2, point.Line);
+            Assert.False(point.IsUnbound);
+            await vm.OpenDocumentFromPathAsync(files.Path, ct);
+            var (window, debugger) = OpenOwned(reopened.Window);
+            Click(window, Button(window, "OwnedDebugLaunch"));
+            await UiTestHost.WaitForAsync(() => debugger.CanResume);
+            var entry = debugger.StopId;
+            Click(window, Button(window, "OwnedDebugContinue"));
+            await UiTestHost.WaitForAsync(() => debugger.CanReplace || (debugger.CanResume && debugger.StopId != entry));
+            Assert.Equal("Completed", debugger.Status);
+            Assert.Contains("private target", debugger.Output);
+            Assert.Equal(0, Assert.Single(owner.Session.GetBreakpointSnapshot()).HitCount);
+            await vm.FlushProfileWritesAsync();
+            var store = reopened.Host.Services.GetRequiredService<IBreakpointWorkspaceStore>();
+            var saved = Assert.Single(await store.LoadAsync(profile, ct));
+            Assert.False(saved.Anchor!.VerifiedForPrivateLaunch);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task VerifiedTraceOptInStreamsPrivateCapturesAndDetachKeepsOnlyEarlierHits()
     {
         using var files = new ScriptFile("""
