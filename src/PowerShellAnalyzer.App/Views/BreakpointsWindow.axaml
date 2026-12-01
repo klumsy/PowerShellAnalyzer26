@@ -105,9 +105,9 @@
               Classes="compact-grid"
               AutomationProperties.Name="Runspace breakpoints"
               AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
-              CanUserSortColumns="False" RowHeight="36">
+              CanUserSortColumns="True" Sorting="OnBreakpointSorting" RowHeight="36">
       <DataGrid.Columns>
-        <DataGridTemplateColumn Header="Trigger" Width="1.30*" MinWidth="126">
+        <DataGridTemplateColumn Header="Trigger" SortMemberPath="Trigger" Width="1.30*" MinWidth="126">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <StackPanel VerticalAlignment="Center" Margin="8,0" ToolTip.Tip="{Binding Trigger}">
@@ -117,7 +117,7 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
-        <DataGridTemplateColumn Header="State" Width="95">
+        <DataGridTemplateColumn Header="State" SortMemberPath="State" Width="95">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <StackPanel Orientation="Horizontal" Spacing="7" Margin="7,0" VerticalAlignment="Center">
@@ -129,7 +129,7 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
-        <DataGridTemplateColumn Header="Scope" Width="1.20*" MinWidth="120">
+        <DataGridTemplateColumn Header="Scope" SortMemberPath="ScopeLabel" Width="1.20*" MinWidth="120">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <TextBlock Margin="8,0" VerticalAlignment="Center" Classes="breakpoint-secondary"
@@ -137,8 +137,8 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
-        <DataGridTextColumn x:DataType="vm:BreakpointViewModel" Header="Hits" Binding="{Binding HitCount}" Width="60"/>
-        <DataGridTemplateColumn Header="Rule / action" Width="*" MinWidth="110">
+        <DataGridTextColumn x:DataType="vm:BreakpointViewModel" Header="Hits" SortMemberPath="HitCount" Binding="{Binding HitCount}" Width="60"/>
+        <DataGridTemplateColumn Header="Rule / action" SortMemberPath="ActionLabel" Width="*" MinWidth="110">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="vm:BreakpointViewModel">
               <TextBlock Margin="8,0" VerticalAlignment="Center" Classes="breakpoint-secondary"

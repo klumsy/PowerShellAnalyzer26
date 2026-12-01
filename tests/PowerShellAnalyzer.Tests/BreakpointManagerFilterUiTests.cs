@@ -16,6 +16,94 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class BreakpointManagerFilterUiTests
 {
     [AvaloniaFact]
+    public async Task HitSortIsNumericAndKeepsTheExactSelectedBreakpointOnRefresh()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await RunAsync("""
+            function Invoke-PsaSortLow {}
+            function Invoke-PsaSortHigh {}
+            function Invoke-PsaSortUnused {}
+            $null = Set-PSBreakpoint -Command Invoke-PsaSortHigh -Action { $null = 0 }
+            $null = Set-PSBreakpoint -Command Invoke-PsaSortLow -Action { $null = 0 }
+            $null = Set-PSBreakpoint -Command Invoke-PsaSortUnused -Action { $null = 0 }
+            1..2 | ForEach-Object { Invoke-PsaSortLow }
+            1..10 | ForEach-Object { Invoke-PsaSortHigh }
+            """);
+        var low = Assert.Single(runspace.Breakpoints, row => row.Trigger == "Invoke-PsaSortLow");
+        var high = Assert.Single(runspace.Breakpoints, row => row.Trigger == "Invoke-PsaSortHigh");
+        var unused = Assert.Single(runspace.Breakpoints, row => row.Trigger == "Invoke-PsaSortUnused");
+        Assert.Equal((2, 10, 0), (low.HitCount, high.HitCount, unused.HitCount));
+        var manager = OpenManager(shell);
+        manager.Width = manager.MinWidth;
+        var grid = manager.FindControl<DataGrid>("BreakpointGrid")!;
+        var filter = manager.FindControl<TextBox>("BreakpointFilterInput")!;
+        var count = manager.FindControl<TextBlock>("BreakpointFilterCount")!;
+        var toggle = manager.FindControl<Button>("ToggleBreakpointEnabledButton")!;
+        await UiTestHost.WaitForAsync(() => count.Text == "3 breakpoints" && Header("Hits") is { Bounds.Width: > 0 });
+        Assert.Null(grid.SelectedItem);
+        Click(manager, Header("Hits"));
+        await AssertOrderAsync(unused, low, high);
+        Assert.Null(grid.SelectedItem);
+        grid.SelectedItem = low;
+        Click(manager, Header("Hits"));
+        await AssertOrderAsync(high, low, unused);
+        Assert.Same(low, grid.SelectedItem);
+
+        TypeFilter(manager, filter, "Invoke-PsaSort");
+        await AssertOrderAsync(high, low, unused);
+        Assert.Equal("3 of 3 shown", count.Text);
+        await RunAsync("1..12 | ForEach-Object { Invoke-PsaSortLow }");
+        await AssertOrderAsync(low, high, unused);
+        Assert.Equal(14, low.HitCount);
+        Assert.Same(low, grid.SelectedItem);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(manager, "breakpoint-manager-hits-sort.png", shell.ContentRoot)));
+        Click(manager, toggle);
+        await UiTestHost.WaitForAsync(() => !low.Enabled);
+        var snapshot = runspace.Session.GetBreakpointSnapshot();
+        Assert.False(Assert.Single(snapshot, row => row.Id == low.Id).Enabled);
+        Assert.True(Assert.Single(snapshot, row => row.Id == high.Id).Enabled);
+
+        TypeFilter(manager, filter, "Invoke-PsaSort enabled");
+        await AssertOrderAsync(high, unused);
+        Assert.Null(grid.SelectedItem);
+        Assert.False(toggle.IsEffectivelyEnabled);
+        Press(manager, Key.Escape, PhysicalKey.Escape);
+        await AssertOrderAsync(low, high, unused);
+        Assert.True(filter.IsFocused);
+        Assert.Null(grid.SelectedItem);
+        Press(manager, Key.Down, PhysicalKey.ArrowDown);
+        Assert.Same(low, grid.SelectedItem);
+        Click(manager, Header("Trigger"));
+        await AssertOrderAsync(high, low, unused);
+        Assert.Same(low, grid.SelectedItem);
+
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var second = vm.SelectedRunspace!;
+        var zulu = await AddNamedAsync(vm, second, BreakpointKind.Command, "Invoke-Zulu");
+        var alpha = await AddNamedAsync(vm, second, BreakpointKind.Command, "Invoke-Alpha");
+        await AssertOrderAsync(alpha, zulu);
+        Assert.Null(grid.SelectedItem);
+        vm.SelectedRunspace = runspace;
+        await AssertOrderAsync(high, low, unused);
+        Assert.Null(grid.SelectedItem);
+
+        async Task RunAsync(string text)
+        {
+            runspace.CommandText = text;
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        }
+
+        DataGridColumnHeader Header(string name) => Assert.Single(grid.GetVisualDescendants().OfType<DataGridColumnHeader>(),
+            header => Equals(header.Content, name));
+
+        Task AssertOrderAsync(params BreakpointViewModel[] expected) => UiTestHost.WaitForAsync(() =>
+            grid.CollectionView.Cast<BreakpointViewModel>().SequenceEqual(expected));
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardFilterFindsAStopRuleAndKeepsTheMinimumDialogUsable()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
