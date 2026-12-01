@@ -40,6 +40,9 @@ public sealed class PausedEditorMemberOverlayUiTests
     [InlineData(DirtyPrefix, "${psaOverlayValue}.")]
     [InlineData("", "${psaOverlayValue}?.")]
     [InlineData(DirtyPrefix, "$local:psaOverlayValue.")]
+    [InlineData(DirtyPrefix, "${psa-overlay-value}.")]
+    [InlineData("", "${psa overlay value}?.")]
+    [InlineData(DirtyPrefix, "${local:psa.overlay-value}?.")]
     public Task CtrlSpaceAndTabCompleteOnlyTheDirtyMember(string prefix, string receiver) => WithStoppedEditorAsync(async ui =>
     {
         var window = ui.Shell.Window;
@@ -102,6 +105,11 @@ public sealed class PausedEditorMemberOverlayUiTests
         ui.AssertEditorState(SourceWithMember(Member, receiver), start + Member.Length, dirty: true);
         ui.AssertStillParked();
         await ui.AssertSavedBytesAsync();
+        if (receiver == "${local:psa.overlay-value}?." &&
+            Environment.GetEnvironmentVariable("PSA_PAUSED_LITERAL_ARTIFACT_ROOT") is { Length: > 0 } artifactRoot)
+        {
+            await UiTestHost.CaptureAsync(window, "paused-braced-literal-accepted.png", artifactRoot);
+        }
     }, receiver);
 
     [AvaloniaTheory]
@@ -195,8 +203,14 @@ public sealed class PausedEditorMemberOverlayUiTests
         }
     }
 
-    private static string SourceWithMember(string member, string receiver = Receiver) =>
-        Source.Replace(Receiver + SavedPrefix + Comment, receiver + member + Comment, StringComparison.Ordinal);
+    private static string SourceWithMember(string member, string receiver = Receiver)
+    {
+        var assignment = receiver.StartsWith("${", StringComparison.Ordinal)
+            ? receiver[..(receiver.IndexOf('}') + 1)]
+            : receiver[..^1];
+        return Source.Replace(EarlierCode, assignment + " = $value", StringComparison.Ordinal)
+            .Replace(Receiver + SavedPrefix + Comment, receiver + member + Comment, StringComparison.Ordinal);
+    }
 
     private static void Press(Window window, Key key, PhysicalKey physicalKey,
         RawInputModifiers modifiers = RawInputModifiers.None)

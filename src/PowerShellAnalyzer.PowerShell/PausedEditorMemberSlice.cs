@@ -116,14 +116,32 @@ internal sealed class PausedEditorMemberSlice
             return false;
         }
 
-        if (!CommandSignatureContext.IsBareName(path.IsUnqualified ? name : name["local:".Length..]))
+        var localName = path.IsUnqualified ? name : name["local:".Length..];
+        var text = receiver.Extent.Text.AsSpan();
+        if (text.Length > 1 && text[0] == '$' && text[1..].SequenceEqual(name))
         {
-            return false;
+            return CommandSignatureContext.IsBareName(localName);
         }
 
-        var text = receiver.Extent.Text.AsSpan();
-        return text.Length > 1 && text[0] == '$' && (text[1..].SequenceEqual(name) ||
-            text.Length == name.Length + 3 && text[1] == '{' && text[^1] == '}' && text[2..^1].SequenceEqual(name));
+        return text.Length == name.Length + 3 && text[0] == '$' && text[1] == '{' && text[^1] == '}' &&
+            text[2..^1].SequenceEqual(name) && IsBracedLocalName(localName);
+    }
+
+    private static bool IsBracedLocalName(ReadOnlySpan<char> name)
+    {
+        var hasIdentifierCharacter = false;
+        foreach (var ch in name)
+        {
+            if (char.IsLetterOrDigit(ch) || ch == '_')
+            {
+                hasIdentifierCharacter = true;
+            }
+            else if (ch is not (' ' or '.' or '-'))
+            {
+                return false;
+            }
+        }
+        return hasIdentifierCharacter;
     }
 
     private static IScriptExtent? GetStatement(Ast member)

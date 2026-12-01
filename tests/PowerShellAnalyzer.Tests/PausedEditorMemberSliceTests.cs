@@ -45,6 +45,9 @@ public sealed class PausedEditorMemberSliceTests
     [InlineData("${value}?.", "value")]
     [InlineData("$local:value.", "local:value")]
     [InlineData("${LOCAL:value}?.", "LOCAL:value")]
+    [InlineData("${value-with-dashes}.", "value-with-dashes")]
+    [InlineData("${value with spaces}?.", "value with spaces")]
+    [InlineData("${local:value.with-dots}?.", "local:value.with-dots")]
     public void AdmitsAnExactBracedOrLocalReceiver(string receiver, string variablePath)
     {
         var source = receiver + "In # keep";
@@ -73,6 +76,9 @@ public sealed class PausedEditorMemberSliceTests
     [InlineData("${value?}.I^n", 1, 1)]
     [InlineData("$value?.I^n", 1, 1)]
     [InlineData("${va`lue}?.I^n", 1, 1)]
+    [InlineData("${val` ue}?.I^n", 1, 1)]
+    [InlineData("${local:prefs:theme}.I^n", 1, 1)]
+    [InlineData("${value with spaces}?.I^n", 1, 3)]
     [InlineData("${value}?.<# comment #>I^n", 1, 1)]
     [InlineData("$global:value.I^n", 1, 1)]
     [InlineData("${global:value}?.I^n", 1, 1)]
