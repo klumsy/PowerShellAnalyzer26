@@ -174,6 +174,10 @@ public partial class DocumentAreaView : UserControl
 
     public bool ActiveEditorHasFocus() => GetActiveEditorView()?.IsEditorFocused == true;
 
+    internal bool RevealProblem(WorkspaceProblemsViewModel.WorkspaceProblem problem) =>
+        GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, problem.Document) &&
+        editor.NavigateToParseIssue(problem.Issue, focusEditor: true);
+
     internal void FocusActiveSearchMatch(DocumentTabViewModel document, int offset, int length)
     {
         if (GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))

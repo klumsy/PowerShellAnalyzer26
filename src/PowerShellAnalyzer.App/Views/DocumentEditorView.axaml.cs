@@ -1139,12 +1139,12 @@ public partial class DocumentEditorView : UserControl
         FocusEditor();
     }
 
-    private void NavigateToParseIssue(ParseIssueViewModel issue, bool focusEditor)
+    internal bool NavigateToParseIssue(ParseIssueViewModel issue, bool focusEditor)
     {
         if (DataContext is not DocumentTabViewModel document || !document.ParseIssues.Contains(issue) ||
             Editor.Document is not { } source || Editor.Text != document.Text)
         {
-            return;
+            return false;
         }
 
         var offset = Math.Clamp(issue.StartOffset, 0, source.TextLength);
@@ -1156,6 +1156,7 @@ public partial class DocumentEditorView : UserControl
         {
             FocusEditor();
         }
+        return true;
     }
 
     private void UpdateActiveParseIssueFromCaret()

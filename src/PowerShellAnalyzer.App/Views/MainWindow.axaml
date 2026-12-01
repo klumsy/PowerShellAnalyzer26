@@ -183,6 +183,8 @@
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+F"/>
                 <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
+                <MenuItem x:Name="WorkspaceProblemsMenuItem" Header="Problems..." Click="OnWorkspaceProblemsClick"
+                          InputGesture="Ctrl+Shift+M"/>
                 <MenuItem Header="Go to Definition" Click="OnGoToDefinitionMenuItemClick" InputGesture="Alt+F12"/>
                 <MenuItem Header="Go to Matching Delimiter" Click="OnGoToMatchingDelimiterMenuItemClick" InputGesture="Ctrl+Oem5"/>
                 <MenuItem Header="Select Matching Delimiters" Click="OnSelectMatchingDelimitersMenuItemClick"/>

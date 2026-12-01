@@ -102,6 +102,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
         CloseWorkspaceTextSearch();
+        CloseWorkspaceProblems();
         if (_propertiesDockRunspace is not null)
         {
             _propertiesDockRunspace.PropertyChanged -= OnPropertiesDockRunspaceChanged;
@@ -126,6 +127,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
         CloseWorkspaceQuickOpen();
         CloseWorkspaceTextSearch();
+        CloseWorkspaceProblems();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         _localRunspacesWindow?.Close();
@@ -341,6 +343,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             e.Handled = true;
             RequestExplorerFocus();
+            return;
+        }
+
+        if (e.Key == Key.M && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            _ = ShowWorkspaceProblemsAsync();
             return;
         }
 

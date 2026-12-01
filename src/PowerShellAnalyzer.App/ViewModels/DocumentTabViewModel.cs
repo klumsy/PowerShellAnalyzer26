@@ -171,6 +171,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public string ParseSummary => _parseSummary;
 
     public IReadOnlyList<ParseIssueViewModel> ParseIssues => _parseIssues;
+    internal long ParseFeedbackRevision { get; private set; }
 
     public bool HasParseIssues => ParseIssues.Count > 0;
 
@@ -201,6 +202,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     internal void SetParseFeedback(string summary, IReadOnlyList<ParseIssueViewModel> issues)
     {
+        ParseFeedbackRevision = TextRevision;
         ActiveParseIssue = null;
         if (SetProperty(ref _parseIssues, issues, nameof(ParseIssues)))
         {
