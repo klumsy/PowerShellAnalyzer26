@@ -15,10 +15,17 @@ public partial class DebuggerToolView
             return;
         }
 
+        var requestActivation = window.IsActive;
         ViewLocalValueButton.Flyout?.Hide();
         var dialog = new DebuggerLocalValueWindow(local, frame,
             (text, token) => owner.SetDebuggerLocalValueAsync(runspace, stop, frame, local, text, token));
-        await dialog.ShowDialog(window);
+        var dismissed = dialog.ShowDialog(window);
+        // Some window managers map an owned modal without activating it.
+        if (requestActivation && dialog.IsVisible && !dialog.IsActive)
+        {
+            dialog.Activate();
+        }
+        await dismissed;
         if (IsEffectivelyVisible && ReferenceEquals(owner.SelectedRunspace, runspace) &&
             ReferenceEquals(runspace.CurrentDebuggerStop, stop) && ReferenceEquals(runspace.SelectedCallStackFrame, frame) &&
             ViewLocalValueButton.IsEffectivelyVisible && ViewLocalValueButton.IsEnabled)
