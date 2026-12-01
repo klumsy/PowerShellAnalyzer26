@@ -78,7 +78,6 @@ public sealed class NestedDraftCompletionTests
     [InlineData("function Outer { function Get-PsaScopedThing {}; . Get-PsaScopedTh^ }")]
     [InlineData("function Outer { function Get-PsaScopedThing {}; Get-PsaScopedTh^")]
     [InlineData("function Outer { throw 'before'; function Get-PsaScopedThing {}; trap { Get-PsaScopedTh^; break } }")]
-    [InlineData("function Outer { begin { function Get-PsaScopedThing {} } process { Get-PsaScopedTh^ } }")]
     [InlineData("filter Outer { function Get-PsaScopedThing {}; Get-PsaScopedTh^ }")]
     [InlineData("function Outer { function Get-PsaScopedThing { param($Destination) }; function Child($Value = $(Get-PsaScopedThing -Des^)) {} }")]
     [InlineData("function Outer { function Get-PsaScopedThing { param($Destination) }; Get-PsaScopedThing @args -Des^ }")]

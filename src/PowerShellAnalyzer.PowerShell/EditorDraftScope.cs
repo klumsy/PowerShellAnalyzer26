@@ -3,7 +3,7 @@ using System.Management.Automation.Language;
 namespace PowerShellAnalyzer.PowerShell;
 
 internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block, int commandStart,
-    bool precedingDotInvocation, Token[] tokens, ParseError[] errors)
+    Token[] tokens, ParseError[] errors)
 {
     public static IEnumerable<Ast> FindScopeNodes(ScriptBlockAst script) =>
         script.FindAll(static ast => ast is FunctionDefinitionAst or CommandAst { InvocationOperator: TokenKind.Dot },
@@ -12,23 +12,25 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
     public static EditorDraftScope? Find(ScriptBlockAst script, CommandAst command, IEnumerable<Ast> scopeNodes,
         Token[] tokens, ParseError[] errors)
     {
-        if (FindInvocationScope(script, command, tokens, errors) is not { EndBlock: { } block } scope)
+        if (FindInvocationBody(script, command, tokens, errors, allowNamedBlocks: true) is not { } body)
         {
             return null;
         }
 
         var commandStart = command.Extent.StartOffset;
-        var precedingDotInvocation = scopeNodes.OfType<CommandAst>().Any(dot =>
-            dot.Extent.StartOffset < commandStart && MayShareScope(dot, scope));
-        if (precedingDotInvocation && !ReferenceEquals(scope, script))
+        var draftScope = new EditorDraftScope(body.Scope, body.Block, commandStart, tokens, errors);
+        draftScope.HasPrecedingDotInvocation = scopeNodes.OfType<CommandAst>().Any(draftScope.MayRunBeforeCall);
+        if (draftScope.HasPrecedingDotInvocation && (!ReferenceEquals(body.Scope, script) || !body.Block.Unnamed) ||
+            !body.Block.Unnamed && body.Scope.Find(node => draftScope.MayRunBeforeCall(node) && ChangesCommandBindings(node),
+                searchNestedScriptBlocks: true) is not null)
         {
-            // Dot invocation can replace declarations in this scope. Don't resolve or interpret it.
+            // Do not infer a named block's bindings through dynamic writes or dot invocation.
             return null;
         }
 
         var declarationStarts = scopeNodes.OfType<FunctionDefinitionAst>()
             .Select(definition => definition.Extent.StartOffset).ToHashSet();
-        if (tokens.Any(token => token.Extent.StartOffset < commandStart &&
+        if (tokens.Any(token => (!body.Block.Unnamed || token.Extent.StartOffset < commandStart) &&
             token.Kind is TokenKind.Function or TokenKind.Filter or TokenKind.Workflow &&
             !declarationStarts.Contains(token.Extent.StartOffset)))
         {
@@ -36,12 +38,12 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
             return null;
         }
 
-        return new(scope, block, commandStart, precedingDotInvocation, tokens, errors);
+        return draftScope;
     }
 
     public bool MayPrecede(FunctionDefinitionAst definition)
     {
-        if (definition.Extent.StartOffset >= commandStart)
+        if (block.Unnamed && definition.Extent.StartOffset >= commandStart)
         {
             return false;
         }
@@ -49,24 +51,56 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
         // A root dot invocation can run another body in this scope. Outward
         // qualifiers can also escape a function boundary.
         var separator = definition.Name.LastIndexOf(':');
-        return precedingDotInvocation || MayShareScope(definition, scope) ||
+        return HasPrecedingDotInvocation || MayRunBeforeCall(definition) ||
             (separator >= 0 && !definition.Name.AsSpan(0, separator).Equals("local", StringComparison.OrdinalIgnoreCase) &&
                 !definition.Name.AsSpan(0, separator).Equals("private", StringComparison.OrdinalIgnoreCase));
     }
 
-    public bool HasPrecedingDotInvocation => precedingDotInvocation;
+    public bool HasPrecedingDotInvocation { get; private set; }
 
-    public bool MayRunBeforeCall(Ast node) => node.Extent.StartOffset < commandStart && MayShareScope(node, scope);
+    public bool MayRunBeforeCall(Ast node)
+    {
+        var origin = DirectChildInScope(node, scope);
+        if (block.Unnamed)
+        {
+            return origin is not null && node.Extent.StartOffset < commandStart;
+        }
 
-    public bool IsVerifiedDeclaration(FunctionDefinitionAst definition, Token? nameToken, bool allowFilter = false) =>
-        CommandSignatureContext.IsDeclarationIn(block, definition, nameToken, tokens, errors, commandStart, allowFilter);
+        // process can run more than once. A later write may have run for an earlier item.
+        return origin is NamedBlockAst phase
+            ? ReferenceEquals(phase, block)
+                ? PhaseOf(phase) == Phase.Process || node.Extent.StartOffset < commandStart
+                : (int)PhaseOf(phase) < (int)PhaseOf(block)
+            : origin is not null;
+    }
+
+    public bool IsVerifiedDeclaration(FunctionDefinitionAst definition, Token? nameToken, bool allowFilter = false)
+    {
+        if (ReferenceEquals(definition.Parent, block))
+        {
+            return CommandSignatureContext.IsDeclarationIn(block, definition, nameToken, tokens, errors, commandStart, allowFilter);
+        }
+
+        // process may receive no items and clean can run after an early termination.
+        // Only begin can supply a declaration to a later phase on every normal invocation.
+        return PhaseOf(block) is Phase.Process or Phase.End && scope.BeginBlock is { Traps: null or { Count: 0 } } begin &&
+            ReferenceEquals(definition.Parent, begin) &&
+            CommandSignatureContext.IsDeclarationIn(begin, definition, nameToken, tokens, errors, begin.Extent.EndOffset, allowFilter) &&
+            !errors.Any(error => error.Extent.EndOffset >= begin.Extent.StartOffset && error.Extent.StartOffset < definition.Extent.StartOffset) &&
+            begin.Find(node => node.Extent.StartOffset < definition.Extent.StartOffset &&
+                node is ReturnStatementAst or ThrowStatementAst or BreakStatementAst or ContinueStatementAst or ExitStatementAst &&
+                ReferenceEquals(DirectChildInScope(node, scope), begin), searchNestedScriptBlocks: true) is null;
+    }
 
     public static bool HasUncertainParameters(CommandAst command) => command.CommandElements.Skip(1).Any(element =>
         element is VariableExpressionAst { Splatted: true } or CommandParameterAst { ParameterName: "-" or "--" } or
             StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" });
 
     internal static ScriptBlockAst? FindInvocationScope(ScriptBlockAst script, CommandAst command,
-        Token[] tokens, ParseError[] errors)
+        Token[] tokens, ParseError[] errors) => FindInvocationBody(script, command, tokens, errors, allowNamedBlocks: false)?.Scope;
+
+    private static (ScriptBlockAst Scope, NamedBlockAst Block)? FindInvocationBody(ScriptBlockAst script, CommandAst command,
+        Token[] tokens, ParseError[] errors, bool allowNamedBlocks)
     {
         Ast child = command;
         for (var parent = command.Parent; parent is not null; child = parent, parent = parent.Parent)
@@ -78,14 +112,15 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
             }
             if (parent is ScriptBlockAst scope)
             {
-                return scope.EndBlock is { Unnamed: true } block && ReferenceEquals(child, block) &&
-                    IsPlainFunctionChain(script, scope, tokens, errors) ? scope : null;
+                return child is NamedBlockAst block && IsBodyBlock(scope, block, allowNamedBlocks) &&
+                    IsDirectFunctionChain(script, scope, tokens, errors, allowNamedBlocks) ? (scope, block) : null;
             }
         }
         return null;
     }
 
-    private static bool IsPlainFunctionChain(ScriptBlockAst script, ScriptBlockAst scope, Token[] tokens, ParseError[] errors)
+    private static bool IsDirectFunctionChain(ScriptBlockAst script, ScriptBlockAst scope, Token[] tokens, ParseError[] errors,
+        bool allowNamedBlocks)
     {
         // Search only the call's own scope. Its runtime parent is the caller,
         // not necessarily the textual enclosing function.
@@ -94,9 +129,9 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
             if (body.Parent is not FunctionDefinitionAst
                 {
                     IsFilter: false, IsWorkflow: false,
-                    Parent: NamedBlockAst { Unnamed: true, Parent: ScriptBlockAst enclosing } block
+                    Parent: NamedBlockAst { Parent: ScriptBlockAst enclosing } block
                 } owner ||
-                !ReferenceEquals(owner.Body, body) || !ReferenceEquals(enclosing.EndBlock, block) ||
+                !ReferenceEquals(owner.Body, body) || !IsBodyBlock(enclosing, block, allowNamedBlocks) ||
                 !CommandSignatureContext.IsBareName(owner.Name.AsSpan()) ||
                 CommandSignatureContext.GetFunctionNameToken(owner, tokens)?.Text != owner.Name ||
                 !tokens.Any(token => token.Kind == TokenKind.RCurly && token.Extent.EndOffset == body.Extent.EndOffset) ||
@@ -110,20 +145,61 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
         return true;
     }
 
-    private static bool MayShareScope(Ast node, ScriptBlockAst scope)
+    private static bool IsBodyBlock(ScriptBlockAst scope, NamedBlockAst block, bool allowNamedBlocks) =>
+        block.Unnamed ? ReferenceEquals(scope.EndBlock, block) : allowNamedBlocks && scope.DynamicParamBlock is null &&
+            PhaseOf(block) is Phase.Begin or Phase.Process or Phase.End or Phase.Clean;
+
+    private static Phase PhaseOf(NamedBlockAst block) => block.BlockKind switch
+    {
+        TokenKind.Begin => Phase.Begin,
+        TokenKind.Process => Phase.Process,
+        TokenKind.End => Phase.End,
+        TokenKind.Clean => Phase.Clean,
+        _ => Phase.Other
+    };
+
+    private static Ast? DirectChildInScope(Ast node, ScriptBlockAst scope)
     {
         // Arbitrary script blocks can be evaluated in the current scope.
-        for (var parent = node.Parent; parent is not null; parent = parent.Parent)
+        for (var parent = node.Parent; parent is not null; node = parent, parent = parent.Parent)
         {
             if (ReferenceEquals(parent, scope))
             {
-                return true;
+                return node;
             }
             if (parent is ScriptBlockAst { Parent: FunctionDefinitionAst owner } body && ReferenceEquals(owner.Body, body))
             {
-                return false;
+                return null;
             }
         }
-        return false;
+        return null;
     }
+
+    private enum Phase { Other, Begin, Process, End, Clean }
+
+    internal static bool ChangesCommandBindings(Ast node)
+    {
+        if (node is AssignmentStatementAst assignment && assignment.Left.Find(static candidate =>
+            candidate is VariableExpressionAst target && IsCommandDrive(target.VariablePath.UserPath), searchNestedScriptBlocks: false) is not null)
+        {
+            return true;
+        }
+        if (node is not CommandAst command || command.GetCommandName() is not { } name)
+        {
+            return false;
+        }
+        return name[(name.LastIndexOf('\\') + 1)..].ToUpperInvariant() switch
+        {
+            "SET-ALIAS" or "SAL" or "NEW-ALIAS" or "NAL" or "IMPORT-ALIAS" or "IPAL" or "REMOVE-ALIAS" or "RAL" or
+            "IMPORT-MODULE" or "IPMO" or "REMOVE-MODULE" or "RMO" or "INVOKE-EXPRESSION" or "IEX" => true,
+            "SET-ITEM" or "SI" or "NEW-ITEM" or "NI" or "COPY-ITEM" or "CPI" or "CP" or "COPY" or
+            "MOVE-ITEM" or "MI" or "MV" or "MOVE" or "RENAME-ITEM" or "RNI" or "REN" or
+            "REMOVE-ITEM" or "RI" or "RM" or "DEL" or "ERASE" or "RD" or "RMDIR" or "CLEAR-ITEM" or "CLI" =>
+                command.CommandElements.Skip(1).OfType<StringConstantExpressionAst>().Any(element => IsCommandDrive(element.Value)),
+            _ => false
+        };
+    }
+
+    private static bool IsCommandDrive(string path) => path.StartsWith("Function:", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("Alias:", StringComparison.OrdinalIgnoreCase);
 }

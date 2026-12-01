@@ -7,7 +7,7 @@ namespace PowerShellAnalyzer.PowerShell;
 internal sealed record CommandSignatureContext(string InvocationName, CommandAst Command, int Caret,
     int? PendingArrayEnd, FunctionDefinitionAst? DraftFunction)
 {
-    internal bool HasNestedDraft => IsNestedDraft(DraftFunction);
+    internal bool PrefersLiveCommand => NeedsContextGuard(DraftFunction);
 
     // The public parser can inspect modules/assemblies or load DSC keywords. This is
     // intentionally conservative: it also rejects these spellings in comments/strings.
@@ -301,12 +301,12 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             scope.MayPrecede(function)).Take(2).ToArray();
         return matches is [FunctionDefinitionAst definition] &&
             scope.IsVerifiedDeclaration(definition, GetFunctionNameToken(definition, tokens)) &&
-            (!IsNestedDraft(definition) || !EditorDraftScope.HasUncertainParameters(command))
+            (!NeedsContextGuard(definition) || !EditorDraftScope.HasUncertainParameters(command))
             ? definition : null;
     }
 
-    private static bool IsNestedDraft(FunctionDefinitionAst? definition) =>
-        definition?.Parent?.Parent is ScriptBlockAst { Parent: FunctionDefinitionAst };
+    private static bool NeedsContextGuard(FunctionDefinitionAst? definition) =>
+        definition?.Parent is NamedBlockAst { Unnamed: false } or { Parent: ScriptBlockAst { Parent: FunctionDefinitionAst } };
 
     internal static string UnqualifiedName(FunctionDefinitionAst definition) =>
         definition.Name[(definition.Name.LastIndexOf(':') + 1)..];

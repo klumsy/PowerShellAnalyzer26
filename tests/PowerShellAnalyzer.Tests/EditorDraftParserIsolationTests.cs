@@ -58,7 +58,7 @@ public sealed class EditorDraftParserIsolationTests
             const string source = "function Outer { function Get-PsaDraft { param($Name) }; PsaAuditKeyword {}; Get-PsaDraft -Name 'value' }";
             var context = CommandSignatureContext.Find(source, source.LastIndexOf('}'), includeDraft: true);
             Assert.Equal("Get-PsaDraft", context?.DraftFunction?.Name);
-            Assert.True(context!.HasNestedDraft);
+            Assert.True(context!.PrefersLiveCommand);
             Assert.Equal(0, count());
             Assert.Same(keyword, DynamicKeyword.GetKeyword(keyword.Keyword));
         });

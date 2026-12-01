@@ -33,7 +33,7 @@ internal static class BufferDefinitionResolver
                 .Take(2).ToArray() is not [var declaration] ||
             CommandSignatureContext.GetFunctionNameToken(declaration, tokens) is not { } nameToken ||
             !scope.IsVerifiedDeclaration(declaration, nameToken, allowFilter: true) ||
-            script.Find(node => scope.MayRunBeforeCall(node) && ChangesCommandBindings(node), searchNestedScriptBlocks: true) is not null)
+            script.Find(node => scope.MayRunBeforeCall(node) && EditorDraftScope.ChangesCommandBindings(node), searchNestedScriptBlocks: true) is not null)
         {
             return null;
         }
@@ -53,29 +53,4 @@ internal static class BufferDefinitionResolver
             : null;
     }
 
-    private static bool ChangesCommandBindings(Ast node)
-    {
-        if (node is AssignmentStatementAst assignment && assignment.Left.Find(static candidate =>
-            candidate is VariableExpressionAst target && IsCommandDrive(target.VariablePath.UserPath), searchNestedScriptBlocks: false) is not null)
-        {
-            return true;
-        }
-        if (node is not CommandAst command || command.GetCommandName() is not { } name)
-        {
-            return false;
-        }
-        return name[(name.LastIndexOf('\\') + 1)..].ToUpperInvariant() switch
-        {
-            "SET-ALIAS" or "SAL" or "NEW-ALIAS" or "NAL" or "IMPORT-ALIAS" or "IPAL" or "REMOVE-ALIAS" or "RAL" or
-            "IMPORT-MODULE" or "IPMO" or "REMOVE-MODULE" or "RMO" or "INVOKE-EXPRESSION" or "IEX" => true,
-            "SET-ITEM" or "SI" or "NEW-ITEM" or "NI" or "COPY-ITEM" or "CPI" or "CP" or "COPY" or
-            "MOVE-ITEM" or "MI" or "MV" or "MOVE" or "RENAME-ITEM" or "RNI" or "REN" or
-            "REMOVE-ITEM" or "RI" or "RM" or "DEL" or "ERASE" or "RD" or "RMDIR" or "CLEAR-ITEM" or "CLI" =>
-                command.CommandElements.Skip(1).OfType<StringConstantExpressionAst>().Any(element => IsCommandDrive(element.Value)),
-            _ => false
-        };
-    }
-
-    private static bool IsCommandDrive(string path) => path.StartsWith("Function:", StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("Alias:", StringComparison.OrdinalIgnoreCase);
 }
