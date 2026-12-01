@@ -6,6 +6,9 @@ public interface IWorkspaceFileService
 {
     Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default);
 
+    Task<IDisposable?> WatchDirectoryEntriesAsync(string workspaceRoot, string directoryPath, Action changed,
+        CancellationToken cancellationToken = default) => Task.FromResult<IDisposable?>(null);
+
     Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default);
 
     Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default);

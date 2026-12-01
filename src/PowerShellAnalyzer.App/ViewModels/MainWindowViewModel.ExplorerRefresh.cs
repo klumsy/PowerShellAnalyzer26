@@ -8,12 +8,14 @@ public sealed partial class MainWindowViewModel
     private static readonly StringComparer ExplorerPathComparer = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private long _workspaceTreeRevision;
+    private long _explorerRefreshRevision;
 
     private bool CanRefreshFileExplorer() => !_isDisposing && Path.IsPathFullyQualified(WorkspaceFolderPath);
 
     private Task RefreshFileExplorerAsync(CancellationToken cancellationToken) => RefreshFileExplorerAsync(cancellationToken, null);
 
-    private async Task RefreshFileExplorerAsync(CancellationToken cancellationToken, ExplorerRelocation? move)
+    private async Task RefreshFileExplorerAsync(CancellationToken cancellationToken, ExplorerRelocation? move,
+        ExplorerAutomaticRefresh? automatic = null)
     {
         if (!CanRefreshFileExplorer())
         {
@@ -23,7 +25,8 @@ public sealed partial class MainWindowViewModel
         var root = WorkspaceFolderPath;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var treeRevision = _workspaceTreeRevision;
-        var knownDirectories = EnumerateFileExplorerItems(FileExplorerItems)
+        var refreshRevision = ++_explorerRefreshRevision;
+        var knownDirectories = automatic?.Directories ?? EnumerateFileExplorerItems(FileExplorerItems)
             .Where(item => item.IsDirectory && (item.IsExpanded || item.ChildrenLoaded ||
                 item.LoadState is FileExplorerLoadState.Loading or FileExplorerLoadState.Error))
             .Select(item => move?.Map(item.FullPath) ?? item.FullPath).ToHashSet(ExplorerPathComparer);
@@ -102,7 +105,11 @@ public sealed partial class MainWindowViewModel
                     1 => $"Refreshed Explorer, but one folder could not be read. {snapshot.Errors[0]}",
                     _ => $"Refreshed Explorer, but {snapshot.Errors.Count} folders could not be read. {snapshot.Errors[0]}"
                 };
-                StatusText = move is null ? refreshed : MovedStatus(move) + (snapshot.Errors.Count == 0 ? string.Empty : $" {refreshed}");
+                if (automatic is null)
+                {
+                    StatusText = move is null ? refreshed : MovedStatus(move) + (snapshot.Errors.Count == 0 ? string.Empty : $" {refreshed}");
+                }
+                SyncExplorerWatches();
             });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -112,7 +119,7 @@ public sealed partial class MainWindowViewModel
         {
             await _uiDispatcher.InvokeAsync(() =>
             {
-                if (IsCurrent())
+                if (automatic is null && IsCurrent())
                 {
                     StatusText = (move is null ? "" : MovedStatus(move) + " ") + $"Could not refresh Explorer: {error.Message}";
                 }
@@ -120,7 +127,8 @@ public sealed partial class MainWindowViewModel
         }
 
         bool IsCurrent() => !_isDisposing && !cancellationToken.IsCancellationRequested && root == WorkspaceFolderPath &&
-            treeRevision == _workspaceTreeRevision && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest);
+            treeRevision == _workspaceTreeRevision && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) &&
+            (automatic is null || refreshRevision == _explorerRefreshRevision && automatic.IsCurrent());
 
         string MovedStatus(ExplorerRelocation relocation) => $"Moved {Path.GetFileName(relocation.From)} to " +
             $"{(relocation.DestinationParent.Length == 0 ? "workspace root" : Path.GetRelativePath(root, Path.GetDirectoryName(relocation.To)!))}." +

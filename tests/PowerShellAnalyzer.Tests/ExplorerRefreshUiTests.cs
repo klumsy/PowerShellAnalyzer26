@@ -20,6 +20,166 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ExplorerRefreshUiTests
 {
     [AvaloniaFact]
+    public async Task AutoRefreshUsesNativeChangesWithoutMovingTheEditorOrReadingUnopenedBranches()
+    {
+        using var paths = new WorkspacePaths();
+        var root = paths.Root;
+        var scripts = root.CreateSubdirectory("scripts");
+        var unopened = root.CreateSubdirectory("unopened");
+        var keptPath = Write(scripts, "keep.ps1");
+        var oldPath = Write(scripts, "old-name.ps1");
+        var removedPath = Write(root, "remove.ps1");
+        Write(unopened, "not-browsed.ps1");
+        var files = new ControlledListings { UseNativeWatches = true };
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 800;
+        window.Height = 700;
+        await vm.OpenFolderAsync(root.FullName);
+        await vm.OpenDocumentFromPathAsync(keptPath);
+        var document = vm.SelectedDocument!;
+        document.Text = "'unsaved text stays'";
+        await vm.RevealActiveFileInExplorerCommand.ExecuteAsync(null);
+        var kept = Assert.IsType<FileExplorerItemViewModel>(vm.SelectedFileExplorerItem);
+        var branch = Item(vm.FileExplorerItems, scripts.FullName);
+        Assert.False(vm.AutoRefreshFileExplorer);
+        var menu = window.FindControl<MenuItem>("FileMenu")!;
+        var setting = window.FindControl<MenuItem>("AutoRefreshExplorerMenuItem")!;
+        Click(window, menu);
+        await UiTestHost.WaitForAsync(() => menu.IsSubMenuOpen && setting.Bounds.Height > 0);
+        Click(TopLevel.GetTopLevel(setting)!, setting);
+        await UiTestHost.WaitForAsync(() => vm.AutoRefreshFileExplorer && files.Watches.Count == 2);
+        Assert.True(setting.IsChecked);
+        Click(window, menu);
+        await UiTestHost.WaitForAsync(() => menu.IsSubMenuOpen && setting.Bounds.Height > 0);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(TopLevel.GetTopLevel(setting)!,
+            "explorer-auto-refresh-setting.png", shell.ContentRoot)));
+        Press(TopLevel.GetTopLevel(setting)!, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => !menu.IsSubMenuOpen);
+        var editor = Find<DocumentAreaView>(window, "DocumentArea");
+        Assert.True(editor.FocusActiveEditor());
+        var focus = window.FocusManager!.GetFocusedElement();
+        const string status = "Editor status retained";
+        vm.StatusText = status;
+        files.Requests.Clear();
+
+        var added = Write(root, "new-entry.ps1");
+        var renamed = Path.Combine(scripts.FullName, "renamed.ps1");
+        File.Move(oldPath, renamed);
+        File.Delete(removedPath);
+        await UiTestHost.WaitForAsync(() => files.NativeWatchSignals > 0 && vm.FileExplorerItems.Any(item => item.FullPath == added) &&
+            !vm.FileExplorerItems.Any(item => item.FullPath == removedPath) && branch.Children.Any(item => item.FullPath == renamed) &&
+            !branch.Children.Any(item => item.FullPath == oldPath));
+        Assert.Same(branch, Item(vm.FileExplorerItems, scripts.FullName));
+        Assert.True(branch.IsExpanded);
+        Assert.Same(kept, vm.SelectedFileExplorerItem);
+        Assert.True(kept.IsDirty);
+        Assert.Same(document, vm.SelectedDocument);
+        Assert.Equal("'unsaved text stays'", document.Text);
+        Assert.Equal(status, vm.StatusText);
+        Assert.Same(focus, window.FocusManager.GetFocusedElement());
+        Assert.DoesNotContain(files.Requests, read => read.Path == unopened.FullName);
+        Assert.All(files.Requests, read => Assert.False(read.OnUiThread));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-auto-refresh-800.png", shell.ContentRoot)));
+    }
+
+    [AvaloniaFact]
+    public async Task AutoRefreshCannotRemoveTheRowPublishedByANewerSaveAs()
+    {
+        using var paths = new WorkspacePaths();
+        Write(paths.Root, "source.ps1");
+        var files = new ControlledListings();
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        var destination = Path.Combine(paths.Root.FullName, "saved-draft.ps1");
+        var doc = vm.SelectedDocument!;
+        doc.Text = "'saved from the editor'";
+        var gate = files.PauseNext(paths.Root.FullName);
+        vm.AutoRefreshFileExplorer = true;
+        try
+        {
+            await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            await vm.SaveSelectedDocumentAsAsync(destination, token);
+            var row = Item(vm.FileExplorerItems, destination);
+            var replaced = false;
+            vm.FileExplorerItems.CollectionChanged += (_, _) => replaced |= !vm.FileExplorerItems.Contains(row);
+            var status = vm.StatusText;
+            gate.Release.TrySetResult();
+            await UiTestHost.WaitForAsync(() => files.Requests.Count(read => read.Path == paths.Root.FullName) >= 3);
+            Assert.False(replaced);
+            Assert.Same(row, Item(vm.FileExplorerItems, destination));
+            Assert.Equal(status, vm.StatusText);
+            Assert.Same(doc, vm.SelectedDocument);
+            Assert.False(doc.IsDirty);
+            Assert.Equal("'saved from the editor'", await File.ReadAllTextAsync(destination, token));
+        }
+        finally
+        {
+            gate.Release.TrySetResult();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AutoRefreshRetiresDelayedListingsAndRestartsAfterShowingTheExplorer()
+    {
+        using var paths = new WorkspacePaths();
+        using var other = new WorkspacePaths();
+        var original = Write(paths.Root, "original.ps1");
+        var replacement = Write(other.Root, "replacement.ps1");
+        var token = TestContext.Current.CancellationToken;
+        var files = new ControlledListings();
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        var gate = files.PauseNext(paths.Root.FullName);
+        vm.AutoRefreshFileExplorer = true;
+        try
+        {
+            await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            var retired = Assert.Single(files.Watches);
+            await vm.OpenFolderAsync(other.Root.FullName, token);
+            await UiTestHost.WaitForAsync(() => retired.Disposed && files.Watches.Count == 2);
+            Assert.True(gate.Token.IsCancellationRequested);
+            gate.Release.TrySetResult();
+            retired.Signal();
+            var current = Assert.Single(files.Watches, watch => watch.Path == other.Root.FullName);
+            Assert.Equal(replacement, Assert.Single(vm.FileExplorerItems).FullPath);
+            Assert.DoesNotContain(vm.FileExplorerItems, item => item.FullPath == original);
+
+            var hiddenGate = files.PauseNext(other.Root.FullName);
+            try
+            {
+                var newPath = Write(other.Root, "added-while-watching.ps1");
+                current.Signal();
+                await hiddenGate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                vm.IsFileExplorerVisible = false;
+                await UiTestHost.WaitForAsync(() => current.Disposed);
+                Assert.True(hiddenGate.Token.IsCancellationRequested);
+                hiddenGate.Release.TrySetResult();
+                current.Signal();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                Assert.Equal(replacement, Assert.Single(vm.FileExplorerItems).FullPath);
+                vm.IsFileExplorerVisible = true;
+                await UiTestHost.WaitForAsync(() => vm.FileExplorerItems.Any(item => item.FullPath == newPath));
+                Assert.True(vm.AutoRefreshFileExplorer);
+                Assert.Equal(3, files.Watches.Count);
+                Assert.DoesNotContain(vm.FileExplorerItems, item => item.FullPath == original);
+            }
+            finally
+            {
+                hiddenGate.Release.TrySetResult();
+            }
+        }
+        finally
+        {
+            gate.Release.TrySetResult();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task PointerRefreshUpdatesRootAndKnownBranchesWithoutMovingSelectionOrEditorFocus()
     {
         using var paths = new WorkspacePaths();
@@ -567,8 +727,30 @@ public sealed class ExplorerRefreshUiTests
     {
         private readonly WorkspaceFileService _inner = new();
         private ListingGate? _gate;
+        private int _nativeWatchSignals;
         public ConcurrentQueue<(string Path, bool OnUiThread)> Requests { get; } = new();
+        public ConcurrentQueue<TestWatch> Watches { get; } = new();
+        public bool UseNativeWatches { get; init; }
+        public int NativeWatchSignals => Volatile.Read(ref _nativeWatchSignals);
         public string? UnreadablePath { get; set; }
+
+        public async Task<IDisposable?> WatchDirectoryEntriesAsync(string workspaceRoot, string directoryPath,
+            Action changed, CancellationToken cancellationToken = default)
+        {
+            var native = UseNativeWatches
+                ? await _inner.WatchDirectoryEntriesAsync(workspaceRoot, directoryPath, () =>
+                {
+                    Interlocked.Increment(ref _nativeWatchSignals);
+                    changed();
+                }, cancellationToken) : null;
+            if (UseNativeWatches && native is null)
+            {
+                return null;
+            }
+            var watch = new TestWatch(directoryPath, changed, native);
+            Watches.Enqueue(watch);
+            return watch;
+        }
 
         public ListingGate PauseNext(string path)
         {
@@ -608,5 +790,20 @@ public sealed class ExplorerRefreshUiTests
 
         public Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _inner.CreateNewTextAsync(filePath, content, cancellationToken);
+    }
+
+    private sealed class TestWatch(string path, Action changed, IDisposable? native) : IDisposable
+    {
+        private volatile bool _disposed;
+        public string Path { get; } = path;
+        public bool Disposed => _disposed;
+
+        public void Signal() => changed();
+
+        public void Dispose()
+        {
+            native?.Dispose();
+            _disposed = true;
+        }
     }
 }

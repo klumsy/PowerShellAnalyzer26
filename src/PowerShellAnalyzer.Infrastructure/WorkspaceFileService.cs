@@ -7,6 +7,10 @@ namespace PowerShellAnalyzer.Infrastructure;
 
 public sealed class WorkspaceFileService : IWorkspaceFileService
 {
+    public Task<IDisposable?> WatchDirectoryEntriesAsync(string workspaceRoot, string directoryPath, Action changed,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => WorkspaceDirectoryWatcher.Open(workspaceRoot, directoryPath, changed, cancellationToken), cancellationToken);
+
     public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

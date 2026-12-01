@@ -194,6 +194,7 @@ public sealed partial class MainWindowViewModel
         }
 
         _documentFileOperationInProgress = true;
+        InvalidateExplorerWatchForDocumentOperation();
         ToggleBreakpointCommand.NotifyCanExecuteChanged();
         try
         {
@@ -203,6 +204,7 @@ public sealed partial class MainWindowViewModel
         {
             _documentFileOperationInProgress = false;
             ToggleBreakpointCommand.NotifyCanExecuteChanged();
+            ResumeExplorerWatchAfterDocumentOperation();
         }
     }
 

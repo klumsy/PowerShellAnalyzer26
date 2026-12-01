@@ -397,9 +397,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         get => _isFileExplorerVisible;
         set
         {
-            if (SetProperty(ref _isFileExplorerVisible, value) && !value)
+            if (SetProperty(ref _isFileExplorerVisible, value))
             {
-                InvalidatePendingExplorerFollow();
+                if (!value)
+                {
+                    InvalidatePendingExplorerFollow();
+                }
+                SyncExplorerWatches();
             }
         }
     }
@@ -534,6 +538,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             RefreshSourceNavigationState();
             StopDocumentParsing();
             RefreshFileExplorerCommand.Cancel();
+            StopExplorerWatches();
             _folderSearchRoot?.Dispose();
             _folderSearchRoot = null;
             foreach (var runspace in Runspaces)
@@ -585,6 +590,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
                 StatusText = $"Opened folder {folderPath}.";
                 WorkspaceFolderCommitted?.Invoke();
+                SyncExplorerWatches();
                 QueueExplorerFollow();
             });
         }
@@ -3261,6 +3267,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 {
                     InvalidatePendingExplorerFollow();
                 }
+                SyncExplorerWatches();
             }
         };
 
