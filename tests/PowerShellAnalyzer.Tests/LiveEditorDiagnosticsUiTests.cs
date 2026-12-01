@@ -428,6 +428,9 @@ public sealed class LiveEditorDiagnosticsUiTests
     {
         private readonly Channel<Request> _requests = Channel.CreateUnbounded<Request>();
 
+        public Task<ScriptDelimiterMatch?> FindDelimiterMatchAsync(string scriptText, int caretOffset, CancellationToken cancellationToken) =>
+            Task.FromResult<ScriptDelimiterMatch?>(null);
+
         public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken)
         {
             if (!scriptText.StartsWith("# diagnostic:", StringComparison.Ordinal))

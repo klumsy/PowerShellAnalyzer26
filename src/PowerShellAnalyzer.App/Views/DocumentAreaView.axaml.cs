@@ -250,6 +250,9 @@ public partial class DocumentAreaView : UserControl
 
     internal Task GoToActiveEditorDefinitionAsync() => GetActiveEditorView()?.GoToDefinitionAtCaretAsync() ?? Task.CompletedTask;
 
+    internal Task NavigateActiveEditorDelimiterAsync(bool select) =>
+        GetActiveEditorView()?.NavigateMatchingDelimiterAsync(select) ?? Task.CompletedTask;
+
     public void InsertSnippetIntoActiveEditor(SnippetDefinition snippet)
     {
         if (snippet is null)

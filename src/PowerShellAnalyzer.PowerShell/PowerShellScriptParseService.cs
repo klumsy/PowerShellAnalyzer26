@@ -55,6 +55,9 @@ public sealed class PowerShellScriptParseService : IScriptParseService
             };
         }, cancellationToken);
 
+    public Task<ScriptDelimiterMatch?> FindDelimiterMatchAsync(string scriptText, int caretOffset, CancellationToken cancellationToken = default) =>
+        Task.Run(() => DelimiterMatching.Find(scriptText, caretOffset, cancellationToken), cancellationToken);
+
     internal static Task<IReadOnlyList<ParseIssue>> ParseOnWorkerAsync(string scriptText, CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<ParseIssue>>(() =>
         {

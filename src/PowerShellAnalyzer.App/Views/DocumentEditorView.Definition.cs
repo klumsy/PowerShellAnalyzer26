@@ -38,6 +38,7 @@ public partial class DocumentEditorView
     private async Task GoToDefinitionAsync(int offset)
     {
         _definitionRequest?.Cancel();
+        _delimiterRequest?.Cancel();
         if (DataContext is not DocumentTabViewModel caller || Editor.Document is not { } editorDocument ||
             this.FindAncestorOfType<DocumentAreaView>() is not { } area ||
             this.FindAncestorOfType<MainWindow>() is not { DataContext: MainWindowViewModel owner } window ||

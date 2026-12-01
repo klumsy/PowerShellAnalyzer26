@@ -88,6 +88,9 @@ public sealed partial class MainWindowViewModel
             ? StartDocumentParse(document, automatic: false)
             : Task.CompletedTask;
 
+    internal Task<ScriptDelimiterMatch?> FindEditorDelimiterAsync(string text, int offset, CancellationToken cancellationToken) =>
+        _scriptParseService.FindDelimiterMatchAsync(text, offset, cancellationToken);
+
     private Task StartDocumentParse(DocumentTabViewModel document, bool automatic)
     {
         CancelDocumentParse(document);

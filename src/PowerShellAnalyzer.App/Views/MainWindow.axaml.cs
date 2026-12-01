@@ -763,6 +763,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     private void OnGoToDefinitionMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         Dispatcher.UIThread.Post(() => _ = DocumentArea.GoToActiveEditorDefinitionAsync(), DispatcherPriority.Input);
 
+    private void OnGoToMatchingDelimiterMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Dispatcher.UIThread.Post(() => _ = DocumentArea.NavigateActiveEditorDelimiterAsync(select: false), DispatcherPriority.Input);
+
+    private void OnSelectMatchingDelimitersMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Dispatcher.UIThread.Post(() => _ = DocumentArea.NavigateActiveEditorDelimiterAsync(select: true), DispatcherPriority.Input);
+
     private async Task OpenContextHelpAsync(MainWindowViewModel viewModel)
     {
         var source = DocumentArea.ActiveEditorHasFocus()
