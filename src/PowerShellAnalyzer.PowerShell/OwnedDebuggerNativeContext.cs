@@ -2,7 +2,9 @@ using System.Collections;
 using System.Collections.ObjectModel;
 using System.Management.Automation;
 using System.Management.Automation.Language;
+using System.Management.Automation.Runspaces;
 using System.Reflection;
+using NativePowerShell = System.Management.Automation.PowerShell;
 
 namespace PowerShellAnalyzer.PowerShell;
 
@@ -17,6 +19,7 @@ internal static class OwnedDebuggerNativeContext
     private static readonly FieldInfo? NativeStepBreakpoints =
         NativeDebugger?.GetField("s_emptyBreakpointList", BindingFlags.Static | BindingFlags.NonPublic);
     private static readonly FieldInfo? NativeCurrentStop = NativeDebugger?.GetField("_currentInvocationInfo", PrivateInstance);
+    private static readonly FieldInfo? NativeDebuggerCommand = NativeDebugger?.GetField("_psDebuggerCommand", PrivateInstance);
     private static readonly PropertyInfo? BreakpointList =
         typeof(ReadOnlyCollection<Breakpoint>).GetProperty("Items", PrivateInstance);
     private static readonly FieldInfo? NativePosition = typeof(InvocationInfo).GetField("_scriptPosition", PrivateInstance);
@@ -41,6 +44,25 @@ internal static class OwnedDebuggerNativeContext
 
     // Unlike DisplayScriptPosition, this is the extent captured by the native sequence point.
     internal static IScriptExtent? GetSequencePoint(InvocationInfo invocation) => NativePosition?.GetValue(invocation) as IScriptExtent;
+
+    internal static NativePowerShell? GetRunningLocalCommand(Runspace runspace, string exactScript)
+    {
+        try
+        {
+            var debugger = runspace.Debugger;
+            // ProcessCommand clones the command but keeps its script string. StopProcessCommand can
+            // forward to a pushed debugger, so interrupt only this proved local PowerShell instance.
+            return NativeDebugger == debugger.GetType() && NativeDebuggerCommand?.FieldType == typeof(NativePowerShell) &&
+                NativeDebuggerCommand.GetValue(debugger) is NativePowerShell command && command.IsNested &&
+                command.InvocationStateInfo.State == PSInvocationState.Running && ReferenceEquals(command.Runspace, runspace) &&
+                command.Commands.Commands is [var script] && script.IsScript && ReferenceEquals(script.CommandText, exactScript)
+                    ? command : null;
+        }
+        catch (Exception error) when (IsTupleLookupFailure(error) || error is InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     internal static (CallStackFrame Frame, IScriptExtent Position)? GetLineActionHit(LineBreakpoint point,
         IEnumerable<CallStackFrame> callStack)

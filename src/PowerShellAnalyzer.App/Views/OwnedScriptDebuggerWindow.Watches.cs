@@ -44,7 +44,14 @@ public partial class OwnedScriptDebuggerWindow
     {
         if (_debuggerOwner is { } owner)
         {
-            await owner.EvaluateWatchAsync();
+            if (owner.CanInterruptWatch)
+            {
+                await owner.InterruptWatchAsync();
+            }
+            else
+            {
+                await owner.EvaluateWatchAsync();
+            }
         }
     }
 

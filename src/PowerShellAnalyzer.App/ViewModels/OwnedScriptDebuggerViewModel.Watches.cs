@@ -7,7 +7,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class OwnedScriptDebuggerViewModel
 {
     private const int WatchLimit = 32;
-    private bool _watchBusy;
+    private WatchEvaluation? _watchEvaluation;
+    private bool _watchBusy => _watchEvaluation is not null;
     private bool _isWatchPaneOpen;
     private long _watchFrameRevision;
     private string _watchExpression = string.Empty;
@@ -63,9 +64,16 @@ public sealed partial class OwnedScriptDebuggerViewModel
         (IsEditingWatch || Watches.Count < WatchLimit || Watches.Any(row => row.Expression == WatchExpression.Trim()));
     public bool HasSelectedWatch => SelectedWatch is not null;
     public bool CanEvaluateWatch => !IsEditingWatch && CanResume && SelectedWatch is { IsEnabled: true } && GetWatchContext() is not null;
+    public bool CanInterruptWatch => !_closing && _watchEvaluation is { InterruptPending: false, InterruptAccepted: false } evaluation &&
+        StopId == evaluation.Context.Frame.StopId && ReferenceEquals(_invocation, evaluation.Context.Invocation);
+    public bool CanInvokeWatchAction => CanEvaluateWatch || CanInterruptWatch;
+    public string WatchActionLabel => _watchBusy ? "Cancel Eval" : "Eval";
+    public string WatchActionName => _watchBusy ? "Cancel watch evaluation" : "Evaluate selected watch";
+    public string WatchActionDescription => _watchBusy ? "Cancel the evaluation without resuming the script." :
+        "Run the selected expression in this paused private frame. This can change state.";
     public string WatchPinLabel => SelectedWatch is { IsPinned: true } ? "Unpin" : "Pin";
     public string WatchAvailability => IsEditingWatch ? _watchEditError ?? "Enter applies. Esc cancels." :
-        _watchBusy ? "Evaluating Watch..." : SelectedWatch is { IsEnabled: false } ? "Disabled. Use the row menu to enable."
+        _watchEvaluation is { } evaluation ? evaluation.Notice : SelectedWatch is { IsEnabled: false } ? "Disabled. Use the row menu to enable."
         : GetWatchContext() is null
         ? "Waiting for a verified frame. Pins keep values."
         : "Auto reads stored values. Eval runs code.";
@@ -247,19 +255,48 @@ public sealed partial class OwnedScriptDebuggerViewModel
             return;
         }
 
-        _watchBusy = true;
+        var evaluation = _watchEvaluation = new WatchEvaluation(context);
         Publish();
         try
         {
-            await ReadWatchAsync(row, context, DebuggerWatchEvaluationMode.Explicit);
+            await ReadWatchAsync(row, context, DebuggerWatchEvaluationMode.Explicit, evaluation.Id);
         }
         finally
         {
-            _watchBusy = false;
+            _watchEvaluation = null;
             if (!_closing)
             {
                 Publish();
             }
+        }
+    }
+
+    internal async Task InterruptWatchAsync()
+    {
+        if (!CanInterruptWatch || _watchEvaluation is not { } evaluation)
+        {
+            return;
+        }
+
+        evaluation.InterruptPending = true;
+        evaluation.Notice = "Requesting evaluation cancellation...";
+        Publish();
+        var accepted = false;
+        try
+        {
+            accepted = await evaluation.Context.Invocation.TryInterruptWatchAsync(evaluation.Context.Frame.StopId, evaluation.Id);
+        }
+        catch (Exception)
+        {
+            // The invocation can retire after the button admits the request.
+        }
+        if (!_closing && ReferenceEquals(_watchEvaluation, evaluation))
+        {
+            evaluation.InterruptPending = false;
+            evaluation.InterruptAccepted = accepted;
+            evaluation.Notice = accepted ? "Cancellation requested. Waiting for Eval to return." :
+                "This part of Eval cannot be interrupted.";
+            Publish();
         }
     }
 
@@ -289,7 +326,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         }
     }
 
-    private async Task ReadWatchAsync(WatchRow row, WatchContext context, DebuggerWatchEvaluationMode mode)
+    private async Task ReadWatchAsync(WatchRow row, WatchContext context, DebuggerWatchEvaluationMode mode, Guid evaluationId = default)
     {
         using var passiveRead = mode == DebuggerWatchEvaluationMode.Automatic
             ? CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token) : null;
@@ -300,7 +337,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         OwnedDebuggerWatchValue? result;
         try
         {
-            result = await context.Invocation.TryReadWatchAsync(context.Frame.StopId, context.Frame.Index, row.Expression, mode, token);
+            result = await context.Invocation.TryReadWatchAsync(context.Frame.StopId, context.Frame.Index, row.Expression, mode, token, evaluationId);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -326,8 +363,13 @@ public sealed partial class OwnedScriptDebuggerViewModel
             }
             else
             {
-                row.ShowUnavailable(result?.Kind == OwnedDebuggerWatchValueKind.Error ? "Error" :
-                    result is null ? "Unavailable" : "Manual only", result?.Text);
+                row.ShowUnavailable(result?.Kind switch
+                {
+                    OwnedDebuggerWatchValueKind.Error => "Error",
+                    OwnedDebuggerWatchValueKind.Canceled => "Canceled",
+                    null => "Unavailable",
+                    _ => "Manual only"
+                }, result?.Text);
             }
         }
     }
@@ -352,11 +394,21 @@ public sealed partial class OwnedScriptDebuggerViewModel
         OnPropertyChanged(nameof(CanSubmitWatchInput));
         OnPropertyChanged(nameof(HasSelectedWatch));
         OnPropertyChanged(nameof(CanEvaluateWatch));
+        OnPropertyChanged(nameof(CanInvokeWatchAction));
         OnPropertyChanged(nameof(WatchPinLabel));
         OnPropertyChanged(nameof(WatchAvailability));
     }
 
     private readonly record struct WatchContext(IOwnedScriptDebugInvocation Invocation, Frame Frame, long Revision);
+
+    private sealed class WatchEvaluation(WatchContext context)
+    {
+        public WatchContext Context { get; } = context;
+        public Guid Id { get; } = Guid.NewGuid();
+        public bool InterruptPending { get; set; }
+        public bool InterruptAccepted { get; set; }
+        public string Notice { get; set; } = "Evaluating Watch...";
+    }
 
     internal sealed record WatchValueCapture(WatchRow Row, long FrameRevision, long DisplayRevision,
         string Caption, string Expression, string? Source, string Text, string? Notice)
@@ -377,7 +429,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         public bool IsPinned { get; private set; }
         public bool IsEnabled { get; private set; } = true;
         private bool HasRetainedCapture => _currentCapture is null && (IsPinned || !IsEnabled) && _lastCapture is not null;
-        public string State => !IsEnabled ? "Disabled" : HasRetainedCapture ? "Last value" : _state;
+        public string State => !IsEnabled ? "Disabled" : HasRetainedCapture && _state != "Canceled" ? "Last value" : _state;
         public string Value => _currentCapture ?? (HasRetainedCapture ? _lastCapture : null) ?? _message ?? string.Empty;
         public string ValuePreview => Value.Replace('\r', ' ').Replace('\n', ' ');
         public string Details => HasRetainedCapture

@@ -64,6 +64,56 @@ public sealed class OwnedDebugInvocationIntegrationTests
     }
 
     [Fact]
+    public async Task CancelOwnedWatchInterruptsOnlyItsPipelineAndKeepsTheOriginalStopUsable()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var script = new Script("'script output'\n");
+        await using var session = new PowerShellSession("owned-watch-interrupt");
+        session.NativeRunspace.SessionStateProxy.SetVariable("WatchStarted", started);
+        session.NativeRunspace.SessionStateProxy.SetVariable("WatchRelease", release);
+        var invocation = Prepare(session, script);
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var stop = await ReadStopAsync(events, token);
+        var id = Guid.NewGuid();
+        var reading = lease.TryReadWatchAsync(stop.StopId, stop.ActiveFrameIndex,
+            "$(16; $global:WatchStarted.Set(); Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 15; 42)",
+            DebuggerWatchEvaluationMode.Explicit, token, id);
+        Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), token), token));
+        Assert.False(await lease.TryInterruptWatchAsync(stop.StopId + 1, id));
+        Assert.False(await lease.TryInterruptWatchAsync(stop.StopId, Guid.NewGuid()));
+        Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
+        Assert.True(await lease.TryInterruptWatchAsync(stop.StopId, id));
+        Assert.Equal(OwnedDebuggerWatchValueKind.Canceled, (await reading.WaitAsync(TimeSpan.FromSeconds(3), token))?.Kind);
+        Assert.False(await lease.TryInterruptWatchAsync(stop.StopId, id));
+        started.Reset();
+        var nextRead = lease.TryReadWatchAsync(stop.StopId, stop.ActiveFrameIndex,
+            "$($global:WatchStarted.Set(); [void]$global:WatchRelease.Wait(8000); 7 * 3)",
+            DebuggerWatchEvaluationMode.Explicit, token, Guid.NewGuid());
+        try
+        {
+            Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), token), token));
+            Assert.False(await lease.TryInterruptWatchAsync(stop.StopId, id));
+        }
+        finally
+        {
+            release.Set();
+        }
+        Assert.Equal(new("21", OwnedDebuggerWatchValueKind.Value), await nextRead);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        var tail = new List<SessionEvent>();
+        await foreach (var item in events.ReadAllAsync(token))
+        {
+            tail.Add(item);
+        }
+        Assert.DoesNotContain(tail, item => item is DebuggerStoppedEvent or ErrorReceivedEvent);
+        Assert.Equal("script output", Assert.Single(Assert.Single(tail.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects));
+    }
+
+    [Fact]
     public async Task OwnedExplicitWatchReservesTheNativeStopUntilItsEvaluationReturns()
     {
         using var deadline = Deadline();
@@ -78,20 +128,24 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var lease = Acquire(session, invocation);
         var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
         var stop = await ReadStopAsync(events, token);
+        var id = Guid.NewGuid();
         var reading = lease.TryReadWatchAsync(stop.StopId, stop.ActiveFrameIndex,
             "$($global:WatchStarted.Set(); [void]$global:WatchRelease.Wait(8000); 42)",
-            DebuggerWatchEvaluationMode.Explicit, token);
+            DebuggerWatchEvaluationMode.Explicit, token, id);
         try
         {
             Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), token), token));
             Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
             Assert.False(lease.TryDetach(stop.StopId));
+            Assert.True(await lease.TryInterruptWatchAsync(stop.StopId, id));
+            Assert.False(reading.IsCompleted);
+            Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
         }
         finally
         {
             release.Set();
         }
-        Assert.Equal(new("42", OwnedDebuggerWatchValueKind.Value), await reading);
+        Assert.Equal(OwnedDebuggerWatchValueKind.Canceled, (await reading)?.Kind);
         Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
         var tail = new List<SessionEvent>();
         await foreach (var item in events.ReadAllAsync(token))

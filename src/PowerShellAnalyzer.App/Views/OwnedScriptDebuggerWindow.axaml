@@ -444,10 +444,10 @@
                         IsEnabled="{Binding CanSubmitWatchInput}" Click="OnAddWatchClick"/>
                 <Button Grid.Column="2" x:Name="OwnedDebugCancelWatchEdit" Classes="workbench toolbar" Content="Cancel" Padding="5,1"
                         IsVisible="{Binding IsEditingWatch}" Click="OnCancelWatchEditClick" ToolTip.Tip="Cancel editing (Esc)."/>
-                <Button Grid.Column="2" x:Name="OwnedDebugEvaluateWatch" Classes="workbench toolbar" Content="Eval" Padding="5,1"
-                        IsVisible="{Binding !IsEditingWatch}" IsEnabled="{Binding CanEvaluateWatch}"
-                        Click="OnEvaluateWatchClick" AutomationProperties.Name="Evaluate selected watch"
-                        ToolTip.Tip="Run the selected expression in this paused private frame. This can change state."/>
+                <Button Grid.Column="2" x:Name="OwnedDebugEvaluateWatch" Classes="workbench toolbar" Content="{Binding WatchActionLabel}" Padding="5,1"
+                        IsVisible="{Binding !IsEditingWatch}" IsEnabled="{Binding CanInvokeWatchAction}"
+                        Click="OnEvaluateWatchClick" AutomationProperties.Name="{Binding WatchActionName}"
+                        ToolTip.Tip="{Binding WatchActionDescription}"/>
                 <Button Grid.Column="3" x:Name="OwnedDebugPinWatch" Classes="workbench toolbar" Content="{Binding WatchPinLabel}" Padding="5,1"
                         IsVisible="{Binding !IsEditingWatch}" IsEnabled="{Binding HasSelectedWatch}" Click="OnPinWatchClick"
                         ToolTip.Tip="Keep the last captured value when no current frame value is available."/>

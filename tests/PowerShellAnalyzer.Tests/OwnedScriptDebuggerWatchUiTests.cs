@@ -17,6 +17,105 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task CancelEvalButtonInterruptsRealPowerShellAndLeavesContinueOnTheSameStop()
+    {
+        using var files = new ScriptFile("'script output after Cancel Eval'\n");
+        var witness = Path.Combine(Path.GetDirectoryName(files.Path)!, "watch-started");
+        var literal = witness.Replace("'", "''", StringComparison.Ordinal);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var token = TestContext.Current.CancellationToken;
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.WatchExpression = $"$([System.IO.File]::WriteAllText('{literal}', 'running'); Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 15; 48)";
+        debugger.AddWatch();
+        var row = Assert.Single(debugger.Watches);
+        var launch = Button(window, "OwnedDebugLaunch");
+        await UiTestHost.WaitForAsync(() => launch.Bounds.Width > 0);
+        Click(window, launch);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && row.State == "Manual only");
+        var stop = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugWatchTab"));
+        var eval = Button(window, "OwnedDebugEvaluateWatch");
+        await UiTestHost.WaitForAsync(() => eval.IsEffectivelyEnabled && eval.Bounds.Width > 0);
+        Click(window, eval);
+        await UiTestHost.WaitForAsync(() => Equals(eval.Content, "Cancel Eval") && File.Exists(witness));
+        Assert.True(eval.IsEffectivelyEnabled);
+        Assert.False(Button(window, "OwnedDebugContinue").IsEffectivelyEnabled);
+        Click(window, eval);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && row.State == "Canceled", timeoutMs: 4000);
+        Assert.Equal(stop, debugger.StopId);
+        Assert.Equal("Evaluation canceled.", row.Value);
+        Assert.Equal("Eval", eval.Content);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-watch-canceled-640.png", shell.ContentRoot)));
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.Contains("script output after Cancel Eval", debugger.Output);
+    }
+
+    [AvaloniaFact]
+    public async Task CancelEvalShowsPendingWithoutAdmittingStepAndPreservesPinnedCaptureAtMinimumSize()
+    {
+        using var files = new ScriptFile("'target'\n");
+        var evaluation = new TaskCompletionSource<OwnedDebuggerWatchValue?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancellation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        (long Stop, Guid Id)? requested = null;
+        var launcher = new ControlledLauncher
+        {
+            ReadWatch = (_, _, _, mode, _) => mode == DebuggerWatchEvaluationMode.Explicit ? evaluation.Task :
+                Task.FromResult<OwnedDebuggerWatchValue?>(new("12", OwnedDebuggerWatchValueKind.Value)),
+            InterruptWatch = (stop, id) =>
+            {
+                requested = (stop, id);
+                return cancellation.Task;
+            }
+        };
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOwnedScriptDebugLauncher>(launcher));
+        var token = TestContext.Current.CancellationToken;
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.WatchExpression = "$reading";
+        debugger.AddWatch();
+        debugger.ToggleWatchPin();
+        var row = Assert.Single(debugger.Watches);
+        debugger.Launch();
+        await launcher.Launched.Task.WaitAsync(token);
+        var active = new DebugCallStackFrameInfo(0, "Active", files.Path, 1, 1, "", []) { HasVerifiedLocalScope = true };
+        launcher.SendStop(new(files.Path, 1, 1, "Active", "Active", 0, [], [active], []) { StopId = 53 });
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && row.State == "Stored" && Button(window, "OwnedDebugWatchTab").Bounds.Width > 0);
+        Click(window, Button(window, "OwnedDebugWatchTab"));
+        var eval = Button(window, "OwnedDebugEvaluateWatch");
+        await UiTestHost.WaitForAsync(() => eval.IsEffectivelyEnabled && eval.Bounds.Width > 0);
+        Click(window, eval);
+        await UiTestHost.WaitForAsync(() => Equals(eval.Content, "Cancel Eval"));
+        Click(window, eval);
+        await UiTestHost.WaitForAsync(() => !eval.IsEffectivelyEnabled && requested is not null);
+        Assert.NotEqual(Guid.Empty, launcher.LastExplicitWatchEvaluationId);
+        Assert.Equal((53L, launcher.LastExplicitWatchEvaluationId), requested);
+        cancellation.SetResult(true);
+        await UiTestHost.WaitForAsync(() => debugger.WatchAvailability.StartsWith("Cancellation requested", StringComparison.Ordinal));
+        PressWatchKey(window, Key.F10, PhysicalKey.F10);
+        Assert.False(launcher.ResumeId.Task.IsCompleted);
+        Assert.False(debugger.CanResume);
+        Assert.Equal(53, debugger.StopId);
+        var expression = window.FindControl<TextBox>("OwnedDebugWatchExpression")!;
+        Assert.True(expression.Bounds.Width >= 60);
+        Assert.True(expression.TranslatePoint(new Point(expression.Bounds.Width, 0), window)!.Value.X <= eval.TranslatePoint(default, window)!.Value.X);
+        Assert.Equal(new Size(640, 480), window.ClientSize);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-watch-cancel-pending-640.png", shell.ContentRoot)));
+        evaluation.SetResult(new("Evaluation canceled.", OwnedDebuggerWatchValueKind.Canceled));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && row.State == "Canceled");
+        Assert.Equal(53, debugger.StopId);
+        Assert.Equal("12", row.Value);
+        Assert.Contains("Evaluation canceled.", row.Details);
+        Assert.True(eval.IsEffectivelyEnabled);
+    }
+
+    [AvaloniaFact]
     public async Task OwnedWatchCanFreezeAnUnpinnedValueAcrossRealStepsAndEnableWithoutReading()
     {
         using var files = new ScriptFile("$reading = 12\n$reading = 24\n$reading = 36\n$reading\n");

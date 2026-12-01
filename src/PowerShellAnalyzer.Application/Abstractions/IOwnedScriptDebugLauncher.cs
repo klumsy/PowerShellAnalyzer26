@@ -23,7 +23,10 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
 
     // Null means the exact stop or frame is unavailable. Only bounded captured text crosses the private boundary.
     Task<OwnedDebuggerWatchValue?> TryReadWatchAsync(long stopId, int frameIndex, string expression,
-        DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken) => Task.FromResult<OwnedDebuggerWatchValue?>(null);
+        DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken, Guid evaluationId = default) =>
+        Task.FromResult<OwnedDebuggerWatchValue?>(null);
+
+    Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) => Task.FromResult(false);
 
     bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => false;
 

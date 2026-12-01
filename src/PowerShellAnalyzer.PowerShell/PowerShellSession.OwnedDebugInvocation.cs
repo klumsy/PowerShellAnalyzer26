@@ -295,7 +295,9 @@ public sealed partial class PowerShellSession
         internal bool PauseStepOutPending { get; set; } // _debugSync
         internal bool UsedLocalPause { get; set; } // _pipelineSync
         internal OwnedConditionAdmission? EvaluatingCondition { get; set; } // _debugSync
-        internal bool EvaluatingWatch { get; set; } // _debugSync
+        internal bool EvaluatingWatch => WatchEvaluation is not null || ExecutingWatch; // _debugSync
+        internal bool ExecutingWatch { get; set; } // _debugSync
+        internal OwnedWatchEvaluation? WatchEvaluation { get; set; } // _debugSync
         internal string? SourceVerificationError { get; set; }
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.Select(point =>
             point.Tracepoint is { Variables: { } names } trace
@@ -338,8 +340,10 @@ public sealed partial class PowerShellSession
         internal Task<bool> TryPauseAsync() => Invocation.Owner.RequestDebuggerPauseCoreAsync(this, CancellationToken.None);
         internal Task<bool> TryStopRunningAsync() => Task.Run(() => Invocation.Owner.TryStopRunningOwnedDebugInvocation(this));
         internal Task<OwnedDebuggerWatchValue?> TryReadWatchAsync(long stopId, int frameIndex, string expression,
-            DebuggerWatchEvaluationMode mode, CancellationToken token) =>
-            Invocation.Owner.TryReadOwnedWatchAsync(this, stopId, frameIndex, expression, mode, token);
+            DebuggerWatchEvaluationMode mode, CancellationToken token, Guid evaluationId = default) =>
+            Invocation.Owner.TryReadOwnedWatchAsync(this, stopId, frameIndex, expression, mode, token, evaluationId);
+        internal Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) =>
+            Task.Run(() => Invocation.Owner.TryInterruptOwnedWatchAsync(this, stopId, evaluationId));
         internal void Retire(OwnedDebugLeaseEnd reason) => _completion.TrySetResult(reason);
     }
 }

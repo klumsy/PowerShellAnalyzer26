@@ -1887,7 +1887,9 @@ public sealed partial class OwnedScriptDebuggerUiTests
         public bool IsDisposed { get; private set; }
         public CancellationToken OwnerToken { get; private set; }
         public bool HoldDisposal { get; init; }
+        public Guid LastExplicitWatchEvaluationId { get; private set; }
         public Func<long, int, string, DebuggerWatchEvaluationMode, CancellationToken, Task<OwnedDebuggerWatchValue?>>? ReadWatch { get; init; }
+        public Func<long, Guid, Task<bool>>? InterruptWatch { get; init; }
 
         public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, IReadOnlyList<OwnedScriptBreakpoint> breakpoints,
             CancellationToken ownerCancellation)
@@ -1917,8 +1919,17 @@ public sealed partial class OwnedScriptDebuggerUiTests
         }
 
         public Task<OwnedDebuggerWatchValue?> TryReadWatchAsync(long stopId, int frameIndex, string expression,
-            DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken) =>
-            ReadWatch?.Invoke(stopId, frameIndex, expression, mode, cancellationToken) ?? Task.FromResult<OwnedDebuggerWatchValue?>(null);
+            DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken, Guid evaluationId = default)
+        {
+            if (mode == DebuggerWatchEvaluationMode.Explicit)
+            {
+                LastExplicitWatchEvaluationId = evaluationId;
+            }
+            return ReadWatch?.Invoke(stopId, frameIndex, expression, mode, cancellationToken) ?? Task.FromResult<OwnedDebuggerWatchValue?>(null);
+        }
+
+        public Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) =>
+            InterruptWatch?.Invoke(stopId, evaluationId) ?? Task.FromResult(false);
 
         public void SendStop(long id, string path) =>
             SendStop(new DebugStopInfo(path, 1, 1, "Script", "Script", 0, [], [], []) { StopId = id });

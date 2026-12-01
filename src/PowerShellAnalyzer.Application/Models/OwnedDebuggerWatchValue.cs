@@ -4,7 +4,8 @@ public enum OwnedDebuggerWatchValueKind
 {
     Value,
     ManualOnly,
-    Error
+    Error,
+    Canceled
 }
 
 public sealed record OwnedDebuggerWatchValue(string Text, OwnedDebuggerWatchValueKind Kind)

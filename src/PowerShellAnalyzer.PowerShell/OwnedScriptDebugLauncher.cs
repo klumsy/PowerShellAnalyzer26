@@ -50,8 +50,10 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
         public Task<bool> TryDetachAsync(long? stopId) => Task.Run(() => lease.TryDetach(stopId));
 
         public Task<OwnedDebuggerWatchValue?> TryReadWatchAsync(long stopId, int frameIndex, string expression,
-            DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken) =>
-            lease.TryReadWatchAsync(stopId, frameIndex, expression, mode, cancellationToken);
+            DebuggerWatchEvaluationMode mode, CancellationToken cancellationToken, Guid evaluationId = default) =>
+            lease.TryReadWatchAsync(stopId, frameIndex, expression, mode, cancellationToken, evaluationId);
+
+        public Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) => lease.TryInterruptWatchAsync(stopId, evaluationId);
 
         public bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => lease.TryReplyToHostPrompt(requestId, response);
 

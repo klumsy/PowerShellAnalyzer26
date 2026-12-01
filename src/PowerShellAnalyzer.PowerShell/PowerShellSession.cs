@@ -2658,7 +2658,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
     }
 
-    private DebuggerWatchResult EvaluatePausedWatchWhileStopped(string expression, int frameIndex)
+    private DebuggerWatchResult EvaluatePausedWatchWhileStopped(string expression, int frameIndex,
+        Func<string?, bool>? trackOwnedCommand = null)
     {
         // Do not resolve a user-defined Write-Output command when inspecting an expression.
         var script = $"({expression}\n)";
@@ -2681,7 +2682,20 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         try
         {
-            _runspace.Debugger.ProcessCommand(command, output);
+            var discardOutput = false;
+            trackOwnedCommand?.Invoke(script);
+            try
+            {
+                _runspace.Debugger.ProcessCommand(command, output);
+            }
+            finally
+            {
+                discardOutput = trackOwnedCommand?.Invoke(null) == true;
+            }
+            if (discardOutput)
+            {
+                return new DebuggerWatchResult([], []);
+            }
 
             // ProcessCommand merges streams into its private output collection.
             foreach (var item in output)
