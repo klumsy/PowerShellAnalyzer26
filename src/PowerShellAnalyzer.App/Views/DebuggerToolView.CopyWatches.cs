@@ -81,7 +81,8 @@ public partial class DebuggerToolView
     private bool IsCurrentWatchList(Control list, RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry) =>
         IsEffectivelyVisible && list.IsEffectivelyVisible && ReferenceEquals(_owner?.SelectedRunspace, runspace) &&
         ReferenceEquals(_watchRunspace, runspace) && !runspace.IsWatchResumePending && runspace.WatchEntries.Contains(entry) &&
-        (ReferenceEquals(list, WatchList) && ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries) ||
+        (ReferenceEquals(list, WatchList) && ReferenceEquals(WatchList.ItemsSource, runspace.VisibleWatchEntries) &&
+         runspace.VisibleWatchEntries.Contains(entry) ||
          ReferenceEquals(list, PinnedWatchList) && ReferenceEquals(PinnedWatchList.ItemsSource, runspace.PinnedWatchEntries) &&
          runspace.PinnedWatchEntries.Contains(entry));
 

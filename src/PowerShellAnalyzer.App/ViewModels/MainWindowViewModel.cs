@@ -719,6 +719,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWatchEntry))
             {
                 UpdateInspectorFromWatchEntry(runspace);
+            }
+            else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedVisibleWatchEntry))
+            {
                 UpdateCommandStates();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedCallStackFrame))
@@ -1266,17 +1269,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void RemoveSelectedWatchExpression()
     {
-        var runspace = SelectedRunspace;
-        if (runspace?.SelectedWatchEntry is null)
+        if (SelectedRunspace?.SelectedVisibleWatchEntry is not { } entry)
         {
             return;
         }
 
-        RemoveWatchEntry(runspace.SelectedWatchEntry);
+        RemoveWatchEntry(entry);
     }
 
     private bool CanRemoveSelectedWatchExpression() =>
-        SelectedRunspace?.SelectedWatchEntry is not null;
+        SelectedRunspace?.SelectedVisibleWatchEntry is not null;
 
     private void TogglePinWatchEntry(DebuggerWatchEntryViewModel? watchEntry)
     {
@@ -1299,7 +1301,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         SyncPinnedWatchEntries(runspace);
-        runspace.SelectedWatchEntry = watchEntry;
+        runspace.SelectWatchIfShown(watchEntry);
         StatusText = runspace.StatusText;
     }
 
@@ -1340,7 +1342,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         watchEntry.WatchRequestVersion++;
         runspace.WatchEntries.Remove(watchEntry);
         runspace.PinnedWatchEntries.Remove(watchEntry);
-        runspace.SelectedWatchEntry = runspace.WatchEntries.FirstOrDefault();
+        runspace.SelectedWatchEntry = runspace.VisibleWatchEntries.FirstOrDefault();
         SyncPinnedWatchEntries(runspace);
         runspace.StatusText = $"Removed watch: {watchEntry.Expression}";
         StatusText = runspace.StatusText;
@@ -1476,8 +1478,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             DeferWatchEvaluation(runspace, watchEntry, retainCapture: true);
         }
-        runspace.SelectedWatchEntry = watchEntry;
         SyncPinnedWatchEntries(runspace);
+        runspace.SelectWatchIfShown(watchEntry);
     }
 
     private static void SetDeferredWatchValue(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel watchEntry)
@@ -2860,7 +2862,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var expression = runspace.WatchExpressionInput.Trim();
         return expression.Length > 0
             ? FindWatchEntryForInput(runspace, expression)?.IsEnabled != false
-            : runspace.EditingWatchEntry is null && runspace.SelectedWatchEntry is { IsEnabled: true };
+            : runspace.EditingWatchEntry is null && runspace.SelectedVisibleWatchEntry is { IsEnabled: true };
     }
 
     private bool CanResumeDebugger() => SelectedRunspace?.IsDebuggerStopped == true;

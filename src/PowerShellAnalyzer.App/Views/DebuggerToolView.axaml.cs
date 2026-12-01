@@ -135,6 +135,19 @@ public partial class DebuggerToolView : UserControl
         {
             Dispatcher.UIThread.Post(RestoreDebuggerLocalSelection, DispatcherPriority.Loaded);
         }
+        else if (e.PropertyName == nameof(RunspaceTabViewModel.VisibleWatchEntries))
+        {
+            if (_watchMenuTarget is { Button.Name: "WatchRowActionsButton" } opened &&
+                !runspace.VisibleWatchEntries.Contains(opened.Entry))
+            {
+                _openWatchActions?.Hide();
+            }
+            if (_watchValue is { } value && ReferenceEquals(value.List, WatchList))
+            {
+                _watchValueFlyout.Hide();
+            }
+            Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
+        }
 
         if (e.PropertyName is nameof(RunspaceTabViewModel.WatchContextVersion) or
             nameof(RunspaceTabViewModel.IsWatchResumePending) or nameof(RunspaceTabViewModel.SelectedWatchEntry) or
@@ -173,14 +186,19 @@ public partial class DebuggerToolView : UserControl
 
     internal bool RevealWatch(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, Func<bool> canReveal)
     {
-        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) || !canReveal() ||
-            !ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries))
+        if (!IsEffectivelyVisible || !ReferenceEquals(_owner?.SelectedRunspace, runspace) ||
+            !canReveal() || !runspace.WatchEntries.Contains(entry))
         {
             return false;
         }
 
         runspace.IsDebuggerWatchExpanded = true;
-        if (!WatchList.IsEffectivelyVisible)
+        if (!runspace.VisibleWatchEntries.Contains(entry))
+        {
+            // An explicit Go to Watch should not end at a filtered-out row.
+            runspace.WatchFilter = string.Empty;
+        }
+        if (!WatchList.IsEffectivelyVisible || !ReferenceEquals(WatchList.ItemsSource, runspace.VisibleWatchEntries))
         {
             return false;
         }
@@ -198,11 +216,11 @@ public partial class DebuggerToolView : UserControl
     private void RestoreWatchSelection()
     {
         if (_owner?.SelectedRunspace is { } runspace &&
-            ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries) &&
+            ReferenceEquals(WatchList.ItemsSource, runspace.VisibleWatchEntries) &&
             ReferenceEquals(PinnedWatchList.ItemsSource, runspace.PinnedWatchEntries))
         {
             var selection = runspace.SelectedWatchEntry;
-            WatchList.SetCurrentValue(DataGrid.SelectedItemProperty, selection);
+            WatchList.SetCurrentValue(DataGrid.SelectedItemProperty, runspace.SelectedVisibleWatchEntry);
             PinnedWatchList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty,
                 selection is { IsPinned: true } ? selection : null);
         }
@@ -210,9 +228,9 @@ public partial class DebuggerToolView : UserControl
 
     private void OnWatchSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (ReferenceEquals(e.Source, WatchList) && _owner?.SelectedRunspace is { } runspace &&
-            ReferenceEquals(WatchList.ItemsSource, runspace.WatchEntries) &&
-            WatchList.SelectedItem is DebuggerWatchEntryViewModel entry && runspace.WatchEntries.Contains(entry))
+        if (ReferenceEquals(e.Source, WatchList) && _owner?.SelectedRunspace is { IsApplyingWatchFilter: false } runspace &&
+            ReferenceEquals(WatchList.ItemsSource, runspace.VisibleWatchEntries) &&
+            WatchList.SelectedItem is DebuggerWatchEntryViewModel entry && runspace.VisibleWatchEntries.Contains(entry))
         {
             runspace.SelectedWatchEntry = entry;
         }
@@ -381,7 +399,7 @@ public partial class DebuggerToolView : UserControl
 
         if (flyout.Target is not Button { DataContext: DebuggerWatchEntryViewModel entry } button ||
             DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } viewModel ||
-            !runspace.WatchEntries.Contains(entry))
+            !IsCurrentWatchList(button.Name == "PinnedWatchActionsButton" ? PinnedWatchList : WatchList, runspace, entry))
         {
             if (e is CancelEventArgs cancelEvent)
             {

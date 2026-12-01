@@ -24,12 +24,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
         HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
         InspectorTargets.CollectionChanged += OnInspectorTargetsChanged;
-        WatchEntries.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(DebuggerWatchSummary));
-            OnPropertyChanged(nameof(DebuggerPinnedWatchSummary));
-            OnPropertyChanged(nameof(DebuggerStateSummary));
-        };
+        WatchEntries.CollectionChanged += OnWatchEntriesChanged;
         PinnedWatchEntries.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(DebuggerWatchSummary));
@@ -543,6 +538,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         get
         {
+            if (_filteredWatchRows is { } matches)
+            {
+                return $"{matches.Length} of {WatchEntries.Count}";
+            }
             var count = $"{WatchEntries.Count} expression{(WatchEntries.Count == 1 ? string.Empty : "s")}";
             return PinnedWatchEntries.Count > 0 ? $"{count} • {PinnedWatchEntries.Count} pinned" : count;
         }
@@ -992,6 +991,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedWatchEntry, value))
             {
+                OnPropertyChanged(nameof(SelectedVisibleWatchEntry));
                 OnPropertyChanged(nameof(DebuggerWatchSummary));
             }
         }

@@ -183,7 +183,7 @@ public sealed partial class MainWindowViewModel
         {
             if (runspace.EditingWatchEntry is null)
             {
-                runspace.SelectedWatchEntry = entry;
+                runspace.SelectWatchIfShown(entry);
             }
             SetWatchStatus(runspace, $"Already watching {entry.Expression}.");
             return;
@@ -195,7 +195,7 @@ public sealed partial class MainWindowViewModel
         runspace.WatchEntries.Add(entry);
         if (runspace.EditingWatchEntry is null)
         {
-            runspace.SelectedWatchEntry = entry;
+            runspace.SelectWatchIfShown(entry);
         }
         SetWatchStatus(runspace, $"Added {expression} to Watch from Locals.");
     }
@@ -237,7 +237,7 @@ public sealed partial class MainWindowViewModel
         var expression = runspace.WatchExpressionInput.Trim();
         if (string.IsNullOrWhiteSpace(expression))
         {
-            return evaluateLive && runspace.EditingWatchEntry is null && runspace.SelectedWatchEntry is { } selected
+            return evaluateLive && runspace.EditingWatchEntry is null && runspace.SelectedVisibleWatchEntry is { } selected
                 ? RefreshWatchEntryAsync(selected)
                 : Task.CompletedTask;
         }
@@ -342,7 +342,7 @@ public sealed partial class MainWindowViewModel
         ApplyWatchEvaluationState(runspace, request.Entry, context);
         if (mode == DebuggerWatchEvaluationMode.Explicit && runspace.EditingWatchEntry is null)
         {
-            runspace.SelectedWatchEntry = request.Entry;
+            runspace.SelectWatchIfShown(request.Entry);
         }
         if (!context.IsCurrent(runspace) || !request.IsCurrent(runspace))
         {
