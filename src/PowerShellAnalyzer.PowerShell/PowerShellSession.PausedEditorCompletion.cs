@@ -44,8 +44,7 @@ public sealed partial class PowerShellSession
 
             revision = ++_pausedSignatureRevision;
             request = TryQueueDebuggerOperation<IReadOnlyList<CompletionItem>>(
-                () => IsCurrent() &&
-                    (receiver is null || TryReadStoredWatchVariable(receiver, frameIndex: 0, out var value) && value is not null)
+                () => IsCurrent() && ReceiverIsAvailable()
                     ? CompleteFragment() : [],
                 cancellationToken, expectedStopId: stop.StopId, onRetired: static () => []);
         }
@@ -67,6 +66,26 @@ public sealed partial class PowerShellSession
             {
                 return IsCurrentLocked();
             }
+        }
+
+        bool ReceiverIsAvailable()
+        {
+            if (receiver is null)
+            {
+                return true; // The admitted receiver is a type literal.
+            }
+            if (!TryReadStoredWatchVariable(receiver, frameIndex: 0, out var value))
+            {
+                return false;
+            }
+            foreach (var index in slice.ReceiverIndexes)
+            {
+                if (!AutomaticWatchExpression.TryReadArrayElement(value, index, out value))
+                {
+                    return false;
+                }
+            }
+            return value is not null;
         }
 
         IReadOnlyList<CompletionItem> CompleteFragment()

@@ -86,7 +86,7 @@ internal static partial class AutomaticWatchExpression
         return new DebuggerWatchResult([value], [], display);
     }
 
-    private static bool TryReadArrayElement(object? source, int index, out object? value)
+    internal static bool TryReadArrayElement(object? source, int index, out object? value)
     {
         value = null;
         if ((source is PSObject wrapper ? wrapper.BaseObject : source) is not Array array || !array.GetType().IsSZArray)

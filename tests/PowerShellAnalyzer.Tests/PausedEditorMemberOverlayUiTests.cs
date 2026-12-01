@@ -24,6 +24,8 @@ public sealed class PausedEditorMemberOverlayUiTests
     private const string LaterCode = "Write-Output 'after the overlay stop'";
     private const string ConsoleDraft = "Write-Output 'unsubmitted overlay draft'";
     private const int ConsoleCaret = 14;
+    private const string ArraySetup = "$rows = [object[]]@([pscustomobject]@{ InnerFirst = 1 }, " +
+        "[pscustomobject]@{ InnerLast = 2 }); $matrix = [object[]]@($null); $matrix[0] = $rows";
     private const string Source = $$"""
         function {{Leaf}}($value) {
             {{EarlierCode}}
@@ -166,6 +168,54 @@ public sealed class PausedEditorMemberOverlayUiTests
     }, receiver, member, arguments + Comment);
 
     [AvaloniaTheory]
+    [InlineData("$rows[0].", "InnerF", "InnerFirst")]
+    [InlineData("$rows[-1]?.", "", "InnerLast")]
+    [InlineData("$matrix[0][-1].", "InnerL", "InnerLast")]
+    public Task CtrlSpaceAndTabResolveStoredArraySlotsInTheStoppedFrame(string receiver, string prefix, string member) =>
+        WithStoppedEditorAsync(async ui =>
+        {
+            var window = ui.Shell.Window;
+            var start = ui.PlaceMemberCaret(SavedPrefix);
+            ui.Editor.Select(start, SavedPrefix.Length);
+            if (prefix.Length == 0)
+            {
+                Press(window, Key.Back, PhysicalKey.Backspace);
+            }
+            else
+            {
+                window.KeyTextInput(prefix);
+            }
+            ui.AssertEditorState(SourceWithMember(prefix, receiver, setup: ArraySetup), start + prefix.Length, dirty: true);
+            Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => ui.View.IsCompletionWindowOpen);
+            var choices = ui.View.VisibleCompletionItems.ToArray();
+            var index = Array.IndexOf(choices, member);
+            Assert.True(index >= 0, $"Expected {member} in {string.Join(", ", choices)}.");
+            var other = member == "InnerFirst" ? "InnerLast" : "InnerFirst";
+            Assert.DoesNotContain(other, choices);
+            for (var i = 0; i < index; i++)
+            {
+                Press(window, Key.Down, PhysicalKey.ArrowDown);
+            }
+            var item = Assert.IsType<CompletionSuggestionViewModel>(
+                UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window).DataContext).Item;
+            Assert.Equal((member, CompletionKind.Property, start, prefix.Length),
+                (item.CompletionText, item.Kind, item.ReplacementIndex, item.ReplacementLength));
+            ui.AssertStillParked();
+            if (receiver == "$matrix[0][-1]." &&
+                Environment.GetEnvironmentVariable("PSA_PAUSED_ARRAY_ARTIFACT_ROOT") is { Length: > 0 } artifactRoot)
+            {
+                await UiTestHost.CaptureAsync(window, "paused-array-member-completion.png", artifactRoot);
+            }
+
+            Press(window, Key.Tab, PhysicalKey.Tab);
+            ui.AssertNoPopup();
+            ui.AssertEditorState(SourceWithMember(member, receiver, setup: ArraySetup), start + member.Length, dirty: true);
+            ui.AssertStillParked();
+            await ui.AssertSavedBytesAsync();
+        }, receiver, setup: ArraySetup);
+
+    [AvaloniaTheory]
     [InlineData(EarlierCode, "$psaOverlayValue = $null", SavedPrefix)]
     [InlineData(EarlierCode, "$psaOverlayValue = $null", DirtyPrefix)]
     [InlineData(LaterCode, "Write-Output 'different code after the stop'", SavedPrefix)]
@@ -202,10 +252,10 @@ public sealed class PausedEditorMemberOverlayUiTests
         });
 
     private static async Task WithStoppedEditorAsync(Func<StoppedEditor, Task> test, string receiver = Receiver,
-        string savedMember = SavedPrefix, string suffix = Comment)
+        string savedMember = SavedPrefix, string suffix = Comment, string? setup = null)
     {
         var token = TestContext.Current.CancellationToken;
-        var source = SourceWithMember(savedMember, receiver, suffix);
+        var source = SourceWithMember(savedMember, receiver, suffix, setup);
         var directory = Directory.CreateTempSubdirectory("psa-paused-editor-member-overlay-");
         try
         {
@@ -257,9 +307,14 @@ public sealed class PausedEditorMemberOverlayUiTests
         }
     }
 
-    private static string SourceWithMember(string member, string receiver = Receiver, string suffix = Comment)
+    private static string SourceWithMember(string member, string receiver = Receiver, string suffix = Comment,
+        string? setup = null)
     {
         var result = Source.Replace(Receiver + SavedPrefix + Comment, receiver + member + suffix, StringComparison.Ordinal);
+        if (setup is not null)
+        {
+            return result.Replace(EarlierCode, setup, StringComparison.Ordinal);
+        }
         if (receiver.StartsWith('['))
         {
             return result;

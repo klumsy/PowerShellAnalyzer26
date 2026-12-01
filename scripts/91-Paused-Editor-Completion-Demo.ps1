@@ -24,3 +24,15 @@ function Invoke-StaticProjection {
 }
 
 Invoke-StaticProjection
+
+# Array-member demo: set F9 on the $stations[-1].Ne line, then start with F5.
+# Ctrl+Space after Ne offers NextInspection, not the first station's NextReport.
+function Invoke-LastStationPreview {
+    $stations = [object[]]@(
+        [pscustomobject]@{ Name = 'North Ridge'; NextReport = '14:00 UTC' }
+        [pscustomobject]@{ Name = 'Harbor'; NextInspection = '16:00 UTC' }
+    )
+    $stations[-1].Ne # keep the index and this comment
+}
+
+Invoke-LastStationPreview

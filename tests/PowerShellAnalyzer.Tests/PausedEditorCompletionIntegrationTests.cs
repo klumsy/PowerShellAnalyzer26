@@ -134,6 +134,52 @@ public sealed class PausedEditorCompletionIntegrationTests
         Assert.Equal(expected, captures.OutputObjects.Cast<string>());
     }
 
+    [Theory]
+    [InlineData("[object[]]@()", "[0]")]
+    [InlineData("[object[]]@([pscustomobject]@{ InnerFirst = 1 })", "[-2]")]
+    [InlineData("[object[]]@($null)", "[0]")]
+    [InlineData("[System.Collections.ArrayList]::new()", "[0]")]
+    [InlineData("$global:psaIndexedTrap", "[0]")]
+    [InlineData("[object[,]]::new(1, 1)", "[0]")]
+    [InlineData("[object[]]@($null)", "[0][0]")]
+    public async Task UnavailableArrayReceiverDoesNotCallTabExpansion(string initializer, string indexes)
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        using var file = new SavedScript();
+        await using IPowerShellSession session = new PowerShellSession("paused-editor-array-guard");
+        await CompleteExecutionAsync(await session.ExecuteAsync(new ExecutionRequest("""
+            $global:psaIndexedCompletionCalls = 0
+            $global:psaIndexedTrap = [PowerShellAnalyzer.Tests.PausedEditorIndexerTrap]::new()
+            function global:TabExpansion2 {
+                $global:psaIndexedCompletionCalls++
+                throw 'This receiver must not reach the completer.'
+            }
+            """), token), token);
+
+        var source = Source.Replace("$frameVar = $value", "$frameVar = " + initializer, StringComparison.Ordinal)
+            .Replace(Fragment, "$frameVar" + indexes + ".In", StringComparison.Ordinal);
+        var reader = await StartAsync(session, file.Path, token, source);
+        var stop = await ReadStopAsync(reader, file.Path, token, source);
+        var caret = source.IndexOf("$frameVar" + indexes + ".In", StringComparison.Ordinal) +
+            ("$frameVar" + indexes + ".In").Length;
+        Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, source, caret, token));
+        Assert.False(reader.TryPeek(out _));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token));
+        ExecutionCompletedEvent? stopped = null;
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            if (item is ExecutionCompletedEvent complete)
+            {
+                stopped = complete;
+            }
+        }
+        Assert.True(Assert.IsType<ExecutionCompletedEvent>(stopped).Summary.WasStopped);
+        var witness = await CompleteExecutionAsync(await session.ExecuteAsync(
+            new ExecutionRequest("$global:psaIndexedCompletionCalls; $global:psaIndexedTrap.Calls"), token), token);
+        Assert.Equal(new object?[] { 0, 0 }, witness.OutputObjects);
+    }
+
     private static CancellationTokenSource CreateTimeout()
     {
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -141,15 +187,17 @@ public sealed class PausedEditorCompletionIntegrationTests
         return timeout;
     }
 
-    private static async Task<ChannelReader<SessionEvent>> StartAsync(IPowerShellSession session, string path, CancellationToken token)
+    private static async Task<ChannelReader<SessionEvent>> StartAsync(IPowerShellSession session, string path,
+        CancellationToken token, string source = Source)
     {
-        await File.WriteAllTextAsync(path, Source, token);
+        await File.WriteAllTextAsync(path, source, token);
         await session.AddLineBreakpointAsync(path, StopLine, cancellationToken: token);
         return await session.ExecuteAsync(new ExecutionRequest($"& '{path.Replace("'", "''", StringComparison.Ordinal)}'",
-            ExecutionKind.File, SourcePath: path, StartInDebugger: true, ExpectedSavedFileText: Source), token);
+            ExecutionKind.File, SourcePath: path, StartInDebugger: true, ExpectedSavedFileText: source), token);
     }
 
-    private static async Task<DebugStopInfo> ReadStopAsync(ChannelReader<SessionEvent> reader, string path, CancellationToken token)
+    private static async Task<DebugStopInfo> ReadStopAsync(ChannelReader<SessionEvent> reader, string path,
+        CancellationToken token, string source = Source)
     {
         await foreach (var item in reader.ReadAllAsync(token))
         {
@@ -164,7 +212,7 @@ public sealed class PausedEditorCompletionIntegrationTests
                 var leaf = stop.CallStack[0];
                 Assert.Equal("Invoke-PsaEditorLeaf", leaf.FunctionName);
                 Assert.True(leaf.HasVerifiedLocalScope);
-                Assert.Equal(Source, leaf.DataTips?.SourceText);
+                Assert.Equal(source, leaf.DataTips?.SourceText);
                 return stop;
             }
         }
@@ -209,5 +257,19 @@ public sealed class PausedEditorCompletionIntegrationTests
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("psa-paused-editor-engine-");
         public string Path => System.IO.Path.Combine(_directory.FullName, "verified.ps1");
         public void Dispose() => _directory.Delete(recursive: true);
+    }
+}
+
+public sealed class PausedEditorIndexerTrap
+{
+    public int Calls { get; private set; }
+
+    public object this[int index]
+    {
+        get
+        {
+            Calls++;
+            return new { InnerIndex = index };
+        }
     }
 }

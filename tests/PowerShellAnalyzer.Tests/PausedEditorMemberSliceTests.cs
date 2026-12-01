@@ -57,6 +57,26 @@ public sealed class PausedEditorMemberSliceTests
     }
 
     [Theory]
+    [InlineData("$value[0].", "value", "0")]
+    [InlineData("$value[-1]?.", "value", "-1")]
+    [InlineData("${local:matrix name}[0][-1].", "local:matrix name", "0,-1")]
+    [InlineData("$value[0x1].", "value", "1")]
+    [InlineData("$value[ 0 ].", "value", "0")]
+    public void AdmitsLiteralLocalArrayReceiversWithoutAllowingChangesToTheIndex(string receiver, string variablePath,
+        string indexes)
+    {
+        var source = receiver + "In # keep";
+        var draft = receiver + " # keep";
+        var slot = Assert.IsType<PausedEditorMemberSlice>(
+            PausedEditorMemberSlice.TryCreateOverlay(source, draft, receiver.Length, 1, 1));
+        Assert.Equal((variablePath, 0, receiver.Length, receiver.Length),
+            (slot.ReceiverName, slot.ReceiverStart, slot.MemberStart, slot.MemberEnd));
+        Assert.Equal(indexes, string.Join(",", slot.ReceiverIndexes));
+        Assert.Null(PausedEditorMemberSlice.TryCreateOverlay(source,
+            receiver.Replace("[", "[2", StringComparison.Ordinal) + "In # keep", receiver.Length + 1, 1, 1));
+    }
+
+    [Theory]
     [InlineData("[string]::", "Join")]
     [InlineData("[System.Console]::", "CancelKeyPress")]
     [InlineData("[System.Collections.Generic.Dictionary[string, int[]]]::", "new")]
@@ -94,7 +114,16 @@ public sealed class PausedEditorMemberSliceTests
     [InlineData("$value.Sub($other.I^n)", 1, 1)]
     [InlineData("$value.I^n.More", 1, 1)]
     [InlineData("$value.In.Mo^re", 1, 1)]
-    [InlineData("$value[0].I^n", 1, 1)]
+    [InlineData("$value[$index].I^n", 1, 1)]
+    [InlineData("$value[(Get-Index)].I^n", 1, 1)]
+    [InlineData("$value[0,1].I^n", 1, 1)]
+    [InlineData("$value[0..1].I^n", 1, 1)]
+    [InlineData("$value['0'].I^n", 1, 1)]
+    [InlineData("$value[1L].I^n", 1, 1)]
+    [InlineData("$value[<# index #>0].I^n", 1, 1)]
+    [InlineData("${value}?[0].I^n", 1, 1)]
+    [InlineData("$global:value[0].I^n", 1, 1)]
+    [InlineData("(Get-Thing)[0].I^n", 1, 1)]
     [InlineData("(Get-Thing).I^n", 1, 1)]
     [InlineData("$(Get-Thing).I^n", 1, 1)]
     [InlineData("$type::Jo^in", 1, 1)]

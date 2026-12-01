@@ -4,15 +4,17 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal sealed class PausedEditorMemberSlice
 {
-    private PausedEditorMemberSlice(ExpressionAst receiver, int memberStart, int memberEnd)
+    private PausedEditorMemberSlice(MemberSlot slot, int memberEnd)
     {
-        ReceiverName = (receiver as VariableExpressionAst)?.VariablePath.UserPath;
-        ReceiverStart = receiver.Extent.StartOffset;
-        MemberStart = memberStart;
+        ReceiverName = slot.Local?.Name;
+        ReceiverIndexes = slot.Local?.Indexes ?? [];
+        ReceiverStart = slot.ReceiverStart;
+        MemberStart = slot.Start;
         MemberEnd = memberEnd;
     }
 
     internal string? ReceiverName { get; }
+    internal IReadOnlyList<int> ReceiverIndexes { get; }
     internal int ReceiverStart { get; }
     internal int MemberStart { get; }
     internal int MemberEnd { get; }
@@ -24,11 +26,11 @@ internal sealed class PausedEditorMemberSlice
             return null;
         }
 
-        foreach (var (receiver, start, end) in FindSlots(source, line, column))
+        foreach (var slot in FindSlots(source, line, column))
         {
-            if (start <= caret && caret <= end)
+            if (slot.Start <= caret && caret <= slot.End)
             {
-                return new PausedEditorMemberSlice(receiver, start, end);
+                return new PausedEditorMemberSlice(slot, slot.End);
             }
         }
 
@@ -44,13 +46,14 @@ internal sealed class PausedEditorMemberSlice
 
         PausedEditorMemberSlice? match = null;
         var lengthDelta = editorText.Length - frozenSource.Length;
-        foreach (var (receiver, start, frozenEnd) in FindSlots(frozenSource, line, column))
+        foreach (var slot in FindSlots(frozenSource, line, column))
         {
             // The entire length change must fit in this slot, leaving the operator and all other text intact.
-            var draftEnd = frozenEnd + lengthDelta;
+            var start = slot.Start;
+            var draftEnd = slot.End + lengthDelta;
             if (caret < start || caret > draftEnd ||
                 !editorText.AsSpan(0, start).SequenceEqual(frozenSource.AsSpan(0, start)) ||
-                !editorText.AsSpan(draftEnd).SequenceEqual(frozenSource.AsSpan(frozenEnd)))
+                !editorText.AsSpan(draftEnd).SequenceEqual(frozenSource.AsSpan(slot.End)))
             {
                 continue;
             }
@@ -66,13 +69,13 @@ internal sealed class PausedEditorMemberSlice
                 return null;
             }
 
-            match = new PausedEditorMemberSlice(receiver, start, draftEnd);
+            match = new PausedEditorMemberSlice(slot, draftEnd);
         }
 
         return match;
     }
 
-    private static IEnumerable<(ExpressionAst Receiver, int Start, int End)> FindSlots(string source, int line, int column)
+    private static IEnumerable<MemberSlot> FindSlots(string source, int line, int column)
     {
         if (line < 1 || column < 1 ||
             source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
@@ -97,10 +100,10 @@ internal sealed class PausedEditorMemberSlice
             }
 
             // The AST must agree with the exact receiver and operator spelling, including braces.
+            var local = access.Static ? null : TryReadLocalReceiver(source, receiver);
             var memberOperator = access switch
             {
-                { Static: false, Expression: VariableExpressionAst { Splatted: false } variable }
-                    when IsLiteralLocalReceiver(variable) => access.NullConditional ? "?." : ".",
+                { Static: false } when local is not null => access.NullConditional ? "?." : ".",
                 { Static: true, NullConditional: false, Expression: TypeExpressionAst type }
                     when SignatureMetadataSafety.IsUnqualifiedType(type.TypeName) => "::",
                 _ => null
@@ -110,9 +113,37 @@ internal sealed class PausedEditorMemberSlice
                 source.AsSpan(receiver.Extent.EndOffset, memberOperator.Length).SequenceEqual(memberOperator) &&
                 CommandSignatureContext.IsBareName(memberText) && memberText.SequenceEqual(member.Value))
             {
-                yield return (receiver, member.Extent.StartOffset, member.Extent.EndOffset);
+                yield return new(local, receiver.Extent.StartOffset, member.Extent.StartOffset, member.Extent.EndOffset);
             }
         }
+    }
+
+    private static LocalReceiver? TryReadLocalReceiver(string source, ExpressionAst receiver)
+    {
+        Stack<int>? indexes = null;
+        while (receiver is IndexExpressionAst subscript)
+        {
+            if (subscript is not
+                {
+                    NullConditional: false, Target: var target,
+                    Index: ConstantExpressionAst { Value: int index } number
+                })
+            {
+                return null;
+            }
+            var before = source.AsSpan(target.Extent.EndOffset, number.Extent.StartOffset - target.Extent.EndOffset);
+            var after = source.AsSpan(number.Extent.EndOffset, subscript.Extent.EndOffset - number.Extent.EndOffset);
+            if (before.IsEmpty || before[0] != '[' || !before[1..].Trim(" \t").IsEmpty ||
+                after.IsEmpty || after[^1] != ']' || !after[..^1].Trim(" \t").IsEmpty)
+            {
+                return null;
+            }
+            (indexes ??= new()).Push(index);
+            receiver = target;
+        }
+
+        return receiver is VariableExpressionAst { Splatted: false } variable && IsLiteralLocalReceiver(variable)
+            ? new(variable.VariablePath.UserPath, indexes?.ToArray() ?? []) : null;
     }
 
     private static bool IsLiteralLocalReceiver(VariableExpressionAst receiver)
@@ -178,4 +209,7 @@ internal sealed class PausedEditorMemberSlice
 
         return statement.Parent is NamedBlockAst or StatementBlockAst ? statement.Extent : null;
     }
+
+    private sealed record LocalReceiver(string Name, int[] Indexes);
+    private readonly record struct MemberSlot(LocalReceiver? Local, int ReceiverStart, int Start, int End);
 }
