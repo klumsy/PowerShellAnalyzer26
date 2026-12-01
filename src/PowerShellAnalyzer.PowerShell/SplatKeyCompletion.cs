@@ -4,12 +4,13 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class QuotedSplatCompletion
+internal static class SplatKeyCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     public static CompletionItem[] CompleteIfMissing(string source, int caret, CompletionItem[] baseline,
-        Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken)
+        Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken,
+        Func<string, bool>? hasLiveCommand = null)
     {
         if (baseline.Length != 0 || source.Length > 32_768 || caret <= 0 || caret >= source.Length)
         {
@@ -27,26 +28,27 @@ internal static class QuotedSplatCompletion
             end++;
         }
 
+        var quoted = start > 0 && source[start - 1] is '\'' or '"';
+        var quoteWidth = quoted ? 1 : 0;
         if (start == caret || start == 0 || end == source.Length ||
-            source[start - 1] is not ('\'' or '"') || source[start - 1] != source[end] ||
+            (quoted ? source[start - 1] != source[end] : hasLiveCommand is null) ||
             !source.AsSpan(0, start).Contains("@{", StringComparison.Ordinal) ||
-            source.AsSpan(end + 1).TrimStart() is not ['=' or '}', ..])
+            !source.AsSpan(end).Contains('@') ||
+            source.AsSpan(end + quoteWidth).TrimStart() is not ['=' or '}', ..])
         {
             return baseline;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out _, out var errors) is not { } script ||
-            script.Find(node => node is StringConstantExpressionAst
-                {
-                    StringConstantType: StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted,
-                    Parent: HashtableAst
-                } literal &&
-                literal.Extent.StartOffset == start - 1 && literal.Extent.EndOffset == end + 1 &&
+        if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out var errors) is not { } script ||
+            script.Find(node => node is StringConstantExpressionAst { Parent: HashtableAst } literal &&
+                (quoted ? literal.StringConstantType is StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted
+                    : literal.StringConstantType == StringConstantType.BareWord) &&
+                literal.Extent.StartOffset == start - quoteWidth && literal.Extent.EndOffset == end + quoteWidth &&
                 source.AsSpan(start, end - start).SequenceEqual(literal.Value), searchNestedScriptBlocks: true)
                 is not StringConstantExpressionAst { Parent: HashtableAst table } key ||
             !CommandSignatureContext.IsBareName(key.Value) ||
-            FindSplatTarget(table) is not { } invocation)
+            FindSplatTarget(table) is not { } target)
         {
             return baseline;
         }
@@ -64,15 +66,38 @@ internal static class QuotedSplatCompletion
 
         var otherKeys = table.KeyValuePairs.Where(pair => !ReferenceEquals(pair.Item1, key))
             .Select(pair => ((StringConstantExpressionAst)pair.Item1).Value).ToArray();
-        var drafts = script.FindAll(static node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
-            .Cast<FunctionDefinitionAst>().Select(CommandSignatureContext.UnqualifiedName).ToHashSet(Names);
         cancellationToken.ThrowIfCancellationRequested();
-        if (resolveLoaded(invocation, name => drafts.Contains(name[(name.LastIndexOf('\\') + 1)..])) is not { } command)
+        string description;
+        Parameter[][] sets;
+        if (hasLiveCommand is not null && FindDraft(script, target, tokens, errors) is { } definition)
         {
-            return baseline;
+            if (DraftFunctionSignature.Read(definition, cancellationToken, allowLiteralValidateSet: true) is not { } signature ||
+                hasLiveCommand(definition.Name))
+            {
+                return baseline;
+            }
+            sets = ReadDeclaredSets(signature);
+            description = $"Splat parameter of draft function {definition.Name}";
+        }
+        else
+        {
+            // Preserve the existing loaded-command fallback for quoted keys in an unnamed body.
+            if (!quoted || target.Block is not { Unnamed: true, Parent: ScriptBlockAst scope } ||
+                !ReferenceEquals(scope.EndBlock, target.Block) ||
+                scope.Parent is not (null or FunctionDefinitionAst { IsFilter: false, IsWorkflow: false }))
+            {
+                return baseline;
+            }
+            var drafts = script.FindAll(static node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
+                .Cast<FunctionDefinitionAst>().Select(CommandSignatureContext.UnqualifiedName).ToHashSet(Names);
+            if (resolveLoaded(target.Name, name => drafts.Contains(name[(name.LastIndexOf('\\') + 1)..])) is not { } command)
+            {
+                return baseline;
+            }
+            sets = ReadStaticSets(command, cancellationToken);
+            description = $"Splat parameter for {command.Name}";
         }
 
-        var sets = ReadStaticSets(command, cancellationToken);
         var bound = new HashSet<string>(Names);
         foreach (var spelling in otherKeys)
         {
@@ -91,19 +116,38 @@ internal static class QuotedSplatCompletion
             .Where(name => !bound.Contains(name) && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
                 CommandSignatureContext.IsBareName(name))
             .Distinct(Names).Order(Names)
-            .Select(name => new CompletionItem(name, name, $"Splat parameter for {command.Name}",
+            .Select(name => new CompletionItem(name, name, description,
                 start, end - start, CompletionKind.ParameterName)).ToArray();
     }
 
-    private static string? FindSplatTarget(HashtableAst table)
+    private static FunctionDefinitionAst? FindDraft(ScriptBlockAst script, SplatTarget target, Token[] tokens, ParseError[] errors)
+    {
+        if (!CommandSignatureContext.IsBareName(target.Name) || target.Command.InvocationOperator != TokenKind.Unknown)
+        {
+            return null;
+        }
+
+        var nodes = EditorDraftScope.FindScopeNodes(script).ToArray();
+        if (EditorDraftScope.Find(script, target.Command, nodes, tokens, errors) is not { HasPrecedingDotInvocation: false } scope ||
+            script.Find(node => scope.MayRunBeforeCall(node) && EditorDraftScope.ChangesCommandBindings(node),
+                searchNestedScriptBlocks: true) is not null)
+        {
+            return null;
+        }
+
+        var declarations = nodes.OfType<FunctionDefinitionAst>().Where(definition =>
+            Names.Equals(CommandSignatureContext.UnqualifiedName(definition), target.Name) && scope.MayPrecede(definition)).Take(2).ToArray();
+        return declarations is [var match] && scope.IsVerifiedDeclaration(match, CommandSignatureContext.GetFunctionNameToken(match, tokens))
+            ? match : null;
+    }
+
+    private static SplatTarget? FindSplatTarget(HashtableAst table)
     {
         if (table.Parent is not CommandExpressionAst { Parent: AssignmentStatementAst assignment } value ||
             !ReferenceEquals(assignment.Right, value) || assignment.Operator != TokenKind.Equals ||
             assignment.Left is not VariableExpressionAst { VariablePath.IsUnqualified: true } variable ||
             !CommandSignatureContext.IsBareName(variable.VariablePath.UserPath) ||
-            assignment.Parent is not NamedBlockAst { Unnamed: true, Traps: null or { Count: 0 }, Parent: ScriptBlockAst scope } block ||
-            !ReferenceEquals(scope.EndBlock, block) ||
-            scope.Parent is not (null or FunctionDefinitionAst { IsFilter: false, IsWorkflow: false }))
+            assignment.Parent is not NamedBlockAst { Traps: null or { Count: 0 }, Parent: ScriptBlockAst } block)
         {
             return null;
         }
@@ -127,7 +171,7 @@ internal static class QuotedSplatCompletion
                 !ReferenceEquals(reference, variable) && !ReferenceEquals(reference, splat) &&
                 Names.Equals(reference.VariablePath.UserPath[(reference.VariablePath.UserPath.LastIndexOf(':') + 1)..],
                     variable.VariablePath.UserPath), searchNestedScriptBlocks: true) is null
-            ? name.Value : null;
+            ? new(block, command, name.Value) : null;
     }
 
     private static bool IsLiteralName(StringConstantExpressionAst name) => name.StringConstantType switch
@@ -183,14 +227,17 @@ internal static class QuotedSplatCompletion
             PowerShellScriptParseService.ParseGuardedEditorSource(function.Definition, out _, out var errors) is { } body &&
             errors.Length == 0 && DraftFunctionSignature.Read(body, inlineParameters: null, cancellationToken) is { } signature)
         {
-            return signature.Sets.Select(set => set.Parameters.Select(parameter =>
-                new Parameter(parameter.Name, signature.Aliases[parameter.Name])).ToArray()).ToArray();
+            return ReadDeclaredSets(signature);
         }
 
         return [];
     }
 
+    private static Parameter[][] ReadDeclaredSets(DraftFunctionSignature signature) => signature.Sets.Select(set =>
+        set.Parameters.Select(parameter => new Parameter(parameter.Name, signature.Aliases[parameter.Name])).ToArray()).ToArray();
+
     private static bool IsNameCharacter(char ch) => char.IsLetterOrDigit(ch) || ch is '_' or '-';
 
     private sealed record Parameter(string Name, IReadOnlyList<string> Aliases);
+    private sealed record SplatTarget(NamedBlockAst Block, CommandAst Command, string Name);
 }

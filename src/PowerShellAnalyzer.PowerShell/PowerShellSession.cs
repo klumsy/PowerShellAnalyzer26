@@ -1427,8 +1427,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
                 baseline = LiveModuleQualifierCompletion.CompleteIfMissing(
                     scriptText, cursorIndex, baseline, ReadLoadedModules, cancellationToken);
-                baseline = QuotedSplatCompletion.CompleteIfMissing(
-                    scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken);
+                baseline = SplatKeyCompletion.CompleteIfMissing(
+                    scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken, editor ? HasLiveCommand : null);
                 return CalculatedPipelineCompletion.CompleteIfMissing(
                     scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken);
             });

@@ -27,6 +27,97 @@ public sealed class QuotedSplatCompletionTests
         Set-Alias psa-palette Invoke-PsaPalette
         """;
 
+    private const string Draft = """
+        function Invoke-DraftPalette {
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory, ParameterSetName='ByPath')][Alias('Folder')][string]$Path,
+                [Parameter(Mandatory, ParameterSetName='ByName')][string]$Name,
+                [Parameter(ParameterSetName='ByPath')][string]$Color,
+                [Parameter(ParameterSetName='ByName')][string]$Collection)
+            $global:psaDraftSplatRan++
+            throw 'The completion must not run this function.'
+        }
+        """;
+
+    [AvaloniaTheory]
+    [InlineData("'C^lorTypo' = 'Red'", "editor-quoted-draft-splat.png")]
+    [InlineData("C^lorTypo = 'Red'", null)]
+    public async Task TypingCompletesAnUnsavedDraftSplatWithoutExecutingOrChangingItsNeighbors(string key, string? screenshot)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var session = Assert.IsType<PowerShellSession>(runspace.Session);
+        await ExecuteFixtureAsync(session, "$global:psaDraftSplatRan = 0");
+        var (source, caret) = Unmark(Draft + "\n$opts = @{ Folder = '.'; " + key + " }; Invoke-DraftPalette @opts # keep");
+        var typed = source.Insert(caret, "o");
+        Assert.Empty(NativeRows(session, typed, caret + 1));
+        Assert.Empty(await session.CompleteAsync(typed, caret + 1, Token));
+
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        document.Text = source;
+        document.CaretOffset = caret;
+        Assert.True(view.FocusEditor());
+        shell.Window.KeyTextInput("o");
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(["Color"], view.VisibleCompletionItems);
+        var row = Assert.Single(await session.CompleteEditorAsync(typed, caret + 1, Token));
+        Assert.Equal(caret - 1, row.ReplacementIndex);
+        Assert.Equal("ColorTypo".Length, row.ReplacementLength);
+        Assert.Equal(CompletionKind.ParameterName, row.Kind);
+        if (screenshot is not null)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, screenshot, shell.ContentRoot)));
+        }
+        AcceptTab(shell);
+        Assert.Equal(typed.Replace("ColorTypo", "Color", StringComparison.Ordinal), document.Text);
+        Assert.Equal(caret - 1 + "Color".Length, editor.CaretOffset);
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaDraftSplatRan"));
+        Assert.Null(session.NativeRunspace.SessionStateProxy.GetVariable("opts"));
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [Fact]
+    public async Task NamedBlockDraftSplatUsesVerifiedBeginDeclarationDespiteSourceOrder()
+    {
+        await using var session = new PowerShellSession("named-block-draft-splat");
+        var (source, caret) = Unmark("process { $opts = @{ Name = 'Demo'; Co^llecTypo = 'X' }; Invoke-DraftPalette @opts }\nbegin {\n" + Draft + "\n}");
+        Assert.Empty(NativeRows(session, source, caret));
+        var row = Assert.Single(await session.CompleteEditorAsync(source, caret, Token));
+        Assert.Equal("Collection", row.CompletionText);
+        Assert.Equal(caret - 2, row.ReplacementIndex);
+        Assert.Equal("CollecTypo".Length, row.ReplacementLength);
+    }
+
+    [Fact]
+    public async Task LiveAliasWinsOverDraftSplatWithoutImportOrExecution()
+    {
+        await using var session = new PowerShellSession("alias-draft-splat");
+        await ExecuteFixtureAsync(session, "function Invoke-PsaLive { param([string]$Country) }; Set-Alias Invoke-DraftPalette Invoke-PsaLive");
+        var (source, caret) = Unmark(Draft + "\n$opts = @{ 'Co^lorTypo' = 'Red' }; Invoke-DraftPalette @opts");
+        var native = NativeRows(session, source, caret);
+        Assert.Equal(native, await session.CompleteEditorAsync(source, caret, Token));
+        Assert.Null(session.NativeRunspace.SessionStateProxy.GetVariable("opts"));
+    }
+
+    [Theory]
+    [InlineData("if ($flag) { function Invoke-DraftPalette { param($Color) } };", "")]
+    [InlineData("function Outer { function Invoke-DraftPalette { param($Color) } };", "")]
+    [InlineData("", "; function Invoke-DraftPalette { param($Color) }")]
+    [InlineData("function Invoke-DraftPalette { param($Color) }; function Invoke-DraftPalette {};", "")]
+    [InlineData("function Invoke-DraftPalette { param($Color) }; Set-Alias Invoke-DraftPalette Write-Output;", "")]
+    [InlineData("function Invoke-DraftPalette { param($Color) }; . './potential-shadow.ps1';", "")]
+    [InlineData("function Invoke-DraftPalette { param($Color); dynamicparam { throw 'never run' } };", "")]
+    [InlineData("function Invoke-DraftPalette { param($Color) };", "; Get-Variable opts | Out-Null; Write-Output @opts")]
+    public void UnverifiedDraftBindingsNeverReachLiveDraftLookup(string before, string after)
+    {
+        var (source, caret) = Unmark(before + " $opts = @{ 'Co^lorTypo' = 'Red' }; Invoke-DraftPalette @opts" + after);
+        Assert.Empty(SplatKeyCompletion.CompleteIfMissing(source, caret, [], (_, _) => null, Token,
+            _ => throw new InvalidOperationException("An unverified draft must not ask for precedence.")));
+    }
+
     [AvaloniaTheory]
     [InlineData("$opts = @{ 'Filt^erTypo' = '*' }; Get-ChildItem @opts | Out-String", "Filter")]
     [InlineData("$opts = @{ Folder = '.'; \"Co^lorTypo\" }; psa-palette @opts # keep", "Color")]
@@ -150,7 +241,7 @@ public sealed class QuotedSplatCompletionTests
     public void UnverifiedOrUnsafeSourcesNeverReachLoadedLookup(string marked)
     {
         var (source, caret) = Unmark(marked);
-        Assert.Empty(QuotedSplatCompletion.CompleteIfMissing(source, caret, [],
+        Assert.Empty(SplatKeyCompletion.CompleteIfMissing(source, caret, [],
             (_, _) => throw new InvalidOperationException("The splat shape was not verified."), Token));
     }
 
