@@ -17,6 +17,10 @@ internal static class EditorCompletionTrigger
         }
 
         var typed = text[typedOffset];
+        if (PowerShellScriptParseService.CheckRequiresDirectiveTrigger(text, caret) is { } requires)
+        {
+            return requires;
+        }
         if (typed == '[')
         {
             return PowerShellScriptParseService.OpensDirectIndexKeySlot(text, caret);

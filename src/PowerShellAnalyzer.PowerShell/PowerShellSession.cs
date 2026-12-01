@@ -1404,6 +1404,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             var items = RunWithoutBreakpoints(() =>
             {
+                if (RequiresDirectiveCompletion.Complete(scriptText, cursorIndex, Complete) is { } requires)
+                {
+                    return requires;
+                }
                 if (IndexKeyCompletion.CompleteEmptyConditionalSlot(scriptText, cursorIndex, Complete, cancellationToken) is { } keys)
                 {
                     return keys;
