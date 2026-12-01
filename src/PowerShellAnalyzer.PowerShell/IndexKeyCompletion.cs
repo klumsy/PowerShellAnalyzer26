@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Models;
 
@@ -5,19 +6,71 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal static class IndexKeyCompletion
 {
-    internal static bool OpensDirectSlot(string source, int caret)
+    internal static bool OpensDirectSlot(string source, int caret) => HasDirectSlot(source, caret, conditionalOnly: false);
+
+    internal static CompletionItem[]? CompleteEmptyConditionalSlot(string source, int caret,
+        Func<string, int, CompletionItem[]> complete, CancellationToken cancellationToken)
+    {
+        if (caret < 2 || caret > source.Length || !source.AsSpan(caret - 2, 2).SequenceEqual("?[") ||
+            !HasDirectSlot(source, caret, conditionalOnly: true))
+        {
+            return null;
+        }
+
+        // The SDK treats an empty ?[ as a wildcard. Retain the preceding draft
+        // for its key inference, but remove the operator's '?' only in the query.
+        var probe = source.Remove(caret - 2, 1);
+        var probeCaret = caret - 1;
+        if (!HasDirectSlot(probe, probeCaret, conditionalOnly: false))
+        {
+            return [];
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        CompletionItem[] candidates;
+        try
+        {
+            candidates = CommandSignatureContext.WithIsolatedDynamicKeywords(() => complete(probe, probeCaret));
+        }
+        catch (WildcardPatternException)
+        {
+            // With no dictionary, even the ordinary empty index can fall back to a wildcard.
+            return [];
+        }
+
+        var keys = new List<CompletionItem>(candidates.Length);
+        foreach (var item in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (item is not { Kind: CompletionKind.Property, ReplacementLength: 0 } || item.ReplacementIndex != probeCaret)
+            {
+                continue;
+            }
+
+            var quoted = QuoteKey(item.ListItemText);
+            if (item.CompletionText == quoted || item.CompletionText == $"'{item.ListItemText}'")
+            {
+                keys.Add(item with { ReplacementIndex = caret, CompletionText = quoted });
+            }
+        }
+        return keys.ToArray();
+    }
+
+    private static bool HasDirectSlot(string source, int caret, bool conditionalOnly)
     {
         if (caret < 1 || caret > source.Length || source[caret - 1] != '[' ||
-            PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out _) is not { } script ||
-            !tokens.Any(token => token.Kind == TokenKind.LBracket && token.Extent.StartOffset == caret - 1))
+            PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out _) is not { } script)
         {
             return false;
         }
 
-        // Only evaluate a direct variable on the new automatic gesture. A receiver chain can run a getter or indexer.
+        // Only admit direct variables. A receiver chain can run a getter or indexer.
         return script.Find(node => node is IndexExpressionAst
             { Target: VariableExpressionAst { Splatted: false, VariablePath.IsVariable: true } } index &&
-            TryGetBracket(source, index, out var bracket) && bracket == caret - 1 && IsEmptyIndex(source, index, bracket),
+            (!conditionalOnly || index.NullConditional) && TryGetBracket(source, index, out var bracket) &&
+            bracket == caret - 1 && IsEmptyIndex(source, index, bracket) &&
+            tokens.Any(token => token.Kind == (index.NullConditional ? TokenKind.QuestionLBracket : TokenKind.LBracket) &&
+                token.Extent.StartOffset == index.Target.Extent.EndOffset && token.Extent.EndOffset == caret),
             searchNestedScriptBlocks: true) is not null;
     }
 
@@ -48,7 +101,7 @@ internal static class IndexKeyCompletion
             var item = items[i];
             if (item.ReplacementIndex == start && item.ReplacementLength == length && NeedsEscaping(item))
             {
-                items[i] = item with { CompletionText = $"'{CodeGeneration.EscapeSingleQuotedStringContent(item.ListItemText)}'" };
+                items[i] = item with { CompletionText = QuoteKey(item.ListItemText) };
             }
         }
     }
@@ -60,13 +113,17 @@ internal static class IndexKeyCompletion
 
     private static bool TryGetBracket(string source, IndexExpressionAst index, out int bracket)
     {
-        bracket = index.Target.Extent.EndOffset;
-        return !index.NullConditional && bracket < source.Length && source[bracket] == '[';
+        var start = index.Target.Extent.EndOffset;
+        bracket = start + (index.NullConditional ? 1 : 0);
+        return bracket < source.Length && source[bracket] == '[' && (!index.NullConditional || source[start] == '?');
     }
+
+    private static string QuoteKey(string key) => $"'{CodeGeneration.EscapeSingleQuotedStringContent(key)}'";
 
     private static bool IsEmptyIndex(string source, IndexExpressionAst index, int bracket)
     {
-        if (index.Index is not ErrorExpressionAst error || error.Extent.StartOffset != bracket || error.Extent.EndOffset != bracket + 1)
+        if (index.Index is not ErrorExpressionAst error || error.Extent.StartOffset != index.Target.Extent.EndOffset ||
+            error.Extent.EndOffset != bracket + 1)
         {
             return false;
         }

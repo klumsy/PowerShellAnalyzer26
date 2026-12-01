@@ -18,9 +18,11 @@ public sealed class IndexKeyCompletionUiTests
     private static readonly string[] Keys = ["'North station'", "'O''Brien'", "'D\u2019\u2019Arcy'", "'$(1+1)'", "'Region'"];
 
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OpeningIndexOffersRealKeysAndTabPreservesTheDraft(bool commandBar)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task OpeningIndexOffersRealKeysAndTabPreservesTheDraft(bool commandBar, bool conditional)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
@@ -28,8 +30,9 @@ public sealed class IndexKeyCompletionUiTests
         var runspace = Assert.Single(owner.Runspaces);
         var token = TestContext.Current.CancellationToken;
         await SeedAsync(runspace.Session, token);
-        var caret = Receiver.Length + 1;
-        var draft = Receiver + "[" + Suffix;
+        var receiver = conditional ? "${global:stationMap}?" : Receiver;
+        var caret = receiver.Length + 1;
+        var draft = receiver + "[" + Suffix;
         var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
         var command = UiTestHost.FindRequiredDescendant<TextBox>(window, "CommandBox");
@@ -37,15 +40,15 @@ public sealed class IndexKeyCompletionUiTests
 
         if (commandBar)
         {
-            command.Text = Receiver + Suffix;
-            command.CaretIndex = Receiver.Length;
+            command.Text = receiver + Suffix;
+            command.CaretIndex = receiver.Length;
             Assert.True(command.Focus());
             await UiTestHost.WaitForAsync(() => !owner.IsCommandCompletionRefreshPending);
         }
         else
         {
-            editor.Text = Receiver + Suffix;
-            editor.CaretOffset = Receiver.Length;
+            editor.Text = receiver + Suffix;
+            editor.CaretOffset = receiver.Length;
             Assert.True(editorView.FocusEditor());
         }
 
@@ -61,13 +64,16 @@ public sealed class IndexKeyCompletionUiTests
         var item = Assert.IsType<CompletionItem>(selected?.Item);
         Assert.Equal(("O'Brien", Keys[1], caret, 0, CompletionKind.Property),
             (item.ListItemText, item.CompletionText, item.ReplacementIndex, item.ReplacementLength, item.Kind));
-        if (!commandBar && Environment.GetEnvironmentVariable("PSA_INDEX_COMPLETION_ARTIFACT_ROOT") is { Length: > 0 } root)
+        if ((!commandBar || conditional) &&
+            Environment.GetEnvironmentVariable("PSA_INDEX_COMPLETION_ARTIFACT_ROOT") is { Length: > 0 } root)
         {
-            await UiTestHost.CaptureAsync(window, "editor-index-key-completion.png", root);
+            var name = conditional ? $"{(commandBar ? "command" : "editor")}-conditional-index-key-completion.png"
+                : "editor-index-key-completion.png";
+            await UiTestHost.CaptureAsync(window, name, root);
         }
 
         Press(window, Key.Tab, PhysicalKey.Tab);
-        Assert.Equal(Receiver + "[" + Keys[1] + Suffix, Text());
+        Assert.Equal(receiver + "[" + Keys[1] + Suffix, Text());
         Assert.Equal(caret + Keys[1].Length, Caret());
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
         var selectedValue = await ExecuteAsync(runspace.Session, Text()![..Text()!.IndexOf(" |", StringComparison.Ordinal)], token);
@@ -78,14 +84,35 @@ public sealed class IndexKeyCompletionUiTests
     }
 
     [AvaloniaFact]
-    public async Task QuotedPrefixReplacesOnlyTheIndexLiteral()
+    public async Task ConditionalIndexOnAMissingOrNullValueProducesNoWildcardError()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var session = Assert.Single(shell.ViewModel.Runspaces).Session;
+        var token = TestContext.Current.CancellationToken;
+        foreach (var receiver in new[] { "${neverDefined}", "${null}" })
+        {
+            var caret = receiver.Length + 2;
+            foreach (var suffix in new[] { string.Empty, "]", "] | Out-Null # keep" })
+            {
+                var source = receiver + "?[" + suffix;
+                Assert.Empty(await session.CompleteAsync(source, caret, token));
+                Assert.Empty(await session.CompleteEditorAsync(source, caret, token));
+            }
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuotedPrefixReplacesOnlyTheIndexLiteral(bool conditional)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var session = Assert.Single(shell.ViewModel.Runspaces).Session;
         var token = TestContext.Current.CancellationToken;
         await SeedAsync(session, token);
-        const string head = "Write-Output $stationMap[\"O";
-        const string suffix = "\"] # keep";
+        var receiver = conditional ? "${stationMap}?" : Receiver;
+        var head = conditional ? $"Write-Output ({receiver}[\"O" : $"Write-Output {receiver}[\"O";
+        var suffix = conditional ? "\"]) # keep" : "\"] # keep";
         var start = head.IndexOf('"');
         foreach (var items in new[]
         {
@@ -97,12 +124,32 @@ public sealed class IndexKeyCompletionUiTests
             Assert.Equal((Keys[1], start, 3), (row.CompletionText, row.ReplacementIndex, row.ReplacementLength));
         }
 
-        var all = await session.CompleteAsync(Receiver + "[]", Receiver.Length + 1, token);
+        var all = await session.CompleteAsync(receiver + "[]", receiver.Length + 1, token);
         foreach (var (key, expected) in new[] { (Keys[2], 23), (Keys[3], 29) })
         {
             var row = Assert.Single(all, item => item.CompletionText == key);
-            var actual = await ExecuteAsync(session, (Receiver + "[]").Insert(row.ReplacementIndex, row.CompletionText), token);
+            var actual = await ExecuteAsync(session, (receiver + "[]").Insert(row.ReplacementIndex, row.CompletionText), token);
             Assert.Equal(expected, Assert.IsType<int>(Assert.Single(actual.OutputObjects)));
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ConditionalEmptySlotKeepsNativeDraftInferenceWithoutRunningTheDraft()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var session = Assert.Single(shell.ViewModel.Runspaces).Session;
+        var token = TestContext.Current.CancellationToken;
+        const string prefix = "$global:ranDraft = $true; $unrun = @{ 'North relay' = 42 }; ${unrun}";
+        const string original = prefix + "?[] | Out-Null # keep";
+        var ordinary = await session.CompleteEditorAsync(prefix + "[] | Out-Null # keep", prefix.Length + 1, token);
+        var native = Assert.Single(ordinary);
+        Assert.Equal("'North relay'", native.CompletionText);
+        var conditional = await session.CompleteEditorAsync(original, prefix.Length + 2, token);
+        Assert.Equal(native with { ReplacementIndex = prefix.Length + 2 }, Assert.Single(conditional));
+        foreach (var variable in new[] { "ranDraft", "unrun" })
+        {
+            var lookup = await ExecuteAsync(session, $"[bool](Get-Variable -Name {variable} -ErrorAction SilentlyContinue)", token);
+            Assert.False(Assert.IsType<bool>(Assert.Single(lookup.OutputObjects)));
         }
     }
 

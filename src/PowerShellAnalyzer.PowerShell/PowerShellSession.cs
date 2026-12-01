@@ -1388,6 +1388,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             var items = RunWithoutBreakpoints(() =>
             {
+                if (IndexKeyCompletion.CompleteEmptyConditionalSlot(scriptText, cursorIndex, Complete, cancellationToken) is { } keys)
+                {
+                    return keys;
+                }
+
                 var baseline = editor
                     ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
                     : Complete(scriptText, cursorIndex);
