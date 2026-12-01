@@ -456,8 +456,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         {
             switch (item)
             {
-                case DebuggerStoppedEvent when capture is { StopId: > 0 } && _phase is not (Phase.Detached or Phase.Stopping or Phase.Finished):
-                    ShowStop(capture);
+                case DebuggerStoppedEvent stopped when capture is { StopId: > 0 } && _phase is not (Phase.Detached or Phase.Stopping or Phase.Finished):
+                    ShowStop(capture, stopped.Timestamp);
                     break;
                 case DebuggerResumedEvent resumed when _phase is not (Phase.Detached or Phase.Stopping or Phase.Finished):
                     ClearStop();
@@ -539,7 +539,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         _ => null
     };
 
-    private void ShowStop(CapturedStop stop)
+    private void ShowStop(CapturedStop stop, DateTimeOffset timestamp)
     {
         if (StopId != stop.StopId)
         {
@@ -554,6 +554,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         var reason = stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint"
             : stop.WasPauseRequested ? "Pause requested" : "Verified stop";
         var rule = stop.HitDetail is { } detail ? $" ({detail})" : string.Empty;
+        RecordStop(stop, reason + rule, timestamp);
         SetPhase(Phase.Paused, "Paused", $"{reason} {stop.StopId}{rule}. Locals are captured values, not live evaluations.");
         RefreshWatchFrame();
     }
@@ -684,6 +685,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         {
             _invocation = null;
             ClearStop();
+            ResetStopHistory();
             if (_phase != Phase.Finished)
             {
                 SetPhase(Phase.Finished, "Closing", "The workbench is releasing the private session.");

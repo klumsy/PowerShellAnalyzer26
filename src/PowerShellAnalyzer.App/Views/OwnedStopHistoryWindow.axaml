@@ -1,0 +1,123 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        x:Class="PowerShellAnalyzer.App.Views.OwnedStopHistoryWindow"
+        x:DataType="vm:OwnedStopHistoryViewModel"
+        Title="Debugger Stop History" Width="750" Height="460" MinWidth="600" MinHeight="380"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="Debugger stop history">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="Border.history-panel">
+      <Setter Property="Background" Value="#141D28"/>
+      <Setter Property="BorderBrush" Value="#304255"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="TextBlock.history-meta">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Foreground" Value="#A5B7D1"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="7,4"/>
+    </Style>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Padding" Value="7,0"/>
+      <Setter Property="MinHeight" Value="0"/>
+      <Setter Property="Background" Value="#1C2836"/>
+      <Setter Property="Foreground" Value="#B6C9DD"/>
+    </Style>
+    <Style Selector="TextBlock#CellTextBlock">
+      <Setter Property="Margin" Value="7,0"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="9" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto">
+      <StackPanel Spacing="2">
+        <TextBlock Text="PRIVATE DEBUGGER / CAPTURES" Foreground="#8BDCD4" FontSize="10" FontWeight="SemiBold"/>
+        <TextBlock Text="Stop history" FontSize="19" FontWeight="SemiBold"/>
+      </StackPanel>
+      <Border Grid.Column="1" VerticalAlignment="Bottom" Background="#1C3041" CornerRadius="4" Padding="8,4">
+        <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="#B8D9EC"/>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="180,*" ColumnSpacing="8">
+      <Border Classes="history-panel">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="Recorded stops" Margin="8,6" FontWeight="SemiBold" Foreground="#B9CCDE"/>
+          <ListBox Grid.Row="1" x:Name="StopHistoryList" ItemsSource="{Binding Stops}"
+                   SelectedItem="{Binding SelectedStop, Mode=TwoWay}" SelectionMode="Single"
+                   Background="#0E1722" Padding="2" AutoScrollToSelectedItem="True"
+                   AutomationProperties.Name="Recorded stops">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedStop">
+                <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="3">
+                  <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
+                  <TextBlock Grid.Column="1" Text="{Binding TimestampLabel}" Classes="history-meta"/>
+                  <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Location}" Classes="history-meta"
+                             ToolTip.Tip="{Binding Location}" TextTrimming="LeadingCharacterEllipsis"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+      <Grid Grid.Column="1" RowDefinitions="Auto,*,1.35*" RowSpacing="7">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <StackPanel Spacing="1">
+            <TextBlock Text="{Binding SelectedStop.Location}" FontWeight="SemiBold" TextTrimming="LeadingCharacterEllipsis"/>
+            <TextBlock Text="{Binding SelectedStop.Context}" Classes="history-meta" ToolTip.Tip="{Binding SelectedStop.Context}"/>
+          </StackPanel>
+          <TextBlock Grid.Column="1" Text="RECORDED" FontSize="10" Foreground="#8BDCD4" VerticalAlignment="Top"/>
+        </Grid>
+        <Border Grid.Row="1" Classes="history-panel">
+          <Grid>
+            <views:OwnedCapturedSourceEditor x:Name="StopHistorySource" Excerpt="{Binding SelectedStop.Source}"
+                   FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" FontSize="11.5"
+                   Background="#0C131D" Foreground="#E2E8F0" WordWrap="False"
+                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
+            <TextBlock IsVisible="{Binding SelectedStop.HasNoSource, FallbackValue=True}" Text="No captured source for this stop."
+                       Classes="history-meta" Margin="8,5" IsHitTestVisible="False"/>
+          </Grid>
+        </Border>
+        <Border Grid.Row="2" Classes="history-panel">
+          <Grid RowDefinitions="Auto,*">
+            <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="5">
+              <TextBlock Text="Execution-frame locals" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="1" Text="{Binding SelectedStop.LocalsNotice}" Classes="history-meta"/>
+            </Grid>
+            <DataGrid Grid.Row="1" x:Name="StopHistoryLocals" ItemsSource="{Binding SelectedStop.Locals}" Classes="compact-grid"
+                      IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
+                      SelectionMode="Single" ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Recorded execution-frame locals">
+              <DataGrid.Columns>
+                <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal" Header="Name" Width="1*" Binding="{Binding Name}"/>
+                <DataGridTemplateColumn x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal" Header="Captured value" Width="1.5*"
+                                        ClipboardContentBinding="{Binding Value}">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal">
+                      <TextBlock Text="{Binding Value}" Margin="7,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                        <ToolTip.Tip><TextBlock Text="{Binding Details}" TextWrapping="Wrap" MaxWidth="320" MaxLines="16"/></ToolTip.Tip>
+                      </TextBlock>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal" Header="Change" Width="101" Binding="{Binding Change}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Text="Read-only. Selecting a recorded stop does not rewind or resume the script."
+                 Classes="history-meta" VerticalAlignment="Center"/>
+      <Button Grid.Column="1" x:Name="StopHistoryClose" Classes="workbench toolbar" Content="Close" Padding="12,3"
+              Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

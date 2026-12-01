@@ -101,7 +101,7 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
             TextArea.Caret.Offset = line.Offset + (excerpt.ExcerptColumn ?? 1) - 1;
         }
         AutomationProperties.SetHelpText(TextArea, excerpt is null ? "No captured source." :
-            $"Read-only excerpt. {(excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}" +
+            $"Read-only excerpt. {(excerpt.IsHistorical ? "Recorded stop" : excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}" +
             (excerpt.MarkedColumn is { } column ? $", column {column}." : "."));
         _lineNumbers = new SourceLineNumbers(this)
         {

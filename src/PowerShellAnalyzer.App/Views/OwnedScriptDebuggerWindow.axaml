@@ -404,9 +404,19 @@
       <Grid Grid.Column="1" RowDefinitions="*,1.3*" RowSpacing="8">
         <Border Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto">
               <TextBlock Text="Call Stack" Classes="owned-label" Margin="8,5" VerticalAlignment="Center"/>
-              <Button Grid.Column="1" x:Name="OwnedDebugGoToExecution" Content="Go to Execution"
+              <Button Grid.Column="1" x:Name="OwnedDebugStopHistory" Classes="workbench toolbar" MinHeight="20"
+                      Padding="5,1" Margin="0,2,4,2" IsEnabled="{Binding CanBrowseStopHistory}"
+                      AutomationProperties.Name="Open stop history" ToolTip.Tip="Review recorded stops without changing execution"
+                      Click="OnOwnedStopHistoryClick">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <PathIcon Width="9" Height="9" VerticalAlignment="Center"
+                            Data="M5,1 A4,4 0 1 1 1,5 L2,5 A3,3 0 1 0 5,2 L5,1 Z M4,3 H5 V5 L7,6 L6.5,7 L4,5.6 Z M0,3 L3,3 L1.5,5 Z"/>
+                  <TextBlock Text="History" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+              <Button Grid.Column="2" x:Name="OwnedDebugGoToExecution" Content="Go to Execution"
                       Classes="workbench toolbar" MinHeight="20" Padding="6,1" Margin="0,2,6,2"
                       IsVisible="{Binding CanGoToExecutionFrame}"
                       AutomationProperties.AcceleratorKey="Alt+Home"

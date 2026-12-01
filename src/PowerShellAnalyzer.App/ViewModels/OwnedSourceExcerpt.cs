@@ -25,6 +25,10 @@ public sealed class OwnedSourceExcerpt
     public bool HasClippedLines { get; }
     public int? MarkedColumn { get; }
     internal int? ExcerptColumn { get; }
+    internal bool IsHistorical { get; private init; }
+
+    internal OwnedSourceExcerpt AsHistorical() =>
+        new(Text, FirstLine, MarkedLine, false, HasClippedLines, MarkedColumn, ExcerptColumn) { IsHistorical = true };
 
     internal static OwnedSourceExcerpt? FromCapture(string? source, int targetLine, bool isExecution, int targetColumn = 0)
     {
