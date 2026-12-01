@@ -1591,7 +1591,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             });
         }
         var restartableDelivery = savedDebugEntry is null ? null : new RestartableDebugDelivery(savedDebugEntry, deliveryId);
-        var reader = await runspace.Session.ExecuteAsync(request with { AllowHostInteraction = true }, restarting?.Cancellation.Token ?? default)
+        var reader = await runspace.Session.ExecuteAsync(
+            request with { AllowHostInteraction = true, DebugLaunchId = restartableDelivery?.LaunchId },
+            restarting?.Cancellation.Token ?? default)
             .ConfigureAwait(false);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>

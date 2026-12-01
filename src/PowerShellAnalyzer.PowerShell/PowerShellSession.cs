@@ -116,6 +116,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
             ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
         }
         var expectedDebugPath = request.ExpectedSavedFileText is null ? null : Path.GetFullPath(request.SourcePath!);
+        if (request.DebugLaunchId is { } launchId &&
+            (launchId == Guid.Empty || expectedDebugPath is null || !request.StartInDebugger ||
+                request.CursorTarget is not null || ownedInvocation is not null))
+        {
+            throw new ArgumentException("A restartable launch ID requires a verified local saved-file debug execution.", nameof(request));
+        }
 
         Task reservation;
         lock (_pipelineSync)
@@ -262,6 +268,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 }
             }
             _activePowerShell = powerShell;
+            _activeDebugLaunchId = request.DebugLaunchId;
             _hostInteraction = hostInteraction;
             _activeExecutionWrapper = wrapper;
             _debuggerEntry = debuggerEntry;
@@ -419,6 +426,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     // Retire the invocation before resetting stepping so a delayed pause worker
                     // cannot re-arm it between here and the next execution.
                     _activePowerShell = null;
+                    _activeDebugLaunchId = null;
                     _hostInteraction?.Retire();
                     _hostInteraction = null;
                     RetireOwnedDebugInvocation(ownedInvocation);

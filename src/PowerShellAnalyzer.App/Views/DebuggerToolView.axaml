@@ -172,7 +172,7 @@
                     Command="{Binding ShowNextStatementCommand}"/>
             <Button x:Name="RestartDebuggerButton" Classes="workbench toolbar debugger-action"
                     MinWidth="28" Width="28" Padding="3,0"
-                    IsVisible="{Binding HasRestartableDebugStop}"
+                    IsVisible="{Binding HasRestartableDebugLaunch}"
                     AutomationProperties.Name="Restart Debugging" AutomationProperties.AcceleratorKey="Ctrl+Shift+F5"
                     ToolTip.Tip="Restart Debugging: rerun the original saved entry script (Ctrl+Shift+F5)"
                     Command="{Binding RestartDebugCommand}">

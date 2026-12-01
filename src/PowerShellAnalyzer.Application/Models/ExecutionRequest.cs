@@ -15,4 +15,5 @@ public sealed record ExecutionRequest(
     IParagraphInvocationPlan? ParagraphInvocationPlan = null)
 {
     public bool AllowHostInteraction { get; init; }
+    public Guid? DebugLaunchId { get; init; }
 }

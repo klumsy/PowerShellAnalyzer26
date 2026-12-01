@@ -18,6 +18,120 @@ public sealed class DebuggerRestartRaceUiTests
     private const string Source = "Write-Output 'original'\n";
 
     [AvaloniaTheory]
+    [InlineData("local breakpoint")]
+    [InlineData("attached breakpoint")]
+    [InlineData("natural completion")]
+    [InlineData("runspace round trip")]
+    [InlineData("source edited")]
+    [InlineData("engine rejects")]
+    public async Task RunningRestartUsesOnlyTheOriginalLaunchAcrossPreflightRaces(string change)
+    {
+        using var fixture = new SavedScript();
+        var files = new GatedWorkspaceFiles(fixture.Path);
+        await using var shell = await LaunchAsync(fixture, files);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        RunspaceTabViewModel? peer = null;
+        if (change == "runspace round trip")
+        {
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            peer = Assert.Single(vm.Runspaces, candidate => !ReferenceEquals(candidate, runspace));
+            vm.SelectedRunspace = runspace;
+        }
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenDocumentFromPathAsync(fixture.Path, token);
+        var document = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+        var session = (ControlledSession)runspace.Session;
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        var original = Assert.Single(session.Launches);
+        var launchId = Assert.IsType<Guid>(original.Request.DebugLaunchId);
+        AssertSavedLaunch(original.Request, fixture.Path);
+        Assert.True(runspace.IsDebuggerRunning);
+        Assert.Null(runspace.CurrentDebuggerStop);
+        Assert.True(vm.RestartDebugCommand.CanExecute(null));
+
+        files.Arm();
+        var pending = vm.RestartDebugCommand.ExecuteAsync(null);
+        try
+        {
+            Assert.False(await files.Entered.Task.WaitAsync(Timeout, token));
+            Assert.Empty(session.LaunchStopRequests);
+            DebugStopInfo? lateStop = null;
+            if (change is "local breakpoint" or "attached breakpoint")
+            {
+                lateStop = new DebugStopInfo(fixture.Path, 1, 1, "Script", "Script", 0, [], [], [])
+                    { StopId = 42, IsAttachedRunspace = change == "attached breakpoint" };
+                original.Publish(new DebuggerStoppedEvent(lateStop, DateTimeOffset.UtcNow));
+                await UiTestHost.WaitForAsync(() => ReferenceEquals(lateStop, runspace.CurrentDebuggerStop));
+            }
+            else if (change == "natural completion")
+            {
+                original.Finish(stopped: false);
+                await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            }
+            else if (peer is not null)
+            {
+                vm.SelectedRunspace = peer;
+                vm.SelectedRunspace = runspace;
+            }
+            else if (change == "source edited")
+            {
+                document.Text += "# edit\n";
+            }
+            else
+            {
+                session.AcceptLaunchStop = false;
+            }
+
+            files.Release(Source);
+            if (change == "local breakpoint")
+            {
+                Assert.Equal(launchId, await session.FirstLaunchStop.Task.WaitAsync(Timeout, token));
+                Assert.True(runspace.IsWatchResumePending);
+                Assert.Same(original, Assert.Single(session.Launches));
+                Assert.False(pending.IsCompleted);
+                original.Publish(new DebuggerResumedEvent(DebugResumeActionKind.Stop, DateTimeOffset.UtcNow));
+                original.Finish(stopped: true);
+                await pending.WaitAsync(Timeout, token);
+                Assert.Equal(launchId, Assert.Single(session.LaunchStopRequests));
+                Assert.Equal(2, session.Launches.Count);
+                var replacement = Assert.IsType<Guid>(session.Launches.Last().Request.DebugLaunchId);
+                Assert.NotEqual(launchId, replacement);
+            }
+            else
+            {
+                await pending.WaitAsync(Timeout, token);
+                Assert.Same(original, Assert.Single(session.Launches));
+                if (change == "engine rejects")
+                {
+                    Assert.Equal(launchId, Assert.Single(session.LaunchStopRequests));
+                    Assert.True(runspace.IsDebuggerRunning);
+                }
+                else
+                {
+                    Assert.Empty(session.LaunchStopRequests);
+                }
+                Assert.Same(lateStop, runspace.CurrentDebuggerStop);
+                Assert.False(runspace.IsWatchResumePending);
+            }
+            Assert.Empty(session.StopRequests);
+            if (peer is not null)
+            {
+                Assert.Empty(((ControlledSession)peer.Session).LaunchStopRequests);
+                Assert.Empty(((ControlledSession)peer.Session).Launches);
+            }
+        }
+        finally
+        {
+            files.Release(Source);
+            foreach (var launch in session.Launches)
+            {
+                launch.Finish(stopped: true);
+            }
+        }
+    }
+
+    [AvaloniaTheory]
     [InlineData("runspace round trip")]
     [InlineData("source edited")]
     [InlineData("disk text changed")]
@@ -244,6 +358,7 @@ public sealed class DebuggerRestartRaceUiTests
         Assert.Equal(path, request.SourcePath);
         Assert.Equal(Source, request.ExpectedSavedFileText);
         Assert.Null(request.FileTextOverride);
+        Assert.NotEqual(Guid.Empty, Assert.IsType<Guid>(request.DebugLaunchId));
     }
 
     private sealed class SavedScript : IDisposable
@@ -343,7 +458,10 @@ public sealed class DebuggerRestartRaceUiTests
         internal string Name { get; set; } = null!;
         internal ConcurrentQueue<Launch> Launches { get; } = new();
         internal ConcurrentQueue<StopRequest> StopRequests { get; } = new();
+        internal ConcurrentQueue<Guid> LaunchStopRequests { get; } = new();
         internal TaskCompletionSource<StopRequest> FirstStop { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<Guid> FirstLaunchStop { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool AcceptLaunchStop { get; set; } = true;
         internal Func<bool>? PreviousDeliveryCompleted { get; set; }
 
         protected override object? Invoke(MethodInfo? method, object?[]? arguments) => method?.Name switch
@@ -361,6 +479,8 @@ public sealed class DebuggerRestartRaceUiTests
             nameof(IPowerShellSession.ExecuteAsync) when arguments is [ExecutionRequest request, CancellationToken] => Start(request),
             nameof(IPowerShellSession.TryResumeDebuggerAsync) when arguments is [DebugResumeActionKind action, long id, CancellationToken] =>
                 Task.FromResult(RecordStop(action, id)),
+            nameof(IPowerShellSession.TryStopDebugLaunchAsync) when arguments is [Guid id, CancellationToken] =>
+                Task.FromResult(RecordLaunchStop(id)),
             nameof(IPowerShellSession.ResumeDebuggerAsync) when arguments is [DebugResumeActionKind action, CancellationToken] =>
                 Task.FromResult(RecordStop(action, null)),
             nameof(IPowerShellSession.StopAsync) => Task.FromResult(RecordStop(DebugResumeActionKind.Stop, null)),
@@ -382,6 +502,13 @@ public sealed class DebuggerRestartRaceUiTests
             StopRequests.Enqueue(request);
             FirstStop.TrySetResult(request);
             return true;
+        }
+
+        private bool RecordLaunchStop(Guid id)
+        {
+            LaunchStopRequests.Enqueue(id);
+            FirstLaunchStop.TrySetResult(id);
+            return AcceptLaunchStop;
         }
 
         private ValueTask Close()

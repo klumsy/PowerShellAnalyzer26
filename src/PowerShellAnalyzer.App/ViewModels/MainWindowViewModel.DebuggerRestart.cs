@@ -7,23 +7,25 @@ public sealed partial class MainWindowViewModel
 {
     private PendingDebugRestart? _pendingDebugRestart;
 
-    public bool HasRestartableDebugStop => !_isDisposing && SelectedRunspace is
+    public bool HasRestartableDebugLaunch => !_isDisposing && SelectedRunspace is
         {
-            IsBusy: true, IsDebuggerStopped: true,
-            CurrentDebuggerStop: { StopId: > 0, IsAttachedRunspace: false }, RestartableDebugDelivery: { } delivery
+            IsBusy: true, RestartableDebugDelivery: { } delivery
         } runspace && runspace.ExecutionDeliveryId == delivery.Id && runspace.LatestExecutionRequestId == delivery.Id &&
+        (runspace.IsDebuggerStopped ? runspace.CurrentDebuggerStop is { StopId: > 0, IsAttachedRunspace: false }
+            : runspace.CurrentDebuggerStop is null) &&
         !delivery.Completion.Task.IsCompleted && IsRestartEntryCurrent(delivery.Entry);
 
-    private bool CanRestartDebug() => _pendingDebugRestart is null && HasRestartableDebugStop && SelectedRunspace is
+    private bool CanRestartDebug() => _pendingDebugRestart is null && HasRestartableDebugLaunch && SelectedRunspace is
         { IsWatchResumePending: false, IsUpdatingReloadedBreakpoints: false, PendingDebuggerCommand: null };
 
     private async Task RestartDebugAsync()
     {
-        if (!CanRestartDebug() || SelectedRunspace is not { CurrentDebuggerStop: { } stop, RestartableDebugDelivery: { } delivery } runspace)
+        if (!CanRestartDebug() || SelectedRunspace is not { RestartableDebugDelivery: { } delivery } runspace)
         {
             return;
         }
 
+        var originalStop = runspace.CurrentDebuggerStop;
         using var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
         var request = new PendingDebugRestart(runspace, delivery, cancellation);
@@ -40,20 +42,7 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            // Invalidate stopped work through the same path as Continue and Stop. Recheck on
-            // the dispatcher immediately before giving the exact stop ID to the engine.
-            var stopAccepted = await LeaveWatchDebuggerStopAsync(runspace, async () =>
-            {
-                Task<bool>? stopOperation = null;
-                await _uiDispatcher.InvokeAsync(() =>
-                {
-                    if (IsCurrentStop())
-                    {
-                        stopOperation = runspace.Session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token);
-                    }
-                });
-                return stopOperation is not null && await stopOperation.ConfigureAwait(false);
-            }, stop).ConfigureAwait(false);
+            var stopAccepted = await StopCurrentLaunchAsync().ConfigureAwait(false);
             if (!stopAccepted || !await delivery.Completion.Task.WaitAsync(token).ConfigureAwait(false))
             {
                 return;
@@ -101,14 +90,48 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(SelectedRunspace, runspace) && runspace.ExecutionDeliveryId == delivery.Id &&
             runspace.LatestExecutionRequestId == delivery.Id && IsRestartEntryCurrent(delivery.Entry);
 
-        bool IsCurrentStop() => IsCurrent() && ReferenceEquals(runspace.RestartableDebugDelivery, delivery) &&
-            !delivery.Completion.Task.IsCompleted && runspace.IsDebuggerStopped && !runspace.IsUpdatingReloadedBreakpoints &&
+        bool IsCurrentLaunch() => IsCurrent() && ReferenceEquals(runspace.RestartableDebugDelivery, delivery) &&
+            runspace.IsBusy && !delivery.Completion.Task.IsCompleted && !runspace.IsUpdatingReloadedBreakpoints &&
             runspace.PendingDebuggerCommand is null &&
-            runspace.CurrentDebuggerStop is { IsAttachedRunspace: false } current && current.StopId == stop.StopId;
+            runspace.CurrentDebuggerStop is not { IsAttachedRunspace: true } &&
+            (originalStop is null || runspace.IsDebuggerStopped && MatchesDebuggerStop(runspace.CurrentDebuggerStop, originalStop));
+
+        async Task<bool> StopCurrentLaunchAsync()
+        {
+            Task<bool>? operation = null;
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (!IsCurrentLaunch() || runspace.IsWatchResumePending)
+                {
+                    return;
+                }
+
+                // A running launch may have hit a breakpoint during the file read.
+                operation = runspace.CurrentDebuggerStop is { } displayedStop
+                    ? LeaveWatchDebuggerStopAsync(runspace, () => StopAtDisplayedFrameAsync(displayedStop), displayedStop)
+                    : runspace.Session.TryStopDebugLaunchAsync(delivery.LaunchId, token);
+            });
+            return operation is not null && await operation.ConfigureAwait(false);
+        }
+
+        async Task<bool> StopAtDisplayedFrameAsync(DebugStopInfo displayedStop)
+        {
+            Task<bool>? operation = null;
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (IsCurrentLaunch() && MatchesDebuggerStop(runspace.CurrentDebuggerStop, displayedStop))
+                {
+                    operation = originalStop is { } stop
+                        ? runspace.Session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token)
+                        : runspace.Session.TryStopDebugLaunchAsync(delivery.LaunchId, token);
+                }
+            });
+            return operation is not null && await operation.ConfigureAwait(false);
+        }
 
         async Task ReportCurrentFailureAsync(string message) => await _uiDispatcher.InvokeAsync(() =>
         {
-            if (IsCurrentStop())
+            if (IsCurrentLaunch())
             {
                 StatusText = runspace.StatusText = message;
             }
@@ -147,7 +170,7 @@ public sealed partial class MainWindowViewModel
 
     private void NotifyRestartAvailability()
     {
-        OnPropertyChanged(nameof(HasRestartableDebugStop));
+        OnPropertyChanged(nameof(HasRestartableDebugLaunch));
         RestartDebugCommand.NotifyCanExecuteChanged();
     }
 
@@ -160,5 +183,6 @@ internal sealed record SavedDebugEntry(DocumentTabViewModel Document, string Pat
 
 internal sealed record RestartableDebugDelivery(SavedDebugEntry Entry, long Id)
 {
+    internal Guid LaunchId { get; } = Guid.NewGuid();
     internal TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

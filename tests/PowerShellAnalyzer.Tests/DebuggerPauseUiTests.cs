@@ -74,7 +74,9 @@ public sealed class DebuggerPauseUiTests
                 Assert.Null(document.CurrentExecutionLine);
                 Assert.Equal("Pause pending", runspace.DebuggerFooterStatus);
                 var actions = debugger.FindControl<WrapPanel>("DebugActionBar")!;
-                Assert.Same(pause, Assert.Single(actions.Children.OfType<Button>(), button => button.IsEffectivelyVisible));
+                var restart = debugger.FindControl<Button>("RestartDebuggerButton")!;
+                Assert.Equal(new[] { pause, restart }, actions.Children.OfType<Button>().Where(button => button.IsEffectivelyVisible));
+                Assert.True(restart.IsEffectivelyEnabled);
                 await UiTestHost.WaitForAsync(() => debugger.GetVisualDescendants().OfType<TextBlock>().Any(block =>
                     block.IsEffectivelyVisible && block.Text == "Pause requested. Waiting for a PowerShell statement."));
                 Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "debugger-pause-requested.png", shell.ContentRoot)));

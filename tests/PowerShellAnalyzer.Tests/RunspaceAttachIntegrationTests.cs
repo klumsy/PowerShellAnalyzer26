@@ -10,6 +10,47 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class RunspaceAttachIntegrationTests
 {
+    [Fact]
+    public async Task RestartAdmissionCannotStopAnAttachedChildFromASavedController()
+    {
+        using var deadline = CreateDeadline();
+        var token = deadline.Token;
+        using var child = new AttachedRunspaceFixture();
+        await using var controller = new PowerShellSession("restart-attach-controller");
+        var directory = Directory.CreateTempSubdirectory("psa-restart-attach-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "controller.ps1");
+            var source = child.AttachCommand;
+            await File.WriteAllTextAsync(path, source, token);
+            await child.AttachGate.WaitForEntryAsync(token);
+            var launchId = Guid.NewGuid();
+            var events = await controller.ExecuteAsync(new ExecutionRequest(
+                $"& '{path.Replace("'", "''", StringComparison.Ordinal)}'", ExecutionKind.File, SourcePath: path,
+                StartInDebugger: true, ExpectedSavedFileText: source) { DebugLaunchId = launchId }, token);
+            await child.WaitForAttachAsync(token);
+            child.AttachGate.Release();
+
+            var stop = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
+            Assert.True(stop.IsAttachedRunspace);
+            Assert.False(await controller.TryStopDebugLaunchAsync(launchId, token));
+            Assert.True(child.IsAttached);
+            Assert.False(child.TailGate.HasEntered);
+            Assert.True(await controller.TryDetachDebuggerAsync(stop, token));
+            await child.TailGate.WaitForEntryAsync(token);
+            child.TailGate.Release();
+            await child.Invocation.WaitAsync(token);
+            Assert.Equal("child-tail", Assert.Single(child.Output).BaseObject);
+            Assert.False((await ReadUntilAsync<ExecutionCompletedEvent>(events, token)).Summary.WasStopped);
+        }
+        finally
+        {
+            child.ReleaseGates();
+            await controller.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

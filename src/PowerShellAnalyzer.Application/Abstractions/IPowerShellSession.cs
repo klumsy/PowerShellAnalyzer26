@@ -173,6 +173,8 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<bool> RequestDebuggerPauseAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    Task<bool> TryStopDebugLaunchAsync(Guid launchId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     Task<RunToCursorResult> RunToCursorAsync(RunToCursorRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(RunToCursorResult.StopChanged);
 

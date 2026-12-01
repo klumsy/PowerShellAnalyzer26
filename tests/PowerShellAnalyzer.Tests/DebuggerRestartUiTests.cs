@@ -19,6 +19,61 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerRestartUiTests
 {
+    [AvaloniaFact]
+    public async Task RestartGestureStopsARunningSavedLaunchAndStartsThatEntryAgain()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-running-restart-");
+        var path = Path.Combine(directory.FullName, "running.ps1");
+        var marker = Path.Combine(directory.FullName, "starts.txt");
+        try
+        {
+            await File.WriteAllTextAsync(path, $$"""
+                [IO.File]::AppendAllText('{{marker.Replace("'", "''", StringComparison.Ordinal)}}', 'started;')
+                Start-Sleep -Seconds 60
+                [IO.File]::AppendAllText('{{marker.Replace("'", "''", StringComparison.Ordinal)}}', 'tail;')
+                """, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(directory.FullName);
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            window.Width = 1070;
+            window.Height = 805;
+            window.SetInspectorPaneWidth(245);
+            var runspace = Assert.Single(vm.Runspaces);
+            await vm.OpenDocumentFromPathAsync(path, token);
+            var entry = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+            window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+            var restartButton = debugger.FindControl<Button>("RestartDebuggerButton")!;
+            Assert.False(vm.RestartDebugCommand.CanExecute(null));
+
+            PressKey(shell, Key.F5, PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerRunning && File.Exists(marker));
+            var delivery = runspace.ExecutionDeliveryId;
+            Assert.Equal("started;", await File.ReadAllTextAsync(marker, token));
+            Assert.Null(runspace.CurrentDebuggerStop);
+            Assert.True(vm.RestartDebugCommand.CanExecute(null));
+            Assert.True(restartButton.IsEffectivelyVisible);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-restart-while-running.png", shell.ContentRoot)));
+
+            await RestartByGestureAsync(shell, vm.RestartDebugCommand, RawInputModifiers.Control, token);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerRunning &&
+                runspace.ExecutionDeliveryId > delivery && new FileInfo(marker).Length >= "started;started;".Length);
+            Assert.Equal("started;started;", await File.ReadAllTextAsync(marker, token));
+            Assert.Same(entry, vm.SelectedDocument);
+            Assert.Same(runspace, vm.SelectedRunspace);
+            Assert.Null(runspace.CurrentDebuggerStop);
+
+            await vm.StopCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            Assert.False(vm.RestartDebugCommand.CanExecute(null));
+            Assert.Equal("started;started;", await File.ReadAllTextAsync(marker, token));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(RawInputModifiers.Control, false)]
     [InlineData(RawInputModifiers.Meta, true)]
