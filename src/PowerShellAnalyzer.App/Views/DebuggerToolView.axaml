@@ -174,7 +174,7 @@
                     MinWidth="28" Width="28" Padding="3,0"
                     IsVisible="{Binding HasRestartableDebugLaunch}"
                     AutomationProperties.Name="Restart Debugging" AutomationProperties.AcceleratorKey="Ctrl+Shift+F5"
-                    ToolTip.Tip="Restart Debugging: rerun the original saved entry script (Ctrl+Shift+F5)"
+                    ToolTip.Tip="Restart Debugging: rerun the original script or editor draft (Ctrl+Shift+F5)"
                     Command="{Binding RestartDebugCommand}">
               <PathIcon Width="13" Height="13" Data="M13,4 A5.5,5.5 0 1 0 14,9.5 H12.4 A4,4 0 1 1 11.8,5 L9,5 V6.5 H14.5 V1 H13 Z"/>
             </Button>

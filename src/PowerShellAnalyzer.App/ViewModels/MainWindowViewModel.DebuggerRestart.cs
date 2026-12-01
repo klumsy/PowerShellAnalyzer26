@@ -34,12 +34,16 @@ public sealed partial class MainWindowViewModel
         try
         {
             var entry = delivery.Entry;
-            var savedText = await Task.Run(() => _workspaceFileService.ReadAllTextAsync(entry.Path, token), token)
-                .WaitAsync(token).ConfigureAwait(false);
-            if (!string.Equals(entry.Text, savedText, StringComparison.Ordinal))
+            if (entry.Source != DebugEntrySource.EditorBuffer)
             {
-                await ReportCurrentFailureAsync("Cannot restart: the saved entry script changed on disk.").ConfigureAwait(false);
-                return;
+                var fileText = await Task.Run(() => _workspaceFileService.ReadAllTextAsync(entry.Path, token), token)
+                    .WaitAsync(token).ConfigureAwait(false);
+                if (!string.Equals(entry.Text, fileText, StringComparison.Ordinal))
+                {
+                    var source = entry.Source == DebugEntrySource.WorkingCopy ? "private working copy" : "saved entry script";
+                    await ReportCurrentFailureAsync($"Cannot restart: the {source} changed on disk.").ConfigureAwait(false);
+                    return;
+                }
             }
 
             var stopAccepted = await StopCurrentLaunchAsync().ConfigureAwait(false);
@@ -56,11 +60,8 @@ public sealed partial class MainWindowViewModel
                     return;
                 }
 
-                var escapedPath = entry.Path.Replace("'", "''", StringComparison.Ordinal);
-                launch = RunAgainstRunspaceAsync(runspace, new ExecutionRequest($"& '{escapedPath}'", ExecutionKind.File,
-                    $"Restart {entry.Document.DisplayTitle}", entry.Path, StartInDebugger: true, StepAtEntry: entry.StepAtEntry,
-                    LineBreakpointTargets: GetDebugBreakpointTargets(runspace, entry.Document), ExpectedSavedFileText: entry.Text),
-                    savedDebugEntry: entry, restarting: request);
+                launch = RunAgainstRunspaceAsync(runspace, CreateDebugEntryRequest(runspace, entry,
+                    $"Restart {entry.Document.DisplayTitle}"), debugEntry: entry, restarting: request);
             });
             if (launch is not null)
             {
@@ -72,7 +73,7 @@ public sealed partial class MainWindowViewModel
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            await ReportCurrentFailureAsync($"Cannot restart the saved entry script: {error.Message}").ConfigureAwait(false);
+            await ReportCurrentFailureAsync($"Cannot verify the debug entry for restart: {error.Message}").ConfigureAwait(false);
         }
         finally
         {
@@ -138,9 +139,24 @@ public sealed partial class MainWindowViewModel
         });
     }
 
-    private bool IsRestartEntryCurrent(SavedDebugEntry entry) => Documents.Contains(entry.Document) &&
-        !entry.Document.IsDirty && entry.Document.TextRevision == entry.TextRevision &&
-        entry.Document.SourcePathRevision == entry.PathRevision && PathsEqual(entry.Document.SourcePath, entry.Path);
+    private bool IsRestartEntryCurrent(DebugEntry entry) => Documents.Contains(entry.Document) &&
+        entry.Document.TextRevision == entry.TextRevision && entry.Document.SourcePathRevision == entry.PathRevision &&
+        GetDebugEntrySource(entry.Document) == entry.Source &&
+        PathsEqual(entry.Document.SourcePath ?? entry.Document.WorkingCopyPath, entry.Path);
+
+    private static DebugEntrySource GetDebugEntrySource(DocumentTabViewModel document) => document.SourcePath is null
+        ? DebugEntrySource.WorkingCopy : document.IsDirty ? DebugEntrySource.EditorBuffer : DebugEntrySource.SavedFile;
+
+    private static ExecutionRequest CreateDebugEntryRequest(RunspaceTabViewModel runspace, DebugEntry entry,
+        string displayName, RunToCursorPosition? cursor = null)
+    {
+        var path = entry.Path.Replace("'", "''", StringComparison.Ordinal);
+        var fromBuffer = entry.Source == DebugEntrySource.EditorBuffer;
+        return new ExecutionRequest($"& '{path}'", ExecutionKind.File, displayName, entry.Path,
+            StartInDebugger: true, FileTextOverride: fromBuffer ? entry.Text : null, StepAtEntry: entry.StepAtEntry,
+            LineBreakpointTargets: GetDebugBreakpointTargets(runspace, entry.Document),
+            ExpectedSavedFileText: fromBuffer ? null : entry.Text, CursorTarget: cursor);
+    }
 
     private static LineBreakpointTarget[] GetDebugBreakpointTargets(RunspaceTabViewModel runspace, DocumentTabViewModel document) =>
         runspace.SourceBreakpointAnchors.Where(entry => ReferenceEquals(entry.Value.Document, document))
@@ -178,10 +194,12 @@ public sealed partial class MainWindowViewModel
         CancellationTokenSource Cancellation);
 }
 
-internal sealed record SavedDebugEntry(DocumentTabViewModel Document, string Path, string Text,
-    long TextRevision, long PathRevision, bool StepAtEntry);
+internal enum DebugEntrySource { SavedFile, EditorBuffer, WorkingCopy }
 
-internal sealed record RestartableDebugDelivery(SavedDebugEntry Entry, long Id)
+internal sealed record DebugEntry(DocumentTabViewModel Document, string Path, string Text,
+    long TextRevision, long PathRevision, bool StepAtEntry, DebugEntrySource Source);
+
+internal sealed record RestartableDebugDelivery(DebugEntry Entry, long Id)
 {
     internal Guid LaunchId { get; } = Guid.NewGuid();
     internal TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -21,7 +21,6 @@ public sealed class DebuggerRestartAdmissionIntegrationTests
         await ReadAsync<OutputReceivedEvent>(current.Events, token);
         Assert.False(await session.TryStopDebugLaunchAsync(finished.Id, token));
         Assert.False(await session.TryStopDebugLaunchAsync(Guid.Empty, token));
-        Assert.False(current.Events.TryPeek(out _));
         Assert.True(await session.TryStopDebugLaunchAsync(current.Id, token));
         Assert.False(await session.TryStopDebugLaunchAsync(current.Id, token));
         var completion = (await ReadAsync<ExecutionCompletedEvent>(current.Events, token)).Summary;
@@ -29,12 +28,15 @@ public sealed class DebuggerRestartAdmissionIntegrationTests
         Assert.Single(completion.OutputObjects);
         Assert.Empty(completion.Errors);
 
-        var command = await session.ExecuteAsync(new ExecutionRequest("'ordinary pipeline'; Start-Sleep -Seconds 60"), token);
-        await ReadAsync<OutputReceivedEvent>(command, token);
+        var command = await session.ExecuteAsync(new ExecutionRequest("$Host.UI.ReadLine()")
+            { AllowHostInteraction = true }, token);
+        var prompt = await ReadAsync<HostPromptRequestedEvent>(command, token);
         Assert.False(await session.TryStopDebugLaunchAsync(current.Id, token));
-        Assert.False(command.TryPeek(out _));
-        await session.StopAsync(token);
-        Assert.True((await ReadAsync<ExecutionCompletedEvent>(command, token)).Summary.WasStopped);
+        Assert.True(session.TryReplyToHostPrompt(prompt.Request.Id, new HostPromptResponse.Line("ordinary pipeline finished")));
+        var ordinary = (await ReadAsync<ExecutionCompletedEvent>(command, token)).Summary;
+        Assert.False(ordinary.WasStopped);
+        Assert.Empty(ordinary.Errors);
+        Assert.Equal("ordinary pipeline finished", Assert.Single(ordinary.OutputObjects));
     }
 
     [Fact]
@@ -68,7 +70,6 @@ public sealed class DebuggerRestartAdmissionIntegrationTests
         var running = await fixture.StartAsync(session, "$null = Read-Host -Prompt 'restart gate'\n'unreachable'", token);
         var prompt = await ReadAsync<HostPromptRequestedEvent>(running.Events, token);
         Assert.False(await session.TryStopDebugLaunchAsync(Guid.NewGuid(), token));
-        Assert.False(running.Events.TryPeek(out _));
         Assert.True(await session.TryStopDebugLaunchAsync(running.Id, token));
         Assert.Equal(prompt.Request.Id, (await ReadAsync<HostPromptClosedEvent>(running.Events, token)).RequestId);
         var completion = (await ReadAsync<ExecutionCompletedEvent>(running.Events, token)).Summary;

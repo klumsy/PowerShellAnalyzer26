@@ -117,10 +117,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
         var expectedDebugPath = request.ExpectedSavedFileText is null ? null : Path.GetFullPath(request.SourcePath!);
         if (request.DebugLaunchId is { } launchId &&
-            (launchId == Guid.Empty || expectedDebugPath is null || !request.StartInDebugger ||
+            (launchId == Guid.Empty || request.Kind != ExecutionKind.File || !request.StartInDebugger ||
+                (expectedDebugPath is null && request.FileTextOverride is null) ||
                 request.CursorTarget is not null || ownedInvocation is not null))
         {
-            throw new ArgumentException("A restartable launch ID requires a verified local saved-file debug execution.", nameof(request));
+            throw new ArgumentException("A restartable launch ID requires a verified local file or captured editor buffer.", nameof(request));
         }
 
         Task reservation;

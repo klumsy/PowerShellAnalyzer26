@@ -962,48 +962,47 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var debugSourcePath = GetExecutableSourcePath(document);
-        var launchText = document.Text;
-        var targets = GetDebugBreakpointTargets(runspace, document);
-        var savedEntry = cursor is null && !document.IsDirty && document.SourcePath is not null
-            ? new SavedDebugEntry(document, debugSourcePath, launchText, document.TextRevision, document.SourcePathRevision, stepAtEntry)
-            : null;
-        string? fileTextOverride = null;
-        if (string.IsNullOrWhiteSpace(document.SourcePath))
+        var entry = new DebugEntry(document, GetExecutableSourcePath(document), document.Text,
+            document.TextRevision, document.SourcePathRevision, stepAtEntry, GetDebugEntrySource(document));
+        var displayName = cursor is null ? $"Debug {document.DisplayTitle}" : $"Run to line {cursor.Line} in {document.DisplayTitle}";
+        if (entry.Source == DebugEntrySource.WorkingCopy)
         {
+            var intent = Interlocked.Increment(ref _sourceRunIntent);
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(debugSourcePath)!);
-                await File.WriteAllTextAsync(debugSourcePath, launchText).ConfigureAwait(false);
+                await Task.Run(async () =>
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(entry.Path)!);
+                    await File.WriteAllTextAsync(entry.Path, entry.Text).ConfigureAwait(false);
+                }).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 await ReportArtifactStatusAsync(runspace, $"Cannot prepare the debug script: {error.Message}").ConfigureAwait(false);
                 return;
             }
-        }
-        else if (document.IsDirty)
-        {
-            fileTextOverride = launchText;
+
+            Task? launch = null;
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (!_isDisposing && Interlocked.Read(ref _sourceRunIntent) == intent && !runspace.IsBusy &&
+                    ReferenceEquals(SelectedRunspace, runspace) && ReferenceEquals(SelectedDocument, document) &&
+                    IsRestartEntryCurrent(entry))
+                {
+                    launch = LaunchAsync();
+                }
+            });
+            if (launch is not null)
+            {
+                await launch.ConfigureAwait(false);
+            }
+            return;
         }
 
-        var escapedPath = debugSourcePath.Replace("'", "''", StringComparison.Ordinal);
-        var invocation = $"& '{escapedPath}'";
+        await LaunchAsync().ConfigureAwait(false);
 
-        await RunAgainstRunspaceAsync(
-            runspace,
-            new ExecutionRequest(
-                invocation,
-                ExecutionKind.File,
-                cursor is null ? $"Debug {document.DisplayTitle}" : $"Run to line {cursor.Line} in {document.DisplayTitle}",
-                debugSourcePath,
-                AddToHistory: true,
-                StartInDebugger: true,
-                FileTextOverride: fileTextOverride,
-                StepAtEntry: stepAtEntry,
-                LineBreakpointTargets: targets,
-                ExpectedSavedFileText: fileTextOverride is null && (document.SourcePath is not null || cursor is not null) ? launchText : null,
-                CursorTarget: cursor), savedDebugEntry: savedEntry).ConfigureAwait(false);
+        Task LaunchAsync() => RunAgainstRunspaceAsync(runspace, CreateDebugEntryRequest(runspace, entry, displayName, cursor),
+            debugEntry: cursor is null ? entry : null);
     }
 
     private async Task StartOrContinueDebugAsync()
@@ -1570,7 +1569,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null,
-        SavedDebugEntry? savedDebugEntry = null, PendingDebugRestart? restarting = null)
+        DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null)
     {
         Interlocked.Increment(ref _sourceRunIntent);
         if (runspace.IsUpdatingReloadedBreakpoints)
@@ -1590,7 +1589,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
             });
         }
-        var restartableDelivery = savedDebugEntry is null ? null : new RestartableDebugDelivery(savedDebugEntry, deliveryId);
+        var restartableDelivery = debugEntry is null ? null : new RestartableDebugDelivery(debugEntry, deliveryId);
         var reader = await runspace.Session.ExecuteAsync(
             request with { AllowHostInteraction = true, DebugLaunchId = restartableDelivery?.LaunchId },
             restarting?.Cancellation.Token ?? default)
@@ -3087,7 +3086,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         TrackDocumentBreakpoints(document);
         document.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.Text))
+            if (args.PropertyName is nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.SourcePath) or
+                nameof(DocumentTabViewModel.WorkingCopyPath) or nameof(DocumentTabViewModel.Text))
             {
                 OnRestartEntryChanged(document);
             }

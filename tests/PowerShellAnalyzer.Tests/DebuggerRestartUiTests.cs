@@ -19,6 +19,134 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerRestartUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RestartRelaunchesAnUnchangedDraftWithoutSavingIt(bool untitled, bool stepAtEntry)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-draft-restart-");
+        var savedPath = Path.Combine(directory.FullName, "draft.ps1");
+        var marker = Path.Combine(directory.FullName, "starts.txt");
+        var quotedMarker = marker.Replace("'", "''", StringComparison.Ordinal);
+        var diskText = $"[IO.File]::AppendAllText('{quotedMarker}', 'disk')";
+        var draftText = $$"""
+            [IO.File]::AppendAllLines('{{quotedMarker}}', [string[]]@($PSCommandPath))
+            Start-Sleep -Seconds 60
+            [IO.File]::AppendAllText('{{quotedMarker}}', 'tail')
+            """;
+        try
+        {
+            await File.WriteAllTextAsync(savedPath, diskText, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(directory.FullName);
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            var runspace = Assert.Single(vm.Runspaces);
+            if (!untitled)
+            {
+                await vm.OpenDocumentFromPathAsync(savedPath, token);
+            }
+            var entry = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+            Assert.Equal(untitled ? null : savedPath, entry.SourcePath);
+            entry.Text = draftText;
+            Assert.True(entry.IsDirty);
+            runspace.CommandText = "'Unsubmitted console draft'";
+            window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            PressKey(shell, stepAtEntry ? Key.F11 : Key.F5, stepAtEntry ? PhysicalKey.F11 : PhysicalKey.F5);
+            await UiTestHost.WaitForAsync(() => stepAtEntry ? runspace.IsDebuggerStopped : runspace.IsDebuggerRunning && File.Exists(marker));
+            var executedPath = untitled ? Assert.IsType<string>(entry.WorkingCopyPath) : savedPath;
+            var delivery = runspace.ExecutionDeliveryId;
+            var initialStopId = runspace.CurrentDebuggerStop?.StopId ?? 0;
+            if (stepAtEntry)
+            {
+                Assert.Equal((executedPath, 1), (runspace.CurrentDebuggerStop!.ScriptPath, runspace.CurrentDebuggerStop.Line));
+                Assert.False(File.Exists(marker));
+            }
+
+            await RestartByGestureAsync(shell, vm.RestartDebugCommand, RawInputModifiers.Control, token);
+            await UiTestHost.WaitForAsync(() => runspace.ExecutionDeliveryId > delivery && (stepAtEntry
+                ? runspace.CurrentDebuggerStop?.StopId > initialStopId
+                : runspace.IsDebuggerRunning && new FileInfo(marker).Length >= 2 * (executedPath.Length + 1)));
+
+            if (stepAtEntry)
+            {
+                Assert.Equal((executedPath, 1), (runspace.CurrentDebuggerStop!.ScriptPath, runspace.CurrentDebuggerStop.Line));
+                Assert.False(File.Exists(marker));
+                Assert.Equal(1, entry.CurrentExecutionLine);
+                if (!untitled)
+                {
+                    Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-restarted-dirty-editor.png", shell.ContentRoot)));
+                }
+                PressKey(shell, Key.F5, PhysicalKey.F5);
+                await UiTestHost.WaitForAsync(() => runspace.IsDebuggerRunning && File.Exists(marker));
+            }
+
+            await vm.StopCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            Assert.Equal(Enumerable.Repeat(executedPath, stepAtEntry ? 1 : 2), await File.ReadAllLinesAsync(marker, token));
+            Assert.Equal(diskText, await File.ReadAllTextAsync(savedPath, token));
+            Assert.Same(entry, vm.SelectedDocument);
+            Assert.True(entry.IsDirty);
+            Assert.Equal(draftText, entry.Text);
+            Assert.Equal("'Unsubmitted console draft'", runspace.CommandText);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DraftRestartWillNotRetireTheStopIfItsBufferOrWorkingCopyChanged(bool changeWorkingCopy)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-draft-restart-change-");
+        var marker = Path.Combine(directory.FullName, "should-not-run.txt");
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(directory.FullName);
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            var entry = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+            entry.Text = $"[IO.File]::WriteAllText('{marker.Replace("'", "''", StringComparison.Ordinal)}', 'executed')";
+            var original = entry.Text;
+            PressKey(shell, Key.F11, PhysicalKey.F11);
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && vm.RestartDebugCommand.CanExecute(null));
+            var stop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+            var delivery = runspace.ExecutionDeliveryId;
+            if (changeWorkingCopy)
+            {
+                var path = Assert.IsType<string>(entry.WorkingCopyPath);
+                var changed = "# Different working copy";
+                await File.WriteAllTextAsync(path, changed, token);
+                await RestartByGestureAsync(shell, vm.RestartDebugCommand, RawInputModifiers.Control, token);
+                Assert.Contains("private working copy changed", vm.StatusText, StringComparison.Ordinal);
+                Assert.Equal(changed, await File.ReadAllTextAsync(path, token));
+            }
+            else
+            {
+                entry.Text += "\n# changed during debug";
+                Assert.False(vm.RestartDebugCommand.CanExecute(null));
+                entry.Text = original;
+                Assert.False(vm.RestartDebugCommand.CanExecute(null));
+            }
+
+            Assert.True(runspace.IsDebuggerStopped);
+            Assert.Same(stop, runspace.CurrentDebuggerStop);
+            Assert.Equal(delivery, runspace.ExecutionDeliveryId);
+            Assert.Equal(original, entry.Text);
+            Assert.False(File.Exists(marker));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task RestartGestureStopsARunningSavedLaunchAndStartsThatEntryAgain()
     {
