@@ -22,6 +22,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         InitializeComponent();
         ConfigureOwnedHostPrompt();
         ConfigureOwnedLocalValue();
+        ConfigureOwnedWatchValue();
         ConfigureOwnedWatches();
         DataContextChanged += (_, _) => SetDebuggerOwner(DataContext as OwnedScriptDebuggerViewModel);
         Closed += (_, _) => SetDebuggerOwner(null);
@@ -75,6 +76,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         }
 
         SyncOwnedLocalValue();
+        SyncOwnedWatchValue();
         if (_debuggerOwner is not { } debugger || debugger.IsReviewingConditions == _showingReview)
         {
             return;

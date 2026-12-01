@@ -98,7 +98,12 @@ public partial class OwnedScriptDebuggerWindow
             return;
         }
 
-        if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None })
+        if (e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None } && OwnedDebugWatches.IsKeyboardFocusWithin &&
+            GetWatchValuePresentation(FocusManager?.GetFocusedElement() as Control ?? OwnedDebugWatches) is { } presentation)
+        {
+            e.Handled = ShowOwnedWatchValue(presentation);
+        }
+        else if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None })
         {
             e.Handled = true;
             StartWatchEdit();
@@ -174,6 +179,19 @@ public partial class OwnedScriptDebuggerWindow
             }
             else
             {
+                if (GetWatchValuePresentation(OwnedDebugWatches) is { } presentation)
+                {
+                    var menuOrigin = FocusManager?.GetFocusedElement();
+                    AddAction("View Captured Value", () => Dispatcher.UIThread.Post(() =>
+                    {
+                        var focus = FocusManager?.GetFocusedElement();
+                        if (grid.ContextMenu is null && (focus is null or TopLevel || grid.IsKeyboardFocusWithin ||
+                            ReferenceEquals(focus, menuOrigin)))
+                        {
+                            ShowOwnedWatchValue(presentation);
+                        }
+                    }, DispatcherPriority.Background));
+                }
                 AddAction("Edit Expression (F2)", () => Dispatcher.UIThread.Post(() =>
                 {
                     if (ReferenceEquals(_debuggerOwner, owner) && owner.IsWatchPaneOpen && ReferenceEquals(owner.SelectedWatch, item))

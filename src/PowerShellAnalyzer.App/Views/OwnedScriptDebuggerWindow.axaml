@@ -42,6 +42,27 @@
         </StackPanel>
       </StackPanel>
     </Flyout>
+    <Flyout x:Key="OwnedDebugWatchValueFlyout" Placement="TopEdgeAlignedRight">
+      <StackPanel x:DataType="vm:OwnedScriptDebuggerViewModel+WatchValueCapture" Width="320" Margin="8" Spacing="5">
+        <TextBlock x:Name="OwnedDebugWatchValueCaption" Text="{Binding Caption}" FontSize="14" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding Expression}" FontSize="12" TextWrapping="Wrap" MaxLines="2"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Expression}"/>
+        <TextBlock x:Name="OwnedDebugWatchValueSource" Text="{Binding Source}" IsVisible="{Binding HasSource}"
+                   FontSize="11" Foreground="#A2B5CC" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Source}"/>
+        <TextBox x:Name="OwnedDebugCapturedWatchValue" Classes="workbench-input" Padding="8,6"
+                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" Text="{Binding Text, Mode=OneWay}"
+                 AutomationProperties.Name="Captured watch text" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                 MinHeight="64" MaxHeight="150" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+        <TextBlock x:Name="OwnedDebugWatchValueNotice" Text="{Binding Notice}" IsVisible="{Binding HasNotice}"
+                   FontSize="11" Foreground="#F4C97A" TextWrapping="Wrap" MaxLines="3"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Notice}"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4">
+          <Button x:Name="OwnedDebugCopyWatchValue" Classes="compact" Content="Copy all" Click="OnCopyOwnedWatchValueClick"/>
+          <Button x:Name="OwnedDebugCloseWatchValue" Classes="compact" Content="Close" Click="OnCloseOwnedWatchValueClick"/>
+        </StackPanel>
+      </StackPanel>
+    </Flyout>
   </Window.Resources>
   <Window.Styles>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
@@ -434,7 +455,7 @@
                         ItemsSource="{Binding Watches}" SelectedItem="{Binding SelectedWatch, Mode=TwoWay}"
                         IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
                         CanUserSortColumns="False" AutomationProperties.Name="Private debugger watches"
-                        AutomationProperties.HelpText="F2 edits the expression. Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
+                        AutomationProperties.HelpText="Enter shows the captured value. F2 edits the expression. Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
                 <DataGrid.Columns>
                   <DataGridTemplateColumn Header="" Width="22">
                     <DataGridTemplateColumn.CellTemplate>

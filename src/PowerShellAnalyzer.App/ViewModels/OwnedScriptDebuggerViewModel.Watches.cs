@@ -303,6 +303,14 @@ public sealed partial class OwnedScriptDebuggerViewModel
         (SelectedFrame ?? ActiveFrame) is { HasVerifiedLocalScope: true } frame && frame.StopId == StopId && _invocation is { } invocation
             ? new(invocation, frame, _watchFrameRevision) : null;
 
+    private WatchRow? SelectedWatchForCapture => !_closing && IsWatchPaneOpen && !IsEditingWatch &&
+        SelectedWatch is { } row && Watches.Contains(row) ? row : null;
+
+    internal WatchValueCapture? CaptureSelectedWatchValue() => SelectedWatchForCapture?.CaptureValue(_watchFrameRevision);
+
+    internal bool OwnsWatchValueCapture(WatchValueCapture capture) => ReferenceEquals(SelectedWatchForCapture, capture.Row) &&
+        capture.FrameRevision == _watchFrameRevision && capture.DisplayRevision == capture.Row.DisplayRevision;
+
     private void NotifyWatchActions()
     {
         OnPropertyChanged(nameof(IsEditingWatch));
@@ -315,6 +323,13 @@ public sealed partial class OwnedScriptDebuggerViewModel
     }
 
     private readonly record struct WatchContext(IOwnedScriptDebugInvocation Invocation, Frame Frame, long Revision);
+
+    internal sealed record WatchValueCapture(WatchRow Row, long FrameRevision, long DisplayRevision,
+        string Caption, string Expression, string? Source, string Text, string? Notice)
+    {
+        public bool HasSource => !string.IsNullOrEmpty(Source);
+        public bool HasNotice => !string.IsNullOrEmpty(Notice);
+    }
 
     public sealed class WatchRow(string expression) : ViewModelBase
     {
@@ -333,6 +348,17 @@ public sealed partial class OwnedScriptDebuggerViewModel
             ? $"Last value from {_captureFrame}: {_lastCapture}\n{_state}: {_message}"
             : _currentCapture is not null ? $"{_state}, {_captureFrame}: {Value}" : $"{_state}: {Value}";
         internal long Version { get; set; }
+        internal long DisplayRevision { get; private set; }
+
+        internal WatchValueCapture? CaptureValue(long frameRevision) => _currentCapture is { } current
+            ? new(this, frameRevision, DisplayRevision, "Captured Watch Value", Expression, $"{_state} in {_captureFrame}", current, null)
+            : IsPinned && _lastCapture is { } last
+                ? new(this, frameRevision, DisplayRevision, "Last Captured Watch Value", Expression,
+                    $"Retained from {_captureFrame}", last, _message is { Length: > 0 } ? $"{_state}: {_message}" : _state)
+                : _message is { Length: > 0 } message
+                    ? new(this, frameRevision, DisplayRevision, _state == "Error" ? "Watch Error" : "Watch Details",
+                        Expression, null, message, null)
+                    : null;
 
         internal void ReplaceExpression(string expression)
         {
@@ -363,12 +389,13 @@ public sealed partial class OwnedScriptDebuggerViewModel
         internal void TogglePin()
         {
             IsPinned = !IsPinned;
-            OnPropertyChanged(nameof(IsPinned));
             NotifyDisplay();
+            OnPropertyChanged(nameof(IsPinned));
         }
 
         private void NotifyDisplay()
         {
+            ++DisplayRevision;
             OnPropertyChanged(nameof(State));
             OnPropertyChanged(nameof(Value));
             OnPropertyChanged(nameof(ValuePreview));
