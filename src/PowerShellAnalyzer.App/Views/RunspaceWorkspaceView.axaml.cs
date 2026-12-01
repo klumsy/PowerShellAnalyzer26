@@ -38,6 +38,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
         ConfigureResultSortHeaders();
         ConfigureResultGroupFocus();
+        ConfigureResultGroupDrag();
         ResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         ConfigureProviderRowActions(ProviderTreeGrid);
@@ -178,6 +179,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
         _resultHeaderFocusRequest++;
         _groupChildRevealRequest++;
+        EndResultGroupDrag();
         ResultSortKeysButton.Flyout?.Hide();
         ResultGroupKeysButton.Flyout?.Hide();
         InvalidateResultRowActions();
@@ -209,6 +211,12 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults)
+            or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.AuthoredResultGroupKeys))
+        {
+            EndResultGroupDrag();
+        }
+
         if (e.PropertyName == nameof(RunspaceTabViewModel.PendingHostPrompt))
         {
             SyncHostPrompt(focusNewRequest: true);

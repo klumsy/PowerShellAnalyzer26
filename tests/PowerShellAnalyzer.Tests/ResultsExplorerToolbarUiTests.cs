@@ -108,7 +108,7 @@ public sealed class ResultsExplorerToolbarUiTests
             var sortField = ShownLabel(sort, GroupColumn)!;
             Assert.True(Assert.Single(groupField.TextLayout.TextLines).HasCollapsed);
             Assert.True(Assert.Single(sortField.TextLayout.TextLines).HasCollapsed);
-            Assert.Equal($"Group by: {GroupColumn}", ToolTip.GetTip(group));
+            Assert.Equal($"Group by: {GroupColumn}. Drag a column here to make it first.", ToolTip.GetTip(group));
             Assert.Equal($"Sort by: {GroupColumn}", ToolTip.GetTip(sort));
         }
         if (compact)
