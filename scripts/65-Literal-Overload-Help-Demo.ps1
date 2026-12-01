@@ -11,3 +11,12 @@
 #region @2  Start a briefing label
 [System.Text.StringBuilder]::new('North Quay').ToString()
 #endregion
+
+# Try method help before running this region. Place the caret just after the
+# opening parenthesis of Append and press Ctrl+Shift+Space. The card can use
+# the adjacent declaration without constructing the StringBuilder.
+#region @3  Help for a new draft variable
+$psaRelayLabel = [System.Text.StringBuilder]::new('Relay')
+$null = $psaRelayLabel.Append(' North')
+$psaRelayLabel.ToString()
+#endregion

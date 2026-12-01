@@ -8,7 +8,7 @@ using PowerShellAnalyzer.Application.Models;
 namespace PowerShellAnalyzer.PowerShell;
 
 internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, string Name, int OpenEnd, int ArgumentIndex,
-    string SourceText, Type?[] LiteralArgumentTypes)
+    string SourceText, Type?[] LiteralArgumentTypes, DraftMethodReceiver? DraftReceiver)
 {
     private const int MaxLiteralArguments = 64;
     private static readonly Regex InstanceCall = new(
@@ -20,7 +20,8 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
     internal static bool MayContainInvocation(string source) => source.Contains('(') &&
         (source.Contains("::", StringComparison.Ordinal) || InstanceCall.IsMatch(source));
 
-    internal static MethodSignatureContext? Find(string source, int caret, ScriptBlockAst ast, Token[] tokens, ParseError[] errors)
+    internal static MethodSignatureContext? Find(string source, int caret, ScriptBlockAst ast, Token[] tokens, ParseError[] errors,
+        bool includeDraft)
     {
         if (source.Length > 131_072 || !source.Contains('(') ||
             (!source.Contains('.') && !source.Contains("::", StringComparison.Ordinal)) ||
@@ -51,7 +52,8 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
                             error.Extent.StartOffset < argument.Extent.EndOffset &&
                             error.Extent.EndOffset > argument.Extent.StartOffset)
                             ? GetLiteralType(argument) : null).ToArray() ?? [];
-                return new(call, name, tokens[openIndex].Extent.EndOffset, index, source, literals);
+                var draft = includeDraft && name.Length > 0 ? DraftMethodReceiver.Find(call, errors) : null;
+                return new(call, name, tokens[openIndex].Extent.EndOffset, index, source, literals, draft);
             }
         }
 
@@ -117,7 +119,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
 
     internal CommandSignatureHelp? Project(ReadVariable read, CommandSignatureSource source)
     {
-        if (Name.Length == 0 || ResolveReceiver(Call.Expression, read, Call.Static, SourceText) is not { } receiver ||
+        if (Name.Length == 0 || SelectReceiver(read, ref source) is not { } receiver ||
             receiver.Type.GetType() != typeof(string).GetType())
         {
             return null;
@@ -223,6 +225,39 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             InvocationNameEndOffset = OpenEnd
         };
     }
+
+    private Receiver? SelectReceiver(ReadVariable read, ref CommandSignatureSource source)
+    {
+        if (DraftReceiver?.DeclaredType is { } declared && ResolveType(declared) is { } type && SupportsDraftReceiver(type))
+        {
+            source = CommandSignatureSource.EditorDraft;
+            return new(type);
+        }
+
+        if (ResolveReceiver(Call.Expression, read, Call.Static, SourceText) is { } live)
+        {
+            return live;
+        }
+
+        if (DraftReceiver?.Initializer is { } initializer &&
+            ResolveReceiver(initializer, IgnoreVariables, false, SourceText) is { } draft && SupportsDraftReceiver(draft.Type))
+        {
+            source = CommandSignatureSource.EditorDraft;
+            return draft;
+        }
+
+        return null;
+
+        static bool IgnoreVariables(VariablePath _, out object? value)
+        {
+            value = null;
+            return false;
+        }
+    }
+
+    private static bool SupportsDraftReceiver(Type type) => type.GetType() == typeof(string).GetType() &&
+        type != typeof(void) && !type.IsByRef && !type.IsByRefLike && !type.IsPointer && !type.ContainsGenericParameters &&
+        Nullable.GetUnderlyingType(type) is null;
 
     private (int MissingCapacity, int NegativeMatches, int NegativeExact, int Arity) RankOverload(
         ParameterInfo[] parameters, bool variadic, int argumentCount)

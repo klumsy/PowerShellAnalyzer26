@@ -136,6 +136,56 @@ public sealed class MethodSignatureHelpIntegrationTests
         await RunAsync(session, "if ($global:signatureHits -ne 0) { throw 'Signature evaluated a receiver or argument' }");
     }
 
+    [Theory]
+    [InlineData("$builder = [System.Text.StringBuilder]::new($($global:signatureHits++; 'demo'))\n$builder.Append(<caret>", "Append", "System.Text.StringBuilder")]
+    [InlineData("$text = 'North Quay'; $text.Substring(<caret>1)", "Substring", "string")]
+    [InlineData("[string]$text = $(throw 'must not evaluate')\n($text).Substring(1, <caret>)", "Substring", "string")]
+    [InlineData("param([string]$text)\n$text.Substring(<caret>)", "Substring", "string")]
+    [InlineData("function Read-Relay([string]$text) { $result = $text.Substring(<caret>) }", "Substring", "string")]
+    [InlineData("function Read-Relay { param([Parameter(Mandatory)][string]$text) $text.Substring(<caret>) }", "Substring", "string")]
+    public async Task EditorDescribesDirectDraftReceiversWithoutEvaluatingTheirDefinitions(string marked, string member, string type)
+    {
+        await using var session = new PowerShellSession("method-signature-draft-receiver");
+        await RunAsync(session, "$global:signatureHits = 0");
+        var caret = marked.IndexOf("<caret>", StringComparison.Ordinal);
+        var draft = marked.Replace("<caret>", string.Empty, StringComparison.Ordinal);
+        var help = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(draft, caret, Token));
+        Assert.Equal((member, type, CommandSignatureSource.EditorDraft), (help.CommandName, help.ModuleName, help.Source));
+        Assert.True(help.IsDotNetMethod);
+        Assert.Null(await session.GetCommandSignatureHelpAsync(draft, caret, Token));
+        await RunAsync(session, "if ($global:signatureHits -ne 0) { throw 'Draft initializer was evaluated' }");
+    }
+
+    [Fact]
+    public async Task DraftReceiversDoNotBorrowFromAnotherScopeBranchOrAnInterveningCommand()
+    {
+        await using var session = new PowerShellSession("method-signature-draft-scope");
+        await RunAsync(session, "$global:liveReceiver = 'stored'; $global:probe = 0");
+        const string explicitType = "[System.Text.StringBuilder]$liveReceiver = $null; $liveReceiver.Append(";
+        var help = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(explicitType, explicitType.Length, Token));
+        Assert.Equal(CommandSignatureSource.EditorDraft, help.Source);
+        const string literalWithoutConstraint = "$liveReceiver = [System.Text.StringBuilder]::new(); $liveReceiver.Substring(";
+        var live = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(
+            literalWithoutConstraint, literalWithoutConstraint.Length, Token));
+        Assert.Equal(CommandSignatureSource.Runspace, live.Source);
+        foreach (var draft in new[]
+        {
+            "$target.Substring(<caret>); $target = 'later'",
+            "if ($true) { $target = 'conditional' }; $target.Substring(<caret>)",
+            "$target = 'outer'; function Invoke-Scope { $target.Substring(<caret>) }",
+            "$target = 'prior'; Set-Variable target 18; $target.Substring(<caret>)",
+            "$target = 'prior'; & { $target.Substring(<caret>) }",
+            "$target = $( $global:probe++; 'computed' ); $target.Substring(<caret>)",
+            "function Invoke-Scope { process { $target = 'text'; $target.Substring(<caret>) } }",
+        })
+        {
+            var caret = draft.IndexOf("<caret>", StringComparison.Ordinal);
+            Assert.Null(await session.GetEditorCommandSignatureHelpAsync(
+                draft.Replace("<caret>", string.Empty, StringComparison.Ordinal), caret, Token));
+        }
+        await RunAsync(session, "if ($global:probe -ne 0) { throw 'A draft expression was evaluated' }");
+    }
+
     [Fact]
     public async Task ACommandInsideAnArgumentKeepsItsOwnSignature()
     {

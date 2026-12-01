@@ -129,7 +129,7 @@ public partial class DocumentEditorView
         window.DataContextChanged += CancelOnDeactivated;
         try
         {
-            var help = await _methodOpeningSignature.QueryAsync(runspace.Session, text, caret, stop: null);
+            var help = await _methodOpeningSignature.QueryAsync(runspace.Session, text, caret, stop: null, editorDraft: true);
             if (help is null || !Editor.TextArea.IsFocused || !Editor.TextArea.Selection.IsEmpty || !IsEffectivelyVisible ||
                 !ReferenceEquals(DataContext, document) || !ReferenceEquals(Editor.Document, buffer) ||
                 !ReferenceEquals(buffer.Version, version) || Editor.CaretOffset != caret ||

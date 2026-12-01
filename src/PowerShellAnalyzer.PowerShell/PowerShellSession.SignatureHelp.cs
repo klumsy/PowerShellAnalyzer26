@@ -30,6 +30,10 @@ public sealed partial class PowerShellSession
         ? GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: false, cancellationToken, openingOnly: true)
         : GetPausedSignatureHelpAsync(stop, scriptText, cursorIndex, openingOnly: true, cancellationToken);
 
+    public Task<CommandSignatureHelp?> GetEditorMethodOpeningSignatureHelpAsync(
+        string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
+        GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: true, cancellationToken, openingOnly: true);
+
     private async Task<CommandSignatureHelp?> GetPausedSignatureHelpAsync(
         DebugStopInfo stop, string scriptText, int cursorIndex, bool openingOnly, CancellationToken cancellationToken)
     {

@@ -55,7 +55,8 @@ public sealed class CommandSignatureViewModel : ViewModelBase
                     _ => string.Empty
                 };
                 var kind = IsDotNetMethod ? ".NET" : "PowerShell";
-                return $"{kind} method | {_help.ModuleName}{suffix}";
+                var prefix = _help.Source == CommandSignatureSource.EditorDraft ? "Editor draft | " : string.Empty;
+                return $"{prefix}{kind} method | {_help.ModuleName}{suffix}";
             }
             if (_help.Source == CommandSignatureSource.EditorDraft)
             {

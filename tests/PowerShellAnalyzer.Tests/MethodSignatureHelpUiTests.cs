@@ -16,6 +16,48 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class MethodSignatureHelpUiTests
 {
     [AvaloniaTheory]
+    [InlineData(700)]
+    [InlineData(960)]
+    public async Task EditorMethodOpeningAndRefreshUseTheUnexecutedDraftDeclaration(int width)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = width;
+        window.Height = 680;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        const string head = """
+            #region @1  Build a station label
+            $psaDraftBuilder = [System.Text.StringBuilder]::new('Relay')
+            $psaDraftBuilder.Append
+            """;
+        const string suffix = ") | Out-Null # keep\n#endregion";
+        editor.Text = head + suffix;
+        editor.CaretOffset = head.Length;
+        Assert.True(view.FocusEditor());
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => Model() is { CommandName: "Append", IsRefreshing: false } signature &&
+            signature.Origin == "Editor draft | .NET method | System.Text.StringBuilder");
+        var card = Assert.IsType<CommandSignatureCard>(Card());
+        window.KeyTextInput("' North'");
+        await UiTestHost.WaitForAsync(() => Model() is { IsRefreshing: false, ActiveParameter.TypeName: "string" });
+        Assert.Same(card, Card());
+        Assert.Equal((head + "(' North'" + suffix, head.Length + "(' North'".Length), (editor.Text, editor.CaretOffset));
+        Assert.True(view.IsEditorFocused);
+        var origin = card.TranslatePoint(default, view)!.Value;
+        Assert.InRange(origin.X + card.Bounds.Width, 0, view.Bounds.Width + 1);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"editor-draft-method-help-{width}.png", shell.ContentRoot)));
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.Null(Card());
+
+        CommandSignatureCard? Card() => view.GetVisualDescendants().OfType<CommandSignatureCard>().FirstOrDefault();
+        CommandSignatureViewModel? Model() => Card()?.DataContext as CommandSignatureViewModel;
+    }
+
+    [AvaloniaTheory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task TypedLiteralsRefreshTheOverloadInPlaceWithoutSubmitting(bool editorSurface)

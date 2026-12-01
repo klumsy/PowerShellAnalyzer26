@@ -270,7 +270,7 @@ public sealed class LiveEditorSignatureHelpUiTests
                 Queue(text, caret, token),
             nameof(IPowerShellSession.GetEditorCommandSignatureHelpAsync) when arguments is [WorkspaceSignatureHelpRequest request, CancellationToken token] =>
                 Queue(request.Caller.Text, request.CaretOffset, token),
-            nameof(IPowerShellSession.GetMethodOpeningSignatureHelpAsync) when arguments is [string text, int caret, null, CancellationToken token] =>
+            nameof(IPowerShellSession.GetEditorMethodOpeningSignatureHelpAsync) when arguments is [string text, int caret, CancellationToken token] =>
                 Queue(text, caret, token),
             _ => throw new NotSupportedException(method?.Name)
         };

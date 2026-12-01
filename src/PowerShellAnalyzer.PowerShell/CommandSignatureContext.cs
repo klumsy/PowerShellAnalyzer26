@@ -96,7 +96,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
             return default;
         }
 
-        var method = MethodSignatureContext.Find(source, caret, script, tokens, errors);
+        var method = MethodSignatureContext.Find(source, caret, script, tokens, errors, includeDraft);
         if (openingOnly)
         {
             return method?.OpenEnd == caret ? (method, null) : default;
