@@ -935,6 +935,27 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Contains($"Source: {files.Path}", copiedFrame);
         Assert.Contains("Line: 8", copiedFrame);
         Assert.Equal(stopped, debugger.StopId);
+        var name = UiTestHost.FindRequiredDescendant<TextBlock>(activeRow!, "OwnedFrameName");
+        var stackLocation = UiTestHost.FindRequiredDescendant<TextBlock>(activeRow!, "OwnedFrameSource");
+        var badge = UiTestHost.FindRequiredDescendant<Border>(activeRow!, "OwnedFrameExecutionBadge");
+        Assert.True(badge.IsEffectivelyVisible);
+        Assert.Equal($"#{active.Index} Invoke-PsaOwnedLeaf", name.Text);
+        Assert.Equal($"{Path.GetFileName(files.Path)}:3", stackLocation.Text);
+        var nameBounds = new Rect(name.TranslatePoint(default, window)!.Value, name.Bounds.Size);
+        var sourceBounds = new Rect(stackLocation.TranslatePoint(default, window)!.Value, stackLocation.Bounds.Size);
+        Assert.True(nameBounds.Bottom <= sourceBounds.Top);
+
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        var trace = await window.Clipboard!.TryGetTextAsync();
+        Assert.StartsWith($"Execution{Environment.NewLine}Frame: #{active.Index} Invoke-PsaOwnedLeaf", trace);
+        Assert.Contains($"Caller{Environment.NewLine}Frame: #{caller.Index} Invoke-PsaOwnedCaller", trace);
+        Assert.Equal(debugger.Frames.Count, trace!.Split(Environment.NewLine).Count(line => line.StartsWith("Frame: #", StringComparison.Ordinal)));
+        Assert.Same(caller, debugger.SelectedFrame);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.True(source.TextArea.IsFocused);
+        Assert.Same(caller.Excerpt, source.Excerpt);
+        Assert.Equal(caller.Column, source.TextArea.Caret.Column);
+        Assert.Equal(stopped, debugger.StopId);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-captured-source-caller-640x480.png", shell.ContentRoot)));
 
         var output = window.FindControl<TextBox>("OwnedDebugOutput")!;

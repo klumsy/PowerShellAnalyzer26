@@ -76,8 +76,24 @@ public sealed partial class OwnedScriptDebuggerViewModel
         OnPropertyChanged(nameof(CanViewLocalValue));
     }
 
-    internal string? CopyFrameDetails(Frame frame) => CanResume && ReferenceEquals(SelectedFrame, frame) &&
-        frame.StopId == StopId && Frames.Any(row => ReferenceEquals(row, frame)) ? FormatFrameDetails(frame) : null;
+    internal bool OwnsCapturedFrame(Frame frame) => CanResume && PendingHostPrompt is null &&
+        frame.StopId == StopId && Frames.Any(row => ReferenceEquals(row, frame));
+
+    internal string? CopyFrameDetails(Frame frame) => ReferenceEquals(SelectedFrame, frame) && OwnsCapturedFrame(frame)
+        ? FormatFrameDetails(frame) : null;
+
+    internal string? CopyPointedFrameDetails(Frame frame) => OwnsCapturedFrame(frame) ? FormatFrameDetails(frame) : null;
+
+    internal string? CopyCapturedCallStack(IReadOnlyList<Frame> frames, long stopId)
+    {
+        if (!CanResume || PendingHostPrompt is not null || StopId != stopId || !ReferenceEquals(Frames, frames) || frames.Count == 0)
+        {
+            return null;
+        }
+
+        return string.Join(Environment.NewLine + Environment.NewLine,
+            frames.Select(frame => (frame.IsActive ? "Execution" : "Caller") + Environment.NewLine + FormatFrameDetails(frame)));
+    }
 
     internal string? CopyLocalDetails(Local local)
     {
@@ -114,8 +130,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private static string FormatFrameDetails(Frame frame)
     {
-        var function = frame.IsActive && frame.Name.StartsWith("> ", StringComparison.Ordinal) ? frame.Name[2..] : frame.Name;
-        return string.Join(Environment.NewLine, $"Frame: #{frame.Index} {(function.Length == 0 ? "<script>" : function)}",
+        return string.Join(Environment.NewLine, $"Frame: {frame.FrameLabel}",
             $"Source: {(string.IsNullOrEmpty(frame.SourcePath) ? "unavailable" : frame.SourcePath)}",
             frame.Line > 0 ? $"Line: {frame.Line}" : "Line: unavailable",
             frame.Column > 0 ? $"Column: {frame.Column}" : "Column: unavailable", $"Stop: {frame.StopId}");

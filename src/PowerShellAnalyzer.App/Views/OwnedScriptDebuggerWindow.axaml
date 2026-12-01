@@ -354,15 +354,24 @@
                       ItemsSource="{Binding Frames}" SelectedItem="{Binding SelectedFrame, Mode=OneWay}"
                       SelectionChanged="OnFrameSelectionChanged"
                       SelectionMode="Single" IsReadOnly="True" AutoGenerateColumns="False" ClipboardCopyMode="None"
+                      HeadersVisibility="None" RowHeight="32" HorizontalScrollBarVisibility="Disabled"
                       CanUserSortColumns="False" AutomationProperties.Name="Captured call stack"
-                      AutomationProperties.HelpText="Select a row to inspect its captured source and locals without changing execution. Press Ctrl or Command+C to copy its details.">
+                      AutomationProperties.HelpText="Enter shows the selected frame's captured source. Shift+F10 opens source and copy actions. Selection does not change execution.">
               <DataGrid.Columns>
-                <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Frame" Header="Frame" Width="1.25*" Binding="{Binding Name}"/>
-                <DataGridTemplateColumn Header="Location" Width="*">
+                <DataGridTemplateColumn Width="*">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+Frame">
-                      <TextBlock Text="{Binding Location}" TextTrimming="LeadingCharacterEllipsis" Margin="6,0"
-                                 VerticalAlignment="Center" ToolTip.Tip="{Binding Location}"/>
+                      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="5" Margin="6,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="OwnedFrameName" Text="{Binding FrameLabel}" TextTrimming="CharacterEllipsis"
+                                   FontWeight="SemiBold" ToolTip.Tip="{Binding FrameLabel}"/>
+                        <Border Grid.Column="1" x:Name="OwnedFrameExecutionBadge" IsVisible="{Binding IsActive}"
+                                Background="#234736" CornerRadius="2" Padding="4,0" VerticalAlignment="Center">
+                          <TextBlock Text="Execution" Foreground="#B9E4CB" FontSize="10"/>
+                        </Border>
+                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" x:Name="OwnedFrameSource" Text="{Binding SourceLabel}"
+                                   TextTrimming="LeadingCharacterEllipsis" FontSize="10.5" Foreground="#BBC9DA"
+                                   ToolTip.Tip="{Binding SourceTip}"/>
+                      </Grid>
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

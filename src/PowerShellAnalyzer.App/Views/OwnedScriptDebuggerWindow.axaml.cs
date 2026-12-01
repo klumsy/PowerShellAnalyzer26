@@ -24,6 +24,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         ConfigureOwnedLocalValue();
         ConfigureOwnedWatchValue();
         ConfigureOwnedWatches();
+        ConfigureOwnedCallStack();
         DataContextChanged += (_, _) => SetDebuggerOwner(DataContext as OwnedScriptDebuggerViewModel);
         Closed += (_, _) => SetDebuggerOwner(null);
         Activated += (_, _) => RetryReviewFocus();
@@ -77,6 +78,7 @@ public partial class OwnedScriptDebuggerWindow : Window
 
         SyncOwnedLocalValue();
         SyncOwnedWatchValue();
+        SyncOwnedFrameMenu();
         if (_debuggerOwner is not { } debugger || debugger.IsReviewingConditions == _showingReview)
         {
             return;

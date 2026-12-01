@@ -680,7 +680,14 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     }
 
     public sealed record Frame(long StopId, int Index, string Name, string Location, bool IsActive, OwnedSourceExcerpt? Excerpt,
-        IReadOnlyList<Local> Locals, bool HasVerifiedLocalScope, string? SourcePath, int Line, int Column);
+        IReadOnlyList<Local> Locals, bool HasVerifiedLocalScope, string? SourcePath, int Line, int Column)
+    {
+        public string FunctionName => IsActive && Name.StartsWith("> ", StringComparison.Ordinal) ? Name[2..] : Name;
+        public string FrameLabel => $"#{Index} {(FunctionName.Length == 0 ? "<script>" : FunctionName)}";
+        public string SourceLabel => SourcePath is { Length: > 0 } path && Line > 0 ? $"{Path.GetFileName(path)}:{Line}" : "No source";
+        public string SourceTip => SourcePath is { Length: > 0 } path && Line > 0 && Column > 0
+            ? $"{path}:{Line}:{Column}" : SourcePath ?? "No captured file";
+    }
     public sealed record Local(string Name, string Value, string Type)
     {
         public DebugVariableChange? Change { get; init; }
