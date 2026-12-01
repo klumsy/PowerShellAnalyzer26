@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -292,7 +293,8 @@ public sealed class PausedEditorCompletionIntegrationTests
         Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, draft, caret + 4, token));
         var witness = await CompleteExecutionAsync(await session.ExecuteAsync(new ExecutionRequest(
             "$global:psaMapExpressionCalls; $global:psaMapComparer.Calls; $global:psaMapExpansionInputs"), token), token);
-        Assert.Equal(supported ? [0, 0, "${__psaStoredCompletionReceiver}.InnerF"] : [0, 0], witness.OutputObjects);
+        Assert.Equal(supported ? [0, 0, "${__psaStoredCompletionReceiver}.InnerF"] : [0, 0],
+            witness.OutputObjects.Select(static value => value is PSObject wrapped ? wrapped.BaseObject : value));
     }
 
     private static CancellationTokenSource CreateTimeout()
