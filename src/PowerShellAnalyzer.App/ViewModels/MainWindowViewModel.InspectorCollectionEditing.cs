@@ -1,3 +1,4 @@
+using System.Collections;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -68,10 +69,18 @@ public sealed partial class MainWindowViewModel
         var member = context.Entry.Name;
         var previous = context.Authority.SummaryEntries.FirstOrDefault(entry => entry.Name == member && entry.CanEditCollection);
         var confirmed = updated.SummaryEntries.FirstOrDefault(entry => entry.Name == member && entry.CanEditCollection);
-        var resultsEdit = previous?.RawValue is { } oldValue && confirmed?.RawValue is Array replacement &&
-            result.ConfirmedItems is { } values && values.Count == replacement.Length
-            ? new ResultHierarchyArrayEdit(context.Target.RawValue, member, oldValue, replacement, values)
-            : null;
+        IResultHierarchyCollectionEdit? resultsEdit = null;
+        if (previous?.RawValue is { } oldValue && result.ConfirmedItems is { } values)
+        {
+            resultsEdit = confirmed?.RawValue switch
+            {
+                Array replacement when values.Count == replacement.Length =>
+                    new ResultHierarchyArrayEdit(context.Target.RawValue, member, oldValue, replacement, values),
+                IDictionary replacement when result.ConfirmedKeys is { } keys && keys.Count == values.Count =>
+                    new ResultHierarchyDictionaryEdit(context.Target.RawValue, member, oldValue, replacement, keys, values),
+                _ => null
+            };
+        }
 
         await _uiDispatcher.InvokeAsync(() =>
         {
@@ -90,7 +99,7 @@ public sealed partial class MainWindowViewModel
             }
             if (resultsEdit is not null)
             {
-                RefreshResultsAfterArrayEdit(runspace, history, resultsEdit);
+                RefreshResultsAfterCollectionEdit(runspace, history, resultsEdit);
             }
         });
         return null;

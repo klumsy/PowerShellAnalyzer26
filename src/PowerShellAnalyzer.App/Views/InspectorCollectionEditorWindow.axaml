@@ -65,8 +65,8 @@
           <TextBlock Text="Staged items" Margin="10,8,10,7" FontWeight="SemiBold"/>
           <Border Grid.Row="1" Background="#1B2635" Padding="8,4">
             <Grid ColumnDefinitions="54,54,*" ColumnSpacing="4">
-              <TextBlock Text="SLOT" Classes="collection-caption"/>
-              <TextBlock Grid.Column="1" Text="SOURCE" Classes="collection-caption"
+              <TextBlock x:Name="CollectionSlotHeading" Text="SLOT" Classes="collection-caption"/>
+              <TextBlock x:Name="CollectionSourceHeading" Grid.Column="1" Text="SOURCE" Classes="collection-caption"
                          ToolTip.Tip="The original slot before any moves."/>
               <TextBlock Grid.Column="2" Text="VALUE" Classes="collection-caption"/>
             </Grid>
@@ -79,8 +79,12 @@
               <ListBox.ItemTemplate>
                 <DataTemplate>
                   <Grid ColumnDefinitions="54,54,*" ColumnSpacing="4" x:CompileBindings="False">
-                    <TextBlock Text="{Binding PositionLabel}" Foreground="{StaticResource CollectionAccent}"/>
-                    <TextBlock Grid.Column="1" Text="{Binding SourceLabel}" Foreground="{StaticResource CollectionMuted}"/>
+                    <TextBlock Text="{Binding PositionLabel}" Foreground="{StaticResource CollectionAccent}"
+                               IsVisible="{Binding IsArraySlot}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding SourceLabel}" Foreground="{StaticResource CollectionMuted}"
+                               IsVisible="{Binding IsArraySlot}"/>
+                    <TextBlock Grid.ColumnSpan="2" Text="{Binding KeyLabel}" Foreground="{StaticResource CollectionAccent}"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding KeyLabel}" IsVisible="{Binding HasKey}"/>
                     <TextBlock Grid.Column="2" Text="{Binding Preview}" TextTrimming="CharacterEllipsis"/>
                   </Grid>
                 </DataTemplate>
@@ -90,7 +94,8 @@
                        Text="This array has no items." Foreground="{StaticResource CollectionMuted}"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Grid>
-          <Border Grid.Row="3" Padding="8,6" BorderThickness="0,1,0,0" BorderBrush="{StaticResource CollectionRule}">
+          <Border x:Name="CollectionMoveBar" Grid.Row="3" Padding="8,6" BorderThickness="0,1,0,0"
+                  BorderBrush="{StaticResource CollectionRule}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Button x:Name="CollectionMoveUp" Classes="workbench toolbar" Content="Move Up" TabIndex="1"
                       AutomationProperties.AutomationId="CollectionMoveUp" AutomationProperties.Name="Move item up"
@@ -106,10 +111,11 @@
       <Border Grid.Column="1" Background="{StaticResource CollectionPanel}" BorderBrush="{StaticResource CollectionRule}"
               BorderThickness="1" CornerRadius="6" Padding="10,8">
         <Grid RowDefinitions="Auto,*" RowSpacing="8">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
             <TextBlock Text="Item value" FontWeight="SemiBold" VerticalAlignment="Center"/>
             <TextBlock x:Name="CollectionSelectedIdentity" Grid.Column="1" FontSize="11"
                        Foreground="{StaticResource CollectionAccent}" VerticalAlignment="Center"
+                       HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
                        AutomationProperties.AutomationId="CollectionSelectedIdentity"/>
           </Grid>
           <TextBlock x:Name="CollectionNoSelection" Grid.Row="1" Text="Select an item to edit its value."
@@ -141,7 +147,7 @@
     </Border>
 
     <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-      <TextBlock Text="Alt+Up/Down move   Cmd/Ctrl+Enter apply   Esc cancel" FontSize="10.5"
+      <TextBlock x:Name="CollectionShortcuts" Text="Alt+Up/Down move   Cmd/Ctrl+Enter apply   Esc cancel" FontSize="10.5"
                  Foreground="{StaticResource CollectionMuted}" VerticalAlignment="Center"/>
       <Button x:Name="CollectionCancel" Grid.Column="1" Classes="workbench" Content="Cancel" MinWidth="74" TabIndex="5"
               HorizontalContentAlignment="Center" AutomationProperties.AutomationId="CollectionCancel"

@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
 using PowerShellAnalyzer.Application.Abstractions;
@@ -21,6 +22,121 @@ public sealed class InspectorCollectionEditIntegrationTests
         $global:psaCollectionSelected
         $global:psaCollectionSibling
         """;
+
+    [Theory]
+    [InlineData("Dictionary")]
+    [InlineData("OrderedDictionary")]
+    public async Task NamedCollectionValuesKeepExactKeysComparerAndTheUneditedAlias(string kind)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-map");
+        var output = await RunAsync(session, $$"""
+            $map = [System.Collections.Generic.{{kind}}[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+            $map.Add('North', 7); $map.Add("O'Brien", 4)
+            [pscustomobject]@{ Routes = $map; Label = 'selected' }
+            [pscustomobject]@{ Routes = $map; Label = 'sibling' }
+            """, ct);
+        var owner = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var sibling = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Map(owner);
+        Assert.Same(original, Map(sibling));
+        var capture = await CaptureAsync(session, owner, ct);
+        Assert.True(Entry(capture, "Routes").CanEditCollection);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(owner, capture, "Routes", ct));
+        Assert.Equal(["North", "O'Brien"], draft.Keys);
+        Assert.Equal(["7", "4"], draft.Items);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["incorrect", "10"], ct)).Snapshot);
+        Assert.Same(original, Map(owner));
+        var applied = await session.ApplyInspectorCollectionEditAsync(draft, ["7", "10"], ct);
+        Assert.True(applied.Snapshot is not null, applied.Error);
+        var replacement = Map(owner);
+        Assert.NotSame(original, replacement);
+        Assert.Equal(original.GetType(), replacement.GetType());
+        Assert.Equal(new[] { "North", "O'Brien" }, replacement.Keys.Cast<string>());
+        Assert.Equal(10, replacement["o'brien"]);
+        Assert.Same(original, Map(sibling));
+        Assert.Equal(4, original["o'brien"]);
+        Assert.Equal("10", Assert.Single(Child(applied.Snapshot!, "Routes").Children,
+            item => item.CapturedPath == "$.Routes['O''Brien']").DisplayValue);
+        Assert.Equal(new object?[] { 7, 10 }, applied.ConfirmedItems);
+        Assert.Equal(draft.Keys, applied.ConfirmedKeys);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, draft.Items, ct)).Snapshot);
+    }
+
+    private static IDictionary Map(PSObject owner) =>
+        Assert.IsAssignableFrom<IDictionary>(UnwrapScalar(owner.Properties["Routes"].Value));
+
+    [Fact]
+    public async Task NamedStringSlotsDistinguishNullAndEmptyAndRetireOnAnAliasWrite()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-map-stale-values");
+        var original = new Dictionary<string, string?>(StringComparer.Ordinal) { ["A"] = null, ["a"] = "" };
+        var target = new PSObject();
+        target.Properties.Add(new PSNoteProperty("Routes", original));
+        var capture = await CaptureAsync(session, target, ct);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, capture, "Routes", ct));
+        Assert.True(draft.AllowsNull);
+        Assert.Equal(["A", "a"], draft.Keys);
+        Assert.Equal(new string?[] { null, "" }, draft.Items);
+        original["A"] = "competing write";
+        var stale = await session.ApplyInspectorCollectionEditAsync(draft, ["", null], ct);
+        Assert.Null(stale.Snapshot);
+        Assert.Same(original, Map(target));
+        Assert.Equal("competing write", original["A"]);
+        Assert.Null(await session.OpenInspectorCollectionEditAsync(target, capture, "Routes", ct));
+
+        var fresh = await CaptureAsync(session, target, ct);
+        var draft2 = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, fresh, "Routes", ct));
+        var result = await session.ApplyInspectorCollectionEditAsync(draft2, ["", null], ct);
+        Assert.True(result.Snapshot is not null, result.Error);
+        var replacement = Assert.IsType<Dictionary<string, string?>>(Map(target));
+        Assert.Same(StringComparer.Ordinal, replacement.Comparer);
+        Assert.Equal("", replacement["A"]);
+        Assert.Null(replacement["a"]);
+        Assert.Equal("competing write", original["A"]);
+    }
+
+    [Fact]
+    public async Task CustomComparerAndPartiallyCapturedMapsHaveNoEditingAuthority()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-map-denied");
+        var counter = new CountingComparer();
+        var custom = new Dictionary<string, int>(counter) { ["north"] = 3 };
+        var paged = Enumerable.Range(0, 21).ToDictionary(i => i.ToString(CultureInfo.InvariantCulture));
+        var target = new PSObject();
+        target.Properties.Add(new PSNoteProperty("Custom", custom));
+        target.Properties.Add(new PSNoteProperty("Paged", paged));
+        var before = counter.Calls;
+        var capture = await CaptureAsync(session, target, ct);
+        foreach (var name in new[] { "Custom", "Paged" })
+        {
+            Assert.False(Entry(capture, name).CanEditCollection);
+            Assert.Null(await session.OpenInspectorCollectionEditAsync(target, capture, name, ct));
+        }
+        Assert.Equal(before, counter.Calls);
+    }
+
+    private sealed class CountingComparer : IEqualityComparer<string>
+    {
+        public int Calls { get; private set; }
+
+        public bool Equals(string? x, string? y)
+        {
+            Calls++;
+            return StringComparer.Ordinal.Equals(x, y);
+        }
+
+        public int GetHashCode(string value)
+        {
+            Calls++;
+            return StringComparer.Ordinal.GetHashCode(value);
+        }
+    }
 
     [Fact]
     public async Task StagingIsPassiveAndApplyPatchesOnlyTheSelectedNoteAndCapture()

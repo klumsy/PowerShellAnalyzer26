@@ -260,7 +260,7 @@ public sealed partial class MainWindowViewModel
         TrackHierarchyCaptions(history, page);
         foreach (var child in page)
         {
-            if (child.CapturedScalarNoteType is null && !child.IsCapturedArrayNote)
+            if (child.CapturedScalarNoteType is null && !child.IsCapturedArrayNote && !child.IsCapturedDictionaryNote)
             {
                 continue;
             }
@@ -334,8 +334,8 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(runspace.ResultHistory, history) && !history.IsCancellationRequested;
     }
 
-    private void RefreshResultsAfterArrayEdit(RunspaceTabViewModel runspace, CancellationTokenSource history,
-        ResultHierarchyArrayEdit edit)
+    private void RefreshResultsAfterCollectionEdit(RunspaceTabViewModel runspace, CancellationTokenSource history,
+        IResultHierarchyCollectionEdit edit)
     {
         if (_isDisposing || !ReferenceEquals(runspace.ResultHistory, history) || history.IsCancellationRequested)
         {
@@ -344,7 +344,7 @@ public sealed partial class MainWindowViewModel
 
         if (_pendingHierarchyPages.TryGetValue(history, out var pending))
         {
-            pending.RecordArrayEdit(edit);
+            pending.RecordCollectionEdit(edit);
         }
         if (_publishedHierarchyObjects.TryGetValue(history, out var owners) && owners.TryGetValue(edit.Owner, out var published) &&
             published.Notes.TryGetValue(edit.Member, out var notes))
@@ -354,13 +354,17 @@ public sealed partial class MainWindowViewModel
                 edit.Apply(note);
             }
         }
+        if (edit is not ResultHierarchyArrayEdit array)
+        {
+            return; // The grouped cell for a dictionary shows its unchanged CLR type, not its entries.
+        }
         if (runspace.TableProjectionRequest is { } request)
         {
-            _pendingTableArrayEdits.GetOrCreateValue(request).Add(edit);
+            _pendingTableArrayEdits.GetOrCreateValue(request).Add(array);
         }
         if (runspace.CachedResultProjection is { } table)
         {
-            var patched = edit.ApplyToTable(table);
+            var patched = array.ApplyToTable(table);
             if (!ReferenceEquals(patched, table))
             {
                 runspace.CachedResultProjection = patched;

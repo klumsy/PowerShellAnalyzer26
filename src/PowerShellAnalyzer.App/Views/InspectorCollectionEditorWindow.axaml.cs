@@ -12,8 +12,11 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class InspectorCollectionEditorWindow : Window
 {
-    private const string StagedMessage = "Values and order are staged here. Nothing changes until you apply.";
     private readonly bool _allowsNull;
+    private readonly bool _isDictionary;
+    private string StagedMessage => _isDictionary
+        ? "Values are staged here. Keys and their order stay fixed."
+        : "Values and order are staged here. Nothing changes until you apply.";
     private readonly Func<IReadOnlyList<string?>, CancellationToken, Task<string?>> _apply;
     private readonly ObservableCollection<StagedSlot> _slots;
     private StagedSlot? _editorSlot;
@@ -35,18 +38,29 @@ public partial class InspectorCollectionEditorWindow : Window
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(apply);
         _allowsNull = draft.AllowsNull;
+        _isDictionary = draft.Keys is not null;
         _apply = apply;
-        _slots = new(draft.Items.Select((value, index) => new StagedSlot(index, value, _allowsNull)));
+        _slots = new(draft.Items.Select((value, index) => new StagedSlot(index, value, _allowsNull, draft.Keys?[index])));
 
         InitializeComponent();
         CollectionPropertyName.Text = draft.PropertyName;
         ToolTip.SetTip(CollectionPropertyName, draft.PropertyName);
-        CollectionElementType.Text = $"Element type: {draft.ElementTypeName}";
+        CollectionElementType.Text = $"{(_isDictionary ? "Value" : "Element")} type: {draft.ElementTypeName}";
         ToolTip.SetTip(CollectionElementType, draft.ElementTypeName);
         CollectionSlotCount.Text = $"{_slots.Count.ToString(CultureInfo.InvariantCulture)} {(_slots.Count == 1 ? "slot" : "slots")} / Fixed size";
         CollectionEmptyMessage.IsVisible = _slots.Count == 0;
         CollectionSlots.IsTabStop = _slots.Count > 0;
         CollectionSetNull.IsVisible = _allowsNull;
+        if (_isDictionary)
+        {
+            CollectionSlotCount.Text = $"{_slots.Count} {(_slots.Count == 1 ? "key" : "keys")} / Fixed";
+            CollectionSlotHeading.Text = "KEY";
+            Grid.SetColumnSpan(CollectionSlotHeading, 2);
+            CollectionSourceHeading.IsVisible = CollectionMoveBar.IsVisible = false;
+            CollectionShortcuts.Text = "Cmd/Ctrl+Enter apply   Esc cancel";
+            CollectionEmptyMessage.Text = "This dictionary has no entries.";
+            AutomationProperties.SetHelpText(CollectionSlots, "Use Up and Down to select a fixed key.");
+        }
         CollectionValueHint.Text = _allowsNull
             ? "Leave Value blank for an empty string. Use Set to null for no value."
             : "Enter a literal value. Numbers use invariant formatting (decimal point: .).";
@@ -107,7 +121,9 @@ public partial class InspectorCollectionEditorWindow : Window
             _loadingEditor = false;
         }
 
-        CollectionSelectedIdentity.Text = slot is null ? string.Empty : $"Slot {slot.PositionLabel} / Source {slot.SourceLabel}";
+        CollectionSelectedIdentity.Text = slot is null ? string.Empty : slot.HasKey
+            ? slot.KeyLabel : $"Slot {slot.PositionLabel} / Source {slot.SourceLabel}";
+        ToolTip.SetTip(CollectionSelectedIdentity, slot?.KeyLabel);
         CollectionNoSelection.Text = _slots.Count == 0 ? "No values to edit." : "Select an item to edit its value.";
         CollectionNoSelection.IsVisible = slot is null;
         CollectionValuePane.IsVisible = slot is not null;
@@ -151,7 +167,7 @@ public partial class InspectorCollectionEditorWindow : Window
 
     private void MoveSlot(int offset)
     {
-        if (_pendingApply is not null || _editorSlot is not { } slot)
+        if (_isDictionary || _pendingApply is not null || _editorSlot is not { } slot)
         {
             return;
         }
@@ -208,7 +224,7 @@ public partial class InspectorCollectionEditorWindow : Window
             e.Handled = true;
             Dismiss();
         }
-        else if (e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.Up or Key.Down)
+        else if (!_isDictionary && e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.Up or Key.Down)
         {
             e.Handled = true;
             MoveSlot(e.Key == Key.Up ? -1 : 1);
@@ -243,7 +259,7 @@ public partial class InspectorCollectionEditorWindow : Window
         using var pending = new CancellationTokenSource();
         _pendingApply = pending;
         UpdateControls();
-        SetStatus("Applying staged values and order...");
+        SetStatus(_isDictionary ? "Applying staged values..." : "Applying staged values and order...");
 
         string? error;
         try
@@ -294,7 +310,7 @@ public partial class InspectorCollectionEditorWindow : Window
         ToolTip.SetTip(CollectionStatusBand, isError ? text : null);
     }
 
-    private sealed class StagedSlot(int index, string? value, bool isString) : INotifyPropertyChanged
+    private sealed class StagedSlot(int index, string? value, bool isString, string? key) : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -304,7 +320,12 @@ public partial class InspectorCollectionEditorWindow : Window
         public string AutomationId { get; } = $"CollectionSourceSlot{index.ToString(CultureInfo.InvariantCulture)}";
         public string SourceLabel { get; } = IndexLabel(index);
         public string PositionLabel => IndexLabel(Position);
-        public string AccessibleName => $"Slot {PositionLabel}, source {SourceLabel}: {Preview}";
+        public bool IsArraySlot => key is null;
+        public bool HasKey => key is not null;
+        public string? KeyLabel { get; } = key is null ? null : key.Length == 0 ? "(empty key)" :
+            key.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+        public string AccessibleName => HasKey ? $"Key {KeyLabel}: {Preview}" :
+            $"Slot {PositionLabel}, source {SourceLabel}: {Preview}";
 
         public string Preview
         {

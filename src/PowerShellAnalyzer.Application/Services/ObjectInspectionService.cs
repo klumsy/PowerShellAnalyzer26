@@ -99,7 +99,15 @@ public sealed class ObjectInspectionService : IObjectInspectionService
 
     // The session supplies the validated replacement and its already captured owning entry.
     public static ObjectInspectionSnapshot ReplaceCapturedArray(ObjectInspectionSnapshot snapshot,
-        ObjectInspectionEntry original, Array replacement)
+        ObjectInspectionEntry original, Array replacement) =>
+        ReplaceCapturedCollection(snapshot, original, replacement, replacement.Cast<object?>().ToArray(), null);
+
+    public static ObjectInspectionSnapshot ReplaceCapturedDictionary(ObjectInspectionSnapshot snapshot,
+        ObjectInspectionEntry original, IDictionary replacement, IReadOnlyList<object?> values, IReadOnlyList<string> keys) =>
+        ReplaceCapturedCollection(snapshot, original, replacement, values, keys);
+
+    private static ObjectInspectionSnapshot ReplaceCapturedCollection(ObjectInspectionSnapshot snapshot,
+        ObjectInspectionEntry original, object replacement, IReadOnlyList<object?> values, IReadOnlyList<string>? keys)
     {
         var updated = original with { RawValue = replacement, Value = DescribeValue(replacement, evaluate: false) };
         var entries = snapshot.SummaryEntries.Select(entry => ReferenceEquals(entry, original) ? updated : entry).ToArray();
@@ -112,10 +120,12 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 ? node with
                 {
                     DisplayValue = updated.Value,
-                    Children = replacement.Cast<object?>().Select((item, index) =>
+                    Children = values.Select((item, index) =>
                     {
-                        var itemPath = CapturedPropertyPath.Index(path, index);
-                        return new ObjectInspectionNode(itemPath[path.Length..], item?.GetType().Name ?? "null",
+                        var key = keys?[index];
+                        var itemPath = key is null ? CapturedPropertyPath.Index(path, index) :
+                            CapturedPropertyPath.DictionaryKey(path, key, index);
+                        return new ObjectInspectionNode(key ?? itemPath[path.Length..], item?.GetType().Name ?? "null",
                             DescribeValue(item, evaluate: false), [], itemPath);
                     }).ToArray()
                 }

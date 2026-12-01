@@ -25,6 +25,113 @@ public sealed class InspectorCollectionEditorUiTests
     private const string ItemPath = "$.Samples[1]";
     private const string OtherItemsPath = "$.OtherItems";
 
+    [AvaloniaFact]
+    public async Task FixedKeysStageOnlyValuesAndRefreshTheExactExpandedResultsBranch()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 700;
+        window.Height = 760;
+        window.SetInspectorPaneWidth(220);
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.IsHierarchicalResultsMode = true;
+        runspace.CommandText = """
+            $routes = [System.Collections.Generic.OrderedDictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+            $routes.Add('North pier', 74)
+            $routes.Add("O'Brien gate", 38)
+            $routes.Add('South terminal', 61)
+            [pscustomobject]@{ Label = 'Selected station'; Routes = $routes }
+            [pscustomobject]@{ Label = 'Shared reference'; Routes = $routes }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HierarchicalResultRoots.Count == 2 &&
+            runspace.InspectorTargets.Count == 2);
+        var source = runspace.HierarchicalResultsTreeSource!;
+        var first = await ExpandMap(0);
+        var sibling = await ExpandMap(1);
+        var original = first.RawValue;
+        var key = first.Children[1];
+        var siblingKey = sibling.Children[1];
+        Assert.Same(original, sibling.RawValue);
+        Assert.Equal(ResultHierarchyRowShape.Dictionary, key.Shape);
+        var target = Assert.Single(runspace.InspectorTargets, item => ReferenceEquals(item.RawValue, runspace.ResultRows[0]));
+        runspace.SelectedInspectorTarget = target;
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var edit = await FindEditAsync();
+        Assert.Equal("Edit items in Routes", AutomationProperties.GetName(edit));
+        var draftSnapshot = runspace.CurrentInspectorSnapshot;
+
+        Click(edit);
+        var dialog = await FindDialogAsync(window, "Routes", "Value type: Int32", "3 keys / Fixed");
+        await StageAsync(dialog);
+        Assert.Same(draftSnapshot, runspace.CurrentInspectorSnapshot);
+        Assert.Equal("38", key.Contents);
+        Assert.Equal("38", siblingKey.Contents);
+        await CaptureAsync(dialog, "inspector-dictionary-staged.png", shell.ContentRoot);
+        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await WaitForDismissalAsync(window, dialog);
+        Assert.Same(original, first.RawValue);
+        Assert.Equal("38", key.Contents);
+
+        Click(await FindEditAsync());
+        dialog = await FindDialogAsync(window, "Routes", "Value type: Int32", "3 keys / Fixed");
+        await StageAsync(dialog);
+        dialog.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
+        await WaitForDismissalAsync(window, dialog);
+        await UiTestHost.WaitForAsync(() => key.Contents == "46");
+        Assert.Same(source, runspace.HierarchicalResultsTreeSource);
+        Assert.Same(key, first.Children[1]);
+        Assert.Same(siblingKey, sibling.Children[1]);
+        Assert.Same(original, sibling.RawValue);
+        Assert.NotSame(original, first.RawValue);
+        Assert.Equal("38", siblingKey.Contents);
+        Assert.Equal(new[] { "North pier", "O'Brien gate", "South terminal" }, first.Children.Select(child => child.Name));
+        Assert.Same(target, runspace.InspectedTarget);
+        var snapshot = Assert.IsType<ObjectInspectionSnapshot>(runspace.CurrentInspectorSnapshot);
+        var route = Assert.Single(Assert.Single(snapshot.Tree).Children, child => child.Name == "Routes");
+        Assert.Equal("46", Assert.Single(route.Children, child => child.CapturedPath == "$.Routes['O''Brien gate']").DisplayValue);
+        await CaptureAsync(window, "inspector-dictionary-applied-220.png", shell.ContentRoot);
+
+        async Task<HierarchicalResultNodeViewModel> ExpandMap(int index)
+        {
+            var path = new IndexPath(index);
+            Assert.True(source.TryGetModelAt(path, out var root));
+            source.Expand(path);
+            await UiTestHost.WaitForAsync(() => root!.Children.Any(child => child.Name == "Routes"));
+            var branch = Assert.Single(root!.Children, child => child.Name == "Routes");
+            source.Expand(path.Append(root.Children.IndexOf(branch)));
+            await UiTestHost.WaitForAsync(() => branch.Children.Count == 3);
+            return branch;
+        }
+
+        async Task<Button> FindEditAsync()
+        {
+            Button? button = null;
+            await UiTestHost.WaitForAsync(() => (button = inspector.GetVisualDescendants().OfType<Button>().SingleOrDefault(item =>
+                item.Name == "InspectorEditCollectionButton" && item.DataContext is PropertyEntryViewModel { Name: "Routes" } &&
+                item is { IsEffectivelyVisible: true, Bounds.Width: > 0 })) is not null);
+            return button!;
+        }
+
+        static async Task StageAsync(InspectorCollectionEditorWindow dialog)
+        {
+            var slots = DialogControl<ListBox>(dialog, "CollectionSlots");
+            var editor = DialogControl<TextBox>(dialog, "CollectionValue");
+            Assert.False(DialogControl<Button>(dialog, "CollectionMoveUp").IsEffectivelyVisible);
+            Assert.False(DialogControl<Button>(dialog, "CollectionMoveDown").IsEffectivelyVisible);
+            await UiTestHost.WaitForAsync(() => slots.ContainerFromIndex(1) is { Bounds.Height: > 0 });
+            Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(1)));
+            Assert.Equal("O'Brien gate", DialogControl<TextBlock>(dialog, "CollectionSelectedIdentity").Text);
+            Assert.Equal("38", editor.Text);
+            Click(editor);
+            Press(dialog, Key.A, PhysicalKey.A, RawInputModifiers.Control);
+            dialog.KeyTextInput("46");
+            Assert.Equal("46", editor.Text);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(RawInputModifiers.Control)]
     [InlineData(RawInputModifiers.Meta)]
@@ -246,7 +353,8 @@ public sealed class InspectorCollectionEditorUiTests
         AssertCapturedItems(fixture, "4", "7", "9");
     }
 
-    private static async Task<InspectorCollectionEditorWindow> FindDialogAsync(Window owner)
+    private static async Task<InspectorCollectionEditorWindow> FindDialogAsync(Window owner,
+        string property = "Samples", string type = "Element type: Int32", string count = "3 slots / Fixed size")
     {
         InspectorCollectionEditorWindow? dialog = null;
         await UiTestHost.WaitForAsync(() => (dialog = owner.OwnedWindows.OfType<InspectorCollectionEditorWindow>()
@@ -255,9 +363,9 @@ public sealed class InspectorCollectionEditorUiTests
         Assert.Equal("InspectorCollectionEditorWindow", AutomationProperties.GetAutomationId(dialog));
         Assert.Equal("Edit collection items", AutomationProperties.GetName(dialog));
         Assert.Equal("Edit Collection Items", dialog.Title);
-        Assert.Equal("Samples", DialogControl<TextBlock>(dialog, "CollectionPropertyName").Text);
-        Assert.Equal("Element type: Int32", DialogControl<TextBlock>(dialog, "CollectionElementType").Text);
-        Assert.Equal("3 slots / Fixed size", DialogControl<TextBlock>(dialog, "CollectionSlotCount").Text);
+        Assert.Equal(property, DialogControl<TextBlock>(dialog, "CollectionPropertyName").Text);
+        Assert.Equal(type, DialogControl<TextBlock>(dialog, "CollectionElementType").Text);
+        Assert.Equal(count, DialogControl<TextBlock>(dialog, "CollectionSlotCount").Text);
         return dialog;
     }
 

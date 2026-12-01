@@ -4,11 +4,18 @@ using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
-internal sealed class ResultHierarchyArrayEdit
+internal interface IResultHierarchyCollectionEdit
+{
+    object Owner { get; }
+    string Member { get; }
+    void Apply(HierarchicalResultNodeViewModel node);
+}
+
+internal sealed class ResultHierarchyArrayEdit : IResultHierarchyCollectionEdit
 {
     private readonly object _previous;
     private readonly Array _replacement;
-    private readonly ResultHierarchyArrayItem[] _items;
+    private readonly ConfirmedHierarchyItem[] _items;
     private readonly string _tablePreview;
 
     public ResultHierarchyArrayEdit(object owner, string member, object previous, Array replacement, IReadOnlyList<object?> values)
@@ -18,7 +25,7 @@ internal sealed class ResultHierarchyArrayEdit
         _previous = previous;
         _replacement = replacement;
         _tablePreview = ResultTableProjectionService.DescribeConfirmedArrayItems(values);
-        _items = values.Select(static (value, index) => new ResultHierarchyArrayItem(
+        _items = values.Select(static (value, index) => new ConfirmedHierarchyItem(
             index.ToString(CultureInfo.InvariantCulture), value?.GetType().Name ?? "null", value?.ToString() ?? "<null>", value))
             .ToArray();
     }
@@ -34,12 +41,13 @@ internal sealed class ResultHierarchyArrayEdit
         if (node.IsCapturedArrayNote && node.Name == Member && ReferenceEquals(node.RawValue, _previous) &&
             (node.Children.Count == _items.Length || node.Children.Count == 1 && node.Children[0].IsPlaceholder))
         {
-            node.RebindCapturedArray(_replacement, _items);
+            node.RebindCapturedCollection(_replacement, _items);
         }
     }
 }
 
-internal readonly record struct ResultHierarchyArrayItem(string Index, string TypeName, string Contents, object? Value)
+internal readonly record struct ConfirmedHierarchyItem(string Name, string TypeName, string Contents, object? Value,
+    ResultHierarchyRowShape Shape = ResultHierarchyRowShape.Sequence)
 {
-    public HierarchicalResultNodeViewModel CreateNode() => new(Index, TypeName, Contents, Value);
+    public HierarchicalResultNodeViewModel CreateNode() => new(Name, TypeName, Contents, Value, shape: Shape);
 }

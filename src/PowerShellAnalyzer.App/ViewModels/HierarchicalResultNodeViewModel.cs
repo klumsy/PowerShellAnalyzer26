@@ -52,6 +52,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 
     internal Type? CapturedScalarNoteType { get; set; }
     internal bool IsCapturedArrayNote { get; set; }
+    internal bool IsCapturedDictionaryNote { get; set; }
     internal bool HasPassiveObjectCaption { get; init; }
 
     public bool IsPlaceholder { get; }
@@ -110,7 +111,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
         }
     }
 
-    internal void RefreshCapturedArrayItem(ResultHierarchyArrayItem item)
+    private void RefreshCapturedCollectionItem(ConfirmedHierarchyItem item)
     {
         if (SetProperty(ref _typeName, item.TypeName, nameof(TypeName)))
         {
@@ -119,7 +120,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
         RefreshCapturedScalarNote(item.Value, item.Contents);
     }
 
-    internal void RebindCapturedArray(Array replacement, ResultHierarchyArrayItem[] items)
+    internal void RebindCapturedCollection(object replacement, ConfirmedHierarchyItem[] items)
     {
         _rawValue = replacement;
         HierarchicalResultNodeViewModel[] NewItems() => items.Select(static item => item.CreateNode()).ToArray();
@@ -137,12 +138,24 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
             // The old load is already in flight. Publish the prepared capture, not its old values.
             CompleteLoading(NewItems());
         }
-        else
+        else if (Children.Count == items.Length && Children.Select((row, index) =>
+            row.Shape == items[index].Shape && row.Name == items[index].Name).All(static same => same))
         {
             for (var i = 0; i < Children.Count; i++)
             {
-                Children[i].RefreshCapturedArrayItem(items[i]);
+                Children[i].RefreshCapturedCollectionItem(items[i]);
             }
+        }
+        else
+        {
+            // A previously loaded dictionary page can differ from the current inspection snapshot.
+            // Publish the new confirmed keys without leaving an empty expanded branch in between.
+            var oldCount = Children.Count;
+            var next = NewItems();
+            next[0].StartsBranch = true;
+            Children.AddRange(next);
+            Children.RemoveRange(0, oldCount);
+            HasChildren = true;
         }
         OnPropertyChanged(nameof(RawValue));
     }

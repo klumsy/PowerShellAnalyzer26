@@ -44,7 +44,7 @@ internal sealed class PendingHierarchyPages
         });
     }
 
-    public void RecordArrayEdit(ResultHierarchyArrayEdit edit)
+    public void RecordCollectionEdit(IResultHierarchyCollectionEdit edit)
     {
         if (_pending > 0)
         {

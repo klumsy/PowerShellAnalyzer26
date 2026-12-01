@@ -85,7 +85,7 @@ public sealed class PendingHierarchyPagesTests
         var oldNote = CaptureLeaf(owner);
         var aliasedNote = CaptureLeaf(peer);
         owner.Properties["Samples"].Value = replacement;
-        pages.RecordArrayEdit(new ResultHierarchyArrayEdit(owner, "Samples", array, replacement, replacement));
+        pages.RecordCollectionEdit(new ResultHierarchyArrayEdit(owner, "Samples", array, replacement, replacement));
         owner.Properties["Samples"].Value = newer;
         var newerNote = CaptureLeaf(owner);
 

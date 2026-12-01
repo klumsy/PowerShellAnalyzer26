@@ -104,8 +104,11 @@ internal static class ResultHierarchyProjection
                 if (property.GetType() == typeof(PSNoteProperty))
                 {
                     child.CapturedScalarNoteType = GetScalarType(child.RawValue);
-                    child.IsCapturedArrayNote = (child.RawValue is PSObject arrayWrapper ? arrayWrapper.BaseObject : child.RawValue)
-                        is Array array && array.GetType().IsSZArray;
+                    var stored = child.RawValue is PSObject wrapper ? wrapper.BaseObject : child.RawValue;
+                    child.IsCapturedArrayNote = stored is Array array && array.GetType().IsSZArray;
+                    child.IsCapturedDictionaryNote = stored is IDictionary && stored.GetType() is { IsGenericType: true } mapType &&
+                        mapType.GetGenericTypeDefinition() is var definition &&
+                        (definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>));
                 }
                 return child;
             }
@@ -126,7 +129,7 @@ internal static class ResultHierarchyProjection
         }
 
         return type.IsGenericType && type.GetGenericTypeDefinition() is var definition &&
-            (definition == typeof(List<>) || definition == typeof(Dictionary<,>) ||
+            (definition == typeof(List<>) || definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>) ||
              definition == typeof(SortedDictionary<,>) || definition == typeof(SortedList<,>));
     }
 
@@ -193,7 +196,7 @@ internal static class ResultHierarchyProjection
 
     private static string IndexName(int index) => index.ToString(CultureInfo.InvariantCulture);
 
-    private static string DescribeCount(int count) => $"[{count} item{(count == 1 ? string.Empty : "s")}]";
+    internal static string DescribeCount(int count) => $"[{count} item{(count == 1 ? string.Empty : "s")}]";
 
     private static string SafeDisplay(object value)
     {
