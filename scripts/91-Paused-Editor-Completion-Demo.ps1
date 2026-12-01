@@ -15,3 +15,12 @@ function Invoke-StationRound {
 }
 
 Invoke-StationRound
+
+# Static-member demo: set F9 on the next [Math] line, then run this saved file with F5.
+# At the stop, replace Max with Po. Press Ctrl+Space, then Tab to accept Pow.
+# Notice that (2, 3) and this line's comment remain, and execution is still paused.
+function Invoke-StaticProjection {
+    [Math]::Max(2, 3) # keep the arguments
+}
+
+Invoke-StaticProjection
