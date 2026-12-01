@@ -300,7 +300,7 @@ internal sealed class UnixWorkspaceSearchAnchor(
             : new((IntPtr)NativeOpen(path, ReadFlags | flags | ((flags & NoSymlinksInPath) == 0 ? NoFollow : 0)), ownsHandle: true);
     private static SafeFileHandle OpenAt(SafeFileHandle parent, string name, int flags) =>
         new((IntPtr)NativeOpenAt(parent, name, ReadFlags | NoFollow | flags), ownsHandle: true);
-    private static FileStat? GetStat(SafeFileHandle handle) =>
+    internal static FileStat? GetStat(SafeFileHandle handle) =>
         handle.IsInvalid ? null : OperatingSystem.IsLinux()
             ? LinuxWorkspaceSearchNative.ReadStat(handle)
             : FStat(handle, out var stat) == 0 ? new FileStat(new(unchecked((uint)stat.Device), stat.Inode), stat.Mode) : null;

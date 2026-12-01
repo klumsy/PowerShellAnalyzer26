@@ -1,0 +1,130 @@
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private ExplorerRelocation? _activeExplorerRelocation;
+
+    internal (string Root, Func<bool> IsCurrent, Func<string, Task<string?>> Apply)? CaptureExplorerMove(FileExplorerItemViewModel item)
+    {
+        const string stale = "The Explorer item changed. Reopen Move to Folder from the current row.";
+        var root = WorkspaceFolderPath;
+        var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
+        var selectionRevision = _fileExplorerSelectionRevision;
+        var source = item.FullPath;
+        if (CaptureExplorerRow(item) is not { } row || GetMoveSegments(root, source) is not { Length: > 0 } segments)
+        {
+            return null;
+        }
+
+        return (root, row.IsCurrent, MoveAsync);
+
+        async Task<string?> MoveAsync(string folder)
+        {
+            if (!row.IsCurrent())
+            {
+                return stale;
+            }
+            if (GetMoveSegments(root, folder) is not { } destinationParent)
+            {
+                return "Choose a destination folder inside this workspace.";
+            }
+            if (segments[..^1].SequenceEqual(destinationParent, ExplorerPathComparer) ||
+                item.IsDirectory && GetMoveSegments(source, folder) is not null)
+            {
+                return "Choose a different folder that is not inside the item being moved.";
+            }
+            if (_documentFileOperationInProgress)
+            {
+                return "Finish the current file action before moving this item.";
+            }
+
+            var destination = Path.Combine(root, Path.Combine([.. destinationParent, segments[^1]]));
+            var relocation = new ExplorerRelocation(source, destination, item.IsDirectory, destinationParent, selectionRevision);
+            if (Runspaces.Any(runspace => runspace.IsBusy || runspace.IsDebuggerStopped) ||
+                OwnedScriptDebugger is { CanReplace: false } debugger && relocation.Contains(debugger.SourcePath))
+            {
+                return "Stop the active script or debugger before moving this item.";
+            }
+            if (Documents.Any(document => document.SourcePath is { } path &&
+                (string.Equals(path, destination, StringComparison.OrdinalIgnoreCase) ||
+                    item.IsDirectory && GetMoveSegments(destination, path) is not null)))
+            {
+                return "A document at the destination is already open.";
+            }
+
+            string? error = null;
+            await RunDocumentFileOperationAsync(async () =>
+            {
+                _activeExplorerRelocation = relocation;
+                if (_pendingExplorerFileOpen is { } pending && relocation.Contains(pending.Item.FullPath))
+                {
+                    _pendingExplorerFileOpen = null;
+                }
+                try
+                {
+                    try
+                    {
+                        await _workspaceFileService.MoveWorkspaceEntryAsync(root, segments[..^1], destinationParent, segments[^1], item.IsDirectory);
+                    }
+                    catch (Exception failure) when (IsWorkspaceFileError(failure) || failure is EntryPointNotFoundException)
+                    {
+                        error = $"Could not move {item.Name}: {failure.Message}";
+                        return;
+                    }
+
+                    // Unsaved buffers and their saved baselines stay on the same tabs, even if the workspace changed during the move.
+                    foreach (var document in Documents.ToArray())
+                    {
+                        if (document.SourcePath is { } path && relocation.Contains(path))
+                        {
+                            document.SourcePath = relocation.Map(path);
+                        }
+                    }
+                    if (!_isDisposing && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
+                    {
+                        RefreshFileExplorerCommand.Cancel();
+                        _fileExplorerRevealRevision++;
+                        await RefreshFileExplorerAsync(CancellationToken.None, relocation);
+                    }
+                }
+                finally
+                {
+                    _activeExplorerRelocation = null;
+                }
+            });
+            return error;
+        }
+    }
+
+    private static string[]? GetMoveSegments(string root, string path)
+    {
+        if (!Path.IsPathFullyQualified(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch (Exception error) when (IsWorkspaceFileError(error))
+        {
+            return null;
+        }
+        if (ExplorerPathComparer.Equals(Path.TrimEndingDirectorySeparator(root), path))
+        {
+            return [];
+        }
+
+        return GetWorkspaceFileSegments(root, path) is { Length: > 0 } segments &&
+            ExplorerPathComparer.Equals(Path.Combine(root, Path.Combine(segments)), path) ? segments : null;
+    }
+
+    private sealed record ExplorerRelocation(string From, string To, bool IsDirectory, string[] DestinationParent, long SelectionRevision)
+    {
+        internal bool Contains(string path) => PathsEqual(From, path) || IsDirectory && GetMoveSegments(From, path) is not null;
+
+        internal string Map(string path) => PathsEqual(From, path) ? To :
+            IsDirectory && GetMoveSegments(From, path) is { Length: > 0 } segments ? Path.Combine(To, Path.Combine(segments)) : path;
+    }
+}

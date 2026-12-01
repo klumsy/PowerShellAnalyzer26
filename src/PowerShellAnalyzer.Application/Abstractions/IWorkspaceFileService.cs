@@ -23,6 +23,10 @@ public interface IWorkspaceFileService
     Task RenameWorkspaceEntryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string oldName, string newName,
         bool isDirectory, CancellationToken cancellationToken = default) => throw new NotSupportedException("Workspace rename is unavailable.");
 
+    Task MoveWorkspaceEntryAsync(string workspaceRoot, IReadOnlyList<string> sourceParent, IReadOnlyList<string> destinationParent,
+        string name, bool isDirectory, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Workspace move is unavailable.");
+
     Task DuplicateWorkspaceFileAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string sourceName, string copyName,
         CancellationToken cancellationToken = default) => throw new NotSupportedException("Workspace file duplication is unavailable.");
 

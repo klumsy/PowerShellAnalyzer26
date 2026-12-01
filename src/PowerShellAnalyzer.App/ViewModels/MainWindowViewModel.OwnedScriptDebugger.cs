@@ -65,6 +65,7 @@ public sealed partial class MainWindowViewModel
             _ownedScriptDebugLauncher, path, savedText, CanLaunchSource, CaptureBreakpointsAsync, _commandTextEditService);
 
         bool CanLaunchSource() => !_isDisposing && ReferenceEquals(SelectedDocument, document) && Documents.Contains(document) &&
+            _activeExplorerRelocation?.Contains(path) != true &&
             !document.IsDirty && document.SourcePath == path && document.TextRevision == revision &&
             string.Equals(document.LastSavedText, savedText, StringComparison.Ordinal);
 

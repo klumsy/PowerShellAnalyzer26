@@ -11,7 +11,9 @@ public sealed partial class MainWindowViewModel
 
     private bool CanRefreshFileExplorer() => !_isDisposing && Path.IsPathFullyQualified(WorkspaceFolderPath);
 
-    private async Task RefreshFileExplorerAsync(CancellationToken cancellationToken)
+    private Task RefreshFileExplorerAsync(CancellationToken cancellationToken) => RefreshFileExplorerAsync(cancellationToken, null);
+
+    private async Task RefreshFileExplorerAsync(CancellationToken cancellationToken, ExplorerRelocation? move)
     {
         if (!CanRefreshFileExplorer())
         {
@@ -24,7 +26,16 @@ public sealed partial class MainWindowViewModel
         var knownDirectories = EnumerateFileExplorerItems(FileExplorerItems)
             .Where(item => item.IsDirectory && (item.IsExpanded || item.ChildrenLoaded ||
                 item.LoadState is FileExplorerLoadState.Loading or FileExplorerLoadState.Error))
-            .Select(item => item.FullPath).ToHashSet(ExplorerPathComparer);
+            .Select(item => move?.Map(item.FullPath) ?? item.FullPath).ToHashSet(ExplorerPathComparer);
+        if (move is not null)
+        {
+            var directory = root;
+            foreach (var part in move.DestinationParent)
+            {
+                directory = Path.Combine(directory, part);
+                knownDirectories.Add(directory);
+            }
+        }
 
         try
         {
@@ -38,22 +49,60 @@ public sealed partial class MainWindowViewModel
                 }
 
                 var selection = SelectedFileExplorerItem;
+                var revealMove = move is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == move.SelectionRevision;
+                var useDestination = revealMove && (selection is null || !move!.Contains(selection.FullPath));
+                var targetPath = useDestination ? move!.To : selection is null ? null : move?.Map(selection.FullPath) ?? selection.FullPath;
+                var targetIsDirectory = useDestination ? move!.IsDirectory : selection?.IsDirectory;
+                var expanded = move is null ? null : EnumerateFileExplorerItems(FileExplorerItems)
+                    .Where(item => item.IsDirectory && item.IsExpanded && move.Contains(item.FullPath))
+                    .Select(item => move.Map(item.FullPath)).ToHashSet(ExplorerPathComparer);
                 // A reveal still resolving old row references must not select a removed row.
-                _fileExplorerRevealRevision++;
+                var revealRevision = ++_fileExplorerRevealRevision;
                 ReconcileExplorerDirectory(FileExplorerItems, snapshot.Listings[root], snapshot.Listings);
-                if (selection is not null)
+                if (expanded is not null)
                 {
-                    SelectedFileExplorerItem = EnumerateFileExplorerItems(FileExplorerItems).FirstOrDefault(item =>
-                        !item.IsPlaceholder && item.IsDirectory == selection.IsDirectory &&
-                        ExplorerPathComparer.Equals(item.FullPath, selection.FullPath));
+                    foreach (var item in EnumerateFileExplorerItems(FileExplorerItems).Where(item => item.IsDirectory && expanded.Contains(item.FullPath)))
+                    {
+                        item.IsExpanded = true;
+                    }
+                }
+                if (targetPath is not null)
+                {
+                    var target = EnumerateFileExplorerItems(FileExplorerItems).FirstOrDefault(item =>
+                        !item.IsPlaceholder && item.IsDirectory == targetIsDirectory &&
+                        ExplorerPathComparer.Equals(item.FullPath, targetPath));
+                    if (revealMove && target is not null && GetMoveSegments(root, target.FullPath) is { Length: > 0 } segments)
+                    {
+                        var directory = root;
+                        var siblings = FileExplorerItems;
+                        foreach (var part in segments[..^1])
+                        {
+                            directory = Path.Combine(directory, part);
+                            if (siblings.FirstOrDefault(item => item.IsDirectory && PathsEqual(item.FullPath, directory)) is not { } parent)
+                            {
+                                break;
+                            }
+                            parent.IsExpanded = true;
+                            siblings = parent.Children;
+                        }
+                        var revision = SetFileExplorerSelection(target);
+                        FileExplorerRevealRequested?.Invoke(target, () => IsCurrent() && IsFileExplorerVisible &&
+                            revealRevision == _fileExplorerRevealRevision && revision == _fileExplorerSelectionRevision &&
+                            ReferenceEquals(SelectedFileExplorerItem, target) && CaptureExplorerRow(target) is not null);
+                    }
+                    else if (selection is not null)
+                    {
+                        SelectedFileExplorerItem = target;
+                    }
                 }
 
-                StatusText = snapshot.Errors.Count switch
+                var refreshed = snapshot.Errors.Count switch
                 {
                     0 => "Refreshed Explorer.",
                     1 => $"Refreshed Explorer, but one folder could not be read. {snapshot.Errors[0]}",
                     _ => $"Refreshed Explorer, but {snapshot.Errors.Count} folders could not be read. {snapshot.Errors[0]}"
                 };
+                StatusText = move is null ? refreshed : MovedStatus(move) + (snapshot.Errors.Count == 0 ? string.Empty : $" {refreshed}");
             });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -65,13 +114,18 @@ public sealed partial class MainWindowViewModel
             {
                 if (IsCurrent())
                 {
-                    StatusText = $"Could not refresh Explorer: {error.Message}";
+                    StatusText = (move is null ? "" : MovedStatus(move) + " ") + $"Could not refresh Explorer: {error.Message}";
                 }
             });
         }
 
         bool IsCurrent() => !_isDisposing && !cancellationToken.IsCancellationRequested && root == WorkspaceFolderPath &&
             treeRevision == _workspaceTreeRevision && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest);
+
+        string MovedStatus(ExplorerRelocation relocation) => $"Moved {Path.GetFileName(relocation.From)} to " +
+            $"{(relocation.DestinationParent.Length == 0 ? "workspace root" : Path.GetRelativePath(root, Path.GetDirectoryName(relocation.To)!))}." +
+            (Runspaces.Any(runspace => runspace.Breakpoints.Any(point => point.Path is { } path && relocation.Contains(path)))
+                ? " Breakpoints remain at their original paths." : string.Empty);
     }
 
     private async Task<ExplorerSnapshot> ReadExplorerSnapshotAsync(string root, HashSet<string> knownDirectories,

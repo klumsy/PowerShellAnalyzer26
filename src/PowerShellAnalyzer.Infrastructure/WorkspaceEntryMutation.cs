@@ -87,6 +87,75 @@ internal static class WorkspaceEntryMutation
         }
     }
 
+    internal static void Move(string root, string[] sourceParent, string[] destinationParent, string name, bool isDirectory,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!Path.IsPathFullyQualified(root) || !IsComponent(name) ||
+            sourceParent.Any(part => !IsComponent(part)) || destinationParent.Any(part => !IsComponent(part)))
+        {
+            throw new ArgumentException("Move requires an existing workspace item and folders within its workspace.");
+        }
+
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        if (sourceParent.SequenceEqual(destinationParent, comparer) ||
+            isDirectory && destinationParent.Length > sourceParent.Length &&
+            sourceParent.SequenceEqual(destinationParent.Take(sourceParent.Length), comparer) &&
+            comparer.Equals(name, destinationParent[sourceParent.Length]))
+        {
+            throw new IOException("Choose a different folder that is not inside the item being moved.");
+        }
+
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var fromParent = GetParentPath(sourceParent);
+        var toParent = GetParentPath(destinationParent);
+        var source = Path.Combine(fromParent, name);
+        if (OperatingSystem.IsWindows())
+        {
+            CheckWindowsMoveParent(fromParent);
+            CheckWindowsMoveParent(toParent);
+            RequireSource();
+            token.ThrowIfCancellationRequested();
+            if (!MoveFileEx(source, Path.Combine(toParent, name), 0))
+            {
+                var error = Marshal.GetLastPInvokeError();
+                throw CreateError(error is 80 or 183, error);
+            }
+            return;
+        }
+
+        var flags = GetUnixDirectoryFlags();
+        using var anchor = OpenUnixParent(root, [], token);
+        using var from = DescendUnixParent(new((IntPtr)OpenAt(anchor, ".", flags), ownsHandle: true), sourceParent, flags, token);
+        using var to = DescendUnixParent(new((IntPtr)OpenAt(anchor, ".", flags), ownsHandle: true), destinationParent, flags, token);
+        if (UnixWorkspaceSearchAnchor.GetStat(from) is { } fromStat && UnixWorkspaceSearchAnchor.GetStat(to) is { } toStat &&
+            fromStat.Identity == toStat.Identity)
+        {
+            throw new IOException("Choose a different destination folder.");
+        }
+        RequireSource();
+        token.ThrowIfCancellationRequested();
+        PublishUnixExclusive(from, name, to, name);
+
+        string GetParentPath(string[] segments) => segments.Length == 0 ? root : Path.Combine(root, Path.Combine(segments));
+
+        void CheckWindowsMoveParent(string parentPath)
+        {
+            var drive = Path.GetPathRoot(parentPath)!;
+            CheckWindowsParent(drive, Path.GetRelativePath(drive, parentPath).Split(Path.DirectorySeparatorChar)
+                .Where(part => part != ".").ToArray(), token);
+        }
+
+        void RequireSource()
+        {
+            var type = File.GetAttributes(source) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device);
+            if (type != (isDirectory ? FileAttributes.Directory : 0))
+            {
+                throw new IOException("The item changed type, or is a link. Refresh Explorer and try again.");
+            }
+        }
+    }
+
     internal static void DuplicateFile(string root, string[] segments, string sourceName, string copyName, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -194,13 +263,16 @@ internal static class WorkspaceEntryMutation
         }
     }
 
-    private static void PublishUnixExclusive(SafeFileHandle parent, string from, string to)
+    private static void PublishUnixExclusive(SafeFileHandle parent, string from, string to) =>
+        PublishUnixExclusive(parent, from, parent, to);
+
+    private static void PublishUnixExclusive(SafeFileHandle fromParent, string from, SafeFileHandle toParent, string to)
     {
         const uint macExclusiveNoLinks = 0x00000004 | 0x00000010;
         const uint linuxNoReplace = 1;
         var result = OperatingSystem.IsMacOS()
-            ? RenameAtMac(parent, from, parent, to, macExclusiveNoLinks)
-            : RenameAtLinux(parent, from, parent, to, linuxNoReplace);
+            ? RenameAtMac(fromParent, from, toParent, to, macExclusiveNoLinks)
+            : RenameAtLinux(fromParent, from, toParent, to, linuxNoReplace);
         if (result != 0)
         {
             var error = Marshal.GetLastPInvokeError();
@@ -213,6 +285,12 @@ internal static class WorkspaceEntryMutation
 
     private static SafeFileHandle OpenUnixParent(string root, string[] segments, CancellationToken token)
     {
+        var flags = GetUnixDirectoryFlags();
+        return DescendUnixParent(new((IntPtr)Open(root, flags), ownsHandle: true), segments, flags, token);
+    }
+
+    private static int GetUnixDirectoryFlags()
+    {
         var flags = OperatingSystem.IsMacOS() ? 0x00100000 | 0x100 | 0x01000000 :
             OperatingSystem.IsLinux() ? RuntimeInformation.ProcessArchitecture switch
             {
@@ -224,9 +302,12 @@ internal static class WorkspaceEntryMutation
         {
             throw new PlatformNotSupportedException("Exclusive workspace file operations are unavailable on this platform.");
         }
+        return flags;
+    }
 
+    private static SafeFileHandle DescendUnixParent(SafeFileHandle parent, string[] segments, int flags, CancellationToken token)
+    {
         // O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC. Each component is resolved from the retained parent.
-        var parent = new SafeFileHandle((IntPtr)Open(root, flags), ownsHandle: true);
         try
         {
             foreach (var part in segments)

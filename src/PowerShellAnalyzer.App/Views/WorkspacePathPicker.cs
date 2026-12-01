@@ -6,6 +6,7 @@ namespace PowerShellAnalyzer.App.Views;
 public interface IWorkspacePathPicker
 {
     Task<string?> PickFolderAsync(Window owner);
+    Task<string?> PickMoveFolderAsync(Window owner, string workspaceRoot) => PickFolderAsync(owner);
     Task<string?> PickFileAsync(Window owner);
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
@@ -13,6 +14,18 @@ public interface IWorkspacePathPicker
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickMoveFolderAsync(Window owner, string workspaceRoot)
+    {
+        using var root = await owner.StorageProvider.TryGetFolderFromPathAsync(workspaceRoot);
+        var items = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Move to Folder in Workspace",
+            SuggestedStartLocation = root,
+            AllowMultiple = false
+        });
+        return GetLocalPath(items.FirstOrDefault());
+    }
+
     public async Task<string?> PickFolderAsync(Window owner)
     {
         var items = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions

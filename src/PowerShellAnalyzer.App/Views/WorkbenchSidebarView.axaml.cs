@@ -399,6 +399,19 @@ public partial class WorkbenchSidebarView : UserControl
             actions.Add(action);
         }
 
+        if (topLevel is MainWindow moveOwner)
+        {
+            var action = new MenuItem { Header = "Move to Folder..." };
+            action.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                {
+                    await moveOwner.MoveExplorerItemAsync(item);
+                }
+            };
+            actions.Add(action);
+        }
+
         if (topLevel is Window copyOwner && viewModel.CaptureExplorerDuplicate(item) is { } duplicate)
         {
             var action = new MenuItem { Header = "Duplicate File..." };

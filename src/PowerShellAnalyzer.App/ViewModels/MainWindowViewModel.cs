@@ -653,7 +653,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return true;
         });
 
-        bool CanApply() => !_isDisposing && !cancellationToken.IsCancellationRequested && isCurrent?.Invoke() != false;
+        bool CanApply() => !_isDisposing && !cancellationToken.IsCancellationRequested && isCurrent?.Invoke() != false &&
+            _activeExplorerRelocation?.Contains(filePath) != true;
 
         bool? TrySelectOpenDocument()
         {
@@ -1630,6 +1631,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null)
     {
         Interlocked.Increment(ref _sourceRunIntent);
+        if (request.SourcePath is { } path && _activeExplorerRelocation?.Contains(path) == true)
+        {
+            await ReportArtifactStatusAsync(runspace, "Wait for Explorer to finish moving this script.").ConfigureAwait(false);
+            return;
+        }
         if (runspace.IsUpdatingReloadedBreakpoints)
         {
             await ReportArtifactStatusAsync(runspace, "Wait for source breakpoints to finish updating.").ConfigureAwait(false);
@@ -3336,7 +3342,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return Task.CompletedTask;
         }
 
-        if (preview && _documentFileOperationInProgress || CaptureExplorerRow(item) is not { } row)
+        if (_activeExplorerRelocation?.Contains(item.FullPath) == true ||
+            preview && _documentFileOperationInProgress || CaptureExplorerRow(item) is not { } row)
         {
             return Task.CompletedTask;
         }
