@@ -633,7 +633,9 @@ public sealed class ExplorerFindInFolderUiTests
         else
         {
             Assert.True(row.Focus(NavigationMethod.Directional));
-            Press(host, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+            host.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+            // Native dispatch can release Shift before delivering F10-up.
+            host.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         }
 
         MenuItem? action = null;

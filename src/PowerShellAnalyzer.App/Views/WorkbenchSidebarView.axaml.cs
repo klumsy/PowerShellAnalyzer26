@@ -28,7 +28,7 @@ public partial class WorkbenchSidebarView : UserControl
     {
         InitializeComponent();
         SidebarExplorerTree.AddHandler(KeyDownEvent, OnExplorerKeyDown, RoutingStrategies.Tunnel);
-        SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerContextKeyUp, RoutingStrategies.Tunnel);
+        SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerKeyUp, RoutingStrategies.Tunnel);
         ConfigureExplorerTypeNavigation();
         SidebarExplorerTree.ContextRequested += OnExplorerContextRequested;
     }
@@ -170,13 +170,18 @@ public partial class WorkbenchSidebarView : UserControl
             e.Handled = true;
             return;
         }
-        if (FindRow(e.Source)?.DataContext is not FileExplorerItemViewModel { IsPlaceholder: false } item ||
+        if (FindRow(e.Source) is not { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row ||
             DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
-        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+        // Shift can be released before F10-up, so use the modifiers on the press.
+        if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift })
+        {
+            e.Handled = OpenExplorerRowMenu(row, item, viewModel, fromPointer: false);
+        }
+        else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
         {
             e.Handled = true;
             await viewModel.ActivateFileExplorerItemAsync(item);
@@ -252,11 +257,10 @@ public partial class WorkbenchSidebarView : UserControl
         return null;
     }
 
-    private void OnExplorerContextKeyUp(object? sender, KeyEventArgs e)
+    private void OnExplorerKeyUp(object? sender, KeyEventArgs e)
     {
         _suppressExplorerTypeInput = false;
-        if ((e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None ||
-             e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) &&
+        if (e is { Key: Key.Apps, KeyModifiers: KeyModifiers.None } &&
             FindRow(e.Source) is { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row &&
             DataContext is MainWindowViewModel viewModel)
         {
