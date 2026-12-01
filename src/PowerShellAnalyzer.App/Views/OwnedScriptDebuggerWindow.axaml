@@ -304,7 +304,7 @@
                       IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
                       SelectionChanged="OnLocalSelectionChanged" CanUserSortColumns="False"
                       AutomationProperties.Name="Captured selected-frame locals"
-                      AutomationProperties.HelpText="Press Enter to view the selected value, or Ctrl/Cmd+C to copy it with its frame details.">
+                      AutomationProperties.HelpText="Enter views the selected value. Ctrl/Cmd+C copies it. Shift+F10 opens Add to Watch and Pin in Watch.">
               <DataGrid.Columns>
                 <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Header="Name" Width="*" Binding="{Binding Name}"/>
                 <DataGridTemplateColumn Header="Value" Width="1.3*">
@@ -323,29 +323,33 @@
                 <TextBox x:Name="OwnedDebugWatchExpression" Classes="workbench-input" MinWidth="0" FontSize="11" Padding="5,2"
                          MaxLength="{x:Static models:OwnedDebuggerWatchValue.ExpressionLimit}"
                          Text="{Binding WatchExpression, Mode=TwoWay}" PlaceholderText="Expression"
-                         AutomationProperties.Name="Watch expression" ToolTip.Tip="Enter adds the expression without executing code."/>
-                <Button Grid.Column="1" x:Name="OwnedDebugAddWatch" Classes="workbench toolbar" Content="Add" Padding="5,1"
-                        IsEnabled="{Binding CanAddWatch}" Click="OnAddWatchClick" AutomationProperties.Name="Add watch"/>
+                         AutomationProperties.Name="Watch expression" ToolTip.Tip="Enter adds or applies the expression without executing code."/>
+                <Button Grid.Column="1" x:Name="OwnedDebugAddWatch" Classes="workbench toolbar"
+                        Content="{Binding WatchInputActionLabel}" Padding="5,1"
+                        IsEnabled="{Binding CanSubmitWatchInput}" Click="OnAddWatchClick"/>
+                <Button Grid.Column="2" x:Name="OwnedDebugCancelWatchEdit" Classes="workbench toolbar" Content="Cancel" Padding="5,1"
+                        IsVisible="{Binding IsEditingWatch}" Click="OnCancelWatchEditClick" ToolTip.Tip="Cancel editing (Esc)."/>
                 <Button Grid.Column="2" x:Name="OwnedDebugEvaluateWatch" Classes="workbench toolbar" Content="Eval" Padding="5,1"
-                        IsEnabled="{Binding CanEvaluateWatch}" Click="OnEvaluateWatchClick" AutomationProperties.Name="Evaluate selected watch"
+                        IsVisible="{Binding !IsEditingWatch}" IsEnabled="{Binding CanEvaluateWatch}"
+                        Click="OnEvaluateWatchClick" AutomationProperties.Name="Evaluate selected watch"
                         ToolTip.Tip="Run the selected expression in this paused private frame. This can change state."/>
                 <Button Grid.Column="3" x:Name="OwnedDebugPinWatch" Classes="workbench toolbar" Content="{Binding WatchPinLabel}" Padding="5,1"
-                        IsEnabled="{Binding HasSelectedWatch}" Click="OnPinWatchClick"
+                        IsVisible="{Binding !IsEditingWatch}" IsEnabled="{Binding HasSelectedWatch}" Click="OnPinWatchClick"
                         ToolTip.Tip="Keep the last captured value when no current frame value is available."/>
                 <Button Grid.Column="4" x:Name="OwnedDebugRemoveWatch" Classes="workbench toolbar" Padding="6,1"
-                        IsEnabled="{Binding HasSelectedWatch}" Click="OnRemoveWatchClick"
+                        IsVisible="{Binding !IsEditingWatch}" IsEnabled="{Binding HasSelectedWatch}" Click="OnRemoveWatchClick"
                         AutomationProperties.Name="Remove selected watch" ToolTip.Tip="Remove selected watch (Delete).">
                   <PathIcon Width="9" Height="9" Data="M2,1 L5,4 L8,1 L9,2 L6,5 L9,8 L8,9 L5,6 L2,9 L1,8 L4,5 L1,2 Z"/>
                 </Button>
               </Grid>
               <TextBlock Grid.Row="1" Margin="8,0,8,4" FontSize="10" Foreground="#A2B5CC"
                          Text="{Binding WatchAvailability}" ToolTip.Tip="{Binding WatchAvailability}"
-                         TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                         TextTrimming="CharacterEllipsis" MaxLines="1" AutomationProperties.LiveSetting="Polite"/>
               <DataGrid Grid.Row="2" x:Name="OwnedDebugWatches" Classes="compact-grid owned-trace"
                         ItemsSource="{Binding Watches}" SelectedItem="{Binding SelectedWatch, Mode=TwoWay}"
                         IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single" ClipboardCopyMode="None"
                         CanUserSortColumns="False" AutomationProperties.Name="Private debugger watches"
-                        AutomationProperties.HelpText="Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
+                        AutomationProperties.HelpText="F2 edits the expression. Ctrl/Cmd+C copies the selected capture. Delete removes the watch.">
                 <DataGrid.Columns>
                   <DataGridTemplateColumn Header="" Width="22">
                     <DataGridTemplateColumn.CellTemplate>

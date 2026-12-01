@@ -12,13 +12,22 @@ public sealed partial class OwnedScriptDebuggerViewModel
     private long _watchFrameRevision;
     private string _watchExpression = string.Empty;
     private WatchRow? _selectedWatch;
+    private WatchRow? _editingWatch;
+    private string _watchAddDraft = string.Empty;
+    private string? _watchEditError;
 
     public ObservableCollection<WatchRow> Watches { get; } = [];
 
     public bool IsWatchPaneOpen
     {
         get => _isWatchPaneOpen;
-        set => SetProperty(ref _isWatchPaneOpen, value);
+        set
+        {
+            if (SetProperty(ref _isWatchPaneOpen, value) && !value)
+            {
+                CancelWatchEdit();
+            }
+        }
     }
 
     public string WatchExpression
@@ -28,7 +37,9 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             if (SetProperty(ref _watchExpression, value ?? string.Empty))
             {
-                OnPropertyChanged(nameof(CanAddWatch));
+                _watchEditError = null;
+                OnPropertyChanged(nameof(CanSubmitWatchInput));
+                OnPropertyChanged(nameof(WatchAvailability));
             }
         }
     }
@@ -40,23 +51,27 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             if ((value is null || Watches.Contains(value)) && SetProperty(ref _selectedWatch, value))
             {
+                CancelWatchEdit();
                 NotifyWatchActions();
             }
         }
     }
 
-    public bool CanAddWatch => !_closing && WatchExpression.Trim().Length is > 0 and <= OwnedDebuggerWatchValue.ExpressionLimit &&
-        (Watches.Count < WatchLimit || Watches.Any(row => row.Expression == WatchExpression.Trim()));
+    public bool IsEditingWatch => _editingWatch is not null;
+    public string WatchInputActionLabel => IsEditingWatch ? "Apply" : "Add";
+    public bool CanSubmitWatchInput => !_closing && WatchExpression.Trim().Length is > 0 and <= OwnedDebuggerWatchValue.ExpressionLimit &&
+        (IsEditingWatch || Watches.Count < WatchLimit || Watches.Any(row => row.Expression == WatchExpression.Trim()));
     public bool HasSelectedWatch => SelectedWatch is not null;
-    public bool CanEvaluateWatch => CanResume && SelectedWatch is not null && GetWatchContext() is not null;
+    public bool CanEvaluateWatch => !IsEditingWatch && CanResume && SelectedWatch is not null && GetWatchContext() is not null;
     public string WatchPinLabel => SelectedWatch is { IsPinned: true } ? "Unpin" : "Pin";
-    public string WatchAvailability => _watchBusy ? "Evaluating Watch..." : GetWatchContext() is null
+    public string WatchAvailability => IsEditingWatch ? _watchEditError ?? "Enter applies. Esc cancels." :
+        _watchBusy ? "Evaluating Watch..." : GetWatchContext() is null
         ? "Waiting for a verified frame. Pins keep values."
         : "Auto reads stored values. Eval runs code.";
 
     internal void AddWatch()
     {
-        if (!CanAddWatch)
+        if (IsEditingWatch || !CanSubmitWatchInput)
         {
             return;
         }
@@ -73,6 +88,116 @@ public sealed partial class OwnedScriptDebuggerViewModel
         SelectedWatch = row;
         WatchExpression = string.Empty;
         NotifyWatchActions();
+    }
+
+    internal bool BeginWatchEdit()
+    {
+        if (_closing || _watchBusy || !IsWatchPaneOpen || SelectedWatch is not { } row)
+        {
+            return false;
+        }
+
+        if (!IsEditingWatch)
+        {
+            _watchAddDraft = WatchExpression;
+            _editingWatch = row;
+            WatchExpression = row.Expression;
+            NotifyWatchActions();
+        }
+        return true;
+    }
+
+    internal void SubmitWatchInput()
+    {
+        if (_editingWatch is not { } row)
+        {
+            AddWatch();
+            return;
+        }
+
+        if (!CanSubmitWatchInput || !ReferenceEquals(SelectedWatch, row) || !Watches.Contains(row))
+        {
+            return;
+        }
+
+        var expression = WatchExpression.Trim();
+        if (Watches.Any(other => !ReferenceEquals(other, row) && other.Expression == expression))
+        {
+            _watchEditError = "That expression is already in Watch.";
+            OnPropertyChanged(nameof(WatchAvailability));
+            return;
+        }
+
+        if (row.Expression != expression)
+        {
+            row.ReplaceExpression(expression);
+            RefreshWatchRow(row, GetWatchContext());
+        }
+        CancelWatchEdit();
+    }
+
+    internal void CancelWatchEdit()
+    {
+        if (!IsEditingWatch)
+        {
+            return;
+        }
+
+        _editingWatch = null;
+        _watchEditError = null;
+        WatchExpression = _watchAddDraft;
+        _watchAddDraft = string.Empty;
+        NotifyWatchActions();
+    }
+
+    internal bool CanWatchLocal(LocalCapture capture) => !_watchBusy && !IsWatchPaneOpen && capture.IsSameCapture(GetLocalCapture()) &&
+        GetLocalWatchExpression(capture.Local.Name) is { } expression &&
+        (Watches.Count < WatchLimit || FindLocalWatch(expression) is not null);
+
+    internal WatchRow? WatchLocal(LocalCapture capture, bool pin)
+    {
+        if (!CanWatchLocal(capture) || GetLocalWatchExpression(capture.Local.Name) is not { } expression)
+        {
+            return null;
+        }
+
+        var row = FindLocalWatch(expression);
+        if (row is null)
+        {
+            row = new WatchRow(expression);
+            Watches.Add(row);
+        }
+
+        // Use this exact capture, not a preceding read that is still in flight.
+        ++row.Version;
+        row.ShowCapture(capture.Local.Value, "Captured", capture.Frame);
+        if (pin && !row.IsPinned)
+        {
+            row.TogglePin();
+        }
+
+        IsWatchPaneOpen = true;
+        SelectedWatch = row;
+        NotifyWatchActions();
+        return row;
+    }
+
+    private WatchRow? FindLocalWatch(string expression) => Watches.FirstOrDefault(row =>
+        string.Equals(row.Expression, expression, StringComparison.OrdinalIgnoreCase) ||
+        (!expression.StartsWith("${", StringComparison.Ordinal) &&
+            string.Equals(row.Expression, "${" + expression[1..] + "}", StringComparison.OrdinalIgnoreCase)));
+
+    private static string? GetLocalWatchExpression(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Any(static c => c == ':' || char.IsControl(c)))
+        {
+            return null;
+        }
+
+        // Quote a literal variable name, never a provider or scoped variable path.
+        var expression = name.All(static c => char.IsLetterOrDigit(c) || c == '_') ? "$" + name :
+            "${" + name.Replace("`", "``").Replace("{", "`{").Replace("}", "`}") + "}";
+        return expression.Length <= OwnedDebuggerWatchValue.ExpressionLimit ? expression : null;
     }
 
     internal void RemoveSelectedWatch()
@@ -180,7 +305,9 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private void NotifyWatchActions()
     {
-        OnPropertyChanged(nameof(CanAddWatch));
+        OnPropertyChanged(nameof(IsEditingWatch));
+        OnPropertyChanged(nameof(WatchInputActionLabel));
+        OnPropertyChanged(nameof(CanSubmitWatchInput));
         OnPropertyChanged(nameof(HasSelectedWatch));
         OnPropertyChanged(nameof(CanEvaluateWatch));
         OnPropertyChanged(nameof(WatchPinLabel));
@@ -197,7 +324,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         private string _state = string.Empty;
         private string? _captureFrame;
 
-        public string Expression { get; } = expression;
+        public string Expression { get; private set; } = expression;
         public bool IsPinned { get; private set; }
         public string State => _currentCapture is null && IsPinned && _lastCapture is not null ? "Last value" : _state;
         public string Value => _currentCapture ?? (IsPinned ? _lastCapture : null) ?? _message ?? string.Empty;
@@ -206,6 +333,15 @@ public sealed partial class OwnedScriptDebuggerViewModel
             ? $"Last value from {_captureFrame}: {_lastCapture}\n{_state}: {_message}"
             : _currentCapture is not null ? $"{_state}, {_captureFrame}: {Value}" : $"{_state}: {Value}";
         internal long Version { get; set; }
+
+        internal void ReplaceExpression(string expression)
+        {
+            ++Version;
+            Expression = expression;
+            _lastCapture = _captureFrame = null;
+            ShowUnavailable("Reading...");
+            OnPropertyChanged(nameof(Expression));
+        }
 
         internal void ShowCapture(string capture, string state, Frame frame)
         {
