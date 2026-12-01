@@ -27,6 +27,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         Activated += (_, _) => RetryReviewFocus();
         AddHandler(KeyDownEvent, OnReviewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnStopNavigationKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnOwnedTraceKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugFrames.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugLocals.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugLocalsFilter.AddHandler(KeyDownEvent, OnLocalsFilterKeyDown, RoutingStrategies.Tunnel);
@@ -35,7 +36,7 @@ public partial class OwnedScriptDebuggerWindow : Window
     }
 
     private TraceGridClipboard.Projection? GetTraceProjection() => DataContext is OwnedScriptDebuggerViewModel { IsTracePaneOpen: true } debugger
-        ? new(debugger, debugger.TraceCaptures, debugger.SelectedTraceCapture) : null;
+        ? new(debugger, debugger.VisibleTraceCaptures, debugger.SelectedTraceCapture) : null;
 
     private void SetDebuggerOwner(OwnedScriptDebuggerViewModel? debugger)
     {
@@ -64,6 +65,11 @@ public partial class OwnedScriptDebuggerWindow : Window
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(OwnedScriptDebuggerViewModel.PendingHostPrompt))
         {
             SyncOwnedHostPrompt();
+        }
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(OwnedScriptDebuggerViewModel.VisibleTraceCaptures)
+            or nameof(OwnedScriptDebuggerViewModel.SelectedTraceCapture))
+        {
+            BindOwnedTraceHits();
         }
 
         SyncOwnedLocalValue();

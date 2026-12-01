@@ -409,7 +409,7 @@ public sealed class OwnedScriptDebuggerUiTests
         using var files = new ScriptFile("""
             'entry'
             1, 2, 3 | ForEach-Object {
-                $wide = 'x' * 600
+                $wide = 'x' * 600; $visitLabel = if ($_ -eq 2) { 'summit-only' } else { 'other visit' }
                 Write-Error 'ignored' -ErrorAction Ignore
                 "pipeline $_"
                 $null = $_
@@ -425,7 +425,7 @@ public sealed class OwnedScriptDebuggerUiTests
         await ToggleLineAsync(vm, 5);
         await ToggleLineAsync(vm, 7);
         var points = owner.Session.GetBreakpointSnapshot().ToDictionary(point => point.Line);
-        string[] names = ["$PSItem", "$_", "$?", "wide", "missing"];
+        string[] names = ["$PSItem", "$_", "$?", "wide", "missing", "visitLabel"];
         Assert.True(await owner.Session.SetLineBreakpointTracepointAsync(points[5].Id, new("literal $PSItem", names), token));
         Assert.True(await owner.Session.SetLineBreakpointPolicyAsync(points[7].Id, null, new(BreakpointHitMode.Exactly, 2), token));
         var path = files.Path.Replace("'", "''", StringComparison.Ordinal);
@@ -485,7 +485,8 @@ public sealed class OwnedScriptDebuggerUiTests
                     Assert.Equal((files.Path, 5, "literal $PSItem"), (hit.Path, hit.Line, hit.Description));
                     Assert.EndsWith($"owned visit {hit.Number}", hit.HitDetails);
                     Assert.Equal(names, hit.Values.Select(value => value.Name));
-                    Assert.Equal(new[] { hit.Number.ToString(), hit.Number.ToString(), "False", new string('x', 512), "<unavailable>" },
+                    Assert.Equal(new[] { hit.Number.ToString(), hit.Number.ToString(), "False", new string('x', 512), "<unavailable>",
+                            hit.Number == 2 ? "summit-only" : "other visit" },
                         hit.Values.Select(value => value.DisplayValue));
                 });
 
@@ -494,7 +495,9 @@ public sealed class OwnedScriptDebuggerUiTests
                 var hits = window.FindControl<DataGrid>("OwnedDebugTraceHits")!;
                 var values = window.FindControl<DataGrid>("OwnedDebugTraceValues")!;
                 await UiTestHost.WaitForAsync(() => hits.IsEffectivelyVisible && values.IsEffectivelyVisible);
-                Press(window, Key.Tab, PhysicalKey.Tab);
+                Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+                Assert.True(window.FindControl<TextBox>("OwnedDebugTraceFilter")!.IsFocused);
+                Press(window, Key.Down, PhysicalKey.ArrowDown);
                 Assert.True(hits.IsKeyboardFocusWithin);
                 Press(window, Key.Down, PhysicalKey.ArrowDown);
                 await UiTestHost.WaitForAsync(() => ReferenceEquals(hits.SelectedItem, debugger.TraceCaptures[1]) &&
@@ -508,6 +511,13 @@ public sealed class OwnedScriptDebuggerUiTests
                 Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
                 Assert.Equal(new string('x', 512), await window.Clipboard!.TryGetTextAsync());
                 Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-trace-captures-640x480.png", shell.ContentRoot)));
+
+                Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+                window.KeyTextInput("visitLabel summit-only");
+                await UiTestHost.WaitForAsync(() => hits.ItemsSource!.Cast<object>().SequenceEqual([debugger.TraceCaptures[1]]));
+                Assert.Same(debugger.TraceCaptures[1], hits.SelectedItem);
+                Assert.Equal(stop, debugger.StopId);
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-trace-filter-paused-640x480.png", shell.ContentRoot)));
             }
             else
             {
@@ -540,13 +550,14 @@ public sealed class OwnedScriptDebuggerUiTests
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
         var owner = Assert.Single(vm.Runspaces);
+        owner.TraceFilter = "workbench only";
         await vm.OpenDocumentFromPathAsync(files.Path, token);
         await ToggleLineAsync(vm, 1);
         await ToggleLineAsync(vm, 2);
         foreach (var point in owner.Session.GetBreakpointSnapshot())
         {
             Assert.True(await owner.Session.SetLineBreakpointTracepointAsync(point.Id,
-                new(point.Line == 1 ? "initial reading" : "before assignment", ["reading"]), token));
+                new(point.Line == 1 ? "initial reading" : "assignment marker", ["reading"]), token));
         }
         var (window, debugger) = OpenOwned(shell.Window);
         window.Width = window.MinWidth;
@@ -556,6 +567,14 @@ public sealed class OwnedScriptDebuggerUiTests
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Location.Contains(":1:", StringComparison.Ordinal));
         Assert.Empty(debugger.TraceCaptures);
         var entry = debugger.StopId;
+        var traceToggle = window.FindControl<ToggleButton>("OwnedDebugTraceToggle")!;
+        Assert.True(traceToggle.Focus());
+        Press(window, Key.Space, PhysicalKey.Space);
+        var filter = window.FindControl<TextBox>("OwnedDebugTraceFilter")!;
+        Assert.NotNull(filter);
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        Assert.True(filter.IsFocused);
+        window.KeyTextInput("READING before");
 
         Click(window, Button(window, "OwnedDebugStepInto"));
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != entry &&
@@ -563,27 +582,51 @@ public sealed class OwnedScriptDebuggerUiTests
         var initial = Assert.Single(debugger.TraceCaptures);
         Assert.Equal(1, initial.Line);
         Assert.False(Assert.Single(initial.Values).IsAvailable);
+        Assert.Null(debugger.SelectedTraceCapture);
+        await UiTestHost.WaitForAsync(() => window.FindControl<TextBlock>("OwnedDebugEmptyTrace") is
+            { IsEffectivelyVisible: true, Text: "No trace captures match the filter." });
+        var localsFilter = window.FindControl<TextBox>("OwnedDebugLocalsFilter")!;
+        Assert.True(localsFilter.Focus());
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        Assert.True(localsFilter.IsFocused);
+        Assert.Equal("READING before", filter.Text);
 
         Click(window, Button(window, "OwnedDebugContinue"));
         await UiTestHost.WaitForAsync(() => debugger.CanReplace && debugger.Status == "Completed");
         Assert.Equal(new[] { 1, 2 }, debugger.TraceCaptures.Select(row => row.Line));
         Assert.Equal("before", Assert.Single(debugger.TraceCaptures[1].Values).DisplayValue);
         Assert.Contains("after", debugger.Output);
-        Assert.DoesNotContain("before assignment", debugger.Output);
+        Assert.DoesNotContain("assignment marker", debugger.Output);
         Assert.Empty(owner.TraceCaptures);
+        Assert.Equal("workbench only", owner.TraceFilter);
         Assert.Equal(new Size(640, 480), window.ClientSize);
-        var traceToggle = window.FindControl<ToggleButton>("OwnedDebugTraceToggle")!;
-        Assert.True(traceToggle.Focus());
-        Press(window, Key.Space, PhysicalKey.Space);
         var hits = window.FindControl<DataGrid>("OwnedDebugTraceHits")!;
         var values = window.FindControl<DataGrid>("OwnedDebugTraceValues")!;
-        await UiTestHost.WaitForAsync(() => hits.IsEffectivelyVisible && values.IsEffectivelyVisible);
-        Press(window, Key.Tab, PhysicalKey.Tab);
-        Assert.True(hits.IsKeyboardFocusWithin);
+        await UiTestHost.WaitForAsync(() => hits.IsEffectivelyVisible &&
+            hits.ItemsSource!.Cast<object>().SequenceEqual([debugger.TraceCaptures[1]]));
+        Assert.Null(hits.SelectedItem);
+        Assert.False(values.IsEffectivelyVisible);
+        Assert.True(window.FindControl<TextBlock>("OwnedDebugTraceFilterCount")!.IsEffectivelyVisible);
+        Assert.True((filter.TranslatePoint(default, traceToggle)?.X ?? 1) + filter.Bounds.Width <= 0);
+        Assert.InRange(filter.Bounds.Width, 84, 300);
+        Assert.True(traceToggle.Focus());
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
         Press(window, Key.Down, PhysicalKey.ArrowDown);
-        await UiTestHost.WaitForAsync(() => ReferenceEquals(hits.SelectedItem, debugger.TraceCaptures[1]) &&
+        await UiTestHost.WaitForAsync(() => hits.IsKeyboardFocusWithin && ReferenceEquals(hits.SelectedItem, debugger.TraceCaptures[1]) &&
             ReferenceEquals(values.ItemsSource, debugger.TraceCaptures[1].Values));
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+        Assert.Contains("Value: before", await window.Clipboard!.TryGetTextAsync());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-trace-filter-640x480.png", shell.ContentRoot)));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-trace-step-640x480.png", shell.ContentRoot)));
+
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        window.KeyTextInput("after");
+        await UiTestHost.WaitForAsync(() => !values.IsEffectivelyVisible && debugger.SelectedTraceCapture is null);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => hits.ItemsSource!.Cast<object>().Count() == 2);
+        Assert.Null(hits.SelectedItem);
+        Press(window, Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(hits.SelectedItem, initial));
     }
 
     [AvaloniaFact]

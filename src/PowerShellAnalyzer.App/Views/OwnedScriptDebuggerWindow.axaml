@@ -149,7 +149,26 @@
         <Border Grid.Row="1" Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
             <Grid ColumnDefinitions="*,Auto" Margin="8,2,5,2">
-              <TextBlock Text="{Binding SecondaryPaneHeading}" Classes="owned-label" VerticalAlignment="Center"/>
+              <TextBlock Text="Output" Classes="owned-label" VerticalAlignment="Center"
+                         IsVisible="{Binding !IsTracePaneOpen}"/>
+              <Grid x:Name="OwnedDebugTraceFilterControls" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3"
+                    Margin="0,0,4,0" IsVisible="{Binding IsTracePaneOpen}">
+                <TextBox x:Name="OwnedDebugTraceFilter" Classes="workbench-input" MinWidth="0" MinHeight="22" MaxLength="128"
+                         Padding="6,1" PlaceholderText="Filter trace hits"
+                         Text="{Binding TraceFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         AutomationProperties.Name="Filter private trace hits"
+                         ToolTip.Tip="Filter by message, source, or captured variable name, type, or value. Down moves to hits; Esc clears."/>
+                <Button Grid.Column="1" x:Name="OwnedDebugTraceFilterClear" Classes="workbench icon" Width="24" Padding="4,1"
+                        AutomationProperties.Name="Clear private trace filter" ToolTip.Tip="Clear trace filter"
+                        IsEnabled="{Binding HasTraceFilterText}" Click="OnOwnedTraceClearClick">
+                  <PathIcon Width="10" Height="10" Data="M1,0 L5,4 L9,0 L10,1 L6,5 L10,9 L9,10 L5,6 L1,10 L0,9 L4,5 L0,1 Z"/>
+                </Button>
+                <TextBlock Grid.Column="2" x:Name="OwnedDebugTraceFilterCount" Classes="owned-label"
+                           Text="{Binding TraceFilterCount}" FontSize="10.5" VerticalAlignment="Center"
+                           IsVisible="{Binding IsTraceFiltered}"
+                           ToolTip.Tip="{Binding TraceFilterCount, StringFormat='Showing {0} private captures'}"
+                           AutomationProperties.LiveSetting="Polite"/>
+              </Grid>
               <ToggleButton Grid.Column="1" x:Name="OwnedDebugTraceToggle" Classes="workbench toolbar"
                             Content="{Binding TraceToggleLabel}" IsVisible="{Binding CanShowTracePane}"
                             IsChecked="{Binding IsTracePaneOpen, Mode=TwoWay}" MinHeight="22" Padding="6,1"
@@ -164,11 +183,10 @@
                          Text="{Binding TraceLimitNotice}" IsVisible="{Binding HasTraceLimitNotice}"
                          TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
               <TextBlock Grid.Row="1" x:Name="OwnedDebugEmptyTrace" Margin="8,6" Foreground="#A2B5CC" Text="{Binding EmptyTraceMessage}"
-                         IsVisible="{Binding !HasTraceCaptures}" TextWrapping="Wrap"/>
+                         IsVisible="{Binding !HasVisibleTraceCaptures}" TextWrapping="Wrap"/>
               <DataGrid Grid.Row="1" x:Name="OwnedDebugTraceHits" Classes="compact-grid owned-trace" HeadersVisibility="Column"
                         RowHeight="20" ColumnHeaderHeight="20"
-                        IsVisible="{Binding HasTraceCaptures}" ItemsSource="{Binding TraceCaptures}"
-                        SelectedItem="{Binding SelectedTraceCapture, Mode=TwoWay}"
+                        IsVisible="{Binding HasVisibleTraceCaptures}" SelectionChanged="OnOwnedTraceSelectionChanged"
                         IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
                         ClipboardCopyMode="None"
                         AutomationProperties.Name="Private trace hits"

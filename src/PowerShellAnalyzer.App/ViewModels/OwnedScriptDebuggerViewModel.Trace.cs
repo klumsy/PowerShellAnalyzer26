@@ -6,8 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class OwnedScriptDebuggerViewModel
 {
     private const int TraceCaptureLimit = 1000;
-    private readonly ObservableCollection<TracepointHitViewModel> _traceCaptures = [];
-    private ReadOnlyObservableCollection<TracepointHitViewModel>? _visibleTraceCaptures;
+    private readonly TraceCaptureList _traceCaptures = new();
     private TracepointHitViewModel? _selectedTraceCapture;
     private bool _copyWorkspaceTracepoints;
     private bool _isTracePaneOpen;
@@ -20,34 +19,54 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private bool HasTracePlan { get; set; }
     public bool CanShowTracePane { get; private set; }
-    public ReadOnlyObservableCollection<TracepointHitViewModel> TraceCaptures =>
-        _visibleTraceCaptures ??= new(_traceCaptures);
-    public string TraceToggleLabel => $"Trace ({_traceCaptures.Count})";
+    public ReadOnlyObservableCollection<TracepointHitViewModel> TraceCaptures => _traceCaptures.All;
+    public ReadOnlyObservableCollection<TracepointHitViewModel> VisibleTraceCaptures => _traceCaptures.Visible;
+    public string TraceToggleLabel => $"Trace ({TraceCaptures.Count})";
     public string TraceLimitNotice { get; private set; } = string.Empty;
-    public bool HasTraceCaptures => _traceCaptures.Count > 0;
+    public bool HasTraceCaptures => TraceCaptures.Count > 0;
+    public bool HasVisibleTraceCaptures => VisibleTraceCaptures.Count > 0;
     public bool HasTraceLimitNotice => TraceLimitNotice.Length != 0;
-    public string EmptyTraceMessage => HasTracePlan ? "No captured hits yet." : "No verified tracepoints copied.";
+    public string EmptyTraceMessage => HasTraceCaptures ? "No trace captures match the filter."
+        : HasTracePlan ? "No captured hits yet." : "No verified tracepoints copied.";
+    public bool HasTraceFilterText => TraceFilter.Length != 0;
+    public bool IsTraceFiltered => _traceCaptures.IsFiltered;
+    public string TraceFilterCount => $"{VisibleTraceCaptures.Count} of {TraceCaptures.Count}";
+    public string TraceFilter
+    {
+        get => _traceCaptures.Filter;
+        set
+        {
+            if (!_traceCaptures.SetFilter(value))
+            {
+                return;
+            }
+
+            if (SelectedTraceCapture is { } selected && !VisibleTraceCaptures.Contains(selected))
+            {
+                SelectedTraceCapture = null;
+            }
+            OnPropertyChanged(nameof(VisibleTraceCaptures));
+            OnPropertyChanged(nameof(HasVisibleTraceCaptures));
+            OnPropertyChanged(nameof(EmptyTraceMessage));
+            OnPropertyChanged(nameof(TraceFilter));
+            OnPropertyChanged(nameof(HasTraceFilterText));
+            OnPropertyChanged(nameof(IsTraceFiltered));
+            OnPropertyChanged(nameof(TraceFilterCount));
+        }
+    }
 
     public bool IsTracePaneOpen
     {
         get => _isTracePaneOpen;
-        set
-        {
-            if (SetProperty(ref _isTracePaneOpen, CanShowTracePane && value))
-            {
-                OnPropertyChanged(nameof(SecondaryPaneHeading));
-            }
-        }
+        set => SetProperty(ref _isTracePaneOpen, CanShowTracePane && value);
     }
-
-    public string SecondaryPaneHeading => IsTracePaneOpen ? "Trace captures" : "Output";
 
     public TracepointHitViewModel? SelectedTraceCapture
     {
         get => _selectedTraceCapture;
         set
         {
-            if ((value is null || _traceCaptures.Contains(value)) && SetProperty(ref _selectedTraceCapture, value))
+            if ((value is null || VisibleTraceCaptures.Contains(value)) && SetProperty(ref _selectedTraceCapture, value))
             {
                 OnPropertyChanged(nameof(SelectedTraceValues));
                 OnPropertyChanged(nameof(TraceValuesHeading));
@@ -62,11 +81,13 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     private void RecordTraceCapture(TracepointHitEvent trace)
     {
-        if (_traceCaptures.Count < TraceCaptureLimit)
+        if (TraceCaptures.Count < TraceCaptureLimit)
         {
-            var row = new TracepointHitViewModel(_traceCaptures.Count + 1, trace.Hit, trace.Timestamp);
-            _traceCaptures.Add(row);
-            SelectedTraceCapture ??= row;
+            var row = _traceCaptures.Append(trace);
+            if (!_traceCaptures.IsFiltered && TraceCaptures.Count == 1)
+            {
+                SelectedTraceCapture = row;
+            }
         }
     }
 }

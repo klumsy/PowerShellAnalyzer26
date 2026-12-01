@@ -6,34 +6,25 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class RunspaceTabViewModel
 {
-    public ObservableCollection<TracepointHitViewModel> TraceCaptures { get; } = [];
-    private ObservableCollection<TracepointHitViewModel>? _filteredTraceCaptures;
-    private string[] _traceFilterTerms = [];
-    private string _traceFilter = string.Empty;
-
-    public IReadOnlyList<TracepointHitViewModel> VisibleTraceCaptures => _filteredTraceCaptures ?? TraceCaptures;
+    private readonly TraceCaptureList _traceCaptures = new();
+    public ReadOnlyObservableCollection<TracepointHitViewModel> TraceCaptures => _traceCaptures.All;
+    public ReadOnlyObservableCollection<TracepointHitViewModel> VisibleTraceCaptures => _traceCaptures.Visible;
     public bool HasTraceFilterText => TraceFilter.Length != 0;
-    public bool HasNoTraceMatches => _filteredTraceCaptures is { Count: 0 } && HasTraceCaptures;
+    public bool HasNoTraceMatches => VisibleTraceCaptures.Count == 0 && HasTraceCaptures;
     public string TraceFilter
     {
-        get => _traceFilter;
+        get => _traceCaptures.Filter;
         set
         {
-            var text = value ?? string.Empty;
-            if (string.Equals(_traceFilter, text, StringComparison.Ordinal))
+            if (!_traceCaptures.SetFilter(value))
             {
                 return;
             }
 
-            _traceFilter = text;
-            _traceFilterTerms = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var next = _traceFilterTerms.Length == 0 ? null
-                : new ObservableCollection<TracepointHitViewModel>(TraceCaptures.Where(MatchesTraceFilter));
-            if (SelectedTraceCapture is { } selected && next is not null && !next.Contains(selected))
+            if (SelectedTraceCapture is { } selected && !VisibleTraceCaptures.Contains(selected))
             {
                 SelectedTraceCapture = null;
             }
-            _filteredTraceCaptures = next;
             OnPropertyChanged(nameof(VisibleTraceCaptures));
             OnPropertyChanged(nameof(TraceFilter));
             OnPropertyChanged(nameof(HasTraceFilterText));
@@ -73,8 +64,8 @@ public sealed partial class RunspaceTabViewModel
     internal bool PrefersTraceValuesPane { get; set; }
     public bool HasTraceCaptures => TraceCaptures.Count > 0;
     public string TraceToggleLabel => HasTraceCaptures ? $"Trace ({TraceCaptures.Count})" : "Trace";
-    public string TraceSummary => _filteredTraceCaptures is { } matches
-        ? $"{matches.Count} of {TraceCaptures.Count} captures shown"
+    public string TraceSummary => _traceCaptures.IsFiltered
+        ? $"{VisibleTraceCaptures.Count} of {TraceCaptures.Count} captures shown"
         : HasTraceCaptures
             ? $"{TraceCaptures.Count} capture{(TraceCaptures.Count == 1 ? string.Empty : "s")} from the current execution."
             : "Trace captures are separate from pipeline output.";
@@ -96,16 +87,8 @@ public sealed partial class RunspaceTabViewModel
 
     internal void RecordTracepointHit(TracepointHitEvent trace)
     {
-        var row = new TracepointHitViewModel(TraceCaptures.Count + 1, trace.Hit, trace.Timestamp);
-        TraceCaptures.Add(row);
-        if (_filteredTraceCaptures is { } matches)
-        {
-            if (MatchesTraceFilter(row))
-            {
-                matches.Add(row);
-            }
-        }
-        else if (TraceCaptures.Count == 1)
+        var row = _traceCaptures.Append(trace);
+        if (!_traceCaptures.IsFiltered && TraceCaptures.Count == 1)
         {
             SelectedTraceCapture = row;
         }
@@ -118,8 +101,7 @@ public sealed partial class RunspaceTabViewModel
     internal void ClearTraceCaptures()
     {
         SelectedTraceCapture = null;
-        TraceCaptures.Clear();
-        _filteredTraceCaptures?.Clear();
+        _traceCaptures.Clear();
         TraceLimitNotice = string.Empty;
         NotifyTraceCountChanged();
     }
@@ -135,23 +117,6 @@ public sealed partial class RunspaceTabViewModel
     {
         OnPropertyChanged(nameof(TraceSummary));
         OnPropertyChanged(nameof(HasNoTraceMatches));
-    }
-
-    private bool MatchesTraceFilter(TracepointHitViewModel capture)
-    {
-        foreach (var term in _traceFilterTerms)
-        {
-            if (!Contains(capture.Description, term) && !Contains(capture.Path, term) &&
-                !capture.Values.Any(value => Contains(value.Name, term) || Contains(value.TypeName, term) ||
-                    value.IsAvailable && Contains(value.DisplayValue, term)))
-            {
-                return false;
-            }
-        }
-
-        return true;
-
-        static bool Contains(string text, string term) => text.Contains(term, StringComparison.OrdinalIgnoreCase);
     }
 }
 
