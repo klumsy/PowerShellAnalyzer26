@@ -7,6 +7,29 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceSessionStoreTests
 {
     [Fact]
+    public async Task ProfilesWrittenBeforeCrashRecoveryStillLoadWithTheFeatureOff()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-session-compatibility-");
+        try
+        {
+            var file = Path.Combine(directory.CreateSubdirectory("Workspace").FullName, "session.json");
+            await File.WriteAllTextAsync(file,
+                """{"version":1,"session":{"folder":null,"explorerVisible":true,"tabs":[{"title":"Draft.ps1","path":null,"caret":3,"draft":"'kept'","savedTextHash":null}],"activeTab":0}}""",
+                token);
+            var store = new JsonWorkspaceSessionStore();
+            var session = Assert.IsType<WorkspaceSession>(await store.LoadAsync(directory.FullName, token));
+            Assert.False(session.CrashRecoveryEnabled);
+            Assert.False(session.IsCrashCheckpoint);
+            Assert.Equal("'kept'", Assert.Single(session.Tabs).Draft);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task StagingKeepsPreviousCheckpointUntilCommitAndLeavesNoAbandonedTempFile()
     {
         var token = TestContext.Current.CancellationToken;

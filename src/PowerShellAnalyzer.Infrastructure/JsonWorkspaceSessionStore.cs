@@ -20,6 +20,39 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         MaxDepth = 8
     };
 
+    public Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken) =>
+        Task.Run<IDisposable?>(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var directory = EnsureDirectory(GetPath(profileRoot));
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None
+            };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = PrivateFile;
+
+            FileStream ownership;
+            try { ownership = new FileStream(Path.Combine(directory, "session.lock"), options); }
+            catch (IOException) { return null; }
+            try
+            {
+                // Don't adopt the unpublished half of an interrupted checkpoint.
+                foreach (var file in Directory.EnumerateFiles(directory, ".session-*.tmp").Take(128))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var name = Path.GetFileName(file);
+                    if (name.Length == 45 && Guid.TryParseExact(name.AsSpan(9, 32), "N", out _))
+                        TryDelete(file);
+                }
+                return ownership;
+            }
+            catch
+            {
+                ownership.Dispose();
+                throw;
+            }
+        }, cancellationToken);
+
     public Task<WorkspaceSession?> LoadAsync(string profileRoot, CancellationToken cancellationToken) => Task.Run(async () =>
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -56,9 +89,7 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         cancellationToken.ThrowIfCancellationRequested();
         Validate(session);
         var path = GetPath(profileRoot);
-        var directory = Path.GetDirectoryName(path)!;
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
-        else Directory.CreateDirectory(directory, PrivateFile | UnixFileMode.UserExecute);
+        var directory = EnsureDirectory(path);
         var prepared = new Checkpoint(Path.Combine(directory, $".session-{Guid.NewGuid():N}.tmp"), path);
         try
         {
@@ -88,12 +119,22 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
     }, cancellationToken);
 
     private static string GetPath(string root) => Path.Combine(Path.GetFullPath(root), "Workspace", "session.json");
+    private static string EnsureDirectory(string profilePath)
+    {
+        var directory = Path.GetDirectoryName(profilePath)!;
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
+        else Directory.CreateDirectory(directory, PrivateFile | UnixFileMode.UserExecute);
+        return directory;
+    }
+
     private static InvalidDataException TooLarge() => new("The workspace session is too large. Save some drafts as files before quitting.");
 
     private static void Validate(WorkspaceSession session)
     {
         if (session.Tabs is null || session.Tabs.Count > WorkspaceSession.MaxTabs ||
             session.ActiveTab < -1 || session.ActiveTab >= session.Tabs.Count ||
+            (session.IsCrashCheckpoint && !session.CrashRecoveryEnabled) ||
+            session.OmittedDrafts < 0 || session.OmittedDrafts > 100_000 || (session.OmittedDrafts != 0 && !session.IsCrashCheckpoint) ||
             session.Folder is not null && !IsPath(session.Folder))
             throw new InvalidDataException("Invalid workspace session.");
 
@@ -113,13 +154,18 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
                 throw new InvalidDataException("Invalid draft baseline.");
             if (tab.Draft is not { } draft) continue;
             draftCharacters += draft.Length;
-            if (draft.Length > WorkspaceSession.MaxDocumentCharacters || draftCharacters > MaxProfileBytes / 6)
+            if (draft.Length > WorkspaceSession.MaxDocumentCharacters || draftCharacters > WorkspaceSession.MaxTotalDraftCharacters)
                 throw TooLarge();
             StrictUtf16.GetByteCount(draft);
         }
     }
 
     private static bool IsPath(string path) => path.Length <= 4_096 && Path.IsPathFullyQualified(path) && !path.Contains('\0');
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
     private sealed record Envelope(int Version, WorkspaceSession Session);
 
     private sealed class Checkpoint(string tempPath, string targetPath) : IWorkspaceSessionCheckpoint
@@ -137,8 +183,7 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         public void Dispose()
         {
             if (!OwnsTemp) return;
-            try { File.Delete(TempPath); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            TryDelete(TempPath);
             OwnsTemp = false;
         }
     }

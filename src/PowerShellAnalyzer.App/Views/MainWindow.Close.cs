@@ -36,7 +36,8 @@ public partial class MainWindow
         }
 
         var viewModel = DataContext as MainWindowViewModel;
-        if (viewModel is not null && (_isWorkspacePickerOpen || viewModel.IsDocumentFileOperationInProgress || viewModel.IsRestoringWorkspaceSession))
+        if (viewModel is not null && (_isWorkspacePickerOpen || viewModel.IsDocumentFileOperationInProgress ||
+            viewModel.IsRestoringWorkspaceSession || viewModel.IsWorkspaceRecoveryPreferencePending))
         {
             viewModel.StatusText = "Finish the current file operation, then try closing again.";
             return true;
@@ -46,7 +47,7 @@ public partial class MainWindow
         var noPendingWork = viewModel is not { IsProfileWritePending: true } &&
             viewModel is not { IsOwnedDebuggerCleanupPending: true } && _retiredOwnedDebuggerCleanup.IsCompleted;
         if (noDirtyDocuments && (reason == WindowCloseReason.OSShutdown ||
-            noPendingWork && viewModel is not { WorkspaceSessionEnabled: true }))
+            noPendingWork && viewModel is not { OwnsWorkspaceSession: true }))
         {
             return false;
         }
@@ -91,6 +92,11 @@ public partial class MainWindow
             // Keep the lifetime and dispatcher available until accepted shutdown has released the private session.
             await Task.WhenAll(viewModel?.StopOwnedScriptDebuggerAsync() ?? Task.CompletedTask, _retiredOwnedDebuggerCleanup);
             if (!IsVisible || !ReferenceEquals(viewModel, DataContext) || !review.IsCurrent())
+                return;
+
+            using var pauseRecovery = viewModel is null ? null : await viewModel.PauseWorkspaceRecoveryAsync();
+            if (!IsVisible || !ReferenceEquals(viewModel, DataContext) || !review.IsCurrent() ||
+                viewModel is { IsWorkspaceRecoveryPreferencePending: true })
                 return;
 
             using var prepared = viewModel is null ? null : await viewModel.PrepareWorkspaceCloseAsync(review);

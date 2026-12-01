@@ -10,14 +10,16 @@ public sealed partial class MainWindowViewModel
 {
     private const int MaxRestoredSource = 8 * 1024 * 1024;
     private readonly IWorkspaceSessionStore _workspaceSessionStore;
+    private IDisposable? _workspaceSessionLease;
     private bool _workspaceSessionReady;
 
     internal bool WorkspaceSessionEnabled { get; }
+    internal bool OwnsWorkspaceSession => _workspaceSessionLease is not null;
     internal bool IsRestoringWorkspaceSession => WorkspaceSessionEnabled && !_workspaceSessionReady;
 
     internal async Task<PreparedWorkspaceClose?> PrepareWorkspaceCloseAsync(WorkspaceCloseReview review)
     {
-        if (!WorkspaceSessionEnabled) return null;
+        if (!OwnsWorkspaceSession) return null;
 
         var tabs = Documents.Select(document => new TabWitness(document, document.TextRevision, document.SourcePathRevision,
             document.CaretOffset, document.IsDirty, document.IsPreview)).ToArray();
@@ -25,6 +27,7 @@ public sealed partial class MainWindowViewModel
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
         var explorerVisible = IsFileExplorerVisible;
+        var crashRecovery = WorkspaceCrashRecoveryEnabled;
         var snapshots = new List<WorkspaceSessionTab>();
         var active = -1;
         foreach (var tab in tabs)
@@ -40,11 +43,12 @@ public sealed partial class MainWindowViewModel
                 path is null ? document.RecoveredFromPath : null));
         }
         var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
-            new(folder, explorerVisible, snapshots, active), CancellationToken.None);
+            new(folder, explorerVisible, snapshots, active, crashRecovery), CancellationToken.None);
         return new(checkpoint, IsCurrent);
 
         bool IsCurrent() =>
             !_isDisposing && ReferenceEquals(selected, SelectedDocument) && explorerVisible == IsFileExplorerVisible &&
+            crashRecovery == WorkspaceCrashRecoveryEnabled &&
             folderRevision == Volatile.Read(ref _workspaceOpenRequest) && folder == (CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null) &&
             tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
             tabs.All(tab => tab.Document.TextRevision == tab.TextRevision && tab.Document.SourcePathRevision == tab.PathRevision &&
@@ -56,6 +60,15 @@ public sealed partial class MainWindowViewModel
         var request = Volatile.Read(ref _workspaceOpenRequest);
         try
         {
+            if (await _workspaceSessionStore.TryAcquireAsync(_artifactRoot, CancellationToken.None).ConfigureAwait(false) is not { } lease)
+                return "This workspace profile is in use. This window will not restore or checkpoint it.";
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (_isDisposing) lease.Dispose();
+                else _workspaceSessionLease = lease;
+            });
+            if (_isDisposing) return null;
+
             if (await _workspaceSessionStore.LoadAsync(_artifactRoot, CancellationToken.None).ConfigureAwait(false) is not { } session)
                 return null;
 
@@ -68,6 +81,10 @@ public sealed partial class MainWindowViewModel
                 var disk = entry.Path is { } path && available > 0
                     ? await ReadRestoredTextAsync(path, Math.Min(available, WorkspaceSession.MaxDocumentCharacters)).ConfigureAwait(false)
                     : null;
+                // A save may finish before the next automatic checkpoint. If the
+                // complete draft is already on disk, restore that file as clean.
+                if (session.IsCrashCheckpoint && entry.Draft is not null && entry.Draft == disk)
+                    entry = entry with { Draft = null, SavedTextHash = null };
                 if (entry.Draft is null && disk is null)
                 {
                     skipped++;
@@ -83,6 +100,7 @@ public sealed partial class MainWindowViewModel
             await _uiDispatcher.InvokeAsync(async () =>
             {
                 if (_isDisposing) return;
+                WorkspaceCrashRecoveryEnabled = session.CrashRecoveryEnabled;
                 var expectedRequest = request;
                 var restoreLayout = CanRestoreLayout(request);
                 var folderUnavailable = false;
@@ -124,7 +142,11 @@ public sealed partial class MainWindowViewModel
                 {
                     SelectedDocument = active ?? Documents.FirstOrDefault();
                     IsFileExplorerVisible = session.ExplorerVisible;
-                    summary = $"Restored {added} tabs ({recovered} drafts).";
+                    var tabs = added == 1 ? "tab" : "tabs";
+                    var drafts = recovered == 1 ? "draft" : "drafts";
+                    summary = session.IsCrashCheckpoint
+                        ? $"Recovered {added} {tabs} ({recovered} {drafts}) after an unexpected exit."
+                        : $"Restored {added} {tabs} ({recovered} {drafts}).";
                     if (skipped > 0) summary += $" Could not reopen {skipped} saved tabs.";
                     if (folderUnavailable) summary += " The previous folder is unavailable.";
                 }
@@ -133,6 +155,8 @@ public sealed partial class MainWindowViewModel
                     SelectedDocument ??= active ?? Documents.FirstOrDefault();
                     summary = $"Recovered {recovered} drafts without replacing the newly opened workspace.";
                 }
+                if (session.OmittedDrafts > 0)
+                    summary = $"{summary}{Omissions(session.OmittedDrafts)}".TrimStart();
             });
             return summary;
         }
@@ -142,7 +166,12 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            await _uiDispatcher.InvokeAsync(() => _workspaceSessionReady = true);
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                _workspaceSessionReady = true;
+                if (!_isDisposing && OwnsWorkspaceSession) TrackWorkspaceRecovery();
+                ToggleWorkspaceCrashRecoveryCommand.NotifyCanExecuteChanged();
+            });
         }
 
         bool CanRestoreLayout(long expected) => !_isDisposing && Documents.Count == 0 &&

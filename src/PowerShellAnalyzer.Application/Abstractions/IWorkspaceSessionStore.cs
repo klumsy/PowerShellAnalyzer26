@@ -4,6 +4,7 @@ namespace PowerShellAnalyzer.Application.Abstractions;
 
 public interface IWorkspaceSessionStore
 {
+    Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken);
     Task<WorkspaceSession?> LoadAsync(string profileRoot, CancellationToken cancellationToken);
     Task<IWorkspaceSessionCheckpoint> PrepareAsync(string profileRoot, WorkspaceSession session, CancellationToken cancellationToken);
 }

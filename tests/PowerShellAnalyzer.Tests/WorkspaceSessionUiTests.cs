@@ -202,7 +202,8 @@ public sealed partial class DirtyDocumentUiTests
             await UiTestHost.WaitForAsync(() => vetoes == 1);
             Assert.True(shell.Window.IsVisible);
             Assert.Equal(before, await File.ReadAllBytesAsync(path, token));
-            Assert.Single(Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(path)!));
+            Assert.Equal(["session.json", "session.lock"], Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(path)!)
+                .Select(Path.GetFileName).Order(StringComparer.Ordinal));
             shell.Window.Closing -= Veto;
 
             File.Delete(path);
@@ -241,6 +242,9 @@ public sealed partial class DirtyDocumentUiTests
     {
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken) =>
+            Task.FromResult<IDisposable?>(new MemoryStream());
 
         public async Task<WorkspaceSession?> LoadAsync(string profileRoot, CancellationToken cancellationToken)
         {

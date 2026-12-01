@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel
                 return null;
             }
 
-            var canKeepDraft = WorkspaceSessionEnabled && snapshot.Text.Length <= WorkspaceSession.MaxDocumentCharacters;
+            var canKeepDraft = OwnsWorkspaceSession && snapshot.Text.Length <= WorkspaceSession.MaxDocumentCharacters;
             switch (await interaction.ConfirmWindowCloseAsync(document.Title, snapshot.Path, canKeepDraft))
             {
                 case UnsavedDocumentChoice.Save:
@@ -242,16 +242,18 @@ public sealed partial class MainWindowViewModel
                     }
                     break;
                 case UnsavedDocumentChoice.Discard:
-                    if (!CanDiscardSnapshot(document, text, path, "close"))
-                    {
-                        return false;
-                    }
-                    break;
+                    return await ApplyRecoveryProtectedDiscardAsync(document, removeTab: true,
+                        () => CanDiscardSnapshot(document, text, path, "close"), () => FinishCloseDocument(document));
                 default:
                     return false;
             }
         }
 
+        return FinishCloseDocument(document);
+    }
+
+    private bool FinishCloseDocument(DocumentTabViewModel document)
+    {
         if (!IsOpenDocument(document))
         {
             return false;
@@ -301,11 +303,23 @@ public sealed partial class MainWindowViewModel
             cancellationToken.ThrowIfCancellationRequested();
             if (CanDiscardSnapshot(document, text, path, "revert"))
             {
+                if (wasDirty)
+                {
+                    await ApplyRecoveryProtectedDiscardAsync(document, removeTab: false,
+                        () => !cancellationToken.IsCancellationRequested && CanDiscardSnapshot(document, text, path, "revert"),
+                        ApplyDiskText);
+                    return;
+                }
                 if (!wasDirty && !string.Equals(text, diskText, StringComparison.Ordinal) &&
                     await ReloadSourceWithBreakpointsAsync(document, path, text, diskText, cancellationToken))
                 {
                     return;
                 }
+                ApplyDiskText();
+            }
+
+            void ApplyDiskText()
+            {
                 document.LoadPersistedText(diskText, path);
                 StatusText = $"Reverted {document.Title}.";
             }

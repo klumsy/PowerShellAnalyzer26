@@ -93,6 +93,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceSymbolIndex = workspaceSymbolIndex;
         _workspaceSessionStore = workspaceSessionStore;
         WorkspaceSessionEnabled = workspaceSessionPersistence == WorkspaceSessionPersistence.Enabled;
+        ToggleWorkspaceCrashRecoveryCommand = new AsyncRelayCommand(ToggleCrashRecoveryAsync, CanToggleCrashRecovery);
         _xmlPresentationService = xmlPresentationService;
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;
@@ -530,15 +531,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         try
         {
-            await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite).ConfigureAwait(false);
+            await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite,
+                _workspaceRecoveryWrite, _workspaceRecoveryPreferenceWrite).ConfigureAwait(false);
         }
         finally
         {
+            _workspaceSessionLease?.Dispose();
             await _sessionManager.DisposeAsync().ConfigureAwait(false);
         }
 
         void StopWorkspaceWork()
         {
+            StopWorkspaceRecovery();
             _pendingDebugRestart?.Cancellation.Cancel();
             if (SelectedDocument is { } document)
             {
