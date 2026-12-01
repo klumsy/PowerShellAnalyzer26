@@ -21,6 +21,10 @@ internal static class EditorCompletionTrigger
         {
             return requires;
         }
+        if (typed == ' ' && PowerShellScriptParseService.CheckUsingPreambleTrigger(text, caret) is { } usingPreamble)
+        {
+            return usingPreamble;
+        }
         if (typed == '[')
         {
             return PowerShellScriptParseService.OpensDirectIndexKeySlot(text, caret);

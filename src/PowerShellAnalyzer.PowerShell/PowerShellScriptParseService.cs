@@ -10,6 +10,8 @@ public sealed class PowerShellScriptParseService : IScriptParseService
 
     public static bool? CheckRequiresDirectiveTrigger(string source, int caret) => RequiresDirectiveCompletion.CheckTrigger(source, caret);
 
+    public static bool? CheckUsingPreambleTrigger(string source, int caret) => UsingPreambleCompletion.CheckSpaceTrigger(source, caret);
+
     public static bool CanParseGuardedEditorSource(string source) =>
         // Requirements are not inert comments: the SDK can reparse their contents.
         !source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && CommandSignatureContext.CanParseWithoutDiscovery(source);

@@ -1408,6 +1408,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 {
                     return requires;
                 }
+                if (UsingPreambleCompletion.Complete(scriptText, cursorIndex, Complete) is { } usingPreamble)
+                {
+                    return usingPreamble;
+                }
                 if (IndexKeyCompletion.CompleteEmptyConditionalSlot(scriptText, cursorIndex, Complete, cancellationToken) is { } keys)
                 {
                     return keys;
