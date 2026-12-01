@@ -44,9 +44,12 @@ public sealed partial class PowerShellSession
     {
         Task? attachedStopExit;
         NativePausedWatchEvaluation? console;
+        (OwnedDebugLease Lease, NativePausedWatchEvaluation Evaluation)? ownedConsole;
         lock (_debugSync)
         {
             console = _workbenchConsoleEvaluation;
+            ownedConsole = _activeOwnedDebugInvocation is { Lease: { } lease, ImmediateEvaluation: { } evaluation }
+                ? (lease, evaluation) : null;
             attachedStopExit = _attachedCallbackExit?.Task;
             if (attachedStopExit is not null)
             {
@@ -70,6 +73,11 @@ public sealed partial class PowerShellSession
         if (console is not null)
         {
             await InterruptDebuggerConsoleCommandAsync(console.StopId, console.Id, disposing: true).ConfigureAwait(false);
+        }
+        if (ownedConsole is { } owned)
+        {
+            await TryInterruptOwnedConsoleAsync(owned.Lease, owned.Evaluation.StopId, owned.Evaluation.Id, disposing: true)
+                .ConfigureAwait(false);
         }
 
         await StopAsync().ConfigureAwait(false);

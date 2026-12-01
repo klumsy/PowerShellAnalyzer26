@@ -68,6 +68,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             OnPropertyChanged(nameof(CanGoToExecutionFrame));
             OnPropertyChanged(nameof(Locals));
             OnPropertyChanged(nameof(LocalsHeading));
+            OnPropertyChanged(nameof(ImmediateScope));
+            OnPropertyChanged(nameof(CanUseImmediateAction));
         }
     }
     public bool IsInspectingCaller => SelectedFrame is { IsActive: false };
@@ -104,7 +106,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public bool CanLaunch => !_closing && !_restartPending && _phase == Phase.Ready;
     public bool CanPause => !_closing && !_restartPending && !_actionPending && !_pausePending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
-    public bool CanResume => !_closing && !_restartPending && _phase == Phase.Paused && StopId is not null && !_actionPending && !_watchBusy;
+    public bool CanResume => !_closing && !_restartPending && _phase == Phase.Paused && StopId is not null &&
+        !_actionPending && !_watchBusy && _immediateEvaluation is null;
     public bool CanStop => CanResume || !_closing && !_restartPending && !_actionPending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
     public bool CanRestart => CanStop || !_closing && !_restartPending && !_actionPending && _finishedRunCanRestart && _phase == Phase.Finished;
@@ -458,6 +461,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                     ClearStop();
                     SetRunning(resumed.Action);
                     break;
+                case OwnedDebuggerConsoleEvent immediate:
+                    ApplyImmediateEvent(immediate);
+                    break;
                 case HostPromptRequestedEvent prompt when _phase is Phase.Starting or Phase.Running:
                     _pendingHostPrompt = (invocation, prompt.Request);
                     break;
@@ -533,6 +539,10 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
     private void ShowStop(CapturedStop stop)
     {
+        if (StopId != stop.StopId)
+        {
+            RetireImmediate();
+        }
         _verifiedEntry = true;
         StopId = stop.StopId;
         Location = stop.Location;
@@ -585,6 +595,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
     private void ClearStop()
     {
+        RetireImmediate();
         StopId = null;
         Frames = [];
         _selectedFrame = null;

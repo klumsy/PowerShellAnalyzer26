@@ -2213,6 +2213,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             var normalized = StripAnsiSequences(text).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            if (_ownedImmediateOutput is { } immediate)
+            {
+                immediate.Write(normalized, appendNewLine);
+                return;
+            }
             _pendingConsoleLine.Append(normalized);
 
             if (appendNewLine)
@@ -2230,6 +2235,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             if (_suppressWatchHostOutput)
             {
+                return;
+            }
+            if (_ownedImmediateOutput is { } immediate)
+            {
+                immediate.Clear();
                 return;
             }
 

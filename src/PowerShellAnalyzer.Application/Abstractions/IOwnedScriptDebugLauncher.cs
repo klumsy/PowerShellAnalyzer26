@@ -28,6 +28,12 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
 
     Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) => Task.FromResult(false);
 
+    // A started evaluation reports its transcript and terminal boundary on Events.
+    Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
+    Task<bool> TryInterruptConsoleAsync(long stopId, Guid submissionId) => Task.FromResult(false);
+
     bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => false;
 
     Task<bool> TryCancelHostPromptAsync(Guid requestId) => Task.FromResult(false);

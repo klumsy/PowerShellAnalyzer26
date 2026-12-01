@@ -28,7 +28,7 @@ public sealed partial class PowerShellSession
         DebuggerRequest<OwnedDebuggerWatchValue?> request;
         lock (_debugSync)
         {
-            if (!CanRead() || evaluation is not null && lease.Invocation.EvaluatingWatch)
+            if (!CanRead() || evaluation is not null && lease.Invocation.HasPausedEvaluation)
             {
                 return null;
             }

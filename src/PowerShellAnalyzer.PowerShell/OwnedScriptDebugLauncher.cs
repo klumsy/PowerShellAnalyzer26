@@ -55,6 +55,11 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
 
         public Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) => lease.TryInterruptWatchAsync(stopId, evaluationId);
 
+        public Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
+            lease.TryEvaluateConsoleAsync(request, cancellationToken);
+
+        public Task<bool> TryInterruptConsoleAsync(long stopId, Guid submissionId) => lease.TryInterruptConsoleAsync(stopId, submissionId);
+
         public bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => lease.TryReplyToHostPrompt(requestId, response);
 
         public Task<bool> TryCancelHostPromptAsync(Guid requestId) => lease.TryCancelHostPromptAsync(requestId);

@@ -58,7 +58,17 @@ public sealed partial class OwnedScriptDebuggerViewModel
     public bool IsTracePaneOpen
     {
         get => _isTracePaneOpen;
-        set => SetProperty(ref _isTracePaneOpen, CanShowTracePane && value);
+        set
+        {
+            if (SetProperty(ref _isTracePaneOpen, CanShowTracePane && value))
+            {
+                if (_isTracePaneOpen)
+                {
+                    IsImmediatePaneOpen = false;
+                }
+                OnPropertyChanged(nameof(IsOutputPaneOpen));
+            }
+        }
     }
 
     public TracepointHitViewModel? SelectedTraceCapture

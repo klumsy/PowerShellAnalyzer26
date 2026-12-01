@@ -96,7 +96,8 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private async Task<bool> InterruptWatchCommandAsync(long stopId, Guid evaluationId, Func<NativePausedWatchEvaluation?> findOwner)
+    private async Task<bool> InterruptWatchCommandAsync(long stopId, Guid evaluationId, Func<NativePausedWatchEvaluation?> findOwner,
+        bool allowReleasingStop = false)
     {
         if (evaluationId == Guid.Empty)
         {
@@ -149,7 +150,8 @@ public sealed partial class PowerShellSession
         }
         return false;
 
-        NativePausedWatchEvaluation? FindCurrentEvaluation() => _debugResumeSource?.Task.IsCompleted == false &&
+        NativePausedWatchEvaluation? FindCurrentEvaluation() => _debugResumeSource is { } resume &&
+            (!resume.Task.IsCompleted || allowReleasingStop) &&
             _completionDebugStop?.StopId == stopId && _attachedStopDebugger is null &&
             findOwner() is { InterruptRequested: false, CommandReturned: false } evaluation &&
             evaluation.Id == evaluationId && evaluation.StopId == stopId ? evaluation : null;

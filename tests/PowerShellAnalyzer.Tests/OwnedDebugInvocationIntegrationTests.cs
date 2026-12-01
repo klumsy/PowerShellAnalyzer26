@@ -12,6 +12,137 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Fact]
+    public async Task ImmediateEvaluatesTheCapturedCallerAndNeverPublishesIntoScriptOutput()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("function Get-Reading {\n    $reading = 20\n    $reading\n}\n$reading = 10\nGet-Reading\n$reading\n");
+        await using var session = new PowerShellSession("owned-console");
+        var invocation = Prepare(session, script, new(3));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        var caller = Assert.Single(stop.CallStack, frame => frame.ScriptPath == script.Path && frame.Index != stop.ActiveFrameIndex);
+        var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, caller.Index,
+            "$reading; $Host.UI.WriteLine('private host'); Clear-Host; 'x' * 20000; throw 'after limit'");
+        Assert.False(await lease.TryEvaluateConsoleAsync(request with { StopId = entry.StopId }, token));
+        Assert.False(await lease.TryEvaluateConsoleAsync(request with { FrameIndex = 975 }, token));
+        Assert.True(await lease.TryEvaluateConsoleAsync(request, token));
+        var captured = await ReadImmediateAsync(events, request, token);
+        Assert.Equal(OwnedDebuggerConsoleEventKind.Started, captured[0].Kind);
+        Assert.Equal(OwnedDebuggerConsoleEventKind.Completed, captured[^1].Kind);
+        Assert.Contains(captured, item => item.Text == "10\n");
+        Assert.Contains(captured, item => item.Text == "private host\n");
+        Assert.Single(captured, item => item.Kind == OwnedDebuggerConsoleEventKind.Clear);
+        Assert.Single(captured, item => item.Text.Contains("[Immediate output limit reached]", StringComparison.Ordinal));
+        Assert.InRange(captured.Sum(item => item.Text.Length), 8192, 8240);
+        var controls = request with { SubmissionId = Guid.NewGuid(), CommandText = "continue" };
+        Assert.True(await lease.TryEvaluateConsoleAsync(controls, token));
+        var advice = await ReadImmediateAsync(events, controls, token);
+        Assert.Contains(advice, item => item.Text.StartsWith("Use the debugger controls", StringComparison.Ordinal));
+        var many = request with { SubmissionId = Guid.NewGuid(), CommandText = "Write-Host 'host once'; 1..3000" };
+        Assert.True(await lease.TryEvaluateConsoleAsync(many, token));
+        var capped = await ReadImmediateAsync(events, many, token);
+        Assert.Single(capped, item => item.Text == "host once\n");
+        Assert.Single(capped, item => item.Text.Contains("[Immediate output limit reached]", StringComparison.Ordinal));
+        Assert.True(capped.Count <= 131);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        var later = new List<SessionEvent>();
+        await foreach (var item in events.ReadAllAsync(token))
+        {
+            later.Add(item);
+        }
+        Assert.Empty(later.OfType<ErrorReceivedEvent>());
+        Assert.Equal(new object[] { 20, 10 }, Assert.Single(later.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImmediateKeepsTheStopUntilItsExactNestedPipelineUnwinds(bool dispose)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var owner = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var gate = new DebuggerPauseTestGate();
+        using var script = new Script("'script output'\n");
+        await using var session = new PowerShellSession("owned-console-cancel");
+        var invocation = Prepare(session, script);
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, owner.Token);
+        var stop = await ReadStopAsync(events, token);
+        var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, stop.ActiveFrameIndex,
+            $"'before block'; {gate.Call}; Start-Sleep -Seconds 20; 'not reached'");
+        var evaluating = lease.TryEvaluateConsoleAsync(request, token);
+        Task? closing = null;
+        IReadOnlyList<OwnedDebuggerConsoleEvent> streamed;
+        try
+        {
+            await gate.Entered.WaitAsync(TimeSpan.FromSeconds(4), token);
+            var started = Assert.IsType<OwnedDebuggerConsoleEvent>(await events.ReadAsync(token));
+            Assert.Equal(OwnedDebuggerConsoleEventKind.Started, started.Kind);
+            var output = Assert.IsType<OwnedDebuggerConsoleEvent>(await events.ReadAsync(token));
+            Assert.Equal("before block\n", output.Text);
+            Assert.False(evaluating.IsCompleted);
+            Assert.False(await lease.TryInterruptConsoleAsync(stop.StopId + 1, request.SubmissionId));
+            Assert.False(await lease.TryInterruptConsoleAsync(stop.StopId, Guid.NewGuid()));
+            Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
+            Assert.False(lease.TryDetach(stop.StopId));
+            Assert.False(await lease.TryEvaluateConsoleAsync(request with { SubmissionId = Guid.NewGuid() }, token));
+            Assert.Null(await lease.TryReadWatchAsync(stop.StopId, stop.ActiveFrameIndex, "42",
+                DebuggerWatchEvaluationMode.Explicit, token, Guid.NewGuid()));
+            if (dispose)
+            {
+                await owner.CancelAsync();
+                closing = session.DisposeAsync().AsTask();
+            }
+            else
+            {
+                Assert.True(await lease.TryInterruptConsoleAsync(stop.StopId, request.SubmissionId));
+                Assert.False(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        Assert.True(await evaluating.WaitAsync(TimeSpan.FromSeconds(4), token));
+        streamed = await ReadImmediateAsync(events, request, token);
+        Assert.Equal(OwnedDebuggerConsoleEventKind.Canceled, streamed[^1].Kind);
+        Assert.DoesNotContain(streamed, item => item.Text.Contains("not reached", StringComparison.Ordinal));
+        if (closing is not null)
+        {
+            await closing.WaitAsync(TimeSpan.FromSeconds(4), token);
+        }
+        else
+        {
+            Assert.False(await lease.TryInterruptConsoleAsync(stop.StopId, request.SubmissionId));
+            Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        }
+    }
+
+    private static async Task<IReadOnlyList<OwnedDebuggerConsoleEvent>> ReadImmediateAsync(
+        ChannelReader<SessionEvent> reader, DebuggerConsoleRequest request, CancellationToken token)
+    {
+        var rows = new List<OwnedDebuggerConsoleEvent>();
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            var row = Assert.IsType<OwnedDebuggerConsoleEvent>(item);
+            Assert.Equal(request.StopId, row.StopId);
+            Assert.Equal(request.SubmissionId, row.SubmissionId);
+            rows.Add(row);
+            if (row.Kind is OwnedDebuggerConsoleEventKind.Completed or OwnedDebuggerConsoleEventKind.Canceled)
+            {
+                return rows;
+            }
+        }
+        throw new InvalidOperationException("Immediate did not reach a terminal event.");
+    }
+
+    [Fact]
     public async Task OwnedWatchReadsTheExactActiveOrCallerFrameWithoutReturningLiveObjects()
     {
         using var deadline = Deadline();
@@ -886,7 +1017,8 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var result = await FinishAsync(events, token);
         Assert.False(result.WasStopped);
         Assert.Empty(result.Errors);
-        Assert.Equal(new object[] { "copied condition target", true, false, "ordinary target" }, result.OutputObjects);
+        Assert.Equal(new object[] { "copied condition target", true, false, "ordinary target" },
+            result.OutputObjects.Select(value => value is PSObject wrapped ? wrapped.BaseObject : value));
         Assert.Equal(other with { HitCount = 1 }, Assert.Single(owner.GetBreakpointSnapshot()));
         Assert.Equal(OwnedDebugLeaseEnd.Detached, await lease.Completion.WaitAsync(token));
     }

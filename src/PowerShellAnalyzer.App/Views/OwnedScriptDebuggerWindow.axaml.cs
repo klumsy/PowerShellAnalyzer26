@@ -32,6 +32,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         AddHandler(KeyDownEvent, OnStopNavigationKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnExecutionControlKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnOwnedTraceKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnOwnedImmediateKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugFrames.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugLocals.AddHandler(KeyDownEvent, OnCopyCapturedDetailsKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugLocalsFilter.AddHandler(KeyDownEvent, OnLocalsFilterKeyDown, RoutingStrategies.Tunnel);
@@ -79,6 +80,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         SyncOwnedLocalValue();
         SyncOwnedWatchValue();
         SyncOwnedFrameMenu();
+        FollowOwnedImmediateOutput();
         if (_debuggerOwner is not { } debugger || debugger.IsReviewingConditions == _showingReview)
         {
             return;
@@ -290,6 +292,12 @@ public partial class OwnedScriptDebuggerWindow : Window
         {
             e.Handled = true;
             await debugger.StopAsync();
+            return;
+        }
+        if (e is { Key: Key.F5, KeyModifiers: KeyModifiers.Shift } && debugger.CanCancelImmediate)
+        {
+            e.Handled = true;
+            await debugger.CancelImmediateAsync();
             return;
         }
         if (e.Key == Key.F5 &&

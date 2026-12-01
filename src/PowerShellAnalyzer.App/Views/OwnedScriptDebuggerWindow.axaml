@@ -260,9 +260,16 @@
         </Border>
         <Border Grid.Row="1" Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
-            <Grid ColumnDefinitions="*,Auto" Margin="8,2,5,2">
+            <TextBox Grid.Row="1" x:Name="OwnedDebugOutput" Classes="owned-text"
+                     Text="{Binding Output, Mode=OneWay}" AutomationProperties.Name="Private script output"
+                     IsVisible="{Binding IsOutputPaneOpen}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3" Margin="8,2,5,2">
               <TextBlock Text="Output" Classes="owned-label" VerticalAlignment="Center"
-                         IsVisible="{Binding !IsTracePaneOpen}"/>
+                         IsVisible="{Binding IsOutputPaneOpen}"/>
+              <TextBlock Text="{Binding ImmediateScope}" Classes="owned-label" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ImmediateScope}"
+                         IsVisible="{Binding IsImmediatePaneOpen}"/>
               <Grid x:Name="OwnedDebugTraceFilterControls" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3"
                     Margin="0,0,4,0" IsVisible="{Binding IsTracePaneOpen}">
                 <TextBox x:Name="OwnedDebugTraceFilter" Classes="workbench-input" MinWidth="0" MinHeight="22" MaxLength="128"
@@ -281,15 +288,37 @@
                            ToolTip.Tip="{Binding TraceFilterCount, StringFormat='Showing {0} private captures'}"
                            AutomationProperties.LiveSetting="Polite"/>
               </Grid>
-              <ToggleButton Grid.Column="1" x:Name="OwnedDebugTraceToggle" Classes="workbench toolbar"
+              <ToggleButton Grid.Column="1" x:Name="OwnedDebugImmediateToggle" Classes="workbench toolbar"
+                            IsChecked="{Binding IsImmediatePaneOpen, Mode=TwoWay}" Content="Immediate"
+                            MinHeight="22" Padding="6,1" ToolTip.Tip="Immediate window (Ctrl+Alt+I)"
+                            AutomationProperties.HelpText="Switch to the paused frame's Immediate window."
+                            Click="OnOwnedImmediateToggleClick"/>
+              <ToggleButton Grid.Column="2" x:Name="OwnedDebugTraceToggle" Classes="workbench toolbar"
                             Content="{Binding TraceToggleLabel}" IsVisible="{Binding CanShowTracePane}"
                             IsChecked="{Binding IsTracePaneOpen, Mode=TwoWay}" MinHeight="22" Padding="6,1"
                             AutomationProperties.HelpText="Switch between private trace captures and script output."/>
             </Grid>
-            <TextBox Grid.Row="1" x:Name="OwnedDebugOutput" Classes="owned-text"
-                     Text="{Binding Output, Mode=OneWay}" AutomationProperties.Name="Private script output"
-                     IsVisible="{Binding !IsTracePaneOpen}"
-                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+            <Grid Grid.Row="1" RowDefinitions="*,Auto,Auto" RowSpacing="2" IsVisible="{Binding IsImmediatePaneOpen}">
+              <TextBox x:Name="OwnedDebugImmediateOutput" Classes="owned-text"
+                       Text="{Binding ImmediateTranscript, Mode=OneWay}" AutomationProperties.Name="Immediate transcript"
+                       PlaceholderText="No evaluations yet"
+                       TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+              <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="4" Margin="5,0">
+                <TextBox x:Name="OwnedDebugImmediateInput" Classes="workbench-input" MinWidth="0" MinHeight="24" MaxHeight="66"
+                         Padding="6,2" MaxLength="{x:Static models:OwnedDebuggerConsoleEvent.CommandLimit}"
+                         Text="{Binding ImmediateDraft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
+                         FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace"
+                         TextWrapping="Wrap" PlaceholderText="PowerShell command"
+                         AutomationProperties.Name="Immediate input" AutomationProperties.HelpText="Enter evaluates. Shift+Enter adds a line."/>
+                <Button Grid.Column="1" x:Name="OwnedDebugImmediateAction" Classes="workbench toolbar"
+                        Content="{Binding ImmediateActionLabel}" IsEnabled="{Binding CanUseImmediateAction}"
+                        HorizontalContentAlignment="Center" Width="88" MinHeight="24"
+                        Click="OnOwnedImmediateActionClick"/>
+              </Grid>
+              <TextBlock Grid.Row="2" Text="{Binding ImmediateNotice}" Margin="6,0,4,3" FontSize="10"
+                         Foreground="#A2B5CC" TextTrimming="CharacterEllipsis"
+                         AutomationProperties.LiveSetting="Polite" ToolTip.Tip="{Binding ImmediateNotice}"/>
+            </Grid>
             <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto,*" IsVisible="{Binding IsTracePaneOpen}">
               <TextBlock x:Name="OwnedDebugTraceLimit" Margin="8,2" Foreground="#FFCE80" FontSize="10.5"
                          Text="{Binding TraceLimitNotice}" IsVisible="{Binding HasTraceLimitNotice}"

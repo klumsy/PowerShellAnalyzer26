@@ -55,6 +55,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
         _verifiedEntry = false;
         _log.Clear();
         Output = string.Empty;
+        _immediateTranscript.Clear();
+        ImmediateTranscript = string.Empty;
         ClearStop();
         Location = "No verified stop yet";
         SelectedTraceCapture = null;
