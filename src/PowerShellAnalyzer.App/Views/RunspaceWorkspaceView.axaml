@@ -263,6 +263,26 @@
       <Setter Property="Background" Value="#244D76"/>
       <Setter Property="BorderBrush" Value="#8BC7FF"/>
     </Style>
+    <Style Selector="TreeDataGrid#ResultsTreeGrid TreeDataGridColumnHeader.column-drop-before">
+      <Setter Property="Background">
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+          <GradientStop Color="#8BC7FF" Offset="0"/>
+          <GradientStop Color="#8BC7FF" Offset="0.025"/>
+          <GradientStop Color="#224568" Offset="0.025"/>
+          <GradientStop Color="#224568" Offset="1"/>
+        </LinearGradientBrush>
+      </Setter>
+    </Style>
+    <Style Selector="TreeDataGrid#ResultsTreeGrid TreeDataGridColumnHeader.column-drop-after">
+      <Setter Property="Background">
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+          <GradientStop Color="#224568" Offset="0"/>
+          <GradientStop Color="#224568" Offset="0.975"/>
+          <GradientStop Color="#8BC7FF" Offset="0.975"/>
+          <GradientStop Color="#8BC7FF" Offset="1"/>
+        </LinearGradientBrush>
+      </Setter>
+    </Style>
     <Style Selector="Grid#ResultsExplorerToolbar.compact-actions ToggleButton.results-mode">
       <Setter Property="MinWidth" Value="28"/>
       <Setter Property="Padding" Value="4,2"/>
@@ -858,7 +878,7 @@
                       <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.ResultSummaryText}"/>
                       <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
                       <TextBlock TextWrapping="Wrap" Text="Ctrl/Cmd+F finds results. Right-click a cell or press Shift+F10 for copy and row actions."/>
-                      <TextBlock TextWrapping="Wrap" Text="Right-click a grouped column header to choose which columns are shown."/>
+                      <TextBlock TextWrapping="Wrap" Text="Drag grouped column headers to reorder. Right-click a header for display options."/>
                     </StackPanel>
                   </ToolTip.Tip>
                 </TextBlock>

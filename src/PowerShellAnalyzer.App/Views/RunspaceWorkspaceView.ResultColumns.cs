@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
@@ -17,7 +18,20 @@ public partial class RunspaceWorkspaceView
             ((e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
             (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None)))
         {
-            e.Handled = OpenGroupedResultColumnMenu(fromPointer: false);
+            e.Handled = OpenGroupedResultColumnMenu(e.Source, fromPointer: false);
+            return;
+        }
+
+        if (ReferenceEquals(sender, ResultsTreeGrid) && e.KeyModifiers == (KeyModifiers.Alt | KeyModifiers.Shift) &&
+            e.Key is Key.Left or Key.Right && _trackedRunspace is { } owner && _viewModel is { } vm &&
+            GetGroupedColumnKey(e.Source) is { } column && IsActiveResultGrid(ResultsTreeGrid, owner))
+        {
+            var right = e.Key == Key.Right;
+            if (GetAdjacentGroupedColumn(owner, column, right) is { } anchor)
+            {
+                ChangeGroupedColumnAndFollow(owner, column, () => vm.MoveGroupedResultColumn(owner, column, anchor, after: right));
+            }
+            e.Handled = true;
             return;
         }
 
@@ -55,15 +69,21 @@ public partial class RunspaceWorkspaceView
     {
         if (IsGroupedColumnHeader(e.Source))
         {
-            e.Handled = OpenGroupedResultColumnMenu(e.TryGetPosition(ResultsTreeGrid, out _));
+            e.Handled = OpenGroupedResultColumnMenu(e.Source, e.TryGetPosition(ResultsTreeGrid, out _));
         }
     }
 
-    private bool IsGroupedColumnHeader(object? origin) => origin is Control control &&
+    private TreeDataGridColumnHeader? GetGroupedHeader(object? origin) => origin is Control control &&
         (control as TreeDataGridColumnHeader ?? control.FindAncestorOfType<TreeDataGridColumnHeader>()) is { } header &&
-        ReferenceEquals(header.FindAncestorOfType<TreeDataGrid>(), ResultsTreeGrid);
+        ReferenceEquals(header.FindAncestorOfType<TreeDataGrid>(), ResultsTreeGrid) ? header : null;
 
-    private bool OpenGroupedResultColumnMenu(bool fromPointer)
+    private bool IsGroupedColumnHeader(object? origin) => GetGroupedHeader(origin) is not null;
+
+    private string? GetGroupedColumnKey(object? origin) => GetGroupedHeader(origin) is { ColumnIndex: >= 0 and var index } header &&
+        ResultsTreeGrid.Source?.Columns is { } columns && index < columns.Count && Equals(columns[index].Header, header.Header)
+            ? columns[index].Tag as string : null;
+
+    private bool OpenGroupedResultColumnMenu(object? origin, bool fromPointer)
     {
         var grid = ResultsTreeGrid;
         if (DataContext is not MainWindowViewModel viewModel || _trackedRunspace is not { } runspace ||
@@ -77,12 +97,16 @@ public partial class RunspaceWorkspaceView
         }
 
         var names = runspace.VisibleResultColumns.ToArray();
+        var activeColumn = GetGroupedColumnKey(origin);
         var history = runspace.ResultHistory;
         var menu = new ContextMenu
         {
             Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.TopEdgeAlignedLeft,
             MaxHeight = 360,
         };
+        var moveLeft = CreateMoveAction("Move Column Left", right: false);
+        var moveRight = CreateMoveAction("Move Column Right", right: true);
+        var resetOrder = new MenuItem { Header = "Reset Column Order", StaysOpenOnClick = true };
         var choices = new List<(string Name, MenuItem Item)>();
         foreach (var name in names)
         {
@@ -120,6 +144,18 @@ public partial class RunspaceWorkspaceView
             }
         };
         menu.Items.Add(restore);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(moveLeft);
+        menu.Items.Add(moveRight);
+        resetOrder.Click += (_, _) =>
+        {
+            if (IsCurrent())
+            {
+                menu.Close();
+                ChangeGroupedColumnAndFollow(runspace, activeColumn, () => viewModel.ResetGroupedResultColumnOrder(runspace));
+            }
+        };
+        menu.Items.Add(resetOrder);
         UpdateChecks();
         menu.Closed += (_, _) =>
         {
@@ -141,9 +177,74 @@ public partial class RunspaceWorkspaceView
                 item.IsChecked = displayed.Contains(name, StringComparer.Ordinal);
                 item.IsEnabled = displayed.Length > 1 || !item.IsChecked;
             }
+            moveLeft.IsEnabled = activeColumn is not null && GetAdjacentGroupedColumn(runspace, activeColumn, right: false) is not null;
+            moveRight.IsEnabled = activeColumn is not null && GetAdjacentGroupedColumn(runspace, activeColumn, right: true) is not null;
+            resetOrder.IsEnabled = runspace.HasGroupedResultColumnOrder;
+        }
+
+        MenuItem CreateMoveAction(string caption, bool right)
+        {
+            var item = new MenuItem { Header = caption, StaysOpenOnClick = true };
+            item.Click += (_, _) =>
+            {
+                if (IsCurrent() && activeColumn is not null && GetAdjacentGroupedColumn(runspace, activeColumn, right) is { } anchor)
+                {
+                    menu.Close();
+                    ChangeGroupedColumnAndFollow(runspace, activeColumn,
+                        () => viewModel.MoveGroupedResultColumn(runspace, activeColumn, anchor, after: right));
+                }
+            };
+            return item;
         }
 
         bool IsCurrent() => ReferenceEquals(DataContext, viewModel) && IsActiveResultGrid(grid, runspace) &&
             ReferenceEquals(runspace.ResultHistory, history) && runspace.VisibleResultColumns.SequenceEqual(names);
+    }
+
+    private static string? GetAdjacentGroupedColumn(RunspaceTabViewModel runspace, string column, bool right)
+    {
+        var columns = runspace.GetDisplayedGroupedResultColumns();
+        var index = Array.IndexOf(columns, column);
+        var next = index + (right ? 1 : -1);
+        return index >= 0 && next >= 0 && next < columns.Length ? columns[next] : null;
+    }
+
+    private void ChangeGroupedColumnAndFollow(RunspaceTabViewModel runspace, string? column, Func<bool> change)
+    {
+        var grid = ResultsTreeGrid;
+        var top = TopLevel.GetTopLevel(grid);
+        var focus = top?.FocusManager;
+        var origin = focus?.GetFocusedElement();
+        var history = runspace.ResultHistory;
+        var request = ++_resultHeaderFocusRequest;
+        if (!change() || column is null || top is null || focus is null || runspace.GroupedResultsTreeSource is not { } source)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            var currentFocus = focus.GetFocusedElement();
+            if (request != _resultHeaderFocusRequest || !IsActiveResultGrid(grid, runspace) ||
+                !ReferenceEquals(runspace.ResultHistory, history) || !ReferenceEquals(grid.Source, source) ||
+                !ReferenceEquals(TopLevel.GetTopLevel(grid), top) ||
+                currentFocus is not null && currentFocus != origin && currentFocus != top ||
+                grid.ColumnHeadersPresenter is not { } presenter || !ReferenceEquals(presenter.Items, source.Columns))
+            {
+                return;
+            }
+
+            for (var index = 0; index < source.Columns.Count; index++)
+            {
+                if (Equals(source.Columns[index].Tag, column))
+                {
+                    if (presenter.BringIntoView(index) is TreeDataGridColumnHeader header && GetGroupedColumnKey(header) == column)
+                    {
+                        header.Focus(NavigationMethod.Directional);
+                    }
+                    return;
+                }
+            }
+        }, DispatcherPriority.Loaded);
     }
 }

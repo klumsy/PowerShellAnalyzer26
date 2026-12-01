@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
@@ -19,6 +20,128 @@ public sealed class ResultsGroupColumnDragUiTests
         [pscustomobject]@{Team='Harbor'; State='Hold';  Score=3}
         [pscustomobject]@{Team='Relay';  State='Ready'; Score=9}
         """;
+
+    [AvaloniaFact]
+    public async Task HeaderDropReordersColumnsWithoutRebuildingRowsAndKeyboardFollowsTheMovedColumn()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var ui = new Surface(shell);
+        var vm = shell.ViewModel;
+        var owner = vm.SelectedRunspace!;
+        await ui.RunAsync(owner);
+        owner.SetResultGroupingKeys(["Team"]);
+        owner.SelectedResultSortColumn = "Score";
+        var source = owner.GroupedResultsTreeSource!;
+        source.Expand(0);
+        source.RowSelection!.SelectedIndex = new IndexPath(0, 0);
+        await UiTestHost.WaitForAsync(() => owner.SelectedResultRow is not null && owner.SelectedInspectorTarget is not null);
+        var group = source.Items.First();
+        var record = source.RowSelection.SelectedItem;
+        var inspector = owner.SelectedInspectorTarget;
+        var selectedPath = source.RowSelection.SelectedIndex;
+        var width = new GridLength(197);
+        source.Columns.SetColumnWidth(source.Columns.Count - 1, width);
+        Assert.Equal("Score", source.Columns[^1].Tag);
+        var initialHeight = ui.Grid.Bounds.Height;
+
+        await ui.StartDragAsync("Score");
+        var first = await ui.HeaderAsync("Output class");
+        var start = first.TranslatePoint(new Point(12, first.Bounds.Height / 2), ui.Window)!.Value;
+        ui.Window.MouseMove(start, RawInputModifiers.LeftMouseButton);
+        Assert.True(first.Classes.Contains("column-drop-before"));
+        Assert.Equal("Move Score before Output class", ui.View.FindControl<TextBlock>("ResultGroupingDragHint")!.Text);
+        Assert.Equal(initialHeight, ui.Grid.Bounds.Height);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(ui.Window, "results-column-reorder-drag.png", shell.ContentRoot)));
+        ui.Window.MouseUp(start, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => Headers().SequenceEqual(["Score", "Output class", "Team", "State"]));
+        Assert.DoesNotContain("column-drop-before", first.Classes);
+        Assert.Same(group, owner.GroupedResultsTreeSource.Items.First());
+        Assert.Same(record, owner.GroupedResultsTreeSource.RowSelection!.SelectedItem);
+        Assert.Equal(selectedPath, owner.GroupedResultsTreeSource.RowSelection.SelectedIndex);
+        Assert.Same(inspector, owner.SelectedInspectorTarget);
+        Assert.Equal("Team", Assert.Single(owner.AuthoredResultGroupKeys));
+        Assert.Equal("Score", owner.SelectedResultSortColumn);
+        Assert.Equal(width, owner.GroupedResultsTreeSource.Columns[0].Width);
+
+        TreeDataGridRow? selectedRow = null;
+        await UiTestHost.WaitForAsync(() => (selectedRow = ui.Grid.GetVisualDescendants().OfType<TreeDataGridRow>()
+            .FirstOrDefault(row => row.IsEffectivelyVisible && ReferenceEquals(row.Model, record)))?.TryGetCell(0) is not null);
+        Assert.True(selectedRow!.TryGetCell(0)!.Focus());
+        ui.Window.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
+        Assert.Equal(string.Join('\t', owner.GetDisplayedGroupedResultColumns().Select(key => record!.Row![key])),
+            await ui.Window.Clipboard!.TryGetTextAsync());
+
+        var score = await ui.HeaderAsync("Score");
+        Assert.True(score.Focus());
+        ui.Window.KeyPress(Key.Right, RawInputModifiers.Alt | RawInputModifiers.Shift, PhysicalKey.ArrowRight, null);
+        ui.Window.KeyRelease(Key.Right, RawInputModifiers.Alt | RawInputModifiers.Shift, PhysicalKey.ArrowRight, null);
+        await UiTestHost.WaitForAsync(() => Headers().SequenceEqual(["Output class", "Score", "Team", "State"]) &&
+            ui.Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>().Any(header => Equals(header.Header, "Score") && header.IsFocused));
+        Assert.Same(record, owner.GroupedResultsTreeSource.RowSelection!.SelectedItem);
+        Assert.Same(inspector, owner.SelectedInspectorTarget);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(ui.Window, "results-column-reorder-keyboard.png", shell.ContentRoot)));
+
+        vm.SetGroupedResultColumnVisible(owner, "Score", visible: false);
+        Assert.Equal(["Output class", "Team", "State"], Headers());
+        vm.SetGroupedResultColumnVisible(owner, "Score", visible: true);
+        Assert.Equal(["Output class", "Score", "Team", "State"], Headers());
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var other = vm.SelectedRunspace!;
+        await ui.RunAsync(other);
+        Assert.Equal(["Output class", "Team", "State", "Score"], Headers());
+        vm.SelectedRunspace = owner;
+        await ui.RunAsync(owner);
+        Assert.Equal(["Output class", "Score", "Team", "State"], Headers());
+
+        var headerForMenu = await ui.HeaderAsync("Score");
+        Assert.True(headerForMenu.Focus());
+        ui.Window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        await UiTestHost.WaitForAsync(() => ui.Grid.ContextMenu?.IsOpen == true);
+        var reset = Assert.Single(ui.Grid.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Reset Column Order"));
+        await UiTestHost.WaitForAsync(() => reset.IsEffectivelyVisible && reset.Bounds.Width > 0);
+        var resetHost = TopLevel.GetTopLevel(reset)!;
+        var center = reset.TranslatePoint(new Point(reset.Bounds.Width / 2, reset.Bounds.Height / 2), resetHost)!.Value;
+        resetHost.MouseDown(center, MouseButton.Left);
+        resetHost.MouseUp(center, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => Headers().SequenceEqual(["Output class", "Team", "State", "Score"]));
+        Assert.Equal(width, owner.GroupedResultsTreeSource!.Columns[^1].Width);
+
+        string[] Headers() => ui.Grid.Source?.Columns.Select(column => (string)column.Header!).ToArray() ?? [];
+    }
+
+    [AvaloniaFact]
+    public async Task KeyboardKeepsTheMovedHeaderFocusedWhenItCrossesTheCompactViewport()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var ui = new Surface(shell, 700);
+        var owner = shell.ViewModel.SelectedRunspace!;
+        await ui.RunAsync(owner);
+        owner.GroupedResultsTreeSource!.Expand(0);
+        owner.GroupedResultsTreeSource.RowSelection!.SelectedIndex = new IndexPath(0, 0);
+        var selected = owner.GroupedResultsTreeSource.RowSelection.SelectedItem;
+        var header = await ui.HeaderAsync("Output class");
+        Assert.True(header.Focus());
+        const RawInputModifiers gesture = RawInputModifiers.Alt | RawInputModifiers.Shift;
+        for (var expectedIndex = 1; expectedIndex <= 3; expectedIndex++)
+        {
+            var index = expectedIndex;
+            ui.Window.KeyPress(Key.Right, gesture, PhysicalKey.ArrowRight, null);
+            ui.Window.KeyRelease(Key.Right, gesture, PhysicalKey.ArrowRight, null);
+            await UiTestHost.WaitForAsync(() => ui.Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
+                .Any(item => item.IsFocused && Equals(item.Header, "Output class") && item.ColumnIndex == index));
+        }
+
+        var viewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(ui.Grid, "PART_HeaderScrollViewer");
+        Assert.True(viewer.Offset.X > 0);
+        Assert.Equal(700, ui.Window.ClientSize.Width);
+        Assert.Equal(["Team", "State", "Score", "Output class"], ui.Grid.Source!.Columns.Select(column => (string)column.Header!).ToArray());
+        Assert.NotNull(selected);
+        Assert.Same(selected, owner.GroupedResultsTreeSource!.RowSelection!.SelectedItem);
+        var source = ui.Grid.Source;
+        ui.Window.KeyPress(Key.Right, gesture, PhysicalKey.ArrowRight, null);
+        Assert.Same(source, ui.Grid.Source);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(ui.Window, "results-column-reorder-compact.png", shell.ContentRoot)));
+    }
 
     [AvaloniaFact]
     public async Task DropMakesAColumnFirstOrAppendsItWithoutChangingSelectionOrLayout()
@@ -160,13 +283,19 @@ public sealed class ResultsGroupColumnDragUiTests
 
         public async Task StartDragAsync(string column)
         {
-            TreeDataGridColumnHeader? header = null;
-            await UiTestHost.WaitForAsync(() => (header = Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
-                .FirstOrDefault(item => item.IsEffectivelyVisible && Equals(item.Header, column) && item.Bounds.Width >= 20)) is not null);
-            var point = header!.TranslatePoint(new Point(16, header.Bounds.Height / 2), Window)!.Value;
+            var header = await HeaderAsync(column);
+            var point = header.TranslatePoint(new Point(16, header.Bounds.Height / 2), Window)!.Value;
             Window.MouseMove(point);
             Window.MouseDown(point, MouseButton.Left);
             Window.MouseMove(point - new Vector(0, 8), RawInputModifiers.LeftMouseButton);
+        }
+
+        public async Task<TreeDataGridColumnHeader> HeaderAsync(string column)
+        {
+            TreeDataGridColumnHeader? header = null;
+            await UiTestHost.WaitForAsync(() => (header = Grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
+                .FirstOrDefault(item => item.IsEffectivelyVisible && Equals(item.Header, column) && item.Bounds.Width >= 20)) is not null);
+            return header!;
         }
 
         public Point Center(Control control) =>

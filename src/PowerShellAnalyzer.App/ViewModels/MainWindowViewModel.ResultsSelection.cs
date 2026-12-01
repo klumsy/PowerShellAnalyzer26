@@ -548,13 +548,43 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    internal bool MoveGroupedResultColumn(RunspaceTabViewModel runspace, string column, string anchor, bool after)
+    {
+        if (!CanChangeGroupedColumns(runspace) || !runspace.MoveGroupedResultColumn(column, anchor, after))
+        {
+            return false;
+        }
+        RefreshGroupedResultColumns(runspace);
+        return true;
+    }
+
+    internal bool ResetGroupedResultColumnOrder(RunspaceTabViewModel runspace)
+    {
+        if (!CanChangeGroupedColumns(runspace) || !runspace.ResetGroupedResultColumnOrder())
+        {
+            return false;
+        }
+        RefreshGroupedResultColumns(runspace);
+        return true;
+    }
+
     private bool CanChangeGroupedColumns(RunspaceTabViewModel runspace) =>
         ReferenceEquals(SelectedRunspace, runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ResultsExplorer &&
         runspace.ShowGroupedResults && runspace.VisibleResultRows.Count > 0;
 
     private void RefreshGroupedResultColumns(RunspaceTabViewModel runspace)
     {
-        RefreshGroupedResultsTree(runspace, runspace.VisibleResultRows);
+        if (runspace.GroupedResultsTreeSource is not { } prior)
+        {
+            return;
+        }
+
+        // The expander must move with the first displayed column. Rebuild column bindings, not the result tree.
+        var source = CreateGroupedResultSourceWithLayout(runspace, runspace.GetDisplayedGroupedResultColumns(), prior.Items);
+        PublishGroupedResultSource(runspace, source, prior.Items.Any(node => node.IsGroupExpanded),
+            prior.RowSelection?.SelectedIndex ?? default);
+        // Both sources observe the retained child collections until the retired binding is released.
+        prior.Dispose();
         ApplyActiveResultSelection(runspace, inspect: false);
     }
 
@@ -570,17 +600,7 @@ public sealed partial class MainWindowViewModel
         }
         var displayed = runspace.GetDisplayedGroupedResultColumns();
         var nodes = BuildResultTreeNodes(runspace, sortedRows, displayed.FirstOrDefault() ?? "Result").ToArray();
-        runspace.RememberGroupedResultColumnWidths();
-        var source = CreateResultsTreeSource(displayed, nodes);
-        var sortByColumn = runspace.ActiveResultSort.ToDictionary(key => key.Column, StringComparer.Ordinal);
-        foreach (var column in source.Columns)
-        {
-            if (column.Tag is string name && sortByColumn.TryGetValue(name, out var key))
-            {
-                column.SortDirection = key.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
-            }
-        }
-        runspace.RestoreGroupedResultColumnWidths(source.Columns);
+        var source = CreateGroupedResultSourceWithLayout(runspace, displayed, nodes);
         runspace.ResultGroups.Clear();
         foreach (var group in nodes.Select(node => node.Group).OfType<ResultGroupViewModel>())
         {
@@ -589,36 +609,7 @@ public sealed partial class MainWindowViewModel
 
         var selectedPath = default(IndexPath);
         RestoreBranch(nodes, default);
-        if (expandedKeys.Count > 0)
-        {
-            source.ExpandCollapseRecursive(node => node.IsGroupExpanded);
-        }
-        source.RowExpanded += (_, args) =>
-        {
-            args.Row.Model.IsGroupExpanded = true;
-            if (args.Row.Children is { } children)
-            {
-                foreach (var child in children)
-                {
-                    if (child.Model.IsGroupExpanded)
-                    {
-                        child.IsExpanded = true;
-                    }
-                }
-            }
-        };
-        source.RowCollapsed += (_, args) => args.Row.Model.IsGroupExpanded = false;
-        if (selectedPath.Count > 0)
-        {
-            if (selectedPath.Count > 1)
-            {
-                source.Expand(selectedPath.Slice(0, selectedPath.Count - 1));
-            }
-            source.RowSelection!.SelectedIndex = selectedPath;
-        }
-
-        TrackResultSelection(runspace, source, ResultExplorerMode.Grouped);
-        runspace.GroupedResultsTreeSource = source;
+        PublishGroupedResultSource(runspace, source, expandedKeys.Count > 0, selectedPath);
 
         void RememberExpanded(IEnumerable<ResultTreeNodeViewModel> branch)
         {
@@ -657,6 +648,58 @@ public sealed partial class MainWindowViewModel
                 }
             }
         }
+    }
+
+    private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> CreateGroupedResultSourceWithLayout(
+        RunspaceTabViewModel runspace, string[] displayed, IEnumerable<ResultTreeNodeViewModel> nodes)
+    {
+        runspace.RememberGroupedResultColumnWidths();
+        var source = CreateResultsTreeSource(displayed, nodes);
+        var sortByColumn = runspace.ActiveResultSort.ToDictionary(key => key.Column, StringComparer.Ordinal);
+        foreach (var column in source.Columns)
+        {
+            if (column.Tag is string name && sortByColumn.TryGetValue(name, out var key))
+            {
+                column.SortDirection = key.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+            }
+        }
+        runspace.RestoreGroupedResultColumnWidths(source.Columns);
+        return source;
+    }
+
+    private void PublishGroupedResultSource(RunspaceTabViewModel runspace, HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
+        bool restoreDisclosure, IndexPath selectedPath)
+    {
+        if (restoreDisclosure)
+        {
+            source.ExpandCollapseRecursive(node => node.IsGroupExpanded);
+        }
+        source.RowExpanded += (_, args) =>
+        {
+            args.Row.Model.IsGroupExpanded = true;
+            if (args.Row.Children is { } children)
+            {
+                foreach (var child in children)
+                {
+                    if (child.Model.IsGroupExpanded)
+                    {
+                        child.IsExpanded = true;
+                    }
+                }
+            }
+        };
+        source.RowCollapsed += (_, args) => args.Row.Model.IsGroupExpanded = false;
+        if (selectedPath.Count > 0)
+        {
+            if (selectedPath.Count > 1)
+            {
+                source.Expand(selectedPath.Slice(0, selectedPath.Count - 1));
+            }
+            source.RowSelection!.SelectedIndex = selectedPath;
+        }
+
+        TrackResultSelection(runspace, source, ResultExplorerMode.Grouped);
+        runspace.GroupedResultsTreeSource = source;
     }
 
     private void TrackResultSelection<T>(

@@ -7,14 +7,75 @@ public sealed partial class RunspaceTabViewModel
 {
     private const int MaxRememberedResultColumnWidths = 128;
     private const int MaxHiddenResultColumns = 128;
+    private const int MaxRememberedResultColumnOrder = 128;
     private readonly Dictionary<string, GridLength> _groupedResultColumnWidths = new(StringComparer.Ordinal);
     private readonly HashSet<string> _hiddenGroupedResultColumns = new(StringComparer.Ordinal);
+    private readonly List<string> _groupedResultColumnOrder = [];
 
     internal string[] GetDisplayedGroupedResultColumns()
     {
-        var displayed = VisibleResultColumns.Where(column => !_hiddenGroupedResultColumns.Contains(column)).ToArray();
+        var ordered = GetOrderedGroupedResultColumns();
+        var displayed = ordered.Where(column => !_hiddenGroupedResultColumns.Contains(column)).ToArray();
         // A different output schema can contain only names hidden in a prior result.
-        return displayed.Length == 0 && VisibleResultColumns.Count > 0 ? [VisibleResultColumns[0]] : displayed;
+        return displayed.Length == 0 && ordered.Length > 0 ? [ordered[0]] : displayed;
+    }
+
+    internal bool HasGroupedResultColumnOrder => _groupedResultColumnOrder.Count > 0;
+
+    private string[] GetOrderedGroupedResultColumns()
+    {
+        if (!HasGroupedResultColumnOrder)
+        {
+            return VisibleResultColumns.ToArray();
+        }
+
+        var current = VisibleResultColumns.ToHashSet(StringComparer.Ordinal);
+        return [.. _groupedResultColumnOrder.Where(current.Remove), .. VisibleResultColumns.Where(current.Contains)];
+    }
+
+    internal bool CanMoveGroupedResultColumn(string column, string anchor, bool after)
+    {
+        var displayed = GetDisplayedGroupedResultColumns();
+        var from = Array.IndexOf(displayed, column);
+        var target = Array.IndexOf(displayed, anchor);
+        if (from < 0 || target < 0 || from == target)
+        {
+            return false;
+        }
+
+        var destination = target + (after ? 1 : 0);
+        return from != destination - (from < destination ? 1 : 0);
+    }
+
+    internal bool MoveGroupedResultColumn(string column, string anchor, bool after)
+    {
+        if (!CanMoveGroupedResultColumn(column, anchor, after))
+        {
+            return false;
+        }
+
+        // Keep hidden and temporarily absent columns in the same authored order across projections.
+        var known = _groupedResultColumnOrder.ToHashSet(StringComparer.Ordinal);
+        _groupedResultColumnOrder.AddRange(VisibleResultColumns.Where(known.Add));
+        _groupedResultColumnOrder.Remove(column);
+        _groupedResultColumnOrder.Insert(_groupedResultColumnOrder.IndexOf(anchor) + (after ? 1 : 0), column);
+        var visible = VisibleResultColumns.ToHashSet(StringComparer.Ordinal);
+        while (_groupedResultColumnOrder.Count > MaxRememberedResultColumnOrder &&
+            _groupedResultColumnOrder.FindIndex(name => !visible.Contains(name)) is >= 0 and var old)
+        {
+            _groupedResultColumnOrder.RemoveAt(old);
+        }
+        return true;
+    }
+
+    internal bool ResetGroupedResultColumnOrder()
+    {
+        if (!HasGroupedResultColumnOrder)
+        {
+            return false;
+        }
+        _groupedResultColumnOrder.Clear();
+        return true;
     }
 
     internal bool SetGroupedResultColumnVisible(string name, bool visible)
