@@ -793,17 +793,25 @@ public partial class DocumentEditorView : UserControl
                 return;
             }
 
-            if (automatic && caret > 0 && text[caret - 1] == ']')
+            var typed = automatic && caret > 0 ? text[caret - 1] : '\0';
+            var openingQuote = typed is '\'' or '"';
+            if (typed == ']')
             {
                 completions = completions.Where(item => item.Kind is CompletionKind.Method or CompletionKind.Property &&
                     item.ReplacementIndex == caret && item.ReplacementLength == 0 &&
                     item.CompletionText.StartsWith("::", StringComparison.Ordinal)).ToArray();
             }
-            else if (automatic && caret > 0 && text[caret - 1] == '[')
+            else if (typed == '[')
             {
                 completions = completions.Where(item => item.Kind == CompletionKind.Property &&
                     item.ReplacementIndex == caret && item.ReplacementLength == 0 &&
                     item.CompletionText is { Length: >= 2 } key && key[0] == '\'' && key[^1] == '\'').ToArray();
+            }
+            else if (openingQuote)
+            {
+                var length = caret == text.Length ? 1 : 2;
+                completions = completions.Where(item => item.ReplacementIndex == caret - 1 && item.ReplacementLength == length &&
+                    item.CompletionText is { Length: >= 2 } value && value[0] == typed && value[^1] == typed).ToArray();
             }
             if (completions.Any(item => item.IsBlockedAtCaret(caret)))
             {
@@ -822,7 +830,7 @@ public partial class DocumentEditorView : UserControl
             }
 
             ShowCompletionWindow(completions, span.ReplacementIndex, span.ReplacementLength, CanInsert,
-                exactCandidateRange: paused is not null);
+                exactCandidateRange: paused is not null || openingQuote);
 
             bool CanInsert() =>
                 ReferenceEquals(DataContext, document) && ReferenceEquals(owner.SelectedDocument, document) &&

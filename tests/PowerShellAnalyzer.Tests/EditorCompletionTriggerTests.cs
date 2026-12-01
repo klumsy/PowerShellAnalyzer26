@@ -5,6 +5,33 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class EditorCompletionTriggerTests
 {
     [Theory]
+    [InlineData("Get-Command -CommandType '^", true)]
+    [InlineData("Get-Command -CommandType:'^' -Name Get-Item", true)]
+    [InlineData("Get-Command \"^\" # keep", true)]
+    [InlineData("Get-Item -LiteralPath \"^\" | Get-Member", true)]
+    [InlineData("Get-Command -CommandType '^ -Name Get-Item", false)]
+    [InlineData("Get-Command -CommandType '^Alias'", false)]
+    [InlineData("Get-Command -CommandType 'Alias'^", false)]
+    [InlineData("Get-Command -CommandType 'Al'^'ias'", false)]
+    [InlineData("Get-Command -CommandType Alias,'^'", false)]
+    [InlineData("Get-Command @splat -CommandType '^'", false)]
+    [InlineData("& $name -CommandType '^'", false)]
+    [InlineData("& '^'", false)]
+    [InlineData("$value = '^'", false)]
+    [InlineData("# Get-Command -CommandType '^", false)]
+    [InlineData("Write-Output \"Get-Command -CommandType '^'\"", false)]
+    [InlineData("Write-Output \"$(Get-Command -CommandType '^')\"", false)]
+    [InlineData("using module './not-loaded.psm1'\nGet-Command -CommandType '^'", false)]
+    [InlineData("using assembly './not-loaded.dll'\nGet-Command -CommandType '^'", false)]
+    [InlineData("#requires -Modules NotLoaded\nGet-Command -CommandType '^'", false)]
+    public void OpeningQuoteRequiresAnEmptyLiteralCommandArgument(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.True(EditorCompletionTrigger.IsCandidate(marked[caret - 1]));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
+
+    [Theory]
     [InlineData("$map[^", true)]
     [InlineData("${station data}[^] | Out-Null # keep", true)]
     [InlineData("Write-Output $script:map[^ ]", true)]

@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.Editor;
 internal static class EditorCompletionTrigger
 {
     public static bool IsCandidate(char character) =>
-        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>' or '[' or ']';
+        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>' or '[' or ']' or '\'' or '"';
 
     public static bool IsEligible(string text, int caret)
     {
@@ -20,6 +20,10 @@ internal static class EditorCompletionTrigger
         if (typed == '[')
         {
             return PowerShellScriptParseService.OpensDirectIndexKeySlot(text, caret);
+        }
+        if (typed is '\'' or '"')
+        {
+            return OpensEmptyQuotedArgument(text, caret, typed);
         }
         var possibleLoopLabel = typed == ' ' &&
             FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
@@ -309,6 +313,31 @@ internal static class EditorCompletionTrigger
         return command is { InvocationOperator: TokenKind.Unknown } &&
             command.CommandElements[0] is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } &&
             !command.CommandElements.Any(element => element is VariableExpressionAst { Splatted: true });
+    }
+
+    private static bool OpensEmptyQuotedArgument(string text, int caret, char quote)
+    {
+        var atEnd = caret == text.Length;
+        if (!atEnd && text[caret] != quote)
+        {
+            return false;
+        }
+
+        var start = caret - 1;
+        var end = atEnd ? caret : caret + 1;
+        if (PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors) is not { } script ||
+            FindTokenAtOffset(tokens, start) is not { } token || token.Extent.StartOffset != start || token.Extent.EndOffset != end ||
+            token.Kind != (quote == '\'' ? TokenKind.StringLiteral : TokenKind.StringExpandable))
+        {
+            return false;
+        }
+
+        // A lone quote must end the buffer, not consume any existing arguments or comments.
+        var valid = atEnd ? errors is [{ ErrorId: "TerminatorExpectedAtEndOfString" } missing] &&
+            missing.Extent.StartOffset == start && missing.Extent.EndOffset == end : errors.Length == 0;
+        return valid && script.Find(node => node is StringConstantExpressionAst { Value.Length: 0 } argument &&
+            argument.Extent.StartOffset == start && argument.Extent.EndOffset == end && IsDirectCommandArgument(argument),
+            searchNestedScriptBlocks: true) is not null;
     }
 
     private static bool OpensEmptyRedirectionPath(ScriptBlockAst script, ParseError[] errors, string text,
