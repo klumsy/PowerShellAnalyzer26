@@ -9,9 +9,12 @@ public sealed record DebugVariableInfo(
 {
     public bool IsSummary { get; init; }
     public DebugVariableChange? Change { get; init; }
+    public bool CanSetValue { get; init; }
 }
 
 public sealed record DebugVariableChange(string? PreviousTypeName, string? PreviousDisplayValue)
 {
     public bool IsNew => PreviousTypeName is null;
 }
+
+public sealed record DebuggerLocalEditResult(bool WasApplied, string? Error = null, DebugStopInfo? RefreshedStop = null);

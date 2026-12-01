@@ -1,0 +1,21 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.DebuggerLocalValueWindow"
+        Width="420" SizeToContent="Height" CanResize="False" RequestedThemeVariant="Dark"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Title="Set Local Value">
+  <StackPanel Margin="16" Spacing="9">
+    <TextBlock x:Name="VariableName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+    <TextBlock x:Name="VariableContext" Classes="debugger-detail" TextTrimming="CharacterEllipsis"/>
+    <TextBox x:Name="VariableInput" Classes="workbench-input" MaxLength="4096"
+             MaxHeight="150" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"
+             AutomationProperties.Name="New local value"/>
+    <TextBlock Classes="debugger-detail" Text="Enter a literal value, not a PowerShell expression."
+               TextWrapping="Wrap"/>
+    <TextBlock x:Name="VariableError" IsVisible="False" Foreground="#FCA5A5" TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Local value error"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+      <Button x:Name="CancelLocalValueButton" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+      <Button x:Name="ApplyLocalValueButton" Classes="workbench accent" Content="Set Value" IsDefault="True" Click="OnApplyClick"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

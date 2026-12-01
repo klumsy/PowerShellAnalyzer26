@@ -314,6 +314,10 @@
                                      ScrollViewer.VerticalScrollBarVisibility="Auto"/>
                           </StackPanel>
                         </StackPanel>
+                        <Button x:Name="EditDebuggerLocalValueButton" Classes="workbench toolbar" Content="Set Value..."
+                                HorizontalAlignment="Right" Click="OnSetDebuggerLocalValueClick"
+                                AutomationProperties.Name="Set selected local value"
+                                IsVisible="{Binding SelectedRunspace.SelectedDebuggerLocal.CanSetValue}"/>
                       </StackPanel>
                     </Flyout>
                   </Button.Flyout>

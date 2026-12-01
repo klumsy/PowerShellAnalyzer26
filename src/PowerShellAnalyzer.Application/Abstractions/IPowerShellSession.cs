@@ -79,6 +79,10 @@ public interface IPowerShellSession : IAsyncDisposable
         string editorText, int caretOffset, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<CompletionItem>>([]);
 
+    Task<DebuggerLocalEditResult> SetDebuggerLocalValueAsync(DebugStopInfo stop, int frameIndex,
+        DebugVariableInfo local, string text, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new DebuggerLocalEditResult(false, "This session cannot edit debugger locals."));
+
     Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default);

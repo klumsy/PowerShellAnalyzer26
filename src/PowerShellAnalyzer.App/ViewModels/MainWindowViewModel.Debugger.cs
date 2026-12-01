@@ -245,20 +245,7 @@ public sealed partial class MainWindowViewModel
 
         if (summary.DebugStopInfo is { } refreshedStop)
         {
-            // Console commands refresh scope data, not the stop, selection, or editor location.
-            var refreshedFrames = refreshedStop.CallStack.ToDictionary(frame => frame.Index);
-            foreach (var frame in runspace.CallStackFrames)
-            {
-                if (refreshedFrames.TryGetValue(frame.Index, out var refreshedFrame))
-                {
-                    frame.UpdateScope(refreshedFrame);
-                }
-            }
-
-            InvalidateWatchContext(runspace);
-            PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? refreshedStop.Locals);
-            InvalidateDebuggerDataTips(runspace);
-            _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
+            RefreshDebuggerScopes(runspace, refreshedStop);
         }
 
         runspace.StatusText = summary.Errors.Count > 0
@@ -268,6 +255,47 @@ public sealed partial class MainWindowViewModel
         {
             StatusText = runspace.StatusText;
         }
+    }
+
+    private void RefreshDebuggerScopes(RunspaceTabViewModel runspace, DebugStopInfo refreshedStop)
+    {
+        // A scope update is not a stop, frame selection, or editor navigation.
+        var selectedLocal = runspace.SelectedDebuggerLocal?.Name;
+        var refreshedFrames = refreshedStop.CallStack.ToDictionary(frame => frame.Index);
+        foreach (var frame in runspace.CallStackFrames)
+        {
+            if (refreshedFrames.TryGetValue(frame.Index, out var refreshedFrame))
+            {
+                frame.UpdateScope(refreshedFrame);
+            }
+        }
+
+        InvalidateWatchContext(runspace);
+        PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? refreshedStop.Locals, selectedLocal);
+        InvalidateDebuggerDataTips(runspace);
+        _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
+    }
+
+    internal async Task<string?> SetDebuggerLocalValueAsync(RunspaceTabViewModel runspace, DebugStopInfo stop,
+        DebuggerCallStackFrameViewModel frame, DebuggerVariableViewModel local, string text, CancellationToken cancellationToken)
+    {
+        if (!IsCurrentCapture() || !ReferenceEquals(SelectedRunspace, runspace) ||
+            !ReferenceEquals(runspace.SelectedCallStackFrame, frame) || !ReferenceEquals(runspace.SelectedDebuggerLocal, local) ||
+            !runspace.DebuggerLocalRows.Contains(local))
+        {
+            return "The paused value is no longer current. Reopen it from Locals.";
+        }
+
+        var result = await runspace.Session.SetDebuggerLocalValueAsync(stop, frame.Index, local.VariableInfo, text, cancellationToken);
+        if (result is { WasApplied: true, RefreshedStop: { } refreshed } && IsCurrentCapture())
+        {
+            RefreshDebuggerScopes(runspace, refreshed);
+        }
+        return result.Error;
+
+        bool IsCurrentCapture() => runspace is { IsDebuggerStopped: true, IsWatchResumePending: false } &&
+            ReferenceEquals(runspace.CurrentDebuggerStop, stop) && runspace.CallStackFrames.Contains(frame) &&
+            frame.FrameInfo.Locals.Any(variable => ReferenceEquals(variable, local.VariableInfo));
     }
 
     private void OnDebuggerSourceFrameChanged(RunspaceTabViewModel runspace)

@@ -19,6 +19,8 @@ public sealed class DebuggerVariableViewModel : ViewModelBase
 
     public object? RawValue => VariableInfo.RawValue;
 
+    public bool CanSetValue => VariableInfo.CanSetValue;
+
     public bool HasChange => VariableInfo.Change is not null;
 
     public bool HasPreviousValue => VariableInfo.Change is { IsNew: false };

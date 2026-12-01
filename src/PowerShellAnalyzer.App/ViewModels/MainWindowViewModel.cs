@@ -2095,7 +2095,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             PathsEqual(document.WorkingCopyPath, scriptPath));
     }
 
-    private void PopulateDebuggerLocals(RunspaceTabViewModel runspace, IReadOnlyList<DebugVariableInfo> locals)
+    private void PopulateDebuggerLocals(RunspaceTabViewModel runspace, IReadOnlyList<DebugVariableInfo> locals,
+        string? retainedSelection = null)
     {
         var selectedTarget = runspace.SelectedInspectorTarget;
         runspace.ReplaceDebuggerLocals(locals);
@@ -2103,11 +2104,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         // Keep explicit inspector targets across a frame refresh. Restore this frame's
         // previously selected local if the Debug Console refreshed its variable value.
-        runspace.SelectedDebuggerLocal = selectedTarget is { SourceKind: "Debugger local", DebuggerScope: { } scope } &&
-            ReferenceEquals(scope.Stop, runspace.CurrentDebuggerStop) && scope.FrameIndex == GetSelectedDebuggerFrameIndex(runspace)
-            ? visibleLocals.FirstOrDefault(local => local.Name == selectedTarget.DetailText)
-            : selectedTarget is null ? visibleLocals.FirstOrDefault(
+        if (selectedTarget is { SourceKind: "Debugger local", DebuggerScope: { } scope } &&
+            ReferenceEquals(scope.Stop, runspace.CurrentDebuggerStop) && scope.FrameIndex == GetSelectedDebuggerFrameIndex(runspace))
+        {
+            runspace.SelectedDebuggerLocal = visibleLocals.FirstOrDefault(local => local.Name == selectedTarget.DetailText);
+        }
+        else if (retainedSelection is not null)
+        {
+            // Scope refresh must not steal an inspector selection from Watch or another surface.
+            runspace.RestoreDebuggerLocalSelection(retainedSelection);
+            UpdateInspectorFromTarget(runspace);
+            return;
+        }
+        else
+        {
+            runspace.SelectedDebuggerLocal = selectedTarget is null ? visibleLocals.FirstOrDefault(
                 static local => !local.VariableInfo.IsTypeOnly && !local.VariableInfo.IsSummary && local.RawValue is not PSObject) : null;
+        }
         if (runspace.SelectedDebuggerLocal is null)
         {
             UpdateInspectorFromTarget(runspace);

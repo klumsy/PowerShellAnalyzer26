@@ -49,6 +49,19 @@ public sealed partial class RunspaceTabViewModel
         OnPropertyChanged(nameof(DebuggerLocals));
     }
 
+    internal void RestoreDebuggerLocalSelection(string name)
+    {
+        IsApplyingDebuggerLocalProjection = true;
+        try
+        {
+            SelectedDebuggerLocal = DebuggerLocalRows.FirstOrDefault(local => local.Name == name);
+        }
+        finally
+        {
+            IsApplyingDebuggerLocalProjection = false;
+        }
+    }
+
     private void ApplyDebuggerLocalFilter()
     {
         var selected = SelectedDebuggerLocal;
