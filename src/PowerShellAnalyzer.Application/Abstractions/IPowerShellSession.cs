@@ -175,6 +175,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<bool> TryRebindWorkspaceLineBreakpointAsync(int breakpointId, string sourcePath, int line, BreakpointEditContext context,
         CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    Task<IReadOnlyList<int>?> TryRelocateWorkspaceBreakpointsAsync(IReadOnlyList<WorkspaceBreakpointRelocation> relocations,
+        BreakpointEditContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<int>?>(null);
+
     Task<bool> TrySetLineBreakpointPolicyAsync(int breakpointId, string? condition, BreakpointHitFilter? hitFilter,
         BreakpointEditContext context, CancellationToken cancellationToken = default) => Task.FromResult(false);
 

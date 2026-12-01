@@ -33,7 +33,7 @@ public sealed partial class MainWindowViewModel
             {
                 return "Choose a different folder that is not inside the item being moved.";
             }
-            if (_documentFileOperationInProgress)
+            if (_documentFileOperationInProgress || NewRunspaceCommand.IsRunning || ToggleBreakpointCommand.IsRunning)
             {
                 return "Finish the current file action before moving this item.";
             }
@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel
             string? error = null;
             await RunDocumentFileOperationAsync(async () =>
             {
-                _activeExplorerRelocation = relocation;
+                var breakpointPlans = BeginExplorerRelocation(relocation);
                 if (_pendingExplorerFileOpen is { } pending && relocation.Contains(pending.Item.FullPath))
                 {
                     _pendingExplorerFileOpen = null;
@@ -72,24 +72,17 @@ public sealed partial class MainWindowViewModel
                         return;
                     }
 
-                    // Unsaved buffers and their saved baselines stay on the same tabs, even if the workspace changed during the move.
-                    foreach (var document in Documents.ToArray())
-                    {
-                        if (document.SourcePath is { } path && relocation.Contains(path))
-                        {
-                            document.SourcePath = relocation.Map(path);
-                        }
-                    }
+                    var breakpointNote = await CompleteExplorerRelocationAsync(relocation, breakpointPlans);
                     if (!_isDisposing && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
                     {
                         RefreshFileExplorerCommand.Cancel();
                         _fileExplorerRevealRevision++;
-                        await RefreshFileExplorerAsync(CancellationToken.None, relocation);
+                        await RefreshFileExplorerAsync(CancellationToken.None, relocation with { BreakpointNote = breakpointNote });
                     }
                 }
                 finally
                 {
-                    _activeExplorerRelocation = null;
+                    EndExplorerRelocation(breakpointPlans);
                 }
             });
             return error;
@@ -123,6 +116,10 @@ public sealed partial class MainWindowViewModel
     private sealed record ExplorerRelocation(string From, string To, bool IsDirectory, string[] DestinationParent, long SelectionRevision)
     {
         internal bool Contains(string path) => PathsEqual(From, path) || IsDirectory && GetMoveSegments(From, path) is not null;
+        internal bool Touches(string path) => Contains(path) || PathsEqual(To, path) ||
+            IsDirectory && GetMoveSegments(To, path) is not null;
+
+        internal string BreakpointNote { get; init; } = "";
 
         internal string Map(string path) => PathsEqual(From, path) ? To :
             IsDirectory && GetMoveSegments(From, path) is { Length: > 0 } segments ? Path.Combine(To, Path.Combine(segments)) : path;

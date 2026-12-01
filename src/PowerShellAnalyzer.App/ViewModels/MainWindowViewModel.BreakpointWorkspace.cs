@@ -177,6 +177,15 @@ public sealed partial class MainWindowViewModel
         }
 
         _openBreakpointSlots[runspace.Name] = current;
+        QueueBreakpointWorkspaceWrite();
+    }
+
+    private void QueueBreakpointWorkspaceWrite()
+    {
+        if (!_breakpointWorkspaceWritable || _isDisposing)
+        {
+            return;
+        }
         var revision = Interlocked.Increment(ref _breakpointWriteRevision);
         var pending = _openBreakpointSlots.Values.SelectMany(slot => slot.Values)
             .Concat(_unopenedBreakpointSlots.Values.SelectMany(slot => slot).Select(saved => new BreakpointWorkspaceDraft(saved, null)))

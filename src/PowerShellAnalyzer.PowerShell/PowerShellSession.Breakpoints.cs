@@ -151,11 +151,15 @@ public sealed partial class PowerShellSession
     }
 
     private bool ReplaceLineBreakpoint(LineBreakpoint breakpoint, string path, int line, ScriptBlock? action,
+        bool? suppressBinding = null) =>
+        ReplaceNativeBreakpoint(breakpoint, new LineBreakpoint(path, line, breakpoint.Column, action, breakpoint.Id),
+            () => new LineBreakpoint(breakpoint.Script, breakpoint.Line, breakpoint.Column, breakpoint.Action, breakpoint.Id), suppressBinding);
+
+    private bool ReplaceNativeBreakpoint(Breakpoint breakpoint, Breakpoint replacement, Func<Breakpoint> restore,
         bool? suppressBinding = null)
     {
-        // Action and source position are immutable. Replace the sequence-point binding, not its identity.
+        // Action and source position are immutable. Replace the native binding, not its identity.
         var debugger = _runspace.Debugger;
-        var replacement = new LineBreakpoint(path, line, breakpoint.Column, action, breakpoint.Id);
         var previous = GetWorkspaceBreakpointState(breakpoint);
         var next = previous is null ? null : previous with
         {
@@ -183,7 +187,7 @@ public sealed partial class PowerShellSession
             catch
             {
                 debugger.RemoveBreakpoint(replacement);
-                var restored = new LineBreakpoint(breakpoint.Script, breakpoint.Line, breakpoint.Column, breakpoint.Action, breakpoint.Id);
+                var restored = restore();
                 debugger.SetBreakpoints([restored]);
                 SetNativeBreakpointEnabled(restored, wasEnabled);
                 if (previous is not null)
@@ -200,6 +204,54 @@ public sealed partial class PowerShellSession
 
         PublishBreakpoint(replacement);
         return true;
+    }
+
+    public Task<IReadOnlyList<int>?> TryRelocateWorkspaceBreakpointsAsync(IReadOnlyList<WorkspaceBreakpointRelocation> relocations,
+        BreakpointEditContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(relocations);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (context is not BreakpointEditAdmission { StopId: null })
+        {
+            return Task.FromResult<IReadOnlyList<int>?>(null);
+        }
+
+        var requests = relocations.ToArray();
+        return TryEditBreakpointAsync<IReadOnlyList<int>?>(() =>
+        {
+            var moved = new List<int>();
+            foreach (var request in requests)
+            {
+                if (!Path.IsPathFullyQualified(request.DestinationPath) || !Path.IsPathFullyQualified(request.SourcePath) ||
+                    _runspace.Debugger.GetBreakpoint(request.Id) is not { } point ||
+                    !SameBreakpointPath(point.Script, request.SourcePath) || GetWorkspaceBreakpointState(point) is null ||
+                    ToBreakpointInfo(point).HasCustomAction)
+                {
+                    continue;
+                }
+
+                var accepted = point switch
+                {
+                    LineBreakpoint line => ReplaceLineBreakpoint(line, request.DestinationPath, line.Line, line.Action,
+                        request.SuppressBinding ? true : null),
+                    CommandBreakpoint command => ReplaceNativeBreakpoint(command, CopyCommand(command, request.DestinationPath),
+                        () => CopyCommand(command, command.Script)),
+                    VariableBreakpoint variable => ReplaceNativeBreakpoint(variable, CopyVariable(variable, request.DestinationPath),
+                        () => CopyVariable(variable, variable.Script)),
+                    _ => false
+                };
+                if (accepted)
+                {
+                    moved.Add(point.Id);
+                }
+            }
+            return moved;
+        }, context, cancellationToken);
+
+        static CommandBreakpoint CopyCommand(CommandBreakpoint point, string path) => new(path,
+            new WildcardPattern(point.Command, WildcardOptions.IgnoreCase), point.Command, point.Action, point.Id);
+        static VariableBreakpoint CopyVariable(VariableBreakpoint point, string path) =>
+            new(path, point.Variable, point.AccessMode, point.Action, point.Id);
     }
 
     private BreakpointInfo PublishBreakpoint(Breakpoint breakpoint)

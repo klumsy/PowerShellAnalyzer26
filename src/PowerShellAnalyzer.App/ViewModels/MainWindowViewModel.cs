@@ -723,6 +723,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task NewRunspaceAsync()
     {
+        if (_activeExplorerRelocation is not null)
+        {
+            StatusText = "Wait for Explorer to finish moving this item before opening a runspace.";
+            return;
+        }
+
         var name = $"runspace{Runspaces.Count + 1}";
         var session = await _sessionManager.CreateSessionAsync(name).ConfigureAwait(false);
         var runspace = new RunspaceTabViewModel(name, session);
@@ -1637,7 +1643,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null)
     {
         Interlocked.Increment(ref _sourceRunIntent);
-        if (request.SourcePath is { } path && _activeExplorerRelocation?.Contains(path) == true)
+        if (request.SourcePath is { } path && _activeExplorerRelocation?.Touches(path) == true)
         {
             await ReportArtifactStatusAsync(runspace, "Wait for Explorer to finish moving this script.").ConfigureAwait(false);
             return;

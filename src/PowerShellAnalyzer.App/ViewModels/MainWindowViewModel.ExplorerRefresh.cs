@@ -132,8 +132,7 @@ public sealed partial class MainWindowViewModel
 
         string MovedStatus(ExplorerRelocation relocation) => $"Moved {Path.GetFileName(relocation.From)} to " +
             $"{(relocation.DestinationParent.Length == 0 ? "workspace root" : Path.GetRelativePath(root, Path.GetDirectoryName(relocation.To)!))}." +
-            (Runspaces.Any(runspace => runspace.Breakpoints.Any(point => point.Path is { } path && relocation.Contains(path)))
-                ? " Breakpoints remain at their original paths." : string.Empty);
+            relocation.BreakpointNote;
     }
 
     private async Task<ExplorerSnapshot> ReadExplorerSnapshotAsync(string root, HashSet<string> knownDirectories,

@@ -127,7 +127,7 @@ public sealed partial class MainWindowViewModel
         ApplyBreakpointPolicyAsync(runspace, breakpoint, condition, breakpoint.HitFilter);
 
     internal BreakpointEditContext? CaptureBreakpointEditContext(RunspaceTabViewModel runspace) =>
-        !_isDisposing && Runspaces.Contains(runspace) && runspace.CanEditBreakpointActions
+        !_isDisposing && Runspaces.Contains(runspace) && !runspace.IsUpdatingReloadedBreakpoints && runspace.CanEditBreakpointActions
             ? runspace.Session.CaptureBreakpointEditContext(runspace.CurrentDebuggerStop?.StopId)
             : null;
 
@@ -144,7 +144,7 @@ public sealed partial class MainWindowViewModel
             return "That breakpoint no longer exists.";
         }
 
-        if (_isDisposing || !runspace.CanEditBreakpointActions || context is null)
+        if (_isDisposing || runspace.IsUpdatingReloadedBreakpoints || !runspace.CanEditBreakpointActions || context is null)
         {
             return BreakpointEditorContextChanged;
         }
@@ -185,7 +185,7 @@ public sealed partial class MainWindowViewModel
         {
             return "That breakpoint no longer exists.";
         }
-        if (_isDisposing || !runspace.CanEditBreakpointActions || context is null)
+        if (_isDisposing || runspace.IsUpdatingReloadedBreakpoints || !runspace.CanEditBreakpointActions || context is null)
         {
             return BreakpointEditorContextChanged;
         }

@@ -31,7 +31,7 @@ public sealed partial class MainWindowViewModel
             {
                 return null;
             }
-            if (_documentFileOperationInProgress)
+            if (_documentFileOperationInProgress || NewRunspaceCommand.IsRunning || ToggleBreakpointCommand.IsRunning)
             {
                 return "Finish the current document file action before renaming.";
             }
@@ -52,48 +52,43 @@ public sealed partial class MainWindowViewModel
             await RunDocumentFileOperationAsync(async () =>
             {
                 var selectionRevision = _fileExplorerSelectionRevision;
+                var relocation = new ExplorerRelocation(source, destination, item.IsDirectory, parentSegments, selectionRevision);
+                var breakpointPlans = BeginExplorerRelocation(relocation);
                 try
                 {
-                    await _workspaceFileService.RenameWorkspaceEntryAsync(root, parentSegments, segments[^1], name!, item.IsDirectory);
-                }
-                catch (Exception failure) when (IsWorkspaceFileError(failure) || failure is EntryPointNotFoundException)
-                {
-                    error = $"Could not rename {item.Name}: {failure.Message}";
-                    return;
-                }
-
-                // Open documents still need the new path even if Explorer has switched workspaces.
-                foreach (var document in Documents.ToArray())
-                {
-                    if (document.SourcePath is { } path && IsMovedPath(path))
+                    try
                     {
-                        var replacement = PathsEqual(source, path) ? destination :
-                            Path.Combine(destination, Path.GetRelativePath(source, path));
-                        document.SourcePath = replacement;
-                        document.Title = Path.GetFileName(replacement);
+                        await _workspaceFileService.RenameWorkspaceEntryAsync(root, parentSegments, segments[^1], name!, item.IsDirectory);
                     }
-                }
-
-                if (!_isDisposing && request == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
-                {
-                    RefreshFileExplorerCommand.Cancel();
-                    _fileExplorerRevealRevision++;
-                    if (FindSiblings(root, parentSegments) is { } siblings && siblings.Contains(item))
+                    catch (Exception failure) when (IsWorkspaceFileError(failure) || failure is EntryPointNotFoundException)
                     {
-                        ApplyExplorerRename(siblings, item, destination, selectionRevision == _fileExplorerSelectionRevision);
-                    }
-                    else
-                    {
-                        await RefreshFileExplorerAsync(CancellationToken.None);
+                        error = $"Could not rename {item.Name}: {failure.Message}";
+                        return;
                     }
 
-                    if (request == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
+                    var breakpointNote = await CompleteExplorerRelocationAsync(relocation, breakpointPlans);
+                    if (!_isDisposing && request == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
                     {
-                        var hasBreakpoints = Runspaces.Any(runspace =>
-                            runspace.Breakpoints.Any(breakpoint => breakpoint.Path is { } path && IsMovedPath(path)));
-                        StatusText = $"Renamed {item.Name} to {name}." +
-                            (hasBreakpoints ? " Breakpoints remain at their original paths." : string.Empty);
+                        RefreshFileExplorerCommand.Cancel();
+                        _fileExplorerRevealRevision++;
+                        if (FindSiblings(root, parentSegments) is { } siblings && siblings.Contains(item))
+                        {
+                            ApplyExplorerRename(siblings, item, destination, selectionRevision == _fileExplorerSelectionRevision);
+                        }
+                        else
+                        {
+                            await RefreshFileExplorerAsync(CancellationToken.None);
+                        }
+
+                        if (request == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
+                        {
+                            StatusText = $"Renamed {item.Name} to {name}." + breakpointNote;
+                        }
                     }
+                }
+                finally
+                {
+                    EndExplorerRelocation(breakpointPlans);
                 }
             });
             return error;
