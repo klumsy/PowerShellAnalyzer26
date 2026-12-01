@@ -227,6 +227,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ObservableCollection<ResultGroupViewModel> ResultGroups { get; } = [];
 
     internal AvaloniaList<HierarchicalResultNodeViewModel> HierarchicalResultRoots { get; } = [];
+    internal long HierarchyFindRevision { get; private set; }
+
+    internal void NotifyHierarchyFindChanged()
+    {
+        HierarchyFindRevision++;
+        OnPropertyChanged(nameof(HierarchyFindRevision));
+    }
+
     internal ResultTableProjection? CachedResultProjection { get; set; }
     internal CancellationTokenSource ResultHistory { get; set; } = new();
     internal object? TableProjectionRequest { get; set; }

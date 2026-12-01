@@ -88,6 +88,7 @@ public partial class RunspaceWorkspaceView
             }
 
             // Transfer capture only after the threshold; normal header clicks keep their original route.
+            CloseResultsFind(restoreFocus: false);
             drag.InitialCapture.PointerCaptureLost -= OnResultGroupDragCaptureLost;
             drag.IsDragging = true;
             drag.Pointer.Capture(this);

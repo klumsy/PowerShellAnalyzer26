@@ -33,6 +33,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureXmlViewer();
         ConfigureResultRowActions(ResultsTreeGrid);
         ConfigureResultRowActions(HierarchicalResultsTreeGrid);
+        ConfigureResultsFind();
         ConfigureHierarchyViewportHeadings();
         AddHandler(KeyDownEvent, OnTraceFilterKeyDown, RoutingStrategies.Tunnel);
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
@@ -179,6 +180,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
         _resultHeaderFocusRequest++;
         _groupChildRevealRequest++;
+        CloseResultsFind(restoreFocus: false);
         EndResultGroupDrag();
         ResultSortKeysButton.Flyout?.Hide();
         ResultGroupKeysButton.Flyout?.Hide();
@@ -211,6 +213,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        UpdateResultsFindContext(e.PropertyName);
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults)
             or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.AuthoredResultGroupKeys))
         {

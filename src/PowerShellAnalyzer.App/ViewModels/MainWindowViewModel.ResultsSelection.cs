@@ -152,6 +152,7 @@ public sealed partial class MainWindowViewModel
                     runspace.CachedResultProjection = table;
                     TrackHierarchyCaptions(history, roots);
                     runspace.HierarchicalResultRoots.AddRange(roots);
+                    runspace.NotifyHierarchyFindChanged();
                     RefreshVisibleResultRows(runspace);
                 }
                 else if (failure is not null)
@@ -330,6 +331,8 @@ public sealed partial class MainWindowViewModel
             }
         }
 
+        runspace.NotifyHierarchyFindChanged();
+
         bool IsCurrent() => !_isDisposing && ReferenceEquals(SelectedRunspace, runspace) &&
             ReferenceEquals(runspace.ResultHistory, history) && !history.IsCancellationRequested;
     }
@@ -353,6 +356,7 @@ public sealed partial class MainWindowViewModel
             {
                 edit.Apply(note);
             }
+            runspace.NotifyHierarchyFindChanged();
         }
         if (edit is not ResultHierarchyArrayEdit array)
         {
@@ -407,6 +411,7 @@ public sealed partial class MainWindowViewModel
                     pending.CompleteRead(readStart, node.RawValue, children);
                     TrackHierarchyPage(history, node, children);
                     node.CompleteLoading(children);
+                    runspace.NotifyHierarchyFindChanged();
                 }
             }, DispatcherPriority.Background);
         }
@@ -451,6 +456,7 @@ public sealed partial class MainWindowViewModel
             pending.CompleteRead(readStart, parent.RawValue, page);
             TrackHierarchyPage(history, parent, page);
             parent.AppendPage(continuation, page);
+            runspace.NotifyHierarchyFindChanged();
             if (reveal && page.FirstOrDefault() is { IsPlaceholder: false, IsContinuation: false } first &&
                 source.Rows.ModelIndexToRowIndex(path) >= 0)
             {
@@ -504,6 +510,7 @@ public sealed partial class MainWindowViewModel
             // Sort and grouping preferences belong to the runspace; row identities belong to this result history.
             runspace.GroupedResultsTreeSource = null;
             runspace.HierarchicalResultRoots.Clear();
+            runspace.NotifyHierarchyFindChanged();
             runspace.ResultRows.Clear();
             runspace.VisibleResultRows.Clear();
             runspace.VisibleResultColumns.Clear();

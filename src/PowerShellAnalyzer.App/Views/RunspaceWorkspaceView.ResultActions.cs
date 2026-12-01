@@ -311,6 +311,19 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(drill);
         }
 
+        var find = new MenuItem { Header = "Find in Results", InputGesture = new KeyGesture(Key.F, primary), StaysOpenOnClick = true };
+        find.Click += (_, _) =>
+        {
+            var canFind = IsCurrent();
+            menu.Close();
+            if (canFind && IsCurrentResultActionGrid(grid, runspace) && ReferenceEquals(runspace.ResultHistory, history) &&
+                ReferenceEquals(grid.Source, source))
+            {
+                OpenResultsFind(runspace, grid);
+            }
+        };
+        menu.Items.Add(find);
+
         if (menu.Items.Count > 0)
         {
             _resultRowMenu = menu;
