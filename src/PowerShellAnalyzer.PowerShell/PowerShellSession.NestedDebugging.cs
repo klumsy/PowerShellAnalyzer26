@@ -101,6 +101,11 @@ public sealed partial class PowerShellSession
             return DebuggerStopProvenance.Unverified;
         }
 
+        if (_activePickerAttachTarget is { } verifiedTarget && !ReferenceEquals(verifiedTarget, target))
+        {
+            return DebuggerStopProvenance.Unverified;
+        }
+
         if (ReferenceEquals(target, _runspace))
         {
             return DebuggerStopProvenance.Local;

@@ -683,7 +683,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
         else if (DataContext is MainWindowViewModel workspace)
         {
-            _localRunspacesWindow = new LocalRunspacesWindow(workspace, this);
+            _localRunspacesWindow = new LocalRunspacesWindow(workspace, this, ShowDebuggerPane);
             _localRunspacesWindow.Closed += (_, _) => _localRunspacesWindow = null;
             _localRunspacesWindow.Show(this);
         }

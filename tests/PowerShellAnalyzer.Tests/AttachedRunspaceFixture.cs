@@ -19,6 +19,13 @@ internal sealed class AttachedRunspaceFixture : IDisposable
     }
 
     public string ScriptPath { get; } = TestPaths.GetFixturePath("attach-child-runspace.ps1");
+    public Guid InstanceId => _child.InstanceId;
+    public int NativeId => _child.Id;
+    public string Name
+    {
+        get => _child.Name;
+        set => _child.Name = value;
+    }
     public string AttachCommand => CreateAttachCommand(breakAll: true);
     public string CreateAttachCommand(bool breakAll) =>
         $"Microsoft.PowerShell.Utility\\Debug-Runspace -InstanceId '{_child.InstanceId:D}' {(breakAll ? "-BreakAll " : "")}-Confirm:$false";

@@ -28,6 +28,10 @@ public sealed partial class PowerShellSession
                 }
 
                 var debugger = _runspace.Debugger;
+                if (lease is null && _activePickerAttachTarget is { } pickerTarget)
+                {
+                    return TryArmPickerAttachBreak(pickerTarget);
+                }
                 var reserved = false;
                 try
                 {
@@ -156,7 +160,7 @@ public sealed partial class PowerShellSession
     {
         // Native stepping can also arm an explicitly monitored child. Clear it before
         // canceling the controller, while the SDK still has the child on its list.
-        if (_debuggerPauseRequested)
+        if (!DisarmPickerAttachBreak() && _debuggerPauseRequested)
         {
             _debuggerPauseRequested = false;
             if (_activeOwnedDebugInvocation is not { } owned)

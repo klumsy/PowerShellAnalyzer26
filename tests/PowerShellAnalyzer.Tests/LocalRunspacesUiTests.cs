@@ -17,7 +17,7 @@ using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
-public sealed class LocalRunspacesUiTests
+public sealed partial class LocalRunspacesUiTests
 {
     [AvaloniaFact]
     public async Task RefreshAndGoToOwnerUseTheExactTabAndLeaveUnmanagedTargetsAlone()

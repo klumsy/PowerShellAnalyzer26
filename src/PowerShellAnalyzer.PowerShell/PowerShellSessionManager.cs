@@ -73,8 +73,15 @@ public sealed class PowerShellSessionManager(IObjectInspectionService objectInsp
             var ownership = owner is null ? LocalRunspaceOwnership.Unmanaged :
                 owner.ActiveLocalRunspaceId == instanceId && state == RunspaceState.Opened
                     ? LocalRunspaceOwnership.WorkbenchTab : LocalRunspaceOwnership.ClosingTab;
+            if (ownership == LocalRunspaceOwnership.Unmanaged && PowerShellSession.OwnsNativeRunspace(runspace))
+            {
+                ownership = LocalRunspaceOwnership.OtherAnalyzerSession;
+            }
             result.Add(new LocalRunspaceInfo(instanceId, runspace.Id, runspace.Name, state.ToString(), availability.ToString(),
-                ownership, owner?.Name));
+                ownership, owner?.Name)
+            {
+                CanAttach = ownership == LocalRunspaceOwnership.Unmanaged && PowerShellSession.CanPickAttachTarget(runspace)
+            });
         }
         return result.OrderBy(static row => row.Ownership == LocalRunspaceOwnership.Unmanaged)
             .ThenBy(static row => row.NativeId).ToArray();

@@ -16,4 +16,5 @@ public sealed record ExecutionRequest(
 {
     public bool AllowHostInteraction { get; init; }
     public Guid? DebugLaunchId { get; init; }
+    public LocalRunspaceAttachTarget? LocalRunspaceAttach { get; init; }
 }

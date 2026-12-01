@@ -26,7 +26,7 @@
   <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
     <StackPanel Spacing="3">
       <TextBlock Text="Local Runspaces" FontSize="17" FontWeight="SemiBold"/>
-      <TextBlock Text="Inspect runspaces in this PowerShell process. Discovery does not attach or pause a runspace."
+      <TextBlock Text="Attach to a running unmanaged runspace using the selected idle workbench tab, or go to an existing owner."
                  FontSize="11" Foreground="#A5B4C9" TextWrapping="Wrap"/>
     </StackPanel>
     <DataGrid x:Name="LocalRunspacesGrid" Grid.Row="1" Classes="compact-grid" AutomationProperties.Name="Local runspaces"
@@ -57,6 +57,13 @@
                  TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
         <Button x:Name="GoToOwningTabButton" Classes="workbench toolbar" Content="Go to Owning Tab" Command="{Binding GoToOwnerCommand}"/>
+        <Button x:Name="AttachLocalRunspaceButton" Classes="workbench toolbar" Command="{Binding AttachCommand}"
+                AutomationProperties.Name="Attach debugger" ToolTip.Tip="Attach and break at the next PowerShell statement">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <PathIcon Width="11" Height="11" Data="M2,1 H5 V11 H2 Z M7,1 H10 V11 H7 Z"/>
+            <TextBlock Text="Attach Debugger"/>
+          </StackPanel>
+        </Button>
         <Button x:Name="RefreshLocalRunspacesButton" Classes="workbench toolbar" Content="Refresh" Command="{Binding RefreshCommand}"/>
         <Button Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
       </StackPanel>

@@ -68,6 +68,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         _objectInspection = objectInspection ?? new ObjectInspectionService();
         _host = new SessionPsHost(this);
         _runspace = RunspaceFactory.CreateRunspace(_host, InitialSessionState.CreateDefault2());
+        AnalyzerRunspaces.Add(_runspace, this);
         _runspace.Open();
         _watchSessionState = InitializeInternalCommands();
         _runspace.Debugger.SetDebugMode(DebugModes.LocalScript);
@@ -89,6 +90,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
         ExecutionRequest request, OwnedDebugInvocation? ownedInvocation, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var pickerAttach = request.LocalRunspaceAttach;
+        if (pickerAttach is not null && (pickerAttach.InstanceId == Guid.Empty || pickerAttach.NativeId <= 0 ||
+            request.Kind != ExecutionKind.Script || request.StartInDebugger || request.StepAtEntry || request.AddToHistory ||
+            request.SourcePath is not null || ownedInvocation is not null))
+        {
+            throw new ArgumentException("Local attach requires an exact target and a dedicated controller invocation.", nameof(request));
+        }
         if (request.StepAtEntry && request.Kind != ExecutionKind.File)
         {
             throw new ArgumentException("Stepping at entry requires a file execution.", nameof(request));
@@ -132,6 +140,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 cancellationToken.ThrowIfCancellationRequested();
             }
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (pickerAttach is not null && _executionRequests != 0)
+            {
+                throw new InvalidOperationException("The selected controller runspace is busy. Choose an idle workbench tab.");
+            }
             if (ownedInvocation is not null)
             {
                 AdmitOwnedDebugInvocation(ownedInvocation);
@@ -188,9 +200,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         // Record the submitted source, not the wrapper used for formatting and debugging.
         powerShell.HistoryString = request.ScriptText;
         var isParagraph = request.Kind == ExecutionKind.Paragraph;
-        var wrapper = isParagraph ? new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) :
-            BuildExecutionScript(request);
-        if (!isParagraph)
+        var wrapper = pickerAttach is not null ? null : isParagraph ?
+            new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) : BuildExecutionScript(request);
+        if (!isParagraph && wrapper is not null)
         {
             powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null);
         }
@@ -252,7 +264,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
         var lockDuringAuthorization = OperatingSystem.IsWindows() && expectedDebugPath is not null;
         var debuggerEntry = request.StepAtEntry || lockDuringAuthorization
-            ? new DebuggerEntry(wrapper.Script,
+            ? new DebuggerEntry(wrapper!.Script,
                 request.StepAtEntry, lockDuringAuthorization ? expectedDebugPath : null)
             : null;
         var hostInteraction = request.AllowHostInteraction
@@ -282,6 +294,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             IReadOnlyList<BreakpointInfo>? previousBindings = null;
             string? debugSourceError = null;
+            var pickerAttachReserved = false;
             try
             {
                 using var entryCancellation = debuggerEntry is null ? default :
@@ -289,7 +302,21 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 using var hostCancellation = hostInteraction is null ? default :
                     cancellationToken.Register(() => CancelHostInteraction(hostInteraction));
 
-                if (isParagraph)
+                if (pickerAttach is not null)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!PickerAttachReservations.TryAdd(pickerAttach.InstanceId, 0))
+                    {
+                        throw new InvalidOperationException("This runspace already has a pending or active attach.");
+                    }
+                    pickerAttachReserved = true;
+                    var target = ResolvePickerAttachTarget(pickerAttach);
+                    _activePickerAttachTarget = target;
+                    powerShell.AddCommand(AttachNativeRunspace)
+                        .AddParameter(nameof(Microsoft.PowerShell.Commands.DebugRunspaceCommand.Runspace), target)
+                        .AddParameter("Confirm", false).AddParameter("WhatIf", false);
+                }
+                else if (isParagraph)
                 {
                     if (request.ParagraphInvocationPlan is null)
                     {
@@ -393,11 +420,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         stopped = true;
                         return;
                     }
+                    if (_activePickerAttachTarget is { } target && !IsAvailableAttachTarget(target))
+                    {
+                        throw new InvalidOperationException("The selected runspace changed before the debugger could attach.");
+                    }
 
                     asyncResult = powerShell.BeginInvoke<PSObject>(input: null,
                         settings: new PSInvocationSettings { AddToHistory = request.AddToHistory }, callback: null, state: null);
                 }
 
+                if (_activePickerAttachTarget is { } attachTarget)
+                {
+                    ArmPickerBreakWhenAttached(powerShell, asyncResult, attachTarget, entry => WriteEvent(channel.Writer, entry));
+                }
                 powerShell.EndInvoke(asyncResult);
             }
             catch (PipelineStoppedException)
@@ -424,6 +459,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 lock (_pipelineSync)
                 {
+                    if (pickerAttachReserved)
+                    {
+                        DisarmPickerAttachBreak();
+                        _activePickerAttachTarget = null;
+                        PickerAttachReservations.TryRemove(pickerAttach!.InstanceId, out _);
+                    }
                     // Retire the invocation before resetting stepping so a delayed pause worker
                     // cannot re-arm it between here and the next execution.
                     _activePowerShell = null;
@@ -1809,6 +1850,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 WasPauseRequested = _debuggerPauseRequested
             };
             _debuggerPauseRequested = false;
+            _pendingPickerAttachBreak = null;
             if (parameterStop is not null)
             {
                 _debugVariableValues.Clear();
