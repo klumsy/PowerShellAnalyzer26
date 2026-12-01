@@ -14,6 +14,7 @@ public sealed record DebugStopInfo(
     // Zero is reserved for sessions that do not issue native stop IDs.
     public long StopId { get; init; }
     public bool IsAttachedRunspace { get; init; }
+    public int? AttachedProcessId { get; init; }
     public bool WasPauseRequested { get; init; }
     public bool WasRunToCursor { get; init; }
     public bool WasOwnedScriptBreakpoint { get; init; }

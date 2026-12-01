@@ -30,6 +30,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `98-Debugger-Locals-Demo.ps1`: press `F9` on both marked `$null = $state` lines. At the first `F5` stop, right-click `$state` in the first marked line and choose **Pin Watch in Editor**. At the second stop, select a changed local and use **View Value** to see its previous capture. Add and pin `$stationNote`, then select its Watch row and press **Enter** to read the multiline capture. Continue to see the locals reset for the next invocation and the pin retain its last value.
 - `99-Debugger-Pause-Demo.ps1`: press `F5` with no breakpoints, then choose **Debug > Pause** while the sensor sweep is running. The request waits for the current sleep to finish. Inspect `$reading` before the `State` assignment, step with `F10`, and continue with `F5` to see the completed records in Results Explorer.
 - The same saved script works with **Debug > Start Owned Script Debugger**. Confirm its path, step through the first statements, then choose **Detach**. The sweep finishes in the separate tool window's Output pane. Its variables and output do not enter your workbench runspace.
+- `99a-External-Process-Attach-Demo.ps1`: from a separate terminal at the repository root, run `pwsh -NoProfile -File ./scripts/99a-External-Process-Attach-Demo.ps1`. In **Debug > Local Runspaces** select the printed PID, then its runspace and **Attach Debugger**. Inspect `$signal` in Locals or the Debug Console, step with **F10**, then detach to see the sweep continue in the terminal.
 
 Recommended first file:
 

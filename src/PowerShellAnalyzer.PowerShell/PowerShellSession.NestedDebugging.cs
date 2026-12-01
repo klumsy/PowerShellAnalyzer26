@@ -62,7 +62,7 @@ public sealed partial class PowerShellSession
         {
             try
             {
-                await Task.Run(() => _runspace.Debugger.StopProcessCommand()).ConfigureAwait(false);
+                await Task.Run(() => (_activeProcessAttachBridge?.Debugger ?? _runspace.Debugger).StopProcessCommand()).ConfigureAwait(false);
             }
             catch (InvalidOperationException)
             {
@@ -90,6 +90,12 @@ public sealed partial class PowerShellSession
     private DebuggerStopProvenance ClassifyDebuggerStop(object? sender, DebuggerStopEventArgs stop, out Debugger? attachedDebugger)
     {
         attachedDebugger = null;
+        if (_activeProcessAttachBridge is { } bridge && ReferenceEquals(sender, bridge.Debugger) && bridge.Debugger.InBreakpoint &&
+            stop.InvocationInfo is not null)
+        {
+            attachedDebugger = bridge.Debugger;
+            return DebuggerStopProvenance.Attached;
+        }
         var controller = _runspace.Debugger;
         // The controller raises both local and forwarded events. The SDK keeps a copy
         // of each stop with the same InvocationInfo, and forwards on the child's thread.

@@ -15,18 +15,21 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
     private readonly Action<bool> _returnToWorkspace;
     private readonly CancellationTokenSource _lifetime = new();
     private RunspaceTabViewModel? _controller;
+    private IReadOnlyList<LocalPowerShellHostRow> _hosts = [LocalPowerShellHostRow.Workbench];
+    private LocalPowerShellHostRow? _selectedHost = LocalPowerShellHostRow.Workbench;
     private IReadOnlyList<LocalRunspaceRow> _rows = [];
     private LocalRunspaceRow? _selectedRow;
     private string _status = "Looking for local runspaces...";
     private bool _isRefreshing;
     private bool _isAttaching;
     private bool _closed;
+    private bool _publishingHosts;
 
     internal LocalRunspacesViewModel(MainWindowViewModel workspace, Action<bool> returnToWorkspace)
     {
         _workspace = workspace;
         _returnToWorkspace = returnToWorkspace;
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !_isAttaching);
+        RefreshCommand = new AsyncRelayCommand(() => RefreshAsync(discoverHosts: true), () => !_isAttaching && !_isRefreshing);
         GoToOwnerCommand = new RelayCommand(GoToOwner, () => !_closed && !_isRefreshing && !_isAttaching && SelectedRow?.HasOwner == true);
         AttachCommand = new AsyncRelayCommand(AttachAsync, CanAttach);
         _workspace.PropertyChanged += OnWorkspaceChanged;
@@ -36,6 +39,28 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
     public IAsyncRelayCommand RefreshCommand { get; }
     public IRelayCommand GoToOwnerCommand { get; }
     public IAsyncRelayCommand AttachCommand { get; }
+
+    public IReadOnlyList<LocalPowerShellHostRow> Hosts
+    {
+        get => _hosts;
+        private set => SetProperty(ref _hosts, value);
+    }
+
+    public LocalPowerShellHostRow? SelectedHost
+    {
+        get => _selectedHost;
+        set
+        {
+            if (SetProperty(ref _selectedHost, value) && !_closed && !_publishingHosts && !_isRefreshing && !_isAttaching && value is not null)
+            {
+                SelectedRow = null;
+                Rows = [];
+                _ = RefreshAsync(discoverHosts: false);
+            }
+        }
+    }
+
+    public bool CanSelectHost => !_closed && !_isRefreshing && !_isAttaching;
 
     public IReadOnlyList<LocalRunspaceRow> Rows
     {
@@ -62,7 +87,7 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _status, value);
     }
 
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(bool discoverHosts)
     {
         if (_closed || _isRefreshing)
         {
@@ -70,6 +95,8 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
         }
 
         _isRefreshing = true;
+        OnPropertyChanged(nameof(CanSelectHost));
+        RefreshCommand.NotifyCanExecuteChanged();
         GoToOwnerCommand.NotifyCanExecuteChanged();
         AttachCommand.NotifyCanExecuteChanged();
         var token = _lifetime.Token;
@@ -77,7 +104,26 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
         Status = "Looking for local runspaces...";
         try
         {
-            var snapshot = await _workspace.DiscoverLocalRunspacesAsync(token);
+            if (discoverHosts)
+            {
+                var previousHost = SelectedHost?.Process;
+                var processes = await _workspace.DiscoverLocalPowerShellProcessesAsync(token);
+                if (_closed) return;
+                _publishingHosts = true;
+                try
+                {
+                    Hosts = [LocalPowerShellHostRow.Workbench, .. processes.Select(static process => new LocalPowerShellHostRow(process))];
+                    SelectedHost = Hosts.FirstOrDefault(host => host.Process == previousHost) ?? LocalPowerShellHostRow.Workbench;
+                }
+                finally
+                {
+                    _publishingHosts = false;
+                }
+            }
+
+            var process = SelectedHost?.Process;
+            var snapshot = process is null ? await _workspace.DiscoverLocalRunspacesAsync(token) :
+                await _workspace.DiscoverProcessRunspacesAsync(process, token);
             if (_closed)
             {
                 return;
@@ -87,7 +133,8 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
             SelectedRow = Rows.FirstOrDefault(row => row.InstanceId == previousSelection) ??
                 Rows.FirstOrDefault(row => row.HasOwner && row.InstanceId == _workspace.SelectedLocalRunspaceId);
             var owned = Rows.Count(static row => row.HasOwner);
-            Status = Rows.Count == 0 ? "No local runspaces found." :
+            Status = process is not null ? $"{Rows.Count} {(Rows.Count == 1 ? "runspace" : "runspaces")} in process {process.ProcessId}" :
+                Rows.Count == 0 ? "No local runspaces found." :
                 $"{Rows.Count} local {(Rows.Count == 1 ? "runspace" : "runspaces")} / {owned} open in this workbench";
         }
         catch (Exception exception)
@@ -104,6 +151,8 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
             _isRefreshing = false;
             if (!_closed)
             {
+                OnPropertyChanged(nameof(CanSelectHost));
+                RefreshCommand.NotifyCanExecuteChanged();
                 GoToOwnerCommand.NotifyCanExecuteChanged();
                 AttachCommand.NotifyCanExecuteChanged();
             }
@@ -139,6 +188,7 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
         }
 
         _isAttaching = true;
+        OnPropertyChanged(nameof(CanSelectHost));
         RefreshCommand.NotifyCanExecuteChanged();
         GoToOwnerCommand.NotifyCanExecuteChanged();
         AttachCommand.NotifyCanExecuteChanged();
@@ -166,6 +216,7 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
         finally
         {
             _isAttaching = false;
+            OnPropertyChanged(nameof(CanSelectHost));
             RefreshCommand.NotifyCanExecuteChanged();
             GoToOwnerCommand.NotifyCanExecuteChanged();
             AttachCommand.NotifyCanExecuteChanged();
@@ -218,6 +269,13 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
     }
 }
 
+public sealed record LocalPowerShellHostRow(LocalPowerShellProcess? Process)
+{
+    internal static readonly LocalPowerShellHostRow Workbench = new((LocalPowerShellProcess?)null);
+    public string Label => Process is { } process ? $"{process.Name} ({process.ProcessId})" +
+        (process.AppDomain is "None" or "" ? string.Empty : $" / {process.AppDomain}") : "This workbench process";
+}
+
 public sealed class LocalRunspaceRow(LocalRunspaceInfo entry)
 {
     internal LocalRunspaceInfo Target => entry;
@@ -233,7 +291,7 @@ public sealed class LocalRunspaceRow(LocalRunspaceInfo entry)
         LocalRunspaceOwnership.WorkbenchTab => entry.OwnerName ?? "Workbench tab",
         LocalRunspaceOwnership.ClosingTab => $"Closing: {entry.OwnerName}",
         LocalRunspaceOwnership.OtherAnalyzerSession => "Other PSA session",
-        _ => "Unmanaged"
+        _ => entry.HostProcess is { } process ? $"PID {process.ProcessId}" : "Unmanaged"
     };
     public string IdentityDetails => $"Native ID {NativeId} / Instance {InstanceId:D}";
 }

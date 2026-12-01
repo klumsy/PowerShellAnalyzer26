@@ -91,6 +91,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         ArgumentNullException.ThrowIfNull(request);
         var pickerAttach = request.LocalRunspaceAttach;
+        var processAttach = pickerAttach?.HostProcess is not null;
         if (pickerAttach is not null && (pickerAttach.InstanceId == Guid.Empty || pickerAttach.NativeId <= 0 ||
             request.Kind != ExecutionKind.Script || request.StartInDebugger || request.StepAtEntry || request.AddToHistory ||
             request.SourcePath is not null || ownedInvocation is not null))
@@ -216,6 +217,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         powerShell.Streams.Error.DataAdded += (_, eventArgs) =>
         {
             var record = powerShell.Streams.Error[eventArgs.Index];
+            if (processAttach && ReferenceEquals(_pipelineStopRequested, powerShell) &&
+                (record.Exception is PipelineStoppedException || record.CategoryInfo.Reason == nameof(PipelineStoppedException)))
+                return;
             var text = record.ToString();
             errors.Add(text);
             WriteEvent(channel.Writer, new ErrorReceivedEvent(text, DateTimeOffset.UtcNow));
@@ -267,7 +271,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             ? new DebuggerEntry(wrapper!.Script,
                 request.StepAtEntry, lockDuringAuthorization ? expectedDebugPath : null)
             : null;
-        var hostInteraction = request.AllowHostInteraction
+        var hostInteraction = request.AllowHostInteraction && !processAttach
             ? new HostInteraction(channel.Writer, cancellationToken, ownedInvocation?.Lease) : null;
         lock (_pipelineSync)
         {
@@ -295,6 +299,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             IReadOnlyList<BreakpointInfo>? previousBindings = null;
             string? debugSourceError = null;
             var pickerAttachReserved = false;
+            Runspace? processBridge = null;
+            using var processOutput = processAttach ? new PSDataCollection<PSObject>() : null;
             try
             {
                 using var entryCancellation = debuggerEntry is null ? default :
@@ -310,11 +316,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         throw new InvalidOperationException("This runspace already has a pending or active attach.");
                     }
                     pickerAttachReserved = true;
-                    var target = ResolvePickerAttachTarget(pickerAttach);
-                    _activePickerAttachTarget = target;
-                    powerShell.AddCommand(AttachNativeRunspace)
-                        .AddParameter(nameof(Microsoft.PowerShell.Commands.DebugRunspaceCommand.Runspace), target)
-                        .AddParameter("Confirm", false).AddParameter("WhatIf", false);
+                    if (processAttach)
+                    {
+                        processBridge = PrepareProcessAttach(powerShell, pickerAttach, cancellationToken);
+                        processOutput!.DataAdded += (_, _) =>
+                        {
+                            foreach (var item in processOutput.ReadAll()) CaptureOutput(item);
+                        };
+                    }
+                    else
+                    {
+                        var target = ResolvePickerAttachTarget(pickerAttach);
+                        _activePickerAttachTarget = target;
+                        powerShell.AddCommand(AttachNativeRunspace)
+                            .AddParameter(nameof(Microsoft.PowerShell.Commands.DebugRunspaceCommand.Runspace), target)
+                            .AddParameter("Confirm", false).AddParameter("WhatIf", false);
+                    }
                 }
                 else if (isParagraph)
                 {
@@ -364,9 +381,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 }
 
                 // Add by type, without registering a command in the user's runspace.
-                powerShell.AddCommand(CapturePipelineOutputCommand.CommandInfo)
-                    .AddParameter(nameof(CapturePipelineOutputCommand.Capture), (Action<PSObject?>)CaptureOutput)
-                    .AddCommand("Microsoft.PowerShell.Core\\Out-Default");
+                if (!processAttach)
+                    powerShell.AddCommand(CapturePipelineOutputCommand.CommandInfo)
+                        .AddParameter(nameof(CapturePipelineOutputCommand.Capture), (Action<PSObject?>)CaptureOutput)
+                        .AddCommand("Microsoft.PowerShell.Core\\Out-Default");
 
                 var ownedBreakpointLocations = ResolveOwnedScriptBreakpoints(ownedInvocation);
                 // The cancellation callback also takes _pipelineSync. Read the token directly
@@ -425,17 +443,29 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         throw new InvalidOperationException("The selected runspace changed before the debugger could attach.");
                     }
 
-                    asyncResult = powerShell.BeginInvoke<PSObject>(input: null,
-                        settings: new PSInvocationSettings { AddToHistory = request.AddToHistory }, callback: null, state: null);
+                    var settings = new PSInvocationSettings { AddToHistory = request.AddToHistory };
+                    asyncResult = processOutput is null
+                        ? powerShell.BeginInvoke<PSObject>(null, settings, null, null)
+                        : powerShell.BeginInvoke<PSObject, PSObject>(null, processOutput, settings, null, null);
                 }
 
+                if (processBridge is not null)
+                    WriteEvent(channel.Writer, new InformationReceivedEvent(
+                        $"Attaching to PowerShell process {pickerAttach!.HostProcess!.ProcessId}. Waiting for a PowerShell statement.", DateTimeOffset.UtcNow));
+                using var processCancellation = processBridge is null ? default : cancellationToken.Register(
+                    () => _ = StopAsync());
                 if (_activePickerAttachTarget is { } attachTarget)
                 {
                     ArmPickerBreakWhenAttached(powerShell, asyncResult, attachTarget, entry => WriteEvent(channel.Writer, entry));
                 }
                 powerShell.EndInvoke(asyncResult);
+                stopped = processAttach && ReferenceEquals(_pipelineStopRequested, powerShell);
             }
             catch (PipelineStoppedException)
+            {
+                stopped = true;
+            }
+            catch (OperationCanceledException) when (processAttach && cancellationToken.IsCancellationRequested)
             {
                 stopped = true;
             }
@@ -447,8 +477,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
             catch (RuntimeException runtimeException)
             {
-                errors.Add(runtimeException.Message);
-                WriteEvent(channel.Writer, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow));
+                if (processAttach && ReferenceEquals(_pipelineStopRequested, powerShell) &&
+                    (powerShell.InvocationStateInfo.State == PSInvocationState.Stopped ||
+                        runtimeException.ErrorRecord?.CategoryInfo.Reason == nameof(PipelineStoppedException)))
+                    stopped = true;
+                else
+                {
+                    errors.Add(runtimeException.Message);
+                    WriteEvent(channel.Writer, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow));
+                }
             }
             catch (Exception exception)
             {
@@ -463,6 +500,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     {
                         DisarmPickerAttachBreak();
                         _activePickerAttachTarget = null;
+                        _activeProcessAttachBridge = null;
                         PickerAttachReservations.TryRemove(pickerAttach!.InstanceId, out _);
                     }
                     // Retire the invocation before resetting stepping so a delayed pause worker
@@ -534,13 +572,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     _debuggerEntry = null;
                 }
 
-                powerShell.Dispose();
-                _debuggerLocalChanges.Reset();
-                if (ReferenceEquals(_activeEventWriter, channel.Writer))
+                try
                 {
-                    _activeEventWriter = null;
+                    powerShell.Dispose();
+                    if (processBridge is not null)
+                    {
+                        processBridge.Debugger.DebuggerStop -= HandleDebuggerStop;
+                        processBridge.Dispose();
+                    }
                 }
-                _executionGate.Release();
+                finally
+                {
+                    _debuggerLocalChanges.Reset();
+                    if (ReferenceEquals(_activeEventWriter, channel.Writer))
+                        _activeEventWriter = null;
+                    _executionGate.Release();
+                }
             }
         });
 
@@ -550,7 +597,20 @@ public sealed partial class PowerShellSession : IPowerShellSession
     public Task StopAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!_disposed && _activeProcessAttachBridge is not null && _completionDebugStop is { } current)
+            return DetachProcessOrStopControllerAsync(current, cancellationToken);
 
+        return StopControllerAsync();
+    }
+
+    private async Task DetachProcessOrStopControllerAsync(DebugStopInfo stop, CancellationToken cancellationToken)
+    {
+        if (!await TryDetachDebuggerAsync(stop, cancellationToken).ConfigureAwait(false))
+            await StopControllerAsync().ConfigureAwait(false);
+    }
+
+    private Task StopControllerAsync()
+    {
         System.Management.Automation.PowerShell? activePipeline;
         lock (_pipelineSync)
         {
@@ -561,11 +621,13 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
             lock (_debugSync)
             {
-                if (_debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true)
+                if (_activeProcessAttachBridge is null && _debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true)
                 {
                     return Task.CompletedTask;
                 }
                 activePipeline = _pipelineStopRequested = _activePowerShell;
+                if (_activeProcessAttachBridge is not null)
+                    _debugResumeSource?.TrySetResult(DebugResumeActionKind.Continue);
             }
         }
 
@@ -1206,6 +1268,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (action == DebugResumeActionKind.Stop && _activeProcessAttachBridge is not null && _completionDebugStop is { } processStop)
+            return DetachDebuggerAsync(processStop, cancellationToken);
+
         if (!TryResumeDebugger(action))
         {
             throw new InvalidOperationException("The debugger is not currently stopped.");
@@ -1218,6 +1283,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
         DebugResumeActionKind action, long expectedStopId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (action == DebugResumeActionKind.Stop && _activeProcessAttachBridge is not null)
+            return _completionDebugStop is { } processStop && processStop.StopId == expectedStopId
+                ? TryDetachDebuggerAsync(processStop, cancellationToken) : Task.FromResult(false);
         return Task.FromResult(TryResumeDebugger(action, expectedStopId));
     }
 
@@ -1762,8 +1830,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
             ? SnapshotSteppedTrace(ownedInvocation, eventArgs, writer)
             : null;
         var ownedWatchScopes = ownedInvocation is not null && parameterStop is null ? new Dictionary<int, PSVariable[]>() : null;
-        var stopInfo = parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id,
-            readOnlySnapshot: ownedInvocation is not null, ownedWatchScopes: ownedWatchScopes);
+        var stopInfo = ReferenceEquals(sender, _activeProcessAttachBridge?.Debugger) && attachedDebugger is not null
+            ? BuildProcessAttachStop(eventArgs, attachedDebugger)
+            : parameterStop ?? BuildDebugStopInfo(eventArgs, attachedDebugger, hiddenBreakpointId: cursor?.Id,
+                readOnlySnapshot: ownedInvocation is not null, ownedWatchScopes: ownedWatchScopes);
         if (reachedCursor)
         {
             var runningSource = stopInfo.CallStack.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex)?.DataTips?.SourceText;
@@ -2680,6 +2750,9 @@ public sealed partial class PowerShellSession : IPowerShellSession
     {
         using var output = new PSDataCollection<PSObject>();
         var trimmedCommand = commandText.Trim();
+        var remote = _activeProcessAttachBridge?.Debugger;
+        if (remote is not null && trimmedCommand.ToLowerInvariant() is "q" or "quit" or "exit")
+            trimmedCommand = "detach";
         var isDetach = _attachedStopDebugger is not null &&
             (string.Equals(trimmedCommand, "detach", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(trimmedCommand, "d", StringComparison.OrdinalIgnoreCase));
@@ -2732,7 +2805,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 if (evaluation is null || !TrackDebuggerConsoleCommand(evaluation, commandTextToRun))
                 {
                     var command = new PSCommand().AddScript(commandTextToRun, useLocalScope: true);
-                    resumeAction = _runspace.Debugger.ProcessCommand(command, output).ResumeAction switch
+                    resumeAction = (remote ?? _runspace.Debugger).ProcessCommand(command, output).ResumeAction switch
                     {
                         DebuggerResumeAction.Continue => DebugResumeActionKind.Continue,
                         DebuggerResumeAction.StepInto => DebugResumeActionKind.StepInto,
@@ -2758,7 +2831,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             {
                 _debuggerLocalChanges.Reset();
             }
-            if (resumeAction is null)
+            if (resumeAction is null && remote is null)
             {
                 FlushPendingConsoleBuffer();
                 updatedStopInfo = BuildCurrentDebugStopInfo();
@@ -2766,10 +2839,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
 
             foreach (var item in output)
             {
-                PublishValue(item.BaseObject, item);
+                if (remote is not null && item.BaseObject is ErrorRecord error)
+                {
+                    errors.Add(error.ToString());
+                    WriteEvent(_activeEventWriter, new ErrorReceivedEvent(errors[^1], DateTimeOffset.UtcNow));
+                }
+                else
+                    PublishValue(item.BaseObject, item);
             }
 
-            if (resumeAction is null && !WasDebuggerConsoleInterrupted(evaluation) && outputObjects.Count == 0 &&
+            if (remote is null && resumeAction is null && !WasDebuggerConsoleInterrupted(evaluation) && outputObjects.Count == 0 &&
                 TryEvaluateStoppedExpression(commandText, frameIndex, out var evaluatedValue))
             {
                 PublishValue(evaluatedValue, evaluatedValue);
@@ -2919,6 +2998,17 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private bool TryReadStoredWatchVariable(VariablePath path, int frameIndex, out object? value)
     {
         value = null;
+        if (_activeProcessAttachBridge is not null)
+        {
+            if (!(path.IsUnqualified || path.IsLocal) || _currentDebugStopInfo is not { } stop || frameIndex != stop.ActiveFrameIndex)
+                return false;
+
+            var name = path.IsLocal ? path.UserPath[(path.UserPath.IndexOf(':') + 1)..] : path.UserPath;
+            var local = stop.Locals.FirstOrDefault(local => !local.IsTypeOnly && string.Equals(local.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (local is null) return false;
+            value = local.RawValue;
+            return true;
+        }
         var attachedDebugger = _attachedStopDebugger;
         if (!(path.IsUnqualified || path.IsLocal || path.IsGlobal) ||
             (path.IsGlobal && attachedDebugger is not null) ||

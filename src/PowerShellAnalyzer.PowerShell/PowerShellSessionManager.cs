@@ -36,6 +36,26 @@ public sealed class PowerShellSessionManager(IObjectInspectionService objectInsp
         }
     }
 
+    public async Task<IReadOnlyList<LocalPowerShellProcess>> DiscoverLocalPowerShellProcessesAsync(CancellationToken cancellationToken = default)
+    {
+        await DiscoveryGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => LocalPowerShellProcessTransport.Discover(cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            DiscoveryGate.Release();
+        }
+    }
+
+    public Task<IReadOnlyList<LocalRunspaceInfo>> DiscoverProcessRunspacesAsync(LocalPowerShellProcess process,
+        CancellationToken cancellationToken = default) => Task.Run(() =>
+    {
+        using var bridge = LocalPowerShellProcessTransport.Connect(process, cancellationToken);
+        return LocalPowerShellProcessTransport.ReadRunspaces(bridge, process, cancellationToken);
+    }, cancellationToken);
+
     private IReadOnlyList<LocalRunspaceInfo> ReadLocalRunspaces(CancellationToken cancellationToken)
     {
         using var probe = RunspaceFactory.CreateRunspace(InitialSessionState.CreateDefault2());

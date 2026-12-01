@@ -206,7 +206,9 @@ public sealed partial class MainWindowViewModel
                 ? BreakpointViewModel.DescribeStop(stop.Breakpoints[0]) +
                     (stop.Breakpoints.Count > 1 ? $" (+{stop.Breakpoints.Count - 1} more)" : string.Empty)
                 : stop.WasPauseRequested ? "Paused on request" : string.Empty;
-            runspace.DebuggerStopReason = stop.IsAttachedRunspace
+            runspace.DebuggerStopReason = stop.AttachedProcessId is { } pid
+                ? (reason.Length == 0 ? $"Attached to process {pid}" : $"Process {pid}: {reason}")
+                : stop.IsAttachedRunspace
                 ? (reason.Length == 0 ? "Attached runspace" : $"Attached runspace: {reason}")
                 : reason;
             runspace.SetCallStackFrames(stop.CallStack.Select(frame => new DebuggerCallStackFrameViewModel(frame,

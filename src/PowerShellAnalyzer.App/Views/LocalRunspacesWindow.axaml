@@ -23,13 +23,22 @@
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
   </Window.Styles>
-  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
     <StackPanel Spacing="3">
       <TextBlock Text="Local Runspaces" FontSize="17" FontWeight="SemiBold"/>
-      <TextBlock Text="Attach to a running unmanaged runspace using the selected idle workbench tab, or go to an existing owner."
+      <TextBlock Text="Choose this workbench or another local PowerShell process. Attach from an idle workbench tab."
                  FontSize="11" Foreground="#A5B4C9" TextWrapping="Wrap"/>
     </StackPanel>
-    <DataGrid x:Name="LocalRunspacesGrid" Grid.Row="1" Classes="compact-grid" AutomationProperties.Name="Local runspaces"
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="9">
+      <TextBlock Text="Process" VerticalAlignment="Center"/>
+      <ComboBox Grid.Column="1" x:Name="PowerShellHostPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="PowerShell process"
+                IsEnabled="{Binding CanSelectHost}" ItemsSource="{Binding Hosts}" SelectedItem="{Binding SelectedHost, Mode=TwoWay}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:LocalPowerShellHostRow"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </Grid>
+    <DataGrid x:Name="LocalRunspacesGrid" Grid.Row="2" Classes="compact-grid" AutomationProperties.Name="Local runspaces"
               AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
               ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}">
       <DataGrid.Columns>
@@ -52,7 +61,7 @@
         <DataGridTextColumn x:DataType="vm:LocalRunspaceRow" Header="Availability" Binding="{Binding Availability}" Width="128"/>
       </DataGrid.Columns>
     </DataGrid>
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <TextBlock x:Name="DiscoveryStatus" Text="{Binding Status}" FontSize="11" Foreground="#A5B4C9"
                  TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">

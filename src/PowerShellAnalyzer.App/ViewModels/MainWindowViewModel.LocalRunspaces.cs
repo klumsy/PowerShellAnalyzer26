@@ -12,6 +12,12 @@ public sealed partial class MainWindowViewModel
     internal Task<IReadOnlyList<LocalRunspaceInfo>> DiscoverLocalRunspacesAsync(CancellationToken cancellationToken) =>
         _sessionManager.DiscoverLocalRunspacesAsync(cancellationToken);
 
+    internal Task<IReadOnlyList<LocalPowerShellProcess>> DiscoverLocalPowerShellProcessesAsync(CancellationToken cancellationToken) =>
+        _sessionManager.DiscoverLocalPowerShellProcessesAsync(cancellationToken);
+
+    internal Task<IReadOnlyList<LocalRunspaceInfo>> DiscoverProcessRunspacesAsync(LocalPowerShellProcess process, CancellationToken cancellationToken) =>
+        _sessionManager.DiscoverProcessRunspacesAsync(process, cancellationToken);
+
     internal Guid? SelectedLocalRunspaceId => SelectedRunspace?.Session.ActiveLocalRunspaceId;
 
     internal bool CanUseLocalAttachController(RunspaceTabViewModel? controller) =>
@@ -31,10 +37,11 @@ public sealed partial class MainWindowViewModel
             return "Choose a running unmanaged local runspace.";
         }
 
-        var request = new ExecutionRequest($"Attach debugger to {target.Name} (#{target.NativeId})",
-            DisplayName: $"attach to local runspace #{target.NativeId}", AddToHistory: false)
+        var location = target.HostProcess is { } host ? $"process {host.ProcessId}, runspace #{target.NativeId}" : $"local runspace #{target.NativeId}";
+        var request = new ExecutionRequest($"Attach debugger to {target.Name} ({location})",
+            DisplayName: $"attach to {location}", AddToHistory: false)
         {
-            LocalRunspaceAttach = new(target.InstanceId, target.NativeId)
+            LocalRunspaceAttach = new(target.InstanceId, target.NativeId) { HostProcess = target.HostProcess }
         };
         try
         {
