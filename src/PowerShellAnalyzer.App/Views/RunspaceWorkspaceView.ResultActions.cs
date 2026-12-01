@@ -318,6 +318,32 @@ public partial class RunspaceWorkspaceView
             AddBranchDisclosure("Collapse group and subgroups", false, grouped, branch);
         }
 
+        if (ReferenceEquals(grid, HierarchicalResultsTreeGrid) &&
+            target.Row is IModelIndexableRow { ModelIndexPath.Count: > 0 } indexed &&
+            model is HierarchicalResultNodeViewModel { IsPlaceholder: false, IsContinuation: false } hierarchyNode &&
+            source is HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel> hierarchy)
+        {
+            var originPath = indexed.ModelIndexPath;
+            if (TryGetGroupedResultDestination(runspace, originPath[0], out var destination))
+            {
+                var reveal = new MenuItem { Header = "Reveal in Grouped Results", StaysOpenOnClick = true };
+                reveal.Click += (_, _) =>
+                {
+                    var current = IsCurrent();
+                    menu.Close();
+                    if (current)
+                    {
+                        RevealInGroupedResults(runspace, hierarchy, originPath, hierarchyNode, destination, history);
+                    }
+                };
+                menu.Items.Add(reveal);
+            }
+            else if (runspace.HasGroupedResultFilter)
+            {
+                menu.Items.Add(new MenuItem { Header = "Hidden by Grouped Filter", IsEnabled = false });
+            }
+        }
+
         var find = new MenuItem { Header = "Find in Results", InputGesture = new KeyGesture(Key.F, primary), StaysOpenOnClick = true };
         find.Click += (_, _) =>
         {
@@ -402,6 +428,100 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(item);
         }
     }
+
+    private bool TryGetGroupedResultDestination(RunspaceTabViewModel runspace, int outputIndex,
+        out GroupedResultDestination destination)
+    {
+        if (_viewModel is { } owner && runspace.GroupedResultsTreeSource is { } source &&
+            owner.TryGetGroupedOutputPath(source, outputIndex, out var path) &&
+            source.TryGetModelAt(path, out var node) && node.Row?.OutputIndex == outputIndex)
+        {
+            destination = new(source, path, node);
+            return true;
+        }
+        destination = default;
+        return false;
+    }
+
+    private void RevealInGroupedResults(RunspaceTabViewModel runspace,
+        HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel> hierarchy, IndexPath originPath,
+        HierarchicalResultNodeViewModel origin, GroupedResultDestination destination, CancellationTokenSource history)
+    {
+        var grid = ResultsTreeGrid;
+        var from = HierarchicalResultsTreeGrid;
+        if (!IsCurrentOriginAndDestination() ||
+            destination.Source.RowSelection is not { } selection || hierarchy.RowSelection is not { } hierarchySelection)
+        {
+            return;
+        }
+        var priorSelection = selection.SelectedIndex;
+        var priorHierarchySelection = hierarchySelection.SelectedIndex;
+        var focus = TopLevel.GetTopLevel(from)?.FocusManager;
+        var focusOrigin = focus?.GetFocusedElement();
+        var selectionChanged = false;
+        void ObserveSelection(object? sender, EventArgs e) => selectionChanged = true;
+
+        selection.SelectionChanged += ObserveSelection;
+        hierarchySelection.SelectionChanged += ObserveSelection;
+        try
+        {
+            if (!OwnsHandoff() || grid.QueryCancelSelection() || !OwnsHandoff())
+            {
+                return;
+            }
+
+            // Do not expand siblings or touch another projection if a row callback replaces it.
+            for (var depth = 1; depth < destination.Path.Count; depth++)
+            {
+                destination.Source.Expand(destination.Path.Slice(0, depth));
+                if (!OwnsHandoff())
+                {
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            selection.SelectionChanged -= ObserveSelection;
+            hierarchySelection.SelectionChanged -= ObserveSelection;
+        }
+
+        selection.SelectedIndex = destination.Path;
+        if (!IsCurrentOriginAndDestination() || !ReferenceEquals(selection.SelectedItem, destination.Node) ||
+            hierarchySelection.SelectedIndex != priorHierarchySelection || !ReferenceEquals(focus?.GetFocusedElement(), focusOrigin))
+        {
+            return;
+        }
+        runspace.IsHierarchicalResultsMode = false;
+        var request = ++_groupChildRevealRequest;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (CanFocusDestination() && destination.Source.Rows.ModelIndexToRowIndex(destination.Path) is >= 0 and var index &&
+                grid.RowsPresenter?.BringIntoView(index) is TreeDataGridRow row && CanFocusDestination() &&
+                ReferenceEquals(row.Model, destination.Node))
+            {
+                row.TryGetCell(0)?.Focus(NavigationMethod.Tab);
+            }
+        }, DispatcherPriority.Loaded);
+
+        bool CanFocusDestination() => request == _groupChildRevealRequest && IsCurrentResultActionGrid(grid, runspace) &&
+            ReferenceEquals(runspace.ResultHistory, history) && ReferenceEquals(grid.Source, destination.Source) &&
+            ReferenceEquals(selection.SelectedItem, destination.Node) &&
+            (focus?.GetFocusedElement() is null or TopLevel ||
+                focus.GetFocusedElement() is Visual visual && (visual == from || from.IsVisualAncestorOf(visual)));
+
+        bool OwnsHandoff() => !selectionChanged && IsCurrentOriginAndDestination() && selection.SelectedIndex == priorSelection &&
+            hierarchySelection.SelectedIndex == priorHierarchySelection && ReferenceEquals(focus?.GetFocusedElement(), focusOrigin);
+
+        bool IsCurrentOriginAndDestination() => IsCurrentResultActionGrid(from, runspace) &&
+            ReferenceEquals(runspace.ResultHistory, history) && ReferenceEquals(from.Source, hierarchy) &&
+            hierarchy.TryGetModelAt(originPath, out var currentOrigin) && ReferenceEquals(currentOrigin, origin) &&
+            TryGetGroupedResultDestination(runspace, originPath[0], out var current) && current == destination;
+    }
+
+    private readonly record struct GroupedResultDestination(
+        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> Source, IndexPath Path, ResultTreeNodeViewModel Node);
 
     private void InvalidateResultRowActions()
     {

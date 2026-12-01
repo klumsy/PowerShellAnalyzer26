@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -16,6 +17,160 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ResultsExplorerRowActionsUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(700)]
+    [InlineData(960)]
+    public async Task HierarchyRevealSelectsTheExactRepeatedOutputAndOpensOnlyItsGroups(int width)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = width;
+        window.Height = 720;
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grouped = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var hierarchy = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            $twin = [pscustomobject]@{ Region = 'North'; Kind = 'Sensor'; Name = 'Twin relay'; Info = [ordered]@{ State = 'Ready' } }
+            $twin
+            [pscustomobject]@{ Region = 'South'; Kind = 'Sensor'; Name = 'South dock'; Info = [ordered]@{ State = 'Idle' } }
+            $twin
+            [pscustomobject]@{ Region = 'North'; Kind = 'Router'; Name = 'North gate'; Info = [ordered]@{ State = 'Open' } }
+            """;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 4);
+        runspace.SetResultGroupingKeys(["Region", "Kind"]);
+        runspace.SelectedResultSortColumn = "Name";
+        runspace.IsResultSortDescending = true;
+        shell.ViewModel.SetGroupedResultColumnVisible(runspace, "Info", visible: false);
+        var groupedSource = runspace.GroupedResultsTreeSource!;
+        Assert.True(shell.ViewModel.TryGetGroupedOutputPath(groupedSource, 2, out var destination));
+        Assert.True(shell.ViewModel.TryGetGroupedOutputPath(groupedSource, 0, out var twin));
+        Assert.NotEqual(twin, destination);
+        Assert.True(groupedSource.TryGetModelAt(destination.Slice(0, 1), out var parent));
+        Assert.True(groupedSource.TryGetModelAt(destination.Slice(0, 2), out var subgroup));
+        Assert.All(groupedSource.Items, row => Assert.False(row.IsGroupExpanded));
+        groupedSource.RowSelection!.SelectedIndex = twin;
+        Assert.Equal(0, groupedSource.RowSelection.SelectedItem?.Row?.OutputIndex);
+
+        runspace.IsHierarchicalResultsMode = true;
+        var hierarchySource = runspace.HierarchicalResultsTreeSource!;
+        hierarchySource.Expand(new IndexPath(2));
+        var info = await FindRowAsync(hierarchy, model => model is HierarchicalResultNodeViewModel { Name: "Info" });
+        var infoPath = Assert.IsAssignableFrom<IModelIndexableRow>(hierarchySource.Rows[info.RowIndex]).ModelIndexPath;
+        hierarchySource.Expand(infoPath);
+        var statePath = infoPath.Append(0);
+        await UiTestHost.WaitForAsync(() => hierarchySource.TryGetModelAt(statePath, out var item) &&
+            item is { Name: "State", Contents: "Ready", IsPlaceholder: false });
+        var state = Assert.IsType<TreeDataGridRow>(
+            hierarchy.RowsPresenter!.BringIntoView(hierarchySource.Rows.ModelIndexToRowIndex(statePath)));
+        await UiTestHost.WaitForAsync(() => state.TryGetCell(0) is { Bounds.Width: > 0 });
+        Click(window, state.TryGetCell(0)!);
+        var nested = hierarchySource.RowSelection!.SelectedItem;
+        Assert.Same(state.Model, nested);
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => state.ContextMenu?.IsOpen == true);
+        var menu = state.ContextMenu!;
+        if (width == 960)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(TopLevel.GetTopLevel(menu)!,
+                "hierarchy-reveal-grouped-menu.png", shell.ContentRoot)));
+        }
+        await ClickMenuItemAsync(state, "Reveal in Grouped Results");
+        var groupedRow = await FindRowAsync(grouped, model => model is ResultTreeNodeViewModel { Row.OutputIndex: 2 });
+        await UiTestHost.WaitForAsync(() => groupedRow.IsSelected && groupedRow.IsKeyboardFocusWithin &&
+            ReferenceEquals(runspace.CurrentInspectorRawValue, runspace.ResultRows[2]));
+        Assert.Equal(2, runspace.SelectedResultRow!.OutputIndex);
+        Assert.True(parent!.IsGroupExpanded);
+        Assert.True(subgroup!.IsGroupExpanded);
+        Assert.All(groupedSource.Items.Where(row => !ReferenceEquals(row, parent)), row => Assert.False(row.IsGroupExpanded));
+        Assert.All(parent.Children.Where(row => !ReferenceEquals(row, subgroup)), row => Assert.False(row.IsGroupExpanded));
+        var point = groupedRow.TranslatePoint(default, grouped)!.Value;
+        Assert.InRange(point.Y, 0, grouped.Bounds.Height - groupedRow.Bounds.Height);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            $"hierarchy-reveal-grouped-{width}.png", shell.ContentRoot)));
+
+        runspace.IsHierarchicalResultsMode = true;
+        Assert.Same(nested, hierarchySource.RowSelection.SelectedItem);
+        Assert.True(hierarchySource.TryGetModelAt(statePath, out var retained) && ReferenceEquals(retained, nested));
+    }
+
+    [AvaloniaFact]
+    public async Task HierarchyRevealKeepsTheFilterAndRejectsVetoAndRetiredMenus()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        window.Height = 700;
+        var vm = shell.ViewModel;
+        var runspace = vm.SelectedRunspace!;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var hierarchy = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
+        var grouped = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var token = TestContext.Current.CancellationToken;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            [pscustomobject]@{ Name = 'North relay' }
+            [pscustomobject]@{ Name = 'South dock' }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => vm.CanFilterGroupedResults(runspace));
+        Assert.True(await vm.SetGroupedResultFilterAsync(runspace, "South dock", () => true, token));
+        runspace.IsHierarchicalResultsMode = true;
+        var root = await FindRowAsync(hierarchy, model => model is HierarchicalResultNodeViewModel { Name: "0" });
+        var hidden = await OpenActionAsync(root, "Hidden by Grouped Filter");
+        Assert.False(hidden.IsEnabled);
+        Assert.DoesNotContain(root.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Reveal in Grouped Results"));
+        root.ContextMenu.Close();
+        Assert.True(runspace.IsHierarchicalResultsMode);
+        Assert.Equal(1, Assert.Single(runspace.VisibleResultRows).OutputIndex);
+        Assert.True(runspace.HasGroupedResultFilter);
+
+        runspace.IsHierarchicalResultsMode = false;
+        Assert.True(await vm.SetGroupedResultFilterAsync(runspace, "", () => true, token));
+        runspace.IsHierarchicalResultsMode = true;
+        root = await FindRowAsync(hierarchy, model => model is HierarchicalResultNodeViewModel { Name: "0" });
+        var groupedSource = runspace.GroupedResultsTreeSource!;
+        var prior = groupedSource.RowSelection!.SelectedIndex;
+        var vetoed = false;
+        System.ComponentModel.CancelEventHandler veto = (_, args) => { vetoed = true; args.Cancel = true; };
+        grouped.SelectionChanging += veto;
+        await OpenActionAsync(root, "Reveal in Grouped Results");
+        await ClickMenuItemAsync(root, "Reveal in Grouped Results");
+        grouped.SelectionChanging -= veto;
+        Assert.True(vetoed);
+        Assert.True(runspace.IsHierarchicalResultsMode);
+        Assert.Equal(prior, groupedSource.RowSelection.SelectedIndex);
+        Assert.All(groupedSource.Items, row => Assert.False(row.IsGroupExpanded));
+
+        System.ComponentModel.CancelEventHandler regroup = (_, _) => runspace.SetResultGroupingKeys([]);
+        grouped.SelectionChanging += regroup;
+        await OpenActionAsync(root, "Reveal in Grouped Results");
+        await ClickMenuItemAsync(root, "Reveal in Grouped Results");
+        grouped.SelectionChanging -= regroup;
+        Assert.True(runspace.IsHierarchicalResultsMode);
+        Assert.NotSame(groupedSource, runspace.GroupedResultsTreeSource);
+        groupedSource = runspace.GroupedResultsTreeSource!;
+        prior = groupedSource.RowSelection!.SelectedIndex;
+
+        var retired = await OpenActionAsync(root, "Reveal in Grouped Results");
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var peer = vm.SelectedRunspace!;
+        retired.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.True(runspace.IsHierarchicalResultsMode);
+        Assert.Equal(prior, groupedSource.RowSelection.SelectedIndex);
+        Assert.Same(peer, vm.SelectedRunspace);
+        Assert.Null(peer.SelectedResultRow);
+
+        async Task<MenuItem> OpenActionAsync(TreeDataGridRow row, string label)
+        {
+            Click(window, row.TryGetCell(0)!, MouseButton.Right);
+            await UiTestHost.WaitForAsync(() => row.ContextMenu?.IsOpen == true);
+            return Assert.Single(row.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, label));
+        }
+    }
+
     [AvaloniaFact]
     public async Task PointerAndKeyboardActOnTheExactRowAndDrillIntoNestedCollections()
     {

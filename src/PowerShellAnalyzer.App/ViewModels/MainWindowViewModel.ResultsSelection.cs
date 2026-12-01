@@ -16,6 +16,8 @@ public sealed partial class MainWindowViewModel
         ConditionalWeakTable<object, PublishedHierarchyObject>> _publishedHierarchyObjects = new();
     private readonly ConditionalWeakTable<CancellationTokenSource, PendingHierarchyPages> _pendingHierarchyPages = new();
     private readonly ConditionalWeakTable<object, List<ResultHierarchyArrayEdit>> _pendingTableArrayEdits = new();
+    private readonly ConditionalWeakTable<HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>,
+        Dictionary<int, IndexPath>> _groupedOutputPaths = new();
 
     private sealed class PublishedHierarchyObject
     {
@@ -594,6 +596,10 @@ public sealed partial class MainWindowViewModel
 
         // The expander must move with the first displayed column. Rebuild column bindings, not the result tree.
         var source = CreateGroupedResultSourceWithLayout(runspace, runspace.GetDisplayedGroupedResultColumns(), prior.Items);
+        if (_groupedOutputPaths.TryGetValue(prior, out var paths))
+        {
+            _groupedOutputPaths.Add(source, paths);
+        }
         PublishGroupedResultSource(runspace, source, prior.Items.Any(node => node.IsGroupExpanded),
             prior.RowSelection?.SelectedIndex ?? default);
         // Both sources observe the retained child collections until the retired binding is released.
@@ -621,7 +627,9 @@ public sealed partial class MainWindowViewModel
         }
 
         var selectedPath = default(IndexPath);
+        var outputPaths = new Dictionary<int, IndexPath>(sortedRows.Count);
         RestoreBranch(nodes, default);
+        _groupedOutputPaths.Add(source, outputPaths);
         PublishGroupedResultSource(runspace, source, expandedKeys.Count > 0, selectedPath);
 
         void RememberExpanded(IEnumerable<ResultTreeNodeViewModel> branch)
@@ -649,9 +657,9 @@ public sealed partial class MainWindowViewModel
             for (var i = 0; i < branch.Count; i++)
             {
                 var node = branch[i];
+                var path = parent.Append(i);
                 if (node.GroupPath is { } key)
                 {
-                    var path = parent.Append(i);
                     node.IsGroupExpanded = expandedKeys.Contains(key);
                     if (key == priorSelection?.GroupPath)
                     {
@@ -659,12 +667,23 @@ public sealed partial class MainWindowViewModel
                     }
                     RestoreBranch(node.Children, path);
                 }
-                else if (selectedRow is not null && ReferenceEquals(node.Row, selectedRow))
+                else if (node.Row is { } row)
                 {
-                    selectedPath = parent.Append(i);
+                    outputPaths.Add(row.OutputIndex, path);
+                    if (ReferenceEquals(row, selectedRow))
+                    {
+                        selectedPath = path;
+                    }
                 }
             }
         }
+    }
+
+    internal bool TryGetGroupedOutputPath(HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
+        int outputIndex, out IndexPath path)
+    {
+        path = default;
+        return _groupedOutputPaths.TryGetValue(source, out var paths) && paths.TryGetValue(outputIndex, out path);
     }
 
     private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> CreateGroupedResultSourceWithLayout(

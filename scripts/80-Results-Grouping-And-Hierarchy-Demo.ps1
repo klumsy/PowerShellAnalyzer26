@@ -131,3 +131,19 @@ $routes = [ordered]@{
 [pscustomobject]@{ Station = 'Harbor desk'; Routes = $routes }
 [pscustomobject]@{ Station = 'Shared reference'; Routes = $routes }
 #endregion
+
+#region @7 Return To The Exact Output
+# Group by Region and Kind. The North relay is emitted twice.
+# In Hierarchy, expand index 2 and its Details map. Right-click the State row
+# and choose Reveal in Grouped Results. It selects the second North relay.
+$relay = [pscustomobject]@{
+    Region  = 'North'
+    Kind    = 'Sensor'
+    Station = 'North relay'
+    Details = [ordered]@{ State = 'Ready'; Reading = 24 }
+}
+$relay
+[pscustomobject]@{ Region = 'South'; Kind = 'Sensor'; Station = 'South dock'; Details = [ordered]@{ State = 'Idle' } }
+$relay
+[pscustomobject]@{ Region = 'North'; Kind = 'Router'; Station = 'North gate'; Details = [ordered]@{ State = 'Open' } }
+#endregion
