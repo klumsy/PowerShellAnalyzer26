@@ -99,7 +99,7 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
     internal static ScriptBlockAst? FindInvocationScope(ScriptBlockAst script, CommandAst command,
         Token[] tokens, ParseError[] errors) => FindInvocationBody(script, command, tokens, errors, allowNamedBlocks: false)?.Scope;
 
-    private static (ScriptBlockAst Scope, NamedBlockAst Block)? FindInvocationBody(ScriptBlockAst script, CommandAst command,
+    internal static (ScriptBlockAst Scope, NamedBlockAst Block)? FindInvocationBody(ScriptBlockAst script, CommandAst command,
         Token[] tokens, ParseError[] errors, bool allowNamedBlocks)
     {
         Ast child = command;

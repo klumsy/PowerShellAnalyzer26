@@ -41,17 +41,34 @@ internal static class DotSourcedDefinitionResolver
             NormalizeLocalPath(caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) ||
-            ParseScript(caller.Text, out var tokens, out var errors) is not { } script ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(caller.Text, out var tokens, out var errors) is not
+                { UsingStatements.Count: 0, Attributes.Count: 0 } script || errors.Length != 0 ||
             script.Find(node => node is CommandAst { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst pipeline } candidate &&
                 candidate.CommandElements[0] is StringConstantExpressionAst
                     { StringConstantType: StringConstantType.BareWord } word &&
                 word.Extent.StartOffset <= caret && caret <= candidate.Extent.EndOffset &&
-                ReferenceEquals(GetDirectCommand(pipeline), candidate), searchNestedScriptBlocks: true) is not CommandAst command ||
+                ReferenceEquals(GetLeadingCommand(pipeline), candidate), searchNestedScriptBlocks: true) is not CommandAst command ||
             command.CommandElements[0] is not StringConstantExpressionAst name ||
             name.Value != name.Extent.Text || !CommandSignatureContext.IsCommandName(name.Value) || name.Value.Contains('\\') ||
-            EditorDraftScope.FindInvocationScope(script, command, tokens, errors) is not
-                { EndBlock: { Traps: null or { Count: 0 }, Statements: { } statements } block } scope ||
-            !ReferenceEquals(command.Parent?.Parent, block) ||
+            EditorDraftScope.FindInvocationBody(script, command, tokens, errors, allowNamedBlocks: true) is not { } body ||
+            !ReferenceEquals(command.Parent?.Parent, body.Block) ||
+            body.Block.Traps is { Count: > 0 })
+        {
+            return null;
+        }
+
+        return body.Block.Unnamed
+            ? FindOrdinaryCallSite(workspace, callerPath, script, body.Scope, body.Block, command, name, tokens, errors, cancellationToken)
+            : FindPipelineCallSite(workspace, callerPath, script, body.Scope, body.Block, command, name, tokens, errors, cancellationToken);
+    }
+
+    private static CallSite? FindOrdinaryCallSite(string workspace, string callerPath, ScriptBlockAst script,
+        ScriptBlockAst scope, NamedBlockAst block, CommandAst command, StringConstantExpressionAst name,
+        Token[] tokens, ParseError[] errors, CancellationToken cancellationToken)
+    {
+        var statements = block.Statements;
+        if (!IsDeclarativeScript(script) ||
+            EditorDraftScope.FindInvocationScope(script, command, tokens, errors) is null ||
             (!ReferenceEquals(scope, script) && !IsOrdinaryFunctionPrologue(scope, cancellationToken)) ||
             ReadImports(workspace, callerPath, statements, cancellationToken) is not { Count: > 0 } imports)
         {
@@ -79,6 +96,69 @@ internal static class DotSourcedDefinitionResolver
         return new(workspace, callerPath, imports, script, tokens, command, name, localNames);
     }
 
+    private static CallSite? FindPipelineCallSite(string workspace, string callerPath, ScriptBlockAst script,
+        ScriptBlockAst scope, NamedBlockAst block, CommandAst command, StringConstantExpressionAst name,
+        Token[] tokens, ParseError[] errors, CancellationToken cancellationToken)
+    {
+        if (block.BlockKind is not (TokenKind.Begin or TokenKind.Process or TokenKind.End) ||
+            scope.BeginBlock is not { Traps: null or { Count: 0 } } begin ||
+            !HasStaticParameters(script, inlineParameters: null, cancellationToken) ||
+            !ReferenceEquals(scope, script) && (scope.Parent is not FunctionDefinitionAst owner ||
+                !HasStaticParameters(scope, owner.Parameters, cancellationToken)) ||
+            ReadImports(workspace, callerPath, begin.Statements, cancellationToken) is not { Count: > 0 } imports)
+        {
+            return null;
+        }
+
+        var importCommands = begin.Statements.Take(imports.Count).Select(GetDirectCommand).ToHashSet();
+        var context = new EditorDraftScope(scope, block, command.Extent.StartOffset, tokens, errors);
+        if (!IsPrologue(begin, imports.Count) || !ReferenceEquals(block, begin) && !IsPrologue(block, 0) ||
+            scope.Find(node => context.MayRunBeforeCall(node) && (EditorDraftScope.ChangesCommandBindings(node) ||
+                node is CommandAst { InvocationOperator: TokenKind.Dot } dot && !importCommands.Contains(dot)), searchNestedScriptBlocks: true) is not null)
+        {
+            return null;
+        }
+
+        // Previous process iterations and scoped definitions can affect the same name.
+        var localNames = EditorDraftScope.FindScopeNodes(script).OfType<FunctionDefinitionAst>().Where(context.MayPrecede)
+            .Select(CommandSignatureContext.UnqualifiedName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new(workspace, callerPath, imports, script, tokens, command, name, localNames);
+
+        bool IsPrologue(NamedBlockAst candidate, int start)
+        {
+            for (var i = start; i < candidate.Statements.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var statement = candidate.Statements[i];
+                if (ReferenceEquals(GetLeadingCommand(statement), command))
+                {
+                    return true;
+                }
+                if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(candidate,
+                        definition, CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, candidate.Extent.EndOffset) ||
+                    IsLiteralInitializer(statement))
+                {
+                    continue;
+                }
+                return false;
+            }
+            return !ReferenceEquals(candidate, block);
+        }
+    }
+
+    private static bool IsLiteralInitializer(StatementAst statement) => statement is AssignmentStatementAst
+    {
+        Operator: TokenKind.Equals,
+        Left: VariableExpressionAst { VariablePath.IsUnqualified: true } target,
+        Right: CommandExpressionAst { Redirections.Count: 0, Expression: ConstantExpressionAst or HashtableAst { KeyValuePairs.Count: 0 } }
+    } && !target.VariablePath.UserPath.Equals("PSScriptRoot", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasStaticParameters(ScriptBlockAst scope, IEnumerable<ParameterAst>? inlineParameters,
+        CancellationToken cancellationToken) =>
+        (scope.ParamBlock?.Parameters ?? inlineParameters)?.Any(parameter => parameter.Name.VariablePath.UserPath.Equals(
+            "PSScriptRoot", StringComparison.OrdinalIgnoreCase)) != true &&
+        DraftFunctionSignature.Read(scope, inlineParameters, cancellationToken) is not null;
+
     private static bool IsOrdinaryFunctionPrologue(ScriptBlockAst scope, CancellationToken cancellationToken)
     {
         // Only this body's own leading imports are known. Neither invocation order in the
@@ -92,10 +172,7 @@ internal static class DotSourcedDefinitionResolver
             return false;
         }
 
-        var parameters = scope.ParamBlock?.Parameters ?? owner.Parameters;
-        return parameters?.Any(parameter => parameter.Name.VariablePath.UserPath.Equals(
-                "PSScriptRoot", StringComparison.OrdinalIgnoreCase)) != true &&
-            DraftFunctionSignature.Read(owner, cancellationToken) is not null;
+        return HasStaticParameters(scope, owner.Parameters, cancellationToken);
     }
 
     internal static HelperGraph? ReadGraph(CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots,
@@ -242,13 +319,18 @@ internal static class DotSourcedDefinitionResolver
     private static ScriptBlockAst? ParseScript(string source, out Token[] tokens, out ParseError[] errors)
     {
         var script = PowerShellScriptParseService.ParseGuardedEditorSource(source, out tokens, out errors);
-        return errors.Length == 0 && script is
-        {
-            UsingStatements.Count: 0, Attributes.Count: 0, ParamBlock: null,
-            BeginBlock: null, ProcessBlock: null, CleanBlock: null, DynamicParamBlock: null,
-            EndBlock: { Unnamed: true, Traps: null or { Count: 0 } }
-        } ? script : null;
+        return errors.Length == 0 && script is not null && IsDeclarativeScript(script) ? script : null;
     }
+
+    private static bool IsDeclarativeScript(ScriptBlockAst script) => script is
+    {
+        UsingStatements.Count: 0, Attributes.Count: 0, ParamBlock: null,
+        BeginBlock: null, ProcessBlock: null, CleanBlock: null, DynamicParamBlock: null,
+        EndBlock: { Unnamed: true, Traps: null or { Count: 0 } }
+    };
+
+    private static CommandAst? GetLeadingCommand(StatementAst statement) =>
+        statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command, ..] } ? command : null;
 
     private static CommandAst? GetDirectCommand(StatementAst statement) =>
         statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;

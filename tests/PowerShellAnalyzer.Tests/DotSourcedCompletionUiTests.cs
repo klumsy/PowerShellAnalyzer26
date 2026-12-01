@@ -24,9 +24,11 @@ public sealed class DotSourcedCompletionUiTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AcceptsAnExactQuotedHelperChoiceWithoutLoadingTheHelper(bool openDirtyHelper)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AcceptsAnExactQuotedHelperChoiceWithoutLoadingTheHelper(bool openDirtyHelper, bool pipeline)
     {
         using var files = new DotSourcedDefinitionFiles();
         const string declaration = "function Get-WorkspaceWidget { param([ValidateSet('Relay Lab','Relay Ready')][string]$Mode) }";
@@ -46,19 +48,34 @@ public sealed class DotSourcedCompletionUiTests
         }
         await owner.OpenDocumentFromPathAsync(files.Main, Token);
         var caller = owner.SelectedDocument!;
-        var start = "function Invoke-Inventory {\n    " + Import + "    Get-WorkspaceWidget -Mode ";
-        const string end = " # keep\n}\n";
+        var start = pipeline ? "function Invoke-Inventory {\n    begin {\n        " + Import +
+            "    }\n    process {\n        Get-WorkspaceWidget -Mode " :
+            "function Invoke-Inventory {\n    " + Import + "    Get-WorkspaceWidget -Mode ";
+        var end = pipeline ? " | Out-Null # keep\n    }\n}\n" : " # keep\n}\n";
         var (view, editor) = await SetCallerAsync(shell, caller, start + "'RelayTypo'" + end, start.Length + "'Relay".Length);
         ExplicitCompletion(shell.Window);
         await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems.Count == 2);
         Assert.Equal(["'Relay Lab'", "'Relay Ready'"], view.VisibleCompletionItems);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window,
-            openDirtyHelper ? "dot-sourced-validate-set-draft.png" : "dot-sourced-validate-set-disk.png", shell.ContentRoot)));
+            $"dot-sourced-{(pipeline ? "pipeline-" : "")}validate-set-{(openDirtyHelper ? "draft" : "disk")}.png", shell.ContentRoot)));
         Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
         Press(shell.Window, Key.Tab, PhysicalKey.Tab);
         Assert.Equal(start + "'Relay Ready'" + end, caller.Text);
         Assert.Equal(start.Length + "'Relay Ready'".Length, editor.CaretOffset);
         Assert.Equal(openDirtyHelper, owner.Documents.Any(document => document.SourcePath == files.Helper));
+        if (pipeline)
+        {
+            Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+            await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants().OfType<CommandSignatureCard>()
+                .Any(card => card.IsEffectivelyVisible));
+            var card = shell.Window.GetVisualDescendants().OfType<CommandSignatureCard>().Single(item => item.IsEffectivelyVisible);
+            Assert.Equal($"Dot-sourced {(openDirtyHelper ? "draft" : "file")} | Helpers.ps1", card.FindControl<TextBlock>("SignatureOrigin")!.Text);
+            editor.CaretOffset = start.IndexOf(DotSourcedDefinitionFiles.Command, StringComparison.Ordinal) + 4;
+            Press(shell.Window, Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+            await UiTestHost.WaitForAsync(() => owner.SelectedDocument?.SourcePath == files.Helper && owner.SelectedDocument.CaretOffset == "function ".Length);
+            Assert.Equal(declaration, owner.SelectedDocument!.Text);
+            Assert.Equal(start + "'Relay Ready'" + end, caller.Text);
+        }
         Assert.False(File.Exists(files.ExecutedMarker));
         Assert.DoesNotContain(owner.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
     }
