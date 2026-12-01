@@ -104,7 +104,7 @@
       <Button x:Name="OwnedDebugStepOut" Classes="workbench toolbar" Content="Out"
               IsEnabled="{Binding CanResume}" AutomationProperties.Name="Step out" Click="OnStepOutClick"/>
       <Button x:Name="OwnedDebugStop" Classes="workbench toolbar" Content="Stop"
-              IsEnabled="{Binding CanResume}" ToolTip.Tip="Stop at this verified pause" Click="OnStopClick"/>
+              IsEnabled="{Binding CanStop}" ToolTip.Tip="Stop this private invocation (Shift+F5)" Click="OnStopClick"/>
       <Button x:Name="OwnedDebugDetach" Classes="workbench toolbar" Content="Detach"
               IsEnabled="{Binding CanDetach}" ToolTip.Tip="Let this script continue without debugger control" Click="OnDetachClick"/>
     </StackPanel>

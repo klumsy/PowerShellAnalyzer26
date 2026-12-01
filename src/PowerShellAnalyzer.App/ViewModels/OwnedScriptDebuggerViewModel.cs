@@ -99,6 +99,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public bool CanPause => !_closing && !_actionPending && !_pausePending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
     public bool CanResume => !_closing && _phase == Phase.Paused && StopId is not null && !_actionPending;
+    public bool CanStop => CanResume || !_closing && !_actionPending && PendingHostPrompt is null &&
+        _phase == Phase.Running && _verifiedEntry;
     public bool CanGoToExecutionFrame => ExecutionFrameToRestore is not null;
     public bool CanDetach => !_closing && !_actionPending && PendingHostPrompt is null &&
         (CanResume || _phase == Phase.Running && _verifiedEntry);
@@ -248,6 +250,11 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         ? RunActionAsync(() => invocation.TryResumeAsync(id, action), id, action, detach: false)
         : Task.CompletedTask;
 
+    internal Task StopAsync() => CanResume ? ResumeAsync(DebugResumeActionKind.Stop)
+        : CanStop && _invocation is { } invocation
+            ? RunActionAsync(invocation.TryStopRunningAsync, expectedStop: null, DebugResumeActionKind.Stop, detach: false)
+            : Task.CompletedTask;
+
     internal bool TryReplyToHostPrompt(HostPromptRequest prompt, HostPromptResponse response) =>
         GetHostPromptOwner(prompt)?.TryReplyToHostPrompt(prompt.Id, response) == true;
 
@@ -334,7 +341,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 ClearStop();
                 SetPhase(Phase.Detached, "Detached", "The script is still running. Output continues here until it ends.");
             }
-            else if (StopId == expectedStop)
+            else if (StopId == expectedStop || expectedStop is null && action == DebugResumeActionKind.Stop)
             {
                 ClearStop();
                 SetRunning(action);
@@ -423,10 +430,10 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         {
             switch (item)
             {
-                case DebuggerStoppedEvent when capture is { StopId: > 0 } && _phase is not (Phase.Detached or Phase.Finished):
+                case DebuggerStoppedEvent when capture is { StopId: > 0 } && _phase is not (Phase.Detached or Phase.Stopping or Phase.Finished):
                     ShowStop(capture);
                     break;
-                case DebuggerResumedEvent resumed when _phase is not (Phase.Detached or Phase.Finished):
+                case DebuggerResumedEvent resumed when _phase is not (Phase.Detached or Phase.Stopping or Phase.Finished):
                     ClearStop();
                     SetRunning(resumed.Action);
                     break;

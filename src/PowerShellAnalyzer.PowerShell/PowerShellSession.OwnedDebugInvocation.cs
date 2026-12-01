@@ -193,6 +193,37 @@ public sealed partial class PowerShellSession
                 return false;
             }
             lease.Invocation.StopChosen = action == DebugResumeActionKind.Stop;
+            lease.Invocation.HasResumed |= action != DebugResumeActionKind.Stop;
+            return true;
+        }
+    }
+
+    private bool TryStopRunningOwnedDebugInvocation(OwnedDebugLease lease)
+    {
+        lock (_pipelineSync)
+        {
+            NativePowerShell pipeline;
+            bool stoppedAtBreakpoint;
+            lock (_debugSync)
+            {
+                if (!OwnsRunningInvocation(lease) || !lease.Invocation.HasResumed ||
+                    lease.Invocation.Pipeline is not { } active || HasOwnedHostPrompt(lease))
+                {
+                    return false;
+                }
+
+                // A breakpoint on this same invocation may publish while the UI still says Running.
+                pipeline = _pipelineStopRequested = active;
+                stoppedAtBreakpoint = _debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true;
+            }
+
+            _hostInteraction?.Retire();
+            if (!stoppedAtBreakpoint)
+            {
+                DisarmPendingPauseBeforeStop();
+                // EndStop would wait for a callback that can still be entering the debugger.
+                pipeline.BeginStop(null, null);
+            }
             return true;
         }
     }
@@ -253,6 +284,7 @@ public sealed partial class PowerShellSession
         internal ExecutionRequest Request { get; } = request;
         internal OwnedDebugLease? Lease { get; set; }
         internal bool EntryPublished { get; set; }
+        internal bool HasResumed { get; set; } // _debugSync
         internal InvocationInfo? ParameterDefaultStop { get; set; } // _debugSync, current source-only projection for refresh
         internal Thread? EntryExecutionThread { get; set; } // _debugSync
         internal CancellationToken OwnerCancellation { get; set; } // _debugSync
@@ -302,6 +334,7 @@ public sealed partial class PowerShellSession
             Invocation.Owner.TryReplyToHostPrompt(requestId, response, this);
         internal Task<bool> TryCancelHostPromptAsync(Guid requestId) => Invocation.Owner.TryCancelHostPromptAsync(requestId, this);
         internal Task<bool> TryPauseAsync() => Invocation.Owner.RequestDebuggerPauseCoreAsync(this, CancellationToken.None);
+        internal Task<bool> TryStopRunningAsync() => Task.Run(() => Invocation.Owner.TryStopRunningOwnedDebugInvocation(this));
         internal void Retire(OwnedDebugLeaseEnd reason) => _completion.TrySetResult(reason);
     }
 }

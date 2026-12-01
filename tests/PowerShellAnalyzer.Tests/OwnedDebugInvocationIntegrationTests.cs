@@ -1900,6 +1900,90 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.Equal("queued ordinary invocation", Assert.Single((await FinishAsync(await next, token)).OutputObjects));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunningStopOwnsOnlyTheVerifiedInvocationAndDisarmsPendingPause(bool pauseFirst)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var gate = new DebuggerPauseTestGate();
+        using var script = new Script($"{gate.Call}\n'private tail must not execute'\n");
+        await using var owner = new PowerShellSession("owned-running-stop");
+        var invocation = Prepare(owner, script);
+        var lease = Acquire(owner, invocation);
+        Assert.False(await lease.TryStopRunningAsync());
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadEntryAsync(events, token);
+        Assert.False(await lease.TryStopRunningAsync());
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        Task<ChannelReader<SessionEvent>> queued;
+        try
+        {
+            await gate.Entered.WaitAsync(token);
+            if (pauseFirst)
+            {
+                Assert.True(await lease.TryPauseAsync());
+            }
+            queued = owner.ExecuteAsync(new ExecutionRequest("'queued separately'"), token);
+            Assert.False(lease.TryResume(entry.StopId, DebugResumeActionKind.Stop));
+            Assert.True(await lease.TryStopRunningAsync().WaitAsync(token));
+            Assert.False(await lease.TryStopRunningAsync());
+            Assert.False(lease.TryDetach(null));
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        var summary = await FinishAsync(events, token);
+        Assert.True(summary.WasStopped);
+        Assert.Empty(summary.OutputObjects);
+        Assert.Empty(summary.Errors);
+        Assert.Equal(OwnedDebugLeaseEnd.InvocationRetired, await lease.Completion.WaitAsync(token));
+        Assert.False(await lease.TryStopRunningAsync());
+        var next = await FinishAsync(await queued, token);
+        Assert.False(next.WasStopped);
+        Assert.Equal("queued separately", Assert.Single(next.OutputObjects));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunningStopCanWinItsLateBreakpointButNeverCancelAnAlreadyDetachedScript(bool detach)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("$value = 'owned'\n'value after breakpoint'\n");
+        await using var owner = new PowerShellSession("owned-running-stop-late-callback");
+        var invocation = Prepare(owner, script, new OwnedScriptBreakpoint(2));
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.Equal(1, entry.Line);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var late = await ReadStopAsync(events, token);
+        Assert.Equal(2, late.Line);
+        Assert.NotEqual(entry.StopId, late.StopId);
+
+        if (detach)
+        {
+            Assert.True(lease.TryDetach(late.StopId));
+        }
+        Assert.Equal(!detach, await lease.TryStopRunningAsync().WaitAsync(token));
+        var summary = await FinishAsync(events, token);
+        Assert.Equal(!detach, summary.WasStopped);
+        Assert.Empty(summary.Errors);
+        if (detach)
+        {
+            Assert.Equal("value after breakpoint", Assert.Single(summary.OutputObjects));
+        }
+        else
+        {
+            Assert.Empty(summary.OutputObjects);
+        }
+    }
+
     [Fact]
     public async Task ExactStopAndDetachCannotBothWinTheSameNativeStop()
     {

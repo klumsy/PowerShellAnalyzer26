@@ -17,6 +17,8 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
 
     Task<bool> TryPauseAsync() => Task.FromResult(false);
 
+    Task<bool> TryStopRunningAsync() => Task.FromResult(false);
+
     Task<bool> TryDetachAsync(long? stopId);
 
     bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => false;
