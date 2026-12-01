@@ -212,10 +212,30 @@ public sealed class ResultsExplorerToolbarUiTests
         await TabToAsync(groupKeys);
         Assert.Equal("Result group keys", new ButtonAutomationPeer(groupKeys).GetName());
         await TabToAsync(hierarchy);
+        var modeSwitchOrigin = hierarchy.TranslatePoint(default, toolbar)!.Value;
         Space();
         var hierarchyGrid = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
         await UiTestHost.WaitForAsync(() => hierarchyGrid.IsEffectivelyVisible && !grid.IsEffectivelyVisible);
         Assert.Equal(ToggleState.On, ((IToggleProvider)hierarchyPeer).ToggleState);
+        Assert.All(controls[..5], control => Assert.False(control.IsEffectivelyVisible));
+        var hierarchyOrigin = hierarchy.TranslatePoint(default, toolbar)!.Value;
+        Assert.InRange(Math.Abs(hierarchyOrigin.X - modeSwitchOrigin.X), 0, 0.5);
+        Assert.InRange(Math.Abs(hierarchyOrigin.Y - modeSwitchOrigin.Y), 0, 0.5);
+        Assert.True(hierarchy.IsFocused);
+        AssertToolbarFits(toolbar, [hierarchy, trace]);
+        var hierarchySummary = workspace.FindControl<TextBlock>("ResultsHierarchyInlineSummary")!;
+        Assert.False(summary.IsEffectivelyVisible);
+        Assert.True(hierarchySummary.IsEffectivelyVisible);
+        Assert.StartsWith("3 output rows.", hierarchySummary.Text);
+        Assert.Single(hierarchySummary.TextLayout.TextLines);
+        var summaryInToolbar = hierarchySummary.TranslatePoint(default, toolbar)!.Value;
+        Assert.InRange(summaryInToolbar.X + hierarchySummary.Bounds.Width, 1, hierarchyOrigin.X);
+        var hierarchyGridOrigin = hierarchyGrid.TranslatePoint(default, toolbar)!.Value;
+        Assert.InRange(hierarchyGridOrigin.Y - toolbar.Bounds.Height, 0, 8);
+        if (minimumWindow)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "results-hierarchy-toolbar-minimum.png", shell.ContentRoot)));
+        }
 
         runspace.RecordTracepointHit(new TracepointHitEvent(
             new TracepointHit(4, 1, string.Empty, 0, "Toolbar fixture", []), DateTimeOffset.UtcNow));
@@ -223,7 +243,7 @@ public sealed class ResultsExplorerToolbarUiTests
         await TabToAsync(trace);
         Assert.False(sortKeys.IsEffectivelyVisible);
         Assert.False(groupKeys.IsEffectivelyVisible);
-        AssertToolbarFits(toolbar, [group, sort, direction, hierarchy, trace]);
+        AssertToolbarFits(toolbar, [hierarchy, trace]);
         AssertLabelFits(trace, compact ? "1" : "Trace (1)");
         if (compact)
         {
@@ -245,6 +265,14 @@ public sealed class ResultsExplorerToolbarUiTests
         Assert.True(runspace.IsResultSortDescending);
         Assert.Equal(3, runspace.ResultRows.Count);
         Assert.Single(runspace.TraceCaptures);
+        Press(Key.Tab, PhysicalKey.Tab, modifiers: RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => hierarchy.IsFocused);
+        Space();
+        await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && group.IsEffectivelyVisible);
+        AssertToolbarFits(toolbar, controls);
+        Assert.Equal(GroupColumn, group.SelectedItem);
+        Assert.Equal(nextSort, sort.SelectedItem);
+        Assert.True(direction.IsChecked);
 
         void Click(Control control, double? x = null)
         {

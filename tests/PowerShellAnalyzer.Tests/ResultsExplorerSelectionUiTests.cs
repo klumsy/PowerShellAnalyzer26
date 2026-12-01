@@ -130,7 +130,8 @@ public sealed class ResultsExplorerSelectionUiTests
             FindRow(hierarchy, model => ReferenceEquals(model, nested))?.IsSelected == true &&
             SameInspected(nested.RawValue));
 
-        await ToggleAsync(direction);
+        Assert.False(direction.IsEffectivelyVisible);
+        await Dispatcher.UIThread.InvokeAsync(() => runspace.IsResultSortDescending = false);
         await UiTestHost.WaitForAsync(() => !runspace.IsResultSortDescending &&
             FindRow(hierarchy, model => ReferenceEquals(model, nested))?.IsSelected == true &&
             SameInspected(nested.RawValue));

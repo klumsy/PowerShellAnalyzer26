@@ -599,11 +599,11 @@
 
         <TabItem Header="Results Explorer">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="0,3,0,4">
-            <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto" ColumnSpacing="4"
+            <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="1"
                   SizeChanged="OnResultsToolbarSizeChanged">
-              <Grid ColumnDefinitions="*,*,Auto,Auto,Auto,Auto" ColumnSpacing="1"
+              <Grid ColumnDefinitions="*,*,Auto,Auto,Auto" ColumnSpacing="1"
                     MaxWidth="630" HorizontalAlignment="Left"
-                    IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
+                    IsVisible="{Binding SelectedRunspace.ShowGroupedResults}">
                 <ComboBox x:Name="ResultGroupingComboBox"
                           Classes="workbench-input result-field result-key-options"
                           MinWidth="0"
@@ -787,19 +787,32 @@
                     </Flyout>
                   </Button.Flyout>
                 </Button>
-                <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="5"
-                              Classes="workbench toolbar results-mode"
-                              AutomationProperties.Name="Hierarchy"
-                              AutomationProperties.HelpText="Off shows grouped results; on shows hierarchical results."
-                              ToolTip.Tip="Off shows grouped results; on shows hierarchical results."
-                              IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}">
-                  <Panel>
-                    <TextBlock Classes="results-wide-content" Text="Hierarchy"/>
-                    <PathIcon Classes="results-compact-content" Data="{StaticResource ResultsHierarchyGlyph}" Width="13" Height="13"/>
-                  </Panel>
-                </ToggleButton>
               </Grid>
-              <ToggleButton Grid.Column="1" x:Name="TraceResultsToggle" Classes="workbench toolbar results-mode"
+              <TextBlock x:Name="ResultsHierarchyInlineSummary"
+                         Classes="explorer-meta" FontWeight="SemiBold" Margin="2,0,4,0"
+                         VerticalAlignment="Center" Text="{Binding SelectedRunspace.ResultSummaryText}"
+                         IsVisible="{Binding SelectedRunspace.ShowHierarchicalResults}">
+                <ToolTip.Tip>
+                  <StackPanel Spacing="4" MaxWidth="420">
+                    <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.ResultSummaryText}"/>
+                    <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
+                    <TextBlock TextWrapping="Wrap" Text="Right-click a cell or press Shift+F10 for copy and row actions."/>
+                  </StackPanel>
+                </ToolTip.Tip>
+              </TextBlock>
+              <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="1"
+                            Classes="workbench toolbar results-mode"
+                            AutomationProperties.Name="Hierarchy"
+                            AutomationProperties.HelpText="Off shows grouped results; on shows hierarchical results."
+                            ToolTip.Tip="Off shows grouped results; on shows hierarchical results."
+                            IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}"
+                            IsChecked="{Binding SelectedRunspace.IsHierarchicalResultsMode}">
+                <Panel>
+                  <TextBlock Classes="results-wide-content" Text="Hierarchy"/>
+                  <PathIcon Classes="results-compact-content" Data="{StaticResource ResultsHierarchyGlyph}" Width="13" Height="13"/>
+                </Panel>
+              </ToggleButton>
+              <ToggleButton Grid.Column="2" x:Name="TraceResultsToggle" Classes="workbench toolbar results-mode"
                             AutomationProperties.Name="{Binding SelectedRunspace.TraceToggleLabel}"
                             AutomationProperties.HelpText="Switch between pipeline results and tracepoint captures."
                             ToolTip.Tip="{Binding SelectedRunspace.TraceToggleLabel, StringFormat='Switch between pipeline results and tracepoint captures ({0}).'}"
@@ -814,7 +827,7 @@
                 </Panel>
               </ToggleButton>
             </Grid>
-            <Panel Grid.Row="1">
+            <Panel Grid.Row="1" IsVisible="{Binding !SelectedRunspace.ShowHierarchicalResults}">
               <TextBlock x:Name="ResultsExplorerSummary" TextWrapping="Wrap" MaxLines="2"
                          Classes="explorer-meta" Text="{Binding SelectedRunspace.ResultSummaryText}"
                          FontWeight="SemiBold" Margin="2,0" VerticalAlignment="Center"
