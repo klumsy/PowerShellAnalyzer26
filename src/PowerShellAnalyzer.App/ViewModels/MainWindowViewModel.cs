@@ -369,6 +369,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
 
                 UpdateCommandStates();
+                QueueExplorerFollow();
             }
         }
     }
@@ -394,7 +395,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public bool IsFileExplorerVisible
     {
         get => _isFileExplorerVisible;
-        set => SetProperty(ref _isFileExplorerVisible, value);
+        set
+        {
+            if (SetProperty(ref _isFileExplorerVisible, value) && !value)
+            {
+                InvalidatePendingExplorerFollow();
+            }
+        }
     }
 
     private string _workspaceFolderPath = "No folder opened.";
@@ -578,6 +585,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
                 StatusText = $"Opened folder {folderPath}.";
                 WorkspaceFolderCommitted?.Invoke();
+                QueueExplorerFollow();
             });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
@@ -3189,6 +3197,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 _fileExplorerRevealRevision++;
                 RevertSelectedDocumentCommand.NotifyCanExecuteChanged();
+                QueueExplorerFollow();
             }
             if (args.PropertyName == nameof(DocumentTabViewModel.SourcePath) ||
                 (args.PropertyName == nameof(DocumentTabViewModel.IsDirty) && !document.IsDirty))
@@ -3216,9 +3225,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var item = new FileExplorerItemViewModel(entry.Name, entry.FullPath, entry.IsDirectory, entry.HasChildren);
         item.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(FileExplorerItemViewModel.IsExpanded) && item.IsExpanded)
+            if (args.PropertyName == nameof(FileExplorerItemViewModel.IsExpanded))
             {
-                _ = EnsureFileExplorerChildrenLoadedAsync(item);
+                if (item.IsExpanded)
+                {
+                    _ = EnsureFileExplorerChildrenLoadedAsync(item);
+                }
+                else
+                {
+                    InvalidatePendingExplorerFollow();
+                }
             }
         };
 

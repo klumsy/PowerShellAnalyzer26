@@ -62,6 +62,7 @@ public partial class WorkbenchSidebarView : UserControl
             return;
         }
 
+        viewModel.InvalidatePendingExplorerFollow();
         var selected = viewModel.SelectedFileExplorerItem;
         var focused = SidebarExplorerTree.IsKeyboardFocusWithin
             ? FindRow(TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement())?.DataContext as FileExplorerItemViewModel

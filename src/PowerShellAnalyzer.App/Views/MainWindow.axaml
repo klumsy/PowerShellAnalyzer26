@@ -103,6 +103,8 @@
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
                 <MenuItem x:Name="RevealActiveFileMenuItem" Header="Reveal Active File in Explorer"
                           Command="{Binding RevealActiveFileInExplorerCommand}" InputGesture="Ctrl+Shift+R"/>
+                <MenuItem x:Name="FollowActiveFileMenuItem" Header="Follow Active File in Explorer"
+                          ToggleType="CheckBox" IsChecked="{Binding FollowActiveFileInExplorer, Mode=TwoWay}"/>
                 <MenuItem x:Name="FocusExplorerMenuItem" Header="Focus Explorer" Click="OnFocusExplorerClick"
                           InputGesture="{x:Static views:MainWindow.FocusExplorerGesture}"/>
                 <MenuItem x:Name="RefreshExplorerMenuItem" Header="Refresh Explorer"

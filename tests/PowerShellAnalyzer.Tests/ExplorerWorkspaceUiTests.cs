@@ -21,7 +21,7 @@ using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
 
-public sealed class ExplorerWorkspaceUiTests
+public sealed partial class ExplorerWorkspaceUiTests
 {
     [AvaloniaFact]
     public async Task KeyboardMenuStaysNextToTheFolderHeaderAfterExpansion()

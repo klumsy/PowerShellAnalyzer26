@@ -1,11 +1,57 @@
+using Avalonia.Threading;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
     private long _fileExplorerRevealRevision;
     private long _fileExplorerSelectionRevision;
+    private long _explorerFollowRevision;
+    private bool _followActiveFileInExplorer;
 
     internal event Action<FileExplorerItemViewModel, Func<bool>>? FileExplorerRevealRequested;
+
+    public bool FollowActiveFileInExplorer
+    {
+        get => _followActiveFileInExplorer;
+        set
+        {
+            if (SetProperty(ref _followActiveFileInExplorer, value))
+            {
+                InvalidatePendingExplorerFollow();
+                QueueExplorerFollow();
+            }
+        }
+    }
+
+    internal void InvalidatePendingExplorerFollow() => _explorerFollowRevision++;
+
+    private bool CanFollowActiveFile => !_isDisposing && FollowActiveFileInExplorer && IsFileExplorerVisible;
+
+    private void QueueExplorerFollow()
+    {
+        if (!CanFollowActiveFile || SelectedDocument?.SourcePath is not { } source ||
+            !Path.IsPathFullyQualified(WorkspaceFolderPath) || GetWorkspaceFileSegments(WorkspaceFolderPath, source) is null)
+        {
+            return;
+        }
+
+        var revealRevision = _fileExplorerRevealRevision;
+        var followRevision = _explorerFollowRevision;
+        var selectionRevision = _fileExplorerSelectionRevision;
+        var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
+        var workspace = WorkspaceFolderPath;
+        // Finish the tab/tree transaction first (for example, Save As has not yet inserted the new row).
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (CanFollowActiveFile && revealRevision == _fileExplorerRevealRevision && followRevision == _explorerFollowRevision &&
+                selectionRevision == _fileExplorerSelectionRevision && workspace == WorkspaceFolderPath &&
+                workspaceRequest == Volatile.Read(ref _workspaceOpenRequest))
+            {
+                _ = RevealExplorerDocumentAsync(automatic: true);
+            }
+        }, DispatcherPriority.Background);
+    }
 
     private long SetFileExplorerSelection(FileExplorerItemViewModel? item)
     {
@@ -19,9 +65,12 @@ public sealed partial class MainWindowViewModel
         return revision;
     }
 
-    private async Task RevealActiveFileInExplorerAsync()
+    private Task RevealActiveFileInExplorerAsync() => RevealExplorerDocumentAsync(automatic: false);
+
+    private async Task RevealExplorerDocumentAsync(bool automatic)
     {
         var revision = ++_fileExplorerRevealRevision;
+        var followRevision = _explorerFollowRevision;
         var selectionRevision = _fileExplorerSelectionRevision;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var workspacePath = WorkspaceFolderPath;
@@ -33,20 +82,20 @@ public sealed partial class MainWindowViewModel
 
         if (string.IsNullOrWhiteSpace(sourcePath))
         {
-            StatusText = "Save the untitled document before revealing it in Explorer.";
+            Report("Save the untitled document before revealing it in Explorer.");
             return;
         }
 
         if (!Path.IsPathFullyQualified(workspacePath))
         {
-            StatusText = "Open a workspace folder before revealing the active file in Explorer.";
+            Report("Open a workspace folder before revealing the active file in Explorer.");
             return;
         }
 
         var segments = GetWorkspaceFileSegments(workspacePath, sourcePath);
         if (segments is null)
         {
-            StatusText = "The active file is outside the current workspace.";
+            Report("The active file is outside the current workspace.");
             return;
         }
 
@@ -61,7 +110,7 @@ public sealed partial class MainWindowViewModel
                 !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, path));
             if (item is null)
             {
-                StatusText = $"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.";
+                Report($"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.");
                 return;
             }
 
@@ -82,7 +131,10 @@ public sealed partial class MainWindowViewModel
                     }
                 }
 
-                IsFileExplorerVisible = true;
+                if (!automatic)
+                {
+                    IsFileExplorerVisible = true;
+                }
                 if (!IsCurrent())
                 {
                     return;
@@ -94,7 +146,7 @@ public sealed partial class MainWindowViewModel
                 {
                     return;
                 }
-                StatusText = $"Revealed {item.Name} in Explorer.";
+                Report($"Revealed {item.Name} in Explorer.");
                 FileExplorerRevealRequested?.Invoke(item, IsCurrent);
                 return;
             }
@@ -107,7 +159,7 @@ public sealed partial class MainWindowViewModel
 
             if (item.LoadState == FileExplorerLoadState.Error)
             {
-                StatusText = $"Could not reveal the active file: {item.Name}: {item.LoadErrorText}";
+                Report($"Could not reveal the active file: {item.Name}: {item.LoadErrorText}");
                 return;
             }
 
@@ -116,7 +168,16 @@ public sealed partial class MainWindowViewModel
         }
 
         bool IsCurrent() => !_isDisposing && revision == _fileExplorerRevealRevision && selectionRevision == _fileExplorerSelectionRevision &&
-            workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && workspacePath == WorkspaceFolderPath;
+            workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && workspacePath == WorkspaceFolderPath &&
+            (!automatic || CanFollowActiveFile && followRevision == _explorerFollowRevision);
+
+        void Report(string message)
+        {
+            if (!automatic)
+            {
+                StatusText = message;
+            }
+        }
     }
 
     internal string? GetRelativeExplorerPath(FileExplorerItemViewModel item) =>
