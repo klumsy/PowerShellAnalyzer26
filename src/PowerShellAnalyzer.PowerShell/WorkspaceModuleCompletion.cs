@@ -1,0 +1,248 @@
+using System.Management.Automation.Language;
+using System.Text.RegularExpressions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+internal static class WorkspaceModuleCompletion
+{
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+    private const string ImportCommand = "Import-Module";
+    private const string QualifiedImportCommand = "Microsoft.PowerShell.Core\\Import-Module";
+    private const int MaxImports = 12;
+    private static readonly Regex UsingModule = new(
+        """^using[ \t]+module[ \t]+(?:'(?<path>\.{1,2}[/\\][a-z0-9_./\\ -]+)'|"(?<path>\.{1,2}[/\\][a-z0-9_./\\ -]+)"|(?<path>\.{1,2}[/\\][a-z0-9_./\\-]+))\s*$""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal sealed record Preamble(string Text, IReadOnlyList<string> Imports, int End);
+
+    internal static Preamble? MaskForCommandCompletion(string source, int caret)
+    {
+        if (MaskLocalUsingPreamble(source) is not { } preamble || caret <= preamble.End || caret > source.Length ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(preamble.Text, out var tokens, out _) is not { } script)
+            return null;
+
+        // Leave native type, member, and other completion contexts alone.
+        if (EditorDraftCompletion.FindSlot(preamble.Text, caret, script, tokens) is
+                { Kind: EditorDraftCompletion.SlotKind.CommandName or EditorDraftCompletion.SlotKind.ParameterName } ||
+            FindQualifiedSlot(preamble.Text, caret, script) is not null)
+            return preamble;
+
+        return FindValueCommand(preamble.Text, caret, script) is
+                { CommandElements: [StringConstantExpressionAst name, ..] } command &&
+            DotSourcedLiteralValues.FindValueSite(preamble.Text, caret, script, tokens, command, name, []) is not null
+            ? preamble : null;
+    }
+
+    internal static Preamble? MaskLocalUsingPreamble(string source)
+    {
+        if (!source.Contains("using", StringComparison.OrdinalIgnoreCase) || source.Length > DiskSiblingSource.MaximumBytes)
+            return null;
+        char[]? masked = null;
+        var modules = new List<string>();
+        var last = 0;
+        for (var offset = 0; offset < source.Length;)
+        {
+            var next = source.IndexOfAny(['\r', '\n'], offset);
+            var end = next < 0 ? source.Length : next;
+            var line = source[offset..end].Trim();
+            if (UsingModule.Match(line) is { Success: true } match &&
+                (match.Groups["path"].Value.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) ||
+                 match.Groups["path"].Value.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase)))
+            {
+                masked ??= source.ToCharArray();
+                masked.AsSpan(offset, end - offset).Fill(' ');
+                var path = match.Groups["path"].Value;
+                modules.Add(path[1] == '.' ? path : path[2..]);
+                last = end;
+            }
+            else if (line.Length > 0 && line[0] != '#')
+            {
+                break;
+            }
+            offset = end + 1;
+        }
+        return masked is null ? null : new(new string(masked), modules, last);
+    }
+
+    public static CompletionItem[] Append(WorkspaceCompletionRequest request, string source, Preamble? preamble,
+        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, Func<string, bool> isNativeImporter, CancellationToken token)
+    {
+        var caret = request.CaretOffset;
+        if ((uint)caret > (uint)source.Length || source.Length > DiskSiblingSource.MaximumBytes ||
+            preamble is null && !source.Contains(ImportCommand, StringComparison.OrdinalIgnoreCase) ||
+            preamble is not null && caret <= preamble.End ||
+            DiskSiblingSource.NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
+            DiskSiblingSource.NormalizeLocalPath(request.Caller.SourcePath) is not { } caller ||
+            !WorkspaceModuleExports.IsInside(workspace, caller) ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out var errors) is not
+            {
+                UsingStatements.Count: 0, Attributes.Count: 0, BeginBlock: null, ProcessBlock: null,
+                DynamicParamBlock: null, CleanBlock: null, EndBlock: { Unnamed: true, Traps: null or { Count: 0 } }
+            } script || errors.Length != 0 ||
+            script.ParamBlock is { } parameters && (parameters.Parameters.Any(IsUnsafeCallerParameter) ||
+                DraftFunctionSignature.Read(script, null, token) is null))
+            return baseline;
+
+        var slot = EditorDraftCompletion.FindSlot(source, caret, script, tokens) ?? FindQualifiedSlot(source, caret, script);
+        if (slot is { Kind: EditorDraftCompletion.SlotKind.CommandArgument }) slot = null;
+        var invocation = slot?.Command ?? FindValueCommand(source, caret, script);
+        if (slot is not null && !EditorDraftCompletion.HasCompatibleSpan(slot, baseline) ||
+            invocation is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst active } ||
+            EditorDraftScope.FindInvocationBody(script, invocation, tokens, errors, allowNamedBlocks: false) is not { } body ||
+            !ReferenceEquals(active.Parent, body.Block) || body.Block.Traps is { Count: > 0 } ||
+            active.PipelineElements.TakeWhile(element => !ReferenceEquals(element, invocation)).Any(element => !IsSupportedPipelineInput(element)) ||
+            !ReferenceEquals(body.Scope, script) && (body.Scope.Parent is not FunctionDefinitionAst owner ||
+                (body.Scope.ParamBlock?.Parameters ?? owner.Parameters)?.Any(IsUnsafeCallerParameter) == true ||
+                DraftFunctionSignature.Read(body.Scope, owner.Parameters, token) is null) ||
+            invocation.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
+            name.Value != name.Extent.Text || !IsCommandSpelling(name.Value))
+            return baseline;
+        var value = slot is null ? DotSourcedLiteralValues.FindValueSite(source, caret, script, tokens, invocation, name, baseline) : null;
+        if (slot is null && value is null) return baseline;
+
+        var directory = Path.GetDirectoryName(caller)!;
+        var imports = new List<string>();
+        var localNames = new HashSet<string>(Names);
+        foreach (var relative in ReferenceEquals(body.Scope, script) ? preamble?.Imports ?? [] : [])
+        {
+            if (!TryAddImport(relative)) return baseline;
+        }
+        var reached = false;
+        foreach (var statement in body.Block.Statements)
+        {
+            token.ThrowIfCancellationRequested();
+            if (ReferenceEquals(statement, active))
+            {
+                reached = true;
+                break;
+            }
+            if (WorkspaceModuleExports.IsLiteralInitializer(statement)) continue;
+            if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(body.Block, definition,
+                CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, active.Extent.StartOffset, allowFilter: true))
+            {
+                localNames.Add(definition.Name);
+                continue;
+            }
+            if (WorkspaceModuleExports.GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Unknown } import ||
+                import.CommandElements[0] is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } importName ||
+                importName.Value != importName.Extent.Text ||
+                !Names.Equals(importName.Value, ImportCommand) && !Names.Equals(importName.Value, QualifiedImportCommand) ||
+                Names.Equals(importName.Value, ImportCommand) && (localNames.Contains(ImportCommand) ||
+                    !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst fn &&
+                        Names.Equals(CommandSignatureContext.UnqualifiedName(fn), ImportCommand), true) is not null) ||
+                !isNativeImporter(importName.Value) ||
+                GetRelativeImport(import) is not { } path || !TryAddImport(path))
+                return baseline;
+        }
+        if (!reached || imports.Count == 0 || !DiskSiblingSource.IsOrdinaryFile(caller, token) ||
+            (slot is null || slot.Kind == EditorDraftCompletion.SlotKind.ParameterName) && EditorDraftScope.HasUncertainParameters(invocation))
+            return baseline;
+
+        var reader = new WorkspaceModuleExports(request, token);
+        var exports = new List<WorkspaceModuleExports.Export>();
+        foreach (var path in imports.Distinct(OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal))
+        {
+            if (reader.Read(workspace, path) is not { } members) return baseline;
+            exports.AddRange(members);
+        }
+
+        var commandSlot = slot?.Kind == EditorDraftCompletion.SlotKind.CommandName;
+        var qualified = (commandSlot ? slot!.Prefix : name.Value).Contains('\\');
+        string EffectiveName(WorkspaceModuleExports.Export export) => qualified ? $"{export.Module}\\{export.Name}" : export.Name;
+        var seen = baseline.Select(row => row.CompletionText).ToHashSet(Names);
+        var additions = new List<CompletionItem>();
+        foreach (var group in exports.GroupBy(EffectiveName, Names))
+        {
+            if (group.Take(2).ToArray() is not [var export] || !(slot?.Matches(group.Key) ?? Names.Equals(name.Value, group.Key)) ||
+                localNames.Contains(group.Key) || seen.Contains(group.Key) || hasLiveCommand(group.Key))
+                continue;
+
+            if (commandSlot)
+                Add(group.Key, group.Key, $"Exported by {export.Module} ({export.RelativePath})", CompletionKind.Command);
+            else if (slot is not null)
+            {
+                foreach (var parameter in EditorDraftCompletion.MatchDeclaredParameters(export.Function, slot, token,
+                    allowLiteralValidateSet: export.LiteralValues))
+                    Add("-" + parameter, parameter, $"Declared parameter of {group.Key} in {export.RelativePath}", CompletionKind.ParameterName);
+            }
+            else if (value is not null && export.LiteralValues)
+                additions.AddRange(DotSourcedLiteralValues.ProjectValues(invocation, value, export.Function, export.RelativePath, baseline, token));
+        }
+
+        return additions.Count > 0 && reader.IsCurrent() ? [.. baseline, .. additions] : baseline;
+
+        bool TryAddImport(string relative)
+        {
+            if (imports.Count == MaxImports || WorkspaceModuleExports.ResolvePath(workspace, directory, relative) is not { } path)
+                return false;
+            imports.Add(path);
+            return true;
+        }
+
+        void Add(string text, string label, string detail, CompletionKind kind)
+        {
+            if (seen.Add(text))
+                additions.Add(new(text, label, detail, slot!.Extent.StartOffset,
+                    slot.Extent.EndOffset - slot.Extent.StartOffset, kind));
+        }
+    }
+
+    internal static bool MightImportWorkspaceModule(string source) =>
+        source.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
+        source.Contains("using", StringComparison.OrdinalIgnoreCase) &&
+        (source.Contains(".psm1", StringComparison.OrdinalIgnoreCase) || source.Contains(".psd1", StringComparison.OrdinalIgnoreCase));
+
+    private static string? GetRelativeImport(CommandAst command)
+    {
+        var arguments = command.CommandElements;
+        var index = arguments.Count > 1 && arguments[1] is CommandParameterAst { Argument: null } flag &&
+            Names.Equals(flag.ParameterName, "Name") ? 2 : 1;
+        if (index >= arguments.Count || arguments[index] is not ExpandableStringExpressionAst
+            {
+                StringConstantType: StringConstantType.DoubleQuoted,
+                NestedExpressions: [VariableExpressionAst { VariablePath.IsUnqualified: true } root]
+            } literal || !Names.Equals(root.VariablePath.UserPath, "PSScriptRoot") ||
+            (arguments.Count != index + 1 && !(arguments.Count == index + 2 &&
+                arguments[^1] is CommandParameterAst { Argument: null } force && Names.Equals(force.ParameterName, "Force"))))
+            return null;
+
+        var raw = literal.Extent.Text;
+        var variable = root.Extent.Text;
+        var separator = variable.Length + 1;
+        return (Names.Equals(variable, "$PSScriptRoot") || Names.Equals(variable, "${PSScriptRoot}")) &&
+            root.Extent.StartOffset == literal.Extent.StartOffset + 1 && raw.Length > separator + 2 &&
+            raw[0] == '"' && raw[^1] == '"' && raw[separator] is '/' or '\\' ? raw[(separator + 1)..^1] : null;
+    }
+
+    private static EditorDraftCompletion.CompletionSlot? FindQualifiedSlot(string source, int caret, ScriptBlockAst script)
+    {
+        var command = script.Find(node => node is CommandAst candidate &&
+            candidate.CommandElements[0] is StringConstantExpressionAst literal &&
+            literal.Extent.StartOffset < caret && caret <= literal.Extent.EndOffset &&
+            literal.Value == literal.Extent.Text && literal.Value.Contains('\\') && IsCommandSpelling(literal.Value), true) as CommandAst;
+        if (command is null) return null;
+        var span = command.CommandElements[0].Extent;
+        return new(command, span, source[span.StartOffset..caret], EditorDraftCompletion.SlotKind.CommandName);
+    }
+
+    private static CommandAst? FindValueCommand(string source, int caret, ScriptBlockAst script) =>
+        script.Find(node => node is CommandAst command && command.Extent.StartOffset < caret &&
+            (caret <= command.Extent.EndOffset || IsHorizontalSpace(source.AsSpan(command.Extent.EndOffset,
+                caret - command.Extent.EndOffset))), true) as CommandAst;
+
+    private static bool IsCommandSpelling(string name) => CommandSignatureContext.IsCommandName(name) ||
+        name.EndsWith('\\') && CommandSignatureContext.IsCommandName(name + "X");
+
+    private static bool IsUnsafeCallerParameter(ParameterAst parameter) =>
+        parameter.DefaultValue is not null || Names.Equals(parameter.Name.VariablePath.UserPath, "PSScriptRoot");
+
+    private static bool IsHorizontalSpace(ReadOnlySpan<char> text) => text.IndexOfAnyExcept(' ', '\t') < 0;
+
+    private static bool IsSupportedPipelineInput(CommandBaseAst element) => element switch
+    {
+        CommandAst { InvocationOperator: TokenKind.Unknown } command => !EditorDraftScope.ChangesCommandBindings(command),
+        CommandExpressionAst { Redirections.Count: 0, Expression: VariableExpressionAst or ConstantExpressionAst } => true,
+        _ => false
+    };
+}

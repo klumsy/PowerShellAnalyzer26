@@ -1,0 +1,265 @@
+using System.Management.Automation;
+using System.Management.Automation.Language;
+using System.Text.RegularExpressions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request, CancellationToken token)
+{
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+    private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal;
+    private static readonly Regex LocalPath = new(
+        @"\A(?:[A-Za-z0-9_][A-Za-z0-9_. -]*[/\\])*[A-Za-z0-9_][A-Za-z0-9_. -]*\.ps(?:m|d)1\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private readonly List<(string Path, DiskSiblingSource.Stamp? Stamp)> _reads = [];
+
+    internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues);
+
+    public bool IsCurrent() => DiskSiblingSource.IsOrdinaryFile(request.Caller.SourcePath, token) &&
+        _reads.All(read => read.Stamp is { } stamp
+            ? DiskSiblingSource.IsCurrent(read.Path, stamp, token) : DiskSiblingSource.IsOrdinaryFile(read.Path, token));
+
+    internal static string? ResolvePath(string workspace, string directory, string relative, bool scriptModuleOnly = false)
+    {
+        if (relative.Length > 4096)
+            return null;
+        relative = relative.Replace('\\', '/');
+        // Only leading parent steps are accepted, and none may leave the
+        // workspace. The caller's own path still needs an ordinary-file witness.
+        while (!scriptModuleOnly && relative.StartsWith("../", StringComparison.Ordinal))
+        {
+            if (Path.GetRelativePath(workspace, directory) is "." || Path.GetDirectoryName(directory) is not { } parent)
+                return null;
+            directory = parent;
+            relative = relative[3..];
+        }
+        if (!LocalPath.IsMatch(relative) || scriptModuleOnly && !relative.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var safeRelative = relative.Replace('/', Path.DirectorySeparatorChar);
+        if (DiskSiblingSource.NormalizeLocalPath(Path.Combine(directory, safeRelative)) is not { } path)
+            return null;
+        return IsInside(workspace, path) ? path : null;
+    }
+
+    internal static bool IsInside(string workspace, string path)
+    {
+        var relative = Path.GetRelativePath(workspace, path);
+        // GetRelativePath can fold case on macOS even on a case-sensitive volume.
+        return relative is not (".." or ".") && !Path.IsPathRooted(relative) &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+            Paths.Equals(Path.GetFullPath(relative, workspace), path);
+    }
+
+    public IReadOnlyList<Export>? Read(string workspace, string path)
+    {
+        token.ThrowIfCancellationRequested();
+        var module = Path.GetFileNameWithoutExtension(path);
+        var sourcePath = path;
+        string[]? functions = null, aliases = null;
+        if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
+        {
+            if (ReadSource(path) is not { } data || ReadManifest(data) is not { } manifest ||
+                ResolvePath(workspace, Path.GetDirectoryName(path)!, manifest.Root, scriptModuleOnly: true) is not { } root)
+                return null;
+            sourcePath = root;
+            functions = manifest.Functions;
+            aliases = manifest.Aliases;
+        }
+
+        if (ReadSource(sourcePath) is not { } source || ParseScript(source, out var tokens, out var errors) is not
+            { EndBlock.Statements.Count: <= 512 } script)
+            return null;
+        var definitions = new Dictionary<string, FunctionDefinitionAst>(Names);
+        var localAliases = new Dictionary<string, string>(Names);
+        var functionExports = new List<string>();
+        var aliasExports = new List<string>();
+        var explicitExports = false;
+        foreach (var statement in script.EndBlock!.Statements)
+        {
+            token.ThrowIfCancellationRequested();
+            if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(script.EndBlock, definition,
+                    CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, script.Extent.EndOffset, allowFilter: true))
+            {
+                if (explicitExports || !definitions.TryAdd(definition.Name, definition)) return null;
+                continue;
+            }
+            if (statement is TypeDefinitionAst || IsLiteralInitializer(statement))
+                continue;
+            if (GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Unknown } command)
+                return null;
+            var invokedName = command.GetCommandName();
+            if (invokedName is null || definitions.ContainsKey(invokedName) || localAliases.ContainsKey(invokedName))
+                return null;
+
+            if (IsCommand(command, "Export-ModuleMember"))
+            {
+                if (!ReadExportCommand(command, functionExports, aliasExports)) return null;
+                explicitExports = true;
+            }
+            else if ((IsCommand(command, "Set-Alias") || IsCommand(command, "New-Alias")) &&
+                command.CommandElements is [_, StringConstantExpressionAst name, StringConstantExpressionAst target] &&
+                !explicitExports && IsBare(name.Value) && IsBare(target.Value) && localAliases.TryAdd(name.Value, target.Value))
+            {
+                continue;
+            }
+            else return null;
+        }
+
+        var relative = Path.GetRelativePath(workspace, sourcePath).Replace(Path.DirectorySeparatorChar, '/');
+        var literalValues = !script.FindAll(node => node is TypeDefinitionAst type &&
+            (Names.Equals(type.Name, "ValidateSet") || Names.Equals(type.Name, "ValidateSetAttribute")), true).Any();
+        var result = new List<Export>();
+        foreach (var (name, definition) in definitions)
+        {
+            if ((!explicitExports || Matches(name, functionExports)) && (functions is null || Matches(name, functions)))
+                result.Add(new(name, module, relative, definition, literalValues));
+        }
+        foreach (var (name, target) in localAliases)
+        {
+            if (explicitExports && Matches(name, aliasExports) && (aliases is null || Matches(name, aliases)) &&
+                !definitions.ContainsKey(name) && definitions.TryGetValue(target, out var definition))
+                result.Add(new(name, module, relative, definition, literalValues));
+        }
+        return result;
+    }
+
+    private string? ReadSource(string path)
+    {
+        var open = request.OpenScripts.Where(buffer => DiskSiblingSource.NormalizeLocalPath(buffer.SourcePath) is { } resolved &&
+            Paths.Equals(path, resolved)).Take(2).ToArray();
+        if (open.Length > 0)
+        {
+            if (open is not [var draft] || draft.Text.Length > DiskSiblingSource.MaximumBytes || !DiskSiblingSource.IsOrdinaryFile(path, token))
+                return null;
+            _reads.Add((path, null));
+            return draft.Text;
+        }
+        if (DiskSiblingSource.Read(path, token) is not { } disk) return null;
+        _reads.Add((path, disk.Version));
+        return disk.Text;
+    }
+
+    private static (string Root, string[]? Functions, string[]? Aliases)? ReadManifest(string source)
+    {
+        if (ParseScript(source, out _, out _) is not { EndBlock.Statements: [var only] } ||
+            GetExpression(only) is not HashtableAst table) return null;
+        string? root = null;
+        string[]? functions = null, aliases = null;
+        var keys = new HashSet<string>(Names);
+        foreach (var entry in table.KeyValuePairs)
+        {
+            if (entry.Item1 is not StringConstantExpressionAst key || !keys.Add(key.Value) ||
+                GetExpression(entry.Item2) is not { } value) return null;
+            if (Names.Equals(key.Value, "RootModule") || Names.Equals(key.Value, "ModuleToProcess"))
+            {
+                if (root is not null || value is not StringConstantExpressionAst rootName) return null;
+                root = rootName.Value;
+            }
+            else if (Names.Equals(key.Value, "FunctionsToExport"))
+            {
+                if (ReadPatterns(value) is not { } names) return null;
+                functions = names;
+            }
+            else if (Names.Equals(key.Value, "AliasesToExport"))
+            {
+                if (ReadPatterns(value) is not { } names) return null;
+                aliases = names;
+            }
+            else if (Names.Equals(key.Value, "DefaultCommandPrefix"))
+            {
+                if (value is not StringConstantExpressionAst { Value.Length: 0 }) return null;
+            }
+            else if (IsDependencyKey(key.Value))
+            {
+                if (ReadPatterns(value) is not { Length: 0 }) return null;
+            }
+            else if (!IsLiteralData(value)) return null;
+        }
+        return root is null ? null : (root, functions, aliases);
+    }
+
+    private static bool IsDependencyKey(string key) => new[] { "NestedModules", "RequiredModules", "RequiredAssemblies",
+        "ScriptsToProcess", "TypesToProcess", "FormatsToProcess", "ModuleList" }.Contains(key, Names);
+
+    private static bool IsLiteralData(ExpressionAst value) => value switch
+    {
+        ConstantExpressionAst => true,
+        HashtableAst table => table.KeyValuePairs.All(pair => pair.Item1 is StringConstantExpressionAst &&
+            GetExpression(pair.Item2) is { } item && IsLiteralData(item)),
+        ArrayLiteralAst items => items.Elements.All(IsLiteralData),
+        ArrayExpressionAst array => array.SubExpression.Statements.All(statement =>
+            GetExpression(statement) is { } item && IsLiteralData(item)),
+        VariableExpressionAst { VariablePath.IsUnqualified: true } variable =>
+            new[] { "true", "false", "null" }.Contains(variable.VariablePath.UserPath, Names),
+        _ => false
+    };
+
+    private static bool ReadExportCommand(CommandAst command, List<string> functions, List<string> aliases)
+    {
+        var args = command.CommandElements;
+        if (args.Count == 1) return true; // Explicitly exports nothing.
+        for (var index = 1; index < args.Count; index += 2)
+        {
+            if (index + 1 == args.Count || args[index] is not CommandParameterAst { Argument: null } flag ||
+                args[index + 1] is not ExpressionAst value || ReadPatterns(value) is not { } names) return false;
+            if (Names.Equals(flag.ParameterName, "Function")) functions.AddRange(names);
+            else if (Names.Equals(flag.ParameterName, "Alias")) aliases.AddRange(names);
+            else return false;
+        }
+        return true;
+    }
+
+    private static string[]? ReadPatterns(ExpressionAst value)
+    {
+        var values = new List<string>();
+        return Read(value) && values.Count <= 512 ? values.ToArray() : null;
+
+        bool Read(ExpressionAst item)
+        {
+            if (item is StringConstantExpressionAst literal && literal.Value.Length is > 0 and <= 128 &&
+                literal.Value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '*' or '?'))
+            {
+                values.Add(literal.Value);
+                return true;
+            }
+            return item is ArrayLiteralAst list && list.Elements.All(Read) ||
+                item is ArrayExpressionAst array && array.SubExpression.Statements.All(statement =>
+                    GetExpression(statement) is { } expression && Read(expression));
+        }
+    }
+
+    private static bool Matches(string name, IEnumerable<string> patterns) => patterns.Any(pattern =>
+        WildcardPattern.Get(pattern, WildcardOptions.IgnoreCase | WildcardOptions.CultureInvariant).IsMatch(name));
+
+    private static bool IsBare(string name) => CommandSignatureContext.IsBareName(name);
+
+    internal static CommandAst? GetDirectCommand(StatementAst statement) =>
+        statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;
+
+    private static ExpressionAst? GetExpression(StatementAst statement) =>
+        statement is PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } expression] }
+            ? expression.Expression : null;
+
+    internal static bool IsLiteralInitializer(StatementAst statement) => statement is AssignmentStatementAst
+    {
+        Operator: TokenKind.Equals,
+        Left: VariableExpressionAst variable,
+        Right: CommandExpressionAst { Redirections.Count: 0 } expression
+    } && (variable.VariablePath.IsUnqualified || variable.VariablePath.IsScript) &&
+        !variable.VariablePath.UserPath.Split(':')[^1].Equals("PSScriptRoot", StringComparison.OrdinalIgnoreCase) &&
+        IsLiteralData(expression.Expression);
+
+    private static bool IsCommand(CommandAst command, string name) =>
+        command.CommandElements[0] is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } literal &&
+        literal.Value == literal.Extent.Text &&
+        (Names.Equals(name, literal.Value) || Names.Equals($"Microsoft.PowerShell.Core\\{name}", literal.Value));
+
+    private static ScriptBlockAst? ParseScript(string text, out Token[] tokens, out ParseError[] errors) =>
+        PowerShellScriptParseService.ParseGuardedEditorSource(text, out tokens, out errors) is
+        {
+            UsingStatements.Count: 0, Attributes.Count: 0, ParamBlock: null, BeginBlock: null,
+            ProcessBlock: null, CleanBlock: null, DynamicParamBlock: null,
+            EndBlock: { Unnamed: true, Traps: null or { Count: 0 } }
+        } script && errors.Length == 0 ? script : null;
+}

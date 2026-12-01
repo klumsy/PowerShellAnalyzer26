@@ -25,6 +25,13 @@ internal static class EditorCompletionTrigger
         {
             return usingPreamble;
         }
+        if (char.IsLetterOrDigit(typed) || typed is '-' or '_')
+        {
+            // Module export matching needs a typed name or value prefix. Opting
+            // into that must not admit the other discovery-free triggers.
+            text = PowerShellScriptParseService.MaskWorkspaceModulePreamble(text);
+            if (text[typedOffset] != typed) return false;
+        }
         if (typed == '[')
         {
             return PowerShellScriptParseService.OpensDirectIndexKeySlot(text, caret);

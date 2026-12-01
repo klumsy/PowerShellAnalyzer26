@@ -14,6 +14,11 @@ public sealed class PowerShellScriptParseService : IScriptParseService
 
     public static bool? CheckUsingPreambleTrigger(string source, int caret) => UsingPreambleCompletion.CheckSpaceTrigger(source, caret);
 
+    public static bool MightImportWorkspaceModule(string source) => WorkspaceModuleCompletion.MightImportWorkspaceModule(source);
+
+    public static string MaskWorkspaceModulePreamble(string source) =>
+        WorkspaceModuleCompletion.MaskLocalUsingPreamble(source)?.Text ?? source;
+
     public static bool CanParseGuardedEditorSource(string source) =>
         // Requirements are not inert comments: the SDK can reparse their contents.
         !source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && CommandSignatureContext.CanParseWithoutDiscovery(source);

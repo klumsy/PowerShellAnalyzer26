@@ -1481,6 +1481,15 @@ public sealed partial class PowerShellSession : IPowerShellSession
             return Array.Empty<CompletionItem>();
         }
 
+        var modulePreamble = editor
+            ? WorkspaceModuleCompletion.MaskForCommandCompletion(scriptText, cursorIndex) : null;
+        if (modulePreamble is not null)
+        {
+            // The SDK must not parse a local using module directive while offering
+            // passive completion. The masked text has the original editor offsets.
+            scriptText = modulePreamble.Text;
+        }
+
         await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         try
@@ -1518,6 +1527,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 if (editor && workspace is not null)
                 {
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
+                    baseline = WorkspaceModuleCompletion.Append(workspace, scriptText, modulePreamble, baseline,
+                        HasLiveCommand, IsNativeModuleImporter, cancellationToken);
                 }
 
                 baseline = LiveModuleQualifierCompletion.CompleteIfMissing(
@@ -1548,6 +1559,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
+
+            bool IsNativeModuleImporter(string name) => ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name,
+                cancellationToken, out _, preferLive: true) is CmdletInfo { ImplementingType: var type } &&
+                type == typeof(Microsoft.PowerShell.Commands.ImportModuleCommand);
 
             CommandInfo? FindContextCommand(string name, Func<string, bool> isDraftName) =>
                 ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken, out _,

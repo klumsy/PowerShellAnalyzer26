@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -14,11 +15,11 @@ public partial class DocumentEditorView
         Action invalidate)
     {
         // No parser or filesystem work on the UI thread. The runtime resolver
-        // proves the dot-source and selects just its exact helper snapshot.
-        if (!text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
+        // proves the import and selects just its exact helper or module snapshot.
+        if (!PowerShellScriptParseService.MightImportWorkspaceModule(text) ||
             !Path.IsPathFullyQualified(owner.WorkspaceFolderPath) ||
             caller.SourcePath is not { } callerPath || !Path.IsPathFullyQualified(callerPath) ||
-            !callerPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) ||
+            !IsScript(callerPath) ||
             Path.GetDirectoryName(callerPath) is not { } directory)
         {
             return null;
@@ -26,12 +27,18 @@ public partial class DocumentEditorView
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var prefix = Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar;
+        var workspacePrefix = Path.EndsInDirectorySeparator(owner.WorkspaceFolderPath)
+            ? owner.WorkspaceFolderPath : owner.WorkspaceFolderPath + Path.DirectorySeparatorChar;
         var siblings = owner.Documents.Where(document => !ReferenceEquals(document, caller) &&
-                document.SourcePath is { } path && path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
-                path.StartsWith(prefix, comparison))
+                document.SourcePath is { } path && (path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) && path.StartsWith(prefix, comparison) ||
+                    (path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase)) &&
+                    path.StartsWith(workspacePrefix, comparison)))
             .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))
             .ToArray();
         return new WorkspaceIntelliSenseContext(owner, runspace, caller, text, caret, siblings, invalidate);
+
+        static bool IsScript(string path) => path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class WorkspaceIntelliSenseContext : IDisposable
