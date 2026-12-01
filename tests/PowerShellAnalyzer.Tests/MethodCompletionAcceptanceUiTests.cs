@@ -3,7 +3,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
 
@@ -56,6 +58,8 @@ public sealed class MethodCompletionAcceptanceUiTests
         Assert.Equal(expectedCaret, document.CaretOffset);
         Assert.Equal(expectedCaret, editor.CaretOffset);
         Assert.False(view.IsCompletionWindowOpen);
+        await UiTestHost.WaitForAsync(() => view.GetVisualDescendants().OfType<CommandSignatureCard>()
+            .Any(card => card.DataContext is CommandSignatureViewModel { IsDotNetMethod: true }));
         if (screenshot is not null)
         {
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, screenshot, shell.ContentRoot)));
@@ -73,6 +77,9 @@ public sealed class MethodCompletionAcceptanceUiTests
         Assert.Equal(expected, runspace.CommandText);
         Assert.Equal(expectedCaret, runspace.CommandCaretIndex);
         Assert.False(popup.IsOpen);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        await UiTestHost.WaitForAsync(() => workspace.FindControl<Popup>("CommandSignaturePopup")!.IsOpen &&
+            workspace.FindControl<CommandSignatureCard>("ReplSignatureCard")!.DataContext is CommandSignatureViewModel { IsDotNetMethod: true });
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
     }
 

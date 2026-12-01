@@ -76,16 +76,18 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     }
 
     internal static (MethodSignatureContext? Method, CommandSignatureContext? Command) FindSignature(
-        string source, int caret, bool includeDraft, bool allowLegacyCommandFallback = false)
+        string source, int caret, bool includeDraft, bool allowLegacyCommandFallback = false, bool openingOnly = false)
     {
-        if ((uint)caret > (uint)source.Length || MayDiscoverFromKeyword(source))
+        if ((uint)caret > (uint)source.Length || openingOnly && (caret == 0 || source[caret - 1] != '(' ||
+            source.Length > 131_072 || source.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
+            !MethodSignatureContext.MayContainInvocation(source)) || MayDiscoverFromKeyword(source))
         {
             return default;
         }
         if (MayProbeAssembly(source, allowUnqualifiedTypeLists: true))
         {
             // Preserve idle live-command help for a rejected draft declaration without attempting method inference.
-            return allowLegacyCommandFallback && !MethodSignatureContext.MayContainInvocation(source)
+            return !openingOnly && allowLegacyCommandFallback && !MethodSignatureContext.MayContainInvocation(source)
                 ? (null, Find(source, caret, includeDraft: false)) : default;
         }
         if (ParseWithIsolatedDynamicKeywords(source, out var tokens, out var errors) is not { } script ||
@@ -95,6 +97,10 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         }
 
         var method = MethodSignatureContext.Find(source, caret, script, tokens);
+        if (openingOnly)
+        {
+            return method?.OpenEnd == caret ? (method, null) : default;
+        }
         var command = FindCommand(source, caret, includeDraft, script, tokens, errors);
         // A cmdlet inside an argument's subexpression belongs to that argument, not to the outer method.
         return method is not null && (command is null || method.OpenEnd > command.Command.Extent.StartOffset)

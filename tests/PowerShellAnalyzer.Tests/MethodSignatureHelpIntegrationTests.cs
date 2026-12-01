@@ -9,6 +9,30 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class MethodSignatureHelpIntegrationTests
 {
     [Theory]
+    [InlineData("[string]::Join(<caret>)", "Join")]
+    [InlineData("[Array]::IndexOf[int](<caret>)", "IndexOf")]
+    [InlineData("Write-Output ( <caret>", null)]
+    [InlineData("[string]::Join('x', (<caret>", null)]
+    [InlineData("[string]::Join('x', <caret>)", null)]
+    [InlineData("'[string]::Join(<caret>'", null)]
+    [InlineData("[string]::Join(# [Math]::Max(<caret>", null)]
+    [InlineData("#requires -Modules PsaMethodAutoFixture\n[string]::Join(<caret>", null)]
+    [InlineData("$computed.Value.Substring(<caret>", null)]
+    public async Task AutomaticQueryOnlyDescribesTheExactVerifiedOpener(string marked, string? name)
+    {
+        await using var session = new PowerShellSession("method-opener");
+        var caret = marked.IndexOf("<caret>", StringComparison.Ordinal);
+        var text = marked.Replace("<caret>", string.Empty, StringComparison.Ordinal);
+        var help = await session.GetMethodOpeningSignatureHelpAsync(text, caret, stop: null, Token);
+        Assert.Equal(name, help?.CommandName);
+        if (name is not null)
+        {
+            Assert.True(help!.IsDotNetMethod);
+            Assert.Equal(caret, help.InvocationNameEndOffset);
+        }
+    }
+
+    [Theory]
     [InlineData("('abc').Substring(1, <caret>)", "Substring", "length", 1)]
     [InlineData("Write-Output ([string]::Join('a,b', <caret>))", "Join", "value", 1)]
     [InlineData("[Math]::Max([Math]::Min(1, 2), <caret>)", "Max", "val2", 1)]

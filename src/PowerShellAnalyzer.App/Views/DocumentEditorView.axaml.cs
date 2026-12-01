@@ -567,6 +567,11 @@ public partial class DocumentEditorView : UserControl
     {
         var aliasInput = _aliasSpaceInput;
         _aliasSpaceInput = null;
+        if (_activeSnippet is null && e.Text == "(")
+        {
+            await TryOpenMethodSignatureAsync();
+            return;
+        }
         if (_activeSnippet is not null || e.Text is not { Length: 1 } || !EditorCompletionTrigger.IsCandidate(e.Text[0]))
         {
             return;
@@ -907,7 +912,7 @@ public partial class DocumentEditorView : UserControl
         Func<bool> canAccept = () => !retired && canInsert();
         foreach (var completion in completions)
         {
-            list.CompletionData.Add(new EditorCompletionData(completion, canAccept, exactCandidateRange));
+            list.CompletionData.Add(new EditorCompletionData(completion, canAccept, exactCandidateRange, OnMethodCompletionInserted));
         }
 
         var details = new CompletionCandidateDetails();
@@ -949,6 +954,8 @@ public partial class DocumentEditorView : UserControl
         ScrollViewer.SetHorizontalScrollBarVisibility(listBox, ScrollBarVisibility.Disabled);
         list.SelectedItem = list.CompletionData[0];
     }
+
+    private void OnMethodCompletionInserted() => _ = TryOpenMethodSignatureAsync();
 
     private void DismissCompletion() => DismissCompletion(deferHide: false);
 

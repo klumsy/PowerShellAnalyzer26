@@ -9,11 +9,135 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class MethodSignatureHelpUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TypingOnlyTheOpeningParenthesisShowsMethodHelp(bool editorSurface)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSignaturePopup")!;
+        CommandSignatureCard? Card() => editorSurface ? view.GetVisualDescendants().OfType<CommandSignatureCard>().FirstOrDefault()
+            : popup.IsOpen ? workspace.FindControl<CommandSignatureCard>("ReplSignatureCard") : null;
+
+        const string head = "('North relay').Substring";
+        const string tail = ") | Out-String # keep";
+        SetDraft(head + tail, head.Length);
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => Active(Card()) == "startIndex");
+        Assert.Equal(".NET method | string", Assert.IsType<CommandSignatureViewModel>(Card()!.DataContext).Origin);
+        AssertDraft(head + "(" + tail, head.Length + 1);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            editorSurface ? "editor-method-opener-automatic.png" : "command-method-opener-automatic.png", shell.ContentRoot)));
+
+        var existing = Card();
+        window.KeyTextInput("'preview.Method'");
+        Press(window, Key.Left, PhysicalKey.ArrowLeft);
+        await UiTestHost.WaitForAsync(() => Active(Card()) == "startIndex");
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => Active(Card()) == "startIndex" &&
+            !(editorSurface ? view.IsMethodOpeningSignaturePending : workspace.IsMethodOpeningSignaturePending));
+        Assert.Same(existing, Card());
+        const string quoted = "('preview.Method(";
+        AssertDraft(head + quoted + "'" + tail, head.Length + quoted.Length);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.Null(Card());
+
+        SetDraft("Write-Output ", "Write-Output ".Length);
+        window.KeyTextInput("(");
+        Assert.False(editorSurface ? view.IsMethodOpeningSignaturePending : workspace.IsMethodOpeningSignaturePending);
+        Assert.Null(Card());
+        AssertDraft("Write-Output (", "Write-Output (".Length);
+
+        const string comment = "# [string]::Join";
+        SetDraft(comment, comment.Length);
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => !(editorSurface ? view.IsMethodOpeningSignaturePending : workspace.IsMethodOpeningSignaturePending));
+        Assert.Null(Card());
+        AssertDraft(comment + "(", comment.Length + 1);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        void SetDraft(string text, int caret)
+        {
+            if (editorSurface)
+            {
+                editor.Text = text;
+                editor.CaretOffset = caret;
+                Assert.True(view.FocusEditor());
+            }
+            else
+            {
+                Assert.True(command.Focus());
+                command.Text = text;
+                command.CaretIndex = caret;
+            }
+            Assert.Null(Card());
+        }
+
+        void AssertDraft(string text, int caret)
+        {
+            if (editorSurface)
+            {
+                Assert.True(view.IsEditorFocused);
+                Assert.Equal((text, caret), (editor.Text, editor.CaretOffset));
+            }
+            else
+            {
+                Assert.True(command.IsFocused);
+                Assert.Equal((text, caret), (command.Text, command.CaretIndex));
+                Assert.Equal((text, caret), (runspace.CommandText, runspace.CommandCaretIndex));
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DebugConsoleAutomaticallyShowsMethodHelpWithoutAdvancingTheStop()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var token = TestContext.Current.CancellationToken;
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var path = PausedSignatureHelpIntegrationTests.ScriptPath;
+        await vm.OpenDocumentFromPathAsync(path, token);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(path, PausedSignatureHelpIntegrationTests.StopLine,
+            cancellationToken: token));
+        Press(window, Key.F5, PhysicalKey.F5);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.SelectedCallStackFrame?.Index == 0);
+        var stop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+        var transcriptCount = runspace.TranscriptBlocks.Count;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSignaturePopup")!;
+        var card = workspace.FindControl<CommandSignatureCard>("ReplSignatureCard")!;
+        Assert.True(command.Focus());
+        command.Text = "[string]::Join";
+        command.CaretIndex = command.Text.Length;
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && Active(card) == "separator");
+        Assert.Contains("Stopped frame", Assert.IsType<CommandSignatureViewModel>(card.DataContext).Origin);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(transcriptCount, runspace.TranscriptBlocks.Count);
+        Assert.Equal("[string]::Join(", runspace.CommandText);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.False(popup.IsOpen);
+        Assert.True(await runspace.Session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token));
+        await UiTestHost.WaitForAsync(() => !runspace.IsDebuggerStopped);
+    }
+
     [AvaloniaFact]
     public async Task EditorOverloadsFollowARealCommaEditAndDoNotEditTheDraft()
     {

@@ -17,6 +17,35 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class LiveEditorSignatureHelpUiTests
 {
     [AvaloniaFact]
+    public async Task AFormerOpenerReplyCannotShowAfterReturningToTheSameCaret()
+    {
+        var sessions = new ControlledSignatureSessions();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IPowerShellSessionManager>(sessions));
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        const string draft = "[Math]::Max";
+        editor.Text = draft;
+        editor.CaretOffset = draft.Length;
+        Assert.True(view.FocusEditor());
+        shell.Window.KeyTextInput("(");
+        var method = await sessions.NextAsync();
+        Assert.Equal((draft + "(", draft.Length + 1), (method.Text, method.Caret));
+        Assert.True(view.IsMethodOpeningSignaturePending);
+        Assert.Null(FindCard(view));
+        Press(shell, Key.Left, PhysicalKey.ArrowLeft);
+        Press(shell, Key.Right, PhysicalKey.ArrowRight);
+        Assert.Equal(method.Caret, editor.CaretOffset);
+        Assert.True(method.Token.IsCancellationRequested);
+        method.Reply.SetResult(new CommandSignatureHelp("Max", "Max", "System.Math",
+            [new("Max", "static int Max(int val1, int val2)", false, "val1", [new("val1", "int", true, 0, false)])])
+        { IsDotNetMethod = true, InvocationStartOffset = 0, InvocationNameEndOffset = method.Caret });
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.Null(FindCard(view));
+        Assert.Equal(draft + "(", editor.Text);
+    }
+
+    [AvaloniaFact]
     public async Task SdkCardTracksPhysicalEditsAndCaretMovesOnlyWithinTheInvokedCommand()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -241,6 +270,8 @@ public sealed class LiveEditorSignatureHelpUiTests
                 Queue(text, caret, token),
             nameof(IPowerShellSession.GetEditorCommandSignatureHelpAsync) when arguments is [WorkspaceSignatureHelpRequest request, CancellationToken token] =>
                 Queue(request.Caller.Text, request.CaretOffset, token),
+            nameof(IPowerShellSession.GetMethodOpeningSignatureHelpAsync) when arguments is [string text, int caret, null, CancellationToken token] =>
+                Queue(text, caret, token),
             _ => throw new NotSupportedException(method?.Name)
         };
 

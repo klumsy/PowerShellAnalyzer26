@@ -21,8 +21,17 @@ public sealed partial class PowerShellSession
         WorkspaceSignatureHelpRequest request, CancellationToken cancellationToken = default) =>
         GetCommandSignatureHelpAsync(request.Caller.Text, request.CaretOffset, includeDraft: true, cancellationToken, request);
 
-    public async Task<CommandSignatureHelp?> GetPausedCommandSignatureHelpAsync(
-        DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default)
+    public Task<CommandSignatureHelp?> GetPausedCommandSignatureHelpAsync(
+        DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
+        GetPausedSignatureHelpAsync(stop, scriptText, cursorIndex, openingOnly: false, cancellationToken);
+
+    public Task<CommandSignatureHelp?> GetMethodOpeningSignatureHelpAsync(
+        string scriptText, int cursorIndex, DebugStopInfo? stop, CancellationToken cancellationToken = default) => stop is null
+        ? GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: false, cancellationToken, openingOnly: true)
+        : GetPausedSignatureHelpAsync(stop, scriptText, cursorIndex, openingOnly: true, cancellationToken);
+
+    private async Task<CommandSignatureHelp?> GetPausedSignatureHelpAsync(
+        DebugStopInfo stop, string scriptText, int cursorIndex, bool openingOnly, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stop);
         ArgumentNullException.ThrowIfNull(scriptText);
@@ -39,7 +48,7 @@ public sealed partial class PowerShellSession
         }
 
         var parsed = await Task.Run(() => scriptText.Length <= 32_768
-            ? CommandSignatureContext.FindSignature(scriptText, cursorIndex, includeDraft: false) : default,
+            ? CommandSignatureContext.FindSignature(scriptText, cursorIndex, includeDraft: false, openingOnly: openingOnly) : default,
             cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (parsed.Method is { } method)
@@ -144,7 +153,7 @@ public sealed partial class PowerShellSession
 
     private Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken,
-        WorkspaceSignatureHelpRequest? workspace = null)
+        WorkspaceSignatureHelpRequest? workspace = null, bool openingOnly = false)
     {
         ArgumentNullException.ThrowIfNull(scriptText);
         cancellationToken.ThrowIfCancellationRequested();
@@ -157,15 +166,16 @@ public sealed partial class PowerShellSession
             }
         }
 
-        return Task.Run(() => GetCommandSignatureHelp(scriptText, cursorIndex, includeDraft, cancellationToken, workspace),
+        return Task.Run(() => GetCommandSignatureHelp(scriptText, cursorIndex, includeDraft, cancellationToken, workspace, openingOnly),
             cancellationToken);
     }
 
     private async Task<CommandSignatureHelp?> GetCommandSignatureHelp(
         string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken,
-        WorkspaceSignatureHelpRequest? workspace)
+        WorkspaceSignatureHelpRequest? workspace, bool openingOnly)
     {
-        var (method, context) = CommandSignatureContext.FindSignature(scriptText, cursorIndex, includeDraft, allowLegacyCommandFallback: true);
+        var (method, context) = CommandSignatureContext.FindSignature(scriptText, cursorIndex, includeDraft,
+            allowLegacyCommandFallback: true, openingOnly: openingOnly);
         cancellationToken.ThrowIfCancellationRequested();
         if (method is null && context is null)
         {

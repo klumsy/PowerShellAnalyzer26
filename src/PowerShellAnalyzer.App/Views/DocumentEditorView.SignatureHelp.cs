@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
@@ -20,8 +21,10 @@ public partial class DocumentEditorView
     private CommandSignatureCard? _signatureHelpCard;
     private WorkspaceIntelliSenseContext? _signatureHelpWorkspace;
     private TrackedSignature? _trackedSignature;
+    private readonly MethodOpeningSignatureRequest _methodOpeningSignature = new();
 
-    private bool HasSignatureHelp => _signatureHelpRequest is not null || _signatureHelpCard is not null;
+    private bool HasSignatureHelp => _signatureHelpRequest is not null || _signatureHelpCard is not null || _methodOpeningSignature.IsPending;
+    internal bool IsMethodOpeningSignaturePending => _methodOpeningSignature.IsPending;
 
     private void WireSignatureHelp()
     {
@@ -87,6 +90,12 @@ public partial class DocumentEditorView
             return;
         }
 
+        TrackSignatureOwner(window, owner, runspace);
+        await QuerySignatureHelpAsync(document, textDocument, window, owner, runspace, refresh: false);
+    }
+
+    private void TrackSignatureOwner(MainWindow window, MainWindowViewModel owner, RunspaceTabViewModel runspace)
+    {
         _signatureHelpWindow = window;
         _signatureHelpOwner = owner;
         _signatureHelpRunspace = runspace;
@@ -94,11 +103,75 @@ public partial class DocumentEditorView
         window.Deactivated += OnSignatureHelpWindowChanged;
         owner.PropertyChanged += OnSignatureHelpOwnerChanged;
         runspace.PropertyChanged += OnSignatureHelpRunspaceChanged;
-        await QuerySignatureHelpAsync(document, textDocument, window, owner, runspace, refresh: false);
+    }
+
+    private async Task TryOpenMethodSignatureAsync()
+    {
+        if (DataContext is not DocumentTabViewModel document || Editor.Document is not { TextLength: <= 131_072 } buffer ||
+            !Editor.TextArea.IsFocused || !Editor.TextArea.Selection.IsEmpty ||
+            this.FindAncestorOfType<MainWindow>() is not
+                { DataContext: MainWindowViewModel { SelectedRunspace: { IsBusy: false, IsDebuggerStopped: false } runspace } owner } window ||
+            !ReferenceEquals(owner.SelectedDocument, document))
+        {
+            return;
+        }
+
+        var text = buffer.Text;
+        var version = buffer.Version;
+        var caret = Editor.CaretOffset;
+        if (!MethodOpeningSignatureRequest.HasOpener(text, caret))
+        {
+            return;
+        }
+        owner.PropertyChanged += CancelOnContextChange;
+        runspace.PropertyChanged += CancelOnContextChange;
+        window.Deactivated += CancelOnDeactivated;
+        window.DataContextChanged += CancelOnDeactivated;
+        try
+        {
+            var help = await _methodOpeningSignature.QueryAsync(runspace.Session, text, caret, stop: null);
+            if (help is null || !Editor.TextArea.IsFocused || !Editor.TextArea.Selection.IsEmpty || !IsEffectivelyVisible ||
+                !ReferenceEquals(DataContext, document) || !ReferenceEquals(Editor.Document, buffer) ||
+                !ReferenceEquals(buffer.Version, version) || Editor.CaretOffset != caret ||
+                !ReferenceEquals(this.FindAncestorOfType<MainWindow>(), window) || !ReferenceEquals(window.DataContext, owner) ||
+                !ReferenceEquals(owner.SelectedDocument, document) || !ReferenceEquals(owner.SelectedRunspace, runspace) ||
+                runspace.IsBusy || runspace.IsDebuggerStopped)
+            {
+                return;
+            }
+
+            // An unproved opener must not kick out a completion list or an existing signature.
+            DismissSignatureHelp();
+            DismissCompletion();
+            CancelAliasExpansion();
+            DismissDataTip();
+            TrackSignatureOwner(window, owner, runspace);
+            InstallSignatureCard(help, buffer, caret);
+            PositionSignatureHelp();
+        }
+        finally
+        {
+            owner.PropertyChanged -= CancelOnContextChange;
+            runspace.PropertyChanged -= CancelOnContextChange;
+            window.Deactivated -= CancelOnDeactivated;
+            window.DataContextChanged -= CancelOnDeactivated;
+        }
+
+        void CancelOnDeactivated(object? sender, EventArgs e) => _methodOpeningSignature.Cancel();
+
+        void CancelOnContextChange(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(MainWindowViewModel.SelectedDocument) or nameof(MainWindowViewModel.SelectedRunspace) or
+                nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped))
+            {
+                _methodOpeningSignature.Cancel();
+            }
+        }
     }
 
     private void OnSignatureInputChanged()
     {
+        _methodOpeningSignature.Cancel();
         if (_trackedSignature is not { Start.IsDeleted: false } tracked || _syncingFromViewModel ||
             !Editor.TextArea.IsFocused || !Editor.TextArea.Selection.IsEmpty ||
             !ReferenceEquals(Editor.Document, tracked.Buffer) ||
@@ -177,16 +250,7 @@ public partial class DocumentEditorView
             }
             else
             {
-                if (help.InvocationStartOffset is int start && start >= 0 && start <= caret && start < text.Length)
-                {
-                    var anchor = textDocument.CreateAnchor(start);
-                    anchor.MovementType = AnchorMovementType.AfterInsertion;
-                    _trackedSignature = new(textDocument, anchor, invocation);
-                }
-                var card = new CommandSignatureCard { DataContext = new CommandSignatureViewModel(help), Focusable = false };
-                _signatureHelpCard = card;
-                card.SizeChanged += OnSignatureHelpSizeChanged;
-                SignatureHelpOverlay.Children.Add(card);
+                InstallSignatureCard(help, textDocument, caret);
             }
             applied = true;
             PositionSignatureHelp();
@@ -205,10 +269,24 @@ public partial class DocumentEditorView
                 _signatureHelpRequest = null;
                 if (!applied)
                 {
-                    DismissSignatureHelp();
+                    DismissSignatureHelp(cancelOpening: false);
                 }
             }
         }
+    }
+
+    private void InstallSignatureCard(CommandSignatureHelp help, TextDocument buffer, int caret)
+    {
+        if (help.InvocationStartOffset is int start && start >= 0 && start <= caret && start < buffer.TextLength)
+        {
+            var anchor = buffer.CreateAnchor(start);
+            anchor.MovementType = AnchorMovementType.AfterInsertion;
+            _trackedSignature = new(buffer, anchor, help.InvocationName ?? help.CommandName);
+        }
+        var card = new CommandSignatureCard { DataContext = new CommandSignatureViewModel(help), Focusable = false };
+        _signatureHelpCard = card;
+        card.SizeChanged += OnSignatureHelpSizeChanged;
+        SignatureHelpOverlay.Children.Add(card);
     }
 
     private void OnSignatureHelpSizeChanged(object? sender, SizeChangedEventArgs e) => PositionSignatureHelp();
@@ -274,8 +352,14 @@ public partial class DocumentEditorView
         }
     }
 
-    private void DismissSignatureHelp()
+    private void DismissSignatureHelp() => DismissSignatureHelp(cancelOpening: true);
+
+    private void DismissSignatureHelp(bool cancelOpening)
     {
+        if (cancelOpening)
+        {
+            _methodOpeningSignature.Cancel();
+        }
         _trackedSignature = null;
         ReleaseSignatureWorkspace();
         if (_signatureHelpWindow is { } window)

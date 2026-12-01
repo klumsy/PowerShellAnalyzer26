@@ -12,12 +12,15 @@ internal sealed class EditorCompletionData : ICompletionData
 {
     private readonly Func<bool>? _canInsert;
     private readonly bool _exactCandidateRange;
+    private readonly Action? _onMethodInserted;
 
-    public EditorCompletionData(CompletionItem item, Func<bool>? canInsert = null, bool exactCandidateRange = false)
+    public EditorCompletionData(CompletionItem item, Func<bool>? canInsert = null, bool exactCandidateRange = false,
+        Action? onMethodInserted = null)
     {
         Candidate = new CompletionSuggestionViewModel(item);
         _canInsert = canInsert;
         _exactCandidateRange = exactCandidateRange;
+        _onMethodInserted = onMethodInserted;
     }
 
     public CompletionSuggestionViewModel Candidate { get; }
@@ -53,5 +56,9 @@ internal sealed class EditorCompletionData : ICompletionData
             : CompletionInsertion.Plan(Candidate.Item, offset, length, document.TextLength, document.GetCharAt);
         document.Replace(offset, length + insertion.FollowingCharactersToReplace, insertion.Text);
         textArea.Caret.Offset = insertion.CaretIndex;
+        if (Candidate.Item.Kind == CompletionKind.Method && Candidate.Item.CompletionText.EndsWith('('))
+        {
+            _onMethodInserted?.Invoke();
+        }
     }
 }

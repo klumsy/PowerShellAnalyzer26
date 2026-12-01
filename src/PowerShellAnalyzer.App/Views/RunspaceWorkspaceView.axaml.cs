@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -54,6 +55,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ProviderChildGrid.AddHandler(KeyDownEvent, OnProviderChildKeyDown, RoutingStrategies.Tunnel);
         HtmlPaneHost.AttachedToVisualTree += (_, _) => SyncHtmlSurface();
         CommandBox.AddHandler(KeyDownEvent, OnCommandBoxKeyDown, RoutingStrategies.Tunnel);
+        CommandBox.AddHandler(TextInputEvent, OnCommandMethodTextInput, RoutingStrategies.Bubble, handledEventsToo: true);
         CommandBox.GetObservable(TextBox.CaretIndexProperty).Subscribe(OnCommandBoxCaretIndexChanged);
         CommandBox.TextChanging += (_, _) => OnCommandSignatureInputChanged(caretChanged: false);
         CommandBox.GotFocus += (_, _) => UpdateCommandSuggestionPopup();
@@ -663,12 +665,20 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void AcceptCommandSuggestion()
     {
+        var method = _trackedRunspace?.SelectedCommandSuggestion?.Item is { Kind: CompletionKind.Method } item &&
+            item.CompletionText.EndsWith('(');
+        var accepted = false;
         if (CommandSuggestionPopup.IsOpen && _viewModel?.ApplySelectedCommandSuggestion(CommandBox.CaretIndex) is { } result)
         {
             CommandBox.CaretIndex = result.CaretIndex;
+            accepted = true;
         }
 
         DismissCommandSuggestions();
+        if (method && accepted)
+        {
+            _ = TryOpenCommandMethodSignatureAsync();
+        }
     }
 
     private void ResetCommandSuggestionPopup(bool dismissed = false)
