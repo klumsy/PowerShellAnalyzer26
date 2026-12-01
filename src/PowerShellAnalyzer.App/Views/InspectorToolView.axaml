@@ -274,8 +274,8 @@
                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                     GettingFocus="OnInspectorControlGettingFocus"
                     AutomationProperties.Name="Property layout"
-                    AutomationProperties.HelpText="Choose Flat or Categorized without reading values again."
-                    ToolTip.Tip="Property layout: Flat or Categorized">
+                    AutomationProperties.HelpText="Choose Flat or Categorized, or expand or collapse all categories without reading values again."
+                    ToolTip.Tip="Property layout and category disclosure">
               <PathIcon Width="9" Height="9" Foreground="#9CBDE4" Data="M0,3 L9,3 4.5,8 Z"/>
               <Button.Flyout>
                 <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnInspectorPropertyLayoutOpening"
@@ -286,6 +286,15 @@
                   <MenuItem Header="Categorized" ToggleType="Radio"
                             IsChecked="{Binding SelectedRunspace.IsInspectorCategorized, Mode=OneWay}"
                             Click="OnInspectorCategorizedLayoutClick"/>
+                  <Separator IsVisible="{Binding SelectedRunspace.IsInspectorCategorized}"/>
+                  <MenuItem Header="Expand All Categories"
+                            IsVisible="{Binding SelectedRunspace.IsInspectorCategorized}"
+                            IsEnabled="{Binding SelectedRunspace.CanExpandInspectorCategories}"
+                            Click="OnInspectorExpandCategoriesClick"/>
+                  <MenuItem Header="Collapse All Categories"
+                            IsVisible="{Binding SelectedRunspace.IsInspectorCategorized}"
+                            IsEnabled="{Binding SelectedRunspace.CanCollapseInspectorCategories}"
+                            Click="OnInspectorCollapseCategoriesClick"/>
                 </MenuFlyout>
               </Button.Flyout>
             </Button>
@@ -342,14 +351,20 @@
                         Focusable="False" MinWidth="0" MinHeight="20" Padding="7,0"
                         BorderThickness="0" CornerRadius="0" HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch" IsEnabled="{Binding CanToggle}"
-                        AutomationProperties.Name="{Binding ActionLabel}" ToolTip.Tip="{Binding Name}"
+                        AutomationProperties.Name="{Binding ActionLabel}"
+                        AutomationProperties.HelpText="{Binding CountLabel}" ToolTip.Tip="{Binding Name}"
                         Click="OnInspectorCategoryClick">
-                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
                     <Path Width="8" Height="8" VerticalAlignment="Center" Stroke="#9CBDE4" StrokeThickness="1.4"
                           IsVisible="{Binding IsExpanded}" Data="M 0,1 L 4,5 8,1" IsHitTestVisible="False"/>
                     <Path Width="8" Height="8" VerticalAlignment="Center" Stroke="#9CBDE4" StrokeThickness="1.4"
                           IsVisible="{Binding !IsExpanded}" Data="M 2,0 L 6,4 2,8" IsHitTestVisible="False"/>
                     <TextBlock Grid.Column="1" Classes="inspector-line" Text="{Binding Name}" FontWeight="SemiBold"/>
+                    <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="3"
+                            MinWidth="18" Padding="5,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                      <TextBlock x:Name="InspectorCategoryCount" Classes="inspector-line secondary" Text="{Binding Count}"
+                                 HorizontalAlignment="Center" AutomationProperties.Name="{Binding CountLabel}"/>
+                    </Border>
                   </Grid>
                 </Button>
               </Border>

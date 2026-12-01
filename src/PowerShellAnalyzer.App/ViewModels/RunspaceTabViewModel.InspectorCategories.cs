@@ -13,6 +13,12 @@ public sealed partial class RunspaceTabViewModel
     }
 
     public IReadOnlyList<object> InspectorSheetItems => _categorizedSheetItems ?? InspectorEntries;
+    public bool CanExpandInspectorCategories => HasToggleableInspectorCategory(expanded: false);
+    public bool CanCollapseInspectorCategories => HasToggleableInspectorCategory(expanded: true);
+
+    private bool HasToggleableInspectorCategory(bool expanded) => IsInspectorCategorized &&
+        string.IsNullOrWhiteSpace(InspectorSearchText) && _categorizedSheetItems is { } items &&
+        items.OfType<InspectorCategoryHeader>().Any(header => header.CanToggle && header.IsExpanded == expanded);
 
     internal (PropertyEntryViewModel[] Rows, IReadOnlyList<object>? Categories) ProjectInspectorCategories(
         PropertyEntryViewModel[] matching, bool isFiltering)
@@ -30,7 +36,7 @@ public sealed partial class RunspaceTabViewModel
         {
             var name = group.Key.Equals("Misc", StringComparison.OrdinalIgnoreCase) ? "Misc" : group.Key;
             var expanded = isFiltering || !_collapsedInspectorCategories.Contains(name);
-            items.Add(new InspectorCategoryHeader(name, expanded, !isFiltering));
+            items.Add(new InspectorCategoryHeader(name, expanded, !isFiltering, group.Count()));
             if (expanded)
             {
                 items.AddRange(group);
@@ -40,19 +46,35 @@ public sealed partial class RunspaceTabViewModel
         return (rows.ToArray(), items);
     }
 
-    internal bool ToggleInspectorCategory(InspectorCategoryHeader header)
+    internal bool SetInspectorCategoryExpanded(InspectorCategoryHeader header, bool expanded)
     {
         if (!IsInspectorCategorized || !header.CanToggle || !string.IsNullOrWhiteSpace(InspectorSearchText) ||
             !InspectorSheetItems.Any(item => ReferenceEquals(item, header)))
         {
             return false;
         }
-        if (!_collapsedInspectorCategories.Add(header.Name))
-        {
-            _collapsedInspectorCategories.Remove(header.Name);
-        }
-        return true;
+        return UpdateCategoryPreference(header.Name, expanded);
     }
+
+    internal bool SetInspectorCategoriesExpanded(bool expanded)
+    {
+        if (!(expanded ? CanExpandInspectorCategories : CanCollapseInspectorCategories))
+        {
+            return false;
+        }
+        var changed = false;
+        foreach (var header in InspectorSheetItems.OfType<InspectorCategoryHeader>())
+        {
+            if (header.CanToggle)
+            {
+                changed |= UpdateCategoryPreference(header.Name, expanded);
+            }
+        }
+        return changed;
+    }
+
+    private bool UpdateCategoryPreference(string name, bool expanded) => expanded
+        ? _collapsedInspectorCategories.Remove(name) : _collapsedInspectorCategories.Add(name);
 
     internal void PublishInspectorSheet(IReadOnlyList<PropertyEntryViewModel> rows, IReadOnlyList<object>? categories = null)
     {
@@ -68,11 +90,14 @@ public sealed partial class RunspaceTabViewModel
         if (!ReferenceEquals(previous, InspectorSheetItems))
         {
             OnPropertyChanged(nameof(InspectorSheetItems));
+            OnPropertyChanged(nameof(CanExpandInspectorCategories));
+            OnPropertyChanged(nameof(CanCollapseInspectorCategories));
         }
     }
 }
 
-public sealed record InspectorCategoryHeader(string Name, bool IsExpanded, bool CanToggle)
+public sealed record InspectorCategoryHeader(string Name, bool IsExpanded, bool CanToggle, int Count)
 {
     public string ActionLabel => IsExpanded ? $"Collapse {Name}" : $"Expand {Name}";
+    public string CountLabel => $"{Count} {(CanToggle ? "" : "matching ")}{(Count == 1 ? "property" : "properties")}";
 }

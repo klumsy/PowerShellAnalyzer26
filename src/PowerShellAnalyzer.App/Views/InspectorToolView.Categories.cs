@@ -10,6 +10,8 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class InspectorToolView
 {
     private RunspaceTabViewModel? _inspectorLayoutOwner;
+    private IReadOnlyList<object>? _inspectorLayoutProjection;
+    private InspectorTargetViewModel? _inspectorLayoutTarget;
 
     private void OnInspectorNameContextRequested(object? sender, ContextRequestedEventArgs e)
     {
@@ -19,18 +21,36 @@ public partial class InspectorToolView
 
     private void OnInspectorPropertyLayoutOpening(object? sender, EventArgs e)
     {
-        _inspectorLayoutOwner = GetCurrentPropertySheetRunspace();
-        if (_edit?.Entry is { IsEditing: true } or { IsCommitting: true })
-        {
-            _inspectorLayoutOwner = null;
-        }
+        _inspectorLayoutOwner = HasActiveInspectorEdit ? null : GetCurrentPropertySheetRunspace();
+        _inspectorLayoutProjection = _inspectorLayoutOwner?.InspectorSheetItems;
+        _inspectorLayoutTarget = _inspectorLayoutOwner?.SelectedInspectorTarget;
     }
 
-    private void OnInspectorPropertyLayoutClosed(object? sender, EventArgs e) => _inspectorLayoutOwner = null;
+    private void OnInspectorPropertyLayoutClosed(object? sender, EventArgs e)
+    {
+        _inspectorLayoutOwner = null;
+        _inspectorLayoutProjection = null;
+        _inspectorLayoutTarget = null;
+    }
 
     private void OnInspectorFlatLayoutClick(object? sender, RoutedEventArgs e) => SetInspectorLayout(false);
 
     private void OnInspectorCategorizedLayoutClick(object? sender, RoutedEventArgs e) => SetInspectorLayout(true);
+
+    private void OnInspectorExpandCategoriesClick(object? sender, RoutedEventArgs e) => SetAllCategoriesExpanded(true);
+
+    private void OnInspectorCollapseCategoriesClick(object? sender, RoutedEventArgs e) => SetAllCategoriesExpanded(false);
+
+    private void SetAllCategoriesExpanded(bool expanded)
+    {
+        if (_inspectorLayoutOwner is { } owner && ReferenceEquals(GetCurrentPropertySheetRunspace(), owner) &&
+            ReferenceEquals(owner.InspectorSheetItems, _inspectorLayoutProjection) &&
+            ReferenceEquals(owner.SelectedInspectorTarget, _inspectorLayoutTarget) && !HasActiveInspectorEdit &&
+            DataContext is MainWindowViewModel viewModel)
+        {
+            viewModel.SetInspectorCategoriesExpanded(owner, expanded);
+        }
+    }
 
     private void SetInspectorLayout(bool categorized)
     {
@@ -50,7 +70,7 @@ public partial class InspectorToolView
     {
         if (sender is Button { DataContext: InspectorCategoryHeader header })
         {
-            ToggleInspectorCategory(header);
+            SetInspectorCategoryExpanded(header, !header.IsExpanded);
         }
     }
 
@@ -63,10 +83,11 @@ public partial class InspectorToolView
         {
             return false;
         }
-        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Enter or Key.Space)
+        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Enter or Key.Space or Key.Left or Key.Right)
         {
             e.Handled = true;
-            ToggleInspectorCategory(header, restoreFocus: true);
+            var expanded = e.Key switch { Key.Left => false, Key.Right => true, _ => !header.IsExpanded };
+            SetInspectorCategoryExpanded(header, expanded, restoreFocus: true);
         }
         else if (IsCapturedCopyGesture(e))
         {
@@ -76,9 +97,9 @@ public partial class InspectorToolView
         return true;
     }
 
-    private void ToggleInspectorCategory(InspectorCategoryHeader header, bool restoreFocus = false)
+    private void SetInspectorCategoryExpanded(InspectorCategoryHeader header, bool expanded, bool restoreFocus = false)
     {
-        if (!header.CanToggle || GetCurrentPropertySheetRunspace() is not { } owner ||
+        if (!header.CanToggle || expanded == header.IsExpanded || GetCurrentPropertySheetRunspace() is not { } owner ||
             DataContext is not MainWindowViewModel viewModel ||
             _edit?.Entry is { IsEditing: true } or { IsCommitting: true })
         {
@@ -87,7 +108,7 @@ public partial class InspectorToolView
         var focus = TopLevel.GetTopLevel(this)?.FocusManager;
         var origin = focus?.GetFocusedElement();
         var oldItems = owner.InspectorSheetItems;
-        viewModel.ToggleInspectorCategory(owner, header);
+        viewModel.SetInspectorCategoryExpanded(owner, header, expanded);
         var items = owner.InspectorSheetItems;
         if (ReferenceEquals(oldItems, items) || !restoreFocus ||
             items.OfType<InspectorCategoryHeader>().FirstOrDefault(item => item.Name == header.Name) is not { } replacement)

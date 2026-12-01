@@ -8,15 +8,138 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorCategoriesUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BatchCategoryDisclosureAndCountsUseOnlyTheCurrentCapture(bool docked)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = new CategoryWorkbench(shell);
+        var window = view.Window;
+        if (docked)
+        {
+            window.Width = 1040;
+            window.Height = 780;
+        }
+        var runspace = await view.RunAsync("""
+            Add-Type -TypeDefinition @'
+            using System.ComponentModel;
+            public sealed class CategoryDisclosureFixture {
+                [Category("Telemetry readings from the north station")] public int Rate => 42;
+                [Category("Identity")] public string Station => "North Array";
+            }
+            '@
+            $global:categoryGetterCalls = 0
+            $item = [CategoryDisclosureFixture]::new()
+            $item | Add-Member NoteProperty Operator 'North Desk'
+            $item | Add-Member ScriptProperty Deferred { $global:categoryGetterCalls++; 99 }
+            $item
+            """, 4);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is { IsPreview: false } && runspace.InspectionRequest is null);
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        var target = runspace.SelectedInspectorTarget;
+        var session = Assert.IsType<PowerShellSession>(runspace.Session);
+        var originalCalls = session.NativeRunspace.SessionStateProxy.GetVariable("categoryGetterCalls");
+        if (docked)
+        {
+            runspace.PreferredOutputPropertiesWidth = 220;
+            var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var dock = workspace.FindControl<Border>("OutputPropertiesPane")!;
+            view.Click(workspace.FindControl<ToggleButton>("DockPropertiesButton")!);
+            await UiTestHost.WaitForAsync(() => dock.IsEffectivelyVisible && dock.Bounds.Width == 220 && dock.IsVisualAncestorOf(view.Inspector));
+        }
+
+        await OpenLayoutMenu();
+        Assert.False(view.Choice("Expand All Categories").IsEffectivelyVisible);
+        view.Click(view.Choice("Categorized"));
+        const string telemetry = "Telemetry readings from the north station";
+        await view.WaitForRowsAsync("#Identity", "Station", "#" + telemetry, "Rate", "#Misc", "Operator", "Deferred");
+        AssertCount(telemetry, "1", "1 property");
+        AssertCount("Misc", "2", "2 properties");
+        view.Click(view.Row("Operator"));
+        Assert.Equal("$.Operator", runspace.SelectedPropertyPath);
+        await OpenLayoutMenu();
+        Assert.False(view.Choice("Expand All Categories").IsEffectivelyEnabled);
+        Assert.True(view.Choice("Collapse All Categories").IsEffectivelyEnabled);
+        view.Click(view.Choice("Collapse All Categories"));
+        await view.WaitForRowsAsync("#Identity", "#" + telemetry, "#Misc");
+        AssertCount("Misc", "2", "2 properties");
+        Assert.Null(runspace.SelectedPropertyPath);
+        Assert.False(view.Inspector.FindControl<Button>("InspectorCopyValueButton")!.IsEffectivelyEnabled);
+        if (!docked)
+        {
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-category-counts-700.png", shell.ContentRoot)));
+        }
+        await OpenLayoutMenu();
+        var stale = view.Choice("Expand All Categories");
+        Assert.True(stale.IsEffectivelyEnabled);
+        Assert.False(view.Choice("Collapse All Categories").IsEffectivelyEnabled);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            docked ? "inspector-categories-batch-docked.png" : "inspector-categories-batch-700.png", shell.ContentRoot)));
+
+        // Even if the original filter is restored while a menu is open, it does not own the new projection.
+        runspace.InspectorSearchText = "North Desk";
+        runspace.InspectorSearchText = "";
+        stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.All(runspace.InspectorSheetItems.OfType<InspectorCategoryHeader>(), header => Assert.False(header.IsExpanded));
+        view.Layout.Flyout!.Hide();
+
+        Assert.True(view.Filter.Focus());
+        window.KeyTextInput("North Desk");
+        await view.WaitForRowsAsync("#Misc", "Operator");
+        AssertCount("Misc", "1", "1 matching property");
+        await OpenLayoutMenu();
+        Assert.False(view.Choice("Expand All Categories").IsEffectivelyEnabled);
+        Assert.False(view.Choice("Collapse All Categories").IsEffectivelyEnabled);
+        view.Layout.Flyout!.Hide();
+        Assert.True(view.Filter.Focus());
+        view.Press(Key.Escape, PhysicalKey.Escape);
+        await view.WaitForRowsAsync("#Identity", "#" + telemetry, "#Misc");
+
+        Assert.True(view.Row("#Misc").Focus(NavigationMethod.Tab));
+        view.Press(Key.Right, PhysicalKey.ArrowRight);
+        await view.WaitForRowsAsync("#Identity", "#" + telemetry, "#Misc", "Operator", "Deferred");
+        await UiTestHost.WaitForAsync(() => view.Row("#Misc").IsFocused);
+        Assert.Null(runspace.SelectedPropertyPath);
+        view.Press(Key.Left, PhysicalKey.ArrowLeft);
+        await view.WaitForRowsAsync("#Identity", "#" + telemetry, "#Misc");
+        await UiTestHost.WaitForAsync(() => view.Row("#Misc").IsFocused);
+        await OpenLayoutMenu();
+        view.Click(view.Choice("Expand All Categories"));
+        await view.WaitForRowsAsync("#Identity", "Station", "#" + telemetry, "Rate", "#Misc", "Operator", "Deferred");
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+        Assert.Same(target, runspace.SelectedInspectorTarget);
+        Assert.Null(runspace.SelectedPropertyPath);
+        Assert.Equal(originalCalls, session.NativeRunspace.SessionStateProxy.GetVariable("categoryGetterCalls"));
+
+        async Task OpenLayoutMenu()
+        {
+            await UiTestHost.WaitForAsync(() => view.Layout.Flyout?.IsOpen == false);
+            view.Click(view.Layout);
+            await view.WaitForMenuAsync();
+        }
+
+        void AssertCount(string category, string text, string accessible)
+        {
+            var row = view.Row("#" + category);
+            var count = UiTestHost.FindRequiredDescendant<TextBlock>(row, "InspectorCategoryCount");
+            Assert.Equal(text, count.Text);
+            Assert.Equal(accessible, AutomationProperties.GetName(count));
+            Assert.True(view.Bounds(row).Contains(view.Bounds(count)));
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

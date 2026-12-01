@@ -2428,9 +2428,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    internal void ToggleInspectorCategory(RunspaceTabViewModel runspace, InspectorCategoryHeader header)
+    internal void SetInspectorCategoryExpanded(RunspaceTabViewModel runspace, InspectorCategoryHeader header, bool expanded)
     {
-        if (ReferenceEquals(SelectedRunspace, runspace) && runspace.ToggleInspectorCategory(header))
+        if (ReferenceEquals(SelectedRunspace, runspace) && runspace.SetInspectorCategoryExpanded(header, expanded))
+        {
+            ApplyInspectorProjection(runspace, reprojectTree: false);
+        }
+    }
+
+    internal void SetInspectorCategoriesExpanded(RunspaceTabViewModel runspace, bool expanded)
+    {
+        if (ReferenceEquals(SelectedRunspace, runspace) && runspace.SetInspectorCategoriesExpanded(expanded))
         {
             ApplyInspectorProjection(runspace, reprojectTree: false);
         }
