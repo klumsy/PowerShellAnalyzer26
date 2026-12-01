@@ -60,6 +60,7 @@ public sealed partial class MainWindowViewModel
     {
         if (e.PropertyName == nameof(DocumentTabViewModel.Text) && sender is DocumentTabViewModel document)
         {
+            document.AwaitingFirstRestoredParse = false;
             QueueAutoParse(document);
         }
     }
@@ -68,6 +69,13 @@ public sealed partial class MainWindowViewModel
     {
         if (_isDisposing)
         {
+            return;
+        }
+
+        // Opening a recovered session must not perform load-time module or assembly resolution.
+        if (document.AwaitingFirstRestoredParse)
+        {
+            document.SetParseFeedback("Restored without parsing. Press F8 to parse.", []);
             return;
         }
 
@@ -93,6 +101,7 @@ public sealed partial class MainWindowViewModel
 
     private Task StartDocumentParse(DocumentTabViewModel document, bool automatic)
     {
+        document.AwaitingFirstRestoredParse = false;
         CancelDocumentParse(document);
         var request = new ParseRequest(document.Text, document.TextRevision, automatic);
         _documentParses[document] = request;

@@ -925,6 +925,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     Task<UnsavedDocumentChoice> IDocumentFileInteraction.ConfirmCloseAsync(string title, string? path) =>
         ShowDocumentDialogAsync(() => _workspaceDocumentDialog.ConfirmCloseAsync(this, title, path), UnsavedDocumentChoice.Cancel);
 
+    Task<UnsavedDocumentChoice> IDocumentFileInteraction.ConfirmWindowCloseAsync(string title, string? path, bool canKeepDraft) =>
+        ShowDocumentDialogAsync(() => _workspaceDocumentDialog.ConfirmWindowCloseAsync(this, title, path, canKeepDraft), UnsavedDocumentChoice.Cancel);
+
     Task<bool> IDocumentFileInteraction.ConfirmRevertAsync(string title, string path) =>
         ShowDocumentDialogAsync(() => _workspaceDocumentDialog.ConfirmRevertAsync(this, title, path), false);
 

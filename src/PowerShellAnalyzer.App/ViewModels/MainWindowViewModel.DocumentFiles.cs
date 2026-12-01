@@ -6,12 +6,14 @@ public enum UnsavedDocumentChoice
 {
     Cancel,
     Save,
-    Discard
+    Discard,
+    KeepDraft
 }
 
 internal interface IDocumentFileInteraction
 {
     Task<UnsavedDocumentChoice> ConfirmCloseAsync(string title, string? path);
+    Task<UnsavedDocumentChoice> ConfirmWindowCloseAsync(string title, string? path, bool canKeepDraft);
     Task<bool> ConfirmRevertAsync(string title, string path);
     Task<string?> PickSavePathAsync(string suggestedName);
 }
@@ -27,21 +29,22 @@ public sealed partial class MainWindowViewModel
         document is { SourcePath: { Length: > 0 } path } && IsOpenDocument(document) && !_documentFileOperationInProgress
             ? new(_workspaceFileService, path, document.Text) : null;
 
-    internal async Task<Func<bool>?> ReviewWindowCloseAsync()
+    internal async Task<WorkspaceCloseReview?> ReviewWindowCloseAsync()
     {
-        Func<bool>? canClose = null;
+        WorkspaceCloseReview? review = null;
         await RunDocumentFileOperationAsync(async () =>
         {
-            canClose = await ReviewDirtyDocumentsAsync();
+            review = await ReviewDirtyDocumentsAsync();
         });
-        return canClose;
+        return review;
     }
 
-    private async Task<Func<bool>?> ReviewDirtyDocumentsAsync()
+    private async Task<WorkspaceCloseReview?> ReviewDirtyDocumentsAsync()
     {
         var pending = Documents.Where(document => document.IsDirty)
             .ToDictionary(document => document, document => (document.Text, Path: document.SourcePath));
         var saves = new List<DocumentTabViewModel>();
+        var retained = new HashSet<DocumentTabViewModel>();
         var interaction = DocumentFileInteraction;
 
         // Collect all decisions before changing files or closing anything.
@@ -52,12 +55,16 @@ public sealed partial class MainWindowViewModel
                 return null;
             }
 
-            switch (await interaction.ConfirmCloseAsync(document.Title, snapshot.Path))
+            var canKeepDraft = WorkspaceSessionEnabled && snapshot.Text.Length <= WorkspaceSession.MaxDocumentCharacters;
+            switch (await interaction.ConfirmWindowCloseAsync(document.Title, snapshot.Path, canKeepDraft))
             {
                 case UnsavedDocumentChoice.Save:
                     saves.Add(document);
                     break;
                 case UnsavedDocumentChoice.Discard:
+                    break;
+                case UnsavedDocumentChoice.KeepDraft when canKeepDraft:
+                    retained.Add(document);
                     break;
                 default:
                     return null;
@@ -102,7 +109,7 @@ public sealed partial class MainWindowViewModel
         }
 
         // Revalidate again at the actual closing callback, not just before the last await returns.
-        return AllDirtyDocumentsReviewed;
+        return new(AllDirtyDocumentsReviewed, retained);
 
         bool AllDirtyDocumentsReviewed()
         {
@@ -405,3 +412,5 @@ public sealed partial class MainWindowViewModel
     private static bool IsWorkspaceFileError(Exception error) =>
         error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 }
+
+internal sealed record WorkspaceCloseReview(Func<bool> IsCurrent, IReadOnlySet<DocumentTabViewModel> RetainedDrafts);

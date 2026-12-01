@@ -36,7 +36,7 @@ public partial class MainWindow
         }
 
         var viewModel = DataContext as MainWindowViewModel;
-        if (viewModel is not null && (_isWorkspacePickerOpen || viewModel.IsDocumentFileOperationInProgress))
+        if (viewModel is not null && (_isWorkspacePickerOpen || viewModel.IsDocumentFileOperationInProgress || viewModel.IsRestoringWorkspaceSession))
         {
             viewModel.StatusText = "Finish the current file operation, then try closing again.";
             return true;
@@ -45,7 +45,8 @@ public partial class MainWindow
         var noDirtyDocuments = viewModel is null || !viewModel.Documents.Any(document => document.IsDirty);
         var noPendingWork = viewModel is not { IsProfileWritePending: true } &&
             viewModel is not { IsOwnedDebuggerCleanupPending: true } && _retiredOwnedDebuggerCleanup.IsCompleted;
-        if (noDirtyDocuments && (noPendingWork || reason == WindowCloseReason.OSShutdown))
+        if (noDirtyDocuments && (reason == WindowCloseReason.OSShutdown ||
+            noPendingWork && viewModel is not { WorkspaceSessionEnabled: true }))
         {
             return false;
         }
@@ -71,8 +72,9 @@ public partial class MainWindow
                 return;
             }
 
-            Func<bool>? canClose = viewModel is null ? static () => true : await viewModel.ReviewWindowCloseAsync();
-            if (canClose is null || !IsVisible || !ReferenceEquals(viewModel, DataContext))
+            var review = viewModel is null ? new WorkspaceCloseReview(static () => true, new HashSet<DocumentTabViewModel>())
+                : await viewModel.ReviewWindowCloseAsync();
+            if (review is null || !IsVisible || !ReferenceEquals(viewModel, DataContext))
             {
                 return;
             }
@@ -81,16 +83,21 @@ public partial class MainWindow
             {
                 await viewModel.FlushProfileWritesAsync();
             }
-            if (!IsVisible || !ReferenceEquals(viewModel, DataContext) || !canClose())
+            if (!IsVisible || !ReferenceEquals(viewModel, DataContext) || !review.IsCurrent())
             {
                 return;
             }
 
             // Keep the lifetime and dispatcher available until accepted shutdown has released the private session.
             await Task.WhenAll(viewModel?.StopOwnedScriptDebuggerAsync() ?? Task.CompletedTask, _retiredOwnedDebuggerCleanup);
+            if (!IsVisible || !ReferenceEquals(viewModel, DataContext) || !review.IsCurrent())
+                return;
+
+            using var prepared = viewModel is null ? null : await viewModel.PrepareWorkspaceCloseAsync(review);
             _reviewedClose = () => ReferenceEquals(viewModel, DataContext) && !_isWorkspacePickerOpen &&
                 viewModel is not { IsDocumentFileOperationInProgress: true } &&
-                viewModel is not { IsProfileWritePending: true } && _retiredOwnedDebuggerCleanup.IsCompleted && canClose();
+                viewModel is not { IsProfileWritePending: true } && _retiredOwnedDebuggerCleanup.IsCompleted &&
+                review.IsCurrent() && PublishCheckpoint();
             if (_resumeApplicationQuit && DesktopLifetime is { } desktop)
             {
                 desktop.TryShutdown();
@@ -99,6 +106,30 @@ public partial class MainWindow
             {
                 Close();
             }
+
+            bool PublishCheckpoint()
+            {
+                if (prepared is null) return true;
+                if (!prepared.IsCurrent())
+                {
+                    viewModel!.StatusText = "The workspace changed during quit. Review the current tabs and try again.";
+                    return false;
+                }
+                try
+                {
+                    prepared.Checkpoint.Commit();
+                    return true;
+                }
+                catch (Exception error) when (MainWindowViewModel.IsWorkspaceSessionError(error))
+                {
+                    viewModel!.StatusText = $"Could not checkpoint the workspace: {error.Message}";
+                    return false;
+                }
+            }
+        }
+        catch (Exception error) when (viewModel is not null && MainWindowViewModel.IsWorkspaceSessionError(error))
+        {
+            viewModel.StatusText = $"Could not checkpoint the workspace: {error.Message}";
         }
         finally
         {

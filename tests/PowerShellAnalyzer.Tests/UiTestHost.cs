@@ -12,6 +12,7 @@ using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application;
 using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Infrastructure;
 using PowerShellAnalyzer.PowerShell;
 
@@ -22,7 +23,9 @@ internal static class UiTestHost
     public static async Task<UiShellHandle> LaunchMainWindowAsync(
         string? artifactRoot = null, Action<IServiceCollection>? configureServices = null,
         IWorkspacePathPicker? workspacePicker = null, IWorkspaceDocumentDialog? workspaceDocumentDialog = null,
-        IClassicDesktopStyleApplicationLifetime? desktopLifetime = null, bool persistBreakpoints = false)
+        IClassicDesktopStyleApplicationLifetime? desktopLifetime = null, bool persistBreakpoints = false,
+        WorkspaceSessionPersistence workspaceSessionPersistence = WorkspaceSessionPersistence.Disabled,
+        Action<MainWindow>? onShown = null)
     {
         var contentRoot = TestPaths.FindRepoRoot();
         var host = Host.CreateDefaultBuilder()
@@ -44,13 +47,14 @@ internal static class UiTestHost
 
         PowerShellAnalyzer.App.App.Services = host.Services;
         var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
-            host.Services, artifactRoot ?? Path.Combine(contentRoot, "Agentworking"), persistBreakpoints);
+            host.Services, artifactRoot ?? Path.Combine(contentRoot, "Agentworking"), persistBreakpoints, workspaceSessionPersistence);
         var window = new MainWindow(workspacePicker, workspaceDocumentDialog) { DesktopLifetime = desktopLifetime };
         window.Width = 1440;
         window.Height = 960;
         window.DataContext = viewModel;
 
         window.Show();
+        onShown?.Invoke(window);
 
         await WaitForAsync(() =>
             viewModel.Runspaces.Count > 0 &&

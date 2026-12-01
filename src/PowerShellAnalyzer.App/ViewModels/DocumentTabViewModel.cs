@@ -68,6 +68,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
 
     internal long SourcePathRevision { get; private set; }
+    internal bool AwaitingFirstRestoredParse { get; set; }
+    internal string? RecoveredFromPath { get; set; }
 
     private string? _workingCopyPath;
 
@@ -374,6 +376,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             if (IsDirty)
             {
                 states.Add("Unsaved");
+                if (RecoveredFromPath is { } original && SourcePath is null)
+                    states.Add($"Recovered from {original}. Save as a new file.");
             }
 
             if (HasParseIssues)

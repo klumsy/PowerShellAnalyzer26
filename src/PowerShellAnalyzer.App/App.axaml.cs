@@ -6,6 +6,7 @@ using System.IO;
 using Avalonia.Markup.Xaml;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App;
 
@@ -32,7 +33,8 @@ public partial class App : Avalonia.Application
             var artifactRoot = string.IsNullOrWhiteSpace(localData)
                 ? Directory.CreateTempSubdirectory("PowerShellAnalyzer26-").FullName
                 : Path.Combine(localData, "PowerShellAnalyzer26");
-            var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(Services, artifactRoot, true);
+            var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
+                Services, artifactRoot, true, WorkspaceSessionPersistence.Enabled);
 
             desktop.MainWindow = new MainWindow
             {

@@ -12,7 +12,7 @@ public partial class DocumentConfirmationWindow : Window
         Opened += (_, _) => CancelChangesButton.Focus();
     }
 
-    internal DocumentConfirmationWindow(string title, string? path, bool isRevert) : this()
+    internal DocumentConfirmationWindow(string title, string? path, bool isRevert, bool canKeepDraft = false) : this()
     {
         DocumentName.Text = title;
         ToolTip.SetTip(DocumentName, title);
@@ -27,6 +27,12 @@ public partial class DocumentConfirmationWindow : Window
             SaveChangesButton.IsVisible = false;
             DiscardChangesButton.Content = "Revert";
         }
+        else if (canKeepDraft)
+        {
+            Width = 440;
+            KeepDraftButton.IsVisible = true;
+            PromptMessage.Text = "Save changes to a file, keep a local draft for the next launch, or discard the changes.";
+        }
         else
         {
             PromptMessage.Text = path is null
@@ -36,6 +42,7 @@ public partial class DocumentConfirmationWindow : Window
     }
 
     private void OnSaveClick(object? sender, RoutedEventArgs e) => Close(UnsavedDocumentChoice.Save);
+    private void OnKeepDraftClick(object? sender, RoutedEventArgs e) => Close(UnsavedDocumentChoice.KeepDraft);
     private void OnDiscardClick(object? sender, RoutedEventArgs e) => Close(UnsavedDocumentChoice.Discard);
     private void OnCancelClick(object? sender, RoutedEventArgs e) => Close(UnsavedDocumentChoice.Cancel);
 }

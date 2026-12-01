@@ -1,0 +1,198 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private const int MaxRestoredSource = 8 * 1024 * 1024;
+    private readonly IWorkspaceSessionStore _workspaceSessionStore;
+    private bool _workspaceSessionReady;
+
+    internal bool WorkspaceSessionEnabled { get; }
+    internal bool IsRestoringWorkspaceSession => WorkspaceSessionEnabled && !_workspaceSessionReady;
+
+    internal async Task<PreparedWorkspaceClose?> PrepareWorkspaceCloseAsync(WorkspaceCloseReview review)
+    {
+        if (!WorkspaceSessionEnabled) return null;
+
+        var tabs = Documents.Select(document => new TabWitness(document, document.TextRevision, document.SourcePathRevision,
+            document.CaretOffset, document.IsDirty, document.IsPreview)).ToArray();
+        var selected = SelectedDocument;
+        var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
+        var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
+        var explorerVisible = IsFileExplorerVisible;
+        var snapshots = new List<WorkspaceSessionTab>();
+        var active = -1;
+        foreach (var tab in tabs)
+        {
+            var document = tab.Document;
+            var retained = review.RetainedDrafts.Contains(document);
+            var path = document.SourcePath;
+            if (tab.Preview || path is null && !retained) continue;
+            if (ReferenceEquals(document, selected)) active = snapshots.Count;
+            snapshots.Add(new(document.Title, path is null ? null : Path.GetFullPath(path), tab.Caret,
+                retained ? document.Text : null,
+                retained && path is not null ? HashSource(document.LastSavedText) : null,
+                path is null ? document.RecoveredFromPath : null));
+        }
+        var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
+            new(folder, explorerVisible, snapshots, active), CancellationToken.None);
+        return new(checkpoint, IsCurrent);
+
+        bool IsCurrent() =>
+            !_isDisposing && ReferenceEquals(selected, SelectedDocument) && explorerVisible == IsFileExplorerVisible &&
+            folderRevision == Volatile.Read(ref _workspaceOpenRequest) && folder == (CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null) &&
+            tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
+            tabs.All(tab => tab.Document.TextRevision == tab.TextRevision && tab.Document.SourcePathRevision == tab.PathRevision &&
+                tab.Document.IsDirty == tab.Dirty && tab.Document.IsPreview == tab.Preview && tab.Document.CaretOffset == tab.Caret);
+    }
+
+    private async Task<string?> RestoreWorkspaceSessionAsync()
+    {
+        var request = Volatile.Read(ref _workspaceOpenRequest);
+        try
+        {
+            if (await _workspaceSessionStore.LoadAsync(_artifactRoot, CancellationToken.None).ConfigureAwait(false) is not { } session)
+                return null;
+
+            var restored = new List<RestoredTab>();
+            var available = MaxRestoredSource;
+            var skipped = 0;
+            for (var index = 0; index < session.Tabs.Count && !_isDisposing; index++)
+            {
+                var entry = session.Tabs[index];
+                var disk = entry.Path is { } path && available > 0
+                    ? await ReadRestoredTextAsync(path, Math.Min(available, WorkspaceSession.MaxDocumentCharacters)).ConfigureAwait(false)
+                    : null;
+                if (entry.Draft is null && disk is null)
+                {
+                    skipped++;
+                    continue;
+                }
+                var attached = entry.Path is not null && disk is not null &&
+                    (entry.Draft is null || string.Equals(entry.SavedTextHash, HashSource(disk), StringComparison.OrdinalIgnoreCase));
+                if (attached) available -= disk!.Length;
+                restored.Add(new(entry, attached ? disk : null, attached ? entry.Path : null, index == session.ActiveTab));
+            }
+
+            string? summary = null;
+            await _uiDispatcher.InvokeAsync(async () =>
+            {
+                if (_isDisposing) return;
+                var expectedRequest = request;
+                var restoreLayout = CanRestoreLayout(request);
+                var folderUnavailable = false;
+                if (restoreLayout && session.Folder is { } folder)
+                {
+                    expectedRequest++;
+                    await OpenFolderAsync(folder);
+                    folderUnavailable = WorkspaceFolderPath != folder;
+                    restoreLayout = CanRestoreLayout(expectedRequest);
+                }
+                if (_isDisposing) return;
+
+                DocumentTabViewModel? active = null;
+                var added = 0;
+                var recovered = 0;
+                foreach (var tab in restored)
+                {
+                    if (!restoreLayout && tab.Entry.Draft is null) continue;
+                    // Startup file actions take precedence over saved layout, but not over retained text.
+                    var collision = tab.Path is not null && Documents.Any(document => PathsEqual(document.SourcePath, tab.Path));
+                    var detached = tab.Entry.Path is not null && (tab.Path is null || collision);
+                    var title = detached ? $"{tab.Entry.Title} (Recovered)" : tab.Entry.Title;
+                    var document = CreateDocumentTab(title, detached ? string.Empty : tab.Disk ?? string.Empty,
+                        detached ? null : tab.Path);
+                    document.AwaitingFirstRestoredParse = true;
+                    document.RecoveredFromPath = detached ? tab.Entry.Path : tab.Entry.RecoveredFromPath;
+                    if (tab.Entry.Draft is { } draft)
+                    {
+                        document.Text = draft;
+                        document.IsDirty = true;
+                        recovered++;
+                    }
+                    RestoreCaret(document, tab.Entry.Caret);
+                    Documents.Add(document);
+                    added++;
+                    if (tab.IsActive) active = document;
+                }
+                if (restoreLayout)
+                {
+                    SelectedDocument = active ?? Documents.FirstOrDefault();
+                    IsFileExplorerVisible = session.ExplorerVisible;
+                    summary = $"Restored {added} tabs ({recovered} drafts).";
+                    if (skipped > 0) summary += $" Could not reopen {skipped} saved tabs.";
+                    if (folderUnavailable) summary += " The previous folder is unavailable.";
+                }
+                else if (added > 0)
+                {
+                    SelectedDocument ??= active ?? Documents.FirstOrDefault();
+                    summary = $"Recovered {recovered} drafts without replacing the newly opened workspace.";
+                }
+            });
+            return summary;
+        }
+        catch (Exception error) when (IsWorkspaceSessionError(error))
+        {
+            return $"Could not restore the workspace: {error.Message}";
+        }
+        finally
+        {
+            await _uiDispatcher.InvokeAsync(() => _workspaceSessionReady = true);
+        }
+
+        bool CanRestoreLayout(long expected) => !_isDisposing && Documents.Count == 0 &&
+            Volatile.Read(ref _workspaceOpenRequest) == expected;
+    }
+
+    private async Task<string?> ReadRestoredTextAsync(string path, int maxCharacters)
+    {
+        try
+        {
+            return await _workspaceFileService.ReadTextWithinLimitAsync(path, maxCharacters).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsWorkspaceSessionError(error) || error is NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static void RestoreCaret(DocumentTabViewModel document, int oldOffset)
+    {
+        var offset = Math.Clamp(oldOffset, 0, document.Text.Length);
+        if (offset > 0 && offset < document.Text.Length && document.Text[offset - 1] == '\r' && document.Text[offset] == '\n')
+            offset--;
+        var line = 1;
+        var column = 1;
+        for (var index = 0; index < offset; index++)
+        {
+            if (document.Text[index] is '\r' or '\n')
+            {
+                if (document.Text[index] == '\r' && index + 1 < offset && document.Text[index + 1] == '\n') index++;
+                line++;
+                column = 1;
+            }
+            else column++;
+        }
+        document.CaretLine = line;
+        document.CaretColumn = column;
+        document.CaretOffset = offset;
+    }
+
+    internal static bool IsWorkspaceSessionError(Exception error) =>
+        error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException;
+
+    private static string HashSource(string text) => Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(text.AsSpan())));
+
+    private sealed record RestoredTab(WorkspaceSessionTab Entry, string? Disk, string? Path, bool IsActive);
+    private sealed record TabWitness(DocumentTabViewModel Document, long TextRevision, long PathRevision, int Caret, bool Dirty, bool Preview);
+}
+
+internal sealed record PreparedWorkspaceClose(IWorkspaceSessionCheckpoint Checkpoint, Func<bool> IsCurrent) : IDisposable
+{
+    public void Dispose() => Checkpoint.Dispose();
+}

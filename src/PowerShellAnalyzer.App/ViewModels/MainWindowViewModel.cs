@@ -66,6 +66,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IWorkspaceFileDiscovery workspaceFileDiscovery,
         IWorkspaceTextSearch workspaceTextSearch,
         WorkspaceSymbolIndex workspaceSymbolIndex,
+        IWorkspaceSessionStore workspaceSessionStore,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
@@ -73,7 +74,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IFunctionHelpScaffoldService functionHelpScaffoldService,
         IOwnedScriptDebugLauncher ownedScriptDebugLauncher,
         string artifactRoot,
-        bool persistBreakpoints = false)
+        bool persistBreakpoints = false,
+        WorkspaceSessionPersistence workspaceSessionPersistence = WorkspaceSessionPersistence.Disabled)
     {
         _sessionManager = sessionManager;
         _chartProjectionService = chartProjectionService;
@@ -89,6 +91,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceFileDiscovery = workspaceFileDiscovery;
         _workspaceTextSearch = workspaceTextSearch;
         _workspaceSymbolIndex = workspaceSymbolIndex;
+        _workspaceSessionStore = workspaceSessionStore;
+        WorkspaceSessionEnabled = workspaceSessionPersistence == WorkspaceSessionPersistence.Enabled;
         _xmlPresentationService = xmlPresentationService;
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;
@@ -483,8 +487,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             #endregion
             """;
 
+        var restoreStatus = WorkspaceSessionEnabled ? await RestoreWorkspaceSessionAsync().ConfigureAwait(false) : null;
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            if (_isDisposing || Documents.Count > 0) return;
             var starterDocument = CreateDocumentTab("Workspace.ps1", starterText);
             Documents.Add(starterDocument);
             SelectedDocument = starterDocument;
@@ -492,6 +498,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await LoadBreakpointWorkspaceAsync().ConfigureAwait(false);
         await NewRunspaceAsync().ConfigureAwait(false);
+        if (restoreStatus is not null)
+        {
+            await _uiDispatcher.InvokeAsync(() => StatusText = restoreStatus);
+        }
     }
 
     public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
