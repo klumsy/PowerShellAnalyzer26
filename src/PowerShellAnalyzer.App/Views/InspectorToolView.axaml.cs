@@ -54,6 +54,28 @@ public partial class InspectorToolView : UserControl
         set => SetValue(NameColumnWidthProperty, value);
     }
 
+    internal bool TryHandleFilterShortcut()
+    {
+        if (!IsKeyboardFocusWithin || !InspectorPropertyFilter.IsEffectivelyVisible)
+        {
+            return false;
+        }
+
+        // Moving focus now would commit an unfinished property value on blur.
+        if (_edit is { Entry.IsEditing: true, Editor.IsKeyboardFocusWithin: true })
+        {
+            return true;
+        }
+
+        if (!InspectorPropertyFilter.Focus(NavigationMethod.Tab))
+        {
+            return false;
+        }
+
+        InspectorPropertyFilter.SelectAll();
+        return true;
+    }
+
     private void OnInspectorClearPropertyFilterClick(object? sender, RoutedEventArgs e)
     {
         InspectorPropertyFilter.Focus(NavigationMethod.Tab);
