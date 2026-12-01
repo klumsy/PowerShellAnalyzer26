@@ -71,4 +71,55 @@ public sealed class DebuggerLocalEditingIntegrationTests
 
     internal static DebugVariableInfo Local(DebugStopInfo stop, string name) =>
         Assert.Single(stop.Locals, local => local.Name == name);
+
+    [Fact]
+    public async Task DotSourcedFunctionDoesNotOfferWritesToBorrowedLocals()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        var directory = Directory.CreateTempSubdirectory("psa-local-edit-");
+        var path = Path.Combine(directory.FullName, "dot-sourced.ps1");
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                function Borrow-CallerScope {
+                    $value = 18
+                    $value
+                }
+                function Invoke-Caller {
+                    $value = 17
+                    . Borrow-CallerScope
+                    $value
+                }
+                Invoke-Caller
+                """, ct);
+            await using var session = new PowerShellSession("borrowed-locals");
+            Assert.NotNull(await session.ToggleLineBreakpointAsync(path, 3, cancellationToken: ct));
+            var events = await session.ExecuteAsync(new ExecutionRequest(
+                $"& '{path.Replace("'", "''", StringComparison.Ordinal)}'", ExecutionKind.File, path, path), ct);
+            var stops = 0;
+            await foreach (var item in events.ReadAllAsync(ct))
+            {
+                if (item is DebuggerStoppedEvent { StopInfo: var stop })
+                {
+                    stops++;
+                    Assert.Equal(3, stop.Line);
+                    Assert.Equal("Borrow-CallerScope", stop.FunctionName);
+                    Assert.DoesNotContain(stop.Locals, local => local is { Name: "value", CanSetValue: true });
+                    await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
+                }
+                else if (item is ExecutionCompletedEvent completed)
+                {
+                    Assert.Equal([18, 18], completed.Summary.OutputObjects);
+                    Assert.Empty(completed.Summary.Errors);
+                }
+            }
+            Assert.Equal(1, stops);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 }

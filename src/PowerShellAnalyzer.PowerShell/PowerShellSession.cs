@@ -1991,8 +1991,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         MarkHostCallStackFrames(attachedDebugger, callStack, callStackFrames);
         var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
         Dictionary<DebugVariableInfo, PSVariable>? localEditSlots = null;
-        if (!readOnlySnapshot && activeFrameIndex == 0 && activeScope is not null &&
-            callStack[0].InvocationInfo.MyCommand is FunctionInfo)
+        if (!readOnlySnapshot && activeFrameIndex == 0 && activeScope is not null && OwnsEditableLocalScope(callStack[0]))
         {
             localEditSlots = new(ReferenceEqualityComparer.Instance);
             var editableLocals = CaptureEditableDebuggerLocals(activeScope, frameLocals[0], localEditSlots);

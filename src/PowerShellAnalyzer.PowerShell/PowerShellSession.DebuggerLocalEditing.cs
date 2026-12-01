@@ -23,6 +23,10 @@ public sealed partial class PowerShellSession
         return type.Assembly == typeof(PSVariable).Assembly && type.FullName == "System.Management.Automation.LocalVariable";
     }
 
+    // Dot-sourced functions can borrow a caller's storage even when their invocation matches.
+    private static bool OwnsEditableLocalScope(CallStackFrame frame) =>
+        frame.InvocationInfo is { MyCommand: FunctionInfo, InvocationName: { Length: > 0 } name } && name != ".";
+
     private static IReadOnlyList<DebugVariableInfo> CaptureEditableDebuggerLocals(PSVariable[] scope,
         IReadOnlyList<DebugVariableInfo> locals, Dictionary<DebugVariableInfo, PSVariable> slots)
     {
@@ -69,7 +73,8 @@ public sealed partial class PowerShellSession
     {
         if (!TryClaimInspectorStop(stop) || _currentDebugStopInfo is not { ActiveFrameIndex: 0 } snapshot ||
             _debuggerLocalEditSlots is not { } slots || !slots.TryGetValue(local, out var variable) ||
-            _runspace.Debugger.GetCallStack().FirstOrDefault() is not { InvocationInfo.MyCommand: FunctionInfo } currentFrame)
+            _runspace.Debugger.GetCallStack().FirstOrDefault() is not { } currentFrame ||
+            !OwnsEditableLocalScope(currentFrame))
         {
             return RetiredLocalEdit;
         }
