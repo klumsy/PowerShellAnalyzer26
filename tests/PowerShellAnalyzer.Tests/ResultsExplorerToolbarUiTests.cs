@@ -40,6 +40,7 @@ public sealed class ResultsExplorerToolbarUiTests
         var direction = workspace.FindControl<ToggleButton>("ResultSortDirectionToggle")!;
         var sortKeys = workspace.FindControl<Button>("ResultSortKeysButton")!;
         var groupKeys = workspace.FindControl<Button>("ResultGroupKeysButton")!;
+        var filter = workspace.FindControl<Button>("ResultFilterButton")!;
         var columnChooser = workspace.FindControl<Button>("ResultColumnChooserButton")!;
         var hierarchy = workspace.FindControl<ToggleButton>("ResultHierarchicalToggle")!;
         var trace = workspace.FindControl<ToggleButton>("TraceResultsToggle")!;
@@ -138,10 +139,13 @@ public sealed class ResultsExplorerToolbarUiTests
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(
             shell.Window, $"results-toolbar-after-{paneWidth}.png", shell.ContentRoot)));
         AssertToolbarFits(toolbar, controls);
-        Assert.InRange(summary.Bounds.Width, paneWidth - 30, paneWidth - 25);
+        Assert.InRange(summary.Bounds.Width, paneWidth - 56, paneWidth - 51);
         Assert.True(columnChooser.TranslatePoint(default, toolbar) is { } chooserOrigin &&
+            filter.TranslatePoint(default, toolbar) is { } filterOrigin &&
             summary.TranslatePoint(default, toolbar) is { } summaryOrigin &&
-            chooserOrigin.X >= summaryOrigin.X + summary.Bounds.Width);
+            filterOrigin.X >= summaryOrigin.X + summary.Bounds.Width &&
+            chooserOrigin.X >= filterOrigin.X + filter.Bounds.Width &&
+            chooserOrigin.X + columnChooser.Bounds.Width <= toolbar.Bounds.Width + 1);
         Assert.True(summary.TranslatePoint(default, toolbar)!.Value.Y >= toolbar.Bounds.Height);
         Assert.InRange(summary.TextLayout.TextLines.Count, 1, paneWidth >= 700 ? 1 : 2);
         Assert.StartsWith("Selected group: 2 of 3 rows.", summary.Text);

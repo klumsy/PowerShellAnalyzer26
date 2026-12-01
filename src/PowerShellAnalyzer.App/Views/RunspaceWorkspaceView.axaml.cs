@@ -36,6 +36,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureResultRowActions(HierarchicalResultsTreeGrid);
         ConfigureResultsFind();
         ConfigureResultColumnChooser();
+        ConfigureResultFilter();
         ConfigureHierarchyViewportHeadings();
         AddHandler(KeyDownEvent, OnTraceFilterKeyDown, RoutingStrategies.Tunnel);
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
@@ -188,6 +189,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ResultSortKeysButton.Flyout?.Hide();
         ResultGroupKeysButton.Flyout?.Hide();
         CloseResultColumnChooser();
+        CloseResultFilter();
         InvalidateResultRowActions();
         InvalidateProviderRowActions();
         AttachProviderSource(null);
@@ -221,6 +223,10 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_resultColumnChooser is { } columns && !IsCurrentColumnChooser(columns))
         {
             CloseResultColumnChooser();
+        }
+        if (_resultFilter is { } filter && !IsCurrentResultFilter(filter))
+        {
+            CloseResultFilter();
         }
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults)
             or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.AuthoredResultGroupKeys))

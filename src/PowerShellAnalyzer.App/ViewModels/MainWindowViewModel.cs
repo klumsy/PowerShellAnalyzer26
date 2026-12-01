@@ -3914,7 +3914,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         EnsureResultPresentationOptions(runspace, projection);
 
         ReplaceCollection(runspace.VisibleResultColumns, projection.Columns);
-        var rows = ResultTableSorting.Sort(projection.Rows, runspace.ActiveResultSort).ToArray();
+        var matching = runspace.GroupedFilter?.Match(projection) ?? projection.Rows;
+        var rows = ResultTableSorting.Sort(matching, runspace.ActiveResultSort).ToArray();
 
         runspace.VisibleResultRows.Clear();
         foreach (var item in rows)
@@ -3932,10 +3933,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var visibleCount = runspace.VisibleResultRows.Count;
         var groupCount = runspace.ResultGroups.Count;
         var groupLabel = runspace.SelectedResultGroup?.Name;
+        var showingGroupDetail = runspace.ShowGroupedResults && runspace.GroupedFilter is null &&
+            !string.IsNullOrWhiteSpace(groupLabel) && runspace.SelectedResultRow is null;
+        runspace.ResultSummaryLineLimit = showingGroupDetail ? 2 : 1;
 
         if (runspace.IsHierarchicalResultsMode)
         {
             runspace.ResultSummaryText = $"{totalCount} output row{(totalCount == 1 ? string.Empty : "s")}. Hierarchical.";
+        }
+        else if (runspace.GroupedFilter is not null)
+        {
+            runspace.ResultSummaryText = $"{visibleCount} of {totalCount} rows visible. Filtered.";
         }
         else if (runspace.SelectedResultGrouping == RunspaceTabViewModel.NoResultGrouping)
         {
@@ -3945,9 +3953,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             var groupingLabel = $"Grouped by {string.Join(", then ", runspace.ActiveResultGroupKeys.Select(key => ResultTableColumn.Label(key, compact: true)))}";
             var selectedGroupCount = runspace.SelectedResultGroup?.Count ?? 0;
-            runspace.ResultSummaryText = string.IsNullOrWhiteSpace(groupLabel) || runspace.SelectedResultRow is not null
-                ? $"{totalCount} row{(totalCount == 1 ? string.Empty : "s")} across {groupCount} group{(groupCount == 1 ? string.Empty : "s")}. {groupingLabel}."
-                : $"Selected group: {selectedGroupCount} of {totalCount} row{(totalCount == 1 ? string.Empty : "s")}. '{groupLabel}'.";
+            runspace.ResultSummaryText = showingGroupDetail
+                ? $"Selected group: {selectedGroupCount} of {totalCount} row{(totalCount == 1 ? string.Empty : "s")}. '{groupLabel}'."
+                : $"{totalCount} row{(totalCount == 1 ? string.Empty : "s")} across {groupCount} group{(groupCount == 1 ? string.Empty : "s")}. {groupingLabel}.";
         }
 
         if (runspace.SelectedResultExplorerMode == ResultExplorerMode.Hierarchical)

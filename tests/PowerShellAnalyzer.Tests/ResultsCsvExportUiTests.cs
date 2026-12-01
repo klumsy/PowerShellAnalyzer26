@@ -21,6 +21,30 @@ public sealed class ResultsCsvExportUiTests
         """;
 
     [AvaloniaFact]
+    public async Task ExportUsesOnlyMatchingCapturedRowsEvenWhenTheGroupIsFolded()
+    {
+        using var folder = new ExportFolder();
+        var picker = new ExportPicker();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var token = TestContext.Current.CancellationToken;
+        await RunAsync(shell, runspace);
+        runspace.SetResultGroupingKeys(["Team"]);
+        Assert.True(await vm.SetGroupedResultFilterAsync(runspace, "Harbor west", static () => true, token));
+        Assert.False(Assert.Single(runspace.GroupedResultsTreeSource!.Items).IsGroupExpanded);
+        Assert.Equal(3, runspace.ResultRows.Count);
+        var path = folder.PathFor("filtered.csv");
+        picker.Replies.Enqueue(Task.FromResult<string?>(path));
+        await vm.ExportGroupedResultsCommand.ExecuteAsync(null);
+        var contents = await File.ReadAllTextAsync(path, token);
+        Assert.Contains("\"north, west\"", contents, StringComparison.Ordinal);
+        Assert.DoesNotContain("Relay", contents, StringComparison.Ordinal);
+        Assert.DoesNotContain("=1+1", contents, StringComparison.Ordinal);
+        Assert.Contains("Exported 1 results", vm.StatusText);
+    }
+
+    [AvaloniaFact]
     public async Task HeaderMenuExportsCapturedGroupsAndColumnsWithoutChangingSelection()
     {
         using var folder = new ExportFolder();

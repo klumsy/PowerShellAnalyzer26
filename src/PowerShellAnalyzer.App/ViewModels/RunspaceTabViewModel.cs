@@ -396,6 +396,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _resultSummaryText, value);
     }
 
+    private int _resultSummaryLineLimit = 1;
+
+    public int ResultSummaryLineLimit
+    {
+        get => _resultSummaryLineLimit;
+        internal set => SetProperty(ref _resultSummaryLineLimit, value);
+    }
+
     private string _selectedResultSummaryText = "Select a result row to inspect it.";
 
     public string SelectedResultSummaryText

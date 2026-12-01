@@ -502,6 +502,8 @@ public sealed partial class MainWindowViewModel
         runspace.ResultsPresentationDirty = false;
         runspace.ChartPresentationDirty = false;
         runspace.CachedResultProjection = null;
+        runspace.GroupedFilter = null;
+        runspace.GroupedFilterExpansion = null;
         runspace.LastRichOutputPresentationAt = 0;
         _resultPresentationSync.Add(runspace);
         try
@@ -604,7 +606,7 @@ public sealed partial class MainWindowViewModel
         var prior = runspace.GroupedResultsTreeSource;
         var priorSelection = prior?.RowSelection?.SelectedItem;
         var selectedRow = priorSelection?.Row;
-        var expandedKeys = new HashSet<ResultGroupPath>();
+        var expandedKeys = runspace.GroupedFilterExpansion ?? [];
         if (prior is not null)
         {
             RememberExpanded(prior.Items);
@@ -632,6 +634,10 @@ public sealed partial class MainWindowViewModel
                     if (node.IsGroupExpanded)
                     {
                         expandedKeys.Add(key);
+                    }
+                    else
+                    {
+                        expandedKeys.Remove(key);
                     }
                     RememberExpanded(node.Children);
                 }
