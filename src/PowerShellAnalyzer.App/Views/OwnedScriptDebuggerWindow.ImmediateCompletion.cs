@@ -31,6 +31,7 @@ public partial class OwnedScriptDebuggerWindow
         if (e is { Key: Key.Space, KeyModifiers: KeyModifiers.Control })
         {
             e.Handled = true;
+            DismissOwnedImmediateSignature();
             await debugger.CompleteImmediateAsync(OwnedDebugImmediateInput.CaretIndex);
             return true;
         }

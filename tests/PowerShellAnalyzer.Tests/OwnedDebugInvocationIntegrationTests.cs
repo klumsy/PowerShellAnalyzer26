@@ -12,6 +12,55 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Fact]
+    public async Task OwnedImmediateSignaturesUseLoadedCommandsAndExactStoredCallerReceivers()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("""
+            function Invoke-PsaReading {
+                param([string] $Station)
+                $value = 42
+                $value
+            }
+            Set-Alias psaReading Invoke-PsaReading
+            $value = 'Harbor'
+            Invoke-PsaReading
+            """);
+        await using var session = new PowerShellSession("owned-immediate-signature");
+        var invocation = Prepare(session, script, new(4));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        var active = stop.ActiveFrameIndex;
+        var caller = Assert.Single(stop.CallStack, frame => frame.ScriptPath == script.Path && frame.Index != active).Index;
+
+        var command = Assert.IsType<CommandSignatureHelp>(await Query(active, "psaReading -Sta"));
+        Assert.Equal("Invoke-PsaReading", command.CommandName);
+        Assert.Equal("psaReading", command.InvocationName);
+        Assert.Equal(CommandSignatureSource.DebuggerFrame, command.Source);
+        Assert.Contains(command.Signatures, set => set.ActiveParameter == "Station");
+        Assert.Null(await Query(caller, "psaReading -Sta"));
+        Assert.Null(await Query(active, "$value.Substring("));
+        var method = Assert.IsType<CommandSignatureHelp>(await Query(caller, "$value.Substring("));
+        Assert.Equal(CommandSignatureSource.DebuggerCaller, method.Source);
+        Assert.True(method.IsDotNetMethod);
+        Assert.Equal("string", method.ModuleName);
+        Assert.Contains(method.Signatures, set => set.Syntax.Contains("startIndex", StringComparison.Ordinal));
+        Assert.Null(await Query(caller, "$global:value.Substring("));
+        Assert.Null(await Query(active, "using module './missing.psm1'\npsaReading -Sta"));
+        Assert.Null(await lease.GetConsoleSignatureAsync(entry.StopId, active, "psaReading -Sta", 15, token));
+        Assert.Null(await Query(975, "psaReading -Sta"));
+        Assert.False(events.TryPeek(out _));
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        Assert.Equal(42, Assert.Single((await FinishAsync(events, token)).OutputObjects));
+
+        Task<CommandSignatureHelp?> Query(int frame, string text) =>
+            lease.GetConsoleSignatureAsync(stop.StopId, frame, text, text.Length, token);
+    }
+
+    [Fact]
     public async Task OwnedImmediateCompletionUsesNativeActiveAndIsolatedStoredCallerScope()
     {
         using var deadline = Deadline();

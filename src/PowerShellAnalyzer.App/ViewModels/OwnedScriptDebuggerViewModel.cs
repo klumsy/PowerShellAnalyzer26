@@ -109,7 +109,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public bool CanPause => !_closing && !_restartPending && !_actionPending && !_pausePending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
     public bool CanResume => !_closing && !_restartPending && _phase == Phase.Paused && StopId is not null &&
-        !_actionPending && !_watchBusy && _immediateEvaluation is null && _immediateCompletion is null;
+        !_actionPending && !_watchBusy && _immediateEvaluation is null && _immediateCompletion is null && _immediateSignature is null;
     public bool CanStop => CanResume || !_closing && !_restartPending && !_actionPending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
     public bool CanRestart => CanStop || !_closing && !_restartPending && !_actionPending && _finishedRunCanRestart && _phase == Phase.Finished;

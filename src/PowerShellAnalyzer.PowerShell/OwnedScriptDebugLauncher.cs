@@ -63,6 +63,9 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
         public Task<IReadOnlyList<CompletionItem>> CompleteConsoleAsync(long stopId, int frameIndex, string draft,
             int caret, CancellationToken cancellationToken) => lease.CompleteConsoleAsync(stopId, frameIndex, draft, caret, cancellationToken);
 
+        public Task<CommandSignatureHelp?> GetConsoleSignatureAsync(long stopId, int frameIndex, string draft,
+            int caret, CancellationToken cancellationToken) => lease.GetConsoleSignatureAsync(stopId, frameIndex, draft, caret, cancellationToken);
+
         public bool TryReplyToHostPrompt(Guid requestId, HostPromptResponse response) => lease.TryReplyToHostPrompt(requestId, response);
 
         public Task<bool> TryCancelHostPromptAsync(Guid requestId) => lease.TryCancelHostPromptAsync(requestId);

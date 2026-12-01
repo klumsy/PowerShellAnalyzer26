@@ -19,6 +19,7 @@ public partial class OwnedScriptDebuggerWindow
 
     private async void OnOwnedImmediateActionClick(object? sender, RoutedEventArgs e)
     {
+        DismissOwnedImmediateSignature();
         if (_debuggerOwner is { } debugger)
         {
             if (debugger.CanCancelImmediate)
@@ -44,7 +45,8 @@ public partial class OwnedScriptDebuggerWindow
             debugger.IsImmediatePaneOpen = true;
             OwnedDebugImmediateInput.Focus();
         }
-        else if (OwnedDebugImmediateInput.IsKeyboardFocusWithin && await HandleOwnedImmediateCompletionKeyAsync(debugger, e))
+        else if (OwnedDebugImmediateInput.IsKeyboardFocusWithin &&
+            (await HandleOwnedImmediateSignatureKeyAsync(debugger, e) || await HandleOwnedImmediateCompletionKeyAsync(debugger, e)))
         {
             return;
         }
@@ -52,6 +54,7 @@ public partial class OwnedScriptDebuggerWindow
             e.Key == Key.Enter)
         {
             e.Handled = true;
+            DismissOwnedImmediateSignature();
             await debugger.EvaluateImmediateAsync();
         }
     }

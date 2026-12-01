@@ -48,7 +48,12 @@ public sealed class CommandSignatureViewModel : ViewModelBase
         {
             if (IsMethodSignature)
             {
-                var suffix = _help.Source == CommandSignatureSource.DebuggerFrame ? " | Stopped frame" : string.Empty;
+                var suffix = _help.Source switch
+                {
+                    CommandSignatureSource.DebuggerFrame => " | Stopped frame",
+                    CommandSignatureSource.DebuggerCaller => " | Caller frame",
+                    _ => string.Empty
+                };
                 var kind = IsDotNetMethod ? ".NET" : "PowerShell";
                 return $"{kind} method | {_help.ModuleName}{suffix}";
             }

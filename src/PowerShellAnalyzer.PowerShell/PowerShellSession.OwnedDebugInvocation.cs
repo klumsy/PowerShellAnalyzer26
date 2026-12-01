@@ -300,7 +300,9 @@ public sealed partial class PowerShellSession
         internal NativePausedWatchEvaluation? WatchEvaluation { get; set; } // _debugSync
         internal NativePausedWatchEvaluation? ImmediateEvaluation { get; set; } // _debugSync
         internal NativePausedWatchEvaluation? ImmediateCompletion { get; set; } // _debugSync
-        internal bool HasPausedEvaluation => EvaluatingWatch || ImmediateEvaluation is not null || ImmediateCompletion is not null; // _debugSync
+        internal object? ImmediateSignature { get; set; } // _debugSync
+        internal bool HasPausedEvaluation => EvaluatingWatch || ImmediateEvaluation is not null ||
+            ImmediateCompletion is not null || ImmediateSignature is not null; // _debugSync
         internal string? SourceVerificationError { get; set; }
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.Select(point =>
             point.Tracepoint is { Variables: { } names } trace
@@ -353,6 +355,8 @@ public sealed partial class PowerShellSession
             Invocation.Owner.TryInterruptOwnedConsoleAsync(this, stopId, submissionId);
         internal Task<IReadOnlyList<CompletionItem>> CompleteConsoleAsync(long stopId, int frameIndex, string draft,
             int caret, CancellationToken token) => Invocation.Owner.CompleteOwnedConsoleAsync(this, stopId, frameIndex, draft, caret, token);
+        internal Task<CommandSignatureHelp?> GetConsoleSignatureAsync(long stopId, int frameIndex, string draft,
+            int caret, CancellationToken token) => Invocation.Owner.GetOwnedConsoleSignatureAsync(this, stopId, frameIndex, draft, caret, token);
         internal void Retire(OwnedDebugLeaseEnd reason) => _completion.TrySetResult(reason);
     }
 }

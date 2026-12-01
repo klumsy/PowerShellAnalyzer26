@@ -26,6 +26,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         ConfigureOwnedWatches();
         ConfigureOwnedCallStack();
         ConfigureOwnedImmediateCompletion();
+        ConfigureOwnedImmediateSignature();
         DataContextChanged += (_, _) => SetDebuggerOwner(DataContext as OwnedScriptDebuggerViewModel);
         Closed += (_, _) => SetDebuggerOwner(null);
         Activated += (_, _) => RetryReviewFocus();
@@ -51,6 +52,7 @@ public partial class OwnedScriptDebuggerWindow : Window
             _debuggerOwner.PropertyChanged -= OnDebuggerStateChanged;
             _debuggerOwner.DismissImmediateCompletion();
         }
+        DismissOwnedImmediateSignature();
         _reviewFocusRevision++;
         _debuggerOwner = debugger;
         _showingReview = false;
@@ -84,6 +86,7 @@ public partial class OwnedScriptDebuggerWindow : Window
         SyncOwnedFrameMenu();
         FollowOwnedImmediateOutput();
         PresentOwnedImmediateCompletion();
+        SyncOwnedImmediateSignature();
         if (_debuggerOwner is not { } debugger || debugger.IsReviewingConditions == _showingReview)
         {
             return;

@@ -311,7 +311,7 @@
                          FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace"
                          TextWrapping="Wrap" PlaceholderText="PowerShell command"
                          AutomationProperties.Name="Immediate input"
-                         AutomationProperties.HelpText="Enter evaluates. Shift+Enter adds a line. Ctrl+Space opens completion."/>
+                         AutomationProperties.HelpText="Enter evaluates. Shift+Enter adds a line. Ctrl+Space opens completion. Ctrl+Shift+Space opens signature help."/>
                 <Button Grid.Column="1" x:Name="OwnedDebugImmediateAction" Classes="workbench toolbar"
                         Content="{Binding ImmediateActionLabel}" IsEnabled="{Binding CanUseImmediateAction}"
                         HorizontalContentAlignment="Center" Width="88" MinHeight="24"
@@ -342,6 +342,11 @@
                                                         DataContext="{Binding SelectedImmediateSuggestion}"/>
                     </Grid>
                   </Border>
+                </Popup>
+                <Popup x:Name="OwnedDebugImmediateSignaturePopup" PlacementTarget="{Binding #OwnedDebugImmediateInput}"
+                       Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="TopRight"
+                       PlacementConstraintAdjustment="SlideX,FlipY" ShouldUseOverlayLayer="True" TakesFocusFromNativeControl="False">
+                  <views:CommandSignatureCard x:Name="OwnedDebugImmediateSignatureCard"/>
                 </Popup>
               </Grid>
               <TextBlock Grid.Row="2" Text="{Binding ImmediateNotice}" Margin="6,0,4,3" FontSize="10"
