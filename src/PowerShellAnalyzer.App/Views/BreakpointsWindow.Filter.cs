@@ -20,6 +20,8 @@ public partial class BreakpointsWindow
     private bool _sortRefreshQueued;
     private bool _filterClosed;
 
+    internal void FocusInitialFilter() => BreakpointFilterInput.Focus(NavigationMethod.Tab);
+
     private void ConfigureBreakpointFilter()
     {
         DataContextChanged += (_, _) => TrackFilterViewModel(DataContext as MainWindowViewModel);

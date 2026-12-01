@@ -623,15 +623,29 @@ public partial class MainWindow : Window, IDocumentFileInteraction
 
     private void OnBreakpointsMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (_breakpointsWindow is { IsVisible: true })
+        if (_breakpointsWindow is { IsVisible: true } existing)
         {
-            _breakpointsWindow.Activate();
+            if (IsActive && !existing.IsActive)
+            {
+                existing.Activate();
+            }
             return;
         }
 
-        _breakpointsWindow = new BreakpointsWindow { DataContext = DataContext };
-        _breakpointsWindow.Closed += (_, _) => _breakpointsWindow = null;
-        _breakpointsWindow.Show(this);
+        var requestActivation = IsActive;
+        var manager = new BreakpointsWindow { DataContext = DataContext, ShowActivated = requestActivation };
+        _breakpointsWindow = manager;
+        manager.Closed += (_, _) => _breakpointsWindow = null;
+        manager.Show(this);
+        if (requestActivation && manager.IsVisible)
+        {
+            // Some window managers map an owned modeless window without giving it keyboard focus.
+            if (!manager.IsActive)
+            {
+                manager.Activate();
+            }
+            manager.FocusInitialFilter();
+        }
     }
 
     private void OnLocalRunspacesMenuItemClick(object? sender, RoutedEventArgs e)
