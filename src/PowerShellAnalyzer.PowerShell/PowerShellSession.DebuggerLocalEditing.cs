@@ -68,7 +68,7 @@ public sealed partial class PowerShellSession
     private DebuggerLocalEditResult SetDebuggerLocalWhileStopped(DebugStopInfo stop, DebugVariableInfo local, object value)
     {
         if (!TryClaimInspectorStop(stop) || _currentDebugStopInfo is not { ActiveFrameIndex: 0 } snapshot ||
-            _debuggerLocalEditSlots?.TryGetValue(local, out var variable) != true ||
+            _debuggerLocalEditSlots is not { } slots || !slots.TryGetValue(local, out var variable) ||
             _runspace.Debugger.GetCallStack().FirstOrDefault() is not { InvocationInfo.MyCommand: FunctionInfo } currentFrame)
         {
             return RetiredLocalEdit;
