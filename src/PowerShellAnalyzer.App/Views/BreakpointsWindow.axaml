@@ -104,6 +104,7 @@
     <DataGrid Grid.Row="3" x:Name="BreakpointGrid"
               Classes="compact-grid"
               AutomationProperties.Name="Runspace breakpoints"
+              AutomationProperties.HelpText="Press Shift+F10 on a bound workspace line to open breakpoint actions."
               AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
               CanUserSortColumns="True" Sorting="OnBreakpointSorting" RowHeight="36">
       <DataGrid.Columns>
@@ -184,6 +185,17 @@
         <Button x:Name="RemoveBreakpointButton" Classes="workbench" Content="Remove"
                 Command="{Binding RemoveBreakpointCommand}"
                 CommandParameter="{Binding #BreakpointGrid.SelectedItem}"/>
+        <Button x:Name="BreakpointMoreActions" Classes="workbench icon" Width="24"
+                AutomationProperties.Name="Breakpoint actions" ToolTip.Tip="Breakpoint actions (Shift+F10 from the list)"
+                IsEnabled="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanVerifyPrivateSource, FallbackValue=False}">
+          <PathIcon Width="12" Height="8" Data="M0,3 H2 V5 H0 Z M5,3 H7 V5 H5 Z M10,3 H12 V5 H10 Z"/>
+          <Button.Flyout>
+            <MenuFlyout Placement="TopEdgeAlignedRight" Opening="OnBreakpointActionsOpening" Closed="OnBreakpointActionsClosed">
+              <MenuItem x:Name="VerifyPrivateSourceMenuItem" Header="Verify for Private Debugging"
+                        Click="OnVerifyPrivateSourceClick"/>
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
     </StackPanel>
     <StackPanel Grid.Row="5" Spacing="4">
       <TextBlock x:Name="BreakpointOperationStatus" FontSize="11" Foreground="#B8CDE1" TextWrapping="Wrap"

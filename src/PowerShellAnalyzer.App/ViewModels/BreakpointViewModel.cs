@@ -54,6 +54,7 @@ public sealed class BreakpointViewModel : ViewModelBase
     public string Location => IsUnbound ? "Unbound" : Column > 0 ? $"{Line}:{Column}" : $"{Line}";
     public bool CanNavigate => Kind == BreakpointKind.Line && !IsUnbound && Line > 0;
     public bool CanRebindSource => Kind == BreakpointKind.Line && IsUnbound && _isWorkspaceOwned;
+    public bool CanVerifyPrivateSource => CanNavigate && Column == 0 && !IsPending && _isWorkspaceOwned && !_hasCustomAction;
 
     private bool _isPending;
     public bool IsPending => _isPending;
@@ -112,6 +113,7 @@ public sealed class BreakpointViewModel : ViewModelBase
 
     internal void Update(BreakpointInfo breakpoint, TrackedSourceBreakpoint? tracked = null, bool pending = false)
     {
+        var couldVerifyPrivateSource = CanVerifyPrivateSource;
         var displayPath = tracked?.TargetPath ?? breakpoint.Path;
         var displayLine = tracked is null ? breakpoint.Line : tracked.Anchor.Line ?? 0;
         var unbound = tracked is null ? breakpoint.IsBindingSuppressed : tracked.Anchor.Line is null;
@@ -183,6 +185,10 @@ public sealed class BreakpointViewModel : ViewModelBase
             OnPropertyChanged(nameof(CanEditCondition));
             OnPropertyChanged(nameof(CanEditTracepoint));
             OnPropertyChanged(nameof(TracepointActionHelp));
+        }
+        if (couldVerifyPrivateSource != CanVerifyPrivateSource)
+        {
+            OnPropertyChanged(nameof(CanVerifyPrivateSource));
         }
     }
 

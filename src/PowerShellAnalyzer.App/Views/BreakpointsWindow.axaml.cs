@@ -14,6 +14,7 @@ public partial class BreakpointsWindow : Window
     {
         InitializeComponent();
         ConfigureBreakpointFilter();
+        ConfigurePrivateSourceVerification();
     }
 
     private void OnBreakpointKindChanged(object? sender, SelectionChangedEventArgs e)

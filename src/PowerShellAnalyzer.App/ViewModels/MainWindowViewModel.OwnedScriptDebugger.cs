@@ -46,9 +46,7 @@ public sealed partial class MainWindowViewModel
         }
 
         if (SelectedDocument is not { IsDirty: false, SourcePath: { } path } document ||
-            !Path.IsPathFullyQualified(path) ||
-            !string.Equals(Path.GetExtension(path), ".ps1", StringComparison.OrdinalIgnoreCase) ||
-            (OperatingSystem.IsWindows() && path.StartsWith(@"\\", StringComparison.Ordinal)) ||
+            !IsPrivateSourcePath(path) ||
             !string.Equals(document.Text, document.LastSavedText, StringComparison.Ordinal))
         {
             StatusText = "Open a clean, saved local .ps1 file to start the Owned Script Debugger.";
