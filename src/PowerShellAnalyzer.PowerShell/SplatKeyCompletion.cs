@@ -7,6 +7,15 @@ namespace PowerShellAnalyzer.PowerShell;
 internal static class SplatKeyCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+    private static readonly Parameter[] CommonBindings =
+    [
+        Common("Verbose", "vb", isSwitch: true), Common("Debug", "db", isSwitch: true),
+        Common("ErrorAction", "ea"), Common("ErrorVariable", "ev"),
+        Common("WarningAction", "wa"), Common("WarningVariable", "wv"),
+        Common("InformationAction", "infa"), Common("InformationVariable", "iv"),
+        Common("ProgressAction", "proga"), Common("OutBuffer", "ob"),
+        Common("OutVariable", "ov"), Common("PipelineVariable", "pv")
+    ];
 
     public static CompletionItem[] CompleteIfMissing(string source, int caret, CompletionItem[] baseline,
         Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken,
@@ -31,7 +40,7 @@ internal static class SplatKeyCompletion
         var quoted = start > 0 && source[start - 1] is '\'' or '"';
         var quoteWidth = quoted ? 1 : 0;
         if (start == caret || start == 0 || end == source.Length ||
-            (quoted ? source[start - 1] != source[end] : hasLiveCommand is null) ||
+            (quoted && source[start - 1] != source[end]) ||
             !source.AsSpan(0, start).Contains("@{", StringComparison.Ordinal) ||
             !source.AsSpan(end).Contains('@') ||
             source.AsSpan(end + quoteWidth).TrimStart() is not ['=' or '}', ..])
@@ -81,10 +90,11 @@ internal static class SplatKeyCompletion
         }
         else
         {
-            // Preserve the existing loaded-command fallback for quoted keys in an unnamed body.
-            if (!quoted || target.Block is not { Unnamed: true, Parent: ScriptBlockAst scope } ||
+            // Leave the SDK's existing bare, splat-only path alone.
+            if ((!quoted && !target.HasNamedArguments) || target.Block is not { Unnamed: true, Parent: ScriptBlockAst scope } ||
                 !ReferenceEquals(scope.EndBlock, target.Block) ||
-                scope.Parent is not (null or FunctionDefinitionAst { IsFilter: false, IsWorkflow: false }))
+                scope.Parent is not (null or FunctionDefinitionAst { IsFilter: false, IsWorkflow: false }) ||
+                target.HasNamedArguments && FindStableScope(script, target.Command, EditorDraftScope.FindScopeNodes(script), tokens, errors) is null)
             {
                 return baseline;
             }
@@ -101,18 +111,21 @@ internal static class SplatKeyCompletion
         var bound = new HashSet<string>(Names);
         foreach (var spelling in otherKeys)
         {
-            var matches = sets.SelectMany(static set => set)
-                .Where(parameter => Names.Equals(parameter.Name, spelling) || parameter.Aliases.Contains(spelling, Names))
-                .Select(static parameter => parameter.Name).Distinct(Names).Take(2).ToArray();
-            if (matches is not [var canonicalName] || !bound.Add(canonicalName))
+            if (FindExactParameter(sets, spelling) is not { } canonical || !bound.Add(canonical.Name))
             {
                 return baseline;
             }
         }
+        if (!TryReadNamedArguments(target, sets, out var explicitArguments))
+        {
+            return baseline;
+        }
+        // Explicit names override a splat entry, even when one spelling is an alias.
+        bound.UnionWith(explicitArguments);
 
         var prefix = source[start..caret];
         return sets.Where(set => bound.All(name => set.Any(parameter => Names.Equals(parameter.Name, name))))
-            .SelectMany(static set => set).Select(static parameter => parameter.Name)
+            .SelectMany(static set => set).Where(static parameter => !parameter.BindingOnly).Select(static parameter => parameter.Name)
             .Where(name => !bound.Contains(name) && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
                 CommandSignatureContext.IsBareName(name))
             .Distinct(Names).Order(Names)
@@ -128,9 +141,7 @@ internal static class SplatKeyCompletion
         }
 
         var nodes = EditorDraftScope.FindScopeNodes(script).ToArray();
-        if (EditorDraftScope.Find(script, target.Command, nodes, tokens, errors) is not { HasPrecedingDotInvocation: false } scope ||
-            script.Find(node => scope.MayRunBeforeCall(node) && EditorDraftScope.ChangesCommandBindings(node),
-                searchNestedScriptBlocks: true) is not null)
+        if (FindStableScope(script, target.Command, nodes, tokens, errors) is not { } scope)
         {
             return null;
         }
@@ -140,6 +151,12 @@ internal static class SplatKeyCompletion
         return declarations is [var match] && scope.IsVerifiedDeclaration(match, CommandSignatureContext.GetFunctionNameToken(match, tokens))
             ? match : null;
     }
+
+    private static EditorDraftScope? FindStableScope(ScriptBlockAst script, CommandAst command, IEnumerable<Ast> nodes,
+        Token[] tokens, ParseError[] errors) =>
+        EditorDraftScope.Find(script, command, nodes, tokens, errors) is { HasPrecedingDotInvocation: false } scope &&
+        script.Find(node => scope.MayRunBeforeCall(node) && EditorDraftScope.ChangesCommandBindings(node),
+            searchNestedScriptBlocks: true) is null ? scope : null;
 
     private static SplatTarget? FindSplatTarget(HashtableAst table)
     {
@@ -157,10 +174,12 @@ internal static class SplatKeyCompletion
             block.Statements[index + 1] is not PipelineAst { PipelineElements: [CommandAst command, ..] } ||
             command.InvocationOperator is not (TokenKind.Unknown or TokenKind.Ampersand) ||
             command.Redirections.Count != 0 ||
-            command.CommandElements is not [StringConstantExpressionAst name,
-                VariableExpressionAst { Splatted: true, VariablePath.IsUnqualified: true } splat] ||
+            command.CommandElements is not [StringConstantExpressionAst name, ..] ||
             !IsLiteralName(name) || !CommandSignatureContext.IsCommandName(name.Value) ||
-            !Names.Equals(variable.VariablePath.UserPath, splat.VariablePath.UserPath))
+            command.CommandElements.Skip(1).OfType<VariableExpressionAst>().Where(static item => item.Splatted).Take(2).ToArray()
+                is not [VariableExpressionAst { VariablePath.IsUnqualified: true } splat] ||
+            !Names.Equals(variable.VariablePath.UserPath, splat.VariablePath.UserPath) ||
+            command.CommandElements.Skip(1).Any(element => !ReferenceEquals(element, splat) && !IsSupportedCallElement(element)))
         {
             return null;
         }
@@ -171,7 +190,56 @@ internal static class SplatKeyCompletion
                 !ReferenceEquals(reference, variable) && !ReferenceEquals(reference, splat) &&
                 Names.Equals(reference.VariablePath.UserPath[(reference.VariablePath.UserPath.LastIndexOf(':') + 1)..],
                     variable.VariablePath.UserPath), searchNestedScriptBlocks: true) is null
-            ? new(block, command, name.Value) : null;
+            ? new(block, command, name.Value, splat) : null;
+    }
+
+    private static bool IsSupportedCallElement(CommandElementAst element)
+    {
+        if (element is not CommandParameterAst parameter)
+        {
+            return element is ExpressionAst value && IsArgumentValue(value);
+        }
+        var spelling = "-" + parameter.ParameterName;
+        return CommandSignatureContext.IsBareName(parameter.ParameterName) && (parameter.Argument is { } attached
+            ? parameter.Extent.Text.StartsWith(spelling + ":", StringComparison.Ordinal) && IsArgumentValue(attached)
+            : parameter.Extent.Text == spelling);
+    }
+
+    private static bool IsArgumentValue(ExpressionAst value) => value is ArrayLiteralAst array
+        ? array.Elements.All(IsScalarArgument) : IsScalarArgument(value);
+
+    private static bool IsScalarArgument(ExpressionAst value) =>
+        value is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" } &&
+        value is (ConstantExpressionAst or VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true });
+
+    private static Parameter? FindExactParameter(Parameter[][] sets, string spelling) => sets.SelectMany(static set => set)
+        .Where(parameter => Names.Equals(parameter.Name, spelling) || parameter.Aliases.Contains(spelling, Names))
+        .DistinctBy(static parameter => parameter.Name, Names).Take(2).ToArray() is [var match] ? match : null;
+
+    private static bool TryReadNamedArguments(SplatTarget target, Parameter[][] sets, out HashSet<string> named)
+    {
+        named = new(Names);
+        var elements = target.Command.CommandElements;
+        for (var index = 1; index < elements.Count; index++)
+        {
+            if (ReferenceEquals(elements[index], target.Splat))
+            {
+                continue;
+            }
+            if (elements[index] is not CommandParameterAst parameter ||
+                FindExactParameter(sets, parameter.ParameterName) is not { } canonical || !named.Add(canonical.Name))
+            {
+                return false;
+            }
+
+            if (parameter.Argument is null && !canonical.IsSwitch &&
+                (++index == elements.Count || elements[index] is not ExpressionAst value || !IsArgumentValue(value)))
+            {
+                // Don't treat the splat itself, a switch's trailing value, or a positional argument as a value of a named flag.
+                return false;
+            }
+        }
+        return true;
     }
 
     private static bool IsLiteralName(StringConstantExpressionAst name) => name.StringConstantType switch
@@ -218,7 +286,8 @@ internal static class SplatKeyCompletion
         if (command is CmdletInfo cmdlet && SignatureMetadataSafety.IsBuiltInCmdlet(cmdlet))
         {
             return cmdlet.ParameterSets.Select(set => set.Parameters.Where(static parameter => !parameter.IsDynamic)
-                .Select(static parameter => new Parameter(parameter.Name, parameter.Aliases)).ToArray()).ToArray();
+                .Select(static parameter => new Parameter(parameter.Name, parameter.Aliases,
+                    parameter.ParameterType == typeof(SwitchParameter))).ToArray()).ToArray();
         }
 
         // For loaded functions read declaration source, not SDK binding metadata:
@@ -234,10 +303,18 @@ internal static class SplatKeyCompletion
     }
 
     private static Parameter[][] ReadDeclaredSets(DraftFunctionSignature signature) => signature.Sets.Select(set =>
-        set.Parameters.Select(parameter => new Parameter(parameter.Name, signature.Aliases[parameter.Name])).ToArray()).ToArray();
+        set.Parameters.Select(parameter => new Parameter(parameter.Name, signature.Aliases[parameter.Name],
+                signature.IsSwitchParameter(parameter.Name)))
+            .Concat(signature.IsAdvanced ? CommonBindings.Where(parameter => Cmdlet.CommonParameters.Contains(parameter.Name)) : [])
+            .ToArray()).ToArray();
+
+    private static Parameter Common(string name, string alias, bool isSwitch = false) => new(name, [alias], isSwitch, BindingOnly: true);
 
     private static bool IsNameCharacter(char ch) => char.IsLetterOrDigit(ch) || ch is '_' or '-';
 
-    private sealed record Parameter(string Name, IReadOnlyList<string> Aliases);
-    private sealed record SplatTarget(NamedBlockAst Block, CommandAst Command, string Name);
+    private sealed record Parameter(string Name, IReadOnlyList<string> Aliases, bool IsSwitch, bool BindingOnly = false);
+    private sealed record SplatTarget(NamedBlockAst Block, CommandAst Command, string Name, VariableExpressionAst Splat)
+    {
+        public bool HasNamedArguments => Command.CommandElements.Count > 2;
+    }
 }

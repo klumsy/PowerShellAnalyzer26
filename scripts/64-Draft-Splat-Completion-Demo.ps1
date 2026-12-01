@@ -1,5 +1,6 @@
 # Before running, put the caret after Out in 'OutputColor' and press Ctrl+Space.
-# Dock is an alias for Station, so only the ByStation set's OutputColor matches.
+# The explicit -Dock argument is an alias for Station, so only ByStation's
+# OutputColor matches. OutputFormat belongs to the other parameter set.
 # Press Tab to accept the key without changing its quotes or value.
 function Get-DockBriefing {
     [CmdletBinding()]
@@ -18,5 +19,5 @@ function Get-DockBriefing {
     }
 }
 
-$briefing = @{ Dock = 'North Quay'; 'OutputColor' = 'Amber' }
-Get-DockBriefing @briefing
+$briefing = @{ 'OutputColor' = 'Amber' }
+Get-DockBriefing -Dock 'North Quay' @briefing -Verbose

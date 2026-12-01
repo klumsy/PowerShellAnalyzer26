@@ -121,7 +121,11 @@ public sealed class QuotedSplatCompletionTests
     [AvaloniaTheory]
     [InlineData("$opts = @{ 'Filt^erTypo' = '*' }; Get-ChildItem @opts | Out-String", "Filter")]
     [InlineData("$opts = @{ Folder = '.'; \"Co^lorTypo\" }; psa-palette @opts # keep", "Color")]
-    public async Task TabCompletesTheQuotedKeyOnBothSurfaces(string marked, string parameter)
+    [InlineData("$opts = @{ 'Filt^erTypo' = '*' }; Get-ChildItem -LiteralPath . @opts -Recurse:$false # keep", "Filter")]
+    [InlineData("$opts = @{ 'Filt^erTypo' = '*' }; Get-ChildItem -LiteralPath 'a','b' @opts", "Filter")]
+    [InlineData("$opts = @{ Path = 'from table'; \"Co^lorTypo\" = 'Amber' }; psa-palette @opts -Folder . -Verbose # keep", "Color")]
+    [InlineData("$opts = @{ Co^lorTypo = 'Amber' }; psa-palette -Folder . @opts -Debug:$false", "Color")]
+    public async Task TabCompletesTheSplatKeyOnBothSurfaces(string marked, string parameter)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
@@ -129,9 +133,11 @@ public sealed class QuotedSplatCompletionTests
         await ExecuteFixtureAsync(session, Setup);
         var (source, caret) = Unmark(marked);
 
-        var quote = marked.Contains('"') ? '"' : '\'';
-        var start = source.LastIndexOf(quote, caret - 1) + 1;
-        var end = source.IndexOf(quote, caret);
+        var start = caret;
+        var end = caret;
+        while (char.IsLetter(source[start - 1])) start--;
+        while (char.IsLetter(source[end])) end++;
+        Assert.Empty(NativeRows(session, source, caret));
         var candidate = Assert.Single(await session.CompleteAsync(source, caret, Token));
         Assert.Equal(CompletionKind.ParameterName, candidate.Kind);
         Assert.Equal(parameter, candidate.CompletionText);
@@ -150,9 +156,10 @@ public sealed class QuotedSplatCompletionTests
         RequestCompletion(shell);
         await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
         Assert.Equal([parameter], view.VisibleCompletionItems);
-        if (parameter == "Color")
+        if (parameter == "Color" && source.Contains('"'))
         {
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-quoted-splat-key.png", shell.ContentRoot)));
+            var screenshot = source.Contains("-Folder", StringComparison.Ordinal) ? "editor-mixed-splat-key.png" : "editor-quoted-splat-key.png";
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, screenshot, shell.ContentRoot)));
         }
         AcceptTab(shell);
         Assert.Equal(expected, doc.Text);
@@ -173,6 +180,62 @@ public sealed class QuotedSplatCompletionTests
         Assert.Equal(expectedCaret, command.CaretIndex);
         Assert.False(popup.IsOpen);
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [Theory]
+    [InlineData("$opts = @{ 'Co^lorTypo' = 'Amber' }; Invoke-DraftPalette -Folder '.' @opts -Verbose", "Color")]
+    [InlineData("$opts = @{ Co^llecTypo = 'Amber' }; Invoke-DraftPalette @opts -Name:'station' -ea Stop", "Collection")]
+    [InlineData("$opts = @{ Folder = 'table'; 'Co^lorTypo' = 'Amber' }; Invoke-DraftPalette -Path '.' @opts", "Color")]
+    public async Task ExplicitNamedArgumentsNarrowDraftSplatWithoutLoadingIt(string marked, string expected)
+    {
+        await using var session = new PowerShellSession("mixed-draft-splat");
+        var (source, caret) = Unmark(Draft + "\n" + marked);
+        Assert.Empty(NativeRows(session, source, caret));
+        var item = Assert.Single(await session.CompleteEditorAsync(source, caret, Token));
+        Assert.Equal(expected, item.CompletionText);
+        Assert.Equal(caret - 2, item.ReplacementIndex);
+        Assert.Empty(await session.CompleteAsync(source, caret, Token));
+        Assert.Null(session.NativeRunspace.SessionStateProxy.GetVariable("opts"));
+    }
+
+    [Theory]
+    [InlineData("@opts 'positional'")]
+    [InlineData("@opts -Co 'abbreviation'")]
+    [InlineData("@opts -Path . -Folder .")]
+    [InlineData("@opts -Path . -Name station")]
+    [InlineData("@opts -Path . -Verbose $false")]
+    [InlineData("-Path @opts '.'")]
+    [InlineData("@opts @other -Path .")]
+    [InlineData("@opts -Path $(throw 'not a literal')")]
+    [InlineData("@opts -Path . -- stop")]
+    public async Task UnsafeOrAmbiguousMixedCallsDoNotAddRows(string arguments)
+    {
+        await using var session = new PowerShellSession("mixed-splat-guard");
+        await ExecuteFixtureAsync(session, Setup);
+        var (source, caret) = Unmark("$opts = @{ 'Co^lorTypo' = 'Amber' }; psa-palette " + arguments);
+        var native = NativeRows(session, source, caret);
+        Assert.Equal(native, await session.CompleteAsync(source, caret, Token));
+        Assert.Equal(native, await session.CompleteEditorAsync(source, caret, Token));
+    }
+
+    [Theory]
+    [InlineData("Set-Alias psa-palette Write-Output;")]
+    [InlineData(". './potential-shadow.ps1';")]
+    public void MixedLoadedSplatDoesNotResolveThroughEarlierBindingChanges(string preamble)
+    {
+        var (source, caret) = Unmark(preamble + " $opts = @{ 'Co^lorTypo' = 'Amber' }; psa-palette @opts -Path .");
+        Assert.Empty(SplatKeyCompletion.CompleteIfMissing(source, caret, [],
+            (_, _) => throw new InvalidOperationException("The binding guard must run before loaded lookup."), Token));
+    }
+
+    [Fact]
+    public async Task MixedSplatDoesNotSuggestAKeyThatAnExplicitArgumentAlreadySupplies()
+    {
+        await using var session = new PowerShellSession("mixed-splat-used");
+        await ExecuteFixtureAsync(session, Setup);
+        var (source, caret) = Unmark("$opts = @{ 'Co^lorTypo' = 'Amber' }; psa-palette @opts -Path . -Color Blue");
+        Assert.Empty(NativeRows(session, source, caret));
+        Assert.Empty(await session.CompleteEditorAsync(source, caret, Token));
     }
 
     [Fact]
