@@ -1513,20 +1513,7 @@
       <Border x:Name="OutputPropertiesPane" Grid.Column="2" Margin="0,4,0,4"
               BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderMidBrush}"
               Background="#0D1117" CornerRadius="6" ClipToBounds="True" IsVisible="False">
-        <Grid RowDefinitions="Auto,*">
-          <Border Background="{DynamicResource ThemeControlLowBrush}" Padding="7,2,4,2"
-                  BorderBrush="{DynamicResource ThemeBorderLowBrush}" BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-              <TextBlock Text="Properties" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
-              <Button x:Name="HideOutputPropertiesButton" Grid.Column="1" Classes="workbench compact" Padding="5,2"
-                      Command="{Binding TogglePropertyPaneCommand}"
-                      AutomationProperties.Name="Hide output Properties" ToolTip.Tip="Hide output Properties (F4)">
-                <PathIcon Width="9" Height="9" Data="M1,5 H8 V6 H1 Z"/>
-              </Button>
-            </Grid>
-          </Border>
-          <Grid x:Name="OutputPropertiesHost" Grid.Row="1"/>
-        </Grid>
+        <Grid x:Name="OutputPropertiesHost"/>
       </Border>
     </Grid>
 

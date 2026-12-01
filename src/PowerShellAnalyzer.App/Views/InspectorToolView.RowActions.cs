@@ -1,0 +1,286 @@
+using System.ComponentModel;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class InspectorToolView
+{
+    private Flyout _rowValueFlyout = null!;
+    private Control _rowValueContent = null!;
+    private TextBox _rowValueText = null!;
+    private InspectorRowAction? _rowAction;
+
+    private void ConfigureInspectorRowActions()
+    {
+        _rowValueFlyout = (Flyout)Resources["InspectorRowValueFlyout"]!;
+        _rowValueContent = (Control)_rowValueFlyout.Content!;
+        _rowValueText = _rowValueContent.GetLogicalDescendants().OfType<TextBox>().Single();
+        _rowValueContent.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None })
+            {
+                e.Handled = true;
+                CloseInspectorValueAndRestoreFocus();
+            }
+        }, RoutingStrategies.Tunnel);
+        _rowValueFlyout.Opened += (_, _) =>
+        {
+            var action = _rowAction;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (action is not null && _rowValueFlyout.IsOpen && IsCurrentInspectorRowAction(action))
+                {
+                    _rowValueText.Focus(NavigationMethod.Tab);
+                }
+            }, DispatcherPriority.Loaded);
+        };
+        _rowValueFlyout.Closed += (_, _) => CloseInspectorRowActions();
+        DataContextChanged += (_, _) => CloseInspectorRowActions();
+        Configure(InspectorPropertySheetList);
+        Configure(InspectorDetailsTree);
+
+        void Configure(ItemsControl surface)
+        {
+            surface.AddHandler(ContextRequestedEvent, (sender, e) =>
+            {
+                if (e.Source is Control origin && e.TryGetPosition(surface, out _) &&
+                    FindInspectorActionRow(surface, origin, fallbackToSelection: false) is { } row &&
+                    GetInspectorActionAnchor(row) is { } anchor && e.TryGetPosition(anchor, out var point) &&
+                    new Rect(anchor.Bounds.Size).Contains(point))
+                {
+                    e.Handled = ShowInspectorRowActions(surface, row, anchor, fromPointer: true);
+                }
+            }, RoutingStrategies.Bubble);
+            surface.AddHandler(KeyDownEvent, (_, e) =>
+            {
+                if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift } or { Key: Key.Apps, KeyModifiers: KeyModifiers.None } &&
+                    e.Source is Control origin && surface.IsKeyboardFocusWithin &&
+                    FindInspectorActionRow(surface, origin, fallbackToSelection: true) is { } row &&
+                    GetInspectorActionAnchor(row) is { } anchor)
+                {
+                    e.Handled = ShowInspectorRowActions(surface, row, anchor, fromPointer: false);
+                }
+            }, RoutingStrategies.Tunnel);
+        }
+    }
+
+    private Control? FindInspectorActionRow(ItemsControl surface, Control origin, bool fallbackToSelection)
+    {
+        if (ReferenceEquals(surface, InspectorPropertySheetList))
+        {
+            var row = origin as ListBoxItem ?? origin.FindAncestorOfType<ListBoxItem>();
+            return ReferenceEquals(row?.FindAncestorOfType<ListBox>(), surface) ? row :
+                fallbackToSelection && ReferenceEquals(origin, surface) && InspectorPropertySheetList.SelectedItem is { } selection
+                    ? InspectorPropertySheetList.ContainerFromItem(selection) : null;
+        }
+
+        return FindSourceTreeRow(origin) is { } treeRow && ReferenceEquals(treeRow.FindAncestorOfType<TreeView>(), surface)
+            ? treeRow : fallbackToSelection && ReferenceEquals(origin, surface) && InspectorDetailsTree.SelectedItem is { } selected
+                ? surface.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(item => ReferenceEquals(item.DataContext, selected)) : null;
+    }
+
+    private static Control? GetInspectorActionAnchor(Control row) => row is not TreeViewItem ? row :
+        row.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
+            control.Name == "PART_Header" && ReferenceEquals(control.TemplatedParent, row));
+
+    private bool ShowInspectorRowActions(ItemsControl surface, Control row, Control anchor, bool fromPointer)
+    {
+        var isSheet = ReferenceEquals(surface, InspectorPropertySheetList);
+        if (_rowAction is not null || HasActiveInspectorEdit || anchor.ContextMenu is not null ||
+            DataContext is not MainWindowViewModel owner ||
+            (isSheet ? GetCurrentPropertySheetRunspace() : GetCurrentInspectorTreeRunspace()) is not
+                { CurrentInspectorSnapshot: { } snapshot, InspectedTarget: { } target } runspace ||
+            surface.ItemsSource is not { } projection || TopLevel.GetTopLevel(this) is not { } topLevel ||
+            row.DataContext is not INotifyPropertyChanged item)
+        {
+            return false;
+        }
+
+        var capture = item switch
+        {
+            PropertyEntryViewModel entry when isSheet && runspace.InspectorEntries.Contains(entry) =>
+                new InspectorRowCapture(entry.Name, entry.CapturedPath, entry.TypeName, entry.DisplayValue),
+            PropertyNodeViewModel { CapturedPath: { } path, IsCollectionPage: false } node when !isSheet =>
+                new InspectorRowCapture(node.Name, path, node.TypeName, node.DisplayValue),
+            _ => null,
+        };
+        if (capture is null)
+        {
+            return false;
+        }
+
+        var menu = new ContextMenu { Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom };
+        var origin = topLevel.FocusManager?.GetFocusedElement() as Control;
+        var action = new InspectorRowAction(owner, runspace, snapshot, target, projection, item, capture, surface, row, anchor, topLevel,
+            origin, menu, runspace.SelectedInspectorEntry, runspace.SelectedPropertyNode, runspace.InspectorSelectionSource);
+        _rowAction = action;
+        if (!IsCurrentInspectorRowAction(action))
+        {
+            _rowAction = null;
+            return false;
+        }
+
+        var view = new MenuItem { Header = "View Captured Value", StaysOpenOnClick = true };
+        view.Click += (_, _) => BeginInspectorValueHandoff(action);
+        menu.Items.Add(view);
+        menu.Items.Add(new Separator());
+        AddCopy("Copy Value", capture.Value);
+        AddCopy("Copy Path", capture.Path);
+        AddCopy("Copy Name", capture.Name);
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(anchor.ContextMenu, menu))
+            {
+                anchor.ClearValue(ContextMenuProperty);
+            }
+            if (ReferenceEquals(_rowAction, action) && !action.OpeningValue)
+            {
+                CloseInspectorRowActions();
+            }
+        };
+        owner.PropertyChanged += ValidateInspectorRowAction;
+        runspace.PropertyChanged += ValidateInspectorRowAction;
+        item.PropertyChanged += ValidateInspectorRowAction;
+        row.DataContextChanged += OnInspectorActionRowRebound;
+        row.DetachedFromVisualTree += OnInspectorActionRowDetached;
+        anchor.ContextMenu = menu;
+        menu.Open(anchor);
+        if (menu.IsOpen)
+        {
+            return true;
+        }
+        CloseInspectorRowActions();
+        return false;
+
+        void AddCopy(string header, string text)
+        {
+            var option = new MenuItem { Header = header, StaysOpenOnClick = true };
+            option.Click += async (_, _) =>
+            {
+                if (menu.IsOpen && IsCurrentInspectorRowAction(action))
+                {
+                    var copy = CopyPropertyTextAsync(text);
+                    menu.Close();
+                    await copy;
+                }
+            };
+            menu.Items.Add(option);
+        }
+    }
+
+    private bool HasActiveInspectorEdit => _edit?.Entry is { IsEditing: true } or { IsCommitting: true };
+
+    private bool IsCurrentInspectorRowAction(InspectorRowAction action) =>
+        ReferenceEquals(_rowAction, action) && ReferenceEquals(DataContext, action.Owner) && !HasActiveInspectorEdit &&
+        ReferenceEquals(action.Owner.SelectedRunspace, action.Runspace) &&
+        ReferenceEquals(action.Runspace.InspectedTarget, action.Target) && ReferenceEquals(action.Runspace.SelectedInspectorTarget, action.Target) &&
+        ReferenceEquals(action.Runspace.CurrentInspectorSnapshot, action.Snapshot) && ReferenceEquals(action.Surface.ItemsSource, action.Projection) &&
+        ReferenceEquals(action.Runspace.SelectedInspectorEntry, action.SheetSelection) &&
+        ReferenceEquals(action.Runspace.SelectedPropertyNode, action.TreeSelection) && action.Runspace.InspectorSelectionSource == action.SelectionSource &&
+        action.Anchor.IsEffectivelyVisible && ReferenceEquals(TopLevel.GetTopLevel(action.Anchor), action.TopLevel) &&
+        ReferenceEquals(action.Row.DataContext, action.Item) &&
+        (action.Item is not PropertyEntryViewModel entry || entry.DisplayValue == action.Capture.Value);
+
+    private void BeginInspectorValueHandoff(InspectorRowAction action)
+    {
+        if (!action.Menu.IsOpen || !IsCurrentInspectorRowAction(action))
+        {
+            return;
+        }
+
+        action.OpeningValue = true;
+        action.Menu.Close();
+        Dispatcher.UIThread.Post(() =>
+        {
+            var focus = action.TopLevel.FocusManager?.GetFocusedElement();
+            if (IsCurrentInspectorRowAction(action) &&
+                (focus is null or TopLevel || ReferenceEquals(focus, action.Origin) || action.Surface.IsKeyboardFocusWithin))
+            {
+                _rowValueContent.DataContext = action.Capture;
+                _rowValueText.CaretIndex = 0;
+                _rowValueFlyout.ShowAt(action.Anchor);
+                if (_rowValueFlyout.IsOpen)
+                {
+                    return;
+                }
+            }
+            if (ReferenceEquals(_rowAction, action))
+            {
+                CloseInspectorRowActions();
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private void ValidateInspectorRowAction(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_rowAction is { } action && !IsCurrentInspectorRowAction(action))
+        {
+            CloseInspectorRowActions();
+        }
+    }
+
+    private void OnInspectorActionRowRebound(object? sender, EventArgs e) => CloseInspectorRowActions();
+    private void OnInspectorActionRowDetached(object? sender, VisualTreeAttachmentEventArgs e) => CloseInspectorRowActions();
+
+    private void CloseInspectorRowActions()
+    {
+        if (_rowAction is not { } action)
+        {
+            return;
+        }
+        _rowAction = null;
+        action.Owner.PropertyChanged -= ValidateInspectorRowAction;
+        action.Runspace.PropertyChanged -= ValidateInspectorRowAction;
+        action.Item.PropertyChanged -= ValidateInspectorRowAction;
+        action.Row.DataContextChanged -= OnInspectorActionRowRebound;
+        action.Row.DetachedFromVisualTree -= OnInspectorActionRowDetached;
+        action.Menu.Close();
+        if (ReferenceEquals(action.Anchor.ContextMenu, action.Menu))
+        {
+            action.Anchor.ClearValue(ContextMenuProperty);
+        }
+        _rowValueFlyout.Hide();
+        _rowValueContent.DataContext = null;
+    }
+
+    private void CloseInspectorValueAndRestoreFocus()
+    {
+        var action = _rowAction;
+        var restore = action is not null && IsCurrentInspectorRowAction(action);
+        CloseInspectorRowActions();
+        if (restore && action?.Origin is { } origin && ReferenceEquals(action.Owner.SelectedRunspace, action.Runspace) &&
+            origin.IsEffectivelyVisible && ReferenceEquals(TopLevel.GetTopLevel(origin), action.TopLevel) &&
+            (action.TopLevel.FocusManager?.GetFocusedElement() is null or TopLevel || action.Row.IsKeyboardFocusWithin))
+        {
+            origin.Focus(NavigationMethod.Tab);
+        }
+    }
+
+    private async void OnInspectorCopyFullValueClick(object? sender, RoutedEventArgs e)
+    {
+        if (_rowValueFlyout.IsOpen && _rowAction is { } action && IsCurrentInspectorRowAction(action))
+        {
+            await CopyPropertyTextAsync(action.Capture.Value);
+        }
+    }
+
+    private void OnInspectorCloseFullValueClick(object? sender, RoutedEventArgs e) => CloseInspectorValueAndRestoreFocus();
+
+    internal sealed record InspectorRowCapture(string Name, string Path, string Type, string Value);
+
+    private sealed record InspectorRowAction(MainWindowViewModel Owner, RunspaceTabViewModel Runspace,
+        ObjectInspectionSnapshot Snapshot, InspectorTargetViewModel Target, object Projection, INotifyPropertyChanged Item,
+        InspectorRowCapture Capture, ItemsControl Surface, Control Row, Control Anchor, TopLevel TopLevel, Control? Origin,
+        ContextMenu Menu, PropertyEntryViewModel? SheetSelection, PropertyNodeViewModel? TreeSelection, InspectorSelectionOrigin SelectionSource)
+    {
+        public bool OpeningValue { get; set; }
+    }
+}

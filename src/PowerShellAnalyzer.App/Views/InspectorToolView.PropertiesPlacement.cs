@@ -13,6 +13,7 @@ public partial class InspectorToolView
         CancelColumnResize();
         CancelDetailsResize();
         CancelActiveEdit();
+        CloseInspectorRowActions();
         InspectorTargetPicker.IsDropDownOpen = false;
         return hadFocus;
     }

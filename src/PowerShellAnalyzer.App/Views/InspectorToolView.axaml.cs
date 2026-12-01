@@ -36,6 +36,7 @@ public partial class InspectorToolView : UserControl
         InitializeComponent();
         ConfigureDetailsSizing();
         ConfigureInspectorSelection();
+        ConfigureInspectorRowActions();
         InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
         InspectorDetailsTree.AddHandler(KeyDownEvent, OnInspectorTreeCopyKeyDown, RoutingStrategies.Tunnel);
         InspectorPropertyFilter.AddHandler(KeyDownEvent, OnInspectorFilterKeyDown, RoutingStrategies.Tunnel);
@@ -45,6 +46,7 @@ public partial class InspectorToolView : UserControl
             CancelColumnResize();
             CancelDetailsResize();
             CancelActiveEdit();
+            CloseInspectorRowActions();
             _retireInspectorCollection?.Invoke();
         };
     }

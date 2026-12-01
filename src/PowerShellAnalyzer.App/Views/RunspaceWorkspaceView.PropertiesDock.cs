@@ -30,7 +30,6 @@ public partial class RunspaceWorkspaceView
     {
         DockPropertiesButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
         OutputPropertiesVisibilityButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
-        HideOutputPropertiesButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
         CloseCompactOutputPropertiesButton.AddHandler(PointerPressedEvent, OnPropertiesLayoutPointerPressed, RoutingStrategies.Tunnel);
         var column = OutputDockGrid.ColumnDefinitions[2];
         RunspaceTabViewModel? dragOwner = null;
@@ -143,7 +142,7 @@ public partial class RunspaceWorkspaceView
         if (!show && OutputPropertiesPane.IsVisible)
         {
             var inspectorHadFocus = _dockedPropertiesView?.PrepareForLayoutChange() == true;
-            if (inspectorHadFocus || OutputPropertiesSplitter.IsFocused || HideOutputPropertiesButton.IsFocused)
+            if (inspectorHadFocus || OutputPropertiesSplitter.IsFocused)
             {
                 if (docked)
                 {
