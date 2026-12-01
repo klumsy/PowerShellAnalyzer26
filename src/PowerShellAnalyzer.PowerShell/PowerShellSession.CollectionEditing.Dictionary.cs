@@ -94,7 +94,7 @@ public sealed partial class PowerShellSession
         ReferenceEquals(comparer, StringComparer.Ordinal) || ReferenceEquals(comparer, StringComparer.OrdinalIgnoreCase);
 
     // Only exact BCL types reach this metadata read. No formatter or deserialization is run.
-#pragma warning disable SYSLIB0050
+#pragma warning disable SYSLIB0050, SYSLIB0051
     private static bool TryReadLegacyComparer(IDictionary map, out object? comparer)
     {
         comparer = null;
@@ -150,7 +150,7 @@ public sealed partial class PowerShellSession
             Monitor.Exit(map);
         }
     }
-#pragma warning restore SYSLIB0050
+#pragma warning restore SYSLIB0050, SYSLIB0051
 
     private static IDictionary BuildReplacementDictionary(object original, CollectionEditState state,
         IReadOnlyList<object?> values)
