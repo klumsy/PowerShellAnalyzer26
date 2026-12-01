@@ -119,6 +119,17 @@ public partial class RunspaceWorkspaceView
         var fit = new MenuItem { Header = "Fit to Captured Values", StaysOpenOnClick = true };
         var fitAll = new MenuItem { Header = "Fit Visible Columns", StaysOpenOnClick = true };
         var resetWidths = new MenuItem { Header = "Reset Visible Column Widths", StaysOpenOnClick = true };
+        var chooseColumns = new MenuItem { Header = "Choose Columns...", IsEnabled = !runspace.IsBusy };
+        chooseColumns.Click += (_, _) =>
+        {
+            if (IsCurrent())
+            {
+                menu.Close();
+                CloseResultsFind(restoreFocus: false);
+                ResultColumnChooserButton.Flyout?.ShowAt(ResultColumnChooserButton);
+            }
+        };
+        menu.Items.Add(chooseColumns);
         menu.Items.Add(fit);
         menu.Items.Add(fitAll);
         menu.Items.Add(resetWidths);

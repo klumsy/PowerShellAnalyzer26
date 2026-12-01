@@ -112,6 +112,26 @@ public sealed partial class RunspaceTabViewModel
         return true;
     }
 
+    internal bool ApplyGroupedResultColumnVisibility(IReadOnlySet<string> shown)
+    {
+        var current = VisibleResultColumns.ToHashSet(StringComparer.Ordinal);
+        if (shown.Count == 0 || !shown.IsSubsetOf(current) || shown.SetEquals(GetDisplayedGroupedResultColumns()))
+        {
+            return false;
+        }
+
+        // Update this schema only. Preferences for columns absent from this capture survive.
+        _hiddenGroupedResultColumns.RemoveWhere(current.Contains);
+        var hiddenHere = current.Count - shown.Count;
+        while (_hiddenGroupedResultColumns.Count > 0 &&
+            _hiddenGroupedResultColumns.Count + hiddenHere > MaxHiddenResultColumns)
+        {
+            _hiddenGroupedResultColumns.Remove(_hiddenGroupedResultColumns.First());
+        }
+        _hiddenGroupedResultColumns.UnionWith(VisibleResultColumns.Where(column => !shown.Contains(column)));
+        return true;
+    }
+
     internal static GridLength DefaultResultColumnWidth(bool hierarchical, int index) =>
         new(hierarchical ? index switch { 0 => 1, 2 => 0.86, _ => 0.64 } : index == 0 ? 1.45 : 1, GridUnitType.Star);
 

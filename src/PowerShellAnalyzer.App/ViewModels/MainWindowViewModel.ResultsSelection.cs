@@ -548,6 +548,17 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    internal bool ApplyGroupedResultColumnVisibility(RunspaceTabViewModel runspace, IReadOnlySet<string> shown)
+    {
+        if (!CanChangeGroupedColumns(runspace) || runspace.IsBusy || !runspace.ApplyGroupedResultColumnVisibility(shown))
+        {
+            return false;
+        }
+
+        RefreshGroupedResultColumns(runspace);
+        return true;
+    }
+
     internal bool MoveGroupedResultColumn(RunspaceTabViewModel runspace, string column, string anchor, bool after)
     {
         if (!CanChangeGroupedColumns(runspace) || !runspace.MoveGroupedResultColumn(column, anchor, after))

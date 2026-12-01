@@ -15,6 +15,7 @@
     <StreamGeometry x:Key="ResultsSortGlyph">M1,2 H9 V3.5 H1 Z M1,6 H7 V7.5 H1 Z M1,10 H5 V11.5 H1 Z M11,2 H12.5 V10.5 L15,8 V10 L11.75,13.25 L8.5,10 V8 L11,10.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsSortKeysGlyph">M2,2 H4 V4 H2 Z M2,7 H4 V9 H2 Z M2,12 H4 V14 H2 Z M6,2 H14 V4 H6 Z M6,7 H14 V9 H6 Z M6,12 H14 V14 H6 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsGroupKeysGlyph">M1,1 H14 V3 H1 Z M2,4 H4 V12 H6 V14 H2 Z M6,6 H14 V8 H6 Z M7,12 H14 V14 H7 Z</StreamGeometry>
+    <StreamGeometry x:Key="ResultsColumnsGlyph">F1 M1,2 H15 V14 H1 Z M2.5,3.5 V12.5 H5 V3.5 Z M6.5,3.5 V12.5 H9.5 V3.5 Z M11,3.5 V12.5 H13.5 V3.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsHierarchyGlyph">M1,1 H6 V5 H1 Z M3,5 H4.5 V8 H10 V6 H15 V10 H10 V9.5 H4.5 V12 H10 V11 H15 V15 H10 V13.5 H3 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsTraceGlyph">M1,7 H4 L6,3 L9,11 L11,7 H15 V9 H12 L8.75,14 L5.75,6.75 L5,9 H1 Z</StreamGeometry>
     <DataTemplate x:Key="ResultsHierarchyIndexCell" x:DataType="vm:HierarchicalResultNodeViewModel">
@@ -878,7 +879,7 @@
               <Panel IsVisible="{Binding !SelectedRunspace.ShowHierarchicalResults}">
                 <TextBlock x:Name="ResultsExplorerSummary" TextWrapping="Wrap" MaxLines="2"
                            Classes="explorer-meta" Text="{Binding SelectedRunspace.ResultSummaryText}"
-                           FontWeight="SemiBold" Margin="2,0" VerticalAlignment="Center"
+                           FontWeight="SemiBold" Margin="2,0,26,0" VerticalAlignment="Center"
                            IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
                   <ToolTip.Tip>
                     <StackPanel Spacing="4" MaxWidth="420">
@@ -890,7 +891,7 @@
                   </ToolTip.Tip>
                 </TextBlock>
                 <TextBlock x:Name="ResultGroupingDragHint" Classes="explorer-meta" FontWeight="SemiBold"
-                           Foreground="#9DD1FF" Margin="2,0" VerticalAlignment="Center" MaxLines="1"
+                           Foreground="#9DD1FF" Margin="2,0,26,0" VerticalAlignment="Center" MaxLines="1"
                            IsHitTestVisible="False" IsVisible="False"/>
                 <TextBlock x:Name="TraceExplorerSummary" Classes="explorer-meta"
                            Text="{Binding SelectedRunspace.TraceSummary}" TextWrapping="Wrap" MaxLines="2"
@@ -943,6 +944,65 @@
             <Border Grid.Row="2" IsVisible="{Binding SelectedRunspace.IsTraceResultsMode}">
               <views:TraceResultsView x:Name="TraceResults" DataContext="{Binding SelectedRunspace}"/>
             </Border>
+            <!-- Keep Tab from the toolbar on the results grid before the summary action. -->
+            <Panel Grid.Row="1" IsVisible="{Binding #ResultsFindSummarySlot.IsVisible}">
+              <Button x:Name="ResultColumnChooserButton" Classes="workbench toolbar"
+                      Width="22" MinHeight="18" Height="18" Margin="0,-3" Padding="4,1"
+                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                      AutomationProperties.Name="Choose result columns"
+                      ToolTip.Tip="Choose visible columns. Search and stage changes before applying."
+                      IsVisible="{Binding SelectedRunspace.ShowGroupedResults}" IsEnabled="{Binding !SelectedRunspace.IsBusy}">
+                <PathIcon Data="{StaticResource ResultsColumnsGlyph}" Width="13" Height="13"/>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedRight" Opening="OnResultColumnsOpening"
+                          Opened="OnResultColumnsOpened" Closed="OnResultColumnsClosed">
+                    <Grid x:Name="ResultColumnChooser" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6"
+                          Width="248" Margin="8" KeyboardNavigation.TabNavigation="Cycle">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Text="Columns" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" x:Name="ResultColumnChooserCount" Classes="explorer-meta"
+                                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                      </Grid>
+                      <TextBox Grid.Row="1" x:Name="ResultColumnChooserFilter" Classes="workbench-input"
+                               MinHeight="24" MaxLength="128" Padding="6,2"
+                               PlaceholderText="Filter column names" AutomationProperties.Name="Filter result columns"
+                               AutomationProperties.HelpText="Down focuses the list. Space toggles the selected column. Ctrl+Enter applies. Escape cancels."
+                               TextChanged="OnResultColumnsFilterChanged"/>
+                      <Panel Grid.Row="2" MinHeight="72">
+                        <ListBox x:Name="ResultColumnChooserList" MaxHeight="154" Classes="compact-list"
+                                 AutomationProperties.Name="Result column visibility"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                          <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                              <Setter Property="Padding" Value="4,0"/>
+                            </Style>
+                          </ListBox.Styles>
+                          <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ResultColumnChoice">
+                              <CheckBox Focusable="False" IsTabStop="False" IsChecked="{Binding Shown, Mode=OneWay}"
+                                        IsEnabled="{Binding CanToggle}" Click="OnResultColumnChoiceClick"
+                                        Height="22" MinHeight="22" Padding="2,0"
+                                        AutomationProperties.Name="{Binding Label}" ToolTip.Tip="{Binding Label}">
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                              </CheckBox>
+                            </DataTemplate>
+                          </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="ResultColumnChooserEmpty" Text="No matching columns" IsVisible="False"
+                                   Classes="explorer-meta" Margin="5,12" HorizontalAlignment="Center"/>
+                      </Panel>
+                      <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                        <Button x:Name="ResultColumnChooserShowAll" Classes="compact" Content="Show all"
+                                Click="OnResultColumnChooserShowAll" ToolTip.Tip="Stage all columns, including filtered-out columns."/>
+                        <Button Grid.Column="1" Classes="compact" Content="Cancel" Click="OnResultColumnChooserCancel"/>
+                        <Button Grid.Column="2" x:Name="ResultColumnChooserApply" Classes="compact" Content="Apply"
+                                Click="OnResultColumnChooserApply" ToolTip.Tip="Apply column visibility (Ctrl+Enter)"/>
+                      </Grid>
+                    </Grid>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+            </Panel>
           </Grid>
         </TabItem>
 
