@@ -5,9 +5,9 @@ namespace PowerShellAnalyzer.Infrastructure;
 
 public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
 {
-    private const int MaxFolders = 512;
-    private const int MaxEntries = 20_000;
-    private const int MaxFiles = 4_000;
+    internal const int MaxFolders = 512;
+    internal const int MaxEntries = 20_000;
+    internal const int MaxFiles = 4_000;
 
     public Task<WorkspaceFileSnapshot> ScanAsync(string root, CancellationToken cancellationToken) =>
         Task.Run(() => Scan(Path.GetFullPath(root), cancellationToken), cancellationToken);
@@ -75,7 +75,7 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
                     }
                     else if (includeFile?.Invoke(entry.Name) != false)
                     {
-                        var relative = Path.GetRelativePath(root, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                        var relative = Path.GetRelativePath(rootFolder.FullName, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
                         files.Add(new WorkspaceFileMatch(entry.FullName, relative));
                     }
                 }
@@ -89,16 +89,28 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
         return new WorkspaceFileSnapshot(files, limitReached, unreadableFolders);
     }
 
-    internal static bool CanOpen(string root, string filePath, CancellationToken cancellationToken)
+    internal static string? GetDescendantRelativePath(string root, string path)
+    {
+        if (!Path.IsPathFullyQualified(path)) return null;
+        var fullPath = Path.GetFullPath(path);
+        var relative = Path.GetRelativePath(root, fullPath);
+        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        // Don't let GetRelativePath fold a case-distinct sibling on a case-sensitive macOS volume.
+        return !Path.IsPathRooted(relative) && segments.Length > 0 && segments[0] is not ("." or "..") &&
+            string.Equals(Path.GetFullPath(relative, root), fullPath,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? relative : null;
+    }
+
+    internal static bool CanOpen(string root, string path, CancellationToken cancellationToken)
     {
         root = Path.TrimEndingDirectorySeparator(root);
-        var relative = Path.GetRelativePath(root, filePath);
-        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        if (Path.IsPathRooted(relative) || segments.Length == 0 || segments[0] is "." or "..")
+        if (GetDescendantRelativePath(root, path) is not { } relative)
         {
             return false;
         }
 
+        var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
         try
         {
             var current = root;
@@ -112,7 +124,7 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
                     return false;
                 }
 
-                if (shouldBeDirectory)
+                if (index < segments.Length)
                 {
                     current = Path.Combine(current, segments[index]);
                 }

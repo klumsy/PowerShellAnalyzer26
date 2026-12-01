@@ -526,6 +526,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             RefreshSourceNavigationState();
             StopDocumentParsing();
             RefreshFileExplorerCommand.Cancel();
+            _folderSearchRoot?.Dispose();
+            _folderSearchRoot = null;
             foreach (var runspace in Runspaces)
             {
                 runspace.HelpRequest?.Cancel();
@@ -546,11 +548,36 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         var request = Interlocked.Increment(ref _workspaceOpenRequest);
-        IReadOnlyList<WorkspaceFileEntry> entries;
+        IWorkspaceFolderSearchRoot? searchRoot = null;
         try
         {
             folderPath = Path.GetFullPath(folderPath);
-            entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
+            searchRoot = await _workspaceTextSearch.CaptureFolderSearchRootAsync(folderPath, cancellationToken).ConfigureAwait(false);
+            var entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                _fileExplorerRevealRevision++;
+                _workspaceTreeRevision++;
+                RefreshFileExplorerCommand.Cancel();
+                _folderSearchRoot?.Dispose();
+                _folderSearchRoot = searchRoot;
+                searchRoot = null;
+                WorkspaceFolderPath = folderPath;
+                IsFileExplorerVisible = true;
+                SelectedFileExplorerItem = null;
+                FileExplorerItems.Clear();
+                foreach (var entry in entries)
+                {
+                    FileExplorerItems.Add(CreateFileExplorerItem(entry));
+                }
+                StatusText = $"Opened folder {folderPath}.";
+                WorkspaceFolderCommitted?.Invoke();
+            });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -561,30 +588,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     StatusText = $"Could not open folder: {error.Message}";
                 }
             });
-            return;
         }
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        finally
         {
-            if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-
-            _fileExplorerRevealRevision++;
-            _workspaceTreeRevision++;
-            RefreshFileExplorerCommand.Cancel();
-            WorkspaceFolderPath = folderPath;
-            IsFileExplorerVisible = true;
-            SelectedFileExplorerItem = null;
-            FileExplorerItems.Clear();
-            foreach (var entry in entries)
-            {
-                FileExplorerItems.Add(CreateFileExplorerItem(entry));
-            }
-            StatusText = $"Opened folder {folderPath}.";
-            WorkspaceFolderCommitted?.Invoke();
-        });
+            searchRoot?.Dispose();
+        }
     }
 
     public Task OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken = default) =>

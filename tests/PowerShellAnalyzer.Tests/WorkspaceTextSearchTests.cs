@@ -82,6 +82,197 @@ public sealed class WorkspaceTextSearchTests
     }
 
     [Fact]
+    public async Task ScopedSearchKeepsOpenBufferPrecedenceWithoutSearchingParentsOrAdjacentPaths()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var draft = files.Write("scripts/target/match.ps1", "# needle on disk");
+        var nested = files.Write("scripts/target/nested/match.ps1", "# needle in descendant");
+        var sibling = files.Write("scripts/target-more/match.ps1", "# needle in sibling");
+        files.Write("scripts/match.ps1", "# needle in parent");
+        var ignored = files.Write("scripts/target/obj/match.ps1", "# needle in excluded subtree");
+        var scope = Path.GetDirectoryName(draft)!;
+        var service = new WorkspaceTextSearch();
+        using var anchor = await service.CaptureFolderSearchRootAsync(files.Root, token);
+        if (!HasAnchoredFolderSearch)
+        {
+            Assert.Null(anchor);
+            return;
+        }
+        Assert.NotNull(anchor);
+        var result = await anchor.FindAsync(scope, "needle", true,
+            [new(draft, "# open needle", true, "# needle on disk"), new(sibling, "# outside needle", true),
+                new(ignored, "# excluded needle", true)], token);
+
+        Assert.Collection(result.Matches,
+            row => Assert.Equal((draft, "match.ps1", "# open needle", true), (row.FullPath, row.RelativePath, row.SourceLine, row.FromDraft)),
+            row => Assert.Equal((nested, "nested/match.ps1", "# needle in descendant", false),
+                (row.FullPath, row.RelativePath, row.SourceLine, row.FromDraft)));
+        await Assert.ThrowsAsync<IOException>(async () => await anchor.FindAsync(Path.GetDirectoryName(ignored)!, "needle", true, [], token));
+        await Assert.ThrowsAsync<IOException>(async () => await anchor.FindAsync(Path.GetDirectoryName(files.Root)!, "needle", true, [], token));
+    }
+
+    [Fact]
+    public async Task ScopedSearchRejectsNonLinkFolderBeneathALinkAndDoesNotOverlayLinkedBuffers()
+    {
+        if (!HasAnchoredFolderSearch) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var inside = new SearchFiles();
+        using var outside = new SearchFiles();
+        var direct = inside.Write("scope/match.ps1", "# needle");
+        var external = outside.Write("ordinary/match.ps1", "# needle outside");
+        Directory.CreateSymbolicLink(Path.Combine(inside.Root, "alias"), outside.Root);
+        Directory.CreateSymbolicLink(Path.Combine(inside.Root, "scope", "alias"), outside.Root);
+        var linkedFile = Path.Combine(inside.Root, "scope", "link.ps1");
+        File.CreateSymbolicLink(linkedFile, external);
+        var linkedBuffer = Path.Combine(inside.Root, "scope", "alias", "ordinary", "match.ps1");
+        var service = new WorkspaceTextSearch();
+        using var anchor = await service.CaptureFolderSearchRootAsync(inside.Root, token);
+        Assert.NotNull(anchor);
+
+        var results = await anchor.FindAsync(Path.GetDirectoryName(direct)!, "needle", true,
+            [new(linkedFile, "# needle in a linked draft", true), new(linkedBuffer, "# needle in another linked draft", true)],
+            token);
+        Assert.Equal(direct, Assert.Single(results.Matches).FullPath);
+        var indirectScope = Path.Combine(inside.Root, "alias", "ordinary");
+        await Assert.ThrowsAsync<IOException>(async () => await anchor.FindAsync(indirectScope, "needle", true, [], token));
+        Assert.Null(await anchor.ReadSourceAsync(indirectScope, Path.Combine(indirectScope, "match.ps1"), token));
+    }
+
+    internal static bool IsSupportedLinux => OperatingSystem.IsLinux() &&
+        RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.X64;
+    internal static bool HasAnchoredFolderSearch =>
+        IsSupportedLinux || (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64);
+
+    [Fact]
+    public async Task LinuxDoesNotCaptureAWorkspaceThroughAFinalSymlink()
+    {
+        if (!IsSupportedLinux) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var target = Path.Combine(files.Root, "actual");
+        Directory.CreateDirectory(target);
+        var alias = Path.Combine(files.Root, "alias");
+        Directory.CreateSymbolicLink(alias, target);
+        var service = new WorkspaceTextSearch();
+        using var anchor = await service.CaptureFolderSearchRootAsync(target, token);
+        Assert.NotNull(anchor);
+        Assert.Null(await service.CaptureFolderSearchRootAsync(alias, token));
+    }
+
+    [Fact]
+    public async Task LinuxNativeScopeClosesItsPinnedRootAndTransientReadHandles()
+    {
+        if (!IsSupportedLinux) return;
+
+        const string text = "# needle";
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var file = files.Write("target/match.ps1", text);
+        var folder = Path.GetDirectoryName(file)!;
+        Assert.False(LinuxHoldsDescriptor(files.Root));
+        var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(files.Root, token);
+        Assert.NotNull(anchor);
+        using (anchor)
+        {
+            Assert.True(LinuxHoldsDescriptor(files.Root));
+            var result = Assert.Single((await anchor.FindAsync(folder, "needle", true, [], token)).Matches);
+            var source = await anchor.ReadSourceAsync(folder, result.FullPath, token);
+            Assert.NotNull(source);
+            Assert.Equal(text, source.Text);
+            Assert.Equal(result.Identity, source.Identity);
+            Assert.False(LinuxHoldsDescriptor(folder));
+            Assert.False(LinuxHoldsDescriptor(file));
+        }
+        Assert.False(LinuxHoldsDescriptor(files.Root));
+        await Assert.ThrowsAsync<IOException>(() => anchor.FindAsync(folder, "needle", true, [], token));
+    }
+
+    internal static bool LinuxHoldsDescriptor(string path)
+    {
+        foreach (var name in Directory.EnumerateFileSystemEntries("/proc/self/fd"))
+        {
+            try
+            {
+                if (new FileInfo(name).LinkTarget == path) return true;
+            }
+            catch (FileNotFoundException) { }
+        }
+        return false;
+    }
+
+    [Fact]
+    public async Task LinuxScopedSearchDoesNotCrossARealProcMount()
+    {
+        if (!IsSupportedLinux) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync("/", token);
+        Assert.NotNull(anchor);
+        await Assert.ThrowsAsync<IOException>(async () => await anchor.FindAsync("/proc", "needle", true, [], token));
+        Assert.Null(await anchor.ReadSourceAsync("/proc", "/proc/psa-probe.txt", token));
+    }
+
+    [Fact]
+    public async Task LinuxKeepsCaseDistinctFilesAndUsesOnlyTheMatchingDirtyBuffer()
+    {
+        if (!IsSupportedLinux) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var upper = files.Write("target/Station.ps1", "# upper needle");
+        var lower = files.Write("target/station.ps1", "# lower needle");
+        Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(upper)!).Length);
+        using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(files.Root, token);
+        Assert.NotNull(anchor);
+        var result = await anchor.FindAsync(Path.GetDirectoryName(upper)!, "needle", true,
+            [new(upper, "# dirty needle", true, "# upper needle")], token);
+        Assert.Collection(result.Matches,
+            row => Assert.Equal((upper, "# dirty needle", true), (row.FullPath, row.SourceLine, row.FromDraft)),
+            row => Assert.Equal((lower, "# lower needle", false), (row.FullPath, row.SourceLine, row.FromDraft)));
+    }
+
+    [Fact]
+    public async Task LinuxScopedReadRejectsAnUnattachedFifo()
+    {
+        if (!IsSupportedLinux) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var folder = Path.Combine(files.Root, "target");
+        Directory.CreateDirectory(folder);
+        var fifo = Path.Combine(folder, "Unattached.ps1");
+        Assert.Equal(0, MakeFifo(fifo, 0x180));
+        using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(files.Root, token);
+        Assert.NotNull(anchor);
+        Assert.Null(await anchor.ReadSourceAsync(folder, fifo, token).WaitAsync(TimeSpan.FromSeconds(3), token));
+    }
+
+    [Fact]
+    public async Task RecreatingTheSameCanonicalRootDoesNotRevalidateItsPinnedIdentity()
+    {
+        if (!HasAnchoredFolderSearch) return;
+
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var original = files.Write("work/target/match.ps1", "# needle\n# original");
+        var root = Path.Combine(files.Root, "work");
+        var scope = Path.Combine(root, "target");
+        using var anchor = await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(root, token);
+        Assert.NotNull(anchor);
+        Assert.Single((await anchor.FindAsync(scope, "needle", true, [], token)).Matches);
+        Directory.Move(root, Path.Combine(files.Root, "parked"));
+        files.Write("work/target/match.ps1", "# needle\n# replaced");
+        await Assert.ThrowsAsync<IOException>(async () => await anchor.FindAsync(scope, "needle", true, [], token));
+        await Assert.ThrowsAsync<IOException>(async () => await anchor.ReadSourceAsync(scope, original, token));
+    }
+
+    internal static string CanonicalFixtureRoot(string path) =>
+        OperatingSystem.IsMacOS() && path.StartsWith("/var/", StringComparison.Ordinal) ? "/private" + path : path;
+
+    [Fact]
     public async Task UnattachedUnixFifoDoesNotBlockSearchOrSpecificRead()
     {
         if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;
@@ -104,7 +295,7 @@ public sealed class WorkspaceTextSearchTests
     private sealed class SearchFiles : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("psa-text-search-");
-        public string Root => _directory.FullName;
+        public string Root => CanonicalFixtureRoot(_directory.FullName);
 
         public string Write(string relative, string text, Encoding? encoding = null)
         {

@@ -1,12 +1,17 @@
 namespace PowerShellAnalyzer.Application.Models;
 
-public sealed record WorkspaceTextBuffer(string FullPath, string Text, bool IsDirty);
+public sealed record WorkspaceTextBuffer(string FullPath, string Text, bool IsDirty, string? SavedText = null);
+
+public abstract record WorkspaceSearchFileIdentity;
+
+public sealed record WorkspaceFolderTextSource(string Text, WorkspaceSearchFileIdentity Identity);
 
 public sealed record WorkspaceTextSearchResults(IReadOnlyList<WorkspaceTextMatch> Matches,
     bool ResultLimitReached, bool ScanLimitReached, int SkippedItems);
 
 public sealed record WorkspaceTextMatch(string FullPath, string RelativePath, int Line, int Column,
-    string SourceLine, string Before, string MatchedText, string After, bool FromOpenBuffer, bool FromDraft = false)
+    string SourceLine, string Before, string MatchedText, string After, bool FromOpenBuffer, bool FromDraft = false,
+    WorkspaceTextBuffer? OpenBuffer = null, WorkspaceSearchFileIdentity? Identity = null)
 {
     public string Location => $"{RelativePath}:{Line}:{Column}";
     public string SourceBadge => FromDraft ? "OPEN DRAFT" : FromOpenBuffer ? "OPEN TAB" : "";

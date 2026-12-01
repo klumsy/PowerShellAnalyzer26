@@ -323,6 +323,19 @@ public partial class WorkbenchSidebarView : UserControl
             actions.Add(newScript);
         }
 
+        if (item.IsDirectory && viewModel.CanFindInExplorerFolder && topLevel is MainWindow window)
+        {
+            var find = new MenuItem { Header = "Find in Folder..." };
+            find.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                {
+                    await window.ShowExplorerFolderTextSearchAsync(item, row);
+                }
+            };
+            actions.Add(find);
+        }
+
         var copyGesture = new KeyGesture(Key.C, KeyModifiers.Shift | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control));
         actions.Add(CopyAction("Copy Path", item.FullPath, copyGesture));
         actions.Add(CopyAction("Copy Relative Path", target.RelativePath));

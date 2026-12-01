@@ -8,4 +8,16 @@ public interface IWorkspaceTextSearch
         IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken);
 
     Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken);
+
+    // A null capture means scoped search is unavailable, not that the caller can use a path fallback.
+    Task<IWorkspaceFolderSearchRoot?> CaptureFolderSearchRootAsync(string root, CancellationToken cancellationToken) =>
+        Task.FromResult<IWorkspaceFolderSearchRoot?>(null);
+}
+
+public interface IWorkspaceFolderSearchRoot : IDisposable
+{
+    Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken);
+
+    Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string path, CancellationToken cancellationToken);
 }

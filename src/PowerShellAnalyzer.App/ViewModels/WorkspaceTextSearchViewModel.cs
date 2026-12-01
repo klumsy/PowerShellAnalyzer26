@@ -1,37 +1,51 @@
-using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class WorkspaceTextSearchViewModel : ViewModelBase
 {
-    private readonly IWorkspaceTextSearch _textSearch;
+    private readonly Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> _find;
     private readonly Func<bool> _isCurrent;
     private readonly Func<IReadOnlyList<WorkspaceTextBuffer>> _captureOpenBuffers;
-    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<bool>> _open;
+    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? _open;
+    private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<string?>>? _preview;
     private CancellationTokenSource? _search;
+    private CancellationTokenSource? _opening;
     private string _query = string.Empty;
     private bool _matchCase;
-    private bool _isOpening;
     private bool _hasSearched;
-    private string _status = "Search PowerShell, XML, JSON, Markdown and text files in this workspace.";
+    private string _status;
     private WorkspaceTextMatch? _selectedMatch;
+    private WorkspaceTextSearchPreview? _previewSnapshot;
     private IReadOnlyList<WorkspaceTextMatch> _matches = [];
 
-    internal WorkspaceTextSearchViewModel(string root, IWorkspaceTextSearch textSearch, Func<bool> isCurrent,
-        Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers, Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<bool>> open)
+    internal WorkspaceTextSearchViewModel(string root, string? folder,
+        Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> find, Func<bool> isCurrent,
+        Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers,
+        Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? open,
+        Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<string?>>? preview)
     {
         Root = root;
+        Folder = folder;
+        ScopePath = folder ?? root;
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
-        WorkspaceName = name.Length == 0 ? root : name;
-        _textSearch = textSearch;
+        ScopeName = folder is null ? (name.Length == 0 ? root : name) : Path.GetRelativePath(root, folder);
+        _status = $"Search PowerShell, XML, JSON, Markdown and text files in this {ScopeKind}.";
+        _find = find;
         _isCurrent = isCurrent;
         _captureOpenBuffers = captureOpenBuffers;
         _open = open;
+        _preview = preview;
     }
 
     public string Root { get; }
-    public string WorkspaceName { get; }
+    private string? Folder { get; }
+    private string ScopeKind => Folder is null ? "workspace" : "folder";
+    public string Title => Folder is null ? "Find in Files" : "Find in Folder";
+    public string Heading => $"Search {ScopeKind} contents";
+    public string MatchAction => Folder is null ? "Go to Match" : "Preview Match";
+    public string ScopePath { get; }
+    public string ScopeName { get; }
     public string Query
     {
         get => _query;
@@ -53,9 +67,23 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         get => _selectedMatch;
         set
         {
-            if (SetProperty(ref _selectedMatch, value)) OnPropertyChanged(nameof(CanOpen));
+            if (SetProperty(ref _selectedMatch, value))
+            {
+                Preview = null;
+                RetireOpen();
+                OnPropertyChanged(nameof(CanOpen));
+            }
         }
     }
+    public WorkspaceTextSearchPreview? Preview
+    {
+        get => _previewSnapshot;
+        private set
+        {
+            if (SetProperty(ref _previewSnapshot, value)) OnPropertyChanged(nameof(HasPreview));
+        }
+    }
+    public bool HasPreview => Preview is not null;
     public IReadOnlyList<WorkspaceTextMatch> Matches
     {
         get => _matches;
@@ -66,10 +94,11 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         get => _status;
         private set => SetProperty(ref _status, value);
     }
-    public bool CanSearch => !_isOpening && _search is null && Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
-    public bool CanOpen => !_isOpening && SelectedMatch is not null;
+    public bool CanSearch => _opening is null && _search is null && Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
+    public bool CanOpen => _opening is null && SelectedMatch is { } match && ContainsExactMatch(match);
     internal bool HasSearched => _hasSearched;
     internal bool IsCurrent => _isCurrent();
+    internal bool ContainsExactMatch(WorkspaceTextMatch match) => Matches.Any(candidate => ReferenceEquals(candidate, match));
 
     internal async Task SearchAsync(CancellationToken lifetime)
     {
@@ -80,11 +109,11 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         _hasSearched = false;
         SelectedMatch = null;
         Matches = [];
-        Status = "Searching workspace files...";
+        Status = $"Searching {ScopeKind} files...";
         OnPropertyChanged(nameof(CanSearch));
         try
         {
-            var result = await _textSearch.FindAsync(Root, Query, MatchCase, _captureOpenBuffers(), request.Token);
+            var result = await _find(Query, MatchCase, _captureOpenBuffers(), request.Token);
             if (Ready())
             {
                 Matches = result.Matches;
@@ -105,7 +134,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            if (Ready()) Status = $"Could not search the workspace. {error.Message}";
+            if (Ready()) Status = $"Could not search the {ScopeKind}. {error.Message}";
         }
         finally
         {
@@ -119,38 +148,57 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         bool Ready() => ReferenceEquals(_search, request) && !request.IsCancellationRequested && IsCurrent;
     }
 
-    internal async Task<WorkspaceTextMatch?> OpenSelectedAsync(CancellationToken lifetime)
+    internal async Task<WorkspaceTextSearchAction?> OpenSelectedAsync(CancellationToken lifetime)
     {
-        if (!IsCurrent || lifetime.IsCancellationRequested || !CanOpen || SelectedMatch is not { } match || !Matches.Contains(match))
+        if (!IsCurrent || lifetime.IsCancellationRequested || !CanOpen || SelectedMatch is not { } match)
         {
             return null;
         }
 
         var resultSet = Matches;
-        _isOpening = true;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        _opening = request;
+        Preview = null;
         OnPropertyChanged(nameof(CanOpen));
         OnPropertyChanged(nameof(CanSearch));
         try
         {
-            if (await _open(match, RequestIsCurrent, lifetime) && RequestIsCurrent()) return match;
+            if (Folder is not null)
+            {
+                var text = await _preview!(match, RequestIsCurrent, request.Token);
+                if (RequestIsCurrent() && text is not null && match.LocateIn(text) is { } offset)
+                {
+                    var preview = WorkspaceTextSearchPreview.Create(match, text, offset);
+                    Preview = preview;
+                    Status = "Read-only snapshot. No file was opened.";
+                    return new(null, preview);
+                }
+            }
+            else if (await _open!(match, RequestIsCurrent, request.Token) is { } document && RequestIsCurrent())
+            {
+                return new(new(match, document, document.SourcePath), null);
+            }
             if (RequestIsCurrent()) Status = "That line changed or is unavailable. Search again to update the results.";
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            if (RequestIsCurrent()) Status = $"Could not open the match. {error.Message}";
+            if (RequestIsCurrent()) Status = $"Could not {(Folder is null ? "open" : "preview")} the match. {error.Message}";
         }
         finally
         {
-            _isOpening = false;
-            OnPropertyChanged(nameof(CanOpen));
-            OnPropertyChanged(nameof(CanSearch));
+            if (ReferenceEquals(_opening, request))
+            {
+                _opening = null;
+                OnPropertyChanged(nameof(CanOpen));
+                OnPropertyChanged(nameof(CanSearch));
+            }
         }
         return null;
 
-        bool RequestIsCurrent() => !lifetime.IsCancellationRequested && IsCurrent && ReferenceEquals(resultSet, Matches) &&
+        bool RequestIsCurrent() => ReferenceEquals(_opening, request) && !request.IsCancellationRequested && IsCurrent && ReferenceEquals(resultSet, Matches) &&
             ReferenceEquals(match, SelectedMatch);
     }
 
@@ -159,10 +207,36 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         var old = _search;
         _search = null;
         old?.Cancel();
+        RetireOpen();
+        Preview = null;
         _hasSearched = false;
         SelectedMatch = null;
         Matches = [];
-        Status = "Press Enter or Search to scan the workspace.";
+        Status = $"Press Enter or Search to scan the {ScopeKind}.";
         OnPropertyChanged(nameof(CanSearch));
+    }
+
+    private void RetireOpen()
+    {
+        if (_opening is not { } old) return;
+        _opening = null;
+        old.Cancel();
+        OnPropertyChanged(nameof(CanSearch));
+    }
+}
+
+internal sealed record WorkspaceTextSearchActivation(WorkspaceTextMatch Match, DocumentTabViewModel Document, string? SourcePath);
+internal sealed record WorkspaceTextSearchAction(WorkspaceTextSearchActivation? Activation, WorkspaceTextSearchPreview? Preview);
+
+public sealed record WorkspaceTextSearchPreview(string Location, string Text, int MatchStart, int MatchLength)
+{
+    internal static WorkspaceTextSearchPreview Create(WorkspaceTextMatch match, string text, int offset)
+    {
+        const int context = 600;
+        var start = Math.Max(0, offset - context);
+        var end = Math.Min(text.Length, offset + match.MatchedText.Length + context);
+        if (start > 0 && char.IsLowSurrogate(text[start])) start--;
+        if (end < text.Length && char.IsLowSurrogate(text[end])) end++;
+        return new(match.Location, text[start..end], offset - start, match.MatchedText.Length);
     }
 }
