@@ -86,8 +86,18 @@ public sealed partial class OwnedScriptDebuggerViewModel
             return null;
         }
 
-        return string.Join(Environment.NewLine, $"Name: {local.Name}", $"Type: {local.Type}", $"Value: {local.Value}",
-            string.Empty, FormatFrameDetails(capture.Frame));
+        var lines = new List<string> { $"Name: {local.Name}", $"Type: {local.Type}", $"Value: {local.Value}" };
+        if (local.ChangeDescription is { } change)
+        {
+            lines.Add(change);
+            if (local.PreviousValueLabel is { } label)
+            {
+                lines.Add($"{label}: {local.PreviousValue}");
+            }
+        }
+        lines.Add(string.Empty);
+        lines.Add(FormatFrameDetails(capture.Frame));
+        return string.Join(Environment.NewLine, lines);
     }
 
     // Submitting a step does not retire a snapshot until its stop actually changes.

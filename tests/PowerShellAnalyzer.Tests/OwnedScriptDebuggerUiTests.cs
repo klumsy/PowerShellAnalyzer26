@@ -48,8 +48,12 @@ public sealed partial class OwnedScriptDebuggerUiTests
         await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions && preview.IsFocused);
         Assert.Contains("$true", preview.Text);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-condition-keyboard-review.png", shell.ContentRoot)));
+        Press(Key.F5, PhysicalKey.F5);
+        Press(Key.F10, PhysicalKey.F10);
+        Press(Key.F11, PhysicalKey.F11);
         Press(Key.Enter, PhysicalKey.Enter);
         Assert.True(debugger.IsReviewingConditions);
+        Assert.True(preview.IsFocused);
         Assert.Null(debugger.StopId);
 
         Press(Key.Escape, PhysicalKey.Escape);

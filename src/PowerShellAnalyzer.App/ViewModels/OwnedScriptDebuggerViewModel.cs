@@ -495,7 +495,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private static CapturedStop CaptureStop(DebugStopInfo stop)
     {
         var location = $"{Path.GetFileName(stop.ScriptPath)}:{stop.Line}:{stop.Column}";
-        var locals = ProjectLocals(stop.Locals);
+        var locals = ProjectLocals(stop.Locals, stop.CallStack.Any(item => item.Index == stop.ActiveFrameIndex &&
+            item is { IsHostInfrastructure: false, HasVerifiedLocalScope: true }));
         var frames = stop.CallStack.Where(item => !item.IsHostInfrastructure)
             .Take(128).Select(item =>
             {
@@ -506,7 +507,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 return new Frame(stop.StopId, item.Index, active ? $"> {item.FunctionName}" : item.FunctionName,
                     item.Line > 0 ? $"{Path.GetFileName(item.ScriptPath)}:{item.Line}" : string.Empty,
                     active, OwnedSourceExcerpt.FromCapture(item.DataTips?.SourceText, line, active, column),
-                    active ? locals : ProjectLocals(item.Locals), item.HasVerifiedLocalScope, path, line, column);
+                    active ? locals : ProjectLocals(item.Locals, item.HasVerifiedLocalScope), item.HasVerifiedLocalScope, path, line, column);
             }).ToArray();
         var hit = stop.WasOwnedScriptBreakpoint ? stop.Breakpoints.FirstOrDefault(point => point.HitFilter is not null &&
             point.Line == stop.Line && point.Column == stop.Column && string.Equals(point.Path, stop.ScriptPath,
@@ -516,8 +517,11 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             rule is null ? null : $"hit {hit!.HitCount}, rule: {rule}");
     }
 
-    private static IReadOnlyList<Local> ProjectLocals(IReadOnlyList<DebugVariableInfo> locals) =>
-        locals.Take(256).Select(item => new Local(item.Name, item.DisplayValue, item.TypeName)).ToArray();
+    private static IReadOnlyList<Local> ProjectLocals(IReadOnlyList<DebugVariableInfo> locals, bool verified) =>
+        locals.Take(256).Select(item => new Local(item.Name, item.DisplayValue, item.TypeName)
+        {
+            Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null
+        }).ToArray();
 
     private static string? DescribeHitRule(BreakpointHitFilter? filter) => filter switch
     {
@@ -677,7 +681,16 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
     public sealed record Frame(long StopId, int Index, string Name, string Location, bool IsActive, OwnedSourceExcerpt? Excerpt,
         IReadOnlyList<Local> Locals, bool HasVerifiedLocalScope, string? SourcePath, int Line, int Column);
-    public sealed record Local(string Name, string Value, string Type);
+    public sealed record Local(string Name, string Value, string Type)
+    {
+        public DebugVariableChange? Change { get; init; }
+        public bool HasChange => Change is not null;
+        public bool HasPreviousValue => Change is { IsNew: false };
+        public string? ChangeBadge => Change is null ? null : Change.IsNew ? "New" : "Changed";
+        public string? ChangeDescription => HasChange ? $"{ChangeBadge} since previous stop" : null;
+        public string? PreviousValueLabel => HasPreviousValue ? $"Previous value ({Change!.PreviousTypeName})" : null;
+        public string? PreviousValue => Change?.PreviousDisplayValue;
+    }
     private sealed record CapturedStop(
         long StopId, string Location, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
         bool WasOwnedScriptBreakpoint, bool WasPauseRequested, string? HitDetail);

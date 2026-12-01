@@ -33,6 +33,14 @@ public sealed class OwnedScriptDebuggerHostPromptUiTests
         invocation.Request(prompt);
         await UiTestHost.WaitForAsync(() => ReferenceEquals(debugger.PendingHostPrompt, prompt) && input.IsFocused);
         window.KeyTextInput("reviewed");
+        window.KeyPress(Key.F5, RawInputModifiers.Shift, PhysicalKey.F5, null);
+        window.KeyRelease(Key.F5, RawInputModifiers.Shift, PhysicalKey.F5, null);
+        window.KeyPress(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+        Assert.Same(prompt, debugger.PendingHostPrompt);
+        Assert.True(input.IsFocused);
+        Assert.Empty(invocation.Replies);
+        Assert.Empty(invocation.Cancels);
         Assert.True(send.Focus());
         Click(window, send);
         await UiTestHost.WaitForAsync(() => debugger.PendingHostPrompt is null && !card.IsEffectivelyVisible);

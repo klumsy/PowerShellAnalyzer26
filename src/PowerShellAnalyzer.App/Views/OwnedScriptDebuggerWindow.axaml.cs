@@ -270,20 +270,45 @@ public partial class OwnedScriptDebuggerWindow : Window
 
     private async void OnExecutionControlKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.F5 || _debuggerOwner is not { } debugger)
+        if (!IsVisible || _debuggerOwner is not { IsReviewingConditions: false, PendingHostPrompt: null } debugger)
         {
             return;
         }
 
-        if (e.KeyModifiers == KeyModifiers.Shift && debugger.CanStop)
+        if (e is { Key: Key.F5, KeyModifiers: KeyModifiers.None } && debugger.CanLaunch)
+        {
+            e.Handled = true;
+            debugger.Launch();
+            return;
+        }
+
+        if (e is { Key: Key.F5, KeyModifiers: KeyModifiers.Shift } && debugger.CanStop)
         {
             e.Handled = true;
             await debugger.StopAsync();
+            return;
         }
-        else if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && debugger.CanRestart)
+        if (e.Key == Key.F5 &&
+            e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift) &&
+            debugger.CanRestart)
         {
             e.Handled = true;
             await debugger.RestartAsync();
+            return;
+        }
+
+        DebugResumeActionKind? action = (e.Key, e.KeyModifiers) switch
+        {
+            (Key.F5, KeyModifiers.None) => DebugResumeActionKind.Continue,
+            (Key.F10, KeyModifiers.None) => DebugResumeActionKind.StepOver,
+            (Key.F11, KeyModifiers.None) => DebugResumeActionKind.StepInto,
+            (Key.F11, KeyModifiers.Shift) => DebugResumeActionKind.StepOut,
+            _ => null
+        };
+        if (action is { } step && debugger.CanResume)
+        {
+            e.Handled = true;
+            await debugger.ResumeAsync(step);
         }
     }
     private async void OnDetachClick(object? sender, RoutedEventArgs e) =>
