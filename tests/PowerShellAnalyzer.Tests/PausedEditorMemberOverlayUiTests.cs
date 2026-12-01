@@ -29,6 +29,8 @@ public sealed class PausedEditorMemberOverlayUiTests
     private const string ChainSetup = "$station = [pscustomobject]@{ Status = [pscustomobject]@{ InnerStatus = 1 }; " +
         "'Work area' = [pscustomobject]@{ Rows = [object[]]@([pscustomobject]@{ InnerFirst = 2 }, " +
         "[pscustomobject]@{ InnerLast = 3 }) } }";
+    private const string MapSetup = "$config = @{ Report = [pscustomobject]@{ DisplayName = 'Disk' } }; " +
+        "$ordered = [ordered]@{ 'Team''s report' = @{ Rows = [object[]]@([pscustomobject]@{ InnerLast = 5 }) } }";
     private const string Source = $$"""
         function {{Leaf}}($value) {
             {{EarlierCode}}
@@ -177,6 +179,8 @@ public sealed class PausedEditorMemberOverlayUiTests
     [InlineData("${station}?.Status.", "InnerS", "InnerStatus", ChainSetup)]
     [InlineData("$station.'Work area'.Rows[-1].", "", "InnerLast", ChainSetup)]
     [InlineData("$station.\"Work area\".Rows[0].", "InnerF", "InnerFirst", ChainSetup)]
+    [InlineData("$config['report'].", "Dis", "DisplayName", MapSetup)]
+    [InlineData("$ordered['Team''s report'][\"Rows\"][-1]?.", "InnerL", "InnerLast", MapSetup)]
     public Task CtrlSpaceAndTabResolveStoredReceiversInTheStoppedFrame(string receiver, string prefix, string member, string setup) =>
         WithStoppedEditorAsync(async ui =>
         {
@@ -216,6 +220,11 @@ public sealed class PausedEditorMemberOverlayUiTests
                 Environment.GetEnvironmentVariable("PSA_PAUSED_CHAIN_ARTIFACT_ROOT") is { Length: > 0 } chainArtifactRoot)
             {
                 await UiTestHost.CaptureAsync(window, "paused-member-chain-completion.png", chainArtifactRoot);
+            }
+            if (receiver == "$config['report']." &&
+                Environment.GetEnvironmentVariable("PSA_PAUSED_MAP_ARTIFACT_ROOT") is { Length: > 0 } mapArtifactRoot)
+            {
+                await UiTestHost.CaptureAsync(window, "paused-dictionary-member-completion.png", mapArtifactRoot);
             }
 
             Press(window, Key.Tab, PhysicalKey.Tab);

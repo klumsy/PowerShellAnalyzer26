@@ -2,14 +2,19 @@ using System.Management.Automation;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal readonly record struct StoredDebuggerAccess(string? Member, int Index)
+internal readonly record struct StoredDebuggerAccess(string? Member, int Index, string? Key = null)
 {
     internal static StoredDebuggerAccess ForMember(string name) => new(name, 0);
     internal static StoredDebuggerAccess ForIndex(int index) => new(null, index);
+    internal static StoredDebuggerAccess ForKey(string key) => new(null, 0, key);
 
     internal bool TryRead(object? source, out object? value, bool watchPreview = false)
     {
         value = null;
+        if (Key is { } key)
+        {
+            return KnownStringDictionary.TryReadStoredValue(source is PSObject wrapped ? wrapped.BaseObject : source, key, out value);
+        }
         if (Member is not { } name)
         {
             if ((source is PSObject wrapper ? wrapper.BaseObject : source) is not Array array || !array.GetType().IsSZArray)

@@ -658,7 +658,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private bool IsCompletionStopCurrentLocked(DebugStopInfo stop) =>
         _activeOwnedDebugInvocation is null && ReferenceEquals(_completionDebugStop, stop) && _debugResumeSource?.Task.IsCompleted == false;
 
-    private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex, CancellationToken cancellationToken)
+    private const string StoredCompletionReceiver = "${__psaStoredCompletionReceiver}";
+
+    private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex, CancellationToken cancellationToken,
+        object? storedReceiver = null)
     {
         if (_attachedStopDebugger is not null)
         {
@@ -667,9 +670,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         // Match SDK debugger completion: the draft is an argument, never a debugger command or script.
-        var command = new PSCommand().AddCommand("TabExpansion2")
-            .AddParameter("inputScript", scriptText)
-            .AddParameter("cursorColumn", cursorIndex);
+        var command = storedReceiver is null
+            ? new PSCommand().AddCommand("TabExpansion2")
+                .AddParameter("inputScript", scriptText)
+                .AddParameter("cursorColumn", cursorIndex)
+            : new PSCommand()
+                .AddScript($"param({StoredCompletionReceiver}, $completionText, $completionCaret) " +
+                    "TabExpansion2 -inputScript $completionText -cursorColumn $completionCaret", useLocalScope: true)
+                .AddArgument(storedReceiver)
+                .AddArgument(scriptText)
+                .AddArgument(cursorIndex);
         using var output = new PSDataCollection<PSObject>();
         try
         {

@@ -231,6 +231,70 @@ public sealed class PausedEditorCompletionIntegrationTests
         Assert.Equal(new object?[] { 0, 0, 0 }, witness.OutputObjects);
     }
 
+    [Theory]
+    [InlineData("$frameVar = @{ Report = $value }", "['report']", true)]
+    [InlineData("$frameVar = [ordered]@{ 'Team''s report' = $value }", "['team''s report']", true)]
+    [InlineData("$frameVar = @{ '' = $value }", "['']", true)]
+    [InlineData("$frameVar = @{ '0' = $value }", "['0']", true)]
+    [InlineData("$frameVar = [System.Collections.Generic.Dictionary[string, object]]::new(); $frameVar.Add('Report', $value)", "['Report']", true)]
+    [InlineData("$frameVar = [System.Collections.Generic.Dictionary[string, object]]::new(); $frameVar.Add('Report', $value)", "['report']", false)]
+    [InlineData("$frameVar = @{ Report = $value }", "['Missing']", false)]
+    [InlineData("$frameVar = @{ Report = $null }", "['Report']", false)]
+    [InlineData("$frameVar = @{ Report = $value; 0 = $value }", "['Report']", false)]
+    [InlineData("$frameVar = @{ Report = $value }", "[\"$($global:psaMapExpressionCalls++; 'Report')\"]", false)]
+    [InlineData("$frameVar = @{ Report = $value }; $key = 'Report'", "[$key]", false)]
+    [InlineData("$frameVar = @{ Report = $value }; $value | Add-Member -MemberType ScriptProperty -Name Deferred -Value { $global:psaMapExpressionCalls++; $value }", "['Report'].Deferred", false)]
+    [InlineData("$frameVar = [object[]]@($value)", "['0']", false)]
+    [InlineData("$frameVar = [System.Collections.Generic.Dictionary[string, object]]::new($global:psaMapComparer); $frameVar.Add('Report', $value); $global:psaMapComparer.Reset()", "['Report']", false)]
+    public async Task ResolvesOnlyKnownDictionaryKeysAndDoesNotReplayTheReceiver(string initializer, string access, bool supported)
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        using var file = new SavedScript();
+        await using IPowerShellSession session = new PowerShellSession("paused-editor-map");
+        await CompleteExecutionAsync(await session.ExecuteAsync(new ExecutionRequest("""
+            $global:psaMapExpansionInputs = [System.Collections.Generic.List[string]]::new()
+            $global:psaMapExpressionCalls = 0
+            $global:psaMapComparer = [PowerShellAnalyzer.Tests.PausedEditorComparerTrap]::new()
+            function global:TabExpansion2 {
+                param([string]$InputScript, [int]$CursorColumn, [hashtable]$Options)
+                $global:psaMapExpansionInputs.Add($InputScript)
+                [System.Management.Automation.CommandCompletion]::CompleteInput($InputScript, $CursorColumn, $Options)
+            }
+            """), token), token);
+
+        var fragment = "$frameVar" + access + ".In";
+        var source = Source.Replace("$frameVar = $value", initializer, StringComparison.Ordinal)
+            .Replace(Fragment, fragment, StringComparison.Ordinal);
+        var caret = source.IndexOf(fragment, StringComparison.Ordinal) + fragment.Length;
+        var reader = await StartAsync(session, file.Path, token, source);
+        // PowerShell binds the line breakpoint to the inner statement in the interpolated case.
+        var stop = await ReadStopAsync(reader, file.Path, token, source,
+            expectedColumn: access.Contains("$(", StringComparison.Ordinal) ? 26 : 5);
+        var draft = source.Insert(caret, "nerF");
+        var items = await session.CompletePausedEditorAsync(stop, file.Path, draft, caret + 4, token);
+        if (supported)
+        {
+            var item = Assert.Single(items);
+            Assert.Equal(("InnerFirst", CompletionKind.Property, caret - 2, 6),
+                (item.CompletionText, item.Kind, item.ReplacementIndex, item.ReplacementLength));
+        }
+        else
+        {
+            Assert.Empty(items);
+        }
+
+        Assert.False(reader.TryPeek(out _));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token));
+        await foreach (var _ in reader.ReadAllAsync(token))
+        {
+        }
+        Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, draft, caret + 4, token));
+        var witness = await CompleteExecutionAsync(await session.ExecuteAsync(new ExecutionRequest(
+            "$global:psaMapExpressionCalls; $global:psaMapComparer.Calls; $global:psaMapExpansionInputs"), token), token);
+        Assert.Equal(supported ? [0, 0, "${__psaStoredCompletionReceiver}.InnerF"] : [0, 0], witness.OutputObjects);
+    }
+
     private static CancellationTokenSource CreateTimeout()
     {
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -248,7 +312,7 @@ public sealed class PausedEditorCompletionIntegrationTests
     }
 
     private static async Task<DebugStopInfo> ReadStopAsync(ChannelReader<SessionEvent> reader, string path,
-        CancellationToken token, string source = Source)
+        CancellationToken token, string source = Source, int expectedColumn = 5)
     {
         await foreach (var item in reader.ReadAllAsync(token))
         {
@@ -258,7 +322,7 @@ public sealed class PausedEditorCompletionIntegrationTests
             {
                 var stop = stopped.StopInfo;
                 Assert.True(stop.StopId > 0);
-                Assert.Equal((path, StopLine, 5), (stop.ScriptPath, stop.Line, stop.Column));
+                Assert.Equal((path, StopLine, expectedColumn), (stop.ScriptPath, stop.Line, stop.Column));
                 Assert.Equal(0, stop.ActiveFrameIndex);
                 var leaf = stop.CallStack[0];
                 Assert.Equal("Invoke-PsaEditorLeaf", leaf.FunctionName);
@@ -324,5 +388,23 @@ public sealed class PausedEditorIndexerTrap
             Calls++;
             return new { InnerIndex = index };
         }
+    }
+}
+
+public sealed class PausedEditorComparerTrap : IEqualityComparer<string>
+{
+    public int Calls { get; private set; }
+    public void Reset() => Calls = 0;
+
+    public bool Equals(string? x, string? y)
+    {
+        Calls++;
+        return StringComparer.OrdinalIgnoreCase.Equals(x, y);
+    }
+
+    public int GetHashCode(string value)
+    {
+        Calls++;
+        return StringComparer.OrdinalIgnoreCase.GetHashCode(value);
     }
 }

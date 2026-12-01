@@ -95,6 +95,26 @@ public sealed class PausedEditorMemberSliceTests
     }
 
     [Theory]
+    [InlineData("$value['Report']", "Report", ".")]
+    [InlineData("$value[ \"Team's report\" ]", "Team's report", "?.")]
+    [InlineData("$value['Team''s report']", "Team's report", ".")]
+    [InlineData("$value['']", "", ".")]
+    [InlineData("$value['0']", "0", ".")]
+    public void ProjectsTheDecodedKeyWithoutAllowingItToChange(string receiver, string key, string memberOperator)
+    {
+        var frozen = receiver + memberOperator + "Name # keep";
+        var draft = receiver + memberOperator + "Len # keep";
+        var memberStart = receiver.Length + memberOperator.Length;
+        var slot = Assert.IsType<PausedEditorMemberSlice>(
+            PausedEditorMemberSlice.TryCreateOverlay(frozen, draft, memberStart + 2, 1, 1));
+        Assert.Equal(key, Assert.Single(slot.ReceiverAccesses).Key);
+        Assert.Equal((receiver.Length, memberStart, memberStart + 3),
+            (slot.ReceiverEnd, slot.MemberStart, slot.MemberEnd));
+        var changed = "$value['Changed']" + memberOperator + "Len # keep";
+        Assert.Null(PausedEditorMemberSlice.TryCreateOverlay(frozen, changed, changed.IndexOf("Len", StringComparison.Ordinal), 1, 1));
+    }
+
+    [Theory]
     [InlineData("[string]::", "Join")]
     [InlineData("[System.Console]::", "CancelKeyPress")]
     [InlineData("[System.Collections.Generic.Dictionary[string, int[]]]::", "new")]
@@ -140,7 +160,9 @@ public sealed class PausedEditorMemberSliceTests
     [InlineData("$value[(Get-Index)].I^n", 1, 1)]
     [InlineData("$value[0,1].I^n", 1, 1)]
     [InlineData("$value[0..1].I^n", 1, 1)]
-    [InlineData("$value['0'].I^n", 1, 1)]
+    [InlineData("$value[\"$index\"].I^n", 1, 1)]
+    [InlineData("$value[\"$($index)\"].I^n", 1, 1)]
+    [InlineData("$value[<# key #>'Report'].I^n", 1, 1)]
     [InlineData("$value[1L].I^n", 1, 1)]
     [InlineData("$value[<# index #>0].I^n", 1, 1)]
     [InlineData("${value}?[0].I^n", 1, 1)]

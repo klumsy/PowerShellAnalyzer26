@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Management.Automation;
-using System.Runtime.Serialization;
 using LegacyOrderedDictionary = System.Collections.Specialized.OrderedDictionary;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -23,22 +22,10 @@ public sealed partial class PowerShellSession
             return null;
         }
 
-        object? comparer;
         var mixed = value == typeof(object);
-        if (mixed)
+        if (!KnownStringDictionary.TryReadComparer(map, MaxEditableCollectionItems, out var comparer))
         {
-            if (!TryReadLegacyComparer(map, out comparer))
-            {
-                return null;
-            }
-        }
-        else
-        {
-            comparer = map.GetType().GetProperty("Comparer")!.GetValue(map);
-            if (!ReferenceEquals(comparer, EqualityComparer<string>.Default) && !IsTrustedStringComparer(comparer))
-            {
-                return null;
-            }
+            return null;
         }
 
         var keys = new string[count];
@@ -89,68 +76,6 @@ public sealed partial class PowerShellSession
             type.GetGenericArguments() is [var key, var value] && key == typeof(string) && IsCollectionScalar(value)
                 ? value : null;
     }
-
-    private static bool IsTrustedStringComparer(object? comparer) =>
-        ReferenceEquals(comparer, StringComparer.Ordinal) || ReferenceEquals(comparer, StringComparer.OrdinalIgnoreCase);
-
-    // Only exact BCL types reach this metadata read. No formatter or deserialization is run.
-#pragma warning disable SYSLIB0050, SYSLIB0051
-    private static bool TryReadLegacyComparer(IDictionary map, out object? comparer)
-    {
-        comparer = null;
-        // Hashtable.GetObjectData locks SyncRoot (itself). Do not wait on a competing owner.
-        if (!ReferenceEquals(map.SyncRoot, map) || !Monitor.TryEnter(map))
-        {
-            return false;
-        }
-        try
-        {
-            if (map.Count is <= 0 or > MaxEditableCollectionItems)
-            {
-                return false;
-            }
-            var data = new SerializationInfo(map.GetType(), new FormatterConverter());
-            if (map is Hashtable table)
-            {
-                table.GetObjectData(data, default);
-            }
-            else
-            {
-                ((LegacyOrderedDictionary)map).GetObjectData(data, default);
-            }
-
-            var hasKeyComparer = false;
-            var hasDefaultComparer = false;
-            var hasDefaultHashProvider = false;
-            foreach (SerializationEntry entry in data)
-            {
-                switch (entry.Name)
-                {
-                    case "KeyComparer":
-                        hasKeyComparer = true;
-                        comparer = entry.Value;
-                        break;
-                    case "Comparer":
-                        hasDefaultComparer = entry.Value is null;
-                        break;
-                    case "HashCodeProvider":
-                        hasDefaultHashProvider = entry.Value is null;
-                        break;
-                }
-            }
-            return hasKeyComparer ? comparer is null || IsTrustedStringComparer(comparer) :
-                map is Hashtable && hasDefaultComparer && hasDefaultHashProvider;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or SerializationException or NotSupportedException)
-        {
-            return false;
-        }
-        finally
-        {
-            Monitor.Exit(map);
-        }
-    }
-#pragma warning restore SYSLIB0050, SYSLIB0051
 
     private static IDictionary BuildReplacementDictionary(object original, CollectionEditState state,
         IReadOnlyList<object?> values)

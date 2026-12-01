@@ -9,6 +9,7 @@ internal sealed class PausedEditorMemberSlice
         ReceiverName = slot.Local?.Name;
         ReceiverAccesses = slot.Local?.Accesses ?? [];
         ReceiverStart = slot.ReceiverStart;
+        ReceiverEnd = slot.ReceiverEnd;
         MemberStart = slot.Start;
         MemberEnd = memberEnd;
     }
@@ -16,6 +17,7 @@ internal sealed class PausedEditorMemberSlice
     internal string? ReceiverName { get; }
     internal IReadOnlyList<StoredDebuggerAccess> ReceiverAccesses { get; }
     internal int ReceiverStart { get; }
+    internal int ReceiverEnd { get; }
     internal int MemberStart { get; }
     internal int MemberEnd { get; }
 
@@ -112,7 +114,8 @@ internal sealed class PausedEditorMemberSlice
             if (memberOperator is not null && HasExactOperator(source, access, memberOperator) &&
                 CommandSignatureContext.IsBareName(memberText) && memberText.SequenceEqual(member.Value))
             {
-                yield return new(local, receiver.Extent.StartOffset, member.Extent.StartOffset, member.Extent.EndOffset);
+                yield return new(local, receiver.Extent.StartOffset, receiver.Extent.EndOffset,
+                    member.Extent.StartOffset, member.Extent.EndOffset);
             }
         }
     }
@@ -124,17 +127,15 @@ internal sealed class PausedEditorMemberSlice
         {
             switch (receiver)
                 {
-                case IndexExpressionAst
-                    { NullConditional: false, Target: var target, Index: ConstantExpressionAst { Value: int index } number } subscript:
-                    var before = source.AsSpan(target.Extent.EndOffset, number.Extent.StartOffset - target.Extent.EndOffset);
-                    var after = source.AsSpan(number.Extent.EndOffset, subscript.Extent.EndOffset - number.Extent.EndOffset);
-                    if (before.IsEmpty || before[0] != '[' || !before[1..].Trim(" \t").IsEmpty ||
-                        after.IsEmpty || after[^1] != ']' || !after[..^1].Trim(" \t").IsEmpty)
-                    {
-                        return null;
-                    }
+                case IndexExpressionAst { Index: ConstantExpressionAst { Value: int index } } subscript
+                    when HasExactIndex(source, subscript):
                     (accesses ??= new()).Push(StoredDebuggerAccess.ForIndex(index));
-                    receiver = target;
+                    receiver = subscript.Target;
+                    break;
+                case IndexExpressionAst { Index: StringConstantExpressionAst key } dictionary
+                    when IsQuotedKey(key) && HasExactIndex(source, dictionary):
+                    (accesses ??= new()).Push(StoredDebuggerAccess.ForKey(key.Value));
+                    receiver = dictionary.Target;
                     break;
                 case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst member } access
                     when access.GetType() == typeof(MemberExpressionAst) && IsLiteralStoredMember(member) &&
@@ -148,6 +149,32 @@ internal sealed class PausedEditorMemberSlice
                     return null;
             }
         }
+    }
+
+    private static bool HasExactIndex(string source, IndexExpressionAst subscript)
+    {
+        if (subscript.NullConditional)
+        {
+            return false;
+        }
+        var before = source.AsSpan(subscript.Target.Extent.EndOffset,
+            subscript.Index.Extent.StartOffset - subscript.Target.Extent.EndOffset);
+        var after = source.AsSpan(subscript.Index.Extent.EndOffset,
+            subscript.Extent.EndOffset - subscript.Index.Extent.EndOffset);
+        return !before.IsEmpty && before[0] == '[' && before[1..].Trim(" \t").IsEmpty &&
+            !after.IsEmpty && after[^1] == ']' && after[..^1].Trim(" \t").IsEmpty;
+    }
+
+    private static bool IsQuotedKey(StringConstantExpressionAst key)
+    {
+        var quote = key.StringConstantType switch
+        {
+            StringConstantType.SingleQuoted => '\'',
+            StringConstantType.DoubleQuoted => '"',
+            _ => '\0'
+        };
+        var text = key.Extent.Text.AsSpan();
+        return quote != '\0' && text.Length >= 2 && text[0] == quote && text[^1] == quote;
     }
 
     private static bool HasExactOperator(string source, MemberExpressionAst access, string memberOperator) =>
@@ -242,5 +269,5 @@ internal sealed class PausedEditorMemberSlice
     }
 
     private sealed record LocalReceiver(string Name, StoredDebuggerAccess[] Accesses);
-    private readonly record struct MemberSlot(LocalReceiver? Local, int ReceiverStart, int Start, int End);
+    private readonly record struct MemberSlot(LocalReceiver? Local, int ReceiverStart, int ReceiverEnd, int Start, int End);
 }

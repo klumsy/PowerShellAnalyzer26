@@ -31,8 +31,13 @@ public sealed partial class PowerShellSession
         }
 
         var fragment = editorText[slice.ReceiverStart..slice.MemberEnd];
-        var cursor = caretOffset - slice.ReceiverStart;
-        var memberStart = slice.MemberStart - slice.ReceiverStart;
+        var hasDictionaryKey = slice.ReceiverAccesses.Any(static access => access.Key is not null);
+        var receiverLength = slice.ReceiverEnd - slice.ReceiverStart;
+        // Complete against the captured value, not a dictionary path that the SDK would bind again.
+        var input = hasDictionaryKey ? string.Concat(StoredCompletionReceiver, fragment.AsSpan(receiverLength)) : fragment;
+        var delta = input.Length - fragment.Length;
+        var cursor = caretOffset - slice.ReceiverStart + delta;
+        var memberStart = slice.MemberStart - slice.ReceiverStart + delta;
         var receiver = slice.ReceiverName is { } name ? new VariablePath(name) : null;
         Task<IReadOnlyList<CompletionItem>>? request;
         lock (_debugSync)
@@ -44,8 +49,8 @@ public sealed partial class PowerShellSession
 
             revision = ++_pausedSignatureRevision;
             request = TryQueueDebuggerOperation<IReadOnlyList<CompletionItem>>(
-                () => IsCurrent() && ReceiverIsAvailable()
-                    ? CompleteFragment() : [],
+                () => IsCurrent() && TryResolveReceiver(out var value) && IsCurrent()
+                    ? CompleteFragment(value) : [],
                 cancellationToken, expectedStopId: stop.StopId, onRetired: static () => []);
         }
 
@@ -68,13 +73,14 @@ public sealed partial class PowerShellSession
             }
         }
 
-        bool ReceiverIsAvailable()
+        bool TryResolveReceiver(out object? value)
         {
+            value = null;
             if (receiver is null)
             {
                 return true; // The admitted receiver is a type literal.
             }
-            if (!TryReadStoredWatchVariable(receiver, frameIndex: 0, out var value))
+            if (!TryReadStoredWatchVariable(receiver, frameIndex: 0, out value))
             {
                 return false;
             }
@@ -88,16 +94,15 @@ public sealed partial class PowerShellSession
             return value is not null;
         }
 
-        IReadOnlyList<CompletionItem> CompleteFragment()
+        IReadOnlyList<CompletionItem> CompleteFragment(object? value)
         {
-            // TabExpansion2 receives just the admitted member expression, never the source file.
             cancellationToken.ThrowIfCancellationRequested();
-            return CompleteInDebugger(fragment, cursor, cancellationToken)
+            return CompleteInDebugger(input, cursor, cancellationToken, hasDictionaryKey ? value : null)
                 .Where(item => item.Kind is CompletionKind.Property or CompletionKind.Method &&
                     item.ReplacementIndex >= memberStart && item.ReplacementIndex <= cursor &&
                     item.ReplacementLength >= cursor - item.ReplacementIndex &&
-                    item.ReplacementLength <= fragment.Length - item.ReplacementIndex)
-                .Select(item => item with { ReplacementIndex = item.ReplacementIndex + slice.ReceiverStart })
+                    item.ReplacementLength <= input.Length - item.ReplacementIndex)
+                .Select(item => item with { ReplacementIndex = slice.ReceiverStart + (item.ReplacementIndex - delta) })
                 .ToArray();
         }
     }
