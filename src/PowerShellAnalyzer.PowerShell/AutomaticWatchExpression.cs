@@ -61,6 +61,11 @@ internal static partial class AutomaticWatchExpression
                     accessors.Push(StoredDebuggerAccess.ForIndex(index));
                     current = subscript.Target;
                     continue;
+                case IndexExpressionAst { NullConditional: false, Index: StringConstantExpressionAst key } dictionary
+                    when StoredDebuggerAccess.IsQuotedKey(key):
+                    accessors.Push(StoredDebuggerAccess.ForKey(key.Value));
+                    current = dictionary.Target;
+                    continue;
                 case ParenExpressionAst paren when GetSingleExpression(paren.Pipeline) is { } inner:
                     current = inner;
                     continue;

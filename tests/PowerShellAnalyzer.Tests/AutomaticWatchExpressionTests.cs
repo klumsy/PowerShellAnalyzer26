@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Management.Automation;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
@@ -29,6 +30,48 @@ public sealed class AutomaticWatchExpressionTests
         var result = Read("($a[0].Reading)[-1]", new[] { item });
         Assert.False(result.RequiresExplicitEvaluation);
         Assert.Equal(34, Assert.Single(result.OutputObjects));
+    }
+
+    [Theory]
+    [InlineData("$a['team''s report'].Reading[-1]")]
+    [InlineData("($a[\"Team's report\"]).Reading[-1]")]
+    public void ReadsAQuotedDictionaryKeyAndTraversesTheStoredValue(string expression)
+    {
+        var item = new PSObject();
+        item.Members.Add(new PSNoteProperty("Reading", new[] { 12, 34 }));
+        var map = new Hashtable(StringComparer.OrdinalIgnoreCase) { ["Team's report"] = item };
+        var result = Read(expression, PSObject.AsPSObject(map));
+        Assert.False(result.RequiresExplicitEvaluation);
+        Assert.Equal(34, Assert.Single(result.OutputObjects));
+    }
+
+    [Fact]
+    public void AStoredNullDictionaryValueIsDifferentFromAMissingKey()
+    {
+        var map = new Dictionary<string, object?> { ["Report"] = null };
+        var result = Read("$a['Report']", map);
+        Assert.False(result.RequiresExplicitEvaluation);
+        Assert.Null(Assert.Single(result.OutputObjects));
+        AssertManual(Read("$a['report']", map));
+    }
+
+    [Theory]
+    [InlineData("$a[$key]")]
+    [InlineData("$a[\"$key\"]")]
+    [InlineData("$a['Missing']")]
+    [InlineData("${a}?['Report']")]
+    public void ComputedMissingAndConditionalKeysStayManual(string expression) =>
+        AssertManual(Read(expression, new Hashtable { ["Report"] = 9 }));
+
+    [Fact]
+    public void RejectsCustomComparersAndMixedKeyTypesWithoutLookup()
+    {
+        var comparer = new PausedEditorComparerTrap();
+        var map = new Dictionary<string, int>(comparer) { ["Report"] = 9 };
+        comparer.Reset();
+        AssertManual(Read("$a['Report']", map));
+        Assert.Equal(0, comparer.Calls);
+        AssertManual(Read("$a['Report']", new Hashtable { ["Report"] = 9, [0] = 12 }));
     }
 
     [Fact]

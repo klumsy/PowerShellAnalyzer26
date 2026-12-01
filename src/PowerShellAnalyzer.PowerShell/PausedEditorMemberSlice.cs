@@ -133,7 +133,7 @@ internal sealed class PausedEditorMemberSlice
                     receiver = subscript.Target;
                     break;
                 case IndexExpressionAst { Index: StringConstantExpressionAst key } dictionary
-                    when IsQuotedKey(key) && HasExactIndex(source, dictionary):
+                    when StoredDebuggerAccess.IsQuotedKey(key) && HasExactIndex(source, dictionary):
                     (accesses ??= new()).Push(StoredDebuggerAccess.ForKey(key.Value));
                     receiver = dictionary.Target;
                     break;
@@ -163,18 +163,6 @@ internal sealed class PausedEditorMemberSlice
             subscript.Extent.EndOffset - subscript.Index.Extent.EndOffset);
         return !before.IsEmpty && before[0] == '[' && before[1..].Trim(" \t").IsEmpty &&
             !after.IsEmpty && after[^1] == ']' && after[..^1].Trim(" \t").IsEmpty;
-    }
-
-    private static bool IsQuotedKey(StringConstantExpressionAst key)
-    {
-        var quote = key.StringConstantType switch
-        {
-            StringConstantType.SingleQuoted => '\'',
-            StringConstantType.DoubleQuoted => '"',
-            _ => '\0'
-        };
-        var text = key.Extent.Text.AsSpan();
-        return quote != '\0' && text.Length >= 2 && text[0] == quote && text[^1] == quote;
     }
 
     private static bool HasExactOperator(string source, MemberExpressionAst access, string memberOperator) =>
