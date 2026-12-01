@@ -601,7 +601,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task<bool> OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken, Func<bool>? isCurrent,
         Func<string, bool>? acceptsText = null, Action<DocumentTabViewModel>? onSelected = null,
-        Func<CancellationToken, Task<string?>>? readSource = null, bool recordSourceJump = false)
+        Func<CancellationToken, Task<string?>>? readSource = null, bool recordSourceJump = false, bool preview = false)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -632,10 +632,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 return false;
             }
+            var retiring = preview ? Documents.FirstOrDefault(tab => tab is { IsPreview: true, IsDirty: false }) : null;
             var document = CreateDocumentTab(Path.GetFileName(filePath), text, filePath);
-            document.IsDirty = false;
-            Documents.Add(document);
+            document.IsPreview = preview;
+            Documents.Insert(retiring is null ? Documents.Count : Documents.IndexOf(retiring), document);
             SelectDocument(document);
+            if (retiring is { IsPreview: true, IsDirty: false })
+            {
+                Documents.Remove(retiring);
+            }
             StatusText = $"Opened {document.Title}";
             return true;
         });
@@ -653,6 +658,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 return false;
             }
 
+            if (!preview)
+            {
+                existing.KeepOpen();
+            }
             SelectDocument(existing);
             return true;
         }
@@ -925,6 +934,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        document.KeepOpen();
         await RunAgainstRunspaceAsync(
             runspace,
             new ExecutionRequest(
@@ -950,6 +960,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        document.KeepOpen();
         await RunAgainstRunspaceAsync(
             runspace,
             new ExecutionRequest(
@@ -971,6 +982,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        document.KeepOpen();
         var entry = new DebugEntry(document, GetExecutableSourcePath(document), document.Text,
             document.TextRevision, document.SourcePathRevision, stepAtEntry, GetDebugEntrySource(document));
         var displayName = cursor is null ? $"Debug {document.DisplayTitle}" : $"Run to line {cursor.Line} in {document.DisplayTitle}";
@@ -3226,7 +3238,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ? ActivateExplorerItemOnUiThread(item)
             : _uiDispatcher.InvokeAsync(() => ActivateExplorerItemOnUiThread(item));
 
-    private Task ActivateExplorerItemOnUiThread(FileExplorerItemViewModel item)
+    internal Task PreviewFileExplorerItemAsync(FileExplorerItemViewModel item) =>
+        _uiDispatcher.CheckAccess()
+            ? ActivateExplorerItemOnUiThread(item, preview: true)
+            : _uiDispatcher.InvokeAsync(() => ActivateExplorerItemOnUiThread(item, preview: true));
+
+    private Task ActivateExplorerItemOnUiThread(FileExplorerItemViewModel item, bool preview = false)
     {
         if (item.IsPlaceholder)
         {
@@ -3235,7 +3252,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (item.IsDirectory)
         {
-            if (item.HasChildren)
+            if (!preview && item.HasChildren)
             {
                 // The IsExpanded subscription owns lazy loading for every disclosure gesture.
                 item.IsExpanded = !item.IsExpanded;
@@ -3244,18 +3261,25 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return Task.CompletedTask;
         }
 
-        if (CaptureExplorerRow(item) is not { } row)
+        if (preview && _documentFileOperationInProgress || CaptureExplorerRow(item) is not { } row)
         {
             return Task.CompletedTask;
         }
 
         // Selection alone is not an open. Only reuse an explicit open of the same live row.
-        if (_pendingExplorerFileOpen is { } pending && ReferenceEquals(pending.Item, item) && pending.IsRowCurrent())
+        if (_pendingExplorerFileOpen is { } pending && ReferenceEquals(pending.Item, item) &&
+            (preview || !pending.IsPreview) && pending.CanPublish())
         {
             return pending.Completion;
         }
 
-        var request = new ExplorerFileOpen(item, row.IsCurrent);
+        var origin = SelectedDocument;
+        var textRevision = origin?.TextRevision;
+        var selection = _fileExplorerSelectionRevision;
+        var intent = Interlocked.Read(ref _sourceRunIntent);
+        var request = new ExplorerFileOpen(item, preview, () => row.IsCurrent() &&
+            (!preview || !_documentFileOperationInProgress && _fileExplorerSelectionRevision == selection &&
+                Interlocked.Read(ref _sourceRunIntent) == intent && origin?.TextRevision == textRevision));
         _pendingExplorerFileOpen = request;
         return request.Completion = OpenExplorerFileAsync(request);
     }
@@ -3265,7 +3289,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var item = request.Item;
         try
         {
-            await OpenDocumentFromPathAsync(item.FullPath, CancellationToken.None, IsCurrent).ConfigureAwait(false);
+            await OpenDocumentFromPathAsync(item.FullPath, CancellationToken.None, IsCurrent, preview: request.IsPreview).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -3273,7 +3297,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 if (IsCurrent())
                 {
-                    StatusText = $"Could not open {item.Name}: {ex.Message}";
+                    StatusText = $"Could not {(request.IsPreview ? "preview" : "open")} {item.Name}: {ex.Message}";
                 }
             });
         }
@@ -3288,10 +3312,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             });
         }
 
-        bool IsCurrent() => ReferenceEquals(_pendingExplorerFileOpen, request) && request.IsRowCurrent();
+        bool IsCurrent() => ReferenceEquals(_pendingExplorerFileOpen, request) && request.CanPublish();
     }
 
-    private sealed record ExplorerFileOpen(FileExplorerItemViewModel Item, Func<bool> IsRowCurrent)
+    private sealed record ExplorerFileOpen(FileExplorerItemViewModel Item, bool IsPreview, Func<bool> CanPublish)
     {
         public Task Completion { get; set; } = Task.CompletedTask;
     }

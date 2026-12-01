@@ -18,12 +18,20 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         _sourcePath = sourcePath;
         BreakpointLines.CollectionChanged += (_, _) =>
         {
+            if (HasBreakpoints)
+            {
+                KeepOpen();
+            }
             OnPropertyChanged(nameof(HasBreakpoints));
             OnPropertyChanged(nameof(HasStoppingBreakpoints));
             OnPropertyChanged(nameof(StateSummary));
         };
         BookmarkLines.CollectionChanged += (_, _) =>
         {
+            if (HasBookmarks)
+            {
+                KeepOpen();
+            }
             OnPropertyChanged(nameof(HasBookmarks));
             OnPropertyChanged(nameof(StateSummary));
         };
@@ -37,6 +45,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             if (SetProperty(ref _title, value))
             {
                 OnPropertyChanged(nameof(DisplayTitle));
+                OnPropertyChanged(nameof(TabTitleLabel));
             }
         }
     }
@@ -52,6 +61,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             {
                 return;
             }
+            KeepOpen();
             SourcePathRevision++;
             SetProperty(ref _sourcePath, value);
         }
@@ -76,6 +86,24 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
 
     public string DisplayTitle => IsDirty ? $"{Title}*" : Title;
+    public string TabTitleLabel => IsPreview ? $"{Title} (preview)" : Title;
+
+    private bool _isPreview;
+
+    public bool IsPreview
+    {
+        get => _isPreview;
+        internal set
+        {
+            if (SetProperty(ref _isPreview, value))
+            {
+                OnPropertyChanged(nameof(TabTitleLabel));
+                OnPropertyChanged(nameof(StateSummary));
+            }
+        }
+    }
+
+    internal void KeepOpen() => IsPreview = false;
 
     public string? FindQuery
     {
@@ -125,6 +153,10 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         get => _isDirty;
         set
         {
+            if (value)
+            {
+                KeepOpen();
+            }
             if (SetProperty(ref _isDirty, value))
             {
                 OnPropertyChanged(nameof(DisplayTitle));
@@ -228,6 +260,10 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         get => _currentExecutionLine;
         set
         {
+            if (value.HasValue)
+            {
+                KeepOpen();
+            }
             if (SetProperty(ref _currentExecutionLine, value))
             {
                 OnPropertyChanged(nameof(HasCurrentExecutionLine));
@@ -329,6 +365,10 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         get
         {
             var states = new List<string>();
+            if (IsPreview)
+            {
+                states.Add("Preview. Double-click the tab or choose Keep Open to retain it.");
+            }
             if (IsDirty)
             {
                 states.Add("Unsaved");
@@ -391,6 +431,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     internal void MarkSaved(string text, string path)
     {
+        KeepOpen();
         LastSavedText = text;
         SourcePath = path;
         Title = Path.GetFileName(path);

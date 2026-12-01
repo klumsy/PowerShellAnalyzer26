@@ -53,6 +53,7 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
+        document.KeepOpen();
         var revision = document.TextRevision;
         var savedText = document.LastSavedText;
         var owner = SelectedRunspace;

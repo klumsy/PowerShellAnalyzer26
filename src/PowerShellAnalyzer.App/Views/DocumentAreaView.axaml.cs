@@ -100,7 +100,7 @@ public partial class DocumentAreaView : UserControl
         {
             var item = new MenuItem
             {
-                Header = document.IsDirty ? $"{document.Title} (unsaved)" : document.Title,
+                Header = document.IsDirty ? $"{document.Title} (unsaved)" : document.TabTitleLabel,
                 ToggleType = MenuItemToggleType.Radio,
                 IsChecked = ReferenceEquals(document, viewModel.SelectedDocument)
             };
@@ -133,17 +133,37 @@ public partial class DocumentAreaView : UserControl
         }
 
         e.Handled = true;
-        var menu = new ContextMenu
+        var menu = new ContextMenu();
+        if (document.IsPreview)
         {
-            ItemsSource = new[]
+            var keep = new MenuItem { Header = "Keep Open" };
+            keep.Click += (_, _) =>
             {
-                new MenuItem { Header = "Close File", Command = viewModel.CloseDocumentCommand, CommandParameter = document },
-                new MenuItem { Header = "Close Other Files", Command = viewModel.CloseOtherDocumentsCommand, CommandParameter = document }
-            }
-        };
+                if (menu.IsOpen && ReferenceEquals(tab.DataContext, document) && ReferenceEquals(DataContext, viewModel) &&
+                    viewModel.Documents.Contains(document))
+                {
+                    document.KeepOpen();
+                }
+            };
+            menu.Items.Add(keep);
+            menu.Items.Add(new Separator());
+        }
+        menu.Items.Add(new MenuItem { Header = "Close File", Command = viewModel.CloseDocumentCommand, CommandParameter = document });
+        menu.Items.Add(new MenuItem { Header = "Close Other Files", Command = viewModel.CloseOtherDocumentsCommand, CommandParameter = document });
         menu.Closed += (_, _) => tab.ClearValue(ContextMenuProperty);
         tab.ContextMenu = menu;
         menu.Open(tab);
+    }
+
+    private void OnDocumentTabDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: DocumentTabViewModel { IsPreview: true } document } &&
+            DataContext is MainWindowViewModel owner && owner.Documents.Contains(document) &&
+            e.Source is Control origin && origin is not Button && origin.FindAncestorOfType<Button>() is null)
+        {
+            document.KeepOpen();
+            e.Handled = true;
+        }
     }
 
     public bool FocusActiveEditor()

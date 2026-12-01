@@ -60,6 +60,7 @@ public sealed partial class MainWindowViewModel
                 StatusText = emptyStatus;
                 return;
             }
+            source.Document.KeepOpen();
             execution = RunAgainstRunspaceAsync(source.Runspace, new ExecutionRequest(text, kind, title, source.Path,
                 AddToHistory: true, ParagraphInvocationPlan: paragraphPlan));
         });

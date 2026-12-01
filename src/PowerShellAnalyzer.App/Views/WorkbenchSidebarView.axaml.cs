@@ -199,6 +199,11 @@ public partial class WorkbenchSidebarView : UserControl
             e.Handled = true;
             await viewModel.ActivateFileExplorerItemAsync(item);
         }
+        else if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && !item.IsDirectory)
+        {
+            e.Handled = true;
+            await viewModel.PreviewFileExplorerItemAsync(item);
+        }
         else if (e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift) &&
             viewModel.CaptureExplorerRow(item) is not null && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {
@@ -327,6 +332,19 @@ public partial class WorkbenchSidebarView : UserControl
         };
 
         var actions = new List<Control> { open };
+        if (!item.IsDirectory)
+        {
+            var preview = new MenuItem { Header = "Preview File", InputGesture = new KeyGesture(Key.Enter,
+                OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) };
+            preview.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                {
+                    await viewModel.PreviewFileExplorerItemAsync(item);
+                }
+            };
+            actions.Add(preview);
+        }
         if (item.IsDirectory && topLevel is Window owner)
         {
             AddCreateAction("New Script…", false);

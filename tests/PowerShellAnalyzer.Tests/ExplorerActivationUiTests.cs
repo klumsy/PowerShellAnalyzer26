@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -16,6 +17,185 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ExplorerActivationUiTests
 {
+    [AvaloniaFact]
+    public async Task PreviewFileReusesOneTabAndCanBeKeptByMenuOpenAndEditing()
+    {
+        using var workspace = new Workspace();
+        var gamma = Path.Combine(workspace.First, "gamma.ps1");
+        var delta = Path.Combine(workspace.First, "delta.ps1");
+        File.WriteAllText(gamma, "# Gamma briefing\n'gamma'");
+        File.WriteAllText(delta, "'delta'");
+        File.WriteAllText(workspace.Beta, "#region @2 Station Briefing\n[pscustomobject]@{\n    Station = 'North Quay'\n    Status = 'Reviewed'\n    Readings = @(12, 24, 36)\n}\n#endregion\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 920;
+        window.Height = 660;
+        window.SetSidebarPaneWidth(180);
+        var vm = shell.ViewModel;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(workspace.First);
+        await OpenPreviewAsync(workspace.Alpha, RawInputModifiers.Control);
+        var first = vm.SelectedDocument!;
+        Assert.Equal(2, vm.Documents.Count);
+        Assert.Same(FindItem(vm, workspace.Alpha), Assert.IsType<TreeViewItem>(window.FocusManager!.GetFocusedElement()).DataContext);
+        var betaRow = FindItem(vm, workspace.Beta);
+        await FocusRowAsync(window, betaRow);
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        var row = Assert.IsType<TreeViewItem>(window.FocusManager!.GetFocusedElement() is TreeViewItem focused ? focused :
+            window.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(item => ReferenceEquals(item.DataContext, betaRow)));
+        await ClickMenuItemAsync(row, "Preview File");
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument is { IsPreview: true } tab && tab.SourcePath == workspace.Beta);
+        var beta = vm.SelectedDocument!;
+        Assert.Equal([original, beta], vm.Documents);
+        Assert.DoesNotContain(first, vm.Documents);
+        TextBlock? title = null;
+        await UiTestHost.WaitForAsync(() => (title = window.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(text =>
+            text.Name == "DocumentTabTitle" && ReferenceEquals(text.DataContext, beta))) is { Bounds.Width: > 0, IsEffectivelyVisible: true });
+        Assert.Equal(Avalonia.Media.FontStyle.Italic, title!.FontStyle);
+        Assert.Equal("beta.ps1 (preview)", AutomationProperties.GetName(title));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-preview-tab-920.png", shell.ContentRoot)));
+        var tabItem = Assert.IsType<TabItem>(title.FindAncestorOfType<TabItem>());
+        Click(title, MouseButton.Right);
+        await ClickMenuItemAsync(tabItem, "Keep Open");
+        await UiTestHost.WaitForAsync(() => !beta.IsPreview);
+        Assert.Same(beta, vm.SelectedDocument);
+        Assert.Equal(Avalonia.Media.FontStyle.Normal, title.FontStyle);
+
+        await OpenPreviewAsync(workspace.Alpha, RawInputModifiers.Meta);
+        var alpha = vm.SelectedDocument!;
+        await FocusRowAsync(window, FindItem(vm, workspace.Alpha));
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !alpha.IsPreview);
+        Assert.Same(alpha, vm.SelectedDocument);
+
+        await OpenPreviewAsync(gamma, RawInputModifiers.Control);
+        var edited = vm.SelectedDocument!;
+        var area = UiTestHost.FindRequiredDescendant<PowerShellAnalyzer.App.Views.DocumentAreaView>(window);
+        await UiTestHost.WaitForAsync(area.FocusActiveEditor);
+        window.KeyTextInput("# edited preview\n");
+        await UiTestHost.WaitForAsync(() => edited.IsDirty && !edited.IsPreview);
+        await OpenPreviewAsync(delta, RawInputModifiers.Control);
+        Assert.Equal(5, vm.Documents.Count);
+        Assert.Same(edited, Assert.Single(vm.Documents, tab => tab.SourcePath == gamma));
+        Assert.Contains("# edited preview", edited.Text);
+        Assert.Equal("# Gamma briefing\n'gamma'", File.ReadAllText(gamma));
+        var last = vm.SelectedDocument!;
+        await vm.RunDocumentCommand.ExecuteAsync(null);
+        Assert.False(last.IsPreview);
+        Assert.Same(last, vm.SelectedDocument);
+
+        await vm.CloseDocumentCommand.ExecuteAsync(last);
+        await OpenPreviewAsync(delta, RawInputModifiers.Control);
+        var doubleClicked = vm.SelectedDocument!;
+        TextBlock? deltaTitle = null;
+        await UiTestHost.WaitForAsync(() => (deltaTitle = window.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(text =>
+            text.Name == "DocumentTabTitle" && ReferenceEquals(text.DataContext, doubleClicked))) is { Bounds.Width: > 0, IsEffectivelyVisible: true });
+        Click(deltaTitle!, MouseButton.Left);
+        Click(deltaTitle!, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => !doubleClicked.IsPreview);
+        Assert.Same(doubleClicked, vm.SelectedDocument);
+
+        async Task OpenPreviewAsync(string path, RawInputModifiers modifier)
+        {
+            await FocusRowAsync(window, FindItem(vm, path));
+            Press(window, Key.Enter, PhysicalKey.Enter, modifier);
+            await UiTestHost.WaitForAsync(() => vm.SelectedDocument is { IsPreview: true } doc && doc.SourcePath == path);
+        }
+
+        async Task ClickMenuItemAsync(Control owner, string label)
+        {
+            MenuItem? entry = null;
+            await UiTestHost.WaitForAsync(() => owner.ContextMenu is { IsOpen: true } menu &&
+                (entry = (menu.ItemsSource?.OfType<MenuItem>() ?? menu.Items.OfType<MenuItem>())
+                    .SingleOrDefault(item => Equals(item.Header, label))) is { Bounds.Width: > 0 });
+            Click(entry!, MouseButton.Left);
+        }
+
+        static void Click(Control control, MouseButton button)
+        {
+            var target = TopLevel.GetTopLevel(control)!;
+            var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), target)!.Value;
+            target.MouseDown(point, button);
+            target.MouseUp(point, button);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SlowPreviewCannotTakeFocusAfterAnEditOrANewerExplorerSelection(bool edit)
+    {
+        using var workspace = new Workspace();
+        using var files = new GatedRead(workspace.Alpha);
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(workspace.First);
+        var alpha = FindItem(vm, workspace.Alpha);
+        var beta = FindItem(vm, workspace.Beta);
+        vm.SelectedFileExplorerItem = alpha;
+        var original = vm.SelectedDocument!;
+        var preview = vm.PreviewFileExplorerItemAsync(alpha);
+        await files.WaitUntilReadingAsync();
+        if (edit)
+        {
+            original.Text = "# keep editing";
+        }
+        else
+        {
+            await FocusRowAsync(shell.Window, alpha);
+            Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+            Assert.Same(beta, vm.SelectedFileExplorerItem);
+        }
+        var status = vm.StatusText;
+        files.Release(fail: !edit);
+        await preview;
+        Assert.Same(original, Assert.Single(vm.Documents));
+        Assert.Same(original, vm.SelectedDocument);
+        Assert.Equal(status, vm.StatusText);
+    }
+
+    [AvaloniaFact]
+    public async Task NormalOpenOutranksAPendingPreviewOfTheSameFile()
+    {
+        using var workspace = new Workspace();
+        using var files = new GatedRead(workspace.Alpha);
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(workspace.First);
+        var row = FindItem(vm, workspace.Alpha);
+        var pending = vm.PreviewFileExplorerItemAsync(row);
+        await files.WaitUntilReadingAsync();
+        await vm.ActivateFileExplorerItemAsync(row);
+        var opened = vm.SelectedDocument!;
+        Assert.False(opened.IsPreview);
+        files.Release();
+        await pending;
+        Assert.Same(opened, Assert.Single(vm.Documents, document => document.SourcePath == workspace.Alpha));
+        Assert.Equal("'alpha on disk'", opened.Text);
+        Assert.False(opened.IsPreview);
+    }
+
+    [AvaloniaFact]
+    public async Task AFailedPreviewLeavesTheCurrentPreviewAndItsCaretInPlace()
+    {
+        using var workspace = new Workspace();
+        using var files = new GatedRead(workspace.Alpha);
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(workspace.First);
+        await vm.PreviewFileExplorerItemAsync(FindItem(vm, workspace.Beta));
+        var previous = vm.SelectedDocument!;
+        previous.CaretOffset = 4;
+        var pending = vm.PreviewFileExplorerItemAsync(FindItem(vm, workspace.Alpha));
+        await files.WaitUntilReadingAsync();
+        files.Release(fail: true);
+        await pending;
+        Assert.Same(previous, vm.SelectedDocument);
+        Assert.Same(previous, Assert.Single(vm.Documents, tab => tab.IsPreview));
+        Assert.Equal(4, previous.CaretOffset);
+        Assert.Contains("Could not preview alpha.ps1", vm.StatusText);
+    }
+
     [AvaloniaFact]
     public async Task LeftAndRightTraverseExplorerParentsAndChildrenWithoutOpeningFiles()
     {
@@ -319,10 +499,10 @@ public sealed class ExplorerActivationUiTests
         Assert.True(Row()!.Focus(NavigationMethod.Directional));
     }
 
-    private static void Press(Window window, Key key, PhysicalKey physicalKey)
+    private static void Press(Window window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None)
     {
-        window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
-        window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
+        window.KeyPress(key, modifiers, physicalKey, null);
+        window.KeyRelease(key, modifiers, physicalKey, null);
     }
 
     private sealed class Workspace : IDisposable

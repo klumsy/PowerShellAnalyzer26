@@ -62,8 +62,8 @@ public sealed class ExplorerLayoutUiTests
             await ClickAsync(shell.Window, alphaLabel, MouseButton.Right);
             await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu?.IsOpen == true);
             Assert.Equal(secondPath, shell.ViewModel.SelectedDocument?.SourcePath);
-            var copyPath = Assert.IsType<MenuItem>(Row(firstItem)!.ContextMenu!.Items[1]);
-            Assert.Equal("Copy Path", copyPath.Header);
+            var copyPath = Assert.Single(Row(firstItem)!.ContextMenu!.Items.OfType<MenuItem>(),
+                menuItem => Equals(menuItem.Header, "Copy Path"));
             await ClickAsync(Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(copyPath)), copyPath);
             await UiTestHost.WaitForAsync(() => Row(firstItem)?.ContextMenu is null);
             Assert.Equal(firstPath, await shell.Window.Clipboard!.TryGetTextAsync());
