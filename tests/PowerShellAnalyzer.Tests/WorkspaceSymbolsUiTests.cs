@@ -16,6 +16,25 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceSymbolsUiTests
 {
     [AvaloniaFact]
+    public async Task FindsAndOpensAnUntitledSymbolBeforeOpeningAWorkspaceFolder()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = shell.ViewModel.SelectedDocument!;
+        document.Text = "# Scratch\nfunction Test-Standalone {}";
+        var window = shell.Window;
+        Assert.True(window.FindControl<DocumentAreaView>("DocumentArea")!.FocusActiveEditor());
+        Press(window, Key.K, PhysicalKey.K, RawInputModifiers.Control | RawInputModifiers.Shift);
+        var picker = Assert.Single(window.OwnedWindows.OfType<WorkspaceSymbolsWindow>());
+        var model = Assert.IsType<WorkspaceSymbolsViewModel>(picker.DataContext);
+        await UiTestHost.WaitForAsync(() => model.CanGoTo);
+        Assert.Equal("Open tabs", model.ScopeLabel);
+        Assert.Equal("Test-Standalone", Assert.Single(model.VisibleEntries).Symbol.Name);
+        Press(picker, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !picker.IsVisible);
+        Assert.Equal(document.Text.IndexOf("Test-Standalone", StringComparison.Ordinal), document.CaretOffset);
+    }
+
+    [AvaloniaFact]
     public async Task SearchesProjectAndDraftsThenJumpsToExactDuplicateAndNavigatesBack()
     {
         var token = TestContext.Current.CancellationToken;

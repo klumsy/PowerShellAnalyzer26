@@ -6,13 +6,14 @@ public sealed partial class MainWindowViewModel
 {
     internal WorkspaceSymbolsViewModel CreateWorkspaceSymbols()
     {
-        var root = WorkspaceFolderPath;
+        var root = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var request = Volatile.Read(ref _workspaceOpenRequest);
         var drafts = new Dictionary<WorkspaceSymbolBuffer, (DocumentTabViewModel Document, long Text, long Path)>(
             ReferenceEqualityComparer.Instance);
         return new(root is not null, SelectedDocument is not null, BuildAsync, OpenAsync);
 
-        bool IsCurrent() => !_isDisposing && root == WorkspaceFolderPath && request == Volatile.Read(ref _workspaceOpenRequest);
+        bool IsCurrent() => !_isDisposing && root == (CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null) &&
+            request == Volatile.Read(ref _workspaceOpenRequest);
 
         Task<WorkspaceSymbolSnapshot> BuildAsync(CancellationToken token)
         {
