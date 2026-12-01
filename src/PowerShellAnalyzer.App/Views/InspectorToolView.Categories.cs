@@ -12,6 +12,7 @@ public partial class InspectorToolView
     private RunspaceTabViewModel? _inspectorLayoutOwner;
     private IReadOnlyList<object>? _inspectorLayoutProjection;
     private InspectorTargetViewModel? _inspectorLayoutTarget;
+    private long _inspectorLayoutPinRevision;
 
     private void OnInspectorNameContextRequested(object? sender, ContextRequestedEventArgs e)
     {
@@ -24,6 +25,7 @@ public partial class InspectorToolView
         _inspectorLayoutOwner = HasActiveInspectorEdit ? null : GetCurrentPropertySheetRunspace();
         _inspectorLayoutProjection = _inspectorLayoutOwner?.InspectorSheetItems;
         _inspectorLayoutTarget = _inspectorLayoutOwner?.SelectedInspectorTarget;
+        _inspectorLayoutPinRevision = _inspectorLayoutOwner?.InspectorPropertyPinRevision ?? -1;
         _inspectorMenuSnapshot = _inspectorLayoutOwner?.CurrentInspectorSnapshot;
         _inspectorMenuBaseline = _inspectorLayoutOwner?.InspectorBaseline;
     }
@@ -33,6 +35,7 @@ public partial class InspectorToolView
         _inspectorLayoutOwner = null;
         _inspectorLayoutProjection = null;
         _inspectorLayoutTarget = null;
+        _inspectorLayoutPinRevision = -1;
         _inspectorMenuSnapshot = null;
         _inspectorMenuBaseline = null;
     }
@@ -44,6 +47,18 @@ public partial class InspectorToolView
     private void OnInspectorExpandCategoriesClick(object? sender, RoutedEventArgs e) => SetAllCategoriesExpanded(true);
 
     private void OnInspectorCollapseCategoriesClick(object? sender, RoutedEventArgs e) => SetAllCategoriesExpanded(false);
+
+    private void OnClearInspectorPropertyPinsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_inspectorLayoutOwner is { } owner && ReferenceEquals(GetCurrentPropertySheetRunspace(), owner) &&
+            ReferenceEquals(owner.InspectorSheetItems, _inspectorLayoutProjection) &&
+            ReferenceEquals(owner.SelectedInspectorTarget, _inspectorLayoutTarget) &&
+            owner.InspectorPropertyPinRevision == _inspectorLayoutPinRevision && !HasActiveInspectorEdit &&
+            DataContext is MainWindowViewModel viewModel)
+        {
+            viewModel.ClearInspectorPropertyPins(owner);
+        }
+    }
 
     private void SetAllCategoriesExpanded(bool expanded)
     {

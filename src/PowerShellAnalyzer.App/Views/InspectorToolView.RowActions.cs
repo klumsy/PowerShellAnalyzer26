@@ -131,6 +131,13 @@ public partial class InspectorToolView
         var view = new MenuItem { Header = "View Captured Value", StaysOpenOnClick = true };
         view.Click += (_, _) => BeginInspectorValueHandoff(action);
         menu.Items.Add(view);
+        if (isSheet && item is PropertyEntryViewModel property && snapshot is { IsPreview: false, TypeName.Length: > 0 })
+        {
+            var pinned = property.IsPinned;
+            var pin = new MenuItem { Header = pinned ? "Unpin Property" : "Pin Property", StaysOpenOnClick = true };
+            pin.Click += (_, _) => ApplyInspectorRowPin(action, property, pinned);
+            menu.Items.Add(pin);
+        }
         menu.Items.Add(new Separator());
         AddCopy("Copy Value", capture.Value);
         AddCopy("Copy Path", capture.Path);
@@ -177,6 +184,34 @@ public partial class InspectorToolView
     }
 
     private bool HasActiveInspectorEdit => _edit?.Entry is { IsEditing: true } or { IsCommitting: true };
+
+    private void ApplyInspectorRowPin(InspectorRowAction action, PropertyEntryViewModel entry, bool wasPinned)
+    {
+        if (!action.Menu.IsOpen || !IsCurrentInspectorRowAction(action) || entry.IsPinned != wasPinned ||
+            !action.Owner.SetInspectorPropertyPinned(action.Runspace, entry, !wasPinned))
+        {
+            return;
+        }
+
+        action.Menu.Close();
+        if (!ReferenceEquals(action.SheetSelection, entry) || !ReferenceEquals(action.Runspace.SelectedInspectorEntry, entry))
+        {
+            return;
+        }
+
+        var projection = action.Runspace.InspectorSheetItems;
+        InspectorPropertySheetList.ScrollIntoView(entry);
+        Dispatcher.UIThread.Post(() =>
+        {
+            var focused = action.TopLevel.FocusManager?.GetFocusedElement();
+            if (ReferenceEquals(GetCurrentPropertySheetRunspace(), action.Runspace) &&
+                ReferenceEquals(action.Runspace.InspectorSheetItems, projection) && ReferenceEquals(action.Runspace.SelectedInspectorEntry, entry) &&
+                (focused is null or TopLevel || ReferenceEquals(focused, action.Origin) || ReferenceEquals(focused, InspectorPropertySheetList)))
+            {
+                InspectorPropertySheetList.ContainerFromItem(entry)?.Focus(NavigationMethod.Tab);
+            }
+        }, DispatcherPriority.Loaded);
+    }
 
     private bool IsCurrentInspectorRowAction(InspectorRowAction action) =>
         ReferenceEquals(_rowAction, action) && ReferenceEquals(DataContext, action.Owner) && !HasActiveInspectorEdit &&

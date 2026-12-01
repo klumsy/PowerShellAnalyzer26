@@ -19,6 +19,7 @@ $proc = Get-Process | Sort-Object CPU -Descending | Select-Object -First 1
 #endregion
 
 #region @2 Baseline station readings
+# Pin Reading from its Properties row menu. It stays at the top after Ctrl+3.
 [pscustomobject]@{
     Name     = "Harbor baseline"
     State    = "Stable"

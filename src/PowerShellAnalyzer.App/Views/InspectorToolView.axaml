@@ -16,6 +16,7 @@
     <StreamGeometry x:Key="InspectorCopyValueIcon">M3,0 H12 V9 H10.5 V1.5 H3 Z M0,3.5 H8.5 V12 H0 Z M1.5,5 V10.5 H7 V5 Z M2.5,6 H6 V7 H2.5 Z M2.5,8.5 H6 V9.5 H2.5 Z</StreamGeometry>
     <StreamGeometry x:Key="InspectorLockIcon">F1 M3,6 V4 A4,4 0 0 1 11,4 V6 H13 V14 H1 V6 Z M9,6 V4 A2,2 0 0 0 5,4 V6 Z M6.25,9 V12 H7.75 V9 Z</StreamGeometry>
     <StreamGeometry x:Key="InspectorUnlockIcon">F1 M3,6 V4 A4,4 0 0 1 11,4 H9 A2,2 0 0 0 5,4 V6 H13 V14 H1 V6 Z M6.25,9 V12 H7.75 V9 Z</StreamGeometry>
+    <StreamGeometry x:Key="InspectorPropertyPinIcon">M3,1 H9 V2.5 H8 V5 L10,7 V8 H6.75 V11.5 L6,13 5.25,11.5 V8 H2 V7 L4,5 V2.5 H3 Z</StreamGeometry>
     <Flyout x:Key="InspectorRowValueFlyout" Placement="LeftEdgeAlignedTop">
       <StackPanel x:DataType="views:InspectorToolView+InspectorRowCapture" Width="314" Margin="8" Spacing="5">
         <TextBlock Text="Captured Property Value" FontSize="14" FontWeight="SemiBold"/>
@@ -297,8 +298,8 @@
                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                     GettingFocus="OnInspectorControlGettingFocus"
                     AutomationProperties.Name="Property layout"
-                    AutomationProperties.HelpText="Choose Flat or Categorized, control category disclosure, or compare captured properties."
-                    ToolTip.Tip="Property layout and comparison">
+                    AutomationProperties.HelpText="Choose Flat or Categorized, control category disclosure, clear property pins, or compare captured properties."
+                    ToolTip.Tip="Property layout, pins and comparison">
               <PathIcon Width="9" Height="9" Foreground="#9CBDE4" Data="M0,3 L9,3 4.5,8 Z"/>
               <Button.Flyout>
                 <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnInspectorPropertyLayoutOpening"
@@ -319,6 +320,8 @@
                             IsEnabled="{Binding SelectedRunspace.CanCollapseInspectorCategories}"
                             Click="OnInspectorCollapseCategoriesClick"/>
                   <Separator/>
+                  <MenuItem Header="Clear All Property Pins" IsEnabled="{Binding SelectedRunspace.HasInspectorPropertyPins}"
+                            Click="OnClearInspectorPropertyPinsClick"/>
                   <MenuItem Header="Set Comparison Baseline"
                             IsEnabled="{Binding !!SelectedRunspace.CurrentInspectorSnapshot}" Click="OnSetInspectorBaselineClick"/>
                   <MenuItem Header="Compare with Baseline..."
@@ -362,7 +365,7 @@
         <ListBox Grid.Row="2"
                  x:Name="InspectorPropertySheetList"
                  AutomationProperties.Name="Properties"
-                 AutomationProperties.HelpText="Shift+F10 opens captured value and copy actions for the focused property."
+                 AutomationProperties.HelpText="Shift+F10 opens captured value, pin, and copy actions for the focused property."
                  Background="Transparent"
                  BorderThickness="0"
                  Padding="0"
@@ -407,10 +410,14 @@
                           BorderBrush="{StaticResource InspectorGridRuleBrush}"
                           BorderThickness="0,0,1,0"
                           Padding="7,0">
-                    <TextBlock Classes="inspector-line"
-                               x:Name="InspectorPropertyName"
-                               Text="{Binding Name}"
-                               ToolTip.Tip="{Binding Name}"/>
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Classes="inspector-line" x:Name="InspectorPropertyName"
+                                 Text="{Binding Name}" ToolTip.Tip="{Binding Name}"/>
+                      <PathIcon Grid.Column="1" x:Name="InspectorPinnedPropertyMarker" Width="9" Height="10"
+                                Margin="4,0,0,0" VerticalAlignment="Center" Foreground="#F0C674"
+                                Data="{StaticResource InspectorPropertyPinIcon}" IsVisible="{Binding IsPinned}"
+                                AutomationProperties.Name="Pinned property" ToolTip.Tip="Pinned property"/>
+                    </Grid>
                   </Border>
 
                   <Grid Grid.Column="1"

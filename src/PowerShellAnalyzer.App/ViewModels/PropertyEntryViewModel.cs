@@ -17,6 +17,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     private string _errorText = string.Empty;
     private bool _isEditing;
     private bool _isCommitting;
+    private bool _isPinned;
 
     public PropertyEntryViewModel(
         string name,
@@ -52,6 +53,12 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     internal string CapturedPath { get; }
 
     public string TypeName { get; }
+
+    public bool IsPinned
+    {
+        get => _isPinned;
+        internal set => SetProperty(ref _isPinned, value);
+    }
 
     public string? Category { get; init; }
     public bool HasCapturedCollectionItems { get; init; }

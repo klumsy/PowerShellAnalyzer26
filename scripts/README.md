@@ -4,7 +4,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 
 - `00-RegionHotkeys-Demo.ps1`: one file with `#region @n` blocks for hotkey execution.
 - `10-Results-Explorer-Demo.ps1`: wide object output for the results grid.
-- `20-Property-Grid-Demo.ps1`: `Ctrl+1` produces nested properties. Run `Ctrl+2` and choose **Set Comparison Baseline** from the Properties header menu, then run `Ctrl+3` and choose **Compare with Baseline** to see changed, new, and removed fields.
+- `20-Property-Grid-Demo.ps1`: `Ctrl+1` produces nested properties. Run `Ctrl+2` and choose **Pin Property** on `Reading`, then use **Set Comparison Baseline** in the Properties header menu. Run `Ctrl+3` to see the new reading stay at the top, or choose **Compare with Baseline** to see changed, new, and removed fields.
 - `21-Collection-Editor-Demo.ps1`: `Ctrl+1` emits two stations sharing the same typed array. Select North Ridge in Properties and click the pencil on **Readings**. Move 9 above 7, edit it to 10, and Apply. North Ridge becomes `4, 10, 7`; South Ridge stays `4, 7, 9`. Try Cancel first to see that staging makes no changes.
 - `30-Html-Report-Demo.ps1`: sequential `Write-Host` output for the console transcript. For HTML output, use region `@3` in the hotkey demo.
 - `40-Xml-Demo.ps1`: formatted XML output.

@@ -2525,8 +2525,28 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
+    internal bool SetInspectorPropertyPinned(RunspaceTabViewModel runspace, PropertyEntryViewModel entry, bool pinned)
+    {
+        if (!ReferenceEquals(SelectedRunspace, runspace) || !runspace.SetInspectorPropertyPinned(entry, pinned))
+        {
+            return false;
+        }
+
+        ApplyInspectorProjection(runspace, reprojectTree: false);
+        return true;
+    }
+
+    internal void ClearInspectorPropertyPins(RunspaceTabViewModel runspace)
+    {
+        if (ReferenceEquals(SelectedRunspace, runspace) && runspace.ClearInspectorPropertyPins())
+        {
+            ApplyInspectorProjection(runspace, reprojectTree: false);
+        }
+    }
+
     private void ApplyInspectorProjection(RunspaceTabViewModel runspace, bool reprojectTree = true, InspectorSelection? selection = null)
     {
+        runspace.UpdateInspectorPinFlags();
         var filter = runspace.InspectorSearchText.Trim();
         var previousEntry = runspace.SelectedInspectorEntry;
         var origin = selection?.Origin ?? runspace.InspectorSelectionSource;

@@ -23,14 +23,15 @@ public sealed partial class RunspaceTabViewModel
     internal (PropertyEntryViewModel[] Rows, IReadOnlyList<object>? Categories) ProjectInspectorCategories(
         PropertyEntryViewModel[] matching, bool isFiltering)
     {
+        var pinned = matching.Where(entry => entry.IsPinned).ToArray();
         if (!IsInspectorCategorized || matching.Length == 0)
         {
-            return (matching, null);
+            return (pinned.Length == 0 ? matching : [.. pinned, .. matching.Where(entry => !entry.IsPinned)], null);
         }
 
-        List<object> items = [];
-        List<PropertyEntryViewModel> rows = [];
-        foreach (var group in matching.GroupBy(entry => entry.Category ?? "Misc", StringComparer.OrdinalIgnoreCase)
+        List<object> items = [.. pinned];
+        List<PropertyEntryViewModel> rows = [.. pinned];
+        foreach (var group in matching.Where(entry => !entry.IsPinned).GroupBy(entry => entry.Category ?? "Misc", StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Key.Equals("Misc", StringComparison.OrdinalIgnoreCase))
             .ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
         {
