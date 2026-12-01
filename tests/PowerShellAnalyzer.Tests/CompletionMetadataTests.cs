@@ -7,11 +7,13 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CompletionMetadataTests
 {
     [Fact]
-    public void ApplicationKindsMirrorSdkNamesAndValues()
+    public void NativeKindsMirrorSdkNamesAndValues()
     {
-        Assert.Equal(Enum.GetNames<SdkCompletionKind>(), Enum.GetNames<CompletionKind>());
+        var native = Enum.GetValues<CompletionKind>().Where(kind => kind != CompletionKind.Event).ToArray();
+        Assert.Equal(Enum.GetNames<SdkCompletionKind>(), native.Select(kind => kind.ToString()));
         Assert.Equal(Enum.GetValues<SdkCompletionKind>().Select(kind => (int)kind),
-            Enum.GetValues<CompletionKind>().Select(kind => (int)kind));
+            native.Select(kind => (int)kind));
+        Assert.False(Enum.IsDefined((SdkCompletionKind)CompletionKind.Event));
     }
 
     [Fact]
@@ -23,7 +25,7 @@ public sealed class CompletionMetadataTests
 
         Assert.Equal(
             ["Text", "History", "Command", "Provider item", "Provider container", "Property", "Method",
-                "Parameter name", "Parameter value", "Variable", "Namespace", "Type", "Keyword", "Dynamic keyword"],
+                "Parameter name", "Parameter value", "Variable", "Namespace", "Type", "Keyword", "Dynamic keyword", "Event"],
             candidates.Select(candidate => candidate.KindName));
         Assert.All(candidates, candidate => Assert.NotEmpty(candidate.KindIconPath));
         Assert.Equal(candidates.Length, candidates.Select(candidate => candidate.KindIconPath).Distinct().Count());

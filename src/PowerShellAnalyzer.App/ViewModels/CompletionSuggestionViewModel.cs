@@ -18,6 +18,7 @@ public sealed class CompletionSuggestionViewModel
             [CompletionKind.ProviderContainer] = new("Provider container", "M1,3 H7 L9,5 H15 V13 H1 Z"),
             [CompletionKind.Property] = new("Property", "F0 M8,1 L15,8 8,15 1,8 Z M8,4 L4,8 8,12 12,8 Z"),
             [CompletionKind.Method] = new("Method", "M6,2 L1,8 6,14 8,13 4,8 8,3 Z M10,2 L15,8 10,14 8,13 12,8 8,3 Z"),
+            [CompletionKind.Event] = new("Event", "M8,1 H14 L10,6 H14 L5,15 7,9 H2 Z"),
             [CompletionKind.ParameterName] = new("Parameter name", "M2,7 H14 V9 H2 Z"),
             [CompletionKind.ParameterValue] = new("Parameter value", "M2,4 H14 V6 H2 Z M2,10 H14 V12 H2 Z"),
             [CompletionKind.Variable] = new("Variable", "M7,1 H9 V3 H12 V5 H5 V7 H12 V13 H9 V15 H7 V13 H4 V11 H10 V9 H3 V3 H7 Z"),

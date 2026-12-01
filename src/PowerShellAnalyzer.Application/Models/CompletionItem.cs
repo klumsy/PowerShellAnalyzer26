@@ -1,6 +1,6 @@
 namespace PowerShellAnalyzer.Application.Models;
 
-// These values mirror PowerShell's CompletionResultType without an SDK dependency.
+// Values 0-13 mirror PowerShell's CompletionResultType without an SDK dependency.
 public enum CompletionKind
 {
     Text = 0,
@@ -16,7 +16,8 @@ public enum CompletionKind
     Namespace = 10,
     Type = 11,
     Keyword = 12,
-    DynamicKeyword = 13
+    DynamicKeyword = 13,
+    Event = 100
 }
 
 public sealed record CompletionItem(

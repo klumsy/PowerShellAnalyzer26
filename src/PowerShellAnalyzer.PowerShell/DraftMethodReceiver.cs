@@ -4,7 +4,7 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, ExpressionAst? Initializer)
 {
-    internal static DraftMethodReceiver? Find(InvokeMemberExpressionAst call, ParseError[] errors)
+    internal static DraftMethodReceiver? Find(MemberExpressionAst call, ParseError[] errors)
     {
         if (call.Static || errors.Length > 64 || FindVariable(call.Expression) is not { } name ||
             FindBody(call) is not { } body)
@@ -46,23 +46,22 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
             error.Extent.StartOffset < node.Extent.EndOffset && error.Extent.EndOffset > node.Extent.StartOffset);
     }
 
-    private static string? FindVariable(ExpressionAst expression)
+    private static string? FindVariable(ExpressionAst expression) => FindVariableReceiver(expression)?.VariablePath is { } path
+        ? path.IsUnqualified ? path.UserPath : path.UserPath[(path.UserPath.IndexOf(':') + 1)..] : null;
+
+    internal static VariableExpressionAst? FindVariableReceiver(ExpressionAst expression)
     {
         for (var depth = 0; depth < 8 && expression is ParenExpressionAst
             { Pipeline: PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } inner] } }; depth++)
         {
             expression = inner.Expression;
         }
-        if (expression is not VariableExpressionAst { Splatted: false } variable)
-        {
-            return null;
-        }
-        var path = variable.VariablePath;
-        return path.IsUnqualified ? path.UserPath : path.IsLocal ? path.UserPath[(path.UserPath.IndexOf(':') + 1)..] : null;
+        return expression is VariableExpressionAst { Splatted: false } variable &&
+            (variable.VariablePath.IsUnqualified || variable.VariablePath.IsLocal) ? variable : null;
     }
 
     private static (ScriptBlockAst Scope, NamedBlockAst Block, FunctionDefinitionAst? Function, int Index)? FindBody(
-        InvokeMemberExpressionAst call)
+        MemberExpressionAst call)
     {
         Ast current = call;
         for (var depth = 0; depth < 16; depth++)

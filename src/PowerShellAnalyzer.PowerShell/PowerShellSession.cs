@@ -1469,6 +1469,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 var baseline = editor
                     ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
                     : Complete(scriptText, cursorIndex);
+                if (editor)
+                {
+                    baseline = DraftClrEventCompletion.Append(scriptText, cursorIndex, baseline, _runspace,
+                        ReadLiveMethodReceiver, cancellationToken);
+                }
                 if (editor && workspace is not null)
                 {
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);

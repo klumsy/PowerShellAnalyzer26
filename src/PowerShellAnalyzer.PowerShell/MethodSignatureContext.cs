@@ -239,23 +239,26 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             return live;
         }
 
-        if (DraftReceiver?.Initializer is { } initializer &&
-            ResolveReceiver(initializer, IgnoreVariables, false, SourceText) is { } draft && SupportsDraftReceiver(draft.Type))
+        if (DraftReceiver?.Initializer is { } initializer && ResolveInertReceiver(initializer, SourceText) is { } draft)
         {
             source = CommandSignatureSource.EditorDraft;
-            return draft;
+            return new(draft);
         }
 
         return null;
-
-        static bool IgnoreVariables(VariablePath _, out object? value)
-        {
-            value = null;
-            return false;
-        }
     }
 
-    private static bool SupportsDraftReceiver(Type type) => type.GetType() == typeof(string).GetType() &&
+    internal static Type? ResolveInertReceiver(ExpressionAst expression, string source) =>
+        ResolveReceiver(expression, IgnoreVariables, false, source) is { } receiver && SupportsDraftReceiver(receiver.Type)
+            ? receiver.Type : null;
+
+    private static bool IgnoreVariables(VariablePath _, out object? value)
+    {
+        value = null;
+        return false;
+    }
+
+    internal static bool SupportsDraftReceiver(Type type) => type.GetType() == typeof(string).GetType() &&
         type != typeof(void) && !type.IsByRef && !type.IsByRefLike && !type.IsPointer && !type.ContainsGenericParameters &&
         Nullable.GetUnderlyingType(type) is null;
 
@@ -367,17 +370,19 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
     private static Receiver? FromStored(object? value) =>
         (value is PSObject wrapper ? wrapper.BaseObject : value) is { } raw ? new(raw.GetType(), value) : null;
 
-    private static Type? ResolveType(ITypeName name) => SignatureMetadataSafety.IsUnqualifiedType(name) ? name.GetReflectionType() : null;
+    internal static Type? ResolveType(ITypeName name) => SignatureMetadataSafety.IsUnqualifiedType(name) ? name.GetReflectionType() : null;
 
-    private static string FormatType(Type type)
+    private static string FormatType(Type type) => FormatType(type, qualified: true);
+
+    internal static string FormatType(Type type, bool qualified)
     {
-        if (type.IsByRef) return "[ref] " + FormatType(type.GetElementType()!);
-        if (type.IsArray) return FormatType(type.GetElementType()!) + "[" + new string(',', type.GetArrayRank() - 1) + "]";
+        if (type.IsByRef) return "[ref] " + FormatType(type.GetElementType()!, qualified);
+        if (type.IsArray) return FormatType(type.GetElementType()!, qualified) + "[" + new string(',', type.GetArrayRank() - 1) + "]";
         if (type.IsGenericType)
         {
             var definition = type.GetGenericTypeDefinition();
-            var name = definition.FullName ?? definition.Name;
-            return name.Split('`', 2)[0] + "[" + string.Join(", ", type.GetGenericArguments().Select(FormatType)) + "]";
+            var name = (qualified ? definition.FullName : null) ?? definition.Name;
+            return name.Split('`', 2)[0] + "[" + string.Join(", ", type.GetGenericArguments().Select(argument => FormatType(argument, qualified))) + "]";
         }
 
         if (type == typeof(string)) return "string";
@@ -388,6 +393,6 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         if (type == typeof(double)) return "double";
         if (type == typeof(char)) return "char";
         if (type == typeof(void)) return "void";
-        return type.FullName ?? type.Name;
+        return (qualified ? type.FullName : null) ?? type.Name;
     }
 }
