@@ -764,14 +764,14 @@
                 <Button x:Name="ResultGroupKeysButton" Grid.Column="4" Classes="workbench toolbar"
                         Width="24" Padding="4,2"
                         AutomationProperties.Name="Result group keys"
-                        ToolTip.Tip="Group keys and nesting order. Drag a column here to add it as the next group."
+                        ToolTip.Tip="Manage group keys and expand or collapse all groups. Drag a column here to add it as the next group."
                         IsVisible="{Binding SelectedRunspace.ShowGroupedResults}"
                         IsEnabled="{Binding SelectedRunspace.GroupedResultsTreeSource, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <PathIcon Data="{StaticResource ResultsGroupKeysGlyph}" Width="13" Height="13"/>
                   <Button.Flyout>
                     <Flyout Placement="BottomEdgeAlignedLeft" Opening="OnResultGroupOpening" Opened="OnResultGroupOpened"
                             Closed="OnResultGroupClosed">
-                      <StackPanel x:Name="ResultGroupFlyoutContent" Width="230" Spacing="5" KeyboardNavigation.TabNavigation="Cycle">
+                      <StackPanel x:Name="ResultGroupFlyoutContent" Width="242" Margin="8" Spacing="5" KeyboardNavigation.TabNavigation="Cycle">
                         <TextBlock Text="Group keys" FontWeight="SemiBold"/>
                         <ListBox x:Name="ResultGroupKeyList" MinHeight="32" MaxHeight="116"
                                  AutomationProperties.Name="Group nesting order"
@@ -810,6 +810,13 @@
                         </Grid>
                         <Button x:Name="ResultGroupClearSecondary" Classes="compact" Content="Clear secondary keys"
                                 Click="OnResultGroupClearClick"/>
+                        <Separator Margin="0,2"/>
+                        <UniformGrid Columns="2">
+                          <Button x:Name="ResultExpandAllGroups" Classes="compact" Content="Expand all groups"
+                                  Margin="0,0,2,0" HorizontalAlignment="Stretch" Click="OnResultGroupDisclosureClick"/>
+                          <Button x:Name="ResultCollapseAllGroups" Classes="compact" Content="Collapse all groups"
+                                  Margin="2,0,0,0" HorizontalAlignment="Stretch" Click="OnResultGroupDisclosureClick"/>
+                        </UniformGrid>
                       </StackPanel>
                     </Flyout>
                   </Button.Flyout>

@@ -311,6 +311,13 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(drill);
         }
 
+        if (ReferenceEquals(grid, ResultsTreeGrid) && source is HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> grouped &&
+            target.Row is HierarchicalRow<ResultTreeNodeViewModel> branch && branch.Model.Children.Any(child => child.IsGroup))
+        {
+            AddBranchDisclosure("Expand group and subgroups", true, grouped, branch);
+            AddBranchDisclosure("Collapse group and subgroups", false, grouped, branch);
+        }
+
         var find = new MenuItem { Header = "Find in Results", InputGesture = new KeyGesture(Key.F, primary), StaysOpenOnClick = true };
         find.Click += (_, _) =>
         {
@@ -347,6 +354,41 @@ public partial class RunspaceWorkspaceView
             ReferenceEquals(grid.Source, source) && ReferenceEquals(grid.Rows, rows) &&
             FindResultActionRow(grid, target.Control, allowGridSelection: false) is { } current &&
             ReferenceEquals(current.Row.Model, model);
+
+        void AddBranchDisclosure(string label, bool expand, HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> grouped,
+            HierarchicalRow<ResultTreeNodeViewModel> branch)
+        {
+            if (!CanChangeGroupDisclosure(branch.Model, expand))
+            {
+                return;
+            }
+
+            var item = new MenuItem { Header = label, StaysOpenOnClick = true };
+            item.Click += (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current && ReferenceEquals(runspace.ResultHistory, history) &&
+                    TryChangeGroupDisclosure(runspace, grouped, expand, branch) && !fromPointer)
+                {
+                    var focus = TopLevel.GetTopLevel(grid)?.FocusManager;
+                    var request = ++_groupChildRevealRequest;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (request == _groupChildRevealRequest && IsCurrentResultActionGrid(grid, runspace) &&
+                            ReferenceEquals(grid.Source, grouped) && ReferenceEquals(runspace.ResultHistory, history) &&
+                            (focus?.GetFocusedElement() is null or TopLevel || grid.IsFocused) &&
+                            rows.ModelIndexToRowIndex(branch.ModelIndexPath) is >= 0 and var index && index < rows.Count &&
+                            ReferenceEquals(rows[index], branch) && grid.RowsPresenter?.BringIntoView(index) is TreeDataGridRow row &&
+                            ReferenceEquals(row.Model, branch.Model))
+                        {
+                            row.TryGetCell(0)?.Focus(NavigationMethod.Tab);
+                        }
+                    }, DispatcherPriority.Loaded);
+                }
+            };
+            menu.Items.Add(item);
+        }
 
         void AddCopyAction(string label, string text, KeyGesture gesture, Func<bool>? isCurrentColumn = null)
         {

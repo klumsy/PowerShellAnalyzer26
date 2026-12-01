@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -105,6 +107,89 @@ public partial class RunspaceWorkspaceView
         ResultGroupKeyRemove.IsEnabled = index >= 0 && index < count;
         ResultGroupClearSecondary.IsEnabled = count > 1;
         ResultGroupKeyAdd.IsEnabled = ResultThenGroupByComboBox.IsEnabled && ResultThenGroupByComboBox.SelectedItem is string;
+        var roots = owner.GroupedResultsTreeSource?.Items;
+        ResultExpandAllGroups.IsEnabled = roots?.Any(node => CanChangeGroupDisclosure(node, true)) == true;
+        ResultCollapseAllGroups.IsEnabled = roots?.Any(node => CanChangeGroupDisclosure(node, false)) == true;
+    }
+
+    private void OnResultGroupDisclosureClick(object? sender, RoutedEventArgs e)
+    {
+        if (CurrentResultGroupOwner is not { } owner || owner.GroupedResultsTreeSource is not { } source ||
+            sender is not Button { IsEnabled: true } button)
+        {
+            return;
+        }
+
+        var history = owner.ResultHistory;
+        var focus = TopLevel.GetTopLevel(this)?.FocusManager;
+        var returnFocus = ResultGroupFlyoutContent.IsKeyboardFocusWithin;
+        ResultGroupKeysButton.Flyout?.Hide();
+        if (ReferenceEquals(history, owner.ResultHistory) &&
+            TryChangeGroupDisclosure(owner, source, ReferenceEquals(button, ResultExpandAllGroups)) && returnFocus &&
+            (focus?.GetFocusedElement() is null or TopLevel || ResultGroupFlyoutContent.IsKeyboardFocusWithin))
+        {
+            ResultGroupKeysButton.Focus(NavigationMethod.Tab);
+        }
+    }
+
+    private static bool CanChangeGroupDisclosure(ResultTreeNodeViewModel node, bool expand) =>
+        node.IsGroup && (node.IsGroupExpanded != expand || node.Children.Any(child => CanChangeGroupDisclosure(child, expand)));
+
+    private bool TryChangeGroupDisclosure(RunspaceTabViewModel owner, HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
+        bool expand, HierarchicalRow<ResultTreeNodeViewModel>? branch = null)
+    {
+        if (!IsCurrentResultActionGrid(ResultsTreeGrid, owner) || !ReferenceEquals(source, ResultsTreeGrid.Source) ||
+            (branch is not null && (source.Rows.ModelIndexToRowIndex(branch.ModelIndexPath) is not (>= 0 and var index) || index >= source.Rows.Count ||
+                !ReferenceEquals(source.Rows[index], branch))))
+        {
+            return false;
+        }
+
+        IEnumerable<ResultTreeNodeViewModel> roots = branch is null ? source.Items : [branch.Model];
+        if (!roots.Any(node => CanChangeGroupDisclosure(node, expand)))
+        {
+            return false;
+        }
+
+        if (!expand)
+        {
+            // Choose the surviving row once, rather than selecting every ancestor as it closes.
+            var selection = source.RowSelection!;
+            var selected = selection.SelectedIndex;
+            if (branch is null ? selected.Count > 1 : branch.ModelIndexPath.IsAncestorOf(selected))
+            {
+                selection.SelectedIndex = branch?.ModelIndexPath ?? selected.Slice(0, 1);
+            }
+
+            // TreeDataGrid does not visit below folded rows; reset their cached disclosure too.
+            foreach (var root in roots)
+            {
+                ForgetExpansion(root);
+            }
+        }
+
+        if (branch is null)
+        {
+            source.ExpandCollapseRecursive(node => expand && node.IsGroup);
+        }
+        else
+        {
+            source.ExpandCollapseRecursive(branch, node => expand && node.IsGroup);
+        }
+        return true;
+
+        static void ForgetExpansion(ResultTreeNodeViewModel node)
+        {
+            if (!node.IsGroup)
+            {
+                return;
+            }
+            node.IsGroupExpanded = false;
+            foreach (var child in node.Children)
+            {
+                ForgetExpansion(child);
+            }
+        }
     }
 
     private void FocusSelectedResultGroupKey()

@@ -681,9 +681,9 @@ public sealed partial class MainWindowViewModel
             {
                 foreach (var child in children)
                 {
-                    if (child.Model.IsGroupExpanded)
+                    if (child.Model.IsGroup)
                     {
-                        child.IsExpanded = true;
+                        child.IsExpanded = child.Model.IsGroupExpanded;
                     }
                 }
             }
