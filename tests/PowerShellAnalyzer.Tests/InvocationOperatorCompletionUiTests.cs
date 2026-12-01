@@ -1,3 +1,4 @@
+using System.Management.Automation.Language;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -11,6 +12,94 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class InvocationOperatorCompletionUiTests
 {
+    [AvaloniaTheory]
+    [InlineData("& ", "'", "' -Verbose | Out-String # keep", "Survey report.ps1")]
+    [InlineData(". ", "\"", "\" -Verbose # keep", "Survey $data.ps1")]
+    [InlineData("1 | & ", "'", "", "Survey owner's notes.ps1")]
+    public async Task TypingAnOpeningQuoteOffersNativePathsInEditorAndCommandBar(
+        string prefix, string quote, string suffix, string wanted)
+    {
+        var fixture = Directory.CreateTempSubdirectory("psa-quoted-invocation-");
+        try
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, wanted), "throw 'The completion target must not run'",
+                cancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, "Weather check.ps1"), "", cancellationToken);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var capture = prefix == ". ";
+            shell.Window.Width = capture ? 960 : shell.Window.MinWidth;
+            shell.Window.Height = capture ? 640 : shell.Window.MinHeight;
+            var runspace = Assert.Single(shell.ViewModel.Runspaces);
+            var directory = fixture.FullName.Replace("'", "''", StringComparison.Ordinal);
+            var events = await runspace.Session.ExecuteAsync(new ExecutionRequest($"Set-Location -LiteralPath '{directory}'"),
+                cancellationToken);
+            await foreach (var item in events.ReadAllAsync(cancellationToken))
+            {
+                Assert.IsNotType<ErrorReceivedEvent>(item);
+            }
+
+            var draft = prefix + quote + suffix;
+            var caret = prefix.Length + 1;
+            var native = await runspace.Session.CompleteAsync(draft, caret, cancellationToken);
+            Assert.All(native, item => Assert.Equal((prefix.Length, suffix.Length == 0 ? 1 : 2),
+                (item.ReplacementIndex, item.ReplacementLength)));
+            var itemIndex = native.ToList().FindIndex(item => item.ListItemText == wanted);
+            Assert.True(itemIndex >= 0);
+            var selected = native[itemIndex];
+            Assert.Equal(CompletionKind.ProviderItem, selected.Kind);
+            Assert.StartsWith(quote, selected.CompletionText);
+            Assert.EndsWith(quote, selected.CompletionText);
+            var remainder = suffix.Length == 0 ? "" : suffix[1..];
+            var result = prefix + selected.CompletionText + remainder;
+            var expectedCaret = (prefix + selected.CompletionText).Length;
+            var parsed = Parser.ParseInput(result, out _, out var errors);
+            Assert.Empty(errors);
+            var target = Assert.IsType<CommandAst>(parsed.Find(node => node is CommandAst
+                { InvocationOperator: TokenKind.Ampersand or TokenKind.Dot }, searchNestedScriptBlocks: true));
+            var path = Assert.IsType<StringConstantExpressionAst>(target.CommandElements[0]);
+            Assert.Equal(wanted, Path.GetFileName(path.Value));
+
+            var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+            editor.Text = prefix + suffix;
+            editor.CaretOffset = prefix.Length;
+            Assert.True(view.FocusEditor());
+            shell.Window.KeyTextInput(quote);
+            Assert.Equal(draft, editor.Text);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+            Assert.Equal(native.Select(item => item.CompletionText), view.VisibleCompletionItems);
+            if (capture)
+            {
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window,
+                    "editor-quoted-script-path-960.png", shell.ContentRoot)));
+            }
+            AcceptTab(shell, itemIndex);
+            Assert.Equal(result, editor.Text);
+            Assert.Equal(expectedCaret, editor.CaretOffset);
+            Assert.False(view.IsCompletionWindowOpen);
+
+            var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var command = workspace.FindControl<TextBox>("CommandBox")!;
+            var popup = workspace.FindControl<Popup>("CommandSuggestionPopup")!;
+            Assert.True(command.Focus());
+            command.Text = prefix + suffix;
+            command.CaretIndex = prefix.Length;
+            shell.Window.KeyTextInput(quote);
+            Assert.Equal(draft, command.Text);
+            await UiTestHost.WaitForAsync(() => popup.IsOpen && native.SequenceEqual(runspace.CommandSuggestions.Select(row => row.Item)));
+            AcceptTab(shell, itemIndex);
+            Assert.Equal(result, command.Text);
+            Assert.Equal(expectedCaret, command.CaretIndex);
+            Assert.False(popup.IsOpen);
+            Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        }
+        finally
+        {
+            fixture.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("& ")]
     [InlineData(". ")]

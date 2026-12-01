@@ -16,7 +16,6 @@ public sealed class EditorCompletionTriggerTests
     [InlineData("Get-Command -CommandType Alias,'^'", false)]
     [InlineData("Get-Command @splat -CommandType '^'", false)]
     [InlineData("& $name -CommandType '^'", false)]
-    [InlineData("& '^'", false)]
     [InlineData("$value = '^'", false)]
     [InlineData("# Get-Command -CommandType '^", false)]
     [InlineData("Write-Output \"Get-Command -CommandType '^'\"", false)]
@@ -28,6 +27,29 @@ public sealed class EditorCompletionTriggerTests
     {
         var caret = marked.IndexOf('^');
         Assert.True(EditorCompletionTrigger.IsCandidate(marked[caret - 1]));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
+
+    [Theory]
+    [InlineData("& '^", true)]
+    [InlineData(". \"^", true)]
+    [InlineData("& '^' -Verbose | Out-String # keep", true)]
+    [InlineData(". \"^\" # keep", true)]
+    [InlineData("1 | & '^'; Get-Date", true)]
+    [InlineData("& '^'existing", false)]
+    [InlineData("& '^' -Verbose -Name", true)]
+    [InlineData("& '^ -Verbose", false)]
+    [InlineData("& '^already_here.ps1'", false)]
+    [InlineData("& $script '^'", false)]
+    [InlineData(". $script \"^\"", false)]
+    [InlineData("Write-Output \"& '^'\"", false)]
+    [InlineData("Write-Output \"$(. '^')\"", false)]
+    [InlineData("# & '^'", false)]
+    [InlineData("using module './never-discover.psm1'\n& '^'", false)]
+    [InlineData("#requires -Modules NeverDiscover\n. \"^\"", false)]
+    public void OpeningQuoteCanTargetAProvedCallOrDotSource(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
         Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
     }
 

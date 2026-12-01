@@ -31,7 +31,7 @@ internal static class EditorCompletionTrigger
         }
         if (typed is '\'' or '"')
         {
-            return OpensEmptyQuotedArgument(text, caret, typed);
+            return OpensEmptyQuotedCommandSlot(text, caret, typed);
         }
         var possibleLoopLabel = typed == ' ' &&
             FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
@@ -323,7 +323,7 @@ internal static class EditorCompletionTrigger
             !command.CommandElements.Any(element => element is VariableExpressionAst { Splatted: true });
     }
 
-    private static bool OpensEmptyQuotedArgument(string text, int caret, char quote)
+    private static bool OpensEmptyQuotedCommandSlot(string text, int caret, char quote)
     {
         var atEnd = caret == text.Length;
         if (!atEnd && text[caret] != quote)
@@ -343,8 +343,12 @@ internal static class EditorCompletionTrigger
         // A lone quote must end the buffer, not consume any existing arguments or comments.
         var valid = atEnd ? errors is [{ ErrorId: "TerminatorExpectedAtEndOfString" } missing] &&
             missing.Extent.StartOffset == start && missing.Extent.EndOffset == end : errors.Length == 0;
+        var hasTargetBoundary = end == text.Length || text[end] is ' ' or '\t' or '\r' or '\n' or '|' or ';' or ')' or '}';
         return valid && script.Find(node => node is StringConstantExpressionAst { Value.Length: 0 } argument &&
-            argument.Extent.StartOffset == start && argument.Extent.EndOffset == end && IsDirectCommandArgument(argument),
+            argument.Extent.StartOffset == start && argument.Extent.EndOffset == end &&
+            (IsDirectCommandArgument(argument) || hasTargetBoundary &&
+                argument.Parent is CommandAst { InvocationOperator: TokenKind.Ampersand or TokenKind.Dot } invocation &&
+                ReferenceEquals(invocation.CommandElements[0], argument)),
             searchNestedScriptBlocks: true) is not null;
     }
 
