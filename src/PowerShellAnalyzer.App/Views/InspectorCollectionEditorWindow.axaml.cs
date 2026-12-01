@@ -20,7 +20,7 @@ public partial class InspectorCollectionEditorWindow : Window
     private int _nextSlotId;
     private string StagedMessage => _isDictionary
         ? "Keys and values are staged. Nothing changes until you apply."
-        : "Values and order are staged here. Nothing changes until you apply.";
+        : "Values and slots are staged. Nothing changes until you apply.";
     private readonly Func<InspectorCollectionEditSubmission, CancellationToken, Task<string?>> _apply;
     private readonly ObservableCollection<StagedSlot> _slots;
     private StagedSlot? _editorSlot;
@@ -57,15 +57,17 @@ public partial class InspectorCollectionEditorWindow : Window
         CollectionElementType.Text = _hasItemTypes ? "Value types vary by key" :
             $"{(_isDictionary ? "Value" : "Element")} type: {draft.ElementTypeName}";
         ToolTip.SetTip(CollectionElementType, CollectionElementType.Text);
-        CollectionSlotCount.Text = $"{_slots.Count.ToString(CultureInfo.InvariantCulture)} {(_slots.Count == 1 ? "slot" : "slots")} / Fixed size";
-        CollectionEmptyMessage.IsVisible = _slots.Count == 0;
-        CollectionSlots.IsTabStop = _slots.Count > 0;
+        ToolTip.SetTip(CollectionSlotCount, $"At most {_maximumItems} items can be staged.");
         if (_isDictionary)
         {
             CollectionSlotHeading.Text = "KEY";
             Grid.SetColumnSpan(CollectionSlotHeading, 2);
             CollectionSourceHeading.IsVisible = CollectionMoveUp.IsVisible = CollectionMoveDown.IsVisible = false;
-            CollectionKeyPane.IsVisible = CollectionAddKey.IsVisible = CollectionRemoveKey.IsVisible = true;
+            CollectionKeyPane.IsVisible = true;
+            CollectionAddItem.Content = "Add Key";
+            CollectionRemoveItem.Content = "Remove Key";
+            AutomationProperties.SetName(CollectionAddItem, "Add key");
+            AutomationProperties.SetName(CollectionRemoveItem, "Remove selected key");
             CollectionShortcuts.Text = "Cmd/Ctrl+Enter apply   Esc cancel";
             CollectionEmptyMessage.Text = "This dictionary has no entries.";
             AutomationProperties.SetHelpText(CollectionSlots, "Use Up and Down to select a key. Add or remove keys before applying.");
@@ -132,7 +134,7 @@ public partial class InspectorCollectionEditorWindow : Window
         }
 
         UpdateSelectionLabel(slot);
-        CollectionNoSelection.Text = _slots.Count == 0 ? "No values to edit." : "Select an item to edit its value.";
+        CollectionNoSelection.Text = _slots.Count == 0 ? "Add an item to stage a value." : "Select an item to edit its value.";
         CollectionNoSelection.IsVisible = slot is null;
         CollectionValuePane.IsVisible = slot is not null;
         CollectionNewValueType.IsVisible = _hasItemTypes && slot is { SourceIndex: null };
@@ -152,7 +154,7 @@ public partial class InspectorCollectionEditorWindow : Window
     private void UpdateSelectionLabel(StagedSlot? slot)
     {
         CollectionSelectedIdentity.Text = slot is null ? string.Empty : slot.HasKey
-            ? slot.KeyLabel : $"Slot {slot.PositionLabel} / Source {slot.SourceLabel}";
+            ? slot.KeyLabel : $"Slot {slot.PositionLabel} / {(slot.SourceIndex is null ? "New item" : $"Source {slot.SourceLabel}")}";
         ToolTip.SetTip(CollectionSelectedIdentity, slot?.KeyLabel);
     }
 
@@ -160,16 +162,14 @@ public partial class InspectorCollectionEditorWindow : Window
     {
         var editing = _pendingApply is null;
         CollectionEditingArea.IsEnabled = editing;
-        CollectionApply.IsEnabled = editing && (_isDictionary || _slots.Count > 0);
+        CollectionApply.IsEnabled = editing;
         CollectionCancel.IsEnabled = editing;
-        CollectionAddKey.IsEnabled = editing && _slots.Count < _maximumItems;
-        CollectionRemoveKey.IsEnabled = editing && _editorSlot is not null;
+        CollectionAddItem.IsEnabled = editing && _slots.Count < _maximumItems;
+        CollectionRemoveItem.IsEnabled = editing && _editorSlot is not null;
         CollectionEmptyMessage.IsVisible = _slots.Count == 0;
         CollectionSlots.IsTabStop = _slots.Count > 0;
-        if (_isDictionary)
-        {
-            CollectionSlotCount.Text = $"{_slots.Count} {(_slots.Count == 1 ? "key" : "keys")}";
-        }
+        var unit = _isDictionary ? "key" : "slot";
+        CollectionSlotCount.Text = $"{_slots.Count.ToString(CultureInfo.InvariantCulture)} {unit}{(_slots.Count == 1 ? string.Empty : "s")}";
         CollectionMoveUp.IsEnabled = _editorSlot is { Position: > 0 };
         CollectionMoveDown.IsEnabled = _editorSlot is { } slot && slot.Position < _slots.Count - 1;
         CollectionSetNull.IsEnabled = _editorSlot is { AllowsNull: true };
@@ -201,25 +201,25 @@ public partial class InspectorCollectionEditorWindow : Window
         }
     }
 
-    private void OnAddKeyClick(object? sender, RoutedEventArgs e)
+    private void OnAddItemClick(object? sender, RoutedEventArgs e)
     {
-        if (!_isDictionary || _pendingApply is not null || _slots.Count >= _maximumItems)
+        if (_pendingApply is not null || _slots.Count >= _maximumItems)
         {
             return;
         }
 
         var slot = new StagedSlot(_slots.Count, _nextSlotId++, sourceIndex: null, value: string.Empty,
-            _newItemTypes.FirstOrDefault() ?? _commonType, key: string.Empty);
+            _newItemTypes.FirstOrDefault() ?? _commonType, key: _isDictionary ? string.Empty : null);
         _slots.Add(slot);
         CollectionSlots.SelectedItem = slot;
         CollectionSlots.ScrollIntoView(slot);
-        CollectionKey.Focus(NavigationMethod.Tab);
+        (_isDictionary ? CollectionKey : CollectionValue).Focus(NavigationMethod.Tab);
         SetStatus(StagedMessage);
     }
 
-    private void OnRemoveKeyClick(object? sender, RoutedEventArgs e)
+    private void OnRemoveItemClick(object? sender, RoutedEventArgs e)
     {
-        if (!_isDictionary || _pendingApply is not null || _editorSlot is not { } slot)
+        if (_pendingApply is not null || _editorSlot is not { } slot)
         {
             return;
         }
@@ -311,7 +311,7 @@ public partial class InspectorCollectionEditorWindow : Window
     {
         if (_editorSlot is null)
         {
-            (_isDictionary && CollectionAddKey.IsEnabled ? CollectionAddKey : CollectionCancel).Focus(NavigationMethod.Tab);
+            (CollectionAddItem.IsEnabled ? CollectionAddItem : CollectionCancel).Focus(NavigationMethod.Tab);
         }
         else if (CollectionSlots.ContainerFromIndex(_editorSlot.Position)?.Focus(NavigationMethod.Tab) != true)
         {
@@ -352,7 +352,7 @@ public partial class InspectorCollectionEditorWindow : Window
 
     private async Task ApplyAsync()
     {
-        if (_closed || _pendingApply is not null || !_isDictionary && _slots.Count == 0)
+        if (_closed || _pendingApply is not null)
         {
             return;
         }
@@ -398,7 +398,11 @@ public partial class InspectorCollectionEditorWindow : Window
 
         UpdateControls();
         SetStatus(error, isError: true);
-        if (_isDictionary && _editorSlot is not null && error.StartsWith("Key ", StringComparison.Ordinal))
+        if (_editorSlot is null)
+        {
+            FocusSelection();
+        }
+        else if (_isDictionary && error.StartsWith("Key ", StringComparison.Ordinal))
         {
             CollectionKey.Focus(NavigationMethod.Tab);
         }
@@ -428,7 +432,7 @@ public partial class InspectorCollectionEditorWindow : Window
         public bool IsNull { get; private set; } = value is null;
         public int? SourceIndex { get; } = sourceIndex;
         public string AutomationId { get; } = $"CollectionSourceSlot{id.ToString(CultureInfo.InvariantCulture)}";
-        public string SourceLabel { get; } = IndexLabel(index);
+        public string SourceLabel { get; } = sourceIndex is int source ? IndexLabel(source) : "New";
         public string PositionLabel => IndexLabel(Position);
         public string? Key { get; private set; } = key;
         public bool IsArraySlot => Key is null;

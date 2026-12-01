@@ -103,10 +103,10 @@
               <Button x:Name="CollectionMoveDown" Classes="workbench toolbar" Content="Move Down" TabIndex="2"
                       AutomationProperties.AutomationId="CollectionMoveDown" AutomationProperties.Name="Move item down"
                       ToolTip.Tip="Move to the next slot (Alt+Down)" Click="OnMoveDownClick"/>
-              <Button x:Name="CollectionAddKey" Classes="workbench toolbar" Content="Add Key" TabIndex="1"
-                      IsVisible="False" Click="OnAddKeyClick"/>
-              <Button x:Name="CollectionRemoveKey" Classes="workbench toolbar" Content="Remove Key" TabIndex="2"
-                      IsVisible="False" Click="OnRemoveKeyClick"/>
+              <Button x:Name="CollectionAddItem" Classes="workbench toolbar" Content="Add" TabIndex="3"
+                      AutomationProperties.Name="Add item" Click="OnAddItemClick"/>
+              <Button x:Name="CollectionRemoveItem" Classes="workbench toolbar" Content="Remove" TabIndex="4"
+                      AutomationProperties.Name="Remove selected item" Click="OnRemoveItemClick"/>
             </StackPanel>
           </Border>
         </Grid>
@@ -127,9 +127,9 @@
           <Grid x:Name="CollectionValuePane" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="5">
             <Grid x:Name="CollectionKeyPane" IsVisible="False" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
               <TextBlock Classes="collection-caption" Text="KEY" VerticalAlignment="Center"/>
-              <TextBox x:Name="CollectionKey" Grid.Column="1" Classes="workbench-input" TabIndex="3" MaxLength="4096"
+              <TextBox x:Name="CollectionKey" Grid.Column="1" Classes="workbench-input" TabIndex="5" MaxLength="4096"
                        AutomationProperties.Name="Selected dictionary key"/>
-              <ComboBox x:Name="CollectionNewValueType" Grid.Column="2" IsVisible="False" TabIndex="3"
+              <ComboBox x:Name="CollectionNewValueType" Grid.Column="2" IsVisible="False" TabIndex="6"
                         AutomationProperties.Name="New dictionary value type">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:CompileBindings="False"><TextBlock Text="{Binding Name}"/></DataTemplate>
@@ -138,10 +138,10 @@
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
               <TextBlock x:Name="CollectionValueHeading" Text="VALUE" Classes="collection-caption" VerticalAlignment="Center"/>
-              <CheckBox x:Name="CollectionSetNull" Grid.Column="1" Content="Set to null" MinHeight="22" TabIndex="3"
+              <CheckBox x:Name="CollectionSetNull" Grid.Column="1" Content="Set to null" MinHeight="22" TabIndex="7"
                         AutomationProperties.AutomationId="CollectionSetNull" AutomationProperties.Name="Set value to null"/>
             </Grid>
-            <TextBox x:Name="CollectionValue" Grid.Row="2" Classes="workbench-input" TabIndex="4"
+            <TextBox x:Name="CollectionValue" Grid.Row="2" Classes="workbench-input" TabIndex="8"
                      FontSize="13" Background="{StaticResource CollectionInset}" BorderBrush="{StaticResource CollectionRule}"
                      TextWrapping="Wrap" AcceptsReturn="True" ClearSelectionOnLostFocus="True"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -164,10 +164,10 @@
     <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
       <TextBlock x:Name="CollectionShortcuts" Text="Alt+Up/Down move   Cmd/Ctrl+Enter apply   Esc cancel" FontSize="10.5"
                  Foreground="{StaticResource CollectionMuted}" VerticalAlignment="Center"/>
-      <Button x:Name="CollectionCancel" Grid.Column="1" Classes="workbench" Content="Cancel" MinWidth="74" TabIndex="5"
+      <Button x:Name="CollectionCancel" Grid.Column="1" Classes="workbench" Content="Cancel" MinWidth="74" TabIndex="9"
               HorizontalContentAlignment="Center" AutomationProperties.AutomationId="CollectionCancel"
               AutomationProperties.Name="Cancel collection edit" Click="OnCancelClick"/>
-      <Button x:Name="CollectionApply" Grid.Column="2" Classes="workbench accent" Content="Apply" MinWidth="74" TabIndex="6"
+      <Button x:Name="CollectionApply" Grid.Column="2" Classes="workbench accent" Content="Apply" MinWidth="74" TabIndex="10"
               HorizontalContentAlignment="Center" AutomationProperties.AutomationId="CollectionApply"
               AutomationProperties.Name="Apply staged changes" Click="OnApplyClick"/>
     </Grid>

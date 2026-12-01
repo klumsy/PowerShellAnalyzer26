@@ -477,7 +477,9 @@ public sealed class InspectorCollectionEditIntegrationTests
         Assert.NotNull(Child(snapshot, "Partial").CollectionContinuation);
         Assert.Equal(typeof(int[]), Entry(snapshot, "Computed").ValueType);
         Assert.NotNull(await session.OpenInspectorCollectionEditAsync(target, snapshot, "Direct", ct));
-        foreach (var name in new[] { "Empty", "Partial", "Untyped", "Jagged", "Matrix", "Offset", "List", "Dictionary", "Alias", "Computed", "TypeData" })
+        var empty = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorCollectionEditAsync(target, snapshot, "Empty", ct));
+        Assert.Empty(empty.Items);
+        foreach (var name in new[] { "Partial", "Untyped", "Jagged", "Matrix", "Offset", "List", "Dictionary", "Alias", "Computed", "TypeData" })
         {
             Assert.Contains(snapshot.SummaryEntries, entry => entry.Name == name);
             Assert.Null(await session.OpenInspectorCollectionEditAsync(target, snapshot, name, ct));
@@ -561,7 +563,7 @@ public sealed class InspectorCollectionEditIntegrationTests
     }
 
     [Fact]
-    public async Task StringDraftDistinguishesNullFromTextAndCannotResize()
+    public async Task StringDraftDistinguishesNullFromTextWhenGrowingClearingAndRefilling()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var session = new PowerShellSession("collection-edit-null");
@@ -572,14 +574,30 @@ public sealed class InspectorCollectionEditIntegrationTests
             await session.OpenInspectorCollectionEditAsync(target, snapshot, "Samples", ct));
         Assert.True(draft.AllowsNull);
         Assert.Equal(original, draft.Items);
-        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["", null, "$null"], ct)).Snapshot);
-        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["", null, "$null", "<null>", "extra"], ct)).Snapshot);
+        var overLimit = await session.ApplyInspectorCollectionEditAsync(draft,
+            Enumerable.Repeat<string?>("not applied", draft.MaximumItems + 1).ToArray(), ct);
+        Assert.Contains("at most", overLimit.Error);
         Assert.Same(original, target.Properties["Samples"].Value);
 
-        var result = await session.ApplyInspectorCollectionEditAsync(draft, ["<null>", "$null", "", null], ct);
+        var result = await session.ApplyInspectorCollectionEditAsync(draft, ["<null>", "$null", "", null, "extra"], ct);
         Assert.True(result.Snapshot is not null, result.Error);
-        Assert.Equal(new string?[] { "<null>", "$null", "", null }, Assert.IsType<string[]>(target.Properties["Samples"].Value));
+        Assert.Equal(new string?[] { "<null>", "$null", "", null, "extra" }, Assert.IsType<string[]>(target.Properties["Samples"].Value));
+        Assert.Equal("extra", Child(result.Snapshot, "Samples").Children[4].DisplayValue);
         Assert.Equal(new string?[] { null, "", "$null", "<null>" }, original);
+
+        var clearing = await Open(result.Snapshot);
+        var cleared = Assert.IsType<ObjectInspectionSnapshot>((await session.ApplyInspectorCollectionEditAsync(clearing, [], ct)).Snapshot);
+        Assert.Empty(Assert.IsType<string[]>(target.Properties["Samples"].Value));
+        Assert.Empty(Child(cleared, "Samples").Children);
+        var refilling = await Open(await CaptureAsync(session, target, ct));
+        Assert.Empty(refilling.Items);
+        var refilled = await session.ApplyInspectorCollectionEditAsync(refilling, [null, "restored"], ct);
+        Assert.NotNull(refilled.Snapshot);
+        Assert.Equal(new string?[] { null, "restored" }, Assert.IsType<string[]>(target.Properties["Samples"].Value));
+        Assert.Equal(new string?[] { null, "", "$null", "<null>" }, original);
+
+        async Task<InspectorCollectionEditDraft> Open(ObjectInspectionSnapshot current) => Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, current, "Samples", ct));
     }
 
     [Fact]

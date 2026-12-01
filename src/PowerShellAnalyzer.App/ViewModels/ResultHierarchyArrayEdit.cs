@@ -38,10 +38,10 @@ internal sealed class ResultHierarchyArrayEdit : IResultHierarchyCollectionEdit
 
     public void Apply(HierarchicalResultNodeViewModel node)
     {
-        if (node.IsCapturedArrayNote && node.Name == Member && ReferenceEquals(node.RawValue, _previous) &&
-            (node.Children.Count == _items.Length || node.Children.Count == 1 && node.Children[0].IsPlaceholder))
+        if (node.IsCapturedArrayNote && node.Name == Member && ReferenceEquals(node.RawValue, _previous))
         {
             node.RebindCapturedCollection(_replacement, _items);
+            node.RefreshContents(ResultHierarchyProjection.DescribeCount(_items.Length));
         }
     }
 }

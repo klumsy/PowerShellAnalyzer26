@@ -146,30 +146,40 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
             // The old load is already in flight. Publish the prepared capture, not its old values.
             CompleteLoading(NewItems());
         }
-        else if (Children.Count == items.Length && Children.Select((row, index) =>
-            row.Shape == items[index].Shape && row.Name == items[index].Name).All(static same => same))
-        {
-            for (var i = 0; i < Children.Count; i++)
-            {
-                Children[i].RefreshCapturedCollectionItem(items[i]);
-            }
-        }
         else if (items[0].Shape == ResultHierarchyRowShape.Dictionary)
         {
             ReconcileDictionaryItems(items);
         }
         else
         {
-            // A previously loaded dictionary page can differ from the current inspection snapshot.
-            // Publish the new confirmed keys without leaving an empty expanded branch in between.
-            var oldCount = Children.Count;
-            var next = NewItems();
-            next[0].StartsBranch = true;
-            Children.AddRange(next);
-            Children.RemoveRange(0, oldCount);
-            HasChildren = true;
+            ReconcileSequenceSlots(items);
         }
         OnPropertyChanged(nameof(RawValue));
+    }
+
+    private void ReconcileSequenceSlots(ConfirmedHierarchyItem[] items)
+    {
+        var retained = 0;
+        while (retained < Children.Count && retained < items.Length && Children[retained] is
+               { IsContinuation: false, IsPlaceholder: false, Shape: ResultHierarchyRowShape.Sequence } row &&
+               row.Name == items[retained].Name)
+        {
+            row.RefreshCapturedCollectionItem(items[retained++]);
+        }
+
+        // Sequence rows represent indices. Keep their captured nodes and replace only the unmatched tail.
+        var oldCount = Children.Count;
+        if (retained < items.Length)
+        {
+            var tail = items[retained..].Select(static item => item.CreateNode()).ToArray();
+            tail[0].StartsBranch = retained == 0;
+            Children.AddRange(tail);
+        }
+        if (retained < oldCount)
+        {
+            Children.RemoveRange(retained, oldCount - retained);
+        }
+        HasChildren = true;
     }
 
     private void ReconcileDictionaryItems(ConfirmedHierarchyItem[] items)

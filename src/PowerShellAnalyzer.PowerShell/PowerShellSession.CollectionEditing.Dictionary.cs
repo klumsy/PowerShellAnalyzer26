@@ -16,7 +16,7 @@ public sealed partial class PowerShellSession
     private static CollectionEditState? ReadEditableCollection(object raw)
     {
         var collection = UnwrapEditableCollection(raw);
-        if (collection is Array { Length: > 0 and <= MaxEditableCollectionItems } array &&
+        if (collection is Array { Length: <= MaxEditableCollectionItems } array &&
             array.GetType().IsSZArray && array.GetType().GetElementType() is { } element &&
             IsCollectionScalar(element))
         {

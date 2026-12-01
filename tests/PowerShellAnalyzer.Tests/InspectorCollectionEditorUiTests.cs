@@ -119,7 +119,7 @@ public sealed class InspectorCollectionEditorUiTests
         {
             Click(await FindEditAsync());
             var clearing = await FindDialogAsync(window, "Routes", typeLabel, "3 keys");
-            var remove = DialogControl<Button>(clearing, "CollectionRemoveKey");
+            var remove = DialogControl<Button>(clearing, "CollectionRemoveItem");
             for (var i = 0; i < 3; i++)
             {
                 Click(remove);
@@ -134,7 +134,7 @@ public sealed class InspectorCollectionEditorUiTests
 
             Click(await FindEditAsync());
             var refilling = await FindDialogAsync(window, "Routes", typeLabel, "0 keys");
-            Click(DialogControl<Button>(refilling, "CollectionAddKey"));
+            Click(DialogControl<Button>(refilling, "CollectionAddItem"));
             refilling.KeyTextInput("New circuit");
             Click(DialogControl<TextBox>(refilling, "CollectionValue"));
             refilling.KeyTextInput("6");
@@ -195,11 +195,11 @@ public sealed class InspectorCollectionEditorUiTests
             {
                 var keyInput = DialogControl<TextBox>(dialog, "CollectionKey");
                 Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(0)));
-                Click(DialogControl<Button>(dialog, "CollectionRemoveKey"));
+                Click(DialogControl<Button>(dialog, "CollectionRemoveItem"));
                 await UiTestHost.WaitForAsync(() => slots.ItemCount == 2 && slots.ContainerFromIndex(1) is { Bounds.Height: > 0 });
                 Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(1)));
                 Replace(keyInput, "Outbound terminal");
-                Click(DialogControl<Button>(dialog, "CollectionAddKey"));
+                Click(DialogControl<Button>(dialog, "CollectionAddItem"));
                 Assert.True(keyInput.IsFocused);
                 Assert.Equal(3, slots.ItemCount);
                 dialog.KeyTextInput("East ramp");
@@ -225,7 +225,7 @@ public sealed class InspectorCollectionEditorUiTests
     [AvaloniaTheory]
     [InlineData(RawInputModifiers.Control)]
     [InlineData(RawInputModifiers.Meta)]
-    public async Task KeyboardEditStagesValueAndOrderButCancelKeepsBothObjectSlots(RawInputModifiers modifier)
+    public async Task KeyboardEditStagesValuesOrderAndSizeButCancelKeepsBothObjectSlots(RawInputModifiers modifier)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var fixture = await SeedAsync(shell);
@@ -240,6 +240,9 @@ public sealed class InspectorCollectionEditorUiTests
 
         var dialog = await FindDialogAsync(fixture.Window);
         await StageReplacementAsync(dialog);
+        Click(DialogControl<Button>(dialog, "CollectionAddItem"));
+        dialog.KeyTextInput("17");
+        Assert.Equal("4 slots", DialogControl<TextBlock>(dialog, "CollectionSlotCount").Text);
         fixture.AssertUnchanged();
         Click(DialogControl<Button>(dialog, "CollectionCancel"));
         await WaitForDismissalAsync(fixture.Window, dialog);
@@ -285,9 +288,11 @@ public sealed class InspectorCollectionEditorUiTests
     }
 
     [AvaloniaTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ApplyRefreshesTheExactResultsArrayWithoutResettingBranches(bool expandBeforeApply)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task ApplyRefreshesTheExactResultsArrayWithoutResettingBranches(bool expandBeforeApply, bool resize)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var fixture = await SeedAsync(shell);
@@ -335,10 +340,29 @@ public sealed class InspectorCollectionEditorUiTests
         Click(fixture.EditButton);
         var dialog = await FindDialogAsync(window);
         await StageReplacementAsync(dialog);
+        var values = resize ? new[] { 4, 10, 12, 15 } : new[] { 4, 10, 7 };
+        if (resize)
+        {
+            var items = DialogControl<ListBox>(dialog, "CollectionSlots");
+            await UiTestHost.WaitForAsync(() => items.ContainerFromIndex(2) is { Bounds.Height: > 0 });
+            Click(Assert.IsType<ListBoxItem>(items.ContainerFromIndex(2)));
+            Click(DialogControl<Button>(dialog, "CollectionRemoveItem"));
+            Add(dialog, "12");
+            Add(dialog, "15");
+            Assert.Equal("4 slots", DialogControl<TextBlock>(dialog, "CollectionSlotCount").Text);
+            var actions = DialogControl<Border>(dialog, "CollectionMoveBar");
+            var remove = DialogControl<Button>(dialog, "CollectionRemoveItem");
+            Assert.True(remove.TranslatePoint(new Point(remove.Bounds.Width, 0), actions)!.Value.X <= actions.Bounds.Width);
+            fixture.AssertUnchanged();
+            if (expandBeforeApply)
+            {
+                await CaptureAsync(dialog, "inspector-array-resize-staged.png", shell.ContentRoot);
+            }
+        }
         Click(DialogControl<Button>(dialog, "CollectionApply"));
         await WaitForDismissalAsync(window, dialog);
 
-        fixture.AssertApplied();
+        fixture.AssertApplied(values);
         var replacement = CapturedArray(fixture.Snapshot);
         Assert.Same(source, grid.Source);
         Assert.Same(first, Node(firstPath));
@@ -352,7 +376,7 @@ public sealed class InspectorCollectionEditorUiTests
         Assert.Same(fixture.Original, Unwrap(secondArray.RawValue));
         if (!expandBeforeApply)
         {
-            await ExpandAsync(firstArrayPath, firstArray, () => firstArray.Children.Count == 3);
+            await ExpandAsync(firstArrayPath, firstArray, () => firstArray.Children.Count == values.Length);
         }
         var itemPath = firstArrayPath.Append(1);
         var item = Node(itemPath);
@@ -374,13 +398,61 @@ public sealed class InspectorCollectionEditorUiTests
         await UiTestHost.WaitForAsync(() => itemRow.ContextMenu?.IsOpen != true);
         Assert.Equal(("10", "10"), (cell.Text, await clipboard.TryGetTextAsync()));
         Assert.Same(replacement, Unwrap(firstArray.RawValue));
-        Assert.Equal(new[] { "4", "10", "7" }, firstArray.Children.Select(child => child.Contents));
+        Assert.Equal(values.Select(value => value.ToString()), firstArray.Children.Select(child => child.Contents));
+        Assert.Equal($"[{values.Length} items]", firstArray.Contents);
         Assert.Equal(new[] { "4", "7", "9" }, secondArray.Children.Select(child => child.Contents));
-        await UiTestHost.WaitForAsync(() => runspace.VisibleResultRows.Any(row => row.OutputIndex == 0 && row["Samples"] == "4, 10, 7"));
+        await UiTestHost.WaitForAsync(() => runspace.VisibleResultRows.Any(row => row.OutputIndex == 0 && row["Samples"] == string.Join(", ", values)));
         Assert.Equal("4, 7, 9", Assert.Single(runspace.VisibleResultRows, row => row.OutputIndex == 1)["Samples"]);
         if (expandBeforeApply)
         {
-            await CaptureAsync(window, "inspector-edit-items-results.png", shell.ContentRoot);
+            await CaptureAsync(window, resize ? "inspector-array-resize-applied.png" : "inspector-edit-items-results.png", shell.ContentRoot);
+        }
+        if (expandBeforeApply && resize)
+        {
+            Click(UiTestHost.FindRequiredDescendant<TextBlock>(await RowAsync(firstPath, first), "HierarchyNameText"));
+            await UiTestHost.WaitForAsync(() => fixture.RowAction("InspectorEditCollectionButton") is not null);
+            var slotsBeforeShrink = firstArray.Children.ToArray();
+            Click(fixture.EditButton);
+            var shrinking = await FindDialogAsync(window, count: "4 slots");
+            var items = DialogControl<ListBox>(shrinking, "CollectionSlots");
+            for (var i = 0; i < 2; i++)
+            {
+                items.SelectedIndex = items.ItemCount - 1;
+                Click(DialogControl<Button>(shrinking, "CollectionRemoveItem"));
+            }
+            Click(DialogControl<Button>(shrinking, "CollectionApply"));
+            await WaitForDismissalAsync(window, shrinking);
+            await UiTestHost.WaitForAsync(() => firstArray.Contents == "[2 items]" && firstArray.Children.Count == 2);
+            Assert.Equal(slotsBeforeShrink.Take(2), firstArray.Children);
+            fixture.AssertApplied([4, 10]);
+
+            Click(fixture.EditButton);
+            var clearing = await FindDialogAsync(window, count: "2 slots");
+            for (var i = 0; i < 2; i++) Click(DialogControl<Button>(clearing, "CollectionRemoveItem"));
+            Assert.Equal("0 slots", DialogControl<TextBlock>(clearing, "CollectionSlotCount").Text);
+            Click(DialogControl<Button>(clearing, "CollectionApply"));
+            await WaitForDismissalAsync(window, clearing);
+            await UiTestHost.WaitForAsync(() => firstArray.Contents == "[0 items]" && !firstArray.HasChildren);
+            Assert.Empty(firstArray.Children);
+            Assert.Equal(string.Empty, Assert.Single(runspace.VisibleResultRows, row => row.OutputIndex == 0)["Samples"]);
+            Assert.Equal("4, 7, 9", Assert.Single(runspace.VisibleResultRows, row => row.OutputIndex == 1)["Samples"]);
+
+            Click(fixture.EditButton);
+            var refilling = await FindDialogAsync(window, count: "0 slots");
+            Add(refilling, "32");
+            Click(DialogControl<Button>(refilling, "CollectionApply"));
+            await WaitForDismissalAsync(window, refilling);
+            await UiTestHost.WaitForAsync(() => firstArray.Contents == "[1 item]" && firstArray.HasChildren);
+            Assert.Equal("32", Assert.Single(firstArray.Children).Contents);
+            Assert.Equal("32", Assert.Single(runspace.VisibleResultRows, row => row.OutputIndex == 0)["Samples"]);
+            fixture.AssertApplied([32]);
+        }
+
+        static void Add(InspectorCollectionEditorWindow dialog, string value)
+        {
+            Click(DialogControl<Button>(dialog, "CollectionAddItem"));
+            Assert.True(DialogControl<TextBox>(dialog, "CollectionValue").IsFocused);
+            dialog.KeyTextInput(value);
         }
 
         HierarchicalResultNodeViewModel Node(IndexPath path)
@@ -444,7 +516,7 @@ public sealed class InspectorCollectionEditorUiTests
     }
 
     private static async Task<InspectorCollectionEditorWindow> FindDialogAsync(Window owner,
-        string property = "Samples", string type = "Element type: Int32", string count = "3 slots / Fixed size")
+        string property = "Samples", string type = "Element type: Int32", string count = "3 slots")
     {
         InspectorCollectionEditorWindow? dialog = null;
         await UiTestHost.WaitForAsync(() => (dialog = owner.OwnedWindows.OfType<InspectorCollectionEditorWindow>()
@@ -586,11 +658,11 @@ public sealed class InspectorCollectionEditorUiTests
             AssertSiblingAndGettersUnchanged();
         }
 
-        public void AssertApplied()
+        public void AssertApplied(int[]? expected = null)
         {
             var replacement = ReadArray(first);
             Assert.NotSame(Original, replacement);
-            Assert.Equal(new[] { 4, 10, 7 }, replacement);
+            Assert.Equal(expected ?? [4, 10, 7], replacement);
             Assert.Same(replacement, CapturedArray(Snapshot));
             Assert.Same(target, runspace.SelectedInspectorTarget);
             Assert.Same(target, runspace.InspectedTarget);

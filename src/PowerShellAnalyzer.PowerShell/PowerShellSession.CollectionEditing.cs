@@ -133,9 +133,13 @@ public sealed partial class PowerShellSession
         }
         else
         {
-            if (items.Count != state.Values.Length)
+            if (state.Keys is not null && items.Count != state.Values.Length)
             {
-                return new(null, state.Keys is null ? "This array has a fixed number of items." : "Supply keys to change the dictionary size.");
+                return new(null, "Supply keys to change the dictionary size.");
+            }
+            if (items.Count > MaxEditableCollectionItems)
+            {
+                return new(null, $"Edit a collection with at most {MaxEditableCollectionItems} items.");
             }
 
             var values = Array.CreateInstance(state.ElementType, items.Count);
@@ -278,7 +282,7 @@ public sealed partial class PowerShellSession
             var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
             var branch = root.Children.FirstOrDefault(node => node.CapturedPath == path);
             if (branch is not { CollectionContinuation: null } ||
-                !branch.HasCapturedCollectionItems && state is not { Keys.Length: 0 } ||
+                !branch.HasCapturedCollectionItems && state.Values.Length != 0 ||
                 branch.Children.Count != state.Values.Length || ReadCollectionNote(target, entry.Name) is not { } note ||
                 !ReferenceEquals(note.Value, raw))
             {
