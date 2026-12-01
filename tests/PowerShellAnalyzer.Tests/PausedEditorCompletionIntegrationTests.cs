@@ -180,6 +180,57 @@ public sealed class PausedEditorCompletionIntegrationTests
         Assert.Equal(new object?[] { 0, 0 }, witness.OutputObjects);
     }
 
+    [Theory]
+    [InlineData("$value", "Deferred")]
+    [InlineData("$value", "'Deferred'")]
+    [InlineData("$value", "Forwarded")]
+    [InlineData("$value", "Missing")]
+    [InlineData("$value", "Empty")]
+    [InlineData("$global:psaAdaptedTrap", "Adapted")]
+    [InlineData("@{ Status = $value }", "Status")]
+    public async Task UnavailableMemberReceiverDoesNotCallTabExpansionOrPropertyGetter(string initializer, string hop)
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        using var file = new SavedScript();
+        await using IPowerShellSession session = new PowerShellSession("paused-editor-member-guard");
+        await CompleteExecutionAsync(await session.ExecuteAsync(new ExecutionRequest("""
+            $global:psaMemberCompletionCalls = 0
+            $global:psaMemberGetterCalls = 0
+            $global:psaAdaptedTrap = [PowerShellAnalyzer.Tests.PausedEditorIndexerTrap]::new()
+            function global:TabExpansion2 {
+                param([string]$InputScript, [int]$CursorColumn, [hashtable]$Options)
+                $global:psaMemberCompletionCalls++
+                [System.Management.Automation.CommandCompletion]::CompleteInput($InputScript, $CursorColumn, $Options)
+            }
+            """), token), token);
+        var nested = "$frameVar." + hop + ".In";
+        var prepareReceiver = "$value | Add-Member -NotePropertyName Empty -NotePropertyValue $null; " +
+            "$value | Add-Member -MemberType ScriptProperty -Name Deferred -Value { " +
+            "$global:psaMemberGetterCalls++; [pscustomobject]@{ InnerGetter = 1 } }; " +
+            "$value | Add-Member -MemberType AliasProperty -Name Forwarded -Value Deferred; $frameVar = " + initializer;
+        var source = Source.Replace("$frameVar = $value", prepareReceiver, StringComparison.Ordinal)
+            .Replace(Fragment, nested, StringComparison.Ordinal);
+        var reader = await StartAsync(session, file.Path, token, source);
+        var stop = await ReadStopAsync(reader, file.Path, token, source);
+        var caret = source.IndexOf(nested, StringComparison.Ordinal) + nested.Length;
+        Assert.Empty(await session.CompletePausedEditorAsync(stop, file.Path, source, caret, token));
+        Assert.False(reader.TryPeek(out _));
+        Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Stop, stop.StopId, token));
+        ExecutionCompletedEvent? stopped = null;
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            if (item is ExecutionCompletedEvent complete)
+            {
+                stopped = complete;
+            }
+        }
+        Assert.True(Assert.IsType<ExecutionCompletedEvent>(stopped).Summary.WasStopped);
+        var witness = await CompleteExecutionAsync(await session.ExecuteAsync(
+            new ExecutionRequest("$global:psaMemberCompletionCalls; $global:psaMemberGetterCalls; $global:psaAdaptedTrap.Calls"), token), token);
+        Assert.Equal(new object?[] { 0, 0, 0 }, witness.OutputObjects);
+    }
+
     private static CancellationTokenSource CreateTimeout()
     {
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -263,6 +314,8 @@ public sealed class PausedEditorCompletionIntegrationTests
 public sealed class PausedEditorIndexerTrap
 {
     public int Calls { get; private set; }
+
+    public object Adapted => this[0];
 
     public object this[int index]
     {

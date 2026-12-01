@@ -7,14 +7,14 @@ internal sealed class PausedEditorMemberSlice
     private PausedEditorMemberSlice(MemberSlot slot, int memberEnd)
     {
         ReceiverName = slot.Local?.Name;
-        ReceiverIndexes = slot.Local?.Indexes ?? [];
+        ReceiverAccesses = slot.Local?.Accesses ?? [];
         ReceiverStart = slot.ReceiverStart;
         MemberStart = slot.Start;
         MemberEnd = memberEnd;
     }
 
     internal string? ReceiverName { get; }
-    internal IReadOnlyList<int> ReceiverIndexes { get; }
+    internal IReadOnlyList<StoredDebuggerAccess> ReceiverAccesses { get; }
     internal int ReceiverStart { get; }
     internal int MemberStart { get; }
     internal int MemberEnd { get; }
@@ -109,8 +109,7 @@ internal sealed class PausedEditorMemberSlice
                 _ => null
             };
             var memberText = member.Extent.Text.AsSpan();
-            if (memberOperator is not null && member.Extent.StartOffset == receiver.Extent.EndOffset + memberOperator.Length &&
-                source.AsSpan(receiver.Extent.EndOffset, memberOperator.Length).SequenceEqual(memberOperator) &&
+            if (memberOperator is not null && HasExactOperator(source, access, memberOperator) &&
                 CommandSignatureContext.IsBareName(memberText) && memberText.SequenceEqual(member.Value))
             {
                 yield return new(local, receiver.Extent.StartOffset, member.Extent.StartOffset, member.Extent.EndOffset);
@@ -120,30 +119,62 @@ internal sealed class PausedEditorMemberSlice
 
     private static LocalReceiver? TryReadLocalReceiver(string source, ExpressionAst receiver)
     {
-        Stack<int>? indexes = null;
-        while (receiver is IndexExpressionAst subscript)
+        Stack<StoredDebuggerAccess>? accesses = null;
+        while (true)
         {
-            if (subscript is not
+            switch (receiver)
                 {
-                    NullConditional: false, Target: var target,
-                    Index: ConstantExpressionAst { Value: int index } number
-                })
-            {
-                return null;
+                case IndexExpressionAst
+                    { NullConditional: false, Target: var target, Index: ConstantExpressionAst { Value: int index } number } subscript:
+                    var before = source.AsSpan(target.Extent.EndOffset, number.Extent.StartOffset - target.Extent.EndOffset);
+                    var after = source.AsSpan(number.Extent.EndOffset, subscript.Extent.EndOffset - number.Extent.EndOffset);
+                    if (before.IsEmpty || before[0] != '[' || !before[1..].Trim(" \t").IsEmpty ||
+                        after.IsEmpty || after[^1] != ']' || !after[..^1].Trim(" \t").IsEmpty)
+                    {
+                        return null;
+                    }
+                    (accesses ??= new()).Push(StoredDebuggerAccess.ForIndex(index));
+                    receiver = target;
+                    break;
+                case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst member } access
+                    when access.GetType() == typeof(MemberExpressionAst) && IsLiteralStoredMember(member) &&
+                        HasExactOperator(source, access, access.NullConditional ? "?." : "."):
+                    (accesses ??= new()).Push(StoredDebuggerAccess.ForMember(member.Value));
+                    receiver = access.Expression;
+                    break;
+                case VariableExpressionAst { Splatted: false } variable when IsLiteralLocalReceiver(variable):
+                    return new(variable.VariablePath.UserPath, accesses?.ToArray() ?? []);
+                default:
+                    return null;
             }
-            var before = source.AsSpan(target.Extent.EndOffset, number.Extent.StartOffset - target.Extent.EndOffset);
-            var after = source.AsSpan(number.Extent.EndOffset, subscript.Extent.EndOffset - number.Extent.EndOffset);
-            if (before.IsEmpty || before[0] != '[' || !before[1..].Trim(" \t").IsEmpty ||
-                after.IsEmpty || after[^1] != ']' || !after[..^1].Trim(" \t").IsEmpty)
-            {
-                return null;
-            }
-            (indexes ??= new()).Push(index);
-            receiver = target;
+        }
+    }
+
+    private static bool HasExactOperator(string source, MemberExpressionAst access, string memberOperator) =>
+        access.Member.Extent.StartOffset == access.Expression.Extent.EndOffset + memberOperator.Length &&
+        source.AsSpan(access.Expression.Extent.EndOffset, memberOperator.Length).SequenceEqual(memberOperator);
+
+    private static bool IsLiteralStoredMember(StringConstantExpressionAst member)
+    {
+        if (member.Value.Length == 0 || member.Value.Equals("PSObject", StringComparison.OrdinalIgnoreCase) ||
+            member.Value.Equals("PSBase", StringComparison.OrdinalIgnoreCase) ||
+            member.Value.Equals("PSAdapted", StringComparison.OrdinalIgnoreCase) ||
+            member.Value.Equals("PSExtended", StringComparison.OrdinalIgnoreCase) ||
+            member.Value.Equals("PSTypeNames", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
         }
 
-        return receiver is VariableExpressionAst { Splatted: false } variable && IsLiteralLocalReceiver(variable)
-            ? new(variable.VariablePath.UserPath, indexes?.ToArray() ?? []) : null;
+        var text = member.Extent.Text.AsSpan();
+        return member.StringConstantType switch
+        {
+            StringConstantType.BareWord => CommandSignatureContext.IsBareName(text) && text.SequenceEqual(member.Value),
+            StringConstantType.SingleQuoted => text.Length > 2 && text[0] == '\'' && text[^1] == '\'' &&
+                text[1..^1].SequenceEqual(member.Value),
+            StringConstantType.DoubleQuoted => text.Length > 2 && text[0] == '"' && text[^1] == '"' &&
+                text[1..^1].SequenceEqual(member.Value),
+            _ => false
+        };
     }
 
     private static bool IsLiteralLocalReceiver(VariableExpressionAst receiver)
@@ -210,6 +241,6 @@ internal sealed class PausedEditorMemberSlice
         return statement.Parent is NamedBlockAst or StatementBlockAst ? statement.Extent : null;
     }
 
-    private sealed record LocalReceiver(string Name, int[] Indexes);
+    private sealed record LocalReceiver(string Name, StoredDebuggerAccess[] Accesses);
     private readonly record struct MemberSlot(LocalReceiver? Local, int ReceiverStart, int Start, int End);
 }

@@ -26,6 +26,9 @@ public sealed class PausedEditorMemberOverlayUiTests
     private const int ConsoleCaret = 14;
     private const string ArraySetup = "$rows = [object[]]@([pscustomobject]@{ InnerFirst = 1 }, " +
         "[pscustomobject]@{ InnerLast = 2 }); $matrix = [object[]]@($null); $matrix[0] = $rows";
+    private const string ChainSetup = "$station = [pscustomobject]@{ Status = [pscustomobject]@{ InnerStatus = 1 }; " +
+        "'Work area' = [pscustomobject]@{ Rows = [object[]]@([pscustomobject]@{ InnerFirst = 2 }, " +
+        "[pscustomobject]@{ InnerLast = 3 }) } }";
     private const string Source = $$"""
         function {{Leaf}}($value) {
             {{EarlierCode}}
@@ -168,10 +171,13 @@ public sealed class PausedEditorMemberOverlayUiTests
     }, receiver, member, arguments + Comment);
 
     [AvaloniaTheory]
-    [InlineData("$rows[0].", "InnerF", "InnerFirst")]
-    [InlineData("$rows[-1]?.", "", "InnerLast")]
-    [InlineData("$matrix[0][-1].", "InnerL", "InnerLast")]
-    public Task CtrlSpaceAndTabResolveStoredArraySlotsInTheStoppedFrame(string receiver, string prefix, string member) =>
+    [InlineData("$rows[0].", "InnerF", "InnerFirst", ArraySetup)]
+    [InlineData("$rows[-1]?.", "", "InnerLast", ArraySetup)]
+    [InlineData("$matrix[0][-1].", "InnerL", "InnerLast", ArraySetup)]
+    [InlineData("${station}?.Status.", "InnerS", "InnerStatus", ChainSetup)]
+    [InlineData("$station.'Work area'.Rows[-1].", "", "InnerLast", ChainSetup)]
+    [InlineData("$station.\"Work area\".Rows[0].", "InnerF", "InnerFirst", ChainSetup)]
+    public Task CtrlSpaceAndTabResolveStoredReceiversInTheStoppedFrame(string receiver, string prefix, string member, string setup) =>
         WithStoppedEditorAsync(async ui =>
         {
             var window = ui.Shell.Window;
@@ -185,14 +191,13 @@ public sealed class PausedEditorMemberOverlayUiTests
             {
                 window.KeyTextInput(prefix);
             }
-            ui.AssertEditorState(SourceWithMember(prefix, receiver, setup: ArraySetup), start + prefix.Length, dirty: true);
+            ui.AssertEditorState(SourceWithMember(prefix, receiver, setup: setup), start + prefix.Length, dirty: true);
             Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
             await UiTestHost.WaitForAsync(() => ui.View.IsCompletionWindowOpen);
             var choices = ui.View.VisibleCompletionItems.ToArray();
             var index = Array.IndexOf(choices, member);
             Assert.True(index >= 0, $"Expected {member} in {string.Join(", ", choices)}.");
-            var other = member == "InnerFirst" ? "InnerLast" : "InnerFirst";
-            Assert.DoesNotContain(other, choices);
+            Assert.DoesNotContain(choices, choice => choice.StartsWith("Inner", StringComparison.Ordinal) && choice != member);
             for (var i = 0; i < index; i++)
             {
                 Press(window, Key.Down, PhysicalKey.ArrowDown);
@@ -207,13 +212,18 @@ public sealed class PausedEditorMemberOverlayUiTests
             {
                 await UiTestHost.CaptureAsync(window, "paused-array-member-completion.png", artifactRoot);
             }
+            if (receiver == "$station.'Work area'.Rows[-1]." &&
+                Environment.GetEnvironmentVariable("PSA_PAUSED_CHAIN_ARTIFACT_ROOT") is { Length: > 0 } chainArtifactRoot)
+            {
+                await UiTestHost.CaptureAsync(window, "paused-member-chain-completion.png", chainArtifactRoot);
+            }
 
             Press(window, Key.Tab, PhysicalKey.Tab);
             ui.AssertNoPopup();
-            ui.AssertEditorState(SourceWithMember(member, receiver, setup: ArraySetup), start + member.Length, dirty: true);
+            ui.AssertEditorState(SourceWithMember(member, receiver, setup: setup), start + member.Length, dirty: true);
             ui.AssertStillParked();
             await ui.AssertSavedBytesAsync();
-        }, receiver, setup: ArraySetup);
+        }, receiver, setup: setup);
 
     [AvaloniaTheory]
     [InlineData(EarlierCode, "$psaOverlayValue = $null", SavedPrefix)]

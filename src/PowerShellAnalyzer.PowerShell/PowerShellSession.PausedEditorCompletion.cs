@@ -78,9 +78,9 @@ public sealed partial class PowerShellSession
             {
                 return false;
             }
-            foreach (var index in slice.ReceiverIndexes)
+            foreach (var access in slice.ReceiverAccesses)
             {
-                if (!AutomaticWatchExpression.TryReadArrayElement(value, index, out value))
+                if (!access.TryRead(value, out value))
                 {
                     return false;
                 }

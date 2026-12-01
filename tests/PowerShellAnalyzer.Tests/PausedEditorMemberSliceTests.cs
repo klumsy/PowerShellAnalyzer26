@@ -71,9 +71,27 @@ public sealed class PausedEditorMemberSliceTests
             PausedEditorMemberSlice.TryCreateOverlay(source, draft, receiver.Length, 1, 1));
         Assert.Equal((variablePath, 0, receiver.Length, receiver.Length),
             (slot.ReceiverName, slot.ReceiverStart, slot.MemberStart, slot.MemberEnd));
-        Assert.Equal(indexes, string.Join(",", slot.ReceiverIndexes));
+        Assert.All(slot.ReceiverAccesses, access => Assert.Null(access.Member));
+        Assert.Equal(indexes, string.Join(",", slot.ReceiverAccesses.Select(access => access.Index)));
         Assert.Null(PausedEditorMemberSlice.TryCreateOverlay(source,
             receiver.Replace("[", "[2", StringComparison.Ordinal) + "In # keep", receiver.Length + 1, 1, 1));
+    }
+
+    [Theory]
+    [InlineData("$value.Status.")]
+    [InlineData("${value}?.Status[-1].")]
+    [InlineData("$value.'Work area'.Rows[0].")]
+    [InlineData("$value.\"Work area\".Rows[0].")]
+    public void AllowsOnlyTheFinalMemberToChangeOnAStoredReceiverChain(string receiver)
+    {
+        var frozen = receiver + "In # keep";
+        var draft = receiver + "Inner # keep";
+        var slot = Assert.IsType<PausedEditorMemberSlice>(
+            PausedEditorMemberSlice.TryCreateOverlay(frozen, draft, receiver.Length + 5, 1, 1));
+        Assert.Equal(("value", 0, receiver.Length, receiver.Length + 5),
+            (slot.ReceiverName, slot.ReceiverStart, slot.MemberStart, slot.MemberEnd));
+        Assert.Null(PausedEditorMemberSlice.TryCreateOverlay(frozen, draft.Replace("value", "other", StringComparison.Ordinal),
+            receiver.Length + 5, 1, 1));
     }
 
     [Theory]
@@ -113,7 +131,11 @@ public sealed class PausedEditorMemberSliceTests
     [InlineData("$value.Sub(1^)", 1, 1)]
     [InlineData("$value.Sub($other.I^n)", 1, 1)]
     [InlineData("$value.I^n.More", 1, 1)]
-    [InlineData("$value.In.Mo^re", 1, 1)]
+    [InlineData("$value.Make().Mo^re", 1, 1)]
+    [InlineData("$value.$key.Mo^re", 1, 1)]
+    [InlineData("$value.\"$key\".Mo^re", 1, 1)]
+    [InlineData("$value.<# member #>Status.Mo^re", 1, 1)]
+    [InlineData("$value.PSObject.Mo^re", 1, 1)]
     [InlineData("$value[$index].I^n", 1, 1)]
     [InlineData("$value[(Get-Index)].I^n", 1, 1)]
     [InlineData("$value[0,1].I^n", 1, 1)]

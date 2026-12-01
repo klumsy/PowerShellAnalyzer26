@@ -36,7 +36,7 @@ internal static partial class AutomaticWatchExpression
 
     public static DebuggerWatchResult Read(ExpressionAst? expression, ReadVariable readVariable)
     {
-        var accessors = new Stack<(string? Member, int Index)>();
+        var accessors = new Stack<StoredDebuggerAccess>();
         var current = expression;
         object? value;
         while (true)
@@ -54,11 +54,11 @@ internal static partial class AutomaticWatchExpression
                     break;
                 case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst { Value.Length: > 0 } name } member
                     when member.GetType() == typeof(MemberExpressionAst):
-                    accessors.Push((name.Value, 0));
+                    accessors.Push(StoredDebuggerAccess.ForMember(name.Value));
                     current = member.Expression;
                     continue;
                 case IndexExpressionAst { NullConditional: false, Index: ConstantExpressionAst { Value: int index } } subscript:
-                    accessors.Push((null, index));
+                    accessors.Push(StoredDebuggerAccess.ForIndex(index));
                     current = subscript.Target;
                     continue;
                 case ParenExpressionAst paren when GetSingleExpression(paren.Pipeline) is { } inner:
@@ -72,10 +72,7 @@ internal static partial class AutomaticWatchExpression
 
         while (accessors.TryPop(out var accessor))
         {
-            var found = accessor.Member is { } name
-                ? TryReadMember(value, name, out value)
-                : TryReadArrayElement(value, accessor.Index, out value);
-            if (!found)
+            if (!accessor.TryRead(value, out value, watchPreview: true))
             {
                 return ManualOnly;
             }
@@ -84,48 +81,6 @@ internal static partial class AutomaticWatchExpression
         var preview = DebuggerLocalPreview.Capture(string.Empty, value);
         var display = preview.IsTypeOnly ? $"<{preview.TypeName}>" : preview.DisplayValue;
         return new DebuggerWatchResult([value], [], display);
-    }
-
-    internal static bool TryReadArrayElement(object? source, int index, out object? value)
-    {
-        value = null;
-        if ((source is PSObject wrapper ? wrapper.BaseObject : source) is not Array array || !array.GetType().IsSZArray)
-        {
-            return false;
-        }
-
-        // Match PowerShell's relative-from-end literals without invoking its general indexer binder.
-        var length = array.Length;
-        var offset = index < 0 ? length + index : index;
-        if ((uint)offset >= (uint)length)
-        {
-            return false;
-        }
-        value = array.GetValue(offset);
-        return true;
-    }
-
-    private static bool TryReadMember(object? source, string name, out object? value)
-    {
-        value = null;
-        if (source is PSObject wrapper && wrapper.BaseObject is PSCustomObject)
-        {
-            // The extended set bypasses adapted members. A PSVariableProperty is not a stored note.
-            if (wrapper.Members["psextended"] is PSMemberSet extended &&
-                extended.Members[name] is PSNoteProperty note && note.GetType() == typeof(PSNoteProperty))
-            {
-                value = note.Value;
-                return true;
-            }
-            return false;
-        }
-
-        if (source is string text && string.Equals(name, nameof(string.Length), StringComparison.OrdinalIgnoreCase))
-        {
-            value = text.Length;
-            return true;
-        }
-        return false;
     }
 
     private static ExpressionAst? GetSingleExpression(StatementAst statement) =>

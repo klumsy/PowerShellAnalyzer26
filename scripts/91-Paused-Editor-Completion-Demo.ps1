@@ -36,3 +36,19 @@ function Invoke-LastStationPreview {
 }
 
 Invoke-LastStationPreview
+
+# Nested-member demo: set F9 on the final member line below and start with F5.
+# Ctrl+Space after Ne offers NextService from the last row in the stored work area.
+function Invoke-StationServicePreview {
+    $station = [pscustomobject]@{
+        'Work area' = [pscustomobject]@{
+            Rows = [object[]]@(
+                [pscustomobject]@{ NextInspection = '14:00 UTC' }
+                [pscustomobject]@{ NextService = '16:00 UTC' }
+            )
+        }
+    }
+    $station.'Work area'.Rows[-1].Ne # only Ne changes when you accept the suggestion
+}
+
+Invoke-StationServicePreview
