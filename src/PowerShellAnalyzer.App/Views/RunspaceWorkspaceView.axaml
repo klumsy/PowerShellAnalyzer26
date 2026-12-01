@@ -791,7 +791,7 @@
               <Grid x:Name="TraceFilterControls" ColumnDefinitions="*,Auto" ColumnSpacing="3" Margin="0,0,3,0"
                     IsVisible="{Binding SelectedRunspace.IsTraceResultsMode}">
                 <TextBox x:Name="TraceFilterInput" Classes="workbench-input" MinWidth="0" MinHeight="22" MaxLength="128"
-                         Padding="6,1" Watermark="Filter trace hits"
+                         Padding="6,1" PlaceholderText="Filter trace hits"
                          AutomationProperties.Name="Filter trace hits"
                          ToolTip.Tip="Filter by message, source, variable, type, or captured value. Down moves to hits; Esc clears."
                          Text="{Binding SelectedRunspace.TraceFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
