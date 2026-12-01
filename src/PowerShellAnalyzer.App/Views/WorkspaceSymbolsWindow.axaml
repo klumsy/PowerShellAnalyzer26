@@ -1,0 +1,63 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
+        x:Class="PowerShellAnalyzer.App.Views.WorkspaceSymbolsWindow" x:DataType="vm:WorkspaceSymbolsViewModel"
+        Title="Go to Symbol" Width="620" Height="380" MinWidth="440" MinHeight="240"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="7">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="7">
+      <TextBlock Text="{Binding ScopeLabel}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      <ToggleButton Grid.Column="1" x:Name="CurrentFileToggle" Classes="workbench"
+                    Content="Current File" IsEnabled="{Binding HasCurrentFile}"
+                    IsChecked="{Binding CurrentFileOnly, Mode=TwoWay}"/>
+      <Button Grid.Column="2" x:Name="SymbolsRefreshButton" Classes="workbench toolbar" Content="Refresh"
+              IsEnabled="{Binding CanRefresh}" Click="OnRefreshClick"/>
+    </Grid>
+    <TextBox Grid.Row="1" x:Name="SymbolsQuery" Classes="workbench-input" Text="{Binding Query, Mode=TwoWay}"
+             PlaceholderText="Filter by symbol, kind, or path" AutomationProperties.Name="Filter PowerShell symbols"/>
+    <Border Grid.Row="2" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <Grid RowDefinitions="Auto,*">
+        <Border Background="#1B2938" BorderBrush="#2A3446" BorderThickness="0,0,0,1" Padding="9,4">
+          <Grid ColumnDefinitions="1.15*,64,*" ColumnSpacing="8">
+            <TextBlock Text="Declaration" FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="1" x:Name="SymbolKindHeading" Text="Kind" FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="2" x:Name="SymbolSourceHeading" Text="Source" FontSize="11" FontWeight="SemiBold"/>
+          </Grid>
+        </Border>
+        <ListBox Grid.Row="1" x:Name="SymbolsList" ItemsSource="{Binding VisibleEntries}"
+                 SelectedItem="{Binding Selected, Mode=TwoWay}" DoubleTapped="OnSymbolDoubleTapped"
+                 Background="Transparent" BorderThickness="0" Padding="0"
+                 AutomationProperties.Name="PowerShell declarations" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Visible">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="9,4"/>
+              <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding AccessibleLabel}"/>
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:WorkspaceSymbolEntry">
+              <Grid ColumnDefinitions="1.15*,64,*" ColumnSpacing="8">
+                <TextBlock Text="{Binding Symbol.DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Symbol.DisplayName}"/>
+                <TextBlock Grid.Column="1" x:Name="SymbolKind" Text="{Binding Symbol.Kind}" Foreground="#8BC5DA" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="2" x:Name="SymbolLocation" Text="{Binding Location}" Foreground="#B4C4DA" TextTrimming="LeadingCharacterEllipsis"
+                           ToolTip.Tip="{Binding Path}"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+    <TextBlock Grid.Row="3" Text="{Binding Feedback}" IsVisible="{Binding HasFeedback}"
+               TextWrapping="Wrap" Foreground="#D9BF87" AutomationProperties.LiveSetting="Polite"/>
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="7">
+      <TextBlock Text="{Binding CountLabel}" Foreground="#AEBBCD" FontSize="11" VerticalAlignment="Center"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="SymbolsGoToButton" Classes="workbench toolbar" Content="Go to Symbol"
+              IsEnabled="{Binding CanGoTo}" Click="OnGoToClick"/>
+      <Button Grid.Column="2" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

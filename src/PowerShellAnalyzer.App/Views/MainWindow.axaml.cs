@@ -104,6 +104,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceQuickOpen();
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
+        CloseWorkspaceSymbols();
         CloseDiskComparison();
         if (_propertiesDockRunspace is not null)
         {
@@ -130,6 +131,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceQuickOpen();
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
+        CloseWorkspaceSymbols();
         CloseDiskComparison();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
@@ -153,6 +155,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.FileExplorerRevealRequested += WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceQuickOpen;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceTextSearch;
+        viewModel.WorkspaceFolderCommitted += CloseWorkspaceSymbols;
         viewModel.SourceNavigationRequested += OnSourceNavigationRequested;
         viewModel.DocumentFileInteraction = this;
         viewModel.ResultsExportInteraction = this;
@@ -169,6 +172,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.FileExplorerRevealRequested -= WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceQuickOpen;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceTextSearch;
+        viewModel.WorkspaceFolderCommitted -= CloseWorkspaceSymbols;
         viewModel.SourceNavigationRequested -= OnSourceNavigationRequested;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
@@ -346,6 +350,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             e.Handled = true;
             RequestExplorerFocus();
+            return;
+        }
+
+        if (e.Key == Key.K && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            _ = ShowWorkspaceSymbolsAsync();
             return;
         }
 

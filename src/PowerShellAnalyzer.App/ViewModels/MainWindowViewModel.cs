@@ -46,6 +46,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IWorkspaceFileService _workspaceFileService;
     private readonly IWorkspaceFileDiscovery _workspaceFileDiscovery;
     private readonly IWorkspaceTextSearch _workspaceTextSearch;
+    private readonly WorkspaceSymbolIndex _workspaceSymbolIndex;
     private readonly IXmlPresentationService _xmlPresentationService;
     private bool _initialized;
     private int _untitledDocumentCounter = 1;
@@ -64,6 +65,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IWorkspaceFileService workspaceFileService,
         IWorkspaceFileDiscovery workspaceFileDiscovery,
         IWorkspaceTextSearch workspaceTextSearch,
+        WorkspaceSymbolIndex workspaceSymbolIndex,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
@@ -86,6 +88,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceFileService = workspaceFileService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
         _workspaceTextSearch = workspaceTextSearch;
+        _workspaceSymbolIndex = workspaceSymbolIndex;
         _xmlPresentationService = xmlPresentationService;
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;

@@ -1,5 +1,6 @@
-using System.Text;
+using System.Buffers;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -46,9 +47,18 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     }
 
     public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) => Task.Run(async () =>
-        IsSupported(filePath)
-            ? (await ReadDiskSourceAsync(root, filePath, new byte[MaxFileBytes + 1], cancellationToken).ConfigureAwait(false)).Text
-            : null, cancellationToken);
+    {
+        if (!IsSupported(filePath)) return null;
+        var buffer = ArrayPool<byte>.Shared.Rent(MaxFileBytes + 1);
+        try
+        {
+            return (await ReadDiskSourceAsync(root, filePath, buffer, cancellationToken).ConfigureAwait(false)).Text;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }, cancellationToken);
 
     private static async Task<WorkspaceTextSearchResults> SearchAsync(string root, string query, StringComparison comparison,
         IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, UnixWorkspaceSearchAnchor? anchor, string? folder)
@@ -204,7 +214,8 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             if (length == 0 && anchor is null) return new(string.Empty, 0);
             if (length > MaxFileBytes) return default;
 
-            read = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, cancellationToken).ConfigureAwait(false);
+            read = await stream.ReadAtLeastAsync(buffer.AsMemory(0, MaxFileBytes + 1), MaxFileBytes + 1, false, cancellationToken)
+                .ConfigureAwait(false);
             if (read > MaxFileBytes || anchor is not null && !anchor.IsVisibleFile(relative!, witness)) return new(null, read);
 
             using var reader = new StreamReader(new MemoryStream(buffer, 0, read), new UTF8Encoding(false, true));

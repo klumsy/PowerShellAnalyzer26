@@ -186,6 +186,8 @@
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+F"/>
                 <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
+                <MenuItem x:Name="WorkspaceSymbolsMenuItem" Header="Go to Symbol..." Click="OnWorkspaceSymbolsClick"
+                          InputGesture="Ctrl+Shift+K"/>
                 <MenuItem x:Name="WorkspaceProblemsMenuItem" Header="Problems..." Click="OnWorkspaceProblemsClick"
                           InputGesture="Ctrl+Shift+M"/>
                 <MenuItem Header="Go to Definition" Click="OnGoToDefinitionMenuItemClick" InputGesture="Alt+F12"/>

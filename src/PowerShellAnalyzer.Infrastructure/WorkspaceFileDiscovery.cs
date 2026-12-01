@@ -9,8 +9,9 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
     internal const int MaxEntries = 20_000;
     internal const int MaxFiles = 4_000;
 
-    public Task<WorkspaceFileSnapshot> ScanAsync(string root, CancellationToken cancellationToken) =>
-        Task.Run(() => Scan(Path.GetFullPath(root), cancellationToken), cancellationToken);
+    public Task<WorkspaceFileSnapshot> ScanAsync(string root, CancellationToken cancellationToken,
+        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null) =>
+        Task.Run(() => Scan(Path.GetFullPath(root), cancellationToken, includeDirectory, includeFile), cancellationToken);
 
     public Task<bool> CanOpenAsync(string root, string filePath, CancellationToken cancellationToken) =>
         Task.Run(() => CanOpen(Path.GetFullPath(root), filePath, cancellationToken), cancellationToken);

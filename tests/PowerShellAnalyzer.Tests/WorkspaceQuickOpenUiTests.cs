@@ -444,8 +444,9 @@ public sealed class WorkspaceQuickOpenUiTests
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<WorkspaceFileSnapshot> Release { get; } = new();
 
-        public Task<WorkspaceFileSnapshot> ScanAsync(string root, CancellationToken cancellationToken) =>
-            Started.TrySetResult(cancellationToken) ? Release.Task : _inner.ScanAsync(root, cancellationToken);
+        public Task<WorkspaceFileSnapshot> ScanAsync(string root, CancellationToken cancellationToken,
+            Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null) =>
+            Started.TrySetResult(cancellationToken) ? Release.Task : _inner.ScanAsync(root, cancellationToken, includeDirectory, includeFile);
 
         public Task<bool> CanOpenAsync(string root, string path, CancellationToken cancellationToken) =>
             _inner.CanOpenAsync(root, path, cancellationToken);

@@ -10,6 +10,7 @@ public static class PowerShellServiceCollectionExtensions
         services.AddSingleton<IPowerShellSessionManager, PowerShellSessionManager>();
         services.AddSingleton<IOwnedScriptDebugLauncher, OwnedScriptDebugLauncher>();
         services.AddSingleton<IScriptParseService, PowerShellScriptParseService>();
+        services.AddSingleton<IWorkspaceSymbolParser, WorkspaceSymbolParser>();
         services.AddSingleton<IRegionExecutionService, RegionExecutionService>();
         services.AddSingleton<IParagraphExecutionService, ParagraphExecutionService>();
         services.AddSingleton<IFunctionHelpScaffoldService, PowerShellFunctionHelpScaffoldService>();
