@@ -188,7 +188,7 @@ public partial class MainWindowViewModel
         {
             created = CreateFileExplorerItem(new WorkspaceFileEntry(name, path, IsDirectory: true, HasChildren: false));
             var position = 0;
-            while (position < siblings.Count && siblings[position].IsDirectory && CompareName(siblings[position].Name, name) < 0)
+            while (position < siblings.Count && siblings[position].IsDirectory && CompareExplorerNames(siblings[position].Name, name) < 0)
             {
                 position++;
             }
@@ -219,12 +219,12 @@ public partial class MainWindowViewModel
 
         bool CanReveal() => isCurrent() && IsFileExplorerVisible && reveal == _fileExplorerRevealRevision &&
             selection == _fileExplorerSelectionRevision;
+    }
 
-        static int CompareName(string first, string second)
-        {
-            var comparison = StringComparer.OrdinalIgnoreCase.Compare(first, second);
-            return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(first, second);
-        }
+    private static int CompareExplorerNames(string first, string second)
+    {
+        var comparison = StringComparer.OrdinalIgnoreCase.Compare(first, second);
+        return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(first, second);
     }
 
     private static string? GetNewScriptFileName(string? input)

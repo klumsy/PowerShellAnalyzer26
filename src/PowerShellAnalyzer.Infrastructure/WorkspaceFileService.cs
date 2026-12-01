@@ -142,7 +142,15 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         CancellationToken cancellationToken = default)
     {
         var segments = parentSegments.ToArray();
-        return Task.Run(() => WorkspaceDirectoryCreation.Create(workspaceRoot, segments, name, cancellationToken), cancellationToken);
+        return Task.Run(() => WorkspaceEntryMutation.CreateDirectory(workspaceRoot, segments, name, cancellationToken), cancellationToken);
+    }
+
+    public Task RenameWorkspaceEntryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string oldName, string newName,
+        bool isDirectory, CancellationToken cancellationToken = default)
+    {
+        var segments = parentSegments.ToArray();
+        return Task.Run(() => WorkspaceEntryMutation.Rename(workspaceRoot, segments, oldName, newName, isDirectory,
+            cancellationToken), cancellationToken);
     }
 
     public Task WriteNewResultsCsvAsync(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,

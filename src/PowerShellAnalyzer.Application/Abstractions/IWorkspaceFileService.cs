@@ -20,6 +20,9 @@ public interface IWorkspaceFileService
     Task CreateNewDirectoryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string name,
         CancellationToken cancellationToken = default) => throw new NotSupportedException("Folder creation is unavailable.");
 
+    Task RenameWorkspaceEntryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string oldName, string newName,
+        bool isDirectory, CancellationToken cancellationToken = default) => throw new NotSupportedException("Workspace rename is unavailable.");
+
     Task WriteNewResultsCsvAsync(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
         CancellationToken cancellationToken = default) => throw new NotSupportedException("Results export is unavailable.");
 }

@@ -9,6 +9,7 @@ public partial class ExplorerNewScriptWindow : Window
 {
     private readonly Func<string?, Task<string?>>? _create;
     private bool _creating;
+    private bool _selectName;
 
     public ExplorerNewScriptWindow()
     {
@@ -18,10 +19,29 @@ public partial class ExplorerNewScriptWindow : Window
             if (IsVisible)
             {
                 ScriptName.Focus();
+                if (_selectName)
+                {
+                    ScriptName.SelectAll();
+                }
             }
         }, DispatcherPriority.Input);
         ScriptName.TextChanged += (_, _) => CreateError.IsVisible = false;
         Closing += (_, e) => e.Cancel |= _creating;
+    }
+
+    internal ExplorerNewScriptWindow(string path, string name, Func<string?, Task<string?>> rename) : this()
+    {
+        _create = rename;
+        _selectName = true;
+        Title = "Rename";
+        TargetFolder.Text = path;
+        AutomationProperties.SetName(TargetFolder, "Current path");
+        ToolTip.SetTip(TargetFolder, path);
+        AutomationProperties.SetName(ScriptName, "New name");
+        ScriptName.Text = name;
+        ScriptName.PlaceholderText = "New name";
+        NameHint.Text = "Enter a name in the same folder, including any file extension.";
+        CreateScriptButton.Content = "Rename";
     }
 
     internal ExplorerNewScriptWindow(string folderPath, Func<string?, Task<string?>> create, bool isDirectory) : this()

@@ -183,7 +183,14 @@ public partial class WorkbenchSidebarView : UserControl
         }
 
         // Shift can be released before F10-up, so use the modifiers on the press.
-        if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift })
+        if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } &&
+            ReferenceEquals(SidebarExplorerTree.SelectedItem, item) && TopLevel.GetTopLevel(this) is Window renameOwner &&
+            viewModel.CaptureExplorerRename(item) is { } rename)
+        {
+            e.Handled = true;
+            await new ExplorerNewScriptWindow(item.FullPath, item.Name, rename).ShowDialog(renameOwner);
+        }
+        else if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift })
         {
             e.Handled = OpenExplorerRowMenu(row, item, viewModel, fromPointer: false);
         }
@@ -359,6 +366,20 @@ public partial class WorkbenchSidebarView : UserControl
         var copyGesture = new KeyGesture(Key.C, KeyModifiers.Shift | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control));
         actions.Add(CopyAction("Copy Path", item.FullPath, copyGesture));
         actions.Add(CopyAction("Copy Relative Path", target.RelativePath));
+
+        if (topLevel is Window renameOwner && viewModel.CaptureExplorerRename(item) is { } rename)
+        {
+            var action = new MenuItem { Header = "Rename...", InputGesture = new KeyGesture(Key.F2) };
+            action.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                {
+                    await new ExplorerNewScriptWindow(item.FullPath, item.Name, rename).ShowDialog(renameOwner);
+                }
+            };
+            actions.Add(action);
+        }
+
         actions.Add(new Separator());
         var refresh = new MenuItem { Header = "Refresh Explorer", IsEnabled = viewModel.RefreshFileExplorerCommand.CanExecute(null) };
         refresh.Click += async (_, _) =>
