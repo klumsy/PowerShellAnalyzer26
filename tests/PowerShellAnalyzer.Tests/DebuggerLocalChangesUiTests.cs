@@ -55,6 +55,22 @@ public sealed class DebuggerLocalChangesUiTests
         Assert.False(grid.Columns.Single(column => Equals(column.Header, "Type")).IsVisible);
         Assert.Contains(local.TypeName, local.ValueTooltip, StringComparison.Ordinal);
 
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var otherRunspace = Assert.IsType<RunspaceTabViewModel>(vm.SelectedRunspace);
+        Assert.NotSame(runspace, otherRunspace);
+        Assert.Null(otherRunspace.SelectedDebuggerLocal);
+        var runspaceStrip = UiTestHost.FindRequiredDescendant<ListBox>(window, "RunspaceStrip");
+        await UiTestHost.WaitForAsync(() => runspaceStrip.ContainerFromItem(runspace) is ListBoxItem { Bounds.Width: > 0 });
+        Click(window, (ListBoxItem)runspaceStrip.ContainerFromItem(runspace)!);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedRunspace, runspace) &&
+            ReferenceEquals(grid.ItemsSource, runspace.DebuggerLocalRows));
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Same(caller, runspace.SelectedCallStackFrame);
+        Assert.Same(propertyTarget, runspace.SelectedInspectorTarget);
+        Assert.Same(local, runspace.SelectedDebuggerLocal);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(local, grid.SelectedItem));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-locals-runspace-return.png", shell.ContentRoot)));
+
         Assert.True(input.Focus());
         window.KeyTextInput(" $AREADING ");
         await UiTestHost.WaitForAsync(() => count.Text == $"1 of {total}");

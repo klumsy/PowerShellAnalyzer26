@@ -110,6 +110,7 @@ public partial class DebuggerToolView : UserControl
         }
         Dispatcher.UIThread.Post(RestoreWatchSelection, DispatcherPriority.Loaded);
         Dispatcher.UIThread.Post(RestoreCallStackSelection, DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(RestoreDebuggerLocalSelection, DispatcherPriority.Loaded);
     }
 
     private void OnPinnedWatchEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -117,9 +118,18 @@ public partial class DebuggerToolView : UserControl
 
     private void OnWatchRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (ReferenceEquals(sender, _watchRunspace) && e.PropertyName == nameof(RunspaceTabViewModel.WatchContextVersion))
+        if (!ReferenceEquals(sender, _watchRunspace))
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(RunspaceTabViewModel.WatchContextVersion))
         {
             _openWatchActions?.Hide();
+        }
+        else if (e.PropertyName == nameof(RunspaceTabViewModel.DebuggerLocalsSummary))
+        {
+            Dispatcher.UIThread.Post(RestoreDebuggerLocalSelection, DispatcherPriority.Loaded);
         }
     }
 
@@ -205,6 +215,30 @@ public partial class DebuggerToolView : UserControl
             var frame = runspace.SelectedCallStackFrame;
             CallStackList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty,
                 frame is not null && runspace.VisibleCallStackFrames.Contains(frame) ? frame : null);
+        }
+    }
+
+    private void RestoreDebuggerLocalSelection()
+    {
+        if (_owner?.SelectedRunspace is { } runspace &&
+            ReferenceEquals(DebuggerLocalsList.ItemsSource, runspace.DebuggerLocalRows))
+        {
+            var local = runspace.SelectedDebuggerLocal;
+            DebuggerLocalsList.SetCurrentValue(DataGrid.SelectedItemProperty,
+                local is not null && runspace.DebuggerLocalRows.Contains(local) ? local : null);
+        }
+    }
+
+    private void OnDebuggerLocalSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        // A collection reset is not an explicit choice of a local in the current frame.
+        if (ReferenceEquals(e.Source, DebuggerLocalsList) &&
+            _owner?.SelectedRunspace is { IsDebuggerStopped: true, IsApplyingDebuggerStop: false,
+                IsWatchResumePending: false, IsApplyingDebuggerLocalProjection: false } runspace &&
+            ReferenceEquals(DebuggerLocalsList.ItemsSource, runspace.DebuggerLocalRows) &&
+            DebuggerLocalsList.SelectedItem is DebuggerVariableViewModel local && runspace.DebuggerLocalRows.Contains(local))
+        {
+            runspace.SelectedDebuggerLocal = local;
         }
     }
 
