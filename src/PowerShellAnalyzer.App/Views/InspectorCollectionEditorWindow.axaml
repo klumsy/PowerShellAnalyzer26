@@ -103,6 +103,10 @@
               <Button x:Name="CollectionMoveDown" Classes="workbench toolbar" Content="Move Down" TabIndex="2"
                       AutomationProperties.AutomationId="CollectionMoveDown" AutomationProperties.Name="Move item down"
                       ToolTip.Tip="Move to the next slot (Alt+Down)" Click="OnMoveDownClick"/>
+              <Button x:Name="CollectionAddKey" Classes="workbench toolbar" Content="Add Key" TabIndex="1"
+                      IsVisible="False" Click="OnAddKeyClick"/>
+              <Button x:Name="CollectionRemoveKey" Classes="workbench toolbar" Content="Remove Key" TabIndex="2"
+                      IsVisible="False" Click="OnRemoveKeyClick"/>
             </StackPanel>
           </Border>
         </Grid>
@@ -120,18 +124,29 @@
           </Grid>
           <TextBlock x:Name="CollectionNoSelection" Grid.Row="1" Text="Select an item to edit its value."
                      Foreground="{StaticResource CollectionMuted}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-          <Grid x:Name="CollectionValuePane" Grid.Row="1" RowDefinitions="Auto,*,Auto" RowSpacing="5">
-            <Grid ColumnDefinitions="*,Auto">
+          <Grid x:Name="CollectionValuePane" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="5">
+            <Grid x:Name="CollectionKeyPane" IsVisible="False" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+              <TextBlock Classes="collection-caption" Text="KEY" VerticalAlignment="Center"/>
+              <TextBox x:Name="CollectionKey" Grid.Column="1" Classes="workbench-input" TabIndex="3" MaxLength="4096"
+                       AutomationProperties.Name="Selected dictionary key"/>
+              <ComboBox x:Name="CollectionNewValueType" Grid.Column="2" IsVisible="False" TabIndex="3"
+                        AutomationProperties.Name="New dictionary value type">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:CompileBindings="False"><TextBlock Text="{Binding Name}"/></DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
               <TextBlock x:Name="CollectionValueHeading" Text="VALUE" Classes="collection-caption" VerticalAlignment="Center"/>
               <CheckBox x:Name="CollectionSetNull" Grid.Column="1" Content="Set to null" MinHeight="22" TabIndex="3"
                         AutomationProperties.AutomationId="CollectionSetNull" AutomationProperties.Name="Set value to null"/>
             </Grid>
-            <TextBox x:Name="CollectionValue" Grid.Row="1" Classes="workbench-input" TabIndex="4"
+            <TextBox x:Name="CollectionValue" Grid.Row="2" Classes="workbench-input" TabIndex="4"
                      FontSize="13" Background="{StaticResource CollectionInset}" BorderBrush="{StaticResource CollectionRule}"
                      TextWrapping="Wrap" AcceptsReturn="True" ClearSelectionOnLostFocus="True"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      AutomationProperties.AutomationId="CollectionValue" AutomationProperties.Name="Selected item value"/>
-            <TextBlock x:Name="CollectionValueHint" Grid.Row="2" TextWrapping="Wrap" FontSize="11"
+            <TextBlock x:Name="CollectionValueHint" Grid.Row="3" TextWrapping="Wrap" FontSize="11"
                        Foreground="{StaticResource CollectionMuted}"/>
           </Grid>
         </Grid>

@@ -6,9 +6,15 @@ public sealed record InspectorCollectionEditDraft(
 {
     public IReadOnlyList<string>? Keys { get; init; }
     public IReadOnlyList<InspectorCollectionValueType>? ItemTypes { get; init; }
+    public IReadOnlyList<InspectorCollectionValueType> NewItemTypes { get; init; } = [];
+    public int MaximumItems { get; init; }
 }
 
 public sealed record InspectorCollectionValueType(string Name, bool AllowsNull);
+public sealed record InspectorDictionaryEntryEdit(string Key, string? Value, int? SourceIndex, string? NewValueType = null);
+
+public sealed record InspectorCollectionEditSubmission(IReadOnlyList<string?> Values,
+    IReadOnlyList<InspectorDictionaryEntryEdit>? DictionaryEntries = null);
 
 public sealed record InspectorCollectionEditResult(ObjectInspectionSnapshot? Snapshot, string? Error)
 {

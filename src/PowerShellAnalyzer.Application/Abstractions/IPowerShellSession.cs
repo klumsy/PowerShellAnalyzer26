@@ -252,6 +252,10 @@ public interface IPowerShellSession : IAsyncDisposable
         IReadOnlyList<string?> items, CancellationToken cancellationToken = default) =>
         Task.FromResult(new InspectorCollectionEditResult(null, "This runspace cannot edit the collection."));
 
+    Task<InspectorCollectionEditResult> ApplyInspectorDictionaryEditAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<InspectorDictionaryEntryEdit> entries, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new InspectorCollectionEditResult(null, "This runspace cannot edit dictionary keys."));
+
     void DiscardInspectorCollectionEdit(InspectorCollectionEditDraft draft) { }
 
     Task SetInspectablePropertyAsync(object target, string propertyName, object? value,

@@ -14,10 +14,14 @@ public partial class InspectorCollectionEditorWindow : Window
 {
     private readonly bool _isDictionary;
     private readonly bool _hasItemTypes;
+    private readonly InspectorCollectionValueType _commonType;
+    private readonly IReadOnlyList<InspectorCollectionValueType> _newItemTypes;
+    private readonly int _maximumItems;
+    private int _nextSlotId;
     private string StagedMessage => _isDictionary
-        ? "Values are staged here. Keys and their order stay fixed."
+        ? "Keys and values are staged. Nothing changes until you apply."
         : "Values and order are staged here. Nothing changes until you apply.";
-    private readonly Func<IReadOnlyList<string?>, CancellationToken, Task<string?>> _apply;
+    private readonly Func<InspectorCollectionEditSubmission, CancellationToken, Task<string?>> _apply;
     private readonly ObservableCollection<StagedSlot> _slots;
     private StagedSlot? _editorSlot;
     private CancellationTokenSource? _pendingApply;
@@ -33,16 +37,19 @@ public partial class InspectorCollectionEditorWindow : Window
 
     public InspectorCollectionEditorWindow(
         InspectorCollectionEditDraft draft,
-        Func<IReadOnlyList<string?>, CancellationToken, Task<string?>> apply)
+        Func<InspectorCollectionEditSubmission, CancellationToken, Task<string?>> apply)
     {
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(apply);
         _isDictionary = draft.Keys is not null;
         _hasItemTypes = draft.ItemTypes is not null;
         _apply = apply;
-        var commonType = new InspectorCollectionValueType(draft.ElementTypeName, draft.AllowsNull);
-        _slots = new(draft.Items.Select((value, index) => new StagedSlot(index, value,
-            draft.ItemTypes?[index] ?? commonType, draft.Keys?[index])));
+        _commonType = new(draft.ElementTypeName, draft.AllowsNull);
+        _newItemTypes = draft.NewItemTypes;
+        _maximumItems = draft.MaximumItems;
+        _nextSlotId = draft.Items.Count;
+        _slots = new(draft.Items.Select((value, index) => new StagedSlot(index, index, index, value,
+            draft.ItemTypes?[index] ?? _commonType, draft.Keys?[index])));
 
         InitializeComponent();
         CollectionPropertyName.Text = draft.PropertyName;
@@ -55,16 +62,19 @@ public partial class InspectorCollectionEditorWindow : Window
         CollectionSlots.IsTabStop = _slots.Count > 0;
         if (_isDictionary)
         {
-            CollectionSlotCount.Text = $"{_slots.Count} {(_slots.Count == 1 ? "key" : "keys")} / Fixed";
             CollectionSlotHeading.Text = "KEY";
             Grid.SetColumnSpan(CollectionSlotHeading, 2);
-            CollectionSourceHeading.IsVisible = CollectionMoveBar.IsVisible = false;
+            CollectionSourceHeading.IsVisible = CollectionMoveUp.IsVisible = CollectionMoveDown.IsVisible = false;
+            CollectionKeyPane.IsVisible = CollectionAddKey.IsVisible = CollectionRemoveKey.IsVisible = true;
             CollectionShortcuts.Text = "Cmd/Ctrl+Enter apply   Esc cancel";
             CollectionEmptyMessage.Text = "This dictionary has no entries.";
-            AutomationProperties.SetHelpText(CollectionSlots, "Use Up and Down to select a fixed key.");
+            AutomationProperties.SetHelpText(CollectionSlots, "Use Up and Down to select a key. Add or remove keys before applying.");
+            CollectionNewValueType.ItemsSource = _newItemTypes;
         }
 
         CollectionValue.TextChanging += (_, _) => StageValue();
+        CollectionKey.TextChanging += (_, _) => StageKey();
+        CollectionNewValueType.SelectionChanged += (_, _) => StageValueType();
         CollectionSetNull.IsCheckedChanged += (_, _) => StageNull();
         CollectionSlots.SelectionChanged += (_, _) =>
         {
@@ -116,15 +126,16 @@ public partial class InspectorCollectionEditorWindow : Window
             _loadingEditor = true;
             CollectionValue.Text = slot?.Text ?? string.Empty;
             CollectionSetNull.IsChecked = slot?.IsNull ?? false;
+            CollectionKey.Text = slot?.Key ?? string.Empty;
+            CollectionNewValueType.SelectedItem = slot is { SourceIndex: null } ? slot.Type : null;
             _loadingEditor = false;
         }
 
-        CollectionSelectedIdentity.Text = slot is null ? string.Empty : slot.HasKey
-            ? slot.KeyLabel : $"Slot {slot.PositionLabel} / Source {slot.SourceLabel}";
-        ToolTip.SetTip(CollectionSelectedIdentity, slot?.KeyLabel);
+        UpdateSelectionLabel(slot);
         CollectionNoSelection.Text = _slots.Count == 0 ? "No values to edit." : "Select an item to edit its value.";
         CollectionNoSelection.IsVisible = slot is null;
         CollectionValuePane.IsVisible = slot is not null;
+        CollectionNewValueType.IsVisible = _hasItemTypes && slot is { SourceIndex: null };
         CollectionSetNull.IsVisible = slot is { AllowsNull: true };
         CollectionValueHeading.Text = _hasItemTypes && slot is not null ? $"VALUE / {slot.TypeName.ToUpperInvariant()}" : "VALUE";
         CollectionValueHint.Text = slot switch
@@ -138,16 +149,99 @@ public partial class InspectorCollectionEditorWindow : Window
         UpdateControls();
     }
 
+    private void UpdateSelectionLabel(StagedSlot? slot)
+    {
+        CollectionSelectedIdentity.Text = slot is null ? string.Empty : slot.HasKey
+            ? slot.KeyLabel : $"Slot {slot.PositionLabel} / Source {slot.SourceLabel}";
+        ToolTip.SetTip(CollectionSelectedIdentity, slot?.KeyLabel);
+    }
+
     private void UpdateControls()
     {
         var editing = _pendingApply is null;
         CollectionEditingArea.IsEnabled = editing;
-        CollectionApply.IsEnabled = editing && _slots.Count > 0;
+        CollectionApply.IsEnabled = editing && (_isDictionary || _slots.Count > 0);
         CollectionCancel.IsEnabled = editing;
+        CollectionAddKey.IsEnabled = editing && _slots.Count < _maximumItems;
+        CollectionRemoveKey.IsEnabled = editing && _editorSlot is not null;
+        CollectionEmptyMessage.IsVisible = _slots.Count == 0;
+        CollectionSlots.IsTabStop = _slots.Count > 0;
+        if (_isDictionary)
+        {
+            CollectionSlotCount.Text = $"{_slots.Count} {(_slots.Count == 1 ? "key" : "keys")}";
+        }
         CollectionMoveUp.IsEnabled = _editorSlot is { Position: > 0 };
         CollectionMoveDown.IsEnabled = _editorSlot is { } slot && slot.Position < _slots.Count - 1;
         CollectionSetNull.IsEnabled = _editorSlot is { AllowsNull: true };
         CollectionValue.IsEnabled = _editorSlot is { IsNull: false };
+    }
+
+    private void StageKey()
+    {
+        if (!_loadingEditor && _pendingApply is null && _editorSlot is { HasKey: true } slot)
+        {
+            slot.SetKey(CollectionKey.Text ?? string.Empty);
+            UpdateSelectionLabel(slot);
+            SetStatus(StagedMessage);
+        }
+    }
+
+    private void StageValueType()
+    {
+        if (!_loadingEditor && _pendingApply is null && _editorSlot is { SourceIndex: null } slot &&
+            CollectionNewValueType.SelectedItem is InspectorCollectionValueType type)
+        {
+            slot.Type = type;
+            slot.SetValue(slot.Text, isNull: slot.IsNull && type.AllowsNull);
+            _loadingEditor = true;
+            CollectionSetNull.IsChecked = slot.IsNull;
+            _loadingEditor = false;
+            LoadSelection();
+            SetStatus(StagedMessage);
+        }
+    }
+
+    private void OnAddKeyClick(object? sender, RoutedEventArgs e)
+    {
+        if (!_isDictionary || _pendingApply is not null || _slots.Count >= _maximumItems)
+        {
+            return;
+        }
+
+        var slot = new StagedSlot(_slots.Count, _nextSlotId++, sourceIndex: null, value: string.Empty,
+            _newItemTypes.FirstOrDefault() ?? _commonType, key: string.Empty);
+        _slots.Add(slot);
+        CollectionSlots.SelectedItem = slot;
+        CollectionSlots.ScrollIntoView(slot);
+        CollectionKey.Focus(NavigationMethod.Tab);
+        SetStatus(StagedMessage);
+    }
+
+    private void OnRemoveKeyClick(object? sender, RoutedEventArgs e)
+    {
+        if (!_isDictionary || _pendingApply is not null || _editorSlot is not { } slot)
+        {
+            return;
+        }
+
+        var index = slot.Position;
+        _movingSlot = true;
+        try
+        {
+            _slots.RemoveAt(index);
+            for (var i = index; i < _slots.Count; i++)
+            {
+                _slots[i].SetPosition(i);
+            }
+            CollectionSlots.SelectedIndex = Math.Min(index, _slots.Count - 1);
+        }
+        finally
+        {
+            _movingSlot = false;
+        }
+        LoadSelection();
+        FocusSelection();
+        SetStatus(StagedMessage);
     }
 
     private void StageValue()
@@ -217,7 +311,7 @@ public partial class InspectorCollectionEditorWindow : Window
     {
         if (_editorSlot is null)
         {
-            CollectionCancel.Focus(NavigationMethod.Tab);
+            (_isDictionary && CollectionAddKey.IsEnabled ? CollectionAddKey : CollectionCancel).Focus(NavigationMethod.Tab);
         }
         else if (CollectionSlots.ContainerFromIndex(_editorSlot.Position)?.Focus(NavigationMethod.Tab) != true)
         {
@@ -258,21 +352,24 @@ public partial class InspectorCollectionEditorWindow : Window
 
     private async Task ApplyAsync()
     {
-        if (_closed || _pendingApply is not null || _slots.Count == 0)
+        if (_closed || _pendingApply is not null || !_isDictionary && _slots.Count == 0)
         {
             return;
         }
 
-        var values = Array.AsReadOnly(_slots.Select(slot => slot.IsNull ? null : slot.Text).ToArray());
+        var submission = _isDictionary
+            ? new InspectorCollectionEditSubmission([], Array.AsReadOnly(_slots.Select(slot => new InspectorDictionaryEntryEdit(
+                slot.Key!, slot.IsNull ? null : slot.Text, slot.SourceIndex, slot.SourceIndex is null && _hasItemTypes ? slot.TypeName : null)).ToArray()))
+            : new InspectorCollectionEditSubmission(Array.AsReadOnly(_slots.Select(slot => slot.IsNull ? null : slot.Text).ToArray()));
         using var pending = new CancellationTokenSource();
         _pendingApply = pending;
         UpdateControls();
-        SetStatus(_isDictionary ? "Applying staged values..." : "Applying staged values and order...");
+        SetStatus(_isDictionary ? "Applying staged keys and values..." : "Applying staged values and order...");
 
         string? error;
         try
         {
-            error = await _apply(values, pending.Token);
+            error = await _apply(submission, pending.Token);
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested)
         {
@@ -301,7 +398,11 @@ public partial class InspectorCollectionEditorWindow : Window
 
         UpdateControls();
         SetStatus(error, isError: true);
-        if (CollectionValue.IsEnabled)
+        if (_isDictionary && _editorSlot is not null && error.StartsWith("Key ", StringComparison.Ordinal))
+        {
+            CollectionKey.Focus(NavigationMethod.Tab);
+        }
+        else if (CollectionValue.IsEnabled)
         {
             CollectionValue.Focus(NavigationMethod.Tab);
         }
@@ -318,22 +419,25 @@ public partial class InspectorCollectionEditorWindow : Window
         ToolTip.SetTip(CollectionStatusBand, isError ? text : null);
     }
 
-    private sealed class StagedSlot(int index, string? value, InspectorCollectionValueType type, string? key) : INotifyPropertyChanged
+    private sealed class StagedSlot(int index, int id, int? sourceIndex, string? value, InspectorCollectionValueType type, string? key) : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler? PropertyChanged;
 
         public int Position { get; private set; } = index;
         public string Text { get; private set; } = value ?? string.Empty;
         public bool IsNull { get; private set; } = value is null;
-        public string AutomationId { get; } = $"CollectionSourceSlot{index.ToString(CultureInfo.InvariantCulture)}";
+        public int? SourceIndex { get; } = sourceIndex;
+        public string AutomationId { get; } = $"CollectionSourceSlot{id.ToString(CultureInfo.InvariantCulture)}";
         public string SourceLabel { get; } = IndexLabel(index);
         public string PositionLabel => IndexLabel(Position);
-        public bool IsArraySlot => key is null;
-        public bool HasKey => key is not null;
-        public bool AllowsNull => type.AllowsNull;
-        public string TypeName => type.Name;
-        public string? KeyLabel { get; } = key is null ? null : key.Length == 0 ? "(empty key)" :
-            key.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+        public string? Key { get; private set; } = key;
+        public bool IsArraySlot => Key is null;
+        public bool HasKey => !IsArraySlot;
+        public InspectorCollectionValueType Type { get; set; } = type;
+        public bool AllowsNull => Type.AllowsNull;
+        public string TypeName => Type.Name;
+        public string? KeyLabel => Key is not { } current ? null : current.Length == 0 ? "(empty key)" :
+            current.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
         public string AccessibleName => HasKey ? $"Key {KeyLabel}: {Preview}" :
             $"Slot {PositionLabel}, source {SourceLabel}: {Preview}";
 
@@ -375,6 +479,13 @@ public partial class InspectorCollectionEditorWindow : Window
             Text = text;
             IsNull = isNull;
             PropertyChanged?.Invoke(this, new(nameof(Preview)));
+            PropertyChanged?.Invoke(this, new(nameof(AccessibleName)));
+        }
+
+        public void SetKey(string key)
+        {
+            Key = key;
+            PropertyChanged?.Invoke(this, new(nameof(KeyLabel)));
             PropertyChanged?.Invoke(this, new(nameof(AccessibleName)));
         }
 

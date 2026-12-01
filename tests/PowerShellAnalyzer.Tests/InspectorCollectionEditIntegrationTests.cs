@@ -68,6 +68,69 @@ public sealed class InspectorCollectionEditIntegrationTests
         Assert.IsAssignableFrom<IDictionary>(UnwrapScalar(owner.Properties["Routes"].Value));
 
     [Theory]
+    [InlineData("generic")]
+    [InlineData("ordered")]
+    [InlineData("hashtable")]
+    public async Task KeyEditsValidateAtomicallyAndCanRemoveOrRecreateTheLastEntry(string shape)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("collection-edit-keys");
+        var initializer = shape switch
+        {
+            "generic" => "[System.Collections.Generic.OrderedDictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)",
+            "ordered" => "[ordered]@{}",
+            _ => "@{}"
+        };
+        var output = await RunAsync(session, $$"""
+            $map = {{initializer}}
+            $map.Add('North', 7); $map.Add("O'Brien", 4)
+            [pscustomobject]@{ Routes = $map; Label = 'selected' }
+            [pscustomobject]@{ Routes = $map; Label = 'sibling' }
+            """, ct);
+        var owner = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var sibling = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Map(owner);
+        var capture = await CaptureAsync(session, owner, ct);
+        var draft = await Open(capture);
+        var sourceIndex = Array.IndexOf(draft.Keys!.ToArray(), "O'Brien");
+        Assert.Contains("unique", (await session.ApplyInspectorDictionaryEditAsync(draft,
+            [new("Duplicate", "5", sourceIndex), new("duplicate", "8", null)], ct)).Error);
+        Assert.Contains("Int32", (await session.ApplyInspectorDictionaryEditAsync(draft,
+            [new("Renamed", "'not a literal number'", sourceIndex)], ct)).Error);
+        Assert.Same(original, Map(owner));
+
+        var applied = await session.ApplyInspectorDictionaryEditAsync(draft,
+            [new("O'Brien renamed", "15", sourceIndex), new("East ramp", shape == "generic" ? "3" : "true", null,
+                shape == "generic" ? null : "Boolean")], ct);
+        var updated = Assert.IsType<ObjectInspectionSnapshot>(applied.Snapshot);
+        Assert.Equal(original.GetType(), Map(owner).GetType());
+        Assert.Equal(15, Assert.IsType<int>(Map(owner)["o'brien renamed"]));
+        if (shape == "generic") Assert.Equal(3, Map(owner)["east ramp"]);
+        else Assert.True(Assert.IsType<bool>(Map(owner)["east ramp"]));
+        Assert.False(Map(owner).Contains("North"));
+        Assert.Same(original, Map(sibling));
+        Assert.Equal(4, original["o'brien"]);
+        Assert.Equal(["O'Brien renamed", "East ramp"], applied.ConfirmedKeys);
+        Assert.Equal("15", Assert.Single(Child(updated, "Routes").Children, node => node.CapturedPath == "$.Routes['O''Brien renamed']").DisplayValue);
+        Assert.Null((await session.ApplyInspectorDictionaryEditAsync(draft, [], ct)).Snapshot);
+
+        var cleared = await session.ApplyInspectorDictionaryEditAsync(await Open(updated), [], ct);
+        Assert.NotNull(cleared.Snapshot);
+        Assert.Empty(Map(owner));
+        Assert.Empty(Child(cleared.Snapshot, "Routes").Children);
+        var fromEmpty = await Open(await CaptureAsync(session, owner, ct));
+        Assert.Empty(fromEmpty.Keys!);
+        var added = await session.ApplyInspectorDictionaryEditAsync(fromEmpty,
+            [new("Recovered", shape == "generic" ? "9" : "text", null)], ct);
+        Assert.NotNull(added.Snapshot);
+        Assert.Equal(shape == "generic" ? (object)9 : "text", Map(owner)["recovered"]);
+        Assert.Same(original, Map(sibling));
+
+        async Task<InspectorCollectionEditDraft> Open(ObjectInspectionSnapshot snapshot) => Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(owner, snapshot, "Routes", ct));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task PowerShellLiteralEditPreservesMixedValueTypesAndReopensByKey(bool ordered)

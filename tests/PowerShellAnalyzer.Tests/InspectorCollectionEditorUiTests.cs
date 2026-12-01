@@ -26,9 +26,11 @@ public sealed class InspectorCollectionEditorUiTests
     private const string OtherItemsPath = "$.OtherItems";
 
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task FixedKeysStageOnlyValuesAndRefreshTheExactExpandedResultsBranch(bool mixed)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task StagedDictionaryChangesRefreshOnlyTheExactExpandedResultsBranch(bool mixed, bool changeKeys)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
@@ -62,6 +64,9 @@ public sealed class InspectorCollectionEditorUiTests
         var siblingKey = sibling.Children[1];
         Assert.Same(original, sibling.RawValue);
         Assert.Equal(ResultHierarchyRowShape.Dictionary, key.Shape);
+        Assert.True(source.TryGetModelAt(new IndexPath(0), out var ownerRow));
+        source.RowSelection!.SelectedIndex = new IndexPath(0, ownerRow!.Children.IndexOf(first), 1);
+        Assert.Same(key, source.RowSelection.SelectedItem);
         var target = Assert.Single(runspace.InspectorTargets, item => ReferenceEquals(item.RawValue, runspace.ResultRows[0]));
         runspace.SelectedInspectorTarget = target;
         var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
@@ -71,35 +76,73 @@ public sealed class InspectorCollectionEditorUiTests
 
         Click(edit);
         var typeLabel = mixed ? "Value types vary by key" : "Value type: Int32";
-        var dialog = await FindDialogAsync(window, "Routes", typeLabel, "3 keys / Fixed");
+        var dialog = await FindDialogAsync(window, "Routes", typeLabel, "3 keys");
         await StageAsync(dialog);
         Assert.Same(draftSnapshot, runspace.CurrentInspectorSnapshot);
         Assert.Equal("38", key.Contents);
         Assert.Equal("38", siblingKey.Contents);
-        await CaptureAsync(dialog, mixed ? "inspector-literal-map-staged.png" : "inspector-dictionary-staged.png", shell.ContentRoot);
+        await CaptureAsync(dialog, changeKeys ? (mixed ? "inspector-key-edit-mixed-staged.png" : "inspector-key-edit-staged.png") :
+            mixed ? "inspector-literal-map-staged.png" : "inspector-dictionary-staged.png", shell.ContentRoot);
         dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         await WaitForDismissalAsync(window, dialog);
         Assert.Same(original, first.RawValue);
         Assert.Equal("38", key.Contents);
 
         Click(await FindEditAsync());
-        dialog = await FindDialogAsync(window, "Routes", typeLabel, "3 keys / Fixed");
+        dialog = await FindDialogAsync(window, "Routes", typeLabel, "3 keys");
         await StageAsync(dialog);
         dialog.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
         await WaitForDismissalAsync(window, dialog);
         await UiTestHost.WaitForAsync(() => key.Contents == "46");
         Assert.Same(source, runspace.HierarchicalResultsTreeSource);
-        Assert.Same(key, first.Children[1]);
+        Assert.Same(key, first.Children[changeKeys ? 0 : 1]);
+        Assert.Same(key, source.RowSelection.SelectedItem);
         Assert.Same(siblingKey, sibling.Children[1]);
         Assert.Same(original, sibling.RawValue);
         Assert.NotSame(original, first.RawValue);
         Assert.Equal("38", siblingKey.Contents);
-        Assert.Equal(new[] { "North pier", "O'Brien gate", "South terminal" }, first.Children.Select(child => child.Name));
+        Assert.Equal(changeKeys ? ["O'Brien gate", "Outbound terminal", "East ramp"] : new[] { "North pier", "O'Brien gate", "South terminal" },
+            first.Children.Select(child => child.Name));
         Assert.Same(target, runspace.InspectedTarget);
         var snapshot = Assert.IsType<ObjectInspectionSnapshot>(runspace.CurrentInspectorSnapshot);
         var route = Assert.Single(Assert.Single(snapshot.Tree).Children, child => child.Name == "Routes");
         Assert.Equal("46", Assert.Single(route.Children, child => child.CapturedPath == "$.Routes['O''Brien gate']").DisplayValue);
-        await CaptureAsync(window, mixed ? "inspector-literal-map-applied-220.png" : "inspector-dictionary-applied-220.png", shell.ContentRoot);
+        if (changeKeys)
+        {
+            var newKey = Assert.Single(first.Children, child => child.Name == "East ramp");
+            Assert.Equal(12, Assert.IsType<int>(newKey.RawValue));
+            Assert.DoesNotContain(sibling.Children, item => item.Name == "East ramp");
+        }
+        await CaptureAsync(window, changeKeys ? (mixed ? "inspector-key-edit-mixed-applied.png" : "inspector-key-edit-applied.png") :
+            mixed ? "inspector-literal-map-applied-220.png" : "inspector-dictionary-applied-220.png", shell.ContentRoot);
+        if (changeKeys && !mixed)
+        {
+            Click(await FindEditAsync());
+            var clearing = await FindDialogAsync(window, "Routes", typeLabel, "3 keys");
+            var remove = DialogControl<Button>(clearing, "CollectionRemoveKey");
+            for (var i = 0; i < 3; i++)
+            {
+                Click(remove);
+            }
+            Assert.Equal("0 keys", DialogControl<TextBlock>(clearing, "CollectionSlotCount").Text);
+            Assert.True(DialogControl<Button>(clearing, "CollectionApply").IsEnabled);
+            Click(DialogControl<Button>(clearing, "CollectionApply"));
+            await WaitForDismissalAsync(window, clearing);
+            await UiTestHost.WaitForAsync(() => first.Children.Count == 0 && !first.HasChildren);
+            Assert.Null(source.RowSelection.SelectedItem);
+            Assert.Equal(3, sibling.Children.Count);
+
+            Click(await FindEditAsync());
+            var refilling = await FindDialogAsync(window, "Routes", typeLabel, "0 keys");
+            Click(DialogControl<Button>(refilling, "CollectionAddKey"));
+            refilling.KeyTextInput("New circuit");
+            Click(DialogControl<TextBox>(refilling, "CollectionValue"));
+            refilling.KeyTextInput("6");
+            Click(DialogControl<Button>(refilling, "CollectionApply"));
+            await WaitForDismissalAsync(window, refilling);
+            await UiTestHost.WaitForAsync(() => first.HasChildren && first.Children is [{ Name: "New circuit", Contents: "6" }]);
+            Assert.Equal(3, sibling.Children.Count);
+        }
 
         async Task<HierarchicalResultNodeViewModel> ExpandMap(int index)
         {
@@ -148,6 +191,34 @@ public sealed class InspectorCollectionEditorUiTests
             Press(dialog, Key.A, PhysicalKey.A, RawInputModifiers.Control);
             dialog.KeyTextInput("46");
             Assert.Equal("46", editor.Text);
+            if (changeKeys)
+            {
+                var keyInput = DialogControl<TextBox>(dialog, "CollectionKey");
+                Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(0)));
+                Click(DialogControl<Button>(dialog, "CollectionRemoveKey"));
+                await UiTestHost.WaitForAsync(() => slots.ItemCount == 2 && slots.ContainerFromIndex(1) is { Bounds.Height: > 0 });
+                Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(1)));
+                Replace(keyInput, "Outbound terminal");
+                Click(DialogControl<Button>(dialog, "CollectionAddKey"));
+                Assert.True(keyInput.IsFocused);
+                Assert.Equal(3, slots.ItemCount);
+                dialog.KeyTextInput("East ramp");
+                if (mixed)
+                {
+                    var types = DialogControl<ComboBox>(dialog, "CollectionNewValueType");
+                    Assert.True(types.IsEffectivelyVisible);
+                    types.SelectedItem = types.Items.OfType<InspectorCollectionValueType>().Single(type => type.Name == "Int32");
+                    Assert.Equal("VALUE / INT32", heading.Text);
+                }
+                Replace(editor, "12");
+            }
+
+            void Replace(TextBox box, string text)
+            {
+                Click(box);
+                Press(dialog, Key.A, PhysicalKey.A, RawInputModifiers.Control);
+                dialog.KeyTextInput(text);
+            }
         }
     }
 

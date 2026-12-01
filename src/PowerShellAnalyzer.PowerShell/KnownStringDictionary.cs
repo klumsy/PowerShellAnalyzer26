@@ -137,7 +137,7 @@ internal static class KnownStringDictionary
         }
         try
         {
-            if (map.Count <= 0 || map.Count > maxItems)
+            if (map.Count > maxItems)
             {
                 return false;
             }

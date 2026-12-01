@@ -46,7 +46,7 @@ public sealed partial class MainWindowViewModel
     }
 
     internal async Task<string?> ApplyInspectorCollectionAsync(InspectorCollectionContext context, InspectorCollectionEditDraft draft,
-        IReadOnlyList<string?> items, CancellationToken cancellationToken)
+        InspectorCollectionEditSubmission submission, CancellationToken cancellationToken)
     {
         if (!IsInspectorCollectionContextCurrent(context))
         {
@@ -55,8 +55,9 @@ public sealed partial class MainWindowViewModel
 
         var runspace = context.Runspace;
         var history = runspace.ResultHistory;
-        var result = await runspace.Session.ApplyInspectorCollectionEditAsync(draft, items, cancellationToken)
-            .ConfigureAwait(false);
+        var result = await (submission.DictionaryEntries is { } entries
+            ? runspace.Session.ApplyInspectorDictionaryEditAsync(draft, entries, cancellationToken)
+            : runspace.Session.ApplyInspectorCollectionEditAsync(draft, submission.Values, cancellationToken)).ConfigureAwait(false);
         if (result.Snapshot is not { } updated)
         {
             return result.Error ?? "Could not apply the collection changes.";

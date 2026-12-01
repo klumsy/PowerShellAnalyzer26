@@ -123,9 +123,17 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
     internal void RebindCapturedCollection(object replacement, ConfirmedHierarchyItem[] items)
     {
         _rawValue = replacement;
+        _loadNextPage = null;
+        IsLoadingPage = false;
         HierarchicalResultNodeViewModel[] NewItems() => items.Select(static item => item.CreateNode()).ToArray();
 
-        if (_loadChildren is not null)
+        if (items.Length == 0)
+        {
+            _loadChildren = null;
+            Children.Clear();
+            HasChildren = false;
+        }
+        else if (_loadChildren is not null)
         {
             _loadChildren = lifetime =>
             {
@@ -146,6 +154,10 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
                 Children[i].RefreshCapturedCollectionItem(items[i]);
             }
         }
+        else if (items[0].Shape == ResultHierarchyRowShape.Dictionary)
+        {
+            ReconcileDictionaryItems(items);
+        }
         else
         {
             // A previously loaded dictionary page can differ from the current inspection snapshot.
@@ -158,6 +170,60 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
             HasChildren = true;
         }
         OnPropertyChanged(nameof(RawValue));
+    }
+
+    private void ReconcileDictionaryItems(ConfirmedHierarchyItem[] items)
+    {
+        // Keep a surviving key's exact node so selection cannot move to a different key when positions change.
+        var names = items.Select(static item => item.Name).ToHashSet(StringComparer.Ordinal);
+        bool Survives(HierarchicalResultNodeViewModel row) => row.Shape == ResultHierarchyRowShape.Dictionary &&
+            !row.IsContinuation && !row.IsPlaceholder && names.Contains(row.Name);
+        if (Children.Any(Survives))
+        {
+            // Removing obsolete rows first lets the grid shift surviving selections without moving them.
+            for (var index = Children.Count - 1; index >= 0; index--)
+            {
+                if (!Survives(Children[index]))
+                {
+                    Children.RemoveAt(index);
+                }
+            }
+        }
+        for (var index = 0; index < items.Length; index++)
+        {
+            var item = items[index];
+            var previous = index;
+            while (previous < Children.Count && (Children[previous].Shape != item.Shape || Children[previous].Name != item.Name ||
+                   Children[previous].IsContinuation || Children[previous].IsPlaceholder))
+            {
+                previous++;
+            }
+
+            if (previous == Children.Count)
+            {
+                Children.Insert(index, item.CreateNode());
+            }
+            else
+            {
+                if (previous != index)
+                {
+                    Children.Move(previous, index);
+                }
+                Children[index].RefreshCapturedCollectionItem(item);
+            }
+
+            var row = Children[index];
+            if (row.StartsBranch != (index == 0))
+            {
+                row.StartsBranch = index == 0;
+                row.OnPropertyChanged(nameof(StartsBranch));
+            }
+        }
+        if (Children.Count > items.Length)
+        {
+            Children.RemoveRange(items.Length, Children.Count - items.Length);
+        }
+        HasChildren = true;
     }
 
     internal void RefreshContents(string contents)

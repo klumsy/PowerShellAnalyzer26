@@ -61,6 +61,9 @@ public sealed partial class PowerShellSession
                         Array.AsReadOnly(state.Values.Cast<object?>().Select(FormatCollectionItem).ToArray()))
                     {
                         Keys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null,
+                        MaximumItems = MaxEditableCollectionItems,
+                        NewItemTypes = state.ItemTypes is null ? [] : Array.AsReadOnly(NewDictionaryValueTypes.Select(type =>
+                            new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()),
                         ItemTypes = state.ItemTypes is { } types ? Array.AsReadOnly(types.Select(type =>
                             new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()) : null
                     };
@@ -75,8 +78,16 @@ public sealed partial class PowerShellSession
         }
     }
 
-    public async Task<InspectorCollectionEditResult> ApplyInspectorCollectionEditAsync(InspectorCollectionEditDraft draft,
-        IReadOnlyList<string?> items, CancellationToken cancellationToken = default)
+    public Task<InspectorCollectionEditResult> ApplyInspectorCollectionEditAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<string?> items, CancellationToken cancellationToken = default) =>
+        ApplyInspectorCollectionCoreAsync(draft, items, entries: null, cancellationToken);
+
+    public Task<InspectorCollectionEditResult> ApplyInspectorDictionaryEditAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<InspectorDictionaryEntryEdit> entries, CancellationToken cancellationToken = default) =>
+        ApplyInspectorCollectionCoreAsync(draft, [], entries, cancellationToken);
+
+    private async Task<InspectorCollectionEditResult> ApplyInspectorCollectionCoreAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<string?> items, IReadOnlyList<InspectorDictionaryEntryEdit>? entries, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_collectionEditLeases.TryGetValue(draft, out var lease))
@@ -90,7 +101,7 @@ public sealed partial class PowerShellSession
 
         try
         {
-            return await Task.Run(() => Apply(lease, draft, items, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => Apply(lease, draft, items, entries, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -107,35 +118,49 @@ public sealed partial class PowerShellSession
     }
 
     private InspectorCollectionEditResult Apply(CollectionEditLease lease, InspectorCollectionEditDraft draft,
-        IReadOnlyList<string?> items, CancellationToken cancellationToken)
+        IReadOnlyList<string?> items, IReadOnlyList<InspectorDictionaryEntryEdit>? entries, CancellationToken cancellationToken)
     {
         var (snapshot, owner, original, stamp) = lease;
         var state = original.State;
-        if (items.Count != state.Values.Length)
+        CollectionEditState proposed;
+        if (entries is not null)
         {
-            return new(null, state.Keys is null ? "This array has a fixed number of items." : "This dictionary has fixed keys.");
-        }
-
-        var parsed = Array.CreateInstance(state.ElementType, items.Count);
-        for (var index = 0; index < items.Count; index++)
-        {
-            var type = state.ItemTypes?[index] ?? state.ElementType;
-            if (!TryParseCollectionItem(items[index], type, out var value))
+            if (ParseDictionaryEdits(state, entries, cancellationToken, out var error) is not { } keyed)
             {
-                var label = state.Keys is { } keys ? $"Value for '{keys[index]}'" : $"Item {index + 1}";
-                return new(null, $"{label} must be a valid {type.Name} value.");
+                return new(null, error);
             }
-            parsed.SetValue(value, index);
+            proposed = keyed;
         }
+        else
+        {
+            if (items.Count != state.Values.Length)
+            {
+                return new(null, state.Keys is null ? "This array has a fixed number of items." : "Supply keys to change the dictionary size.");
+            }
+
+            var values = Array.CreateInstance(state.ElementType, items.Count);
+            for (var index = 0; index < items.Count; index++)
+            {
+                var type = state.ItemTypes?[index] ?? state.ElementType;
+                if (!TryParseCollectionItem(items[index], type, out var value))
+                {
+                    var label = state.Keys is { } keys ? $"Value for '{keys[index]}'" : $"Item {index + 1}";
+                    return new(null, $"{label} must be a valid {type.Name} value.");
+                }
+                values.SetValue(value, index);
+            }
+            proposed = state with { Values = values };
+        }
+        var parsed = proposed.Values;
         object replacement = parsed;
         ObjectInspectionSnapshot? updated = null;
         IReadOnlyList<object?>? confirmedItems = null;
-        if (!SameCollectionValues(parsed, state.Values))
+        if (!SameCollectionValues(parsed, state.Values) || proposed.Keys is { } nextKeys && !nextKeys.SequenceEqual(state.Keys!, StringComparer.Ordinal))
         {
             confirmedItems = Array.AsReadOnly(parsed.Cast<object?>().ToArray());
-            if (state.Keys is { } keys)
+            if (proposed.Keys is { } keys)
             {
-                var map = BuildReplacementDictionary(original.RawValue, state, confirmedItems);
+                var map = BuildReplacementDictionary(original.RawValue, proposed, confirmedItems);
                 replacement = map;
                 updated = ObjectInspectionService.ReplaceCapturedDictionary(snapshot, original.Entry, map, confirmedItems, keys);
             }
@@ -144,7 +169,7 @@ public sealed partial class PowerShellSession
                 updated = ObjectInspectionService.ReplaceCapturedArray(snapshot, original.Entry, parsed);
             }
         }
-        var updatedSlots = updated is null ? null : AdvanceCollectionEditSlots(owner, original, updated, replacement, parsed);
+        var updatedSlots = updated is null ? null : AdvanceCollectionEditSlots(owner, original, updated, replacement, proposed);
 
         // Linearize the last check and exact note assignment against new execution admission.
         lock (_pipelineSync)
@@ -174,20 +199,20 @@ public sealed partial class PowerShellSession
             return new(updated, null)
             {
                 ConfirmedItems = confirmedItems,
-                ConfirmedKeys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null
+                ConfirmedKeys = proposed.Keys is { } keys ? Array.AsReadOnly(keys) : null
             };
         }
     }
 
     private static CollectionEditSlot[] AdvanceCollectionEditSlots(CollectionEditOwner owner, CollectionEditSlot original,
-        ObjectInspectionSnapshot updated, object replacement, Array values)
+        ObjectInspectionSnapshot updated, object replacement, CollectionEditState state)
     {
         var updatedEntry = updated.SummaryEntries.Single(entry => entry.Name == original.Entry.Name);
         var updatedSlot = original with
         {
             Entry = updatedEntry,
             RawValue = replacement,
-            State = original.State with { Values = (Array)values.Clone() }
+            State = state with { Values = (Array)state.Values.Clone() }
         };
         return owner.Slots.Select(slot => ReferenceEquals(slot, original) ? updatedSlot : slot).ToArray();
     }
@@ -252,7 +277,8 @@ public sealed partial class PowerShellSession
 
             var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
             var branch = root.Children.FirstOrDefault(node => node.CapturedPath == path);
-            if (branch is not { HasCapturedCollectionItems: true, CollectionContinuation: null } ||
+            if (branch is not { CollectionContinuation: null } ||
+                !branch.HasCapturedCollectionItems && state is not { Keys.Length: 0 } ||
                 branch.Children.Count != state.Values.Length || ReadCollectionNote(target, entry.Name) is not { } note ||
                 !ReferenceEquals(note.Value, raw))
             {

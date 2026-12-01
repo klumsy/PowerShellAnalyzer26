@@ -1,11 +1,18 @@
 using System.Collections;
 using System.Management.Automation;
+using PowerShellAnalyzer.Application.Models;
 using LegacyOrderedDictionary = System.Collections.Specialized.OrderedDictionary;
 
 namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
+    private static readonly Type[] NewDictionaryValueTypes =
+    [
+        typeof(string), typeof(bool), typeof(char), typeof(int), typeof(long), typeof(double), typeof(decimal),
+        typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(uint), typeof(ulong), typeof(float)
+    ];
+
     private static CollectionEditState? ReadEditableCollection(object raw)
     {
         var collection = UnwrapEditableCollection(raw);
@@ -17,7 +24,7 @@ public sealed partial class PowerShellSession
         }
 
         if (collection is not IDictionary map || GetEditableDictionaryValueType(map.GetType()) is not { } value ||
-            map.IsReadOnly || map.Count is not (> 0 and <= MaxEditableCollectionItems and var count))
+            map.IsReadOnly || map.Count is not (<= MaxEditableCollectionItems and var count))
         {
             return null;
         }
@@ -63,6 +70,63 @@ public sealed partial class PowerShellSession
         {
             (entries as IDisposable)?.Dispose();
         }
+    }
+
+    private static CollectionEditState? ParseDictionaryEdits(CollectionEditState state,
+        IReadOnlyList<InspectorDictionaryEntryEdit> entries, CancellationToken cancellationToken, out string? error)
+    {
+        error = null;
+        if (state.Keys is null || entries.Count > MaxEditableCollectionItems)
+        {
+            error = $"Edit a captured dictionary with at most {MaxEditableCollectionItems} keys.";
+            return null;
+        }
+
+        var keys = new string[entries.Count];
+        var values = Array.CreateInstance(state.ElementType, keys.Length);
+        var itemTypes = state.ItemTypes is not null ? new Type[keys.Length] : null;
+        var seen = new HashSet<string>(ReferenceEquals(state.Comparer, StringComparer.OrdinalIgnoreCase)
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var sources = new HashSet<int>();
+        for (var i = 0; i < keys.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = entries[i];
+            if (entry.Key is not { Length: <= MaxEditableCollectionTextLength } || !seen.Add(entry.Key))
+            {
+                error = $"Key {i + 1} must be unique for this dictionary and no longer than {MaxEditableCollectionTextLength} characters.";
+                return null;
+            }
+            keys[i] = entry.Key;
+            Type? type;
+            if (entry.SourceIndex is { } source)
+            {
+                if ((uint)source >= state.Keys.Length || !sources.Add(source) || entry.NewValueType is not null)
+                {
+                    error = "An original dictionary item can be edited only once.";
+                    return null;
+                }
+                type = state.ItemTypes?[source] ?? state.ElementType;
+            }
+            else
+            {
+                type = itemTypes is null ? state.ElementType : NewDictionaryValueTypes.FirstOrDefault(candidate =>
+                    candidate.Name == (entry.NewValueType ?? nameof(String)));
+            }
+
+            if (type is null || !TryParseCollectionItem(entry.Value, type, out var value))
+            {
+                error = $"Value for '{entry.Key}' must be a valid {type?.Name ?? "supported literal"} value.";
+                return null;
+            }
+            if (itemTypes is not null)
+            {
+                itemTypes[i] = type;
+            }
+            values.SetValue(value, i);
+        }
+
+        return state with { Keys = keys, Values = values, ItemTypes = itemTypes };
     }
 
     private static Type? GetEditableDictionaryValueType(Type type)

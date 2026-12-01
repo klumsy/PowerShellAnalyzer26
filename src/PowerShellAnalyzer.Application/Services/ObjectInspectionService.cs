@@ -120,6 +120,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 ? node with
                 {
                     DisplayValue = updated.Value,
+                    HasCapturedCollectionItems = values.Count > 0,
                     Children = values.Select((item, index) =>
                     {
                         var key = keys?[index];
