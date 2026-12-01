@@ -27,6 +27,10 @@ public sealed class PausedSignatureHelpIntegrationTests
         Assert.True(help.IsDotNetMethod);
         Assert.Equal(CommandSignatureSource.DebuggerFrame, help.Source);
         Assert.Equal("length", help.Signatures[help.SelectedIndex].ActiveParameter);
+        var literal = Assert.IsType<CommandSignatureHelp>(await DescribeAsync(session, first, "[Math]::Max(17.5, ", token));
+        var overload = literal.Signatures[literal.SelectedIndex];
+        Assert.Equal(CommandSignatureSource.DebuggerFrame, literal.Source);
+        Assert.Equal(("val2", "double"), (overload.ActiveParameter, overload.Parameters[1].TypeName));
         Assert.False(reader.TryPeek(out _));
         var witness = await session.TryEvaluatePausedWatchAsync(first.StopId, "$global:psaMethodEffects", 0,
             DebuggerWatchEvaluationMode.Automatic, token);

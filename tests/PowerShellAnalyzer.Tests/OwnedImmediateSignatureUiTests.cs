@@ -71,17 +71,22 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Empty(debugger.ImmediateTranscript);
         Assert.True(input.IsFocused);
 
-        const string method = "[string]::Concat(";
+        const string method = "[Math]::Max(";
         input.Text = method;
         input.CaretIndex = method.Length;
         RequestSignature(window);
         await UiTestHost.WaitForAsync(() => popup.IsOpen &&
             card.DataContext is CommandSignatureViewModel { IsMethodSignature: true, HasMultipleSets: true });
+        window.KeyTextInput("17.5, ");
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && card.DataContext is CommandSignatureViewModel
+            { IsRefreshing: false, ActiveParameter: { Name: "val2", TypeName: "double" } });
+        Assert.Equal(stop, debugger.StopId);
         var signature = (CommandSignatureViewModel)card.DataContext!;
+        Assert.Contains("Stopped frame", signature.Origin);
         var prior = signature.SelectedIndex;
         Press(window, Key.PageDown, PhysicalKey.PageDown);
         Assert.NotEqual(prior, signature.SelectedIndex);
-        Assert.Equal(method.Length, input.CaretIndex);
+        Assert.Equal((method + "17.5, ", method.Length + "17.5, ".Length), (input.Text, input.CaretIndex));
         Assert.Empty(debugger.ImmediateTranscript);
 
         Task WaitForParameterAsync(string name) => UiTestHost.WaitForAsync(() => popup.IsOpen && card.Bounds.Width > 0 &&

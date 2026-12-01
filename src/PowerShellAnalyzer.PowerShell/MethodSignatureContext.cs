@@ -7,8 +7,10 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, string Name, int OpenEnd, int ArgumentIndex, string SourceText)
+internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, string Name, int OpenEnd, int ArgumentIndex,
+    string SourceText, Type?[] LiteralArgumentTypes)
 {
+    private const int MaxLiteralArguments = 64;
     private static readonly Regex InstanceCall = new(
         @"\.\s*(?:\$?[\p{L}_][\p{L}\p{Nd}_]*|['""][^\r\n]*?['""])\s*[\[(]",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -18,7 +20,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
     internal static bool MayContainInvocation(string source) => source.Contains('(') &&
         (source.Contains("::", StringComparison.Ordinal) || InstanceCall.IsMatch(source));
 
-    internal static MethodSignatureContext? Find(string source, int caret, ScriptBlockAst ast, Token[] tokens)
+    internal static MethodSignatureContext? Find(string source, int caret, ScriptBlockAst ast, Token[] tokens, ParseError[] errors)
     {
         if (source.Length > 131_072 || !source.Contains('(') ||
             (!source.Contains('.') && !source.Contains("::", StringComparison.Ordinal)) ||
@@ -43,11 +45,37 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             {
                 // A dynamic member is still a real invocation, but never evaluate its name to recover metadata.
                 var name = (call.Member as StringConstantExpressionAst)?.Value ?? string.Empty;
-                return new(call, name, tokens[openIndex].Extent.EndOffset, index, source);
+                var literals = errors.Length > MaxLiteralArguments ? [] :
+                    call.Arguments?.Take(Math.Min(index + 1, MaxLiteralArguments)).Select(argument =>
+                        argument.Extent.EndOffset <= caret && !errors.Any(error =>
+                            error.Extent.StartOffset < argument.Extent.EndOffset &&
+                            error.Extent.EndOffset > argument.Extent.StartOffset)
+                            ? GetLiteralType(argument) : null).ToArray() ?? [];
+                return new(call, name, tokens[openIndex].Extent.EndOffset, index, source, literals);
             }
         }
 
         return null;
+    }
+
+    private static Type? GetLiteralType(ExpressionAst expression)
+    {
+        for (var depth = 0; depth < 16 && expression is ParenExpressionAst
+            { Pipeline: PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } inner] } }; depth++)
+        {
+            expression = inner.Expression;
+        }
+
+        return expression switch
+        {
+            StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } => null,
+            ConstantExpressionAst { Value: { } literal } => literal.GetType(),
+            ExpandableStringExpressionAst { NestedExpressions.Count: 0 } => typeof(string),
+            VariableExpressionAst { Splatted: false, VariablePath: { IsUnqualified: true } path } when
+                path.UserPath.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                path.UserPath.Equals("false", StringComparison.OrdinalIgnoreCase) => typeof(bool),
+            _ => null
+        };
     }
 
     private static int? CountArgument(Token[] tokens, int openIndex, int caret)
@@ -116,7 +144,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         var signatures = new List<CommandSignatureSet>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var selected = 0;
-        var bestScore = int.MaxValue;
+        (int MissingCapacity, int NegativeMatches, int NegativeExact, int Arity)? bestScore = null;
         var argumentCount = Math.Max(ArgumentIndex + 1, Call.Arguments?.Count ?? 0);
         var typeArguments = Call.GenericTypeArguments is { Count: > 0 } generic
             ? generic.Select(ResolveType).ToArray() : null;
@@ -168,9 +196,8 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
                 continue;
             }
 
-            var score = metadata.Length >= argumentCount ? metadata.Length - argumentCount
-                : variadic ? 100 : 200 + argumentCount - metadata.Length;
-            if (score < bestScore)
+            var score = RankOverload(metadata, variadic, argumentCount);
+            if (bestScore is null || score.CompareTo(bestScore.Value) < 0)
             {
                 selected = signatures.Count;
                 bestScore = score;
@@ -195,6 +222,42 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             InvocationStartOffset = Call.Expression.Extent.StartOffset,
             InvocationNameEndOffset = OpenEnd
         };
+    }
+
+    private (int MissingCapacity, int NegativeMatches, int NegativeExact, int Arity) RankOverload(
+        ParameterInfo[] parameters, bool variadic, int argumentCount)
+    {
+        var matches = 0;
+        var exact = 0;
+        for (var index = 0; index < LiteralArgumentTypes.Length; index++)
+        {
+            if (LiteralArgumentTypes[index] is not { } literal || index >= parameters.Length && !variadic)
+            {
+                continue;
+            }
+            var slot = Math.Min(index, parameters.Length - 1);
+            var parameter = parameters[slot].ParameterType;
+            var element = variadic && slot == parameters.Length - 1 && parameter.IsSZArray ? parameter.GetElementType() : null;
+            if (parameter.IsByRef || parameter.ContainsGenericParameters)
+            {
+                continue;
+            }
+            // A params array can take an array in its declared slot or elements in the expanded form.
+            // This is a display hint; do not guess at PowerShell conversions or bind the invocation.
+            if ((index == slot && parameter == literal) || element == literal)
+            {
+                exact++;
+                matches++;
+            }
+            else if ((index == slot && parameter.IsAssignableFrom(literal)) || element?.IsAssignableFrom(literal) == true)
+            {
+                matches++;
+            }
+        }
+
+        return (parameters.Length < argumentCount && !variadic ? 1 : 0, -matches, -exact,
+            parameters.Length >= argumentCount ? parameters.Length - argumentCount
+                : variadic ? 100 : 200 + argumentCount - parameters.Length);
     }
 
     private readonly record struct Receiver(Type Type, object? StoredValue = null);

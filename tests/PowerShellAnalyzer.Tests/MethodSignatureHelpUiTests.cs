@@ -16,6 +16,76 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class MethodSignatureHelpUiTests
 {
     [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TypedLiteralsRefreshTheOverloadInPlaceWithoutSubmitting(bool editorSurface)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 960;
+        window.Height = 640;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSignaturePopup")!;
+        const string method = "[Math]::Max";
+        var head = editorSurface ? "#region @1  Clamp the reported reading\n" + method : method;
+        var tail = editorSurface ? ")\n#endregion" : ") | Out-String # keep";
+        if (editorSurface)
+        {
+            editor.Text = head + tail;
+            editor.CaretOffset = head.Length;
+            Assert.True(view.FocusEditor());
+        }
+        else
+        {
+            Assert.True(command.Focus());
+            command.Text = head + tail;
+            command.CaretIndex = head.Length;
+        }
+
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => Signature() is { CommandName: "Max", IsRefreshing: false });
+        var card = Card();
+        window.KeyTextInput("17");
+        await UiTestHost.WaitForAsync(() => IsActive("int", "val1"));
+        window.KeyTextInput(".");
+        window.KeyTextInput("5");
+        await UiTestHost.WaitForAsync(() => IsActive("double", "val1"));
+        window.KeyTextInput(",");
+        window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => IsActive("double", "val2"));
+        Assert.Same(card, Card());
+        const string edited = "(17.5, ";
+        Assert.Equal((head + edited + tail, head.Length + edited.Length), editorSurface
+            ? (editor.Text, editor.CaretOffset) : (command.Text, command.CaretIndex));
+        Assert.True(editorSurface ? view.IsEditorFocused : command.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            editorSurface ? "editor-literal-overload-signature.png" : "command-literal-overload-signature.png", shell.ContentRoot)));
+
+        var automatic = Signature()!.Syntax;
+        Press(window, Key.PageDown, PhysicalKey.PageDown);
+        Assert.NotEqual(automatic, Signature()!.Syntax);
+        var manual = Signature()!.Syntax;
+        window.KeyTextInput("18.25");
+        await UiTestHost.WaitForAsync(() => Signature() is { IsRefreshing: false } model && model.Syntax == manual);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.Null(Card());
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        CommandSignatureCard? Card() => editorSurface ? view.GetVisualDescendants().OfType<CommandSignatureCard>().FirstOrDefault() :
+            popup.IsOpen ? workspace.FindControl<CommandSignatureCard>("ReplSignatureCard") : null;
+
+        CommandSignatureViewModel? Signature() => Card()?.DataContext as CommandSignatureViewModel;
+
+        bool IsActive(string type, string name) => Signature() is { IsRefreshing: false, ActiveParameter: { } active } &&
+            active.TypeName == type && active.Name == name;
+    }
+
+    [AvaloniaTheory]
     [InlineData(true, "([System.Text.StringBuilder]::new()).Append", "Append", "System.Text.StringBuilder")]
     [InlineData(false, "$station.Metadata['Names'][0].Substring", "Substring", "string")]
     public async Task TypedParenShowsSignatureForAProvenConstructorOrStoredPath(bool editorSurface, string receiver, string name, string type)

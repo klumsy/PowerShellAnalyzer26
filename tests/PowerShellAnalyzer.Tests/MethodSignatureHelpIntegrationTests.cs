@@ -61,6 +61,46 @@ public sealed class MethodSignatureHelpIntegrationTests
         }
     }
 
+    [Theory]
+    [InlineData("[Math]::Max(17, <caret>)", "int")]
+    [InlineData("[Math]::Max(-17.5, <caret>)", "double")]
+    [InlineData("[Math]::Max((17), <caret>", "int")]
+    [InlineData("[Math]::Max($unknown, 17.5<caret>)", "double")]
+    [InlineData("[System.Text.StringBuilder]::new('North Quay'<caret>)", "string")]
+    [InlineData("([System.Text.StringBuilder]::new()).Append($false<caret>)", "bool")]
+    public async Task PrefersTypedLiteralMatchesWithoutRemovingOverloads(string marked, string type)
+    {
+        await using var session = new PowerShellSession("method-signature-literals");
+        var caret = marked.IndexOf("<caret>", StringComparison.Ordinal);
+        var text = marked.Replace("<caret>", string.Empty, StringComparison.Ordinal);
+        var help = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(text, caret, Token));
+        var selected = help.Signatures[help.SelectedIndex];
+        Assert.Equal(type, selected.Parameters[0].TypeName);
+        Assert.Contains(help.Signatures, signature => signature.Parameters.Count != 0 &&
+            signature.Parameters[0].TypeName != type);
+    }
+
+    [Fact]
+    public async Task DoesNotUseLaterOrComputedArgumentsToPickAnOverload()
+    {
+        await using var session = new PowerShellSession("method-signature-literal-boundary");
+        await RunAsync(session, "$global:signatureHits = 0; $global:argument = [double]17");
+        const string prefix = "[Math]::Max(";
+        var baseline = Assert.IsType<CommandSignatureHelp>(await session.GetCommandSignatureHelpAsync(
+            prefix + "$unknown, $unknown)", prefix.Length, Token));
+
+        foreach (var marked in new[] { "<caret>17.5, 23.5)", "17.<caret>5, 23.5)", "$argument, <caret>23.5)",
+            "$($global:signatureHits++; 17.5), <caret>$unknown)" })
+        {
+            var caret = prefix.Length + marked.IndexOf("<caret>", StringComparison.Ordinal);
+            var text = prefix + marked.Replace("<caret>", string.Empty, StringComparison.Ordinal);
+            var help = Assert.IsType<CommandSignatureHelp>(await session.GetCommandSignatureHelpAsync(text, caret, Token));
+            Assert.Equal(baseline.SelectedIndex, help.SelectedIndex);
+            Assert.Equal(baseline.Signatures.Select(signature => signature.Syntax), help.Signatures.Select(signature => signature.Syntax));
+        }
+        await RunAsync(session, "if ($global:signatureHits -ne 0) { throw 'Signature evaluated a computed argument' }");
+    }
+
     [Fact]
     public async Task ResolvesConstructorAndNestedStoredReceiversWithoutExecutingAnything()
     {
