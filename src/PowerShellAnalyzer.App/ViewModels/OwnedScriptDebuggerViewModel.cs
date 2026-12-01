@@ -557,9 +557,14 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     }
 
     private static IReadOnlyList<Local> ProjectLocals(IReadOnlyList<DebugVariableInfo> locals, bool verified) =>
-        locals.Take(256).Select(item => new Local(item.Name, item.DisplayValue, item.TypeName)
+        locals.Take(256).Select(item =>
         {
-            Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null
+            var structure = verified ? item.CapturedStructure : null;
+            return new Local(item.Name, (item.IsTypeOnly ? structure?.Summary : null) ?? item.DisplayValue, item.TypeName)
+            {
+                Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null,
+                Structure = structure
+            };
         }).ToArray();
 
     private static string? DescribeHitRule(BreakpointHitFilter? filter) => filter switch
@@ -738,6 +743,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public sealed record Local(string Name, string Value, string Type)
     {
         public DebugVariableChange? Change { get; init; }
+        public DebugCapturedLocalStructure? Structure { get; init; }
+        public bool HasCapturedMembers => Structure is { Members.Count: > 0 };
         public bool HasChange => Change is not null;
         public bool HasPreviousValue => Change is { IsNew: false };
         public string? ChangeBadge => Change is null ? null : Change.IsNew ? "New" : "Changed";

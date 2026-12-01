@@ -8,6 +8,7 @@ public sealed record DebugVariableInfo(
     bool IsTypeOnly = false)
 {
     public bool IsSummary { get; init; }
+    public DebugCapturedLocalStructure? CapturedStructure { get; init; }
     public DebugVariableChange? Change { get; init; }
     public bool CanSetValue { get; init; }
 }

@@ -30,9 +30,35 @@
         <TextBox x:Name="OwnedDebugCapturedValue" Classes="workbench-input"
                  FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" Padding="8,6"
                  Text="{Binding Value, Mode=OneWay}" AutomationProperties.Name="Captured local value"
+                 IsVisible="{Binding !HasCapturedMembers}"
                  IsReadOnly="True" AcceptsReturn="True" Focusable="True" TextWrapping="Wrap"
                  MinHeight="64" MaxHeight="160" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+        <StackPanel IsVisible="{Binding HasCapturedMembers}" Spacing="4">
+          <TextBlock Text="{Binding Structure.Summary}" Foreground="#A2B5CC" FontSize="11"/>
+          <Border Background="#0D121A" BorderBrush="#273446" BorderThickness="1" CornerRadius="4" Padding="2">
+            <TreeView x:Name="OwnedDebugCapturedMembers" Classes="compact-tree" MaxHeight="168"
+                      AutomationProperties.Name="Captured local members"
+                      ItemsSource="{Binding Structure.Members}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+              <TreeView.Resources>
+                <x:Double x:Key="TreeViewItemIndent">10</x:Double>
+              </TreeView.Resources>
+              <TreeView.ItemTemplate>
+                <TreeDataTemplate x:DataType="models:DebugCapturedLocalMember" ItemsSource="{Binding Children}">
+                  <Grid ColumnDefinitions="*,1.3*" ColumnSpacing="5" MinHeight="20">
+                    <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Name}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="11"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Value}" ToolTip.Tip="{Binding ValueDetails}"
+                               Foreground="#AFC7E2" TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" FontSize="11"/>
+                  </Grid>
+                </TreeDataTemplate>
+              </TreeView.ItemTemplate>
+            </TreeView>
+          </Border>
+          <TextBlock Text="Read-only snapshot. Ctrl/Cmd+C copies the selected preview."
+                     Foreground="#A2B5CC" FontSize="10" TextWrapping="Wrap"/>
+        </StackPanel>
         <TextBlock Text="{Binding ChangeDescription}" Foreground="#F4C97A" FontSize="11"
                    IsVisible="{Binding HasChange}"/>
         <StackPanel IsVisible="{Binding HasPreviousValue}" Spacing="3">

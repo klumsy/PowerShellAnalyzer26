@@ -9,11 +9,24 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
-    private static IReadOnlyList<DebugVariableInfo> SnapshotOwnedLocals(IReadOnlyList<DebugVariableInfo> locals) =>
+    private static IReadOnlyList<DebugVariableInfo> SnapshotOwnedLocals(IReadOnlyList<DebugVariableInfo> locals,
+        DebuggerLocalStructureCapture? capture) =>
         // The owned window never inspects live objects. Even wrappers of scalar values can carry live properties.
-        locals.Select(static local => DebuggerLocalPreview.TryGetScalarSnapshot(local.RawValue, out var scalar)
+        locals.Select(local => DebuggerLocalPreview.TryGetScalarSnapshot(local.RawValue, out var scalar)
             ? local with { RawValue = scalar }
-            : local with { RawValue = null, DisplayValue = SensitiveOutputDisplay.GetMarker(local.RawValue) ?? local.DisplayValue }).ToArray();
+            : SnapshotNonScalar(local, capture)).ToArray();
+
+    private static DebugVariableInfo SnapshotNonScalar(DebugVariableInfo local, DebuggerLocalStructureCapture? capture)
+    {
+        var sensitive = SensitiveOutputDisplay.GetMarker(local.RawValue);
+        var structure = sensitive is null ? capture?.Capture(local.RawValue) : null;
+        return local with
+        {
+            RawValue = null,
+            DisplayValue = sensitive ?? local.DisplayValue,
+            CapturedStructure = structure
+        };
+    }
 
     internal readonly record struct OwnedDebugIdentity(int ProcessId, Guid RunspaceId, Guid InvocationId);
 

@@ -2094,6 +2094,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
         _debuggerLocalChanges.Annotate(owner, callStack, frameLocals, verifiedScopes, newStop);
 
+        var localStructure = readOnlySnapshot ? new DebuggerLocalStructureCapture() : null;
         for (var index = 0; index < callStack.Length; index++)
         {
             var frame = callStack[index];
@@ -2117,7 +2118,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 frame.ScriptLineNumber,
                 frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
                 frame.GetScriptLocation(),
-                readOnlySnapshot ? SnapshotOwnedLocals(locals) : locals)
+                readOnlySnapshot ? SnapshotOwnedLocals(locals, verifiedScopes[index] ? localStructure : null) : locals)
                 { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
         }
 

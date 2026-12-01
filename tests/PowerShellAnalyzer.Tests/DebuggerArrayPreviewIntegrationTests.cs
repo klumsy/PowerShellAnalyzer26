@@ -85,6 +85,11 @@ public sealed class DebuggerArrayPreviewIntegrationTests
             AssertPreviews(locals);
             Assert.Equal(17, Assert.IsType<int>(Local(locals, "scalar").RawValue));
             Assert.Null(Local(locals, "wrapped").RawValue);
+            Assert.Equal("10 items", Local(locals, "bounded").CapturedStructure?.Summary);
+            Assert.Equal("10", Local(locals, "bounded").CapturedStructure?.Members[9].Value);
+            Assert.Null(Local(locals, "secrets").CapturedStructure);
+            Assert.Null(Local(locals, "credentials").CapturedStructure);
+            Assert.Null(Local(locals, "matrix").CapturedStructure);
         }
         Assert.All(stop.Locals.Concat(stop.CallStack.SelectMany(frame => frame.Locals)), local =>
         {

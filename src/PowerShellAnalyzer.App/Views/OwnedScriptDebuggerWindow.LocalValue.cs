@@ -1,9 +1,11 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -85,23 +87,46 @@ public partial class OwnedScriptDebuggerWindow
         var revision = _ownedLocalValueRevision;
         Dispatcher.UIThread.Post(() =>
         {
-            if (revision == _ownedLocalValueRevision && _ownedLocalValueFlyout.IsOpen &&
-                _ownedLocalValue is { } presentation && IsCurrent(presentation) &&
-                _ownedLocalValueContent.GetVisualDescendants().OfType<TextBox>()
-                    .FirstOrDefault(box => box.Name == "OwnedDebugCapturedValue") is { } value)
+            if (revision != _ownedLocalValueRevision || !_ownedLocalValueFlyout.IsOpen ||
+                _ownedLocalValue is not { } presentation || !IsCurrent(presentation))
+            {
+                return;
+            }
+            if (presentation.Capture.Local.Structure is { Members: [var first, ..] } &&
+                GetOwnedLocalMembersTree() is { } tree)
+            {
+                tree.SelectedItem = first;
+                if (tree.ContainerFromItem(first)?.Focus(NavigationMethod.Tab) != true)
+                {
+                    tree.Focus(NavigationMethod.Tab);
+                }
+            }
+            else if (_ownedLocalValueContent.GetVisualDescendants().OfType<TextBox>()
+                .FirstOrDefault(box => box.Name == "OwnedDebugCapturedValue") is { } value)
             {
                 value.Focus(NavigationMethod.Tab);
             }
         }, DispatcherPriority.Loaded);
     }
 
-    private void OnOwnedLocalValueKeyDown(object? sender, KeyEventArgs e)
+    private TreeView? GetOwnedLocalMembersTree() => _ownedLocalValueContent.GetVisualDescendants().OfType<TreeView>()
+        .FirstOrDefault(tree => tree.Name == "OwnedDebugCapturedMembers");
+
+    private async void OnOwnedLocalValueKeyDown(object? sender, KeyEventArgs e)
     {
         if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _ownedLocalValue is not null)
         {
             e.Handled = true;
             _restoreLocalValueFocus = true;
             _ownedLocalValueFlyout.Hide();
+        }
+        else if (e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta &&
+            _ownedLocalValue is { } presentation && IsCurrent(presentation) &&
+            GetOwnedLocalMembersTree() is { IsKeyboardFocusWithin: true, SelectedItem: DebugCapturedLocalMember member } &&
+            Clipboard is { } clipboard)
+        {
+            e.Handled = true;
+            await clipboard.SetTextAsync(member.Value);
         }
     }
 
