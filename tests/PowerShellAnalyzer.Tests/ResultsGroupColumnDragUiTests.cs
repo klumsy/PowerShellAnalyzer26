@@ -37,10 +37,13 @@ public sealed class ResultsGroupColumnDragUiTests
         var inspector = owner.SelectedInspectorTarget;
         var toolbar = ui.View.FindControl<Grid>("ResultsExplorerToolbar")!;
         var height = toolbar.Bounds.Height;
+        Assert.True(ui.Primary.GetValue(ToolTip.ServiceEnabledProperty));
 
         await ui.StartDragAsync("Team");
         ui.MoveTo(ui.Primary);
         Assert.True(ui.Primary.Classes.Contains("group-drop-target"));
+        Assert.False(ui.Primary.GetValue(ToolTip.ServiceEnabledProperty));
+        Assert.False(ui.Add.GetValue(ToolTip.ServiceEnabledProperty));
         Assert.False(ui.Add.Classes.Contains("group-drop-target"));
         Assert.Equal(height, toolbar.Bounds.Height);
         var hint = Assert.IsType<TextBlock>(ui.View.FindControl<TextBlock>("ResultGroupingDragHint"));
@@ -50,6 +53,7 @@ public sealed class ResultsGroupColumnDragUiTests
         Assert.Equal(["Team"], owner.AuthoredResultGroupKeys);
         Assert.False(hint.IsEffectivelyVisible);
         Assert.False(ui.Primary.IsDropDownOpen);
+        Assert.True(ui.Primary.GetValue(ToolTip.ServiceEnabledProperty));
 
         await ui.StartDragAsync("State");
         ui.MoveTo(ui.Add);
@@ -83,6 +87,7 @@ public sealed class ResultsGroupColumnDragUiTests
         ui.ReleaseAt(ui.View.FindControl<TextBlock>("ResultsExplorerSummary")!);
         Assert.Equal(before, owner.AuthoredResultGroupKeys);
         Assert.False(ui.Add.Classes.Contains("group-drop-target"));
+        Assert.True(ui.Add.GetValue(ToolTip.ServiceEnabledProperty));
 
         await ui.StartDragAsync("Team");
         ui.MoveTo(ui.Add);

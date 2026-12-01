@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -95,6 +96,13 @@ public partial class RunspaceWorkspaceView
                 EndResultGroupDrag();
                 return;
             }
+
+            // The inline hint replaces hover tips; on X11 a tip can overlay the grid as a separate window.
+            drag.ToolTipSuspension = SetValue(ToolTip.ServiceEnabledProperty, false, BindingPriority.Animation);
+            foreach (var open in this.GetVisualDescendants().OfType<Control>().Where(ToolTip.GetIsOpen).ToArray())
+            {
+                open.SetCurrentValue(ToolTip.IsOpenProperty, false);
+            }
         }
         e.Handled = true;
         UpdateResultGroupDropHint(drag, e);
@@ -184,6 +192,7 @@ public partial class RunspaceWorkspaceView
         ResultGroupingDragHint.IsVisible = false;
         ResultGroupingDragHint.Text = null;
         ResultsExplorerSummary.Opacity = 1;
+        drag.ToolTipSuspension?.Dispose();
         if (ReferenceEquals(drag.Pointer.Captured, this))
         {
             drag.Pointer.Capture(null);
@@ -195,5 +204,6 @@ public partial class RunspaceWorkspaceView
         Point Origin, string Label, string[]? PrimaryKeys, string[]? AppendKeys)
     {
         public bool IsDragging { get; set; }
+        public IDisposable? ToolTipSuspension { get; set; }
     }
 }
