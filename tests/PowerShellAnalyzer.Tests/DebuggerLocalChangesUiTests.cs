@@ -156,11 +156,21 @@ public sealed class DebuggerLocalChangesUiTests
         await UiTestHost.WaitForAsync(() => ReferenceEquals(local, grid.SelectedItem));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-locals-runspace-return.png", shell.ContentRoot)));
 
-        Assert.True(input.Focus());
+        Assert.True(grid.Focus());
+        window.KeyPress(Key.F, RawInputModifiers.Control, PhysicalKey.F, null);
+        Assert.True(input.IsFocused);
         window.KeyTextInput(" $AREADING ");
         await UiTestHost.WaitForAsync(() => count.Text == $"1 of {total}");
         Assert.Same(local, Assert.Single(VisibleLocals()));
         Assert.Same(local, grid.SelectedItem);
+        window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        Assert.True(grid.IsKeyboardFocusWithin);
+        Assert.Same(local, runspace.SelectedDebuggerLocal);
+        Assert.Same(propertyTarget, runspace.SelectedInspectorTarget);
+        window.KeyPress(Key.F, RawInputModifiers.Meta, PhysicalKey.F, null);
+        Assert.True(input.IsFocused);
+        Assert.Equal(" $AREADING ", input.SelectedText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-locals-keyboard-filter-220.png", shell.ContentRoot)));
         Click(window, changed);
         Assert.True(runspace.ShowChangedDebuggerLocals);
         Assert.Same(local, grid.SelectedItem);
@@ -186,6 +196,9 @@ public sealed class DebuggerLocalChangesUiTests
         Assert.Null(runspace.SelectedDebuggerLocal);
         Assert.Same(propertyTarget, runspace.SelectedInspectorTarget);
         Assert.Same(stop, runspace.CurrentDebuggerStop);
+        window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        Assert.True(input.IsFocused);
+        Assert.Null(runspace.SelectedDebuggerLocal);
 
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Click(window, changed);
@@ -194,6 +207,12 @@ public sealed class DebuggerLocalChangesUiTests
         await UiTestHost.WaitForAsync(() => VisibleLocals().Any(row => row.Name == "bLimit"));
         Assert.All(VisibleLocals(), row => Assert.Equal("System.Int32", row.TypeName));
         Assert.Equal(total, runspace.DebuggerLocals.Count);
+        window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        Assert.True(grid.IsKeyboardFocusWithin);
+        Assert.Same(VisibleLocals()[0], runspace.SelectedDebuggerLocal);
+        Assert.Same(runspace.SelectedDebuggerLocal, grid.SelectedItem);
+        Assert.Same(caller, runspace.SelectedCallStackFrame);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
 
         await vm.StopCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsDebuggerStopped && !input.IsEffectivelyVisible && !empty.IsEffectivelyVisible);

@@ -447,7 +447,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction
             return;
         }
         if (e.Key == Key.F && (InspectorPropertiesView.TryHandleFilterShortcut() ||
-            InspectorDebuggerView.TryFocusWatchFilter() || RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind()))
+            InspectorDebuggerView.TryFocusDebuggerLocalFilter() || InspectorDebuggerView.TryFocusWatchFilter() ||
+            RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind()))
         {
             e.Handled = true;
             return;

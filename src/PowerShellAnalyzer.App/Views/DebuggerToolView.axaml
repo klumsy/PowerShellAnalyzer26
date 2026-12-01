@@ -256,7 +256,7 @@
             </StackPanel>
           </StackPanel>
 
-          <StackPanel Spacing="4">
+          <StackPanel x:Name="DebuggerLocalsSection" Spacing="4">
             <Border Classes="debugger-section">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                 <ToggleButton x:Name="DebuggerLocalsDisclosure" Theme="{StaticResource DebuggerDisclosureTheme}"
@@ -330,7 +330,8 @@
                 <TextBox x:Name="DebuggerLocalFilterBox" Classes="workbench-input"
                          Text="{Binding SelectedRunspace.DebuggerLocalFilter, Mode=TwoWay}"
                          PlaceholderText="Filter locals" AutomationProperties.Name="Filter locals by name or type"
-                         ToolTip.Tip="Filter captured local names or types. Press Esc to clear." KeyDown="OnDebuggerLocalFilterKeyDown"/>
+                         ToolTip.Tip="Ctrl/Cmd+F focuses the filter. Down moves to a match; Esc clears the text."
+                         KeyDown="OnDebuggerLocalFilterKeyDown"/>
                 <ToggleButton x:Name="ChangedDebuggerLocalsButton" Grid.Column="1" Classes="workbench toolbar"
                               IsChecked="{Binding SelectedRunspace.ShowChangedDebuggerLocals, Mode=TwoWay}"
                               Content="Changed" VerticalAlignment="Center"
@@ -349,7 +350,7 @@
                         Margin="6,0"
                         Classes="compact-grid"
                         AutomationProperties.Name="Debugger locals"
-                        AutomationProperties.HelpText="Press Ctrl/Cmd+C here to copy a selected local's captured details."
+                        AutomationProperties.HelpText="Ctrl/Cmd+F filters locals. Ctrl/Cmd+C copies the selected local's captured details."
                         ToolTip.Tip="Ctrl/Cmd+C copies the selected local and its frame details without evaluating it."
                         IsVisible="{Binding !SelectedRunspace.HasNoMatchingDebuggerLocals}"
                         ItemsSource="{Binding SelectedRunspace.DebuggerLocalRows}"

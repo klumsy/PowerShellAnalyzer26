@@ -318,16 +318,6 @@ public partial class DebuggerToolView : UserControl
 
     private void OnToggleHostFramesClick(object? sender, RoutedEventArgs e) => _owner?.SelectedRunspace?.ToggleHostFrames();
 
-    private void OnDebuggerLocalFilterKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None &&
-            sender is TextBox { Text.Length: > 0 } box)
-        {
-            box.Text = string.Empty;
-            e.Handled = true;
-        }
-    }
-
     private void OnLocalsGridSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (sender is DataGrid grid && grid.Columns.FirstOrDefault(static column => column.Tag is "secondary") is { } type)
