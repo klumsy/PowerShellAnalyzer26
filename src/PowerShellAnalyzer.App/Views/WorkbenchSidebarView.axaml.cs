@@ -40,12 +40,18 @@ public partial class WorkbenchSidebarView : UserControl
 
     private void OnQuickOpenClick(object? sender, RoutedEventArgs e) => QuickOpenRequested?.Invoke(this, e);
 
-    private async void OnNewRootScriptClick(object? sender, RoutedEventArgs e)
+    private async void OnNewRootScriptClick(object? sender, RoutedEventArgs e) =>
+        await ShowRootCreateDialogAsync(isDirectory: false);
+
+    private async void OnNewRootFolderClick(object? sender, RoutedEventArgs e) =>
+        await ShowRootCreateDialogAsync(isDirectory: true);
+
+    private async Task ShowRootCreateDialogAsync(bool isDirectory)
     {
         if (DataContext is MainWindowViewModel viewModel && TopLevel.GetTopLevel(this) is Window owner &&
-            viewModel.CaptureNewExplorerRootScript() is { } target)
+            viewModel.CaptureNewExplorerRootEntry(isDirectory) is { } target)
         {
-            await new ExplorerNewScriptWindow(target.Path, target.Create).ShowDialog(owner);
+            await new ExplorerNewScriptWindow(target.Path, target.Create, isDirectory).ShowDialog(owner);
         }
     }
 
@@ -314,17 +320,27 @@ public partial class WorkbenchSidebarView : UserControl
         };
 
         var actions = new List<Control> { open };
-        if (item.IsDirectory && topLevel is Window owner && viewModel.CaptureNewExplorerScript(item) is { } create)
+        if (item.IsDirectory && topLevel is Window owner)
         {
-            var newScript = new MenuItem { Header = "New Script…" };
-            newScript.Click += async (_, _) =>
+            AddCreateAction("New Script…", false);
+            AddCreateAction("New Folder…", true);
+
+            void AddCreateAction(string header, bool isDirectory)
             {
-                if (IsCurrent())
+                if (viewModel.CaptureNewExplorerEntry(item, isDirectory) is not { } create)
                 {
-                    await new ExplorerNewScriptWindow(item.FullPath, create).ShowDialog(owner);
+                    return;
                 }
-            };
-            actions.Add(newScript);
+                var action = new MenuItem { Header = header };
+                action.Click += async (_, _) =>
+                {
+                    if (IsCurrent())
+                    {
+                        await new ExplorerNewScriptWindow(item.FullPath, create, isDirectory).ShowDialog(owner);
+                    }
+                };
+                actions.Add(action);
+            }
         }
 
         if (item.IsDirectory && viewModel.CanFindInExplorerFolder && topLevel is MainWindow window)

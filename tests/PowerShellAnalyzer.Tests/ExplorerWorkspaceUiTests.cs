@@ -876,13 +876,154 @@ public sealed class ExplorerWorkspaceUiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task NewFolderFromRootAndKeyboardRowMenuRevealsTheFolderWithoutOpeningATab()
+    {
+        using var paths = new WorkspacePaths();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        window.Width = 800;
+        window.Height = 700;
+        window.SetSidebarPaneWidth(180);
+        var sidebar = UiTestHost.FindRequiredDescendant<WorkbenchSidebarView>(window, "WorkbenchSidebar");
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(sidebar, "SidebarExplorerTree");
+        var action = sidebar.FindControl<Button>("ExplorerNewRootFolderButton")!;
+        var newScript = sidebar.FindControl<Button>("ExplorerNewRootScriptButton")!;
+        var draft = Assert.Single(vm.Documents);
+        draft.Text = "'keep this draft'";
+        await vm.OpenFolderAsync(paths.Root.FullName, TestContext.Current.CancellationToken);
+        await UiTestHost.WaitForAsync(() => sidebar.Bounds.Width == 180 && action.IsEffectivelyVisible && action.Bounds.Width > 0);
+        Assert.Empty(vm.FileExplorerItems);
+        Assert.True(newScript.Focus(NavigationMethod.Tab));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => action.IsFocused);
+        var bounds = new Rect(action.TranslatePoint(default, sidebar)!.Value, action.Bounds.Size);
+        Assert.True(bounds.Width >= 22 && new Rect(sidebar.Bounds.Size).Contains(bounds));
+
+        var dialog = await OpenRootScriptDialogAsync(window, action);
+        Assert.Equal("New Folder", dialog.Title);
+        Assert.Equal(paths.Root.FullName, dialog.FindControl<TextBlock>("TargetFolder")!.Text);
+        var name = dialog.FindControl<TextBox>("ScriptName")!;
+        name.Text = "../escape";
+        Press(dialog, Key.Enter, PhysicalKey.Enter);
+        var error = dialog.FindControl<TextBlock>("CreateError")!;
+        await UiTestHost.WaitForAsync(() => name.IsFocused && error.IsVisible && error.Text!.Contains("portable folder name"));
+        Assert.Empty(paths.Root.EnumerateFileSystemInfos());
+        name.Text = "Examples";
+        dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
+        var parent = Assert.Single(vm.FileExplorerItems);
+        Assert.True(Directory.Exists(parent.FullPath));
+        Assert.Equal("Examples", parent.Name);
+        Assert.False(parent.HasChildren);
+        Assert.Same(parent, vm.SelectedFileExplorerItem);
+
+        TreeViewItem? row = null;
+        await UiTestHost.WaitForAsync(() => (row = FindRow(parent)) is { Bounds.Height: > 0 });
+        Assert.True(row!.Focus(NavigationMethod.Directional));
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => row.ContextMenu is { IsOpen: true, Bounds.Height: > 0 });
+        var menu = row.ContextMenu!;
+        var menuHost = TopLevel.GetTopLevel(menu)!;
+        var enabled = menu.Items.OfType<MenuItem>().Where(item => item.IsEffectivelyEnabled).ToArray();
+        var newFolder = Assert.Single(enabled, item => Equals(item.Header, "New Folder…"));
+        Press(menuHost, Key.Home, PhysicalKey.Home);
+        for (var i = 0; i < Array.IndexOf(enabled, newFolder); i++)
+        {
+            Press(menuHost, Key.Down, PhysicalKey.ArrowDown);
+        }
+        Assert.True(newFolder.IsFocused);
+        menuHost.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ExplorerNewScriptWindow>()
+            .Any(candidate => candidate.FindControl<TextBox>("ScriptName")?.IsFocused == true));
+        var nested = Assert.Single(window.OwnedWindows.OfType<ExplorerNewScriptWindow>());
+        Assert.Equal(parent.FullPath, nested.FindControl<TextBlock>("TargetFolder")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(nested, "explorer-new-folder-modal.png", shell.ContentRoot)));
+        nested.FindControl<TextBox>("ScriptName")!.Text = "Reports";
+        nested.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => !nested.IsVisible);
+
+        var child = Assert.Single(parent.Children);
+        Assert.Equal(Path.Combine(parent.FullPath, "Reports"), child.FullPath);
+        Assert.True(Directory.Exists(child.FullPath));
+        Assert.True(parent.HasChildren);
+        Assert.True(parent.IsExpanded);
+        Assert.Same(child, vm.SelectedFileExplorerItem);
+        Assert.Same(draft, Assert.Single(vm.Documents));
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.True(draft.IsDirty);
+        Assert.Equal("'keep this draft'", draft.Text);
+        await UiTestHost.WaitForAsync(() => FindRow(child) is { IsSelected: true, Bounds.Height: > 0 });
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-new-folder-revealed-180.png", shell.ContentRoot)));
+
+        var retired = Assert.IsType<Func<string?, Task<string?>>>(vm.CaptureNewExplorerEntry(child, isDirectory: true));
+        using var other = new WorkspacePaths();
+        await vm.OpenFolderAsync(other.Root.FullName, TestContext.Current.CancellationToken);
+        Assert.Contains("folder changed", await retired("stale"));
+        Assert.Empty(other.Root.EnumerateFileSystemInfos());
+        Assert.Empty(Directory.EnumerateFileSystemEntries(child.FullPath));
+
+        TreeViewItem? FindRow(FileExplorerItemViewModel item) => tree.GetVisualDescendants().OfType<TreeViewItem>()
+            .FirstOrDefault(candidate => ReferenceEquals(candidate.DataContext, item) && candidate.IsEffectivelyVisible);
+
+        static void Press(TopLevel host, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            host.KeyPress(key, modifiers, physical, null);
+            host.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NewFolderMergesAnOldListingAndRespectsLaterSelection(bool changeSelection)
+    {
+        using var paths = new WorkspacePaths();
+        var parent = paths.Root.CreateSubdirectory("scripts");
+        parent.CreateSubdirectory("z");
+        File.WriteAllText(Path.Combine(parent.FullName, "old.ps1"), "on disk");
+        var other = paths.Root.CreateSubdirectory("other");
+        var files = new GatedFileService(parent.FullName, snapshotBeforeRelease: true);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(files));
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(paths.Root.FullName, token);
+        var parentItem = vm.FileExplorerItems.Single(item => item.FullPath == parent.FullName);
+        var otherItem = vm.FileExplorerItems.Single(item => item.FullPath == other.FullName);
+        vm.SelectedFileExplorerItem = parentItem;
+        parentItem.IsExpanded = true;
+        var create = Assert.IsType<Func<string?, Task<string?>>>(vm.CaptureNewExplorerEntry(parentItem, isDirectory: true));
+        try
+        {
+            await files.Started.Task.WaitAsync(token);
+            var pending = create("a");
+            await UiTestHost.WaitForAsync(() => Directory.Exists(Path.Combine(parent.FullName, "a")));
+            Assert.False(pending.IsCompleted);
+            if (changeSelection)
+            {
+                vm.SelectedFileExplorerItem = otherItem;
+            }
+            files.Release.SetResult();
+            Assert.Null(await pending);
+            Assert.Equal(new[] { "a", "z", "old.ps1" }, parentItem.Children.Select(item => item.Name).ToArray());
+            Assert.Same(changeSelection ? otherItem : parentItem.Children[0], vm.SelectedFileExplorerItem);
+            Assert.Single(files.EntryRequests, path => path == parent.FullName);
+        }
+        finally
+        {
+            files.Release.TrySetResult();
+        }
+    }
+
     private sealed class WorkspacePaths : IDisposable
     {
         public DirectoryInfo Root { get; } = Directory.CreateTempSubdirectory("psa-workspace-ui-");
         public void Dispose() => Root.Delete(recursive: true);
     }
 
-    private sealed class GatedFileService(string? delayedPath = null) : IWorkspaceFileService
+    private sealed class GatedFileService(string? delayedPath = null, bool snapshotBeforeRelease = false) : IWorkspaceFileService
     {
         private readonly WorkspaceFileService _inner = new();
         public ConcurrentQueue<string> EntryRequests { get; } = new();
@@ -894,8 +1035,13 @@ public sealed class ExplorerWorkspaceUiTests
             EntryRequests.Enqueue(directoryPath);
             if (directoryPath == delayedPath)
             {
+                var snapshot = snapshotBeforeRelease ? await _inner.GetEntriesAsync(directoryPath, cancellationToken) : null;
                 Started.TrySetResult();
                 await Release.Task.WaitAsync(cancellationToken);
+                if (snapshot is not null)
+                {
+                    return snapshot;
+                }
             }
             return await _inner.GetEntriesAsync(directoryPath, cancellationToken);
         }
@@ -911,5 +1057,9 @@ public sealed class ExplorerWorkspaceUiTests
 
         public Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
             _inner.CreateNewTextAsync(filePath, content, cancellationToken);
+
+        public Task CreateNewDirectoryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string name,
+            CancellationToken cancellationToken = default) =>
+            _inner.CreateNewDirectoryAsync(workspaceRoot, parentSegments, name, cancellationToken);
     }
 }

@@ -137,6 +137,13 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         await writer.WriteAsync(content.AsMemory(), cancellationToken).ConfigureAwait(false);
     }
 
+    public Task CreateNewDirectoryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string name,
+        CancellationToken cancellationToken = default)
+    {
+        var segments = parentSegments.ToArray();
+        return Task.Run(() => WorkspaceDirectoryCreation.Create(workspaceRoot, segments, name, cancellationToken), cancellationToken);
+    }
+
     // A leading literal BOM character needs a separate encoding preamble to round-trip.
     private static Encoding GetWriteEncoding(string text) => new UTF8Encoding(text.StartsWith('\uFEFF'), throwOnInvalidBytes: true);
 }

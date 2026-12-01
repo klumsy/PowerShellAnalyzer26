@@ -11,6 +11,7 @@
     <StreamGeometry x:Key="ExplorerOpenFolderIcon">M1,3 H6 L7.5,5 H14 V6.5 H6.7 L5.2,4.5 H2.5 V11 L4.5,7.5 H15.5 L12.8,13 H1 Z M5.4,9 L4,11.5 H11.9 L13.1,9 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerFileIcon">M3,1 H9 L13,5 V15 H3 Z M4.5,2.5 V13.5 H11.5 V6 H8 V2.5 Z M9.5,3.5 V4.5 H10.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerNewScriptIcon">M3,1 H9 L13,5 V7 H11.5 V6 H8 V2.5 H4.5 V13.5 H6 V15 H3 Z M9.5,3.5 V4.5 H10.5 Z M10,8 H11.5 V10.5 H14 V12 H11.5 V14.5 H10 V12 H7.5 V10.5 H10 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerNewFolderIcon">M1,3 H6 L8,5 H15 V7 H13.5 V6.5 H7 L5.5,4.5 H2.5 V13 H7 V14.5 H1 Z M10.5,8 H12 V10.5 H14.5 V12 H12 V14.5 H10.5 V12 H8 V10.5 H10.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerScriptIcon">M1,2.5 H15 V13.5 H1 Z M2.5,4 V12 H13.5 V4 Z M4.2,5 L7.8,8 4.2,11 3.3,9.8 5.6,8 3.3,6.2 Z M8.4,9.7 H12 V11 H8.4 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerModuleIcon">M1,2 H12.5 V12.5 H1 Z M2.5,3.5 V11 H11 V3.5 Z M4,6.5 H6 V4.5 H7.5 V6.5 H9.5 V8 H7.5 V10 H6 V8 H4 Z M3.5,13.5 H13.5 V4.5 H15 V15 H3.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerPowerShellDataIcon">M2,2 H14 V14 H2 Z M3.5,3.5 V12.5 H12.5 V3.5 Z M5,5 H7.25 V7.25 H5 Z M8.75,5 H11 V7.25 H8.75 Z M5,8.75 H7.25 V11 H5 Z M8.75,8.75 H11 V11 H8.75 Z</StreamGeometry>
@@ -130,13 +131,22 @@
                        TextTrimming="LeadingCharacterEllipsis"
                        ToolTip.Tip="{Binding $self.Text}"
                        ToolTip.ShowDelay="550"/>
-            <Button x:Name="ExplorerNewRootScriptButton" Grid.Column="1" Classes="workbench icon"
-                    Background="Transparent" BorderBrush="Transparent"
-                    AutomationProperties.Name="New Script in workspace root"
-                    Click="OnNewRootScriptClick" GettingFocus="OnExplorerActionGettingFocus"
-                    ToolTip.Tip="New Script in workspace root">
-              <PathIcon Data="{StaticResource ExplorerNewScriptIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
-            </Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+              <Button x:Name="ExplorerNewRootScriptButton" Classes="workbench icon"
+                      Background="Transparent" BorderBrush="Transparent"
+                      AutomationProperties.Name="New Script in workspace root"
+                      Click="OnNewRootScriptClick" GettingFocus="OnExplorerActionGettingFocus"
+                      ToolTip.Tip="New Script in workspace root">
+                <PathIcon Data="{StaticResource ExplorerNewScriptIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+              </Button>
+              <Button x:Name="ExplorerNewRootFolderButton" Classes="workbench icon"
+                      Background="Transparent" BorderBrush="Transparent"
+                      AutomationProperties.Name="New Folder in workspace root"
+                      Click="OnNewRootFolderClick" GettingFocus="OnExplorerActionGettingFocus"
+                      ToolTip.Tip="New Folder in workspace root">
+                <PathIcon Data="{StaticResource ExplorerNewFolderIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+              </Button>
+            </StackPanel>
           </Grid>
         </Grid>
       </Border>
@@ -211,7 +221,7 @@
         <TextBlock Text="Browse a workspace to open and edit scripts."
                    IsVisible="{Binding !#ExplorerWorkspaceRoot.IsVisible}"
                    FontSize="11" Foreground="#9AA9BA" TextWrapping="Wrap"/>
-        <TextBlock Text="Use New Script (+) to create the first file."
+        <TextBlock Text="Use New Script or New Folder to get started."
                    IsVisible="{Binding #ExplorerWorkspaceRoot.IsVisible}"
                    FontSize="11" Foreground="#9AA9BA" TextWrapping="Wrap"/>
         <Button x:Name="ExplorerOpenFolderButton"

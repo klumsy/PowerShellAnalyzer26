@@ -1,3 +1,4 @@
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -23,11 +24,18 @@ public partial class ExplorerNewScriptWindow : Window
         Closing += (_, e) => e.Cancel |= _creating;
     }
 
-    internal ExplorerNewScriptWindow(string folderPath, Func<string?, Task<string?>> create) : this()
+    internal ExplorerNewScriptWindow(string folderPath, Func<string?, Task<string?>> create, bool isDirectory) : this()
     {
         _create = create;
         TargetFolder.Text = folderPath;
         ToolTip.SetTip(TargetFolder, folderPath);
+        if (isDirectory)
+        {
+            Title = "New Folder";
+            AutomationProperties.SetName(ScriptName, "Folder name");
+            ScriptName.PlaceholderText = "Folder name";
+            NameHint.Text = "Enter one folder name, not a path.";
+        }
     }
 
     private async void OnCreateClick(object? sender, RoutedEventArgs e)

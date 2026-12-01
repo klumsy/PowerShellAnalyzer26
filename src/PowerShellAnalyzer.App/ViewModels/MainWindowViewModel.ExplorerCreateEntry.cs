@@ -1,24 +1,27 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public partial class MainWindowViewModel
 {
-    internal Func<string?, Task<string?>>? CaptureNewExplorerScript(FileExplorerItemViewModel folder)
+    internal Func<string?, Task<string?>>? CaptureNewExplorerEntry(FileExplorerItemViewModel folder, bool isDirectory)
     {
         var root = WorkspaceFolderPath;
         return GetWorkspaceFileSegments(root, folder.FullPath) is { } segments
-            ? CaptureExplorerScriptCreation(root, segments, folder)
+            ? CaptureExplorerCreation(root, segments, folder, isDirectory)
             : null;
     }
 
-    internal (string Path, Func<string?, Task<string?>> Create)? CaptureNewExplorerRootScript()
+    internal (string Path, Func<string?, Task<string?>> Create)? CaptureNewExplorerRootEntry(bool isDirectory)
     {
         var root = WorkspaceFolderPath;
-        return Path.IsPathFullyQualified(root) && CaptureExplorerScriptCreation(root, [], folder: null) is { } create
+        return Path.IsPathFullyQualified(root) && CaptureExplorerCreation(root, [], folder: null, isDirectory) is { } create
             ? (root, create)
             : null;
     }
 
-    private Func<string?, Task<string?>>? CaptureExplorerScriptCreation(string root, string[] segments, FileExplorerItemViewModel? folder)
+    private Func<string?, Task<string?>>? CaptureExplorerCreation(string root, string[] segments, FileExplorerItemViewModel? folder,
+        bool isDirectory)
     {
         var request = Volatile.Read(ref _workspaceOpenRequest);
         if (!IsCurrent())
@@ -29,17 +32,25 @@ public partial class MainWindowViewModel
         var destination = segments.Length == 0 ? root : Path.Combine(root, Path.Combine(segments));
         return async input =>
         {
-            const string stale = "The Explorer folder changed. Reopen New Script from the current folder.";
+            var stale = $"The Explorer folder changed. Reopen {(isDirectory ? "New Folder" : "New Script")} from the current folder.";
             if (!IsCurrent())
             {
                 return stale;
             }
-            if (GetNewScriptFileName(input) is not { } name)
+            var name = isDirectory ? (WorkspaceEntryName.IsPortable(input) ? input : null) : GetNewScriptFileName(input);
+            if (name is null)
             {
-                return "Enter a portable filename using letters, numbers, spaces, dots, hyphens or underscores. A .ps1 extension is added if needed.";
+                return isDirectory
+                    ? "Enter a portable folder name using letters, numbers, spaces, dots, hyphens or underscores."
+                    : "Enter a portable filename using letters, numbers, spaces, dots, hyphens or underscores. A .ps1 extension is added if needed.";
             }
 
             var path = Path.Combine(destination, name);
+            if (isDirectory)
+            {
+                return await CreateExplorerDirectoryAsync(root, segments, folder, name, path, IsCurrent);
+            }
+
             try
             {
                 await Task.Run(() => CheckNewScriptFolder(root, segments));
@@ -136,18 +147,89 @@ public partial class MainWindowViewModel
         }
     }
 
-    private static string? GetNewScriptFileName(string? input)
+    private async Task<string?> CreateExplorerDirectoryAsync(string root, string[] segments, FileExplorerItemViewModel? parent,
+        string name, string path, Func<bool> isCurrent)
     {
-        if (string.IsNullOrEmpty(input) || input.Length > 255 || input[0] is ' ' or '.' || input[^1] is ' ' or '.' ||
-            input.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not (' ' or '.' or '_' or '-')))
+        var selection = _fileExplorerSelectionRevision;
+        var reveal = ++_fileExplorerRevealRevision;
+        try
+        {
+            await _workspaceFileService.CreateNewDirectoryAsync(root, segments, name);
+        }
+        catch (Exception error) when (IsWorkspaceFileError(error))
+        {
+            return $"Could not create {name}: {error.Message}";
+        }
+
+        if (!isCurrent())
         {
             return null;
         }
 
-        var stem = input.Split('.', 2)[0].TrimEnd().ToUpperInvariant();
-        if (stem is "CON" or "PRN" or "AUX" or "NUL" ||
-            (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal)) &&
-                char.IsAsciiDigit(stem[3])))
+        // A pending root refresh may have taken its snapshot before the folder existed.
+        RefreshFileExplorerCommand.Cancel();
+        if (parent is not null)
+        {
+            await EnsureFileExplorerChildrenLoadedAsync(parent);
+            if (!isCurrent())
+            {
+                return null;
+            }
+            if (parent.LoadState == FileExplorerLoadState.Error)
+            {
+                StatusText = $"Created {name}, but could not list {parent.Name}: {parent.LoadErrorText}";
+                return null;
+            }
+        }
+
+        var siblings = parent?.Children ?? FileExplorerItems;
+        var created = siblings.FirstOrDefault(item => item.IsDirectory && PathsEqual(item.FullPath, path));
+        if (created is null)
+        {
+            created = CreateFileExplorerItem(new WorkspaceFileEntry(name, path, IsDirectory: true, HasChildren: false));
+            var position = 0;
+            while (position < siblings.Count && siblings[position].IsDirectory && CompareName(siblings[position].Name, name) < 0)
+            {
+                position++;
+            }
+            siblings.Insert(position, created);
+        }
+        if (parent is not null)
+        {
+            parent.ChildrenLoaded = true;
+            parent.HasChildren = true;
+            parent.LoadState = FileExplorerLoadState.Loaded;
+        }
+
+        if (CanReveal())
+        {
+            parent?.IsExpanded = true;
+            if (CanReveal())
+            {
+                selection = SetFileExplorerSelection(created);
+                if (CanReveal())
+                {
+                    StatusText = $"Created folder {name}.";
+                    FileExplorerRevealRequested?.Invoke(created, CanReveal);
+                }
+            }
+        }
+
+        return null;
+
+        bool CanReveal() => isCurrent() && IsFileExplorerVisible && reveal == _fileExplorerRevealRevision &&
+            selection == _fileExplorerSelectionRevision;
+
+        static int CompareName(string first, string second)
+        {
+            var comparison = StringComparer.OrdinalIgnoreCase.Compare(first, second);
+            return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(first, second);
+        }
+    }
+
+    private static string? GetNewScriptFileName(string? input)
+    {
+        if (input is null || !WorkspaceEntryName.IsPortable(input) || input[0] == '.')
         {
             return null;
         }

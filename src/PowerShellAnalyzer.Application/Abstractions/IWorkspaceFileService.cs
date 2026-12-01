@@ -15,4 +15,8 @@ public interface IWorkspaceFileService
         CancellationToken cancellationToken = default);
 
     Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
+
+    // Create only the last component, and fail if it already exists.
+    Task CreateNewDirectoryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string name,
+        CancellationToken cancellationToken = default) => throw new NotSupportedException("Folder creation is unavailable.");
 }
