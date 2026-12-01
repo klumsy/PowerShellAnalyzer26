@@ -89,10 +89,44 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
 
         var location = Document.GetLocation(CaretOffset);
         var line = excerpt.FirstLine + location.Line - 1;
-        var clippedPrefix = line == excerpt.MarkedLine && excerpt.MarkedColumn is { } original &&
-            excerpt.ExcerptColumn is { } shown ? original - shown : 0;
-        return new(line, location.Column + clippedPrefix);
+        return new(line, location.Column + ClippedPrefix(excerpt, line));
     }
+
+    internal void RestoreCapturedCaret(RunToCursorPosition position)
+    {
+        if (Excerpt is not { IsHistorical: false } excerpt)
+        {
+            return;
+        }
+
+        var lineNumber = position.Line - excerpt.FirstLine + 1;
+        if (lineNumber < 1 || lineNumber > Document.LineCount)
+        {
+            return;
+        }
+
+        var line = Document.GetLineByNumber(lineNumber);
+        var withinLine = position.Column - ClippedPrefix(excerpt, position.Line) - 1;
+        if ((uint)withinLine > (uint)line.Length)
+        {
+            return;
+        }
+
+        _revealPending = false;
+        var offset = line.Offset + withinLine;
+        CaretOffset = offset;
+        TextArea.ClearSelection();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(Excerpt, excerpt) && CaretOffset == offset)
+            {
+                TextArea.Caret.BringCaretToView();
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private static int ClippedPrefix(OwnedSourceExcerpt excerpt, int line) => line == excerpt.MarkedLine &&
+        excerpt.MarkedColumn is { } original && excerpt.ExcerptColumn is { } shown ? original - shown : 0;
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -116,7 +150,8 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
             TextArea.Caret.Offset = line.Offset + (excerpt.ExcerptColumn ?? 1) - 1;
         }
         AutomationProperties.SetHelpText(TextArea, excerpt is null ? "No captured source." :
-            $"Read-only excerpt. {(excerpt.IsHistorical ? "Recorded stop" : excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}" +
+            $"Read-only {(excerpt.IsFullSource ? "full captured source" : "excerpt")}. " +
+            $"{(excerpt.IsHistorical ? "Recorded stop" : excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}" +
             (excerpt.MarkedColumn is { } column ? $", column {column}." : "."));
         _lineNumbers = new SourceLineNumbers(this)
         {

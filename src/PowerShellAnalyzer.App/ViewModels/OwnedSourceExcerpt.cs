@@ -1,10 +1,13 @@
 using System.Text;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class OwnedSourceExcerpt
 {
     internal const int MaxLineLength = 220;
+    internal const int FullSourceLineLimit = 3000;
+    internal const int FullSourceLineLengthLimit = 8192;
 
     private OwnedSourceExcerpt(string text, int firstLine, int markedLine, bool isExecution, bool hasClippedLines,
         int? markedColumn, int? excerptColumn)
@@ -23,12 +26,45 @@ public sealed class OwnedSourceExcerpt
     public int MarkedLine { get; }
     public bool IsExecution { get; }
     public bool HasClippedLines { get; }
+    public bool IsFullSource { get; private init; }
     public int? MarkedColumn { get; }
     internal int? ExcerptColumn { get; }
     internal bool IsHistorical { get; private init; }
 
     internal OwnedSourceExcerpt AsHistorical() =>
         new(Text, FirstLine, MarkedLine, false, HasClippedLines, MarkedColumn, ExcerptColumn) { IsHistorical = true };
+
+    internal static OwnedSourceExcerpt? FromFullCapture(string source, int markedLine, bool isExecution, int markedColumn,
+        CancellationToken token)
+    {
+        if (source.Length is 0 or > OwnedDebuggerSourceCapture.CharacterLimit || markedLine < 1)
+        {
+            return null;
+        }
+
+        var rest = source.AsSpan();
+        int? column = null;
+        for (var line = 1; ; ++line)
+        {
+            token.ThrowIfCancellationRequested();
+            var end = rest.IndexOfAny('\r', '\n');
+            var content = end < 0 ? rest : rest[..end];
+            if (line > FullSourceLineLimit || content.Length > FullSourceLineLengthLimit)
+            {
+                return null;
+            }
+            if (line == markedLine && markedColumn > 0 && markedColumn - 1 <= content.Length &&
+                !SplitsSurrogatePair(content, markedColumn - 1))
+            {
+                column = markedColumn;
+            }
+            if (end < 0)
+            {
+                return markedLine <= line ? new(source, 1, markedLine, isExecution, false, column, column) { IsFullSource = true } : null;
+            }
+            rest = rest[(end + (rest[end..].StartsWith("\r\n", StringComparison.Ordinal) ? 2 : 1))..];
+        }
+    }
 
     internal static OwnedSourceExcerpt? FromCapture(string? source, int targetLine, bool isExecution, int targetColumn = 0)
     {

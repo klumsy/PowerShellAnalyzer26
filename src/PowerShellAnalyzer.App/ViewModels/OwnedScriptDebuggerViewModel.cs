@@ -69,6 +69,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             OnPropertyChanged(nameof(IsInspectingCaller));
             OnPropertyChanged(nameof(CanGoToExecutionFrame));
             OnPropertyChanged(nameof(CanRunToCapturedCursor));
+            OnPropertyChanged(nameof(CanToggleCapturedSource));
+            OnPropertyChanged(nameof(CapturedSourceAction));
+            OnPropertyChanged(nameof(IsFullCapturedSource));
             OnPropertyChanged(nameof(Locals));
             OnPropertyChanged(nameof(LocalsHeading));
             OnPropertyChanged(nameof(ImmediateScope));
@@ -283,7 +286,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     internal Task RunToCapturedCursorAsync(OwnedSourceExcerpt excerpt, RunToCursorPosition position)
     {
         if (!CanResume || _invocation is not { } invocation || CursorFrame is not { } frame ||
-            !ReferenceEquals(frame.Excerpt, excerpt))
+            !ReferenceEquals(SourceExcerpt, excerpt))
         {
             return Task.CompletedTask;
         }
@@ -593,7 +596,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         var previousLocals = Locals;
         _selectedFrame = selection;
         var frame = selection ?? ActiveFrame;
-        SourceExcerpt = frame?.Excerpt;
+        BindCapturedSource(frame);
         Locals = frame?.Locals ?? _activeLocals;
         ProjectVisibleLocals(preserveSelection: ReferenceEquals(previousLocals, Locals));
     }
@@ -634,7 +637,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         Locals = _activeLocals = [];
         ProjectVisibleLocals(preserveSelection: false);
         Location = "No verified stop";
-        SourceExcerpt = null;
+        BindCapturedSource(null);
         RefreshWatchFrame();
     }
 

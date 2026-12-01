@@ -18,6 +18,9 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
     Task<RunToCursorResult> RunToCursorAsync(long stopId, int frameIndex, RunToCursorPosition position,
         CancellationToken cancellationToken) => Task.FromResult(RunToCursorResult.StopChanged);
 
+    Task<OwnedDebuggerSourceCapture?> ReadCapturedSourceAsync(long stopId, int frameIndex, CancellationToken cancellationToken) =>
+        Task.FromResult<OwnedDebuggerSourceCapture?>(null);
+
     Task<bool> TryPauseAsync() => Task.FromResult(false);
 
     Task<bool> TryStopRunningAsync() => Task.FromResult(false);

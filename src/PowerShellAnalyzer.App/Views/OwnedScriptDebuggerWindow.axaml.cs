@@ -47,6 +47,7 @@ public partial class OwnedScriptDebuggerWindow : Window
 
     private void SetDebuggerOwner(OwnedScriptDebuggerViewModel? debugger)
     {
+        CloseCapturedLine(restoreFocus: false);
         if (_debuggerOwner is not null)
         {
             _debuggerOwner.PropertyChanged -= OnDebuggerStateChanged;
@@ -69,6 +70,11 @@ public partial class OwnedScriptDebuggerWindow : Window
         if (!ReferenceEquals(sender, _debuggerOwner))
         {
             return;
+        }
+
+        if (_capturedLineSource is { } source && !ReferenceEquals(source, _debuggerOwner?.SourceExcerpt))
+        {
+            CloseCapturedLine(restoreFocus: false);
         }
 
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(OwnedScriptDebuggerViewModel.PendingHostPrompt))
@@ -168,8 +174,24 @@ public partial class OwnedScriptDebuggerWindow : Window
 
     private void OnStopNavigationKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && OwnedDebugCapturedLinePanel.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            CloseCapturedLine(restoreFocus: true);
+            return;
+        }
+        if (e is { Key: Key.G, KeyModifiers: KeyModifiers.Control } &&
+            (OwnedDebugSource.IsKeyboardFocusWithin || OwnedDebugCapturedLinePanel.IsKeyboardFocusWithin) &&
+            _debuggerOwner?.SourceExcerpt is { IsFullSource: true } source &&
+            ReferenceEquals(OwnedDebugSource.Excerpt, source))
+        {
+            e.Handled = true;
+            ShowCapturedLine(source);
+            return;
+        }
         if (e is { Key: Key.Home, KeyModifiers: KeyModifiers.Alt })
         {
+            CloseCapturedLine(restoreFocus: false);
             e.Handled = GoToExecution();
         }
     }
@@ -188,7 +210,7 @@ public partial class OwnedScriptDebuggerWindow : Window
             {
                 OwnedDebugFrames.ScrollIntoView(frame, column: null);
             }
-            if (frame.Excerpt is not null && ReferenceEquals(OwnedDebugSource.Excerpt, frame.Excerpt) &&
+            if (debugger.SourceExcerpt is { } source && ReferenceEquals(OwnedDebugSource.Excerpt, source) &&
                 OwnedDebugSource.TextArea.Focus(NavigationMethod.Tab))
             {
                 OwnedDebugSource.RevealMarkedLocation(moveCaret: true);
@@ -281,6 +303,50 @@ public partial class OwnedScriptDebuggerWindow : Window
         await ((DataContext as OwnedScriptDebuggerViewModel)?.RestartAsync() ?? Task.CompletedTask);
 
     private async void OnRunToCursorClick(object? sender, RoutedEventArgs e) => await RunToCapturedCursorAsync();
+
+    private async void OnToggleCapturedSourceClick(object? sender, RoutedEventArgs e)
+    {
+        if (_debuggerOwner is not { CanToggleCapturedSource: true } owner)
+        {
+            return;
+        }
+
+        var previous = OwnedDebugSource.Excerpt;
+        var caret = OwnedDebugSource.GetCapturedCaretPosition();
+        OwnedDebugSource.TextArea.Caret.PositionChanged += TrackCaret;
+        OwnedSourceExcerpt? source;
+        try
+        {
+            source = await owner.ToggleCapturedSourceAsync();
+        }
+        finally
+        {
+            OwnedDebugSource.TextArea.Caret.PositionChanged -= TrackCaret;
+        }
+        if (source is null || !IsVisible ||
+            !ReferenceEquals(_debuggerOwner, owner) || !ReferenceEquals(OwnedDebugSource.Excerpt, source))
+        {
+            return;
+        }
+
+        var focus = FocusManager?.GetFocusedElement();
+        if (ReferenceEquals(focus, OwnedDebugSourceToggle) || focus is null or TopLevel || OwnedDebugSource.IsKeyboardFocusWithin)
+        {
+            OwnedDebugSource.TextArea.Focus(NavigationMethod.Tab);
+        }
+        if (caret is { } position)
+        {
+            OwnedDebugSource.RestoreCapturedCaret(position);
+        }
+
+        void TrackCaret(object? sender, EventArgs args)
+        {
+            if (ReferenceEquals(OwnedDebugSource.Excerpt, previous))
+            {
+                caret = OwnedDebugSource.GetCapturedCaretPosition();
+            }
+        }
+    }
 
     private Task RunToCapturedCursorAsync() => _debuggerOwner is { CanRunToCapturedCursor: true } owner &&
         OwnedDebugSource.Excerpt is { } excerpt && OwnedDebugSource.GetCapturedCaretPosition() is { } position

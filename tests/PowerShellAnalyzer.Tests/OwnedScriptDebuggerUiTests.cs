@@ -1894,6 +1894,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
         public Func<long, Guid, Task<bool>>? InterruptWatch { get; init; }
         public Func<long, int, string, int, CancellationToken, Task<IReadOnlyList<CompletionItem>>>? CompleteImmediate { get; init; }
         public Func<long, int, string, int, CancellationToken, Task<CommandSignatureHelp?>>? ImmediateSignature { get; init; }
+        public Func<long, int, CancellationToken, Task<OwnedDebuggerSourceCapture?>>? CapturedSource { get; init; }
 
         public Task<IOwnedScriptDebugInvocation> LaunchAsync(string path, string source, IReadOnlyList<OwnedScriptBreakpoint> breakpoints,
             CancellationToken ownerCancellation)
@@ -1943,6 +1944,9 @@ public sealed partial class OwnedScriptDebuggerUiTests
         public Task<CommandSignatureHelp?> GetConsoleSignatureAsync(long stopId, int frameIndex, string draft, int caret,
             CancellationToken cancellationToken) => ImmediateSignature?.Invoke(stopId, frameIndex, draft, caret, cancellationToken) ??
             Task.FromResult<CommandSignatureHelp?>(null);
+
+        public Task<OwnedDebuggerSourceCapture?> ReadCapturedSourceAsync(long stopId, int frameIndex, CancellationToken cancellationToken) =>
+            CapturedSource?.Invoke(stopId, frameIndex, cancellationToken) ?? Task.FromResult<OwnedDebuggerSourceCapture?>(null);
 
         public void SendStop(long id, string path) =>
             SendStop(new DebugStopInfo(path, 1, 1, "Script", "Script", 0, [], [], []) { StopId = id });

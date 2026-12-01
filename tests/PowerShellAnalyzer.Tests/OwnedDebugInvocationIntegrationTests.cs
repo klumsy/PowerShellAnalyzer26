@@ -30,6 +30,11 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var paused = await ReadStopAsync(events, token);
         Assert.Equal(child, paused.ScriptPath);
         var caller = Assert.Single(paused.CallStack, frame => frame.ScriptPath == script.Path && !frame.IsHostInfrastructure);
+        Assert.Equal(script.Text, session.ReadOwnedCapturedSource(lease, paused.StopId, caller.Index, token)?.Text);
+        Assert.Equal("'child before'\n'child after'\n",
+            session.ReadOwnedCapturedSource(lease, paused.StopId, paused.ActiveFrameIndex, token)?.Text);
+        Assert.Null(session.ReadOwnedCapturedSource(lease, entry.StopId, caller.Index, token));
+        Assert.Null(session.ReadOwnedCapturedSource(lease, paused.StopId, 999, token));
         var target = new RunToCursorPosition(3, 2);
         Assert.Equal(RunToCursorResult.StopChanged, await session.RunToOwnedCursorAsync(lease, entry.StopId, caller.Index, target, token));
         Assert.Equal(RunToCursorResult.SourceChanged, await session.RunToOwnedCursorAsync(lease, paused.StopId, 999, target, token));
@@ -39,6 +44,7 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.Equal(RunToCursorResult.Started, await session.RunToOwnedCursorAsync(lease, paused.StopId, caller.Index, target, token));
 
         var landed = await ReadStopAsync(events, token);
+        Assert.Null(session.ReadOwnedCapturedSource(lease, paused.StopId, caller.Index, token));
         Assert.Equal((script.Path, interrupt ? 2 : 3, 1), (landed.ScriptPath, landed.Line, landed.Column));
         Assert.Equal(!interrupt, landed.WasRunToCursor);
         Assert.Equal(interrupt, landed.WasOwnedScriptBreakpoint);

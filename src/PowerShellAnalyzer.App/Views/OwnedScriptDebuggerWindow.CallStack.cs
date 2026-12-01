@@ -159,14 +159,15 @@ public partial class OwnedScriptDebuggerWindow
 
     private bool ShowFrameSource(OwnedScriptDebuggerViewModel owner, OwnedScriptDebuggerViewModel.Frame frame)
     {
-        if (frame.Excerpt is not { } excerpt || !ReferenceEquals(_debuggerOwner, owner) || !owner.OwnsCapturedFrame(frame))
+        if (frame.Excerpt is null || !ReferenceEquals(_debuggerOwner, owner) || !owner.OwnsCapturedFrame(frame))
         {
             return false;
         }
 
         owner.SelectedFrame = frame;
         if (ReferenceEquals(owner.SelectedFrame, frame) && owner.OwnsCapturedFrame(frame) &&
-            ReferenceEquals(OwnedDebugSource.Excerpt, excerpt) && OwnedDebugSource.TextArea.Focus(NavigationMethod.Tab))
+            owner.SourceExcerpt is { } source && ReferenceEquals(OwnedDebugSource.Excerpt, source) &&
+            OwnedDebugSource.TextArea.Focus(NavigationMethod.Tab))
         {
             OwnedDebugSource.RevealMarkedLocation(moveCaret: true);
         }
