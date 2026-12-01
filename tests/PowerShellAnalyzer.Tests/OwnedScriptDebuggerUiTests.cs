@@ -923,7 +923,8 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Equal(6, source.Excerpt.FirstLine);
         Assert.Equal(8, source.Excerpt.MarkedLine);
         Assert.Equal(callerStatement, source.Document.GetText(source.Document.GetLineByNumber(3)));
-        Assert.Equal($"Execution: {location}", execution.Text);
+        Assert.Equal(location, execution.Text);
+        Assert.Equal($"Execution: {location}", Avalonia.Automation.AutomationProperties.GetName(execution));
         Assert.Equal($"Caller: {Path.GetFileName(files.Path)}:8", inspection.Text);
         Assert.True(inspection.IsEffectivelyVisible);
         Assert.Equal(stopped, debugger.StopId);

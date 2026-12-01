@@ -13,6 +13,7 @@ using AvaloniaEdit.Editing;
 using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -77,6 +78,20 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
     {
         get => GetValue(ExcerptProperty);
         set => SetValue(ExcerptProperty, value);
+    }
+
+    internal RunToCursorPosition? GetCapturedCaretPosition()
+    {
+        if (Excerpt is not { IsHistorical: false } excerpt)
+        {
+            return null;
+        }
+
+        var location = Document.GetLocation(CaretOffset);
+        var line = excerpt.FirstLine + location.Line - 1;
+        var clippedPrefix = line == excerpt.MarkedLine && excerpt.MarkedColumn is { } original &&
+            excerpt.ExcerptColumn is { } shown ? original - shown : 0;
+        return new(line, location.Column + clippedPrefix);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

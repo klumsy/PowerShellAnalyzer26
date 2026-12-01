@@ -11,6 +11,74 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnedRunToCursorTargetsCapturedCallerAndRetiresAtAnEarlierStop(bool interrupt)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("& \"$PSScriptRoot/child.ps1\"\n$reading = 1\n$reading += 20\n$reading\n");
+        var child = Path.Combine(Path.GetDirectoryName(script.Path)!, "child.ps1");
+        await File.WriteAllTextAsync(child, "'child before'\n'child after'\n", token);
+        await using var session = new PowerShellSession("owned-run-to-caller");
+        var invocation = interrupt ? Prepare(session, script, new(2)) : Prepare(session, script);
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.StepInto));
+        var paused = await ReadStopAsync(events, token);
+        Assert.Equal(child, paused.ScriptPath);
+        var caller = Assert.Single(paused.CallStack, frame => frame.ScriptPath == script.Path && !frame.IsHostInfrastructure);
+        var target = new RunToCursorPosition(3, 2);
+        Assert.Equal(RunToCursorResult.StopChanged, await session.RunToOwnedCursorAsync(lease, entry.StopId, caller.Index, target, token));
+        Assert.Equal(RunToCursorResult.SourceChanged, await session.RunToOwnedCursorAsync(lease, paused.StopId, 999, target, token));
+        Assert.Equal(RunToCursorResult.NotExecutable, await session.RunToOwnedCursorAsync(lease, paused.StopId,
+            paused.ActiveFrameIndex, new(paused.Line, paused.Column), token));
+        Assert.Equal(RunToCursorResult.StopChanged, await session.RunToCursorAsync(new(paused.StopId, script.Path, script.Text, 3), token));
+        Assert.Equal(RunToCursorResult.Started, await session.RunToOwnedCursorAsync(lease, paused.StopId, caller.Index, target, token));
+
+        var landed = await ReadStopAsync(events, token);
+        Assert.Equal((script.Path, interrupt ? 2 : 3, 1), (landed.ScriptPath, landed.Line, landed.Column));
+        Assert.Equal(!interrupt, landed.WasRunToCursor);
+        Assert.Equal(interrupt, landed.WasOwnedScriptBreakpoint);
+        Assert.Equal(interrupt ? 1 : 0, landed.Breakpoints.Count);
+        Assert.True(lease.TryResume(landed.StopId, DebugResumeActionKind.Continue));
+        var completed = await FinishAsync(events, token);
+        Assert.Empty(completed.Errors);
+        Assert.Equal(new object[] { "child before", "child after", 21 }, completed.OutputObjects);
+        Assert.Empty(session.GetBreakpointSnapshot());
+    }
+
+    [Fact]
+    public async Task OwnedRunToCursorDoesNotStopOnReplacementSourceAtTheSamePath()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("& \"$PSScriptRoot/child.ps1\"\n'root completed'\n");
+        var child = Path.Combine(Path.GetDirectoryName(script.Path)!, "child.ps1");
+        await File.WriteAllTextAsync(child, """
+            [IO.File]::WriteAllText($PSCommandPath, "'replacement first'`n'replacement second'`n'replacement at target'")
+            & $PSCommandPath; return
+            'original target was not taken'
+            """, token);
+        await using var session = new PowerShellSession("owned-run-to-replaced-child");
+        var invocation = Prepare(session, script);
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.StepInto));
+        var paused = await ReadStopAsync(events, token);
+        Assert.Equal(child, paused.ScriptPath);
+        Assert.Equal(RunToCursorResult.Started, await session.RunToOwnedCursorAsync(lease, paused.StopId,
+            paused.ActiveFrameIndex, new(3, 1), token));
+
+        var completed = await FinishAsync(events, token);
+        Assert.Empty(completed.Errors);
+        Assert.Equal(new object[] { "replacement first", "replacement second", "replacement at target", "root completed" }, completed.OutputObjects);
+        Assert.Empty(session.GetBreakpointSnapshot());
+    }
+
     [Fact]
     public async Task OwnedImmediateSignaturesUseLoadedCommandsAndExactStoredCallerReceivers()
     {

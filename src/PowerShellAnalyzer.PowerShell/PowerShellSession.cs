@@ -1582,6 +1582,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
             if (ownedInvocation is not null && (!isLocal || !OwnsBoundInvocation(ownedInvocation, pipeline) || ownedInvocation.StopChosen ||
                 ownedInvocation.Lease is not { Completion.IsCompleted: false }))
             {
+                if (isLocal && OwnsBoundInvocation(ownedInvocation, pipeline) && _runToCursorBreakpoint is { } retired &&
+                    eventArgs.Breakpoints.Any(point => point.Id == retired.Id))
+                {
+                    ClearRunToCursorBreakpoint();
+                }
                 eventArgs.ResumeAction = DebuggerResumeAction.Continue;
                 return;
             }
@@ -1657,6 +1662,29 @@ public sealed partial class PowerShellSession : IPowerShellSession
             SameCursorSourcePath(eventArgs.InvocationInfo.ScriptName, cursor.Script) &&
             eventArgs.Breakpoints.Any(breakpoint => breakpoint.Id == cursor.Id);
         ClearRunToCursorBreakpoint();
+        if (ownedInvocation is not null && cursor is not null)
+        {
+            reachedCursor = reachedCursor && OwnedDebuggerNativeContext.GetSequencePoint(eventArgs.InvocationInfo) is { } hit &&
+                SameCursorSourcePath(hit.File, cursor.Script) && (hit.StartLineNumber, hit.StartColumnNumber) == (cursor.Line, cursor.Column) &&
+                string.Equals(hit.StartScriptPosition.GetFullScript(), requestedCursor!.SourceText, StringComparison.Ordinal);
+            if (!reachedCursor && eventArgs.Breakpoints.Count == 1 && eventArgs.Breakpoints[0].Id == cursor.Id)
+            {
+                // A reloaded file can match the native breakpoint but must not advance the Locals baseline.
+                lock (_debugSync)
+                {
+                    if (ReferenceEquals(_pipelineStopRequested, pipeline) || entry?.TryApplyRequestedStop(eventArgs) == true)
+                    {
+                        eventArgs.ResumeAction = DebuggerResumeAction.Stop;
+                        _wasStoppedInDebugger = true;
+                    }
+                    else
+                    {
+                        eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                    }
+                }
+                return;
+            }
+        }
         // A default can step into a real frame before the next default's frameless sequence point.
         var parameterStop = ownedInvocation is not null ? TryBuildOwnedParameterDefaultStop(ownedInvocation, eventArgs) : null;
         var steppedTrace = ownedInvocation is not null && parameterStop is null
@@ -1668,7 +1696,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         if (reachedCursor)
         {
             var runningSource = stopInfo.CallStack.FirstOrDefault(frame => frame.Index == stopInfo.ActiveFrameIndex)?.DataTips?.SourceText;
-            stopInfo = stopInfo with { WasRunToCursor = string.Equals(runningSource, requestedCursor!.SourceText, StringComparison.Ordinal) };
+            stopInfo = stopInfo with { WasRunToCursor = ownedInvocation is not null ||
+                string.Equals(runningSource, requestedCursor!.SourceText, StringComparison.Ordinal) };
         }
         var resumeSource = new TaskCompletionSource<DebugResumeActionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
         var attachedCallbackExit = attachedDebugger is null ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -17,6 +17,7 @@
     <StreamGeometry x:Key="OwnedDebugOutIcon">M6,0 L10,4 H7 V9 H5 V4 H2 Z M4,11 H8 V12 H4 Z</StreamGeometry>
     <StreamGeometry x:Key="OwnedDebugStopIcon">M1,1 H11 V11 H1 Z</StreamGeometry>
     <StreamGeometry x:Key="OwnedDebugRestartIcon">M10,1 V5.5 H5.5 L7.3,3.7 A3.4,3.4 0 1 0 9.5,7 H11.2 A5.2,5.2 0 1 1 8.6,2.4 Z</StreamGeometry>
+    <StreamGeometry x:Key="OwnedDebugRunToCursorIcon">M1,2 L7,6 1,10 Z M8,1 H11 V2.5 H9.75 V9.5 H11 V11 H8 V9.5 H8.5 V2.5 H8 Z</StreamGeometry>
     <Flyout x:Key="OwnedDebugLocalValueFlyout" Placement="TopEdgeAlignedRight">
       <StackPanel x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Width="320" Spacing="4">
         <TextBlock Text="Captured Local Value" FontSize="14" FontWeight="SemiBold"/>
@@ -238,15 +239,30 @@
       <Grid RowDefinitions="*,1.3*" RowSpacing="8">
         <Border Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
-            <StackPanel Margin="8,4" Spacing="2">
-              <TextBlock x:Name="OwnedDebugExecutionLocation" Text="{Binding Location, StringFormat='Execution: {0}'}"
-                         Classes="owned-label" ToolTip.Tip="{Binding Location}"/>
-              <TextBlock x:Name="OwnedDebugInspectedLocation" Text="{Binding InspectedLocation}"
-                         IsVisible="{Binding IsInspectingCaller}" Foreground="#86DBD0"
-                         TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding InspectedLocation}"/>
-              <TextBlock Text="Long lines clipped in this excerpt" Foreground="#A2B5CC"
-                         IsVisible="{Binding SourceExcerpt.HasClippedLines, FallbackValue=False}"/>
-            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto" Margin="8,4" ColumnSpacing="4">
+              <StackPanel Spacing="2">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="3">
+                  <TextBlock Text="Execution:" Classes="owned-label" AutomationProperties.AccessibilityView="Raw"/>
+                  <TextBlock Grid.Column="1" x:Name="OwnedDebugExecutionLocation" Text="{Binding Location}" Classes="owned-label"
+                             AutomationProperties.Name="{Binding Location, StringFormat='Execution: {0}'}"
+                             TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Location}"/>
+                </Grid>
+                <TextBlock x:Name="OwnedDebugInspectedLocation" Text="{Binding InspectedLocation}"
+                           IsVisible="{Binding IsInspectingCaller}" Foreground="#86DBD0"
+                           TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding InspectedLocation}"/>
+                <TextBlock Text="Long lines clipped in this excerpt" Foreground="#A2B5CC" TextTrimming="CharacterEllipsis"
+                           IsVisible="{Binding SourceExcerpt.HasClippedLines, FallbackValue=False}"/>
+              </StackPanel>
+              <Button Grid.Column="1" x:Name="OwnedDebugRunToCursor" Classes="workbench toolbar" MinHeight="20"
+                      Padding="5,1" VerticalAlignment="Top" IsVisible="{Binding !!SourceExcerpt}"
+                      IsEnabled="{Binding CanRunToCapturedCursor}" AutomationProperties.Name="Run to Cursor"
+                      ToolTip.Tip="Continue to the selected captured statement (Ctrl+F10 in source)" Click="OnRunToCursorClick">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <PathIcon Classes="owned-action" Data="{StaticResource OwnedDebugRunToCursorIcon}"/>
+                  <TextBlock Text="Run to Cursor" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+            </Grid>
             <Grid Grid.Row="1" Background="#0C131D" ClipToBounds="True">
               <views:OwnedCapturedSourceEditor x:Name="OwnedDebugSource" Excerpt="{Binding SourceExcerpt}"
                      FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" FontSize="11.5"

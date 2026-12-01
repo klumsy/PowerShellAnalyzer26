@@ -10,6 +10,90 @@ public sealed partial class PowerShellSession
     private RunToCursorRequest? _armedRunToCursor;
     private bool _installingRunToCursorBreakpoint;
 
+    internal async Task<RunToCursorResult> RunToOwnedCursorAsync(OwnedDebugLease lease, long stopId, int frameIndex,
+        RunToCursorPosition position, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string path;
+        string source;
+        bool isExecutionSource;
+        (int Line, int Column) current;
+        lock (_debugSync)
+        {
+            if (!CanApply() || _completionDebugStop is not { } stop)
+            {
+                return RunToCursorResult.StopChanged;
+            }
+
+            if (stop.CallStack.FirstOrDefault(frame => frame.Index == frameIndex && !frame.IsHostInfrastructure) is not
+                { ScriptPath: { Length: > 0 } capturedPath, DataTips.SourceText: { Length: > 0 } capturedSource } ||
+                !Path.IsPathFullyQualified(capturedPath))
+            {
+                return RunToCursorResult.SourceChanged;
+            }
+
+            isExecutionSource = SameCursorSourcePath(stop.ScriptPath, capturedPath);
+            if (stop.CallStack.Any(frame => !frame.IsHostInfrastructure &&
+                SameCursorSourcePath(frame.ScriptPath, capturedPath) &&
+                !string.Equals(frame.DataTips?.SourceText, capturedSource, StringComparison.Ordinal)))
+            {
+                return RunToCursorResult.SourceChanged;
+            }
+
+            (path, source, current) = (capturedPath, capturedSource, (stop.Line, stop.Column));
+        }
+
+        var column = await Task.Run(() => ResolveRunToCursorColumn(source, position.Line, position.Column), token)
+            .ConfigureAwait(false);
+        if (column is null || isExecutionSource && (position.Line, column.Value) == current)
+        {
+            return RunToCursorResult.NotExecutable;
+        }
+
+        DebuggerRequest<RunToCursorResult> work;
+        lock (_debugSync)
+        {
+            if (!CanApply())
+            {
+                return RunToCursorResult.StopChanged;
+            }
+
+            work = new(InstallAndResume, token, static () => RunToCursorResult.StopChanged);
+            _debugCommandQueue.Enqueue(work);
+        }
+
+        return await work.Completion.Task.ConfigureAwait(false);
+
+        bool CanApply() => stopId > 0 && OwnsRunningInvocation(lease) && !lease.Invocation.PauseArming &&
+            !lease.Invocation.HasPausedEvaluation && _attachedStopDebugger is null &&
+            _completionDebugStop is { IsAttachedRunspace: false } stop && stop.StopId == stopId &&
+            _debugResumeSource?.Task.IsCompleted == false;
+
+        RunToCursorResult InstallAndResume()
+        {
+            lock (_debugSync)
+            {
+                if (token.IsCancellationRequested || !CanApply())
+                {
+                    return RunToCursorResult.StopChanged;
+                }
+
+                if (!TryInstallRunToCursorBreakpoint(new(stopId, path, source, position.Line, column.Value)))
+                {
+                    return RunToCursorResult.BreakpointUnavailable;
+                }
+
+                if (!token.IsCancellationRequested && TryResumeOwnedDebugStop(lease, stopId, DebugResumeActionKind.Continue))
+                {
+                    return RunToCursorResult.Started;
+                }
+
+                ClearRunToCursorBreakpoint();
+                return RunToCursorResult.StopChanged;
+            }
+        }
+    }
+
     public async Task<RunToCursorResult> RunToCursorAsync(RunToCursorRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);

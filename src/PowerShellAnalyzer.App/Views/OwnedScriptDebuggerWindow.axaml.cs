@@ -280,6 +280,12 @@ public partial class OwnedScriptDebuggerWindow : Window
     private async void OnRestartClick(object? sender, RoutedEventArgs e) =>
         await ((DataContext as OwnedScriptDebuggerViewModel)?.RestartAsync() ?? Task.CompletedTask);
 
+    private async void OnRunToCursorClick(object? sender, RoutedEventArgs e) => await RunToCapturedCursorAsync();
+
+    private Task RunToCapturedCursorAsync() => _debuggerOwner is { CanRunToCapturedCursor: true } owner &&
+        OwnedDebugSource.Excerpt is { } excerpt && OwnedDebugSource.GetCapturedCaretPosition() is { } position
+            ? owner.RunToCapturedCursorAsync(excerpt, position) : Task.CompletedTask;
+
     private async void OnExecutionControlKeyDown(object? sender, KeyEventArgs e)
     {
         if (!IsVisible || _debuggerOwner is not { IsReviewingConditions: false, PendingHostPrompt: null } debugger)
@@ -318,6 +324,13 @@ public partial class OwnedScriptDebuggerWindow : Window
         {
             e.Handled = true;
             await debugger.RestartAsync();
+            return;
+        }
+
+        if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Control } && OwnedDebugSource.TextArea.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            await RunToCapturedCursorAsync();
             return;
         }
 

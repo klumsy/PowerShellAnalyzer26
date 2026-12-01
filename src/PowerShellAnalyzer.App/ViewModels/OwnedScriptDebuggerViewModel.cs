@@ -68,6 +68,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             OnPropertyChanged(nameof(InspectedLocation));
             OnPropertyChanged(nameof(IsInspectingCaller));
             OnPropertyChanged(nameof(CanGoToExecutionFrame));
+            OnPropertyChanged(nameof(CanRunToCapturedCursor));
             OnPropertyChanged(nameof(Locals));
             OnPropertyChanged(nameof(LocalsHeading));
             OnPropertyChanged(nameof(ImmediateScope));
@@ -274,6 +275,31 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         ? RunActionAsync(() => invocation.TryResumeAsync(id, action), id, action, detach: false)
         : Task.CompletedTask;
 
+    private Frame? CursorFrame => (SelectedFrame ?? ActiveFrame) is
+        { SourcePath.Length: > 0, Excerpt: { IsHistorical: false } } frame && frame.StopId == StopId ? frame : null;
+
+    public bool CanRunToCapturedCursor => CanResume && CursorFrame is not null;
+
+    internal Task RunToCapturedCursorAsync(OwnedSourceExcerpt excerpt, RunToCursorPosition position)
+    {
+        if (!CanResume || _invocation is not { } invocation || CursorFrame is not { } frame ||
+            !ReferenceEquals(frame.Excerpt, excerpt))
+        {
+            return Task.CompletedTask;
+        }
+
+        var result = RunToCursorResult.StopChanged;
+        return RunActionAsync(async () => (result = await invocation.RunToCursorAsync(frame.StopId, frame.Index, position,
+            _shutdown.Token)) == RunToCursorResult.Started, frame.StopId, DebugResumeActionKind.Continue, detach: false,
+            rejection: () => result switch
+            {
+                RunToCursorResult.NotExecutable => "Place the caret on a different executable statement in captured source.",
+                RunToCursorResult.SourceChanged => "The selected frame does not have a verified source for this target.",
+                RunToCursorResult.BreakpointUnavailable => "PowerShell could not bind a temporary breakpoint at the cursor.",
+                _ => "The invocation or stop changed before Run to Cursor. Nothing was applied."
+            });
+    }
+
     internal Task StopAsync() => CanResume ? ResumeAsync(DebugResumeActionKind.Stop)
         : CanStop && _invocation is { } invocation
             ? RunActionAsync(invocation.TryStopRunningAsync, expectedStop: null, DebugResumeActionKind.Stop, detach: false)
@@ -339,7 +365,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             : Task.CompletedTask;
     }
 
-    private async Task<bool> RunActionAsync(Func<Task<bool>> apply, long? expectedStop, DebugResumeActionKind? action, bool detach)
+    private async Task<bool> RunActionAsync(Func<Task<bool>> apply, long? expectedStop, DebugResumeActionKind? action,
+        bool detach, Func<string>? rejection = null)
     {
         var invocation = _invocation;
         _actionPending = true;
@@ -356,8 +383,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             {
                 if (StopId == expectedStop)
                 {
-                    _notice = detach ? "The invocation changed or a debugger step or condition is in flight. Nothing was applied."
-                        : "The invocation or stop changed before the request. Nothing was applied.";
+                    _notice = rejection?.Invoke() ?? (detach ? "The invocation changed or a debugger step or condition is in flight. Nothing was applied."
+                        : "The invocation or stop changed before the request. Nothing was applied.");
                 }
             }
             else if (detach)
@@ -522,6 +549,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) : null;
         var rule = DescribeHitRule(hit?.HitFilter);
         return new CapturedStop(stop.StopId, location, frames, locals, stop.WasOwnedScriptBreakpoint, stop.WasPauseRequested,
+            stop.WasRunToCursor,
             rule is null ? null : $"hit {hit!.HitCount}, rule: {rule}");
     }
 
@@ -551,11 +579,12 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         Frames = stop.Frames;
         _activeLocals = stop.Locals;
         DisplayFrame(ActiveFrame);
-        var reason = stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint"
+        var reason = stop.WasRunToCursor ? "Run to Cursor target reached" : stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint"
             : stop.WasPauseRequested ? "Pause requested" : "Verified stop";
         var rule = stop.HitDetail is { } detail ? $" ({detail})" : string.Empty;
         RecordStop(stop, reason + rule, timestamp);
-        SetPhase(Phase.Paused, "Paused", $"{reason} {stop.StopId}{rule}. Locals are captured values, not live evaluations.");
+        var headline = stop.WasRunToCursor ? reason : $"{reason} {stop.StopId}";
+        SetPhase(Phase.Paused, "Paused", $"{headline}{rule}. Locals are captured values, not live evaluations.");
         RefreshWatchFrame();
     }
 
@@ -715,7 +744,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     }
     private sealed record CapturedStop(
         long StopId, string Location, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
-        bool WasOwnedScriptBreakpoint, bool WasPauseRequested, string? HitDetail);
+        bool WasOwnedScriptBreakpoint, bool WasPauseRequested, bool WasRunToCursor, string? HitDetail);
     public sealed record BreakpointCapture(IReadOnlyList<OwnedScriptBreakpoint> Breakpoints, Func<CancellationToken, Task<bool>> IsCurrent);
     private enum Phase { Ready, Reviewing, Starting, Paused, Running, Detached, Stopping, Finished }
 }

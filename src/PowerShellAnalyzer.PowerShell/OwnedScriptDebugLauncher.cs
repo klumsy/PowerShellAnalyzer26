@@ -43,6 +43,9 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
         public Task<bool> TryResumeAsync(long stopId, DebugResumeActionKind action) =>
             Task.Run(() => lease.TryResume(stopId, action));
 
+        public Task<RunToCursorResult> RunToCursorAsync(long stopId, int frameIndex, RunToCursorPosition position,
+            CancellationToken cancellationToken) => session.RunToOwnedCursorAsync(lease, stopId, frameIndex, position, cancellationToken);
+
         public Task<bool> TryPauseAsync() => lease.TryPauseAsync();
 
         public Task<bool> TryStopRunningAsync() => lease.TryStopRunningAsync();
