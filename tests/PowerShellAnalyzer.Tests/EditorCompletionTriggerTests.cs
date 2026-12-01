@@ -5,6 +5,33 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class EditorCompletionTriggerTests
 {
     [Theory]
+    [InlineData("$map[^", true)]
+    [InlineData("${station data}[^] | Out-Null # keep", true)]
+    [InlineData("Write-Output $script:map[^ ]", true)]
+    [InlineData("$value = $map[^]", true)]
+    [InlineData("$map[^'existing']", false)]
+    [InlineData("$map[^ 1]", false)]
+    [InlineData("$map[^, 1]", false)]
+    [InlineData("$map [^]", false)]
+    [InlineData("$map.Property[^]", false)]
+    [InlineData("$map['nested'][^]", false)]
+    [InlineData("(Get-Map)[^]", false)]
+    [InlineData("${map}?[^]", false)]
+    [InlineData("$env:PATH[^]", false)]
+    [InlineData("[System.Collections.Generic.List[^]]", false)]
+    [InlineData("Write-Output '$map[^]'", false)]
+    [InlineData("Write-Output \"$($map[^])\"", false)]
+    [InlineData("# $map[^]", false)]
+    [InlineData("using module './not-loaded.psm1'\n$map[^]", false)]
+    [InlineData("#requires -Modules NotLoaded\n$map[^]", false)]
+    public void OpeningBracketOffersOnlyAnEmptyDirectVariableIndex(string marked, bool expected)
+    {
+        var caret = marked.IndexOf('^');
+        Assert.True(EditorCompletionTrigger.IsCandidate(marked[caret - 1]));
+        Assert.Equal(expected, EditorCompletionTrigger.IsEligible(marked.Remove(caret, 1), caret));
+    }
+
+    [Theory]
     [InlineData("Get-Item -LiteralPath README.md, ./scripts/^, ./LICENSE # keep", true)]
     [InlineData("Get-Item -Path './first.txt','./files/^' | Out-Null", true)]
     [InlineData("Get-Item -Path:./first.txt,.\\files\\^ # keep", true)]

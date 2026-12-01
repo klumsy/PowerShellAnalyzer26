@@ -6,6 +6,8 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed class PowerShellScriptParseService : IScriptParseService
 {
+    public static bool OpensDirectIndexKeySlot(string source, int caret) => IndexKeyCompletion.OpensDirectSlot(source, caret);
+
     public static bool CanParseGuardedEditorSource(string source) =>
         // Requirements are not inert comments: the SDK can reparse their contents.
         !source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && CommandSignatureContext.CanParseWithoutDiscovery(source);

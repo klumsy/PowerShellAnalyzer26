@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.Editor;
 internal static class EditorCompletionTrigger
 {
     public static bool IsCandidate(char character) =>
-        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>' or ']';
+        char.IsLetterOrDigit(character) || character is '_' or '-' or '$' or '.' or ':' or ' ' or '/' or '\\' or '{' or ';' or ',' or '>' or '[' or ']';
 
     public static bool IsEligible(string text, int caret)
     {
@@ -17,6 +17,10 @@ internal static class EditorCompletionTrigger
         }
 
         var typed = text[typedOffset];
+        if (typed == '[')
+        {
+            return PowerShellScriptParseService.OpensDirectIndexKeySlot(text, caret);
+        }
         var possibleLoopLabel = typed == ' ' &&
             FollowsLoopControlKeyword(text.AsSpan(0, typedOffset));
         var firstSpaceAfterComma = typed == ' ' && typedOffset > 0 && text[typedOffset - 1] == ',';

@@ -799,6 +799,12 @@ public partial class DocumentEditorView : UserControl
                     item.ReplacementIndex == caret && item.ReplacementLength == 0 &&
                     item.CompletionText.StartsWith("::", StringComparison.Ordinal)).ToArray();
             }
+            else if (automatic && caret > 0 && text[caret - 1] == '[')
+            {
+                completions = completions.Where(item => item.Kind == CompletionKind.Property &&
+                    item.ReplacementIndex == caret && item.ReplacementLength == 0 &&
+                    item.CompletionText is { Length: >= 2 } key && key[0] == '\'' && key[^1] == '\'').ToArray();
+            }
             if (completions.Any(item => item.IsBlockedAtCaret(caret)))
             {
                 completions = completions.Where(item => !item.IsBlockedAtCaret(caret)).ToArray();
