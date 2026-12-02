@@ -464,12 +464,13 @@ public sealed class MainWindowUiTests
 
         runspace.CommandText = command;
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HtmlSurfaceVersion > 0);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HtmlDocumentContent.Contains("<table", StringComparison.OrdinalIgnoreCase));
         var firstVersion = runspace.HtmlSurfaceVersion;
 
         runspace.CommandText = command;
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HtmlSurfaceVersion > firstVersion);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HtmlSurfaceVersion > firstVersion &&
+            runspace.HtmlDocumentContent.Contains("<table", StringComparison.OrdinalIgnoreCase));
 
         Assert.Contains("<table", runspace.HtmlDocumentContent, StringComparison.OrdinalIgnoreCase);
     }

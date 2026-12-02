@@ -204,6 +204,16 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             await AssertRenderedHtmlAsync("Second runspace 17");
             _report["HtmlDom"] = new[] { "North relay 42", "Updated relay 43", "Second runspace 17" };
             _report["HtmlRunspaceRoundTrip"] = true;
+
+            Stage("Render one page from ConvertTo-Html's streamed output");
+            inputValue.SetValue("[pscustomobject]@{ Station = 'Native relay'; Reading = 58 } | ConvertTo-Html; 'outside the report'");
+            submit.Invoke();
+            await WaitUntilAsync(() => !alternate.IsBusy && alternate.HtmlDocumentContent.Contains("Native relay", StringComparison.Ordinal));
+            await AssertRenderedHtmlAsync("Native relay|58",
+                "Array.from(document.querySelectorAll('table tr:last-child td')).map(cell => cell.textContent).join('|')");
+            if (alternate.HtmlDocumentContent.Contains("outside the report", StringComparison.Ordinal))
+                throw new InvalidOperationException("A plain pipeline result replaced or contaminated the HTML report");
+            _report["StreamedHtmlTableRow"] = "Native relay | 58";
             _report["Status"] = "Passed";
             Stage("Complete");
             return 0;
@@ -220,7 +230,7 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
                 await AssertRenderedHtmlAsync(expected);
             }
 
-            async Task AssertRenderedHtmlAsync(string expected)
+            async Task AssertRenderedHtmlAsync(string expected, string script = HtmlDom)
             {
                 NativeWebView? native = null;
                 await WaitUntilAsync(() =>
@@ -233,7 +243,7 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
                 var timer = Stopwatch.StartNew();
                 while (timer.Elapsed < TimeSpan.FromSeconds(10))
                 {
-                    var content = await native!.InvokeScript(HtmlDom).WaitAsync(TimeSpan.FromSeconds(5));
+                    var content = await native!.InvokeScript(script).WaitAsync(TimeSpan.FromSeconds(5));
                     if (content?.Trim('"') == expected)
                     {
                         _report["WebView"] = native.TryGetPlatformHandle()?.HandleDescriptor ?? "Native view";

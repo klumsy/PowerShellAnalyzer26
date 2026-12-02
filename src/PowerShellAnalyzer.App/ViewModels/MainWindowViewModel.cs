@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Management.Automation;
 using System.Text;
 using System.Threading.Channels;
-using System.Xml;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
@@ -150,7 +149,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         OpenHelpOnlineCommand = new AsyncRelayCommand(OpenHelpOnlineAsync, CanOpenHelpOnline);
         OpenHelpLinkCommand = new AsyncRelayCommand<string?>(OpenHelpLinkAsync);
-        OpenHtmlPreviewCommand = new AsyncRelayCommand(OpenHtmlPreviewAsync, CanOpenHtmlPreview);
         RunRegion1Command = CreateRegionCommand(1);
         RunRegion2Command = CreateRegionCommand(2);
         RunRegion3Command = CreateRegionCommand(3);
@@ -248,7 +246,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public IAsyncRelayCommand<string?> OpenHelpLinkCommand { get; }
 
-    public IAsyncRelayCommand OpenHtmlPreviewCommand { get; }
 
     public IAsyncRelayCommand RunRegion1Command { get; }
 
@@ -1809,21 +1806,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     runspace.SelectedOutput = outputEntry;
                 }
 
-                if (output.Value is XmlDocument xmlDocument)
-                {
-                    ApplyXmlSurface(runspace, _xmlPresentationService.Format(xmlDocument));
-                }
-                else if (_xmlPresentationService.LooksLikeXml(output.Text))
-                {
-                    ApplyXmlSurface(runspace, _xmlPresentationService.Format(output.Text));
-                }
-
-                _ = TryCaptureHtmlSurfaceAsync(runspace, output.Value, output.Text, runspace.LastExecutionScriptText);
-
                 runspace.ResultRows.Add(output.Value ?? output.Text);
                 TrackInspectorTarget(runspace, output.Value, output.Text);
             }
 
+            QueueDocumentPreviews(runspace, deliveryId, pendingOutputs);
             QueueRichOutputPresentation(runspace);
             pendingOutputs.Clear();
         }
@@ -1970,11 +1957,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 UpdateSelectedPropertyDetails(runspace);
                 runspace.NotifyInspectorFilterProjection();
                 runspace.SelectedOutput = null;
-                runspace.HtmlDocumentUri = null;
-                runspace.HtmlFallbackText = "HTML output will appear here.";
-                runspace.HtmlBlocks.Clear();
-                runspace.HtmlDocumentContent = _htmlPresentationService.BuildDocument("HTML Output", runspace.HtmlFallbackText, HtmlContentKind.PlainText);
-                runspace.HtmlSurfaceVersion++;
+                RetireDocumentPreviews(runspace);
+                runspace.PublishHtmlPreview(RunspaceTabViewModel.EmptyHtmlDocument, []);
                 break;
 
             case ProgressUpdatedEvent progress:
@@ -2050,6 +2034,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                FinishDocumentPreviewStream(runspace);
                 runspace.PendingHostPrompt = null;
                 runspace.FinishPendingDebuggerCommand();
                 if (runspace.CurrentDebuggerStop is not null)
@@ -2246,71 +2231,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private static int GetSelectedDebuggerFrameIndex(RunspaceTabViewModel runspace) =>
         runspace.SelectedCallStackFrame?.Index ?? 0;
 
-    private static void ApplyXmlSurface(RunspaceTabViewModel runspace, XmlPresentationResult presentation)
-    {
-        runspace.XmlText = presentation.Text;
-        runspace.XmlStatusText = presentation.IsWellFormed
-            ? "Formatted XML view."
-            : string.IsNullOrWhiteSpace(presentation.ErrorMessage)
-                ? "Raw XML-like text view."
-                : $"XML parse fallback: {presentation.ErrorMessage}";
-    }
-
-    private async Task TryCaptureHtmlSurfaceAsync(
-        RunspaceTabViewModel runspace,
-        object? rawValue,
-        string outputText,
-        string sourceScript)
-    {
-        var forceHtml = LooksLikeHtmlPassthrough(sourceScript);
-
-        if (rawValue is string htmlText && (forceHtml || _htmlPresentationService.LooksLikeHtml(htmlText)))
-        {
-            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", htmlText, DetectHtmlContentKind(htmlText, forceHtml))).ConfigureAwait(false);
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                ApplyHtmlSurface(runspace, htmlText, rendered.DocumentContent, rendered.DocumentUri, rendered.RenderDocument));
-            return;
-        }
-
-        if (forceHtml || _htmlPresentationService.LooksLikeHtml(outputText))
-        {
-            var rendered = await Task.Run(() => BuildHtmlSurfacePayload("HTML Output", outputText, DetectHtmlContentKind(outputText, forceHtml))).ConfigureAwait(false);
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-                ApplyHtmlSurface(runspace, outputText, rendered.DocumentContent, rendered.DocumentUri, rendered.RenderDocument));
-        }
-    }
-
-    private static bool LooksLikeHtmlPassthrough(string scriptText)
-    {
-        if (string.IsNullOrWhiteSpace(scriptText))
-        {
-            return false;
-        }
-
-        return scriptText.Contains("ConvertTo-Html", StringComparison.OrdinalIgnoreCase)
-            || scriptText.Contains("Out-PSAhtml", StringComparison.OrdinalIgnoreCase)
-            || scriptText.Contains("gethelpAsHtml", StringComparison.OrdinalIgnoreCase)
-            || scriptText.Contains("Get-HelpAsHtml", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void ApplyHtmlSurface(
-        RunspaceTabViewModel runspace,
-        string fallbackText,
-        string documentContent,
-        Uri? documentUri,
-        HtmlRenderDocument renderDocument)
-    {
-        runspace.HtmlFallbackText = fallbackText;
-        runspace.HtmlDocumentContent = documentContent;
-        runspace.HtmlDocumentUri = documentUri;
-        runspace.HtmlBlocks.Clear();
-        foreach (var block in renderDocument.Blocks.Select(ToHtmlBlockViewModel))
-        {
-            runspace.HtmlBlocks.Add(block);
-        }
-        runspace.HtmlSurfaceVersion++;
-    }
-
     private static HtmlBlockViewModel ToHtmlBlockViewModel(HtmlRenderBlock block)
     {
         return block switch
@@ -2338,31 +2258,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _ => 14
         };
     }
-
-    private HtmlContentKind DetectHtmlContentKind(string content, bool forceHtml)
-    {
-        if (_htmlPresentationService.LooksLikeHtmlDocument(content))
-        {
-            return HtmlContentKind.FullDocument;
-        }
-
-        if (forceHtml || _htmlPresentationService.LooksLikeHtml(content))
-        {
-            return HtmlContentKind.Fragment;
-        }
-
-        return HtmlContentKind.PlainText;
-    }
-
-    private HtmlSurfacePayload BuildHtmlSurfacePayload(string title, string content, HtmlContentKind contentKind)
-    {
-        return new HtmlSurfacePayload(
-            _htmlPresentationService.BuildDocument(title, content, contentKind),
-            _htmlPresentationService.BuildDocumentUri(title, content, contentKind),
-            _htmlPresentationService.BuildRenderDocument(title, content, contentKind));
-    }
-
-    private sealed record HtmlSurfacePayload(string DocumentContent, Uri DocumentUri, HtmlRenderDocument RenderDocument);
 
     private void UpdateInspectorFromSelection(RunspaceTabViewModel runspace)
     {
@@ -2970,7 +2865,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RefreshProvidersCommand.NotifyCanExecuteChanged();
         LoadHelpCommand.NotifyCanExecuteChanged();
         OpenHelpOnlineCommand.NotifyCanExecuteChanged();
-        OpenHtmlPreviewCommand.NotifyCanExecuteChanged();
         RunRegion1Command.NotifyCanExecuteChanged();
         RunRegion2Command.NotifyCanExecuteChanged();
         RunRegion3Command.NotifyCanExecuteChanged();
@@ -3047,8 +2941,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
 
     private bool CanOpenHelpOnline() => !string.IsNullOrWhiteSpace(SelectedRunspace?.HelpContent?.OnlineHelpUri);
-
-    private bool CanOpenHtmlPreview() => SelectedRunspace?.HtmlDocumentUri is not null;
 
     private bool CanExportChart() => SelectedRunspace?.HasChartData == true;
 
@@ -3935,41 +3827,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         return $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath}";
-    }
-
-    private async Task OpenHtmlPreviewAsync()
-    {
-        var runspace = SelectedRunspace;
-        if (runspace?.HtmlDocumentUri is null)
-        {
-            return;
-        }
-
-        var htmlDirectory = Path.Combine(_artifactRoot, "HtmlPreview");
-
-        var title = "HTML Output";
-        var html = string.IsNullOrWhiteSpace(runspace.HtmlDocumentContent)
-            ? _htmlPresentationService.BuildDocument(title, runspace.HtmlFallbackText, DetectHtmlContentKind(runspace.HtmlFallbackText, forceHtml: false))
-            : runspace.HtmlDocumentContent;
-        var filePath = Path.Combine(htmlDirectory, $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.html");
-        try
-        {
-            Directory.CreateDirectory(htmlDirectory);
-            await File.WriteAllTextAsync(filePath, html).ConfigureAwait(false);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            await ReportArtifactStatusAsync(runspace, $"Cannot write the HTML preview: {error.Message}").ConfigureAwait(false);
-            return;
-        }
-
-        Process.Start(new ProcessStartInfo
-        {
-            FileName = filePath,
-            UseShellExecute = true
-        });
-
-        await ReportArtifactStatusAsync(runspace, $"Opened HTML preview: {filePath}").ConfigureAwait(false);
     }
 
     private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)

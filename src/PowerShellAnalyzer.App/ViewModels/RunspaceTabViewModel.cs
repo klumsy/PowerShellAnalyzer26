@@ -30,7 +30,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         _name = name;
         WorkspaceSlot = workspaceSlot ?? name;
         Session = session;
-        HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
         InspectorTargets.CollectionChanged += OnInspectorTargetsChanged;
         WatchEntries.CollectionChanged += OnWatchEntriesChanged;
         PinnedWatchEntries.CollectionChanged += (_, _) =>
@@ -301,7 +300,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         }
     }
 
-    public ObservableCollection<HtmlBlockViewModel> HtmlBlocks { get; } = [];
+    private IReadOnlyList<HtmlBlockViewModel> _htmlBlocks = [];
+    public IReadOnlyList<HtmlBlockViewModel> HtmlBlocks => _htmlBlocks;
 
     private IReadOnlyList<CompletionSuggestionViewModel> _commandSuggestions = [];
 
@@ -796,23 +796,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _helpStatusText, value);
     }
 
-    private Uri? _htmlDocumentUri;
-
-    public Uri? HtmlDocumentUri
-    {
-        get => _htmlDocumentUri;
-        set => SetProperty(ref _htmlDocumentUri, value);
-    }
-
-    private string _htmlFallbackText = "HTML output will appear here.";
-
-    public string HtmlFallbackText
-    {
-        get => _htmlFallbackText;
-        set => SetProperty(ref _htmlFallbackText, value);
-    }
-
-    private string _htmlDocumentContent = "<html><body><p>HTML output will appear here.</p></body></html>";
+    internal const string EmptyHtmlDocument = "<html><body><p>HTML output will appear here.</p></body></html>";
+    private string _htmlDocumentContent = EmptyHtmlDocument;
 
     public string HtmlDocumentContent
     {
@@ -828,7 +813,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _htmlSurfaceVersion, value);
     }
 
-    public bool HasHtmlBlocks => HtmlBlocks.Count > 0;
+    internal void PublishHtmlPreview(string document, IReadOnlyList<HtmlBlockViewModel> blocks)
+    {
+        HtmlDocumentContent = document;
+        SetProperty(ref _htmlBlocks, blocks, nameof(HtmlBlocks));
+        HtmlSurfaceVersion++;
+    }
 
     private bool _preferEmbeddedHtml = true;
 

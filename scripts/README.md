@@ -7,6 +7,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `20-Property-Grid-Demo.ps1`: `Ctrl+1` produces nested properties. Run `Ctrl+2` and choose **Pin Property** on `Reading`, then use **Set Comparison Baseline** in the Properties header menu. Run `Ctrl+3` to see the new reading stay at the top, or choose **Compare with Baseline** to see changed, new, and removed fields.
 - `21-Collection-Editor-Demo.ps1`: `Ctrl+1` emits two stations sharing the same typed array. Select North Ridge in Properties and click the pencil on **Readings**. Move 9 above 7, edit it to 10, and Apply. North Ridge becomes `4, 10, 7`; South Ridge stays `4, 7, 9`. Try Cancel first to see that staging makes no changes.
 - `30-Html-Report-Demo.ps1`: sequential `Write-Host` output for the console transcript. For HTML output, use region `@3` in the hotkey demo.
+- `41-Streamed-Documents-Demo.ps1`: `Ctrl+1` assembles stock `ConvertTo-Html` output into a single report in HTML. The final plain message stays in Console and Results Explorer. `Ctrl+2` shows a formatted version of the same data in XML.
 - `40-Xml-Demo.ps1`: formatted XML output.
 - `50-Chart-Demo.ps1`: **Ctrl+1** plots ticket outcomes by month. Try Stacked column and Stacked bar; Data and CSV distinguish a missing value from zero. **Ctrl+2** plots measured values at uneven X coordinates; switch from Scatter to Line to see the same coordinates connected.
 - `60-Help-And-Html-Demo.ps1`: rich help HTML through `Get-HelpAsHtml`.
