@@ -461,9 +461,9 @@ public sealed class ResultsExplorerMultiSortUiTests
         public TreeDataGridRow Row(int index) => Rows().FirstOrDefault(row => ((ResultTreeNodeViewModel)row.Model!).Row!.OutputIndex == index)!;
         public TreeDataGridColumnHeader? Header(string name) => _grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
             .FirstOrDefault(header => header.IsEffectivelyVisible && Equals(header.Header, name));
-        public Task WaitForRows(params int[] order) => UiTestHost.WaitForAsync(() => Rows()
-            .OrderBy(row => row.TranslatePoint(default, Window)?.Y ?? double.MaxValue)
-            .Select(row => ((ResultTreeNodeViewModel)row.Model!).Row!.OutputIndex).SequenceEqual(order));
+        public Task WaitForRows(params int[] order) => UiTestHost.WaitForAsync(() => _grid.Rows?
+            .Select(row => (row.Model as ResultTreeNodeViewModel)?.Row)
+            .OfType<ResultTableRow>().Select(row => row.OutputIndex).SequenceEqual(order) == true);
 
         public void ShowTeamAndScore(RunspaceTabViewModel runspace)
         {

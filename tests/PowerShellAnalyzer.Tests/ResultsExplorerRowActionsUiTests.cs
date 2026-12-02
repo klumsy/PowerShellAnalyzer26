@@ -56,9 +56,12 @@ public sealed partial class ResultsExplorerRowActionsUiTests
 
         runspace.IsHierarchicalResultsMode = true;
         var hierarchySource = runspace.HierarchicalResultsTreeSource!;
-        hierarchySource.Expand(new IndexPath(2));
-        var info = await FindRowAsync(hierarchy, model => model is HierarchicalResultNodeViewModel { Name: "Info" });
-        var infoPath = Assert.IsAssignableFrom<IModelIndexableRow>(hierarchySource.Rows[info.RowIndex]).ModelIndexPath;
+        var rootPath = new IndexPath(2);
+        hierarchySource.Expand(rootPath);
+        Assert.True(hierarchySource.TryGetModelAt(rootPath, out var root));
+        await UiTestHost.WaitForAsync(() => root.Children.Any(node => node.Name == "Info"));
+        var info = Assert.Single(root.Children, node => node.Name == "Info");
+        var infoPath = rootPath.Append(root.Children.IndexOf(info));
         hierarchySource.Expand(infoPath);
         var statePath = infoPath.Append(0);
         await UiTestHost.WaitForAsync(() => hierarchySource.TryGetModelAt(statePath, out var item) &&
