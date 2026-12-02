@@ -28,6 +28,8 @@ public sealed class WorkspaceModuleSourceTests
     [InlineData(ManifestImport + "gpRoute -Area ^ # suffix", "ByRegion", "Region", true)]
     [InlineData(DirectImport + "Get-PsaRouteStatus -Region East^", "ByRegion", "Region", false)]
     [InlineData("function Invoke-Route {\n" + DirectImport + "Get-PsaRouteStatus -RouteId 12^\n}", "ById", "RouteId", true)]
+    [InlineData("begin {\n" + DirectImport + "} process {\nGet-PsaRouteStatus -RouteId 12^\n}", "ById", "RouteId", false)]
+    [InlineData(ManifestImport + "process { $_ } end {\nNetwork\\Get-PsaRouteStatus -Area ^\n}", "ByRegion", "Region", true)]
     public async Task SignatureShowsTheExactModuleParameterSetWithoutImport(string marked, string setName, string parameter, bool draft)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();

@@ -156,8 +156,7 @@ internal static class WorkspaceModuleCompletion
             !WorkspaceModuleExports.IsInside(workspace, caller) ||
             PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out var errors) is not
             {
-                UsingStatements.Count: 0, Attributes.Count: 0, BeginBlock: null, ProcessBlock: null,
-                DynamicParamBlock: null, CleanBlock: null, EndBlock: { Unnamed: true, Traps: null or { Count: 0 } }
+                UsingStatements.Count: 0, Attributes.Count: 0, DynamicParamBlock: null
             } script || errors.Length != 0 ||
             script.ParamBlock is { } parameters && (parameters.Parameters.Any(IsUnsafeCallerParameter) ||
                 DraftFunctionSignature.Read(script, null, token) is null))
@@ -174,8 +173,9 @@ internal static class WorkspaceModuleCompletion
     {
         var (workspace, callerPath, script, tokens, errors) = caller;
         if (invocation is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst active } ||
-            EditorDraftScope.FindInvocationBody(script, invocation, tokens, errors, allowNamedBlocks: false) is not { } body ||
+            EditorDraftScope.FindInvocationBody(script, invocation, tokens, errors, allowNamedBlocks: true) is not { } body ||
             !ReferenceEquals(active.Parent, body.Block) || body.Block.Traps is { Count: > 0 } ||
+            !body.Block.Unnamed && body.Block.BlockKind is not (TokenKind.Begin or TokenKind.Process or TokenKind.End) ||
             active.PipelineElements.TakeWhile(element => !ReferenceEquals(element, invocation)).Any(element => !IsSupportedPipelineInput(element)) ||
             !ReferenceEquals(body.Scope, script) && (body.Scope.Parent is not FunctionDefinitionAst owner ||
                 (body.Scope.ParamBlock?.Parameters ?? owner.Parameters)?.Any(IsUnsafeCallerParameter) == true ||
@@ -190,33 +190,21 @@ internal static class WorkspaceModuleCompletion
         {
             if (!TryAddImport(relative)) return null;
         }
-        var reached = false;
-        foreach (var statement in body.Block.Statements)
+        var phase = body.Block.BlockKind;
+        if (!body.Block.Unnamed)
         {
-            token.ThrowIfCancellationRequested();
-            if (ReferenceEquals(statement, active))
-            {
-                reached = true;
-                break;
-            }
-            if (WorkspaceModuleExports.IsLiteralInitializer(statement)) continue;
-            if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(body.Block, definition,
-                CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, active.Extent.StartOffset, allowFilter: true))
-            {
-                localNames.Add(definition.Name);
-                continue;
-            }
-            if (WorkspaceModuleExports.GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Unknown } import ||
-                GetName(import) is not { } importer ||
-                !Names.Equals(importer.Value, ImportCommand) && !Names.Equals(importer.Value, QualifiedImportCommand) ||
-                Names.Equals(importer.Value, ImportCommand) && (localNames.Contains(ImportCommand) ||
-                    !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst fn &&
-                        Names.Equals(CommandSignatureContext.UnqualifiedName(fn), ImportCommand), true) is not null) ||
-                GetRelativeImport(import) is not { } path || !TryAddImport(path))
+            // begin runs before the call in process/end, but process may never run.
+            // Prior process iterations cannot be evidence of a guaranteed import.
+            if (phase is TokenKind.Process or TokenKind.End && !ScanBlock(body.Scope.BeginBlock, null, allowImport: true) ||
+                phase == TokenKind.End && !ScanBlock(body.Scope.ProcessBlock, null, allowImport: false) ||
+                phase == TokenKind.Process && active.Find(node => !ReferenceEquals(node, invocation) &&
+                    (EditorDraftScope.ChangesCommandBindings(node) || node is ScriptBlockExpressionAst ||
+                     node is CommandAst { InvocationOperator: TokenKind.Dot or TokenKind.Ampersand }), true) is not null)
                 return null;
-            importers.Add(importer.Value);
         }
-        if (!reached || imports.Count == 0 || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
+        if (!ScanBlock(body.Block, active, allowImport: body.Block.Unnamed || phase != TokenKind.Process,
+                repeat: !body.Block.Unnamed && phase == TokenKind.Process) ||
+            imports.Count == 0 || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
             return null;
 
         var reader = new WorkspaceModuleExports(request, token);
@@ -227,6 +215,45 @@ internal static class WorkspaceModuleCompletion
             exports.AddRange(members);
         }
         return new(reader, exports, localNames, importers.ToArray());
+
+        bool ScanBlock(NamedBlockAst? block, PipelineAst? call, bool allowImport, bool repeat = false)
+        {
+            if (block is null) return call is null;
+            if (block.Traps is { Count: > 0 }) return false;
+            var reached = false;
+            var cutoff = call is null || repeat ? block.Extent.EndOffset : call.Extent.StartOffset;
+            foreach (var statement in block.Statements)
+            {
+                token.ThrowIfCancellationRequested();
+                if (ReferenceEquals(statement, call))
+                {
+                    if (!repeat) return true;
+                    reached = true;
+                    continue;
+                }
+                if (WorkspaceModuleExports.IsLiteralInitializer(statement) ||
+                    !block.Unnamed && statement is PipelineAst { PipelineElements: [
+                        CommandExpressionAst { Redirections.Count: 0,
+                            Expression: VariableExpressionAst { VariablePath.IsUnqualified: true } or ConstantExpressionAst }] })
+                    continue;
+                if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(block, definition,
+                    CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, cutoff, allowFilter: true))
+                {
+                    localNames.Add(definition.Name);
+                    continue;
+                }
+                if (!allowImport || WorkspaceModuleExports.GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Unknown } import ||
+                    GetName(import) is not { } importer ||
+                    !Names.Equals(importer.Value, ImportCommand) && !Names.Equals(importer.Value, QualifiedImportCommand) ||
+                    Names.Equals(importer.Value, ImportCommand) && (localNames.Contains(ImportCommand) ||
+                        !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst fn &&
+                            Names.Equals(CommandSignatureContext.UnqualifiedName(fn), ImportCommand), true) is not null) ||
+                    GetRelativeImport(import) is not { } path || !TryAddImport(path))
+                    return false;
+                importers.Add(importer.Value);
+            }
+            return call is null || reached;
+        }
 
         bool TryAddImport(string relative)
         {

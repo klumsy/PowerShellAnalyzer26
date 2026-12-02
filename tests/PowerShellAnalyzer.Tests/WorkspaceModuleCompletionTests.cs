@@ -86,6 +86,41 @@ public sealed class WorkspaceModuleCompletionTests
         Assert.DoesNotContain(await session.CompleteEditorAsync(unrelated, Token), row => row.CompletionText == "-RouteId");
     }
 
+    [Theory]
+    [InlineData("begin {\n" + RuntimeImport + "Get-PsaRouteSt^Typo\n}", "Get-PsaRouteStatus")]
+    [InlineData("begin {\n" + RuntimeImport + "} process {\n$_ | Get-PsaRouteStatus -Ro^Typo\n}", "-RouteId")]
+    [InlineData("function Invoke-Report { begin {\n" + RuntimeImport +
+        "} process {\nGet-PsaRouteStatus -Region Ea^Typo\n} }", "'East Lab'")]
+    [InlineData(UsingManifest + "begin { $tag = 'lab' } process { $_ } end {\nNetwork\\Get-PsaRouteSt^Typo\n}",
+        "Network\\Get-PsaRouteStatus")]
+    [InlineData("begin {\n" + RuntimeImport + "} process { $_ } end {\nGet-PsaRouteStatus -Ro^Typo\n}", "-RouteId")]
+    public async Task CompletesLocalExportsAcrossGuaranteedPipelinePhases(string source, string expected)
+    {
+        using var fixture = new Files();
+        await using var session = new PowerShellSession("workspace-module-pipeline");
+        var rows = await session.CompleteEditorAsync(fixture.Request(source), Token);
+        Assert.Contains(rows, row => row.CompletionText == expected && row.ToolTip.Contains("Route.psm1", StringComparison.Ordinal));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(
+            "Get-PsaRouteStatus", CommandTypes.Function, nameIsPattern: false));
+    }
+
+    [Theory]
+    [InlineData("process {\n" + RuntimeImport + "} end {\nGet-PsaRouteSta^tus\n}")]
+    [InlineData("begin { if ($true) {\n" + RuntimeImport + "} } process {\nGet-PsaRouteSta^tus\n}")]
+    [InlineData("begin {\n" + RuntimeImport + "} process {\nGet-PsaRouteSta^tus\nfunction Get-PsaRouteStatus {}\n}")]
+    [InlineData("begin {\n" + RuntimeImport + "} process {\nGet-PsaRouteSta^tus | Set-Alias Get-PsaRouteStatus Write-Output\n}")]
+    [InlineData("begin {\n" + RuntimeImport + "} process { & $setup } end {\nGet-PsaRouteSta^tus\n}")]
+    [InlineData("begin {\n" + RuntimeImport + "} clean {\nGet-PsaRouteSta^tus\n}")]
+    public async Task DeclinesUncertainExportsAcrossPipelinePhases(string source)
+    {
+        using var fixture = new Files();
+        await using var session = new PowerShellSession("workspace-module-pipeline-guards");
+        var request = fixture.Request(source);
+        Assert.DoesNotContain(await session.CompleteEditorAsync(request, Token),
+            row => row.CompletionText == "Get-PsaRouteStatus");
+        Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(request, Token));
+    }
+
     [Fact]
     public async Task RetainsNativeMemberCompletionForAClassIntroducedByUsingModule()
     {

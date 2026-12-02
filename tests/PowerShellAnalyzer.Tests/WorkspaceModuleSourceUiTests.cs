@@ -10,8 +10,10 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceModuleSourceUiTests
 {
-    [AvaloniaFact]
-    public async Task SignatureFollowsTheArgumentThenDefinitionJumpsAndBackReturnsToTheCall()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SignatureFollowsTheArgumentThenDefinitionJumpsAndBackReturnsToTheCall(bool pipeline)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
@@ -24,8 +26,10 @@ public sealed class WorkspaceModuleSourceUiTests
         await vm.OpenFolderAsync(files.Root, token);
         await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
         var caller = vm.SelectedDocument!;
-        const string text = WorkspaceModuleSourceTests.ManifestImport +
-            "\nNetwork\\Get-PsaRouteStatus -Region 'East Lab' -RouteId 'relay-17'";
+        const string call = "Network\\Get-PsaRouteStatus -Region 'East Lab' -RouteId 'relay-17'";
+        var text = pipeline
+            ? "begin {\n    Import-Module \"$PSScriptRoot/Network.psd1\"\n}\nprocess {\n    " + call + "\n}"
+            : WorkspaceModuleSourceTests.ManifestImport + "\n" + call;
         caller.Text = text;
         caller.CaretOffset = text.IndexOf("East Lab", StringComparison.Ordinal) + 2;
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
@@ -38,7 +42,8 @@ public sealed class WorkspaceModuleSourceUiTests
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
         editor.CaretOffset = text.IndexOf("relay-17", StringComparison.Ordinal) + 2;
         await UiTestHost.WaitForAsync(() => FindCard()?.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-RouteId");
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-module-signature-1050.png", shell.ContentRoot)));
+        var screenshotName = pipeline ? "workspace-module-pipeline" : "workspace-module";
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshotName + "-signature-1050.png", shell.ContentRoot)));
 
         var callOffset = text.IndexOf("Get-PsaRouteStatus", StringComparison.Ordinal) + 3;
         editor.CaretOffset = callOffset;
@@ -50,7 +55,7 @@ public sealed class WorkspaceModuleSourceUiTests
         Assert.False(vm.SelectedDocument!.IsDirty);
         Assert.Contains("Module definition (Network)", vm.StatusText);
         Assert.Null(FindCard());
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-module-definition-1050.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshotName + "-definition-1050.png", shell.ContentRoot)));
 
         Press(Key.OemMinus, PhysicalKey.Minus, RawInputModifiers.Control);
         await UiTestHost.WaitForAsync(() => ReferenceEquals(caller, vm.SelectedDocument) &&
