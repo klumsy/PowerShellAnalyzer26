@@ -214,6 +214,21 @@ public partial class RunspaceWorkspaceView
             }
         };
         menu.Items.Add(export);
+        if (fitSource is not null && this.FindAncestorOfType<MainWindow>() is { } window)
+        {
+            var chart = new MenuItem
+            {
+                Header = "Chart Grouped Results...", StaysOpenOnClick = true,
+                IsEnabled = viewModel.CanChartGroupedResults(runspace)
+            };
+            chart.Click += async (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current) await window.ShowResultChartAsync(runspace, fitSource);
+            };
+            menu.Items.Add(chart);
+        }
         UpdateChecks();
         menu.Closed += (_, _) =>
         {

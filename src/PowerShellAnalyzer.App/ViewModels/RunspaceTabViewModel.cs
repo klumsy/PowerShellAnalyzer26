@@ -284,6 +284,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ObservableCollection<string> ResultSortColumns { get; } = [];
 
     private IReadOnlyList<ChartDataRow> _chartDataRows = [];
+    private bool _isCapturedResultsChart;
+
+    public bool IsCapturedResultsChart
+    {
+        get => _isCapturedResultsChart;
+        internal set => SetProperty(ref _isCapturedResultsChart, value);
+    }
 
     public IReadOnlyList<ChartDataRow> ChartDataRows
     {
@@ -1555,6 +1562,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public void ClearChart()
     {
+        IsCapturedResultsChart = false;
         ChartDataRows = [];
         CurrentChartProjection = null;
         ChartSeries = Array.Empty<ISeries>();

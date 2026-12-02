@@ -10,13 +10,17 @@ internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
     private readonly Kind _kind;
     private readonly BigInteger _numerator;
     private readonly BigInteger _denominator;
+    private readonly double _chartNumber;
 
-    private ResultNumberSortKey(Kind kind, BigInteger numerator = default, BigInteger denominator = default)
+    private ResultNumberSortKey(Kind kind, BigInteger numerator = default, BigInteger denominator = default, double chartNumber = 0)
     {
         _kind = kind;
         _numerator = numerator;
         _denominator = denominator;
+        _chartNumber = chartNumber;
     }
+
+    internal double? ChartNumber => _kind == Kind.Finite && double.IsFinite(_chartNumber) ? _chartNumber : null;
 
     public static ResultNumberSortKey? Capture(object value) => value switch
     {
@@ -68,20 +72,20 @@ internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
         return HashCode.Combine(_numerator / divisor, _denominator / divisor);
     }
 
-    private static ResultNumberSortKey Integer(BigInteger value) => new(Kind.Finite, value, BigInteger.One);
+    private static ResultNumberSortKey Integer(BigInteger value) => new(Kind.Finite, value, BigInteger.One, (double)value);
 
     private static ResultNumberSortKey Decimal(decimal value)
     {
         if (decimal.Truncate(value) == value)
         {
-            return Integer(new BigInteger(value));
+            return new(Kind.Finite, new BigInteger(value), BigInteger.One, (double)value);
         }
 
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
         BigInteger magnitude = (UInt128)(uint)bits[0] | ((UInt128)(uint)bits[1] << 32) | ((UInt128)(uint)bits[2] << 64);
         var scale = (bits[3] >> 16) & 0xff;
-        return new(Kind.Finite, bits[3] < 0 ? -magnitude : magnitude, BigInteger.Pow(10, scale));
+        return new(Kind.Finite, bits[3] < 0 ? -magnitude : magnitude, BigInteger.Pow(10, scale), (double)value);
     }
 
     private static ResultNumberSortKey Floating(double value)
@@ -108,6 +112,7 @@ internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
         }
 
         BigInteger numerator = value < 0 ? -(BigInteger)significand : significand;
-        return exponent >= 0 ? Integer(numerator << exponent) : new(Kind.Finite, numerator, BigInteger.One << -exponent);
+        return exponent >= 0 ? new(Kind.Finite, numerator << exponent, BigInteger.One, value)
+            : new(Kind.Finite, numerator, BigInteger.One << -exponent, value);
     }
 }

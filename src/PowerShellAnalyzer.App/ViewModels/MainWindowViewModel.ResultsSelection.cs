@@ -70,7 +70,7 @@ public sealed partial class MainWindowViewModel
         }
 
         runspace.ChartRefreshRequested |= forceChart;
-        if (runspace.ChartPresentationDirty &&
+        if (!runspace.IsCapturedResultsChart && runspace.ChartPresentationDirty &&
             (runspace.ChartRefreshRequested ||
              (ReferenceEquals(SelectedRunspace, runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)))
         {

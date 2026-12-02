@@ -898,6 +898,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 if (ReferenceEquals(SelectedRunspace, runspace))
                 {
                     ExportGroupedResultsCommand.NotifyCanExecuteChanged();
+                    OnPropertyChanged(nameof(CanOpenGroupedResultChart));
                     SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();
                     if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
                         runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)
@@ -3022,6 +3023,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
         ExportChartCommand.NotifyCanExecuteChanged();
         ExportGroupedResultsCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanOpenGroupedResultChart));
         SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();
@@ -4228,21 +4230,28 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var horizontal = selectedKind is ChartKind.Bar or ChartKind.StackedBar;
         runspace.ChartPieSeries = Array.Empty<ISeries>();
 
-        var value = new Axis { Name = projection.UsesScatterCoordinates ? "Y" : "Value", TextSize = 11, NameTextSize = 12 };
+        var value = CreateChartAxis(projection.UsesScatterCoordinates ? "Y" : "Value");
+        if (selectedKind is ChartKind.Bar or ChartKind.StackedBar or ChartKind.Column or ChartKind.StackedColumn)
+        {
+            var points = projection.Series.SelectMany(series => series.Points);
+            if (points.All(point => point.Y >= 0)) value.MinLimit = 0;
+            else if (points.All(point => point.Y <= 0)) value.MaxLimit = 0;
+        }
         if (projection.UsesScatterCoordinates)
         {
-            runspace.ChartXAxes = [new Axis { Name = "X", TextSize = 11, NameTextSize = 12 }];
+            runspace.ChartXAxes = [CreateChartAxis("X")];
             runspace.ChartYAxes = [value];
             runspace.ChartCartesianSeries = activeSeries;
             runspace.ChartHorizontalSeries = [];
             return;
         }
 
-        var categories = new Axis
-        {
-            Labels = projection.CategoryLabels.ToArray(), TextSize = 11, Padding = new(2), LabelsDensity = 1.15f,
-            MinSeparators = 1, IsInverted = horizontal
-        };
+        var categories = CreateChartAxis(null);
+        categories.Labels = projection.CategoryLabels.ToArray();
+        categories.Padding = new(2);
+        categories.LabelsDensity = 1.15f;
+        categories.MinSeparators = 1;
+        categories.IsInverted = horizontal;
         if (horizontal)
         {
             // LiveCharts axes carry the bounds measured by their own chart instance.
@@ -4259,6 +4268,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ChartHorizontalSeries = [];
         }
     }
+
+    private static Axis CreateChartAxis(string? name) => new()
+    {
+        Name = name,
+        TextSize = 11,
+        NameTextSize = 12,
+        LabelsPaint = new SolidColorPaint(new SKColor(180, 193, 209)),
+        NamePaint = new SolidColorPaint(new SKColor(180, 193, 209)),
+        SeparatorsPaint = new SolidColorPaint(new SKColor(43, 55, 72)) { StrokeThickness = 1 }
+    };
 
     private static readonly SKColor[] ChartColors = [new(84, 164, 236), new(56, 192, 154), new(238, 169, 90), new(220, 120, 145)];
 

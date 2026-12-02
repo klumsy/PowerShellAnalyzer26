@@ -27,6 +27,7 @@ internal readonly struct ResultSortKey
     public static ResultSortKey ReadError => new(Kind.ReadError);
     private bool IsUnavailable => _kind is Kind.Missing or Kind.Deferred or Kind.ReadError;
     internal bool IsNumber => _kind == Kind.Number;
+    internal double? ChartNumber => _kind == Kind.Number ? _number.ChartNumber : null;
 
     public static ResultSortKey Display(string text) => new(Kind.Display, display: text);
     public static ResultSortKey OutputClass(string text, Type? type) =>

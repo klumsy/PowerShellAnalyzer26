@@ -7,4 +7,6 @@ public interface IChartProjectionService
     const int SampleLimit = 32;
 
     ChartProjection Project(IEnumerable<object?> values);
+    ChartProjection ProjectCaptured(string title, IReadOnlyList<ResultTableRow> rows,
+        string? labelColumn, IReadOnlyList<string> measureColumns);
 }

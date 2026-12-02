@@ -36,6 +36,8 @@ public sealed class ResultTableRow
 
     public ResultGroupingKey GetGroupingKey(string columnName) => GetSortKey(columnName).ToGroupingKey();
 
+    public double? GetCapturedChartNumber(string columnName) => GetSortKey(columnName).ChartNumber;
+
     internal ResultTableRow WithConfirmedArray(string column, object previous, Array replacement, string display)
     {
         if (_capturedArrayNotes?.TryGetValue(column, out var captured) != true || !ReferenceEquals(captured, previous))

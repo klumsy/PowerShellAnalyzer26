@@ -162,6 +162,8 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 
     private static ProjectedCell CaptureValue(object? value)
     {
+        if (SensitiveOutputDisplay.GetMarker(value) is { } marker)
+            return new(marker, null);
         var display = DescribeValue(value);
         return new(display, ResultSortKey.CaptureTyped(value, display));
     }

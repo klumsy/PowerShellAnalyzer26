@@ -39,6 +39,28 @@ public sealed class ChartProjectionService : IChartProjectionService
         return Empty();
     }
 
+    public ChartProjection ProjectCaptured(string title, IReadOnlyList<ResultTableRow> rows,
+        string? labelColumn, IReadOnlyList<string> measureColumns)
+    {
+        // Captured grid cells are already passive snapshots. Do not inspect their Source objects.
+        var sample = rows.Take(IChartProjectionService.SampleLimit).ToArray();
+        var labels = sample.Select(row => labelColumn is { } column && !string.IsNullOrWhiteSpace(row[column])
+            ? row[column] : $"Output {row.OutputIndex + 1}").ToArray();
+        var series = new List<ChartSeriesProjection>();
+        foreach (var column in measureColumns.Distinct(StringComparer.Ordinal).Take(4))
+        {
+            var points = new List<ChartPointProjection>();
+            for (var index = 0; index < sample.Length; index++)
+                if (sample[index].GetCapturedChartNumber(column) is { } value)
+                    points.Add(CreatePoint(labels[index], index + 1, value));
+            if (points.Count != 0)
+                series.Add(new(ResultTableColumn.Label(column), points));
+        }
+
+        return series.Count == 0 ? Empty() : CreateProjection(title, series, CategoricalKinds(series),
+            usesScatterCoordinates: false) with { CategoryLabels = labels };
+    }
+
     private static ChartProjection Empty() =>
         new(
             "Result Chart",

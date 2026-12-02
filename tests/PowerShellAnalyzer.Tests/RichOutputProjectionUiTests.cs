@@ -180,6 +180,10 @@ public sealed class RichOutputProjectionUiTests
 
     private sealed class GatedChart(WorkerGate gate) : IChartProjectionService
     {
+        public ChartProjection ProjectCaptured(string title, IReadOnlyList<ResultTableRow> rows,
+            string? labelColumn, IReadOnlyList<string> measureColumns) =>
+            new ChartProjectionService().ProjectCaptured(title, rows, labelColumn, measureColumns);
+
         public ChartProjection Project(IEnumerable<object?> values)
         {
             var items = values.ToArray();

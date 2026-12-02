@@ -361,6 +361,21 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(store);
         }
 
+        if (ReferenceEquals(grid, ResultsTreeGrid) && model is ResultTreeNodeViewModel { IsGroup: true } group &&
+            source is HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> groupSource &&
+            this.FindAncestorOfType<MainWindow>() is { DataContext: MainWindowViewModel chartOwner } window &&
+            chartOwner.CanChartGroupedResults(runspace))
+        {
+            var chart = new MenuItem { Header = "Chart This Group...", StaysOpenOnClick = true };
+            chart.Click += async (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current) await window.ShowResultChartAsync(runspace, groupSource, group);
+            };
+            menu.Items.Add(chart);
+        }
+
         var find = new MenuItem { Header = "Find in Results", InputGesture = new KeyGesture(Key.F, primary), StaysOpenOnClick = true };
         find.Click += (_, _) =>
         {
