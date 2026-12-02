@@ -11,6 +11,7 @@
       <TextBlock x:Name="CandidateDetails" Text="{Binding DetailsText}" Padding="7,4"
                  TextWrapping="Wrap" FontSize="11" LineHeight="14"
                  AutomationProperties.Name="Selected completion details"
+                 AutomationProperties.AutomationId="PsaCompletionDetails"
                  AutomationProperties.HelpText="Alt+Page Up or Alt+Page Down scrolls these details without changing the selected completion. Use Option on macOS."/>
     </ScrollViewer>
   </Border>

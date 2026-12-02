@@ -81,6 +81,7 @@
                 </StackPanel>
                 <TextBlock Name="DocumentTabTitle" Text="{Binding Title}" FontSize="11.5"
                            Classes.document-preview="{Binding IsPreview}" AutomationProperties.Name="{Binding TabTitleLabel}"
+                           AutomationProperties.AutomationId="PsaDocumentTitle"
                            VerticalAlignment="Center" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding TabTitleLabel}"/>
               </DockPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">

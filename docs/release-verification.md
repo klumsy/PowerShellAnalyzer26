@@ -1,14 +1,15 @@
 # Desktop Release Verification
 
-The [Windows release check](../.github/workflows/windows-release-check.yml) has three independent checks on the Windows x64 runner:
+The [Windows release check](../.github/workflows/windows-release-check.yml) has four independent checks on the Windows x64 runner:
 
 - Run the workbench integration and Avalonia Headless tests on Windows. These cover the embedded PowerShell runtime, IntelliSense, debugger, results, and workspace workflows.
 - Launch the self-contained `win-x64` executable on the Windows desktop. The smoke test uses Windows UI Automation to set the command box, invoke Run, read the evaluated result from the live transcript, and close the app normally.
 - Run a separate native-backend workbench smoke with the production controls and embedded PowerShell. It tests completion, exact editor selections, debugger steps, pinned Watch refresh, same-line stop and trace rules, typed results, the split editor and center layout, and native HTML including a streamed `ConvertTo-Html` page.
+- Replay Windows keyboard input in the published executable. [Win32 SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) sends scan codes through Windows; UI Automation only observes the owning window, focus and status. The replay checks Ctrl+Space/Tab and Save against exact file contents, then checks F6/F7, all nine regions, command/editor focus, exact selection, and the F9/F5/F10/Continue sequence with separate execution witnesses.
 
 The workflow runs on pull requests and pushes to `main` or a `codex/v*` release branch.
 
-Download the `windows-release-evidence` artifact for the TRX, `native-smoke.json` and package logs, plus `desktop/desktop-smoke.json` and workbench screenshots. The package report proves the published executable launched and ran the probe in Windows. The separate desktop report checks the native workbench and WebView2, not the release archive or physical keyboard delivery. Neither checks signing or an installer.
+Download the `windows-release-evidence` artifact for the TRX, `native/native-smoke.json`, `desktop/desktop-smoke.json`, and `keyboard/native-keyboard.json`, with package logs and available screenshots. The keyboard report only passes if the Windows input events produced the expected results in the published executable. This is OS-level injected input, not a test of a physical keyboard. None of these checks verifies signing or an installer.
 
 ## Run On Windows
 
@@ -17,6 +18,7 @@ Use a signed-in Windows x64 desktop and the SDK pinned in [global.json](../globa
 ```powershell
 dotnet publish src/PowerShellAnalyzer.App -c Release -r win-x64 --self-contained true -o artifacts/win-x64
 powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirectory artifacts/win-x64 -ReportDirectory TestResults/windows-release/native
+powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirectory artifacts/win-x64 -ReportDirectory TestResults/windows-release/keyboard -ReplayKeyboard
 ```
 
 To check a release ZIP instead, extract the entire trusted archive and point `-PublishDirectory` at the folder containing `PowerShellAnalyzer.App.exe`. The probe uses built-in Windows PowerShell for UI Automation, but the command runs inside the app's **embedded** PowerShell.
@@ -24,6 +26,8 @@ To check a release ZIP instead, extract the entire trusted archive and point `-P
 On a Windows 11 ARM64 development VM, the same command with `-AllowArm64Host` checks the x64 package under Windows emulation. The report labels this separately from the Windows x64 runner and verifies the executable's PE architecture before launching it. This does not replace the x64 release gate.
 
 The probe opens one workbench using a temporary working directory and an absolute `PSA_PROFILE_ROOT`. It does not load the operator's saved workspace or use installed PowerShell modules in place of the packaged modules. The separate test profile is removed when the run finishes.
+
+Use `-ReplayKeyboard` only on an idle, unlocked test desktop, with a US keyboard layout and an empty report directory. It starts a fresh workbench with one fixture and does not use the clipboard. It aborts if Windows cannot give the app the foreground, focus moves to a different window before input, or an external modifier is held. On macOS or Linux, `pwsh -NoProfile -File eng/windows/Test-NativeKeyboardContract.ps1` checks the harness's input structure and fixture without claiming Windows keyboard delivery.
 
 For release packaging, RID-specific self-contained `dotnet publish` stages the SDK's platform-specific module manifests in `Modules`. The release ZIP script uses that same publish output.
 

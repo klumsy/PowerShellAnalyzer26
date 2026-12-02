@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $PublishDirectory,
     [Parameter(Mandatory)] [string] $ReportDirectory,
     [ValidateRange(5, 120)] [int] $TimeoutSeconds = 45,
-    [switch] $AllowArm64Host
+    [switch] $AllowArm64Host,
+    [switch] $ReplayKeyboard
 )
 
 Set-StrictMode -Version Latest
@@ -20,6 +21,9 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::UserInteract
 
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).ProviderPath
 $results = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportDirectory)).FullName
+if ($ReplayKeyboard -and (Get-ChildItem -LiteralPath $results -Force | Select-Object -First 1)) {
+    throw 'Use a new or empty report directory for keyboard replay.'
+}
 $exe = Join-Path $publish 'PowerShellAnalyzer.App.exe'
 $report = [ordered]@{
     Status = 'Failed'
@@ -27,12 +31,16 @@ $report = [ordered]@{
     Windows = [Environment]::OSVersion.VersionString
     Architecture = $osArchitecture
     ExecutionMode = if ($osArchitecture -eq 'Arm64') { 'Windows x64 emulation' } else { 'Windows x64' }
+    Probe = if ($ReplayKeyboard) { 'Native keyboard replay' } else { 'UI Automation console smoke' }
     StartedUtc = [DateTime]::UtcNow.ToString('o')
 }
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa-win-smoke-' + [Guid]::NewGuid().ToString('N'))
 $previousProfile = $env:PSA_PROFILE_ROOT
 $previousModulePath = $env:PSModulePath
 $app = $null
+$window = $null
+$scenario = $null
+$consoleResult = $null
 
 function New-IdCondition([string] $Id) {
     [System.Windows.Automation.PropertyCondition]::new(
@@ -81,6 +89,7 @@ function Wait-ForDesktop([string] $Stage, [scriptblock] $Probe) {
 try {
     foreach ($file in @(
         'PowerShellAnalyzer.App.exe',
+        'PowerShellAnalyzer.App.dll',
         'System.Management.Automation.dll',
         'Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1',
         'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1'
@@ -92,6 +101,7 @@ try {
     Assert-X64Executable $exe
     $report['ExecutableArchitecture'] = 'X64'
     $report['ExecutableSha256'] = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $report['ApplicationAssemblySha256'] = (Get-FileHash -LiteralPath (Join-Path $publish 'PowerShellAnalyzer.App.dll') -Algorithm SHA256).Hash
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
     # Use an empty working directory and profile. Never restore the operator's workspace.
@@ -99,6 +109,19 @@ try {
     $null = [IO.Directory]::CreateDirectory($sandbox)
     $env:PSA_PROFILE_ROOT = Join-Path $sandbox 'Profile'
     $env:PSModulePath = Join-Path $publish 'Modules'
+    if ($ReplayKeyboard) {
+        . (Join-Path $PSScriptRoot 'NativeKeyboardReplay.ps1')
+        $report.Stage = 'Prepare the isolated keyboard fixture'
+        if (-not ('PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard' -as [type])) {
+            Add-Type -Path (Join-Path $PSScriptRoot 'NativeWindowsKeyboard.cs')
+        }
+        Add-Type -AssemblyName System.Drawing
+        $report['NativeInputBytes'] = [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::InputSize
+        $expectedInputSize = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
+        if ($report.NativeInputBytes -ne $expectedInputSize) { throw 'Unexpected Win32 INPUT structure size.' }
+        $scenario = New-NativeKeyboardScenario $sandbox
+        Initialize-NativeKeyboardScenario $scenario $env:PSA_PROFILE_ROOT
+    }
     $processOptions = @{
         FilePath = $exe
         WorkingDirectory = $sandbox
@@ -120,34 +143,39 @@ try {
     }
     $report['WindowTitle'] = $window.Current.Name
 
-    $inputBox = Wait-ForDesktop 'Find the runspace command box' {
-        $element = Find-Element $window 'PsaConsoleInput'
-        if ($element -and $element.Current.IsEnabled -and $element.Current.Name -eq 'Command') { $element }
+    if ($ReplayKeyboard) {
+        Invoke-NativeKeyboardReplay $scenario $window $app.MainWindowHandle $app.Id $report $results
     }
-    $runButton = Wait-ForDesktop 'Find the runspace Run action' {
-        $element = Find-Element $window 'PsaConsoleRun'
-        if ($element -and $element.Current.IsEnabled -and $element.Current.Name -eq 'Run') { $element }
-    }
-
-    $report.Stage = 'Submit through Windows UI Automation'
-    $command = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NativeSmokeProbe.ps1')).TrimEnd()
-    $valuePattern = $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    $valuePattern.SetValue($command)
-    if ($valuePattern.Current.Value -ne $command) { throw 'The command box did not accept the exact command.' }
-    $invokePattern = $runButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    $invokePattern.Invoke()
-
-    $expected = 'psa-native-42-Core-FileSystem'
-    $result = Wait-ForDesktop 'Read evaluated output from the live transcript' {
-        $condition = New-IdCondition 'PsaConsoleOutput'
-        foreach ($output in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-            if ($output.Current.Name -and $output.Current.Name.Trim() -eq $expected) { return $output.Current.Name.Trim() }
+    else {
+        $inputBox = Wait-ForDesktop 'Find the runspace command box' {
+            $element = Find-Element $window 'PsaConsoleInput'
+            if ($element -and $element.Current.IsEnabled -and $element.Current.Name -eq 'Command') { $element }
         }
-    }
-    $report['ConsoleOutput'] = $result
-    $null = Wait-ForDesktop 'Wait for the runspace to become idle' {
-        $element = Find-Element $window 'PsaConsoleRun'
-        if ($element -and $element.Current.IsEnabled) { $element }
+        $runButton = Wait-ForDesktop 'Find the runspace Run action' {
+            $element = Find-Element $window 'PsaConsoleRun'
+            if ($element -and $element.Current.IsEnabled -and $element.Current.Name -eq 'Run') { $element }
+        }
+
+        $report.Stage = 'Submit through Windows UI Automation'
+        $command = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NativeSmokeProbe.ps1')).TrimEnd()
+        $valuePattern = $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $valuePattern.SetValue($command)
+        if ($valuePattern.Current.Value -ne $command) { throw 'The command box did not accept the exact command.' }
+        $invokePattern = $runButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $invokePattern.Invoke()
+
+        $expected = 'psa-native-42-Core-FileSystem'
+        $consoleResult = Wait-ForDesktop 'Read evaluated output from the live transcript' {
+            $condition = New-IdCondition 'PsaConsoleOutput'
+            foreach ($output in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+                if ($output.Current.Name -and $output.Current.Name.Trim() -eq $expected) { return $output.Current.Name.Trim() }
+            }
+        }
+        $report['ConsoleOutput'] = $consoleResult
+        $null = Wait-ForDesktop 'Wait for the runspace to become idle' {
+            $element = Find-Element $window 'PsaConsoleRun'
+            if ($element -and $element.Current.IsEnabled) { $element }
+        }
     }
 
     $report.Stage = 'Request native window close'
@@ -164,10 +192,14 @@ try {
     if ($report['ExitCode'] -ne 0) { throw "The workbench exited with code $($report['ExitCode'])." }
     $report.Status = 'Passed'
     $report.Stage = 'Complete'
-    Write-Host "Native Windows package passed: $result"
+    if ($ReplayKeyboard) { Write-Host 'Native Windows keyboard replay passed.' }
+    else { Write-Host "Native Windows package passed: $consoleResult" }
 }
 catch {
     $report['Error'] = $_.ToString()
+    if ($ReplayKeyboard -and $window -and $app -and -not $app.HasExited) {
+        Save-NativeKeyboardFrame $window $app.MainWindowHandle $app.Id (Join-Path $results 'native-keyboard-failure.png')
+    }
     throw
 }
 finally {
@@ -181,9 +213,14 @@ finally {
         }
         $app.Dispose()
     }
+    if ($scenario) {
+        try { Copy-NativeKeyboardEvidence $scenario $results }
+        catch { Write-Warning "Could not preserve keyboard proof files: $_" }
+    }
     if (Test-Path -LiteralPath $sandbox) {
         Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
     }
     $report['CompletedUtc'] = [DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $results 'native-smoke.json') -Encoding UTF8
+    $reportFile = if ($ReplayKeyboard) { 'native-keyboard.json' } else { 'native-smoke.json' }
+    $report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $results $reportFile) -Encoding UTF8
 }

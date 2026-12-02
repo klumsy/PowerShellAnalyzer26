@@ -498,6 +498,7 @@
         <Border x:Name="MainStatusBar" DockPanel.Dock="Bottom" Background="{DynamicResource ThemeControlLowBrush}" Padding="6,3">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                 <TextBlock x:Name="WorkbenchStatusText" Classes="chrome" Text="{Binding StatusText}" VerticalAlignment="Center"
+                           AutomationProperties.AutomationId="PsaWorkbenchStatus" AutomationProperties.Name="{Binding StatusText}"
                            MaxLines="1" TextTrimming="CharacterEllipsis">
                     <ToolTip.Tip>
                         <TextBlock Text="{Binding #WorkbenchStatusText.Text}" MaxWidth="480" MaxLines="8"
@@ -508,6 +509,8 @@
                         Content="Show Pinned Watch" IsVisible="False" Click="OnShowQuickWatchPinClick"
                         ToolTip.Tip="Show the captured row in Debugger without reevaluating it"/>
                 <TextBlock Grid.Column="2" Classes="chrome" Text="{Binding SelectedRunspace.DebuggerFooterStatus}" VerticalAlignment="Center" Opacity="0.72"
+                           AutomationProperties.AutomationId="PsaDebuggerStatus"
+                           AutomationProperties.Name="{Binding SelectedRunspace.DebuggerFooterStatus}"
                            MaxWidth="300" MaxLines="1" TextTrimming="CharacterEllipsis"/>
             </Grid>
         </Border>
