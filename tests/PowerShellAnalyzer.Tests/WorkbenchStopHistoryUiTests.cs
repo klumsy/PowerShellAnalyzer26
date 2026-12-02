@@ -31,6 +31,85 @@ public sealed class WorkbenchStopHistoryUiTests
         """;
 
     [AvaloniaFact]
+    public async Task ReviewsBothNativeHitsAndKeepsTheirOriginalRulesAfterEditingBreakpoints()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        const string script = "foreach ($reading in 1..3) {\n    Write-Output $reading\n}\n";
+        await File.WriteAllTextAsync(files.CallerPath, script, token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        window.SetInspectorPaneWidth(220);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var line = await runspace.Session.AddLineBreakpointAsync(files.CallerPath, 2, token);
+        var statement = Assert.IsType<BreakpointInfo>(await runspace.Session.ToggleLineBreakpointAsync(files.CallerPath, 2, 5, token));
+        var rule = new BreakpointHitFilter(BreakpointHitMode.Exactly, 2);
+        const string condition = "$reading -eq 2";
+        Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(line.Id, null, rule, token));
+        Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(statement.Id, condition, rule, token));
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.HasActiveBreakpointHits);
+        var stop = Assert.IsType<DebugStopInfo>(runspace.CurrentDebuggerStop);
+        Assert.Equal(2, stop.Breakpoints.Count);
+        Assert.Equal(2, stop.Line);
+        var inspector = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var launcher = inspector.FindControl<Button>("DebuggerBreakpointHits")!;
+        await UiTestHost.WaitForAsync(() => launcher.IsEffectivelyVisible && launcher.IsEffectivelyEnabled && launcher.Bounds.Width > 0);
+        var draft = runspace.CommandText = "$reading # not executed";
+        Click(window, launcher);
+        var dialog = Assert.Single(window.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+        var model = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
+        var grid = dialog.FindControl<DataGrid>("StopHistoryBreakpointHits")!;
+        var details = dialog.FindControl<SelectableTextBlock>("StopHistoryBreakpointDetails")!;
+        var toggle = dialog.FindControl<ToggleButton>("StopHistoryShowBreakpointHits")!;
+        dialog.Width = dialog.MinWidth;
+        await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && grid.IsKeyboardFocusWithin &&
+            dialog.ClientSize.Width == dialog.MinWidth && grid.Bounds.Height > 0);
+        foreach (var header in new[] { "ID", "Kind", "Target", "Hits" })
+        {
+            var label = Assert.Single(grid.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == header);
+            Assert.True(label.Bounds.Width >= label.TextLayout.WidthIncludingTrailingWhitespace, $"Clipped hit column: {header}");
+        }
+        Assert.Equal(stop.StopId, model.SelectedStop?.StopId);
+        Assert.Equal("2 reported", model.BreakpointHitSummary);
+        Assert.All(model.BreakpointHits, hit => Assert.Equal(("2", "Exactly 2"), (hit.HitCountText, hit.HitRule)));
+        Assert.Equal("Line", Assert.Single(model.BreakpointHits, hit => hit.Id == line.Id).Kind);
+        var selected = Assert.Single(model.BreakpointHits, hit => hit.Id == statement.Id);
+        var row = grid.GetVisualDescendants().OfType<DataGridRow>().Single(item => ReferenceEquals(item.DataContext, selected));
+        Click(dialog, row);
+        await UiTestHost.WaitForAsync(() => details.Text?.Contains(condition, StringComparison.Ordinal) == true);
+        Assert.Contains(":2:5", details.Text!);
+        Assert.True(grid.IsReadOnly);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(draft, runspace.CommandText);
+        dialog.Width = 750;
+        dialog.Height = 530;
+        await UiTestHost.WaitForAsync(() => dialog.ClientSize == new Size(750, 530));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "debugger-recorded-breakpoint-hits.png", shell.ContentRoot)));
+        Click(dialog, toggle);
+        Assert.True(model.ShowLocals);
+        dialog.Close();
+
+        await vm.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped);
+        Assert.True(await runspace.Session.RemoveBreakpointAsync(line.Id, token));
+        Assert.True(await runspace.Session.SetLineBreakpointPolicyAsync(statement.Id, "$false", null, token));
+        window.FindControl<MenuItem>("DebuggerStopHistoryMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        dialog = Assert.Single(window.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+        model = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
+        Assert.True(model.ShowLocals);
+        toggle = dialog.FindControl<ToggleButton>("StopHistoryShowBreakpointHits")!;
+        await UiTestHost.WaitForAsync(() => toggle.Bounds.Width > 0);
+        Click(dialog, toggle);
+        Assert.Equal(2, model.BreakpointHits.Count);
+        Assert.Equal(condition, Assert.Single(model.BreakpointHits, hit => hit.Id == statement.Id).Condition);
+        Assert.Null(runspace.CurrentDebuggerStop);
+        dialog.Close();
+    }
+
+    [AvaloniaFact]
     public async Task CallerFramesRemainBrowsableAndComparableAfterCompletingTheWorkbenchRun()
     {
         using var files = new WorkspaceModuleCompletionTests.Files();

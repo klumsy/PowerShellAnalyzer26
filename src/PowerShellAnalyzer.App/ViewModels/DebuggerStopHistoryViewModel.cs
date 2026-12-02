@@ -4,16 +4,21 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
 {
     private DebuggerStopArchive.RecordedStop? _selectedStop;
     private DebuggerStopArchive.RecordedFrame? _selectedFrame;
+    private DebuggerStopArchive.RecordedBreakpointHit? _selectedBreakpointHit;
+    private bool _showBreakpointHits;
     private (DebuggerStopArchive.RecordedStop Stop, DebuggerStopArchive.RecordedFrame Frame)? _baseline;
     private bool _showUnchanged;
     private IReadOnlyList<DebuggerStopComparison.ComparedLocal> _comparison = [];
 
-    internal DebuggerStopHistoryViewModel(IReadOnlyList<DebuggerStopArchive.RecordedStop> stops, string contextLabel)
+    internal DebuggerStopHistoryViewModel(IReadOnlyList<DebuggerStopArchive.RecordedStop> stops, string contextLabel,
+        long? initialBreakpointStopId = null)
     {
         Stops = stops;
         ContextLabel = contextLabel;
-        _selectedStop = stops.FirstOrDefault();
+        _selectedStop = initialBreakpointStopId is { } id ? stops.FirstOrDefault(stop => stop.StopId == id) : stops.FirstOrDefault();
         _selectedFrame = _selectedStop?.ExecutionFrame;
+        _selectedBreakpointHit = BreakpointHits.FirstOrDefault();
+        _showBreakpointHits = initialBreakpointStopId is not null && HasBreakpointHits;
     }
 
     public IReadOnlyList<DebuggerStopArchive.RecordedStop> Stops { get; }
@@ -35,6 +40,11 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
             OnPropertyChanged(nameof(Frames));
             OnPropertyChanged(nameof(HasFramePicker));
             OnPropertyChanged(nameof(FrameCountNotice));
+            OnPropertyChanged(nameof(BreakpointHits));
+            OnPropertyChanged(nameof(HasBreakpointHits));
+            OnPropertyChanged(nameof(BreakpointHitSummary));
+            if (!HasBreakpointHits) ShowBreakpointHits = false;
+            SelectedBreakpointHit = BreakpointHits.FirstOrDefault();
             RefreshFrame();
         }
     }
@@ -56,6 +66,34 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     public string FrameContext => SelectedFrame is { } frame && SelectedStop is { } stop
         ? $"{frame.Role}  /  {frame.Function}  /  {stop.Reason}" : "";
     public string LocalsTitle => SelectedFrame is { IsExecution: false } ? "Caller-frame locals" : "Execution-frame locals";
+
+    public IReadOnlyList<DebuggerStopArchive.RecordedBreakpointHit> BreakpointHits => SelectedStop?.BreakpointHits ?? [];
+    public bool HasBreakpointHits => BreakpointHits.Count > 0;
+    public string BreakpointHitSummary => SelectedStop is { OmittedBreakpointHits: > 0 } stop
+        ? $"{BreakpointHits.Count} shown / {stop.OmittedBreakpointHits} omitted" : $"{BreakpointHits.Count} reported";
+    public DebuggerStopArchive.RecordedBreakpointHit? SelectedBreakpointHit
+    {
+        get => _selectedBreakpointHit;
+        set
+        {
+            if (ReferenceEquals(_selectedBreakpointHit, value) || value is not null &&
+                !BreakpointHits.Any(hit => ReferenceEquals(hit, value))) return;
+            _selectedBreakpointHit = value;
+            OnPropertyChanged(nameof(SelectedBreakpointHit));
+        }
+    }
+
+    public bool ShowBreakpointHits
+    {
+        get => _showBreakpointHits;
+        set
+        {
+            if (SetProperty(ref _showBreakpointHits, value && HasBreakpointHits)) NotifyDetailsMode();
+        }
+    }
+
+    public bool ShowLocals => !ShowBreakpointHits && !IsComparing;
+    public bool ShowComparison => !ShowBreakpointHits && IsComparing;
 
     public bool HasBaseline => _baseline is not null;
     public bool CanSetBaseline => SelectedFrame is { HasVerifiedLocals: true } frame &&
@@ -110,6 +148,7 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     {
         if (!CanSetBaseline || SelectedStop is not { } stop || SelectedFrame is not { } frame) return;
         _baseline = (stop, frame);
+        ShowBreakpointHits = false;
         RefreshComparison();
     }
 
@@ -134,6 +173,13 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         OnPropertyChanged(nameof(ComparisonRows));
         OnPropertyChanged(nameof(HasComparisonRows));
         OnPropertyChanged(nameof(EmptyComparisonMessage));
+        NotifyDetailsMode();
+    }
+
+    private void NotifyDetailsMode()
+    {
+        OnPropertyChanged(nameof(ShowLocals));
+        OnPropertyChanged(nameof(ShowComparison));
     }
 
     private void RefreshFrame()

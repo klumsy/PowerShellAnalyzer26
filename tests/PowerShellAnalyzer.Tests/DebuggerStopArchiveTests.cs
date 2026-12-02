@@ -6,6 +6,42 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerStopArchiveTests
 {
     [Fact]
+    public void SnapshotsBoundedReportedHitsAndDoesNotCarryASelectionToAnUnrelatedStop()
+    {
+        var points = Enumerable.Range(1, 22).Select(id => new BreakpointInfo(id, "/workspace/Relay.ps1", 0, 0, true)
+        {
+            Kind = BreakpointKind.Variable, Target = "reading", Access = VariableBreakpointAccess.Write, HitCount = id,
+            Condition = new string('x', 900), HitFilter = new(BreakpointHitMode.Multiple, 2)
+        }).ToArray();
+        points[1] = new(42, "", 0, 0, true) { Kind = BreakpointKind.Command, Target = "Invoke-Relay", HasCustomAction = true };
+        var stop = new DebugStopInfo("", 0, 0, "", "", -1, points, [], []) { StopId = 4, IsAttachedRunspace = true };
+        var archive = new DebuggerStopArchive();
+        Assert.True(archive.Record(DebuggerStopArchive.Project(stop), "Attached runspace", DateTimeOffset.UtcNow));
+        Assert.True(archive.Record(DebuggerStopArchive.Project(stop with { StopId = 5 }), "Attached runspace", DateTimeOffset.UtcNow));
+        points[0] = points[0] with { Condition = "$false" };
+        Assert.True(archive.Record(DebuggerStopArchive.Project(stop with { StopId = 6, Breakpoints = [] }), "Debugger stop", DateTimeOffset.UtcNow));
+        var model = new DebuggerStopHistoryViewModel(archive.Capture(), "Test", initialBreakpointStopId: 4);
+        Assert.True(model.ShowBreakpointHits);
+        Assert.Equal("16 shown / 6 omitted", model.BreakpointHitSummary);
+        var first = Assert.IsType<DebuggerStopArchive.RecordedBreakpointHit>(model.SelectedBreakpointHit);
+        Assert.Equal(("Variable", "reading", "Write", "Every 2", "1"), (first.Kind, first.Target, first.Access, first.HitRule, first.HitCountText));
+        Assert.Equal(512, first.Condition!.Length);
+        Assert.Contains("Scope: /workspace/Relay.ps1", first.Details);
+        Assert.Contains("Custom action (not captured)", model.BreakpointHits[1].Details);
+        Assert.Equal("Unavailable", model.BreakpointHits[1].HitCountText);
+        model.SelectedStop = model.Stops[1];
+        Assert.Equal(first, model.BreakpointHits[0]);
+        Assert.NotSame(first, model.BreakpointHits[0]);
+        Assert.Same(model.BreakpointHits[0], model.SelectedBreakpointHit);
+        model.SelectedStop = model.Stops[0];
+        Assert.False(model.HasBreakpointHits);
+        Assert.False(model.ShowBreakpointHits);
+        model.SelectedBreakpointHit = first;
+        Assert.Null(model.SelectedBreakpointHit);
+        Assert.True(model.ShowLocals);
+    }
+
+    [Fact]
     public void BoundsCallerCapturesWithoutCollectingInfrastructureOrAmbiguousIndices()
     {
         var path = Path.GetFullPath("history.ps1");

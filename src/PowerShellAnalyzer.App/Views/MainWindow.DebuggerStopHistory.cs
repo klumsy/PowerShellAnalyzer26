@@ -10,15 +10,18 @@ public partial class MainWindow
 
     private async void OnDebuggerStopHistoryMenuClick(object? sender, RoutedEventArgs e) => await ShowDebuggerStopHistoryAsync();
 
-    internal async Task ShowDebuggerStopHistoryAsync()
+    internal async Task ShowDebuggerStopHistoryAsync(bool showActiveBreakpointHits = false)
     {
         if (!IsVisible || _workbenchStopHistory is not null || DataContext is not MainWindowViewModel owner ||
             owner.SelectedRunspace is not { CanBrowseDebuggerStopHistory: true } runspace)
             return;
 
+        var stopId = showActiveBreakpointHits && runspace.HasActiveBreakpointHits ? runspace.CurrentDebuggerStop?.StopId : null;
+        if (showActiveBreakpointHits && stopId is null) return;
+
         var dialog = new DebuggerStopHistoryWindow
         {
-            DataContext = new DebuggerStopHistoryViewModel(runspace.CaptureDebuggerStopHistory(), $"WORKBENCH DEBUGGER / {runspace.Name}")
+            DataContext = new DebuggerStopHistoryViewModel(runspace.CaptureDebuggerStopHistory(), $"WORKBENCH DEBUGGER / {runspace.Name}", stopId)
         };
         _workbenchStopHistory = dialog;
         owner.PropertyChanged += Validate;

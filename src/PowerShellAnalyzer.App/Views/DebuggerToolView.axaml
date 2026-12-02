@@ -124,10 +124,15 @@
                      Text="{Binding SelectedRunspace.DebuggerStateSummary}"
                      AutomationProperties.LiveSetting="Polite"
                      TextWrapping="Wrap"/>
-          <TextBlock Classes="debugger-detail" Foreground="#F49AA2"
-                     Text="{Binding SelectedRunspace.DebuggerStopReason}"
-                     IsVisible="{Binding SelectedRunspace.DebuggerStopReason, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
-                     TextWrapping="Wrap"/>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4"
+                IsVisible="{Binding SelectedRunspace.DebuggerStopReason, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Classes="debugger-detail" Foreground="#F49AA2" VerticalAlignment="Center"
+                       Text="{Binding SelectedRunspace.DebuggerStopReason}" TextWrapping="Wrap"/>
+            <Button Grid.Column="1" x:Name="DebuggerBreakpointHits" Content="Hits" Classes="workbench toolbar"
+                    IsVisible="{Binding SelectedRunspace.HasActiveBreakpointHits}" IsEnabled="{Binding SelectedRunspace.CanBrowseDebuggerStopHistory}"
+                    AutomationProperties.Name="Show breakpoint hits at this stop"
+                    ToolTip.Tip="Review the breakpoint hits recorded for this stop" Click="OnBreakpointHitsClick"/>
+          </Grid>
           <WrapPanel x:Name="DebugActionBar" ItemSpacing="4" LineSpacing="4">
             <Button x:Name="PauseDebuggerButton" Classes="workbench toolbar debugger-action"
                     AutomationProperties.Name="Pause" ToolTip.Tip="{StaticResource DebuggerPauseDescription}"

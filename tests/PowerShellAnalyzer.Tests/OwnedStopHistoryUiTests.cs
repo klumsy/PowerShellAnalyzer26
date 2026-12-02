@@ -15,6 +15,44 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task PrivateBreakpointHitsOpensTheExactCapturedStopWithoutEvaluating()
+    {
+        using var files = new ScriptFile("$reading = 2\nWrite-Output $reading\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        await ToggleLineAsync(vm, 2);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        var hits = Button(window, "OwnedDebugBreakpointHits");
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        Assert.False(hits.IsEffectivelyVisible);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => hits.IsEffectivelyVisible && hits.IsEffectivelyEnabled && hits.Bounds.Width > 0);
+        var exactStop = debugger.StopId;
+        var draft = debugger.ImmediateDraft = "$reading # retained";
+        var frame = debugger.SelectedFrame;
+        Click(window, hits);
+        var dialog = Assert.Single(window.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+        var model = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
+        var hit = Assert.Single(model.BreakpointHits);
+        Assert.True(model.ShowBreakpointHits);
+        Assert.Equal(exactStop, model.SelectedStop?.StopId);
+        Assert.Equal("1", hit.HitCountText);
+        Assert.Equal($"{files.Path}:2", hit.Target);
+        Assert.Equal("Line", hit.Kind);
+        Assert.Equal(exactStop, debugger.StopId);
+        Assert.Equal(draft, debugger.ImmediateDraft);
+        Assert.Same(frame, debugger.SelectedFrame);
+        Assert.Empty(debugger.Output);
+        dialog.Close();
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.False(hits.IsEffectivelyVisible);
+    }
+
+    [AvaloniaFact]
     public async Task OwnedHistoryPreservesCallerCapturesIndependentlyOfLiveFrameSelection()
     {
         using var files = new ScriptFile(WorkbenchStopHistoryUiTests.NestedScript);

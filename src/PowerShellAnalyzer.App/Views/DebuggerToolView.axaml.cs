@@ -15,6 +15,11 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DebuggerToolView : UserControl
 {
+    private async void OnBreakpointHitsClick(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is MainWindow window) await window.ShowDebuggerStopHistoryAsync(showActiveBreakpointHits: true);
+    }
+
     private async void OnCancelWatchEvaluationClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel owner)

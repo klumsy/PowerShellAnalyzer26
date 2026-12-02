@@ -244,6 +244,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (ReferenceEquals(_currentDebuggerStop, value)) return;
             _currentDebuggerStop = value;
             OnPropertyChanged(nameof(CurrentDebuggerStop));
+            OnPropertyChanged(nameof(HasActiveBreakpointHits));
             if (wasEditable != CanEditBreakpointActions)
             {
                 OnPropertyChanged(nameof(CanEditBreakpointActions));

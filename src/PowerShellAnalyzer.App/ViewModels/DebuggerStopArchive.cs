@@ -9,12 +9,14 @@ public sealed class DebuggerStopArchive
     internal const int LocalLimit = 48;
     internal const int FrameLimit = 12;
     internal const int CallerLocalLimit = 24;
+    internal const int BreakpointHitLimit = 16;
     private const int TextLimit = 512;
     private readonly Queue<RecordedStop> _stops = new();
     private long _number;
     private long _lastStopId;
 
     internal int Count => _stops.Count;
+    internal RecordedStop? Latest => _stops.LastOrDefault();
     internal IReadOnlyList<RecordedStop> Capture() => _stops.Reverse().ToArray();
 
     internal bool Record(StopCapture capture, string reason, DateTimeOffset timestamp)
@@ -23,7 +25,11 @@ public sealed class DebuggerStopArchive
 
         _lastStopId = capture.StopId;
         if (_stops.Count == StopLimit) _stops.Dequeue();
-        _stops.Enqueue(new(++_number, capture.StopId, Bound(reason), timestamp, capture.Execution, capture.Frames, capture.OmittedFrames));
+        _stops.Enqueue(new(++_number, capture.StopId, Bound(reason), timestamp, capture.Execution, capture.Frames, capture.OmittedFrames)
+        {
+            BreakpointHits = capture.BreakpointHits,
+            OmittedBreakpointHits = capture.OmittedBreakpointHits
+        });
         return true;
     }
 
@@ -57,8 +63,40 @@ public sealed class DebuggerStopArchive
                 verified ? OwnedSourceExcerpt.FromCapture(caller.DataTips?.SourceText, caller.Line, false, caller.Column) : null,
                 caller.Locals.Select(ProjectLocal), caller.Locals.Count, verified));
         }
-        return new(stop.StopId, primary, frames.AsReadOnly(), omitted);
+        var hits = stop.Breakpoints.Take(BreakpointHitLimit).Select(ProjectBreakpointHit).ToArray();
+        return new(stop.StopId, primary, frames.AsReadOnly(), omitted)
+        {
+            BreakpointHits = Array.AsReadOnly(hits),
+            OmittedBreakpointHits = stop.Breakpoints.Count - hits.Length
+        };
     }
+
+    private static RecordedBreakpointHit ProjectBreakpointHit(BreakpointInfo point)
+    {
+        var kind = point.Kind switch
+        {
+            BreakpointKind.Command => "Command",
+            BreakpointKind.Variable => "Variable",
+            _ => point.Column > 0 ? "Statement" : "Line"
+        };
+        var location = string.IsNullOrEmpty(point.Path) ? null : Bound(FormatLocation(point.Path, point.Line, point.Column));
+        var target = Bound((point.Kind is BreakpointKind.Line ? location : point.Target) ?? "Target unavailable");
+        var label = point.Kind is BreakpointKind.Line && !string.IsNullOrEmpty(point.Path)
+            ? FormatLocation(point.Path[(point.Path.LastIndexOfAny(['/', '\\']) + 1)..], point.Line, point.Column) : target;
+        var rule = point.HitFilter switch
+        {
+            { Mode: BreakpointHitMode.Exactly } filter => $"Exactly {filter.Count}",
+            { Mode: BreakpointHitMode.AtLeast } filter => $"At least {filter.Count}",
+            { Mode: BreakpointHitMode.Multiple } filter => $"Every {filter.Count}",
+            _ => null
+        };
+        return new(point.Id, kind, target, Bound(label), point.HitCount, location,
+            point.Access?.ToString(), rule, point.Condition is { Length: > 0 } condition ? Bound(condition) : null,
+            point.HasCustomAction);
+    }
+
+    private static string FormatLocation(string path, int line, int column) => line <= 0 ? path
+        : column > 0 ? $"{path}:{line}:{column}" : $"{path}:{line}";
 
     private static RecordedLocal ProjectLocal(DebugVariableInfo local) =>
         new(local.Name, local.TypeName, local.DisplayValue,
@@ -94,11 +132,17 @@ public sealed class DebuggerStopArchive
         return string.Concat(value.AsSpan(0, end), "...");
     }
 
-    internal sealed record StopCapture(long StopId, RecordedFrame Execution, IReadOnlyList<RecordedFrame> Frames, int OmittedFrames);
+    internal sealed record StopCapture(long StopId, RecordedFrame Execution, IReadOnlyList<RecordedFrame> Frames, int OmittedFrames)
+    {
+        internal IReadOnlyList<RecordedBreakpointHit> BreakpointHits { get; init; } = [];
+        internal int OmittedBreakpointHits { get; init; }
+    }
 
     public sealed record RecordedStop(long Number, long StopId, string Reason, DateTimeOffset Timestamp,
         RecordedFrame ExecutionFrame, IReadOnlyList<RecordedFrame> Frames, int OmittedFrames)
     {
+        public IReadOnlyList<RecordedBreakpointHit> BreakpointHits { get; init; } = [];
+        public int OmittedBreakpointHits { get; init; }
         public string Label => $"Stop {Number}";
         public string TimestampLabel => Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         public string Location => ExecutionFrame.Location;
@@ -106,6 +150,19 @@ public sealed class DebuggerStopArchive
         public IReadOnlyList<RecordedLocal> Locals => ExecutionFrame.Locals;
         public int OmittedLocals => ExecutionFrame.OmittedLocals;
         public bool HasVerifiedLocals => ExecutionFrame.HasVerifiedLocals;
+    }
+
+    public sealed record RecordedBreakpointHit(int Id, string Kind, string Target, string TargetLabel, int HitCount, string? Location,
+        string? Access, string? HitRule, string? Condition, bool HasCustomAction)
+    {
+        public string HitCountText => HitCount > 0 ? HitCount.ToString(CultureInfo.InvariantCulture) : "Unavailable";
+        public string Details => string.Join('\n', new string?[]
+        {
+            $"Breakpoint #{Id}  /  {Kind}  /  Hit count: {HitCountText}",
+            HitRule is not null ? $"Hit rule: {HitRule}" : null, Condition is not null ? $"Condition: {Condition}" : null,
+            HasCustomAction ? "Custom action (not captured)" : null, Access is not null ? $"Access: {Access}" : null,
+            $"Target: {Target}", Location is not null && Location != Target ? $"Scope: {Location}" : null
+        }.OfType<string>());
     }
 
     public sealed record RecordedFrame(int Index, bool IsExecution, string Function, string Location,

@@ -116,7 +116,10 @@
               <TextBlock Text="{Binding FrameContext}" Classes="history-meta" ToolTip.Tip="{Binding FrameContext}"/>
             </StackPanel>
           </StackPanel>
-          <TextBlock Grid.Column="1" Text="RECORDED" FontSize="10" Foreground="#8BDCD4" VerticalAlignment="Top"/>
+          <ToggleButton Grid.Column="1" x:Name="StopHistoryShowBreakpointHits" Classes="workbench toolbar"
+                        Content="Breakpoint Hits" ToolTip.Tip="Show every breakpoint reported for this recorded stop."
+                        IsVisible="{Binding HasBreakpointHits}" IsChecked="{Binding ShowBreakpointHits, Mode=TwoWay}"
+                        VerticalAlignment="Top"/>
         </Grid>
         <Border Grid.Row="1" Classes="history-panel">
           <Grid>
@@ -128,7 +131,7 @@
                        Classes="history-meta" Margin="8,5" IsHitTestVisible="False"/>
           </Grid>
         </Border>
-        <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding !IsComparing}">
+        <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding ShowLocals}">
           <Grid RowDefinitions="Auto,*">
             <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="5">
               <TextBlock Text="{Binding LocalsTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -154,7 +157,7 @@
             </DataGrid>
           </Grid>
         </Border>
-        <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding IsComparing}">
+        <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding ShowComparison}">
           <Grid RowDefinitions="Auto,*">
             <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="6">
               <StackPanel>
@@ -208,6 +211,40 @@
             </DataGrid>
             <TextBlock Grid.Row="1" IsVisible="{Binding !HasComparisonRows}" Text="{Binding EmptyComparisonMessage}"
                        Classes="history-meta" Margin="8,7"/>
+          </Grid>
+        </Border>
+        <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding ShowBreakpointHits}">
+          <Grid RowDefinitions="Auto,*,0.85*">
+            <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="6">
+              <TextBlock Text="Breakpoints reported at this stop" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="1" Text="{Binding BreakpointHitSummary}" Classes="history-meta"/>
+            </Grid>
+            <DataGrid Grid.Row="1" x:Name="StopHistoryBreakpointHits" ItemsSource="{Binding BreakpointHits}" Classes="compact-grid"
+                      SelectedItem="{Binding SelectedBreakpointHit, Mode=TwoWay}" SelectionMode="Single" IsReadOnly="True"
+                      HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False" ClipboardCopyMode="IncludeHeader"
+                      AutomationProperties.Name="Recorded breakpoint hits">
+              <DataGrid.Columns>
+                <DataGridTextColumn x:DataType="vm:DebuggerStopArchive+RecordedBreakpointHit" Header="ID" Width="67" FontSize="12" Binding="{Binding Id}"/>
+                <DataGridTextColumn x:DataType="vm:DebuggerStopArchive+RecordedBreakpointHit" Header="Kind" Width="87" FontSize="12" Binding="{Binding Kind}"/>
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopArchive+RecordedBreakpointHit" Header="Target" Width="*"
+                                        ClipboardContentBinding="{Binding Target}">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="vm:DebuggerStopArchive+RecordedBreakpointHit">
+                      <TextBlock Text="{Binding TargetLabel}" Margin="7,0" VerticalAlignment="Center" FontSize="12"
+                                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Target}"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn x:DataType="vm:DebuggerStopArchive+RecordedBreakpointHit" Header="Hits" Width="70" FontSize="12" Binding="{Binding HitCountText}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+            <Border Grid.Row="2" BorderBrush="#304255" BorderThickness="0,1,0,0" Background="#0E1722">
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <SelectableTextBlock x:Name="StopHistoryBreakpointDetails" Text="{Binding SelectedBreakpointHit.Details}"
+                                     Margin="8,4" TextWrapping="Wrap" FontSize="11.5"
+                                     AutomationProperties.Name="Selected recorded breakpoint details"/>
+              </ScrollViewer>
+            </Border>
           </Grid>
         </Border>
       </Grid>

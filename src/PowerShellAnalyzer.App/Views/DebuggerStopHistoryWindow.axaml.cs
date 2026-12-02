@@ -23,7 +23,12 @@ public partial class DebuggerStopHistoryWindow : Window
                 StopHistoryFramePicker.SelectedItem is DebuggerStopArchive.RecordedFrame frame)
                 history.SelectedFrame = frame;
         };
-        Opened += (_, _) => Dispatcher.UIThread.Post(FocusSelectedStop, DispatcherPriority.Loaded);
+        Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsVisible) return;
+            if (_history?.ShowBreakpointHits == true) StopHistoryBreakpointHits.Focus(NavigationMethod.Tab);
+            else FocusSelectedStop();
+        }, DispatcherPriority.Loaded);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None })

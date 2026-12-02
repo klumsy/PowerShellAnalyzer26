@@ -7,6 +7,8 @@ public sealed partial class RunspaceTabViewModel
 
     public bool HasDebuggerStopHistory => _debuggerStopArchive.Count > 0;
     public bool CanBrowseDebuggerStopHistory => HasDebuggerStopHistory && !IsRetired && !IsDebuggerRunning && !HasPendingHostPrompt;
+    public bool HasActiveBreakpointHits => CurrentDebuggerStop is { StopId: > 0 } stop &&
+        _debuggerStopArchive.Latest is { BreakpointHits.Count: > 0 } latest && latest.StopId == stop.StopId;
 
     internal IReadOnlyList<DebuggerStopArchive.RecordedStop> CaptureDebuggerStopHistory() => _debuggerStopArchive.Capture();
 
@@ -24,6 +26,7 @@ public sealed partial class RunspaceTabViewModel
         {
             OnPropertyChanged(nameof(HasDebuggerStopHistory));
             OnPropertyChanged(nameof(CanBrowseDebuggerStopHistory));
+            OnPropertyChanged(nameof(HasActiveBreakpointHits));
         }
     }
 }
