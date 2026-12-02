@@ -30,6 +30,7 @@ public partial class WorkbenchSidebarView : UserControl
         SidebarExplorerTree.AddHandler(KeyDownEvent, OnExplorerKeyDown, RoutingStrategies.Tunnel);
         SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerKeyUp, RoutingStrategies.Tunnel);
         ConfigureExplorerTypeNavigation();
+        ConfigureExplorerDrag();
         SidebarExplorerTree.ContextRequested += OnExplorerContextRequested;
         DocumentMapList.AddHandler(KeyDownEvent, OnDocumentMapKeyDown, RoutingStrategies.Tunnel);
     }
@@ -164,6 +165,7 @@ public partial class WorkbenchSidebarView : UserControl
 
     private async void OnExplorerRowTapped(object? sender, TappedEventArgs e)
     {
+        if (_explorerDrag is { IsDragging: true }) return;
         if (sender is Control { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } &&
             DataContext is MainWindowViewModel viewModel)
         {

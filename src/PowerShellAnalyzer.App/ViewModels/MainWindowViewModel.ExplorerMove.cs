@@ -4,12 +4,14 @@ public sealed partial class MainWindowViewModel
 {
     private ExplorerRelocation? _activeExplorerRelocation;
 
-    internal (string Root, Func<bool> IsCurrent, Func<string, Task<string?>> Apply)? CaptureExplorerMove(
-        FileExplorerItemViewModel item, bool staged = false)
+    internal ExplorerMoveTarget? CaptureExplorerMove(
+        FileExplorerItemViewModel item, bool staged = false, bool dragging = false)
     {
         const string stale = "The Explorer item changed. Reopen Move to Folder from the current row.";
         var root = WorkspaceFolderPath;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
+        var listingRevision = _explorerRefreshRevision;
+        var revealRevision = _fileExplorerRevealRevision;
         var selectionRevision = _fileExplorerSelectionRevision;
         var source = item.FullPath;
         if (CaptureExplorerRow(item, requireExpandedAncestors: !staged) is not { } row ||
@@ -18,11 +20,21 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        return (root, row.IsCurrent, MoveAsync);
+        return new(root, IsCurrent, CanMoveTo, MoveAsync);
+
+        bool IsCurrent() => row.IsCurrent() && (!dragging ||
+            listingRevision == _explorerRefreshRevision && revealRevision == _fileExplorerRevealRevision);
+
+        bool CanMoveTo(string folder) => IsCurrent() && GetMoveSegments(root, folder) is { } destinationParent &&
+            IsDifferentParent(folder, destinationParent);
+
+        bool IsDifferentParent(string folder, string[] destinationParent) =>
+            !segments[..^1].SequenceEqual(destinationParent, ExplorerPathComparer) &&
+            (!item.IsDirectory || GetMoveSegments(source, folder) is null);
 
         async Task<string?> MoveAsync(string folder)
         {
-            if (!row.IsCurrent())
+            if (!IsCurrent())
             {
                 return stale;
             }
@@ -30,8 +42,7 @@ public sealed partial class MainWindowViewModel
             {
                 return "Choose a destination folder inside this workspace.";
             }
-            if (segments[..^1].SequenceEqual(destinationParent, ExplorerPathComparer) ||
-                item.IsDirectory && GetMoveSegments(source, folder) is not null)
+            if (!IsDifferentParent(folder, destinationParent))
             {
                 return "Choose a different folder that is not inside the item being moved.";
             }
@@ -91,6 +102,9 @@ public sealed partial class MainWindowViewModel
             return error;
         }
     }
+
+    internal readonly record struct ExplorerMoveTarget(string Root, Func<bool> IsCurrent, Func<string, bool> CanMoveTo,
+        Func<string, Task<string?>> Apply);
 
     private static string[]? GetMoveSegments(string root, string path)
     {

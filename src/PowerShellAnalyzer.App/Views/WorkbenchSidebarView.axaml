@@ -75,6 +75,21 @@
     <Style Selector="TextBlock.explorer-item-name">
       <Setter Property="Foreground" Value="#DBE5EF"/>
     </Style>
+    <Style Selector="Grid.explorer-row">
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="Grid.explorer-row.explorer-drop-target">
+      <Setter Property="Background" Value="#28516B"/>
+    </Style>
+    <Style Selector="Grid.explorer-row.explorer-drag-source">
+      <Setter Property="Opacity" Value="0.65"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-root-path">
+      <Setter Property="Foreground" Value="#9AA9BA"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-root-path.explorer-drop-target">
+      <Setter Property="Foreground" Value="#8DE0F4"/>
+    </Style>
     <Style Selector="ListBox.document-outline ListBoxItem">
       <Setter Property="MinHeight" Value="23"/>
       <Setter Property="Padding" Value="0"/>
@@ -139,8 +154,9 @@
                 ColumnDefinitions="*,Auto" ColumnSpacing="4"
                 IsVisible="{Binding #ExplorerWorkspacePath.Text, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
             <TextBlock x:Name="ExplorerWorkspacePath"
+                       Classes="explorer-root-path"
                        Margin="0,1,3,1" VerticalAlignment="Center"
-                       Foreground="#9AA9BA" FontSize="11"
+                       FontSize="11"
                        Text="{Binding WorkspaceFolderPath, Converter={x:Static views:WorkbenchSidebarView.PathOrNull}}"
                        TextTrimming="LeadingCharacterEllipsis"
                        ToolTip.Tip="{Binding $self.Text}"
@@ -190,7 +206,7 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
-                AutomationProperties.HelpText="Type a name to select a visible file or folder. Left and Right navigate, Page Up and Page Down page, and Enter opens or expands. Ctrl/Cmd+X stages a move, Ctrl/Cmd+C stages a saved-file copy, and Ctrl/Cmd+V pastes into the selected folder. Escape cancels a staged item."
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Drag an item onto a folder or the workspace path to move it. Ctrl/Cmd+X stages a move, Ctrl/Cmd+C stages a saved-file copy, and Ctrl/Cmd+V pastes into the selected folder. Escape cancels a drag or staged item."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">
@@ -206,7 +222,6 @@
         <TreeView.ItemTemplate>
           <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
             <Grid ColumnDefinitions="18,*,Auto"
-                  Background="Transparent"
                   Classes="explorer-row"
                   Classes.placeholder="{Binding IsPlaceholder}"
                   Loaded="OnExplorerRowLoaded"

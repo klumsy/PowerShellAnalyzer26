@@ -1,0 +1,187 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class WorkbenchSidebarView
+{
+    private readonly DispatcherTimer _explorerDragScroll = new() { Interval = TimeSpan.FromMilliseconds(70) };
+    private ExplorerDrag? _explorerDrag;
+
+    private void ConfigureExplorerDrag()
+    {
+        SidebarExplorerTree.AddHandler(PointerPressedEvent, OnExplorerDragPressed, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(PointerMovedEvent, OnExplorerDragMoved, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, OnExplorerDragReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnExplorerDragKeyDown, RoutingStrategies.Tunnel);
+        PointerCaptureLost += OnExplorerDragCaptureLost;
+        SidebarExplorerTree.DetachedFromVisualTree += (_, _) => EndExplorerDrag();
+        _explorerDragScroll.Tick += OnExplorerDragScroll;
+    }
+
+    private void OnExplorerDragPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Pointer.Type != PointerType.Mouse || e.KeyModifiers != KeyModifiers.None ||
+            e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
+            e.Pointer.Captured is not Control initialCapture ||
+            FindExplorerDragRow(e.Source) is not { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row ||
+            DataContext is not MainWindowViewModel owner || owner.CaptureExplorerMove(item, dragging: true) is not { } move ||
+            TopLevel.GetTopLevel(this) is not { } root)
+            return;
+
+        EndExplorerDrag();
+        _explorerDrag = new(e.Pointer, initialCapture, root, row, item, owner, move, e.GetPosition(root));
+        initialCapture.PointerCaptureLost += OnExplorerDragCaptureLost;
+    }
+
+    private void OnExplorerDragMoved(object? sender, PointerEventArgs e)
+    {
+        if (_explorerDrag is not { } drag || !ReferenceEquals(e.Pointer, drag.Pointer)) return;
+        if (!IsCurrentExplorerDrag(drag) || e.KeyModifiers != KeyModifiers.None ||
+            !e.GetCurrentPoint(drag.Root).Properties.IsLeftButtonPressed)
+        {
+            EndExplorerDrag();
+            return;
+        }
+
+        drag.Position = e.GetPosition(drag.Root);
+        if (!drag.IsDragging)
+        {
+            var delta = drag.Position - drag.Origin;
+            if (delta.X * delta.X + delta.Y * delta.Y < 36) return;
+
+            // Leave short taps and the native disclosure chevron alone.
+            drag.InitialCapture.PointerCaptureLost -= OnExplorerDragCaptureLost;
+            drag.IsDragging = true;
+            drag.Pointer.Capture(this);
+            if (!ReferenceEquals(drag.Pointer.Captured, this))
+            {
+                EndExplorerDrag();
+                return;
+            }
+            drag.Source.Classes.Add("explorer-drag-source");
+            drag.ToolTips = SetValue(ToolTip.ServiceEnabledProperty, false, BindingPriority.Animation);
+            foreach (var control in this.GetVisualDescendants().OfType<Control>().Where(ToolTip.GetIsOpen).ToArray())
+                control.SetCurrentValue(ToolTip.IsOpenProperty, false);
+            _explorerDragScroll.Start();
+        }
+        e.Handled = true;
+        SetExplorerDropHint(drag, FindExplorerDrop(drag));
+    }
+
+    private async void OnExplorerDragReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_explorerDrag is not { } drag || !ReferenceEquals(e.Pointer, drag.Pointer) ||
+            e.InitialPressMouseButton != MouseButton.Left)
+            return;
+
+        drag.Position = e.GetPosition(drag.Root);
+        var drop = drag.IsDragging && e.KeyModifiers == KeyModifiers.None && IsCurrentExplorerDrag(drag)
+            ? FindExplorerDrop(drag) : null;
+        // Only commit the destination we actually highlighted, not a row that shifted under the pointer.
+        var target = drop == drag.Target ? drop : null;
+        e.Handled |= drag.IsDragging;
+        EndExplorerDrag();
+        if (target is { } selected && drag.Move.IsCurrent())
+        {
+            var error = await drag.Move.Apply(selected.Path);
+            if (error is not null && ReferenceEquals(DataContext, drag.Owner) && drag.Owner.WorkspaceFolderPath == drag.Move.Root)
+                drag.Owner.StatusText = error;
+        }
+    }
+
+    private void OnExplorerDragKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _explorerDrag is { IsDragging: true })
+        {
+            e.Handled = true;
+            EndExplorerDrag();
+        }
+    }
+
+    private void OnExplorerDragCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_explorerDrag is { } drag && ReferenceEquals(drag.Pointer, e.Pointer) &&
+            ReferenceEquals(drag.IsDragging ? this : drag.InitialCapture, e.Source))
+            EndExplorerDrag();
+    }
+
+    private void OnExplorerDragScroll(object? sender, EventArgs e)
+    {
+        if (_explorerDrag is not { IsDragging: true } drag || !IsCurrentExplorerDrag(drag))
+        {
+            EndExplorerDrag();
+            return;
+        }
+        var scroll = SidebarExplorerTree.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        if (scroll is not null && scroll.TranslatePoint(default, drag.Root) is { } origin)
+        {
+            var position = drag.Position - origin;
+            const double edge = 22;
+            if (position.X >= 0 && position.X < scroll.Bounds.Width && position.Y >= 0 && position.Y < scroll.Bounds.Height)
+            {
+                if (position.Y < edge) scroll.LineUp();
+                else if (position.Y > scroll.Bounds.Height - edge) scroll.LineDown();
+            }
+        }
+        SetExplorerDropHint(drag, FindExplorerDrop(drag));
+    }
+
+    private bool IsCurrentExplorerDrag(ExplorerDrag drag) =>
+        ReferenceEquals(DataContext, drag.Owner) && IsEffectivelyVisible && SidebarExplorerTree.IsEffectivelyVisible &&
+        ReferenceEquals(TopLevel.GetTopLevel(this), drag.Root) && ReferenceEquals(drag.Source.DataContext, drag.Item) &&
+        ReferenceEquals(drag.Pointer.Captured, drag.IsDragging ? this : drag.InitialCapture) && drag.Move.IsCurrent();
+
+    private ExplorerDrop? FindExplorerDrop(ExplorerDrag drag)
+    {
+        if (ExplorerWorkspacePath.IsEffectivelyVisible && ExplorerWorkspacePath.TranslatePoint(default, drag.Root) is { } rootPath &&
+            new Rect(rootPath, ExplorerWorkspacePath.Bounds.Size).Contains(drag.Position) && drag.Move.CanMoveTo(drag.Move.Root))
+            return new(ExplorerWorkspacePath, drag.Move.Root);
+
+        var hit = drag.Root.InputHitTest(drag.Position);
+        return FindExplorerDragRow(hit) is { DataContext: FileExplorerItemViewModel { IsDirectory: true, IsPlaceholder: false } folder } row &&
+            SidebarExplorerTree.IsVisualAncestorOf(row) && drag.Owner.CaptureExplorerRow(folder) is not null && drag.Move.CanMoveTo(folder.FullPath)
+            ? new(row, folder.FullPath) : null;
+    }
+
+    private static Grid? FindExplorerDragRow(object? hit) => (hit as Visual)?.GetSelfAndVisualAncestors()
+        .OfType<Grid>().FirstOrDefault(grid => grid.Classes.Contains("explorer-row"));
+
+    private static void SetExplorerDropHint(ExplorerDrag drag, ExplorerDrop? target)
+    {
+        if (drag.Target == target) return;
+        drag.Target?.Control.Classes.Remove("explorer-drop-target");
+        drag.Target = target;
+        target?.Control.Classes.Add("explorer-drop-target");
+    }
+
+    private void EndExplorerDrag()
+    {
+        _explorerDragScroll.Stop();
+        if (_explorerDrag is not { } drag) return;
+        _explorerDrag = null;
+        drag.InitialCapture.PointerCaptureLost -= OnExplorerDragCaptureLost;
+        if (!drag.IsDragging) return;
+        SetExplorerDropHint(drag, null);
+        drag.Source.Classes.Remove("explorer-drag-source");
+        drag.ToolTips?.Dispose();
+        if (ReferenceEquals(drag.Pointer.Captured, this)) drag.Pointer.Capture(null);
+    }
+
+    private sealed record ExplorerDrop(Control Control, string Path);
+
+    private sealed record ExplorerDrag(IPointer Pointer, Control InitialCapture, TopLevel Root, Grid Source,
+        FileExplorerItemViewModel Item, MainWindowViewModel Owner, MainWindowViewModel.ExplorerMoveTarget Move, Point Origin)
+    {
+        public Point Position { get; set; }
+        public bool IsDragging { get; set; }
+        public ExplorerDrop? Target { get; set; }
+        public IDisposable? ToolTips { get; set; }
+    }
+}
