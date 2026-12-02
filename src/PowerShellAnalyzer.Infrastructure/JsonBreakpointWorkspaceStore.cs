@@ -230,19 +230,18 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
             throw InvalidBreakpoint(index);
         }
 
+        var validRules = (breakpoint.Condition is null || (breakpoint.Tracepoint is null &&
+                !string.IsNullOrWhiteSpace(breakpoint.Condition) && IsText(breakpoint.Condition, 8192))) &&
+            (breakpoint.HitFilter is null || (breakpoint.Tracepoint is null && breakpoint.HitFilter.IsValid));
         var valid = breakpoint.Kind switch
         {
             BreakpointKind.Line => breakpoint.SourcePath is not null && breakpoint.Line >= 1 && breakpoint.Column >= 0 &&
                 breakpoint.Target is null && breakpoint.Access is null &&
-                (breakpoint.Condition is null || (breakpoint.Tracepoint is null &&
-                    !string.IsNullOrWhiteSpace(breakpoint.Condition) && IsText(breakpoint.Condition, 8192))) &&
-                (breakpoint.HitFilter is null || (breakpoint.Tracepoint is null && breakpoint.HitFilter.IsValid)) &&
-                IsTracepoint(breakpoint.Tracepoint) && IsAnchor(breakpoint.Anchor) &&
+                validRules && IsTracepoint(breakpoint.Tracepoint) && IsAnchor(breakpoint.Anchor) &&
                 (breakpoint.Anchor?.VerifiedForPrivateLaunch != true ||
                     breakpoint.Column == 0 && Path.IsPathFullyQualified(breakpoint.SourcePath)),
             BreakpointKind.Command or BreakpointKind.Variable => breakpoint.Line == 0 && breakpoint.Column == 0 &&
-                IsIdentifier(breakpoint.Target, 1024) && breakpoint.Condition is null && breakpoint.Tracepoint is null &&
-                breakpoint.Anchor is null && breakpoint.HitFilter is null &&
+                IsIdentifier(breakpoint.Target, 1024) && validRules && breakpoint.Tracepoint is null && breakpoint.Anchor is null &&
                 (breakpoint.Kind == BreakpointKind.Variable || breakpoint.Access is null),
             _ => false
         };

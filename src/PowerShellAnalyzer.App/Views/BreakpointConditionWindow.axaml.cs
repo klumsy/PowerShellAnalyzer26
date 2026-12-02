@@ -35,7 +35,15 @@ public partial class BreakpointConditionWindow : Window
 
     internal BreakpointConditionWindow(RunspaceTabViewModel runspace, BreakpointViewModel breakpoint,
         Func<string, BreakpointHitFilter?, Task<string?>> applyRules) : this(runspace.Name,
-            $"{breakpoint.FileName}:{breakpoint.Location}", breakpoint.Path, breakpoint.Condition, breakpoint.HitFilter, applyRules) { }
+            breakpoint.Kind == BreakpointKind.Line ? $"{breakpoint.FileName}:{breakpoint.Location}" :
+                $"{breakpoint.Trigger} / {breakpoint.ScopeLabel}",
+            breakpoint.ScopeDetails, breakpoint.Condition, breakpoint.HitFilter, applyRules)
+    {
+        if (breakpoint.Kind == BreakpointKind.Variable)
+            ConditionHint.Text = "Optional PowerShell expression using the value visible when PowerShell reports the access.";
+        else if (breakpoint.Kind == BreakpointKind.Command)
+            ConditionHint.Text = "Optional PowerShell expression evaluated where PowerShell reaches the command.";
+    }
 
     internal BreakpointConditionWindow(string runspaceName, string location, string? path, string? condition,
         BreakpointHitFilter? filter, Func<string, BreakpointHitFilter?, Task<string?>> applyRules) : this()

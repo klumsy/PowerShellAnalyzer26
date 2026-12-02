@@ -98,7 +98,7 @@ public sealed class BreakpointViewModel : ViewModelBase
         }
     }
 
-    public bool CanEditCondition => Kind == BreakpointKind.Line && !_hasCustomAction && !IsTracepoint;
+    public bool CanEditCondition => (Kind == BreakpointKind.Line || _isWorkspaceOwned) && !_hasCustomAction && !IsTracepoint;
     public bool CanEditTracepoint => Kind == BreakpointKind.Line && !_hasCustomAction && Condition is null && HitFilter is null;
 
     public string TracepointButtonLabel => IsTracepoint ? "Edit Tracepoint..." : "Add Tracepoint...";
@@ -182,7 +182,7 @@ public sealed class BreakpointViewModel : ViewModelBase
             OnPropertyChanged(nameof(KindLabel));
             OnPropertyChanged(nameof(TracepointButtonLabel));
         }
-        if (conditionChanged || hitFilterChanged || customActionChanged || tracepointKindChanged || kindChanged)
+        if (conditionChanged || hitFilterChanged || customActionChanged || tracepointKindChanged || kindChanged || ownershipChanged)
         {
             OnPropertyChanged(nameof(ActionLabel));
             OnPropertyChanged(nameof(CanEditCondition));

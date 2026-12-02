@@ -137,7 +137,7 @@ public sealed partial class MainWindowViewModel
 
     internal async Task<string?> ApplyBreakpointPolicyAsync(
         RunspaceTabViewModel runspace, BreakpointViewModel breakpoint, string condition, BreakpointHitFilter? hitFilter,
-        BreakpointEditContext? context)
+        BreakpointEditContext? context, BreakpointInfo? reviewedNamedBreakpoint = null)
     {
         if (!Runspaces.Contains(runspace) || !runspace.Breakpoints.Contains(breakpoint))
         {
@@ -157,14 +157,19 @@ public sealed partial class MainWindowViewModel
         try
         {
             var usesHitFilter = hitFilter is not null || breakpoint.HitFilter is not null;
-            if (!await runspace.Session.TrySetLineBreakpointPolicyAsync(breakpoint.Id, condition, hitFilter, context).ConfigureAwait(false))
+            var applied = breakpoint.Kind == BreakpointKind.Line
+                ? await runspace.Session.TrySetLineBreakpointPolicyAsync(breakpoint.Id, condition, hitFilter, context).ConfigureAwait(false)
+                : ReferenceEquals(SelectedRunspace, runspace) && breakpoint.CanEditCondition &&
+                    await runspace.Session.TrySetNamedBreakpointPolicyAsync(reviewedNamedBreakpoint ?? breakpoint.NativeDefinition,
+                        condition, hitFilter, context).ConfigureAwait(false);
+            if (!applied)
             {
                 return BreakpointEditorContextChanged;
             }
 
             var action = string.IsNullOrWhiteSpace(condition) ? "cleared" : "updated";
-            var message = usesHitFilter ? $"Breakpoint stop rules updated at line {breakpoint.Line}."
-                : $"Breakpoint condition {action} at line {breakpoint.Line}.";
+            var target = breakpoint.Kind == BreakpointKind.Line ? $"at line {breakpoint.Line}" : $"for {breakpoint.Trigger}";
+            var message = usesHitFilter ? $"Breakpoint stop rules updated {target}." : $"Breakpoint condition {action} {target}.";
             await PublishBreakpointChangeAsync(runspace, message).ConfigureAwait(false);
             return null;
         }

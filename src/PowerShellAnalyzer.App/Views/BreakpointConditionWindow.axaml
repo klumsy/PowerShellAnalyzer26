@@ -11,8 +11,8 @@
     <StackPanel Spacing="4">
       <TextBlock Text="Condition" FontWeight="SemiBold"/>
       <TextBox x:Name="ConditionInput" Classes="workbench-input" PlaceholderText="$item -eq 3"
-               AutomationProperties.Name="Breakpoint condition expression"/>
-      <TextBlock Text="Optional PowerShell expression evaluated at the hit location."
+               MaxLength="8192" AutomationProperties.Name="Breakpoint condition expression"/>
+      <TextBlock x:Name="ConditionHint" Text="Optional PowerShell expression evaluated at the hit location."
                  Foreground="#AEBBCD" TextWrapping="Wrap" FontSize="11"/>
     </StackPanel>
     <StackPanel Spacing="4">

@@ -63,7 +63,25 @@ public sealed class TypedBreakpointUiTests
         var variable = Assert.Single(runspace.Breakpoints, item => item.Kind == BreakpointKind.Variable);
         Assert.Equal(("$reading", "Variable · Write", path), (variable.Trigger, variable.KindLabel, variable.Path));
         await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.SelectedItem, variable));
-        Assert.False(manager.FindControl<Button>("EditBreakpointConditionButton")!.IsEnabled);
+        var conditionButton = manager.FindControl<Button>("EditBreakpointConditionButton")!;
+        Assert.True(conditionButton.IsEnabled);
+        Invoke(conditionButton);
+        await UiTestHost.WaitForAsync(() => manager.OwnedWindows.OfType<BreakpointConditionWindow>().Any());
+        var editor = Assert.Single(manager.OwnedWindows.OfType<BreakpointConditionWindow>());
+        var inputCondition = editor.FindControl<TextBox>("ConditionInput")!;
+        await UiTestHost.WaitForAsync(() => inputCondition.IsFocused);
+        var label = editor.FindControl<TextBlock>("ConditionLocation")!;
+        Assert.Contains("$reading / 96-Breakpoints-Demo.ps1", label.Text, StringComparison.Ordinal);
+        const string expression = "$reading.Sample -eq 42";
+        editor.KeyTextInput(expression);
+        editor.FindControl<ComboBox>("HitModePicker")!.SelectedIndex = 1;
+        editor.FindControl<TextBox>("HitCountInput")!.Text = "1";
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(editor, "debugger-variable-stop-rules.png", shell.ContentRoot)));
+        Invoke(editor.FindControl<Button>("ApplyConditionButton")!);
+        var filter = new BreakpointHitFilter(BreakpointHitMode.Exactly, 1);
+        await UiTestHost.WaitForAsync(() => !editor.IsVisible && variable.Condition == expression && variable.HitFilter == filter);
+        Assert.Same(variable, grid.SelectedItem);
+        Assert.False(manager.FindControl<Button>("EditTracepointButton")!.IsEnabled);
         Assert.Equal([13], document.BreakpointLines.ToArray());
 
         var toggle = manager.FindControl<Button>("ToggleBreakpointEnabledButton")!;
@@ -91,6 +109,7 @@ public sealed class TypedBreakpointUiTests
         await vm.ContinueDebugCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.DebuggerStopReason == "Variable breakpoint (Write): $reading");
         Assert.Equal(1, variable.HitCount);
+        Assert.Equal(filter, Assert.Single(runspace.CurrentDebuggerStop!.Breakpoints).HitFilter);
         shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
         await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && debugger.GetVisualDescendants().OfType<TextBlock>()

@@ -40,8 +40,9 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
         [
             LineBreakpoint with { Condition = "$item -eq 3", Anchor = anchor, HitFilter = new(BreakpointHitMode.Multiple, 3) },
             LineBreakpoint with { Line = 5, Column = 2, Enabled = false, Tracepoint = tracepoint },
-            new("Runspace 1", BreakpointKind.Command, null, 0, 0, true, "Get-*"),
-            new("Runspace 2", BreakpointKind.Variable, SourcePath, 0, 0, false, "item", VariableBreakpointAccess.ReadWrite)
+            new("Runspace 1", BreakpointKind.Command, null, 0, 0, true, "Get-*", Condition: "$item -eq 3"),
+            new("Runspace 2", BreakpointKind.Variable, SourcePath, 0, 0, false, "item", VariableBreakpointAccess.ReadWrite,
+                HitFilter: new(BreakpointHitMode.Multiple, 4))
         ];
 
         await store.SaveAsync(ArtifactRoot, entries, Cancellation);
@@ -256,7 +257,7 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
             LineBreakpoint with { Anchor = new("plain source text", null, null, new string('a', 64)) },
             new("Elsewhere", BreakpointKind.Command, null, 1, 0, true, "Get-Item"),
             new("Elsewhere", BreakpointKind.Command, null, 0, 0, true, "Get-Item", VariableBreakpointAccess.Read),
-            new("Elsewhere", BreakpointKind.Command, null, 0, 0, true, "Get-Item", HitFilter: new(BreakpointHitMode.Exactly, 1)),
+            new("Elsewhere", BreakpointKind.Command, null, 0, 0, true, "Get-Item", HitFilter: new(BreakpointHitMode.Exactly, 0)),
             new("Elsewhere", BreakpointKind.Variable, null, 0, 0, true, "item", (VariableBreakpointAccess)23)
         ];
 

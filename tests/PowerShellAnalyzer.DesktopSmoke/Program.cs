@@ -345,6 +345,36 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             await WaitUntilAsync(() => EditorPanes().Length == 1);
             _report["EditorLayout"] = new { SharedBuffer = true, IndependentCaret = true, RestoredHeight = true };
 
+            Stage("Configure a native variable write rule and stop only on its second assignment");
+            window.FindControl<MenuItem>("BreakpointsMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await WaitUntilAsync(() => window.OwnedWindows.OfType<BreakpointsWindow>().Any(manager => manager.IsVisible));
+            var namedManager = window.OwnedWindows.OfType<BreakpointsWindow>().Single(manager => manager.IsVisible);
+            FindByName<ComboBox>(namedManager, "BreakpointKindPicker").SelectedIndex = 1;
+            Peer<IValueProvider>(FindByName<TextBox>(namedManager, "BreakpointTargetInput")).SetValue("$psaNativeReading");
+            Peer<IInvokeProvider>(FindByName<Button>(namedManager, "AddBreakpointButton")).Invoke();
+            var namedEditButton = FindByName<Button>(namedManager, "EditBreakpointConditionButton");
+            var namedGrid = FindByName<DataGrid>(namedManager, "BreakpointGrid");
+            await WaitUntilAsync(() => namedGrid.SelectedItem is BreakpointViewModel { Trigger: "$psaNativeReading" } && namedEditButton.IsEffectivelyEnabled);
+            var namedRule = (BreakpointViewModel)namedGrid.SelectedItem!;
+            Peer<IInvokeProvider>(namedEditButton).Invoke();
+            await WaitUntilAsync(() => namedManager.OwnedWindows.OfType<BreakpointConditionWindow>().Any(dialog => dialog.IsVisible));
+            var namedEditor = namedManager.OwnedWindows.OfType<BreakpointConditionWindow>().Single(dialog => dialog.IsVisible);
+            Peer<IValueProvider>(FindByName<TextBox>(namedEditor, "ConditionInput")).SetValue("$psaNativeReading -eq 42");
+            FindByName<ComboBox>(namedEditor, "HitModePicker").SelectedIndex = 1;
+            Peer<IValueProvider>(FindByName<TextBox>(namedEditor, "HitCountInput")).SetValue("2");
+            await CaptureAsync(namedEditor, "native-variable-stop-rule.png");
+            Peer<IInvokeProvider>(FindByName<Button>(namedEditor, "ApplyConditionButton")).Invoke();
+            await WaitUntilAsync(() => !namedEditor.IsVisible && namedRule.Condition == "$psaNativeReading -eq 42" && namedRule.HitFilter?.Count == 2);
+            namedManager.Close();
+            inputValue.SetValue("$psaNativeReading = 41; $psaNativeReading = 42; $psaNativeReading = 43; $psaNativeReading");
+            submit.Invoke();
+            await WaitUntilAsync(() => runspace.IsDebuggerStopped && runspace.DebuggerStopReason == "Variable breakpoint (Write): $psaNativeReading");
+            if (namedRule.HitCount != 2)
+                throw new InvalidOperationException("The native variable rule stopped on the wrong write.");
+            _report["VariableStopRule"] = new { Variable = namedRule.Trigger, Hit = namedRule.HitCount, Condition = namedRule.Condition };
+            InvokeKeyBinding(window, Key.F5, PhysicalKey.F5);
+            await WaitUntilAsync(() => !runspace.IsBusy && namedRule.HitCount == 3 && runspace.ResultRows.Contains(43));
+
             Stage("Render HTML and replace it in the native WebView");
             await VerifyHtmlAsync(runspace, "North relay 42");
             await VerifyHtmlAsync(runspace, "Updated relay 43");

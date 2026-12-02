@@ -239,6 +239,9 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<bool> TrySetLineBreakpointPolicyAsync(int breakpointId, string? condition, BreakpointHitFilter? hitFilter,
         BreakpointEditContext context, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    Task<bool> TrySetNamedBreakpointPolicyAsync(BreakpointInfo expected, string? condition, BreakpointHitFilter? hitFilter,
+        BreakpointEditContext context, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     Task<bool> TrySetLineBreakpointTracepointAsync(int breakpointId, TracepointInfo? tracepoint,
         BreakpointEditContext context, CancellationToken cancellationToken = default) => Task.FromResult(false);
 

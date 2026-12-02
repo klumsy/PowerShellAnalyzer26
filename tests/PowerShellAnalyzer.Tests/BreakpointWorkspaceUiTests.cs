@@ -27,6 +27,8 @@ public sealed class BreakpointWorkspaceUiTests
             """;
         var artifactRoot = Path.Combine(root.FullName, "profile");
         var hitFilter = new BreakpointHitFilter(BreakpointHitMode.Exactly, 1);
+        var namedFilter = new BreakpointHitFilter(BreakpointHitMode.Multiple, 3);
+        const string namedCondition = "${line status} -eq 'ready'";
         var ct = TestContext.Current.CancellationToken;
         try
         {
@@ -61,6 +63,7 @@ public sealed class BreakpointWorkspaceUiTests
                 Assert.Null(error);
                 await vm.ToggleBreakpointEnabledCommand.ExecuteAsync(watch);
                 Assert.False(watch!.Enabled);
+                Assert.Null(await vm.ApplyBreakpointPolicyAsync(second, watch, namedCondition, namedFilter));
 
                 await vm.FlushProfileWritesAsync();
                 var store = shell.Host.Services.GetRequiredService<IBreakpointWorkspaceStore>();
@@ -68,7 +71,7 @@ public sealed class BreakpointWorkspaceUiTests
                 Assert.Equal(4, disk.Count);
                 Assert.All(disk.Where(item => item.RunspaceName == runspace.Name), item => Assert.Equal(source, item.SourcePath));
                 Assert.Equal(3, Assert.Single(disk, item => item.Tracepoint is not null).Line);
-                Assert.Equal(hitFilter, Assert.Single(disk, item => item.Condition is not null).HitFilter);
+                Assert.Equal(hitFilter, Assert.Single(disk, item => item.Kind == BreakpointKind.Line && item.Condition is not null).HitFilter);
             }
 
             await File.WriteAllTextAsync(source, "# inserted externally\n" + saved.Replace("'obsolete line'", "'replacement'"), ct);
@@ -112,6 +115,7 @@ public sealed class BreakpointWorkspaceUiTests
             Assert.Equal("runspace2", other.Name);
             var named = Assert.Single(other.Breakpoints);
             Assert.Equal(("${line status}", "Variable · Read/write", false), (named.Trigger, named.KindLabel, named.Enabled));
+            Assert.Equal((namedCondition, namedFilter, 0), (named.Condition, named.HitFilter, named.HitCount));
             Assert.Empty(reopenedDocument.BreakpointLines);
         }
         finally

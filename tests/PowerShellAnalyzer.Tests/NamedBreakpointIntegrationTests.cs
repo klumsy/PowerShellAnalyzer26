@@ -129,6 +129,8 @@ public sealed class NamedBreakpointIntegrationTests
             { Kind = BreakpointKind.Variable, Target = "psaNamedValue", Access = VariableBreakpointAccess.Read, HasCustomAction = true }, variable);
         Assert.False(await session.SetLineBreakpointConditionAsync(command.Id, "$false", ct));
         Assert.False(await session.SetLineBreakpointConditionAsync(variable.Id, "$false", ct));
+        var reviewed = Assert.IsAssignableFrom<BreakpointEditContext>(session.CaptureBreakpointEditContext(null));
+        Assert.False(await session.TrySetNamedBreakpointPolicyAsync(command, "$true", new(BreakpointHitMode.Exactly, 2), reviewed, ct));
         Assert.True(await session.SetBreakpointEnabledAsync(command.Id, false, ct));
         Assert.Contains(command with { Enabled = false }, session.GetBreakpointSnapshot());
         Assert.True(await session.SetBreakpointEnabledAsync(command.Id, true, ct));
@@ -141,6 +143,58 @@ public sealed class NamedBreakpointIntegrationTests
         Assert.Contains(variable with { HitCount = 1 }, session.GetBreakpointSnapshot());
         await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
         Assert.Equal(new object[] { 9, "stop" }, (await AssertCompletedAsync(events, ct)).OutputObjects);
+    }
+
+    [Theory]
+    [InlineData(BreakpointKind.Command, VariableBreakpointAccess.Write, "Write-Outpu?", "$reading -eq 2", 2, 4, 3)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.Write, "reading", "$reading -eq 2", 2, 3, 3)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.Read, "reading", "$reading -eq 2", 2, 4, 3)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.ReadWrite, "reading", "$reading -eq 2", 4, 4, 6)]
+    public async Task NamedStopRulesUseTheNativeHitAndMatchTheExactReviewedDefinition(BreakpointKind kind,
+        VariableBreakpointAccess access, string target, string expression, int matchingHit, int matchingLine, int totalHits)
+    {
+        using var timeout = CreateTimeout();
+        var ct = timeout.Token;
+        using var scripts = new ScriptDirectory();
+        const string body = """
+            $reading = 1
+            Write-Output $reading
+            $reading = 2
+            Write-Output $reading
+            $reading = 3
+            Write-Output $reading
+            """;
+        var script = scripts.Write("scoped.ps1", body);
+        var other = scripts.Write("other.ps1", body);
+        await using var session = new PowerShellSession("named-policy");
+        var plain = await session.AddNamedBreakpointAsync(kind, target, access, script, ct);
+        var admission = Assert.IsAssignableFrom<BreakpointEditContext>(session.CaptureBreakpointEditContext(null));
+        var rule = new BreakpointHitFilter(BreakpointHitMode.Exactly, matchingHit);
+        var condition = "$($global:psaNamedConditionVisits++; " + expression + ")";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.TrySetNamedBreakpointPolicyAsync(plain, "$true; break", rule, admission, ct));
+        Assert.Equal(plain, Assert.Single(session.GetBreakpointSnapshot()));
+        Assert.True(await session.TrySetNamedBreakpointPolicyAsync(plain, condition, rule, admission, ct));
+        Assert.False(await session.TrySetNamedBreakpointPolicyAsync(plain, "$false", null, admission, ct));
+        var filtered = plain with { Condition = condition, HitFilter = rule };
+        Assert.Equal(filtered, Assert.Single(session.GetBreakpointSnapshot()));
+
+        await AssertCompletedAsync(await session.ExecuteAsync(new ExecutionRequest("$global:psaNamedConditionVisits = 0"), ct), ct);
+        await AssertCompletedAsync(await ExecuteFileAsync(session, other, ct), ct);
+        Assert.Equal(filtered, Assert.Single(session.GetBreakpointSnapshot()));
+        var events = await ExecuteFileAsync(session, script, ct);
+        var stop = await ReadStopAsync(events, ct);
+        Assert.Equal((script, matchingLine), (stop.ScriptPath, stop.Line));
+        Assert.Equal(filtered with { HitCount = matchingHit }, Assert.Single(stop.Breakpoints));
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, ct);
+        Assert.Equal(new object[] { 1, 2, 3 }, (await AssertCompletedAsync(events, ct)).OutputObjects);
+        Assert.Equal(totalHits, Assert.Single(session.GetBreakpointSnapshot()).HitCount);
+        var visits = await AssertCompletedAsync(await session.ExecuteAsync(new ExecutionRequest("$global:psaNamedConditionVisits"), ct), ct);
+        Assert.Equal(1, Assert.Single(visits.OutputObjects));
+
+        Assert.False(await session.TrySetNamedBreakpointPolicyAsync(filtered, null, null, admission, ct));
+        var newAdmission = Assert.IsAssignableFrom<BreakpointEditContext>(session.CaptureBreakpointEditContext(null));
+        Assert.True(await session.TrySetNamedBreakpointPolicyAsync(filtered, null, null, newAdmission, ct));
+        Assert.Equal(plain, Assert.Single(session.GetBreakpointSnapshot()));
     }
 
     [Fact]

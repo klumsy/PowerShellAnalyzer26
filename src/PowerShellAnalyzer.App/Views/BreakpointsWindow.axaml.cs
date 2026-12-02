@@ -127,8 +127,9 @@ public partial class BreakpointsWindow : Window
                 runspace.StatusText = MainWindowViewModel.BreakpointEditorContextChanged;
                 return;
             }
+            var reviewed = breakpoint.NativeDefinition;
             var dialog = new BreakpointConditionWindow(runspace, breakpoint,
-                (expression, hits) => viewModel.ApplyBreakpointPolicyAsync(runspace, breakpoint, expression, hits, context));
+                (expression, hits) => viewModel.ApplyBreakpointPolicyAsync(runspace, breakpoint, expression, hits, context, reviewed));
             await ShowBreakpointEditorAsync(dialog);
             if (IsVisible)
             {

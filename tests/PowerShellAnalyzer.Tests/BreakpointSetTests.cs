@@ -25,8 +25,8 @@ public sealed class BreakpointSetTests
             sourceScript, 2, 0, true, Condition: "$marker -eq 3", HitFilter: HitRule), 2, token);
         var trace = await source.RestoreWorkspaceBreakpointAsync(new("source", BreakpointKind.Line,
             sourceScript, 2, 0, true, Tracepoint: new("Completed dispatch", ["marker"])), 2, token);
-        var managedName = await source.AddNamedBreakpointAsync(BreakpointKind.Variable, "$marker", VariableBreakpointAccess.Read,
-            cancellationToken: token);
+        var managedName = await source.RestoreWorkspaceBreakpointAsync(new("source", BreakpointKind.Variable, null, 0, 0,
+            true, "marker", VariableBreakpointAccess.Read, "$marker -eq 3", HitFilter: HitRule), cancellationToken: token);
         var existing = await source.AddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output", cancellationToken: token);
         var capture = Assert.IsAssignableFrom<BreakpointEditContext>(source.CaptureBreakpointEditContext(null));
         var exported = Assert.IsType<BreakpointSetExport>(await source.TryExportBreakpointSetAsync(files.SourceRoot,
@@ -59,6 +59,9 @@ public sealed class BreakpointSetTests
         Assert.Equal(3, imported.Count);
         Assert.All(imported, row => Assert.True(row.Point.IsWorkspaceOwned && !row.Point.Enabled));
         var line = Assert.Single(imported, row => row.Point.Kind == BreakpointKind.Line && row.Point.Tracepoint is null);
+        var importedName = Assert.Single(imported, row => row.Point.Kind == BreakpointKind.Variable);
+        Assert.Equal((VariableBreakpointAccess.Read, "$marker -eq 3", HitRule),
+            (importedName.Point.Access, importedName.Point.Condition, importedName.Point.HitFilter));
         var importedTrace = Assert.Single(imported, row => row.Point.Tracepoint is not null);
         Assert.Equal((2, "Completed dispatch"), (importedTrace.Point.Line, importedTrace.Point.Tracepoint!.Message));
         Assert.Equal((destinationScript, 2, "$marker -eq 3", HitRule), (line.Point.Path, line.Point.Line, line.Point.Condition, line.Point.HitFilter));

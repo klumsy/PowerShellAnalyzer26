@@ -53,9 +53,9 @@ public sealed partial class PowerShellSession
     private BreakpointInfo RestoreWorkspaceNamedBreakpoint(SavedWorkspaceBreakpoint definition, int? boundLine)
     {
         if (boundLine is not null || definition.Line != 0 || definition.Column != 0 ||
-            definition.Condition is not null || definition.Tracepoint is not null || definition.HitFilter is not null)
+            definition.Tracepoint is not null || definition.Anchor is not null)
         {
-            throw new ArgumentException("Named breakpoints cannot have a line binding or action.", nameof(definition));
+            throw new ArgumentException("Named breakpoints cannot have a line binding or tracepoint.", nameof(definition));
         }
 
         var path = definition.SourcePath;
@@ -66,11 +66,13 @@ public sealed partial class PowerShellSession
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(definition.Target);
+        var policy = PrepareBreakpointPolicy(definition.Condition, definition.HitFilter);
+        var action = policy is null ? null : CreateBreakpointPolicyAction(policy);
         if (definition.Kind == BreakpointKind.Variable)
         {
             var name = ValidatePersistedVariable(definition.Target);
             var access = ToNativeVariableAccess(definition.Access ?? VariableBreakpointAccess.Write);
-            return RegisterOwnedNamedBreakpoint(definition.Kind, name, access, path, definition.Enabled);
+            return RegisterOwnedNamedBreakpoint(definition.Kind, name, access, path, definition.Enabled, action);
         }
 
         if (definition.Access is not null)
@@ -79,7 +81,7 @@ public sealed partial class PowerShellSession
         }
 
         return RegisterOwnedNamedBreakpoint(definition.Kind, ValidateCommandBreakpointTarget(definition.Target),
-            VariableAccessMode.Write, path, definition.Enabled);
+            VariableAccessMode.Write, path, definition.Enabled, action);
     }
 
     private static string ValidatePersistedVariable(string? target)

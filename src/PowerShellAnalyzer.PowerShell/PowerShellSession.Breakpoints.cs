@@ -8,9 +8,9 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
-    private sealed record LineBreakpointPolicy(string? Condition, BreakpointHitFilter? HitFilter);
+    private sealed record BreakpointPolicy(string? Condition, BreakpointHitFilter? HitFilter);
 
-    private readonly ConditionalWeakTable<ScriptBlock, LineBreakpointPolicy> _breakpointPolicies = new();
+    private readonly ConditionalWeakTable<ScriptBlock, BreakpointPolicy> _breakpointPolicies = new();
     private bool _registeringWorkspaceBreakpoint;
     private Breakpoint? _pendingWorkspaceBreakpoint;
     private int? _replacingBreakpointId;
@@ -49,10 +49,10 @@ public sealed partial class PowerShellSession
     }
 
     private BreakpointInfo RegisterOwnedNamedBreakpoint(
-        BreakpointKind kind, string name, VariableAccessMode access, string? path, bool enabled) =>
+        BreakpointKind kind, string name, VariableAccessMode access, string? path, bool enabled, ScriptBlock? action = null) =>
         RegisterWorkspaceBreakpoint(() => kind == BreakpointKind.Variable
-            ? _runspace.Debugger.SetVariableBreakpoint(name, access, action: null, path)
-            : _runspace.Debugger.SetCommandBreakpoint(name, action: null, path), enabled);
+            ? _runspace.Debugger.SetVariableBreakpoint(name, access, action, path)
+            : _runspace.Debugger.SetCommandBreakpoint(name, action, path), enabled);
 
     private static VariableAccessMode ToNativeVariableAccess(VariableBreakpointAccess access) => access switch
     {
@@ -112,20 +112,40 @@ public sealed partial class PowerShellSession
         BreakpointEditContext context, CancellationToken cancellationToken = default) =>
         TryEditBreakpointAsync(() => SetLineBreakpointPolicy(breakpointId, condition, hitFilter), context, cancellationToken);
 
+    public Task<bool> TrySetNamedBreakpointPolicyAsync(BreakpointInfo expected, string? condition, BreakpointHitFilter? hitFilter,
+        BreakpointEditContext context, CancellationToken cancellationToken = default) => TryEditBreakpointAsync(() =>
+    {
+        var point = _runspace.Debugger.GetBreakpoint(expected.Id);
+        if (point is not (CommandBreakpoint or VariableBreakpoint) ||
+            GetWorkspaceBreakpointState(point) is null || ToBreakpointInfo(point) != (expected with { HitCount = point.HitCount }))
+        {
+            return false;
+        }
+
+        var previous = GetBreakpointPolicy(point);
+        if (point.Action is not null && previous is null) return false;
+        var policy = PrepareBreakpointPolicy(condition, hitFilter);
+        if (previous == policy) return true;
+
+        var action = policy is null ? null : CreateBreakpointPolicyAction(policy);
+        return ReplaceNativeBreakpoint(point, WithAction(action), () => WithAction(point.Action));
+
+        Breakpoint WithAction(ScriptBlock? replacementAction) => point switch
+        {
+            CommandBreakpoint command => CopyCommandBreakpoint(command, command.Script, replacementAction),
+            VariableBreakpoint variable => CopyVariableBreakpoint(variable, variable.Script, replacementAction),
+            _ => throw new InvalidOperationException("Expected a command or variable breakpoint.")
+        };
+    }, context, cancellationToken);
+
     private bool SetLineBreakpointPolicy(int breakpointId, string? condition, BreakpointHitFilter? hitFilter) =>
         _runspace.Debugger.GetBreakpoint(breakpointId) is LineBreakpoint breakpoint &&
         SetLineBreakpointPolicy(breakpoint, condition, hitFilter);
 
     private bool SetLineBreakpointPolicy(LineBreakpoint breakpoint, string? condition, BreakpointHitFilter? hitFilter)
     {
-        if (hitFilter is { IsValid: false })
-        {
-            throw new ArgumentException("Enter a positive whole number for the breakpoint hit filter.", nameof(hitFilter));
-        }
-
         var previous = GetBreakpointPolicy(breakpoint);
-        condition = string.IsNullOrWhiteSpace(condition) ? null : condition.Trim();
-        var policy = condition is null && hitFilter is null ? null : new LineBreakpointPolicy(condition, hitFilter);
+        var policy = PrepareBreakpointPolicy(condition, hitFilter);
         if (GetTracepointRegistration(breakpoint) is not null)
         {
             if (policy is null)
@@ -234,10 +254,10 @@ public sealed partial class PowerShellSession
                 {
                     LineBreakpoint line => ReplaceLineBreakpoint(line, request.DestinationPath, line.Line, line.Action,
                         request.SuppressBinding ? true : null),
-                    CommandBreakpoint command => ReplaceNativeBreakpoint(command, CopyCommand(command, request.DestinationPath),
-                        () => CopyCommand(command, command.Script)),
-                    VariableBreakpoint variable => ReplaceNativeBreakpoint(variable, CopyVariable(variable, request.DestinationPath),
-                        () => CopyVariable(variable, variable.Script)),
+                    CommandBreakpoint command => ReplaceNativeBreakpoint(command, CopyCommandBreakpoint(command, request.DestinationPath, command.Action),
+                        () => CopyCommandBreakpoint(command, command.Script, command.Action)),
+                    VariableBreakpoint variable => ReplaceNativeBreakpoint(variable, CopyVariableBreakpoint(variable, request.DestinationPath, variable.Action),
+                        () => CopyVariableBreakpoint(variable, variable.Script, variable.Action)),
                     _ => false
                 };
                 if (accepted)
@@ -247,12 +267,13 @@ public sealed partial class PowerShellSession
             }
             return moved;
         }, context, cancellationToken);
-
-        static CommandBreakpoint CopyCommand(CommandBreakpoint point, string path) => new(path,
-            new WildcardPattern(point.Command, WildcardOptions.IgnoreCase), point.Command, point.Action, point.Id);
-        static VariableBreakpoint CopyVariable(VariableBreakpoint point, string path) =>
-            new(path, point.Variable, point.AccessMode, point.Action, point.Id);
     }
+
+    private static CommandBreakpoint CopyCommandBreakpoint(CommandBreakpoint point, string? path, ScriptBlock? action) =>
+        new(path, new WildcardPattern(point.Command, WildcardOptions.IgnoreCase), point.Command, action, point.Id);
+
+    private static VariableBreakpoint CopyVariableBreakpoint(VariableBreakpoint point, string? path, ScriptBlock? action) =>
+        new(path, point.Variable, point.AccessMode, action, point.Id);
 
     private BreakpointInfo PublishBreakpoint(Breakpoint breakpoint)
     {
@@ -370,7 +391,7 @@ public sealed partial class PowerShellSession
     private static bool SameBreakpointPath(string left, string right) =>
         string.Equals(left, right, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    private LineBreakpointPolicy? GetBreakpointPolicy(LineBreakpoint breakpoint) =>
+    private BreakpointPolicy? GetBreakpointPolicy(Breakpoint breakpoint) =>
         breakpoint.Action is { } action && _breakpointPolicies.TryGetValue(action, out var policy) ? policy : null;
 
     private BreakpointInfo ToLineBreakpointInfo(LineBreakpoint breakpoint)
@@ -406,10 +427,13 @@ public sealed partial class PowerShellSession
         }
 
         var state = includeWorkspaceMetadata ? GetWorkspaceBreakpointState(breakpoint) : null;
+        var policy = includeWorkspaceMetadata ? GetBreakpointPolicy(breakpoint) : null;
         var snapshot = new BreakpointInfo(breakpoint.Id, breakpoint.Script ?? string.Empty, 0, 0,
             state?.DesiredEnabled ?? breakpoint.Enabled)
         {
-            HasCustomAction = breakpoint.Action is not null,
+            Condition = policy?.Condition,
+            HitFilter = policy?.HitFilter,
+            HasCustomAction = breakpoint.Action is not null && policy is null,
             IsWorkspaceOwned = state is not null,
             IsMuted = state is not null && WorkspaceBreakpointsMuted,
             HitCount = breakpoint.HitCount
@@ -433,10 +457,23 @@ public sealed partial class PowerShellSession
         };
     }
 
-    private ScriptBlock CreateBreakpointPolicyAction(LineBreakpointPolicy policy)
+    private static BreakpointPolicy? PrepareBreakpointPolicy(string? condition, BreakpointHitFilter? hitFilter)
+    {
+        if (hitFilter is { IsValid: false })
+            throw new ArgumentException("Enter a positive whole number for the breakpoint hit filter.", nameof(hitFilter));
+        condition = string.IsNullOrWhiteSpace(condition) ? null : condition.Trim();
+        return condition is null && hitFilter is null ? null : new(condition, hitFilter);
+    }
+
+    private ScriptBlock CreateBreakpointPolicyAction(BreakpointPolicy policy)
     {
         if (policy.Condition is { } condition)
         {
+            if (condition.Length > 8192 || condition.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')))
+                throw new InvalidOperationException("Enter a breakpoint condition of at most 8192 characters without embedded control characters.");
+            if (condition.Contains("#requires", StringComparison.OrdinalIgnoreCase) ||
+                !CommandSignatureContext.CanParseWithoutDiscovery(condition))
+                throw new InvalidOperationException("A breakpoint condition cannot discover modules or assemblies while being edited.");
             var expression = Parser.ParseInput(condition, out _, out var conditionErrors);
             if (conditionErrors.Length > 0)
             {
