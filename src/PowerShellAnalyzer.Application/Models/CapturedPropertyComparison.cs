@@ -1,15 +1,29 @@
 namespace PowerShellAnalyzer.Application.Models;
 
-public static class CapturedPropertyComparison
+public static partial class CapturedPropertyComparison
 {
     public static Snapshot Capture(string label, ObjectInspectionSnapshot snapshot, CancellationToken token)
     {
+        var nested = snapshot.Tree.Where(root => root.CapturedPath == CapturedPropertyPath.Root)
+            .SelectMany(root => root.Children).Where(node => node.CapturedPath is not null)
+            .ToLookup(node => node.CapturedPath!, StringComparer.Ordinal);
+        var budget = NestedLimit;
         var properties = new Dictionary<string, Property>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in snapshot.SummaryEntries)
         {
             token.ThrowIfCancellationRequested();
+            var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
+            var node = nested[path].Take(2).ToArray();
+            var value = node is [var single] ? single : null;
             properties.TryAdd(entry.Name, new(entry.Name, entry.IsDeferred ? "Not read" : entry.Value,
-                entry.ValueType?.FullName, entry.RawValue is null, entry.IsDeferred || entry.IsError));
+                entry.ValueType?.FullName, entry.RawValue is null,
+                entry.IsDeferred || entry.IsError || node.Length > 1 || entry.ComparisonKind == InspectionComparisonKind.Unavailable ||
+                value?.ComparisonKind == InspectionComparisonKind.Unavailable)
+            {
+                Branch = value is not null && IsBranch(value.ComparisonKind)
+                    ? CaptureBranch(value, ref budget, token)
+                    : IsBranch(entry.ComparisonKind) ? new(entry.ComparisonKind, entry.ValueType?.FullName, false, []) : null
+            });
         }
 
         return new(label, snapshot.TypeName, snapshot.IsPreview, properties.AsReadOnly());
@@ -25,19 +39,9 @@ public static class CapturedPropertyComparison
             token.ThrowIfCancellationRequested();
             baseline.Properties.TryGetValue(name, out var before);
             current.Properties.TryGetValue(name, out var after);
-            var difference = (before, after) switch
-            {
-                (null, _) => baseline.IsPreview ? Difference.Unavailable : Difference.Added,
-                (_, null) => current.IsPreview ? Difference.Unavailable : Difference.Removed,
-                ({ IsUnavailable: true }, _) or (_, { IsUnavailable: true }) => Difference.Unavailable,
-                _ => before == after ? Difference.SameDisplay : Difference.Changed
-            };
-            rows.Add(new(after?.Name ?? before!.Name, difference, Show(before, baseline.IsPreview), Show(after, current.IsPreview),
-                before?.TypeName, after?.TypeName));
+            CompareProperty(after?.Name ?? before!.Name, before, after, !baseline.IsPreview, !current.IsPreview, rows, token);
         }
         return rows.AsReadOnly();
-
-        static string Show(Property? property, bool preview) => property?.Display ?? (preview ? "(not captured)" : "(not present)");
     }
 
     public sealed record Snapshot(string Label, string TypeName, bool IsPreview, IReadOnlyDictionary<string, Property> Properties)
@@ -45,12 +49,17 @@ public static class CapturedPropertyComparison
         public string TypeLabel => IsPreview ? $"{TypeName} (preview)" : TypeName;
     }
 
-    public sealed record Property(string Name, string Display, string? TypeName, bool IsNull, bool IsUnavailable);
+    public sealed record Property(string Name, string Display, string? TypeName, bool IsNull, bool IsUnavailable)
+    {
+        internal Branch? Branch { get; init; }
+    }
 
     public enum Difference { Added, Removed, Changed, Unavailable, SameDisplay }
 
     public sealed record Row(string Name, Difference Kind, string BaselineValue, string CurrentValue, string? BaselineType, string? CurrentType)
     {
+        public bool IsNested { get; init; }
+        public string? CoverageNotice { get; init; }
         public string Status => Kind == Difference.SameDisplay ? "Same display" : Kind.ToString();
         public bool IsAdded => Kind == Difference.Added;
         public bool IsRemoved => Kind == Difference.Removed;
@@ -58,8 +67,11 @@ public static class CapturedPropertyComparison
         private bool HasTypeChange => IsChanged && BaselineType is not null && CurrentType is not null && BaselineType != CurrentType;
         public string BaselineCell => HasTypeChange ? WithShortType(BaselineValue, BaselineType!) : BaselineValue;
         public string CurrentCell => HasTypeChange ? WithShortType(CurrentValue, CurrentType!) : CurrentValue;
-        public string BaselineDetails => WithType(BaselineValue, BaselineType);
-        public string CurrentDetails => WithType(CurrentValue, CurrentType);
+        public string BaselineDetails => WithCoverage(BaselineValue, BaselineType);
+        public string CurrentDetails => WithCoverage(CurrentValue, CurrentType);
+
+        private string WithCoverage(string value, string? type) => CoverageNotice is null
+            ? WithType(value, type) : $"{WithType(value, type)}\n{CoverageNotice}";
 
         private static string WithType(string value, string? type) => type is null ? value : $"{value}\nType: {type}";
         private static string WithShortType(string value, string type) =>

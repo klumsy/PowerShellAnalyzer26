@@ -10,11 +10,16 @@ public sealed class InspectorComparisonViewModel(
     private readonly IReadOnlyList<CapturedPropertyComparison.Row> _differences = rows
         .Where(static row => row.Kind != CapturedPropertyComparison.Difference.SameDisplay).ToArray();
     private bool _showSameDisplay;
+    private string _filter = "";
+    private IReadOnlyList<CapturedPropertyComparison.Row>? _filtered;
 
     public string BaselineLabel => baseline.Label;
     public string BaselineType => baseline.TypeLabel;
+    public string BaselineTypeCaption => TypeCaption(baseline);
     public string CurrentLabel => current.Label;
     public string CurrentType => current.TypeLabel;
+    public string CurrentTypeCaption => TypeCaption(current);
+    public bool HasNestedPaths { get; } = rows.Any(row => row.IsNested || row.CoverageNotice is not null);
 
     public string Summary { get; } = $"{rows.Count(row => row.IsChanged)} changed  /  {rows.Count(row => row.IsAdded)} added  /  " +
         $"{rows.Count(row => row.IsRemoved)} removed  /  {rows.Count(row => row.Kind == CapturedPropertyComparison.Difference.Unavailable)} unavailable";
@@ -25,13 +30,42 @@ public sealed class InspectorComparisonViewModel(
         set
         {
             if (SetProperty(ref _showSameDisplay, value))
-            {
-                OnPropertyChanged(nameof(VisibleRows));
-                OnPropertyChanged(nameof(IsEmpty));
-            }
+                UpdateVisibleRows();
         }
     }
 
-    public IReadOnlyList<CapturedPropertyComparison.Row> VisibleRows => ShowSameDisplay ? rows : _differences;
+    public string Filter
+    {
+        get => _filter;
+        set
+        {
+            if (SetProperty(ref _filter, value ?? "")) UpdateVisibleRows();
+        }
+    }
+
+    public IReadOnlyList<CapturedPropertyComparison.Row> VisibleRows => _filtered ?? (ShowSameDisplay ? rows : _differences);
     public bool IsEmpty => VisibleRows.Count == 0;
+    public string VisibleCount => $"{VisibleRows.Count} shown";
+    public string EmptyMessage => _filtered is not null ? "No captured comparisons match the filter."
+        : "No differences in the captured display.";
+
+    private static string TypeCaption(CapturedPropertyComparison.Snapshot snapshot)
+    {
+        var type = snapshot.TypeName;
+        if (!type.Contains('[')) type = type[(type.LastIndexOf('.') + 1)..];
+        return snapshot.IsPreview ? $"{type} (preview)" : type;
+    }
+
+    private void UpdateVisibleRows()
+    {
+        var query = Filter.Trim();
+        _filtered = query.Length == 0 ? null : (ShowSameDisplay ? rows : _differences).Where(row =>
+            row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            row.BaselineValue.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            row.CurrentValue.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        OnPropertyChanged(nameof(VisibleRows));
+        OnPropertyChanged(nameof(VisibleCount));
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(EmptyMessage));
+    }
 }

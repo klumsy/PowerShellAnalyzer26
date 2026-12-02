@@ -11,4 +11,5 @@ public sealed record ObjectInspectionEntry(
     public bool CanEditCollection { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public CapturedInspectionValue? CapturedValue { get; internal init; }
+    internal InspectionComparisonKind ComparisonKind { get; init; }
 }

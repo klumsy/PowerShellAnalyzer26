@@ -70,7 +70,8 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             // Never format or traverse arbitrary objects returned by an isolated getter.
             captured = new(propertyName, DescribeValue(raw, evaluate: false), raw, unwrapped?.GetType(), property.IsSettable)
             {
-                CapturedValue = CaptureReusableValue(raw)
+                CapturedValue = CaptureReusableValue(raw),
+                ComparisonKind = GetComparisonKind(raw)
             };
             needsBulk |= unwrapped is not null && !IsScalar(unwrapped.GetType());
         }
@@ -87,7 +88,11 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             DisplayValue = details,
             Children = root.Children.Select(node => node.CapturedPath == path
                 ? new ObjectInspectionNode(node.Name, captured.ValueType?.Name ?? string.Empty, captured.Value, [], path)
-                    { CapturedValue = captured.CapturedValue }
+                    {
+                        CapturedValue = captured.CapturedValue,
+                        ComparisonKind = captured.IsError ? InspectionComparisonKind.Unavailable : captured.ComparisonKind,
+                        ComparisonType = captured.IsError ? null : captured.ValueType?.FullName ?? "null"
+                    }
                 : node).ToArray()
         }).ToArray();
         return snapshot with
@@ -182,13 +187,22 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     DisplayValue = updated.Value,
                     CapturedValue = updated.CapturedValue,
                     HasCapturedCollectionItems = values.Count > 0,
+                    CollectionContinuation = null,
+                    ComparisonKind = keys is null ? InspectionComparisonKind.Array : InspectionComparisonKind.Dictionary,
+                    ComparisonType = replacement.GetType().FullName,
+                    ComparisonChildrenComplete = true,
                     Children = values.Select((item, index) =>
                     {
                         var key = keys?[index];
                         var itemPath = key is null ? CapturedPropertyPath.Index(path, index) :
                             CapturedPropertyPath.DictionaryKey(path, key, index);
                         return new ObjectInspectionNode(key ?? itemPath[path.Length..], item?.GetType().Name ?? "null",
-                            DescribeValue(item, evaluate: false), [], itemPath) { CapturedValue = CaptureReusableValue(item) };
+                            DescribeValue(item, evaluate: false), [], itemPath)
+                        {
+                            CapturedValue = CaptureReusableValue(item),
+                            ComparisonKind = GetComparisonKind(item),
+                            ComparisonType = (item is PSObject wrapped ? wrapped.BaseObject : item)?.GetType().FullName ?? "null"
+                        };
                     }).ToArray()
                 }
                 : node).ToArray()
@@ -261,7 +275,8 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     {
                         Category = category,
                         IsDirectNote = direct,
-                        CapturedValue = previewOnly ? null : CaptureReusableValue(raw)
+                        CapturedValue = previewOnly ? null : CaptureReusableValue(raw),
+                        ComparisonKind = GetComparisonKind(raw)
                     });
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -280,26 +295,38 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             var captured = previewOnly ? null : CaptureReusableValue(value);
             if (value is null)
             {
-                return new(name, "null", "<null>", [], path) { CapturedValue = captured };
+                return new(name, "null", "<null>", [], path)
+                {
+                    CapturedValue = captured, ComparisonKind = InspectionComparisonKind.Scalar, ComparisonType = "null"
+                };
             }
 
             var target = PSObject.AsPSObject(value);
             var raw = target.BaseObject;
             var type = raw.GetType();
+            var comparisonKind = GetComparisonKind(value);
+            var comparisonType = type.FullName ?? type.Name;
             if (depth >= maxDepth || IsScalar(type))
             {
-                return new(name, type.Name, display, [], path) { CapturedValue = captured };
+                return new(name, type.Name, display, [], path)
+                {
+                    CapturedValue = captured, ComparisonKind = comparisonKind, ComparisonType = comparisonType
+                };
             }
 
             // All PSCustomObject wrappers share a base marker, so those use the wrapper as identity.
             var identity = raw is PSCustomObject ? target : raw;
             if (!_ancestors.Add(identity))
             {
-                return new(name, type.Name, "<cycle>", [], path) { CapturedValue = captured };
+                return new(name, type.Name, "<cycle>", [], path)
+                {
+                    CapturedValue = captured, ComparisonKind = InspectionComparisonKind.Unavailable, ComparisonType = comparisonType
+                };
             }
 
             var children = new List<ObjectInspectionNode>();
             var capturingItems = false;
+            var comparisonComplete = false;
             IObjectInspectionCollectionContinuation? continuation = null;
             try
             {
@@ -310,6 +337,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     var page = ReadCollectionPage(new CollectionCursor((ICollection)raw), path, depth);
                     children.AddRange(page.Items);
                     continuation = page.Continuation;
+                    comparisonComplete = page.Notice is null && continuation is null;
                     if (page.Notice is { } notice)
                     {
                         children.Add(new("(read failed)", string.Empty, notice, [], null));
@@ -353,17 +381,24 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 else
                 {
                     var properties = knownProperties ?? ReadProperties(target, maxChildren);
+                    comparisonComplete = !previewOnly && comparisonKind == InspectionComparisonKind.PropertyBag &&
+                        (knownProperties is not null ? properties.Count <= maxChildren : properties.Count < maxChildren);
                     foreach (var entry in properties.Take(maxChildren))
                     {
                         var childPath = CapturedPropertyPath.Property(path, entry.Name);
                         children.Add(entry.IsError
                             ? new(entry.Name, entry.ValueType?.Name ?? string.Empty, entry.Value, [], childPath)
+                              {
+                                  ComparisonKind = InspectionComparisonKind.Unavailable,
+                                  ComparisonType = entry.ValueType?.FullName
+                              }
                             : BuildNode(entry.RawValue, entry.Name, entry.Value, childPath, depth + 1));
                     }
                 }
             }
             catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                comparisonComplete = false;
                 children.Add(new("(read failed)", string.Empty, $"<error: {error.Message}>", [], null));
             }
             finally
@@ -375,7 +410,10 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             {
                 HasCapturedCollectionItems = capturingItems && children.Any(child => child.CapturedPath is not null),
                 CollectionContinuation = continuation,
-                CapturedValue = captured
+                CapturedValue = captured,
+                ComparisonKind = comparisonKind,
+                ComparisonType = comparisonType,
+                ComparisonChildrenComplete = comparisonComplete
             };
         }
 
@@ -546,6 +584,20 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         type.IsPrimitive || type.IsEnum || type == typeof(string) ||
         type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) ||
         type == typeof(Guid) || type == typeof(decimal);
+
+    private static InspectionComparisonKind GetComparisonKind(object? value)
+    {
+        if (SensitiveOutputDisplay.GetMarker(value) is not null) return InspectionComparisonKind.Unavailable;
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        return raw switch
+        {
+            PSCustomObject => InspectionComparisonKind.PropertyBag,
+            Array => InspectionComparisonKind.Array,
+            IDictionary dictionary when IsPageableDictionary(dictionary.GetType()) => InspectionComparisonKind.Dictionary,
+            null => InspectionComparisonKind.Scalar,
+            _ => IsScalar(raw.GetType()) ? InspectionComparisonKind.Scalar : InspectionComparisonKind.Opaque
+        };
+    }
 
     private static CapturedInspectionValue? CaptureReusableValue(object? value) =>
         SensitiveOutputDisplay.GetMarker(value) is null ? new(value) : null;

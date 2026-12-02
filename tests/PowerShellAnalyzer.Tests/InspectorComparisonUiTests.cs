@@ -16,6 +16,62 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorComparisonUiTests
 {
+    [AvaloniaFact]
+    public async Task NestedComparisonUsesExactPathsAndFiltersWithoutChangingTheInspector()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var menu = shell.Window.FindControl<InspectorToolView>("InspectorPropertiesView")!
+            .FindControl<Button>("InspectorPropertyLayoutButton")!;
+        await RunAsync(shell, runspace, """
+            $global:nestedCompareReads = 0
+            $phase = [pscustomobject]@{ State = 'Warm'; Owner = 'Field Ops' }
+            $phase | Add-Member ScriptProperty LiveProbe { $global:nestedCompareReads++; 123 }
+            [pscustomobject]@{ Name = 'Relay before'; Phase = $phase; Samples = @(9,12,15)
+                Metrics = [ordered]@{ East = 32; West = 41 } }
+            """, "Relay before");
+        Click(await OpenMenuAsync(menu, "Set Comparison Baseline"));
+        await UiTestHost.WaitForAsync(() => runspace.InspectorBaseline is not null);
+
+        await RunAsync(shell, runspace, """
+            $phase = [pscustomobject]@{ State = 'Ready'; Owner = 'Field Ops' }
+            $phase | Add-Member ScriptProperty LiveProbe { $global:nestedCompareReads++; 456 }
+            [pscustomobject]@{ Name = 'Relay follow-up'; Phase = $phase; Samples = @(9,18,15)
+                Metrics = [ordered]@{ West = 41; East = 37 } }
+            """, "Relay follow-up");
+        var target = runspace.SelectedInspectorTarget;
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        var session = Assert.IsType<PowerShellSession>(runspace.Session);
+        var readCount = session.NativeRunspace.SessionStateProxy.GetVariable("nestedCompareReads");
+        Click(await OpenMenuAsync(menu, "Compare with Baseline..."));
+        await UiTestHost.WaitForAsync(() => shell.Window.OwnedWindows.OfType<InspectorComparisonWindow>().Any());
+        var dialog = Assert.Single(shell.Window.OwnedWindows.OfType<InspectorComparisonWindow>());
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = 410;
+        var model = Assert.IsType<InspectorComparisonViewModel>(dialog.DataContext);
+        Assert.True(model.HasNestedPaths);
+        Assert.Contains(model.VisibleRows, row => row is { Name: "$.Samples[1]", BaselineValue: "12", CurrentValue: "18", IsChanged: true });
+        Assert.Contains(model.VisibleRows, row => row is { Name: "$.Metrics['East']", BaselineValue: "32", CurrentValue: "37", IsChanged: true });
+        Assert.Contains(model.VisibleRows, row => row is { Name: "$.Phase.LiveProbe", Kind: CapturedPropertyComparison.Difference.Unavailable });
+        Assert.DoesNotContain(model.VisibleRows, row => row.Name == "$.Metrics['West']");
+        var grid = dialog.FindControl<DataGrid>("ComparisonGrid")!;
+        await UiTestHost.WaitForAsync(() => grid.GetVisualDescendants().OfType<DataGridRow>()
+            .Any(row => row.DataContext is CapturedPropertyComparison.Row { Name: "$.Samples[1]" } && row.Bounds.Height > 0));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "inspector-compare-nested-paths-590.png", shell.ContentRoot)));
+
+        var filter = dialog.FindControl<TextBox>("ComparisonFilter")!;
+        filter.Text = "samples";
+        await UiTestHost.WaitForAsync(() => model.VisibleRows.Count == 1);
+        Assert.Equal("$.Samples[1]", model.VisibleRows[0].Name);
+        Click(dialog.FindControl<CheckBox>("ComparisonShowSame")!);
+        await UiTestHost.WaitForAsync(() => model.VisibleRows.Count == 3);
+        Assert.Equal(["$.Samples[0]", "$.Samples[1]", "$.Samples[2]"], model.VisibleRows.Select(row => row.Name));
+        Assert.Same(target, runspace.SelectedInspectorTarget);
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+        Assert.Equal(readCount, session.NativeRunspace.SessionStateProxy.GetVariable("nestedCompareReads"));
+        dialog.Close();
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

@@ -122,9 +122,7 @@ public sealed partial class RunspaceTabViewModel
             return false;
         }
 
-        var appended = page.Notice is { Length: > 0 } notice
-            ? page.Items.Append(new ObjectInspectionNode("(collection)", string.Empty, notice, [], null)).ToArray()
-            : page.Items;
+        IReadOnlyList<ObjectInspectionNode> appended = [];
         var found = false;
         var updated = ReplaceBranch(snapshot.Tree);
         if (!found)
@@ -162,11 +160,8 @@ public sealed partial class RunspaceTabViewModel
                 {
                     found = true;
                     replacement = nodes.ToArray();
-                    replacement[i] = node with
-                    {
-                        Children = node.Children.Concat(appended).ToArray(),
-                        CollectionContinuation = page.Continuation
-                    };
+                    replacement[i] = node.AppendCapturedCollectionPage(page);
+                    appended = replacement[i].Children.Skip(node.Children.Count).ToArray();
                 }
                 else if (node.Children.Count > 0)
                 {
