@@ -1,6 +1,10 @@
 namespace PowerShellAnalyzer.Application.Models;
 
-public sealed record WorkspaceSource(string? Path, string DisplayPath, string Text, WorkspaceSymbolBuffer? Buffer);
+public sealed record WorkspaceSource(string? Path, string DisplayPath, string Text, WorkspaceSymbolBuffer? Buffer)
+{
+    public string ShortDisplayPath => System.IO.Path.IsPathFullyQualified(DisplayPath)
+        ? System.IO.Path.GetFileName(DisplayPath) : DisplayPath;
+}
 
 public sealed record WorkspaceSources(IReadOnlyList<WorkspaceSource> Entries, int SkippedSources, bool LimitReached);
 
@@ -12,6 +16,8 @@ public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int 
 {
     public string Kind => IsDeclaration ? "Declaration" : "Call";
     public string Location => $"{Source.DisplayPath}:{Line}:{Column}";
+    public bool IsSourceCandidate { get; init; }
+    public string HierarchyLocation => $"{Source.ShortDisplayPath}:{Line}:{Column}" + (IsSourceCandidate ? " | Source candidate" : "");
 }
 
 public sealed record WorkspaceReferences(string Name, IReadOnlyList<WorkspaceReference> Entries,
@@ -21,3 +27,14 @@ public sealed record WorkspaceReferences(string Name, IReadOnlyList<WorkspaceRef
 }
 
 public sealed record WorkspaceRenameAnalysis(WorkspaceReferences? References, string Message);
+
+public sealed record WorkspaceCallGroup(string Name, WorkspaceReference? Declaration, IReadOnlyList<WorkspaceReference> Sites)
+{
+    public string Location => Declaration?.Location ?? Sites[0].Source.DisplayPath;
+    public string HierarchyLocation => (Declaration?.HierarchyLocation ?? Sites[0].Source.ShortDisplayPath) +
+        (Sites.Any(site => site.IsSourceCandidate) ? " | Includes source candidates" : "");
+}
+
+public sealed record WorkspaceCallHierarchy(string Name, WorkspaceReference Declaration,
+    IReadOnlyList<WorkspaceCallGroup> Callers, IReadOnlyList<WorkspaceCallGroup> Callees,
+    int UnboundIncoming, int UnboundOutgoing, int SkippedSources, bool LimitReached, bool IsCandidateAnchor);

@@ -48,6 +48,7 @@ public partial class MainWindow
 
     private void CloseWorkspaceReferences()
     {
+        CloseWorkspaceCallHierarchy();
         var window = _workspaceReferencesWindow;
         _workspaceReferencesWindow = null;
         window?.Close();

@@ -69,6 +69,9 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<WorkspaceReferences?> FindWorkspaceReferencesAsync(WorkspaceReferenceRequest request,
         CancellationToken cancellationToken = default) => Task.FromResult<WorkspaceReferences?>(null);
 
+    Task<WorkspaceCallHierarchy?> GetWorkspaceCallHierarchyAsync(WorkspaceReferenceRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult<WorkspaceCallHierarchy?>(null);
+
     Task<WorkspaceRenameAnalysis> AnalyzeWorkspaceRenameAsync(WorkspaceReferenceRequest request, string newName,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new WorkspaceRenameAnalysis(null, "This runspace does not support verified symbol rename."));

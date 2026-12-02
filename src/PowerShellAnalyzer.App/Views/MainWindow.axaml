@@ -256,6 +256,7 @@
                           InputGesture="Ctrl+Shift+M"/>
                 <MenuItem Header="Go to Definition" Click="OnGoToDefinitionMenuItemClick" InputGesture="Alt+F12"/>
                 <MenuItem x:Name="FindReferencesMenuItem" Header="Find References..." Click="OnFindReferencesClick" InputGesture="Shift+F12"/>
+                <MenuItem x:Name="WorkspaceCallHierarchyMenuItem" Header="Call Hierarchy..." Click="OnWorkspaceCallHierarchyClick"/>
                 <MenuItem x:Name="RenameWorkspaceSymbolMenuItem" Header="Rename Symbol..." Click="OnRenameWorkspaceSymbolClick"
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}"/>
                 <MenuItem Header="Go to Matching Delimiter" Click="OnGoToMatchingDelimiterMenuItemClick" InputGesture="Ctrl+Oem5"/>

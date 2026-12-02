@@ -24,7 +24,8 @@ public sealed partial class MainWindowViewModel
             .Select(entry => new WorkspaceScriptSnapshot(entry.Key.Path!, entry.Key.Text, entry.Value.Text)).ToArray();
 
         (WorkspaceSources Sources, WorkspaceReferences References, string NewName, WorkspaceReplacementFile[] Files)? renamePreview = null;
-        return new(BuildAsync, OpenAsync, root is null ? null : CreateRename);
+        return new(BuildAsync, (result, entry, token) => OpenAsync(result.AnchorWitness, entry, token),
+            BuildHierarchyAsync, OpenHierarchyAsync, root is null ? null : CreateRename);
 
         bool IsCurrent() => !_isDisposing && revision == DefinitionWorkspaceRevision &&
             ReferenceEquals(SelectedDocument, origin) && ReferenceEquals(SelectedRunspace, runspace) &&
@@ -48,6 +49,45 @@ public sealed partial class MainWindowViewModel
             if (await CaptureRequestAsync(token) is not { } request) return null;
             var result = await runspace.Session.FindWorkspaceReferencesAsync(request, token);
             return IsCurrent() ? result : null;
+        }
+
+        async Task<WorkspaceCallHierarchy?> BuildHierarchyAsync(WorkspaceCallHierarchy? parent,
+            WorkspaceCallGroup? follow, CancellationToken token)
+        {
+            if (parent is not null && (follow?.Declaration is null ||
+                !await CheckHierarchyTargetAsync(parent.Declaration, token) ||
+                !await CheckHierarchyTargetAsync(follow.Declaration, token) ||
+                !await CheckHierarchyTargetAsync(follow.Sites[0], token)))
+                return null;
+
+            if (await CaptureRequestAsync(token) is not { } request) return null;
+            if (follow?.Declaration is { } target)
+            {
+                if (request.Sources.Entries.FirstOrDefault(source => source == target.Source) is not { } exact)
+                    return null;
+                request = request with { Origin = exact, Caret = target.Offset };
+            }
+            var graph = await runspace.Session.GetWorkspaceCallHierarchyAsync(request, token);
+            return IsCurrent() ? graph : null;
+        }
+
+        async Task<WorkspaceSymbolNavigation?> OpenHierarchyAsync(WorkspaceCallHierarchy graph,
+            WorkspaceReference entry, CancellationToken token) =>
+            await CheckHierarchyTargetAsync(graph.Declaration, token)
+                ? await OpenAsync(graph.Declaration.Witness, entry, token) : null;
+
+        async Task<bool> CheckHierarchyTargetAsync(WorkspaceReference entry, CancellationToken token)
+        {
+            if (!IsCurrent() || (entry.Witness is { } witness && !await witness.IsCurrentAsync(token)))
+                return false;
+
+            if (entry.Source.Buffer is null)
+            {
+                if (root is null || entry.Source.Path is not { } path ||
+                    await _workspaceTextSearch.ReadSourceAsync(root, path, token) != entry.Source.Text)
+                    return false;
+            }
+            return IsCurrent() && !token.IsCancellationRequested;
         }
 
         WorkspaceReplaceViewModel CreateRename(Func<bool> isDialogCurrent) =>
@@ -109,10 +149,10 @@ public sealed partial class MainWindowViewModel
 
         static WorkspaceReplacementReview StaleRename() => new([], "Workspace sources changed. Nothing was renamed.");
 
-        async Task<WorkspaceSymbolNavigation?> OpenAsync(WorkspaceReferences result, WorkspaceReference entry, CancellationToken token)
+        async Task<WorkspaceSymbolNavigation?> OpenAsync(IDefinitionDiskWitness? anchorWitness, WorkspaceReference entry, CancellationToken token)
         {
-            if (!IsCurrent() || !await VerifyAsync(result.AnchorWitness) || !IsCurrent() ||
-                (!ReferenceEquals(result.AnchorWitness, entry.Witness) && !await VerifyAsync(entry.Witness)) ||
+            if (!IsCurrent() || !await VerifyAsync(anchorWitness) || !IsCurrent() ||
+                (!ReferenceEquals(anchorWitness, entry.Witness) && !await VerifyAsync(entry.Witness)) ||
                 !IsCurrent() || token.IsCancellationRequested)
                 return null;
 
@@ -151,5 +191,7 @@ public sealed partial class MainWindowViewModel
 
     internal sealed record ReferenceSearch(Func<CancellationToken, Task<WorkspaceReferences?>> Build,
         Func<WorkspaceReferences, WorkspaceReference, CancellationToken, Task<WorkspaceSymbolNavigation?>> Open,
+        Func<WorkspaceCallHierarchy?, WorkspaceCallGroup?, CancellationToken, Task<WorkspaceCallHierarchy?>> BuildHierarchy,
+        Func<WorkspaceCallHierarchy, WorkspaceReference, CancellationToken, Task<WorkspaceSymbolNavigation?>> OpenHierarchy,
         Func<Func<bool>, WorkspaceReplaceViewModel>? CreateRename);
 }

@@ -1,0 +1,80 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
+        x:Class="PowerShellAnalyzer.App.Views.WorkspaceCallHierarchyWindow"
+        Title="PowerShell Call Hierarchy" Width="780" Height="420" MinWidth="550" MinHeight="300"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+      <StackPanel Spacing="2" VerticalAlignment="Center">
+        <TextBlock x:Name="CallHeading" Text="Finding verified calls..." FontSize="17" FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="CallLocation" FontSize="11" Foreground="#AEBBCD" TextTrimming="LeadingCharacterEllipsis"/>
+      </StackPanel>
+      <ComboBox Grid.Column="1" x:Name="CallDirection" Width="125" SelectedIndex="0" VerticalAlignment="Center"
+                AutomationProperties.Name="Call direction" SelectionChanged="OnDirectionChanged">
+        <ComboBoxItem x:Name="CallerDirection" Content="Callers"/>
+        <ComboBoxItem x:Name="CalleeDirection" Content="Callees"/>
+      </ComboBox>
+      <Button Grid.Column="2" x:Name="CallDefinition" Classes="workbench toolbar" Content="Definition"
+              IsEnabled="False" Click="OnDefinitionClick" ToolTip.Tip="Open the current function declaration"/>
+      <Button Grid.Column="3" x:Name="CallBack" Classes="workbench toolbar" Content="Back"
+              IsEnabled="False" Click="OnBackClick" ToolTip.Tip="Back (Alt+Left)"/>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="4*,5*" ColumnSpacing="8">
+      <Border Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+          <Border Background="#1B2938" Padding="8,5">
+            <TextBlock x:Name="CallGroupHeading" Text="Callers" FontSize="11" FontWeight="SemiBold"/>
+          </Border>
+          <ListBox Grid.Row="1" x:Name="CallGroups" Background="Transparent" BorderThickness="0" Padding="0" Focusable="True"
+                   SelectionChanged="OnGroupChanged" AutomationProperties.Name="Verified call groups"
+                   DoubleTapped="OnGroupDoubleTapped" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="models:WorkspaceCallGroup">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7" Margin="3,2">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding HierarchyLocation}" Foreground="#AEBBCD" FontSize="11"
+                               TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Location}"/>
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Text="{Binding Sites.Count}" Foreground="#8BC5DA" VerticalAlignment="Center"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+          <Border Background="#1B2938" Padding="8,5">
+            <TextBlock x:Name="CallSiteHeading" Text="Call sites" FontSize="11" FontWeight="SemiBold"/>
+          </Border>
+          <ListBox Grid.Row="1" x:Name="CallSites" Background="Transparent" BorderThickness="0" Padding="0" Focusable="True"
+                   SelectionChanged="OnSiteChanged" AutomationProperties.Name="Exact call sites"
+                   DoubleTapped="OnSiteDoubleTapped" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="models:WorkspaceReference">
+                <StackPanel Spacing="1" Margin="3,2">
+                  <TextBlock Text="{Binding Preview}" FontFamily="monospace" TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding Preview}"/>
+                  <TextBlock Text="{Binding HierarchyLocation}" Foreground="#AEBBCD" FontSize="11"
+                             TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Location}"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+      <TextBlock x:Name="CallStatus" Text="Scanning the workspace without running source." Foreground="#AEBBCD"
+                 FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="ExploreCall" Classes="workbench toolbar" Content="Explore"
+              IsEnabled="False" Click="OnExploreClick" ToolTip.Tip="Explore the selected function"/>
+      <Button Grid.Column="2" x:Name="OpenCallSite" Classes="workbench toolbar" Content="Go to Site"
+              IsEnabled="False" Click="OnOpenSiteClick"/>
+      <Button Grid.Column="3" x:Name="CloseCalls" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>
