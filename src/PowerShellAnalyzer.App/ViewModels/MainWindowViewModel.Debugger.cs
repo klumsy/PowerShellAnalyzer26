@@ -319,28 +319,6 @@ public sealed partial class MainWindowViewModel
         _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);
     }
 
-    internal async Task<string?> SetDebuggerLocalValueAsync(RunspaceTabViewModel runspace, DebugStopInfo stop,
-        DebuggerCallStackFrameViewModel frame, DebuggerVariableViewModel local, string text, CancellationToken cancellationToken)
-    {
-        if (!IsCurrentCapture() || !ReferenceEquals(SelectedRunspace, runspace) ||
-            !ReferenceEquals(runspace.SelectedCallStackFrame, frame) || !ReferenceEquals(runspace.SelectedDebuggerLocal, local) ||
-            !runspace.DebuggerLocalRows.Contains(local))
-        {
-            return "The paused value is no longer current. Reopen it from Locals.";
-        }
-
-        var result = await runspace.Session.SetDebuggerLocalValueAsync(stop, frame.Index, local.VariableInfo, text, cancellationToken);
-        if (result is { WasApplied: true, RefreshedStop: { } refreshed } && IsCurrentCapture())
-        {
-            RefreshDebuggerScopes(runspace, refreshed);
-        }
-        return result.Error;
-
-        bool IsCurrentCapture() => runspace is { IsDebuggerStopped: true, IsWatchResumePending: false } &&
-            ReferenceEquals(runspace.CurrentDebuggerStop, stop) && runspace.CallStackFrames.Contains(frame) &&
-            frame.FrameInfo.Locals.Any(variable => ReferenceEquals(variable, local.VariableInfo));
-    }
-
     private void OnDebuggerSourceFrameChanged(RunspaceTabViewModel runspace)
     {
         InvalidateDebuggerDataTips(runspace);

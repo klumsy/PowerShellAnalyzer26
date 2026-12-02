@@ -9,7 +9,7 @@
     <TextBox x:Name="VariableInput" Classes="workbench-input" MaxLength="4096"
              MaxHeight="150" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"
              AutomationProperties.Name="New local value"/>
-    <TextBlock Classes="debugger-detail" Text="Enter a literal value, not a PowerShell expression."
+    <TextBlock x:Name="VariableFormat" Classes="debugger-detail" Text="Enter a literal value, not a PowerShell expression."
                TextWrapping="Wrap"/>
     <TextBlock x:Name="VariableError" IsVisible="False" Foreground="#FCA5A5" TextWrapping="Wrap"
                AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Local value error"/>

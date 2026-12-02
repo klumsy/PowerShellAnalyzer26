@@ -34,13 +34,24 @@ public partial class DebuggerLocalValueWindow : Window
     {
         _apply = apply;
         VariableName.Text = "$" + local.Name;
-        VariableContext.Text = $"{local.TypeName}  /  {frame.FunctionName}";
+        var scope = frame.FunctionName == "<ScriptBlock>" && frame.Source is { } source
+            ? $"{Path.GetFileName(source.FilePath)}:{source.Line}"
+            : frame.FunctionName;
+        VariableContext.Text = $"{local.TypeName}  /  {scope}";
+        ToolTip.SetTip(VariableContext, frame.SourceToolTip);
         VariableInput.AcceptsReturn = local.RawValue is string;
         if (VariableInput.AcceptsReturn)
         {
             VariableInput.MinHeight = 62;
         }
         VariableInput.Text = local.DisplayValue;
+        VariableFormat.Text = local.RawValue switch
+        {
+            DateTime or DateTimeOffset => "Use the full ISO 8601 value shown, including seconds and any offset.",
+            TimeSpan => "Use hh:mm:ss, or d.hh:mm:ss for a duration of one day or more.",
+            Guid => "Use the hyphenated GUID format shown above.",
+            _ => VariableFormat.Text
+        };
     }
 
     private void OnCancelClick(object? sender, RoutedEventArgs e) => Close();

@@ -45,6 +45,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `99a-External-Process-Attach-Demo.ps1`: from a separate terminal at the repository root, run `pwsh -NoProfile -File ./scripts/99a-External-Process-Attach-Demo.ps1`. In **Debug > Local Runspaces** select the printed PID, then its runspace and **Attach Debugger**. In Locals select `snapshot`, press **Enter**, and expand **Metrics**. `LiveProbe` is marked **Not read**. Select `Start-PSARelaySurvey` in Call Stack to compare its own `snapshot`; step with **F10**, then detach to see the sweep continue in the terminal.
 - `99c-Debug-Selection-Demo.ps1`: select the complete `#region @3` block. Press **Ctrl+F11** and step with **F10** to inspect `$reading` in Locals. Continue to the end with **F5**; the messages outside the region are not emitted. While paused, **Ctrl+Shift+F5** restarts just the selected block.
 - `99d-Edit-Paused-Collections-Demo.ps1`: set the marked breakpoint and press **F5**. Watch `$readings[0]` and select `readings`, `route`, or `dispatch` in **Locals > View Value > Edit Items**. Change a value or reorder an array, Apply, then continue to compare the changed values with the original references.
+- `99e-Edit-Script-Locals-Demo.ps1`: set the marked top-level breakpoint and press **F5**. Edit `retryCount`, `retryDelay`, or `startedAt` with **Locals > View Value > Set Value**, then Continue to see the updated fields in the pipeline output.
 
 Recommended first file:
 

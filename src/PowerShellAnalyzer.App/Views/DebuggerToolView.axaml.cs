@@ -70,7 +70,7 @@ public partial class DebuggerToolView : UserControl
 
     private void TrackOwner(MainWindowViewModel? owner)
     {
-        _retireLocalCollection?.Invoke();
+        _retireLocalEdit?.Invoke();
         CallStackActionsButton.Flyout?.Hide();
         _openWatchActions?.Hide();
         if (_owner is not null)

@@ -1,5 +1,4 @@
 using System.Management.Automation;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using PowerShellAnalyzer.Application.Models;
 
@@ -7,16 +6,12 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
-    private static readonly Type? TupleLocalType = typeof(PSVariable).Assembly.GetType("System.Management.Automation.LocalVariable");
-    private const BindingFlags TupleFieldBinding = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-    private static readonly FieldInfo? LocalTupleField = TupleLocalType?.GetField("_tuple", TupleFieldBinding);
-    private static readonly FieldInfo? LocalTupleIndexField = TupleLocalType?.GetField("_tupleSlot", TupleFieldBinding);
     private readonly ConditionalWeakTable<InspectorCollectionEditDraft, DebuggerCollectionLease> _debuggerCollectionLeases = new();
 
     private static CollectionEditState? CaptureDebuggerLocalCollection(PSVariable variable, DebugVariableInfo local)
     {
-        if (local.RawValue is not { } raw || !ReferenceEquals(variable.Value, raw) ||
-            variable.GetType() != typeof(PSVariable) && TupleIdentity(variable) is null ||
+        if (local.RawValue is not { } raw ||
+            !HasEditableLocalIdentity(variable) ||
             ReadEditableCollection(raw, allowMixedArray: true) is not { } state)
             return null;
 
@@ -39,7 +34,7 @@ public sealed partial class PowerShellSession
 
         return TryQueueDebuggerOperation<InspectorCollectionEditDraft?>(() =>
         {
-            if (!TryClaimCollectionLocal(stop, local, out var slot, out var frame)) return null;
+            if (!TryClaimEditableDebuggerLocal(stop, local, out var slot, out var frame) || slot.Collection is null) return null;
             return RunPrivateInspectorOperation(() =>
             {
                 if (FindCurrentCollectionVariable(frame, local, slot) is null) return null;
@@ -60,7 +55,7 @@ public sealed partial class PowerShellSession
 
         return TryQueueDebuggerOperation(() =>
         {
-            if (!TryClaimCollectionLocal(lease.Stop, lease.Local, out var slot, out var frame) || !ReferenceEquals(slot, lease.Slot))
+            if (!TryClaimEditableDebuggerLocal(lease.Stop, lease.Local, out var slot, out var frame) || !ReferenceEquals(slot, lease.Slot))
             {
                 DiscardDebuggerLocalCollection(draft);
                 return RetiredLocalEdit;
@@ -103,41 +98,11 @@ public sealed partial class PowerShellSession
 
     public void DiscardDebuggerLocalCollection(InspectorCollectionEditDraft draft) => _debuggerCollectionLeases.Remove(draft);
 
-    private bool TryClaimCollectionLocal(DebugStopInfo stop, DebugVariableInfo local, out DebuggerLocalEditSlot slot,
-        out CallStackFrame frame)
-    {
-        if (TryClaimInspectorStop(stop) && _currentDebugStopInfo is { ActiveFrameIndex: 0, IsAttachedRunspace: false } &&
-            _debuggerLocalEditSlots?.TryGetValue(local, out var current) == true && current.Collection is not null &&
-            _runspace.Debugger.GetCallStack().FirstOrDefault() is { } active && OwnsEditableLocalScope(active))
-        {
-            slot = current;
-            frame = active;
-            return true;
-        }
-        slot = null!;
-        frame = null!;
-        return false;
-    }
-
     private PSVariable? FindCurrentCollectionVariable(CallStackFrame frame, DebugVariableInfo local, DebuggerLocalEditSlot slot) =>
         GetVerifiedDebuggerScope(1, frame)?.FirstOrDefault(candidate =>
             candidate.Name.Equals(local.Name, StringComparison.OrdinalIgnoreCase) && IsUnrestrictedLocal(candidate) &&
-            SameCollectionLocal(slot.Variable, candidate) && ReferenceEquals(local.RawValue, candidate.Value) &&
+            SameEditableLocal(slot.Variable, candidate) && ReferenceEquals(local.RawValue, candidate.Value) &&
             MatchesEditableCollection(local.RawValue!, slot.Collection!));
-
-    private static bool SameCollectionLocal(PSVariable original, PSVariable candidate)
-    {
-        if (ReferenceEquals(original, candidate)) return true;
-        // PowerShell enumerates a fresh LocalVariable wrapper for each query. Match the native
-        // tuple and slot, never just the name. Unknown SDK layouts leave tuple-backed locals read-only.
-        return TupleIdentity(original) is { } before && TupleIdentity(candidate) is { } now &&
-            ReferenceEquals(before.Tuple, now.Tuple) && before.Index == now.Index;
-    }
-
-    private static (object Tuple, int Index)? TupleIdentity(PSVariable variable) =>
-        variable.GetType() == TupleLocalType && LocalTupleField?.GetValue(variable) is { } tuple &&
-        LocalTupleIndexField?.GetValue(variable) is int index
-            ? (tuple, index) : null;
 
     private sealed record DebuggerCollectionLease(DebugStopInfo Stop, DebugVariableInfo Local, DebuggerLocalEditSlot Slot);
 }
