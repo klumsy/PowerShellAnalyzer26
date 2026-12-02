@@ -67,6 +67,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IWorkspaceFileDiscovery workspaceFileDiscovery,
         IWorkspaceTextSearch workspaceTextSearch,
         WorkspaceSymbolIndex workspaceSymbolIndex,
+        WorkspaceDiagnosticsService workspaceDiagnostics,
         IWorkspaceSessionStore workspaceSessionStore,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
@@ -127,6 +128,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RestartDebugCommand = new AsyncRelayCommand(RestartDebugAsync, CanRestartDebug);
         Documents.CollectionChanged += OnRestartDocumentsChanged;
         _scriptParseService = scriptParseService;
+        _workspaceDiagnostics = workspaceDiagnostics;
         _functionHelpScaffoldService = functionHelpScaffoldService;
         Documents.CollectionChanged += OnParseDocumentsChanged;
         ParseDocumentCommand = new AsyncRelayCommand(

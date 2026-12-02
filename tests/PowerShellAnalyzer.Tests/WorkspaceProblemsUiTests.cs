@@ -7,8 +7,13 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Folding;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -108,6 +113,241 @@ public sealed class WorkspaceProblemsUiTests
         finally
         {
             root.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task FolderScanUsesDraftsAndOpensVerifiedDiskIssuesWithoutLoadingModules()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-folder-problems-");
+        try
+        {
+            var relay = root.CreateSubdirectory("Northern relay");
+            var unopened = Path.Combine(relay.FullName, "Inspect-Sensor.ps1");
+            var draftPath = Path.Combine(root.FullName, "Read-Thresholds.ps1");
+            var stale = Path.Combine(root.FullName, "Stale.ps1");
+            var manifest = Path.Combine(root.FullName, "RelaySettings.psd1");
+            var marker = Path.Combine(root.FullName, "module-was-loaded.txt");
+            const string source = """
+                #region Sensor read
+                $sensorName = 'North-01'
+                Write-Output @
+                #endregion
+                """;
+            await File.WriteAllTextAsync(unopened, source, token);
+            await File.WriteAllTextAsync(draftPath, "Write-Output @", token);
+            await File.WriteAllTextAsync(stale, "Write-Output @", token);
+            await File.WriteAllTextAsync(manifest, "@{ RootModule = 'Sensors.psm1'", token);
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "Sensors.psm1"),
+                $"[IO.File]::WriteAllText('{marker.Replace("'", "''", StringComparison.Ordinal)}', 'loaded')", token);
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "Needs-module.ps1"),
+                "using module './Sensors.psm1'\nWrite-Output @", token);
+
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            var window = shell.Window;
+            vm.AutoParse = false;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(draftPath, token);
+            var draft = vm.SelectedDocument!;
+            draft.Text = "# Local threshold changes\n\n$threshold = 40\nWrite-Output @";
+            var origin = Assert.Single(vm.Documents, document => document != draft);
+            vm.SelectedDocument = origin;
+            FindActiveEditor(window, origin).CaretOffset = 5;
+            var originalCount = vm.Documents.Count;
+            Assert.Empty(draft.ParseIssues);
+
+            Press(window, Key.M, PhysicalKey.M, RawInputModifiers.Control | RawInputModifiers.Shift);
+            var problems = Assert.Single(window.OwnedWindows.OfType<WorkspaceProblemsWindow>());
+            problems.Width = problems.MinWidth;
+            problems.Height = problems.MinHeight;
+            var model = Assert.IsType<WorkspaceProblemsViewModel>(problems.DataContext);
+            var query = problems.FindControl<TextBox>("ProblemsQuery")!;
+            var scan = problems.FindControl<Button>("ProblemsScanFolder")!;
+            Assert.True(scan.Focus());
+            Press(problems, Key.Space, PhysicalKey.Space);
+            await UiTestHost.WaitForAsync(() => model.ScanStatus.StartsWith("Checked ", StringComparison.Ordinal));
+            Assert.Contains("1 skipped (parser context required).", model.ScanStatus);
+            Assert.False(File.Exists(marker));
+            Assert.Equal(originalCount, vm.Documents.Count);
+            Assert.Same(origin, vm.SelectedDocument);
+            Assert.Equal(5, FindActiveEditor(window, origin).CaretOffset);
+            var issue = Assert.Single(model.VisibleProblems, row => row.FilePath == draftPath);
+            Assert.Same(draft, issue.Document);
+            Assert.Equal(4, issue.Issue.Line);
+            Assert.Contains(model.VisibleProblems, row => row.FilePath == manifest);
+            Assert.Contains(model.VisibleProblems, row => row.FilePath == unopened && row.Issue.Line == 3);
+            Assert.DoesNotContain(model.VisibleProblems, row => row.FileName == "Needs-module.ps1");
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(problems, "workspace-diagnostics-folder-440.png", shell.ContentRoot)));
+            problems.Width = 620;
+            problems.Height = 360;
+            await UiTestHost.WaitForAsync(() => problems.ClientSize.Width == 620 && problems.ClientSize.Height == 360);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(problems, "workspace-diagnostics-folder.png", shell.ContentRoot)));
+
+            // Correct an unopened file after the scan. Retiring its row must not close the dialog or open the file.
+            await File.WriteAllTextAsync(stale, "'now valid'", token);
+            Assert.True(query.Focus());
+            query.Text = "Stale.ps1";
+            await UiTestHost.WaitForAsync(() => model.VisibleProblems.Count == 1);
+            Press(problems, Key.Down, PhysicalKey.ArrowDown);
+            Press(problems, Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => model.ScanStatus.StartsWith("The source changed", StringComparison.Ordinal));
+            Assert.True(problems.IsVisible);
+            Assert.Equal(originalCount, vm.Documents.Count);
+            Assert.Same(origin, vm.SelectedDocument);
+            Assert.Empty(model.VisibleProblems);
+
+            query.Text = "Northern relay";
+            await UiTestHost.WaitForAsync(() => model.VisibleProblems.Count == 1);
+            Press(problems, Key.Down, PhysicalKey.ArrowDown);
+            Press(problems, Key.Enter, PhysicalKey.Enter);
+            var area = window.FindControl<DocumentAreaView>("DocumentArea")!;
+            await UiTestHost.WaitForAsync(() => !problems.IsVisible && vm.SelectedDocument?.SourcePath == unopened &&
+                vm.SelectedDocument.ActiveParseIssue is not null && area.ActiveEditorHasFocus());
+            var opened = vm.SelectedDocument!;
+            Assert.Equal(source, opened.Text);
+            Assert.False(opened.IsDirty);
+            Assert.Equal(3, opened.ActiveParseIssue!.Line);
+            Assert.Equal(opened.ActiveParseIssue.StartOffset, FindActiveEditor(window, opened).CaretOffset);
+            Assert.Equal(source, await File.ReadAllTextAsync(unopened, token));
+            vm.NavigateSourceBackCommand.Execute(null);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedDocument, origin) && area.ActiveEditorHasFocus());
+            Assert.Equal(5, FindActiveEditor(window, origin).CaretOffset);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetiredFolderScanCannotPublishAfterCancellation(bool replaceFolder)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-problem-scan-race-");
+        var first = root.CreateSubdirectory("First").FullName;
+        var second = root.CreateSubdirectory("Second").FullName;
+        var parser = new GatedFolderParser();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(first, "Old.ps1"), "# wait for release\nWrite-Output @", token);
+            await File.WriteAllTextAsync(Path.Combine(second, "New.ps1"), "Write-Output @", token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+                services.AddSingleton<IScriptParseService>(parser));
+            await shell.ViewModel.OpenFolderAsync(first, token);
+            Press(shell.Window, Key.M, PhysicalKey.M, RawInputModifiers.Control | RawInputModifiers.Shift);
+            var window = Assert.Single(shell.Window.OwnedWindows.OfType<WorkspaceProblemsWindow>());
+            var model = Assert.IsType<WorkspaceProblemsViewModel>(window.DataContext);
+            var firstScan = model.ScanOrCancelAsync();
+            await parser.Entered.Task.WaitAsync(TimeSpan.FromSeconds(8), token);
+            Assert.Equal("Cancel Scan", model.ScanButtonLabel);
+
+            if (replaceFolder)
+            {
+                await shell.ViewModel.OpenFolderAsync(second, token);
+            }
+            else
+            {
+                await model.ScanOrCancelAsync();
+                Assert.Equal("Folder scan canceled.", model.ScanStatus);
+                File.Delete(Path.Combine(first, "Old.ps1"));
+                await File.WriteAllTextAsync(Path.Combine(first, "New.ps1"), "Write-Output @", token);
+            }
+            Assert.Equal("Scan Folder", model.ScanButtonLabel);
+            await model.ScanOrCancelAsync();
+            Assert.Equal("New.ps1", Assert.Single(model.VisibleProblems).FileName);
+            parser.Release.TrySetResult();
+            await firstScan.WaitAsync(TimeSpan.FromSeconds(8), token);
+            Assert.Equal("New.ps1", Assert.Single(model.VisibleProblems).FileName);
+        }
+        finally
+        {
+            parser.Release.TrySetResult();
+            root.Delete(recursive: true);
+        }
+    }
+
+    private sealed class GatedFolderParser : IScriptParseService
+    {
+        private readonly PowerShellScriptParseService _native = new();
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
+            _native.ParseAsync(scriptText, cancellationToken);
+        public Task<ScriptDelimiterMatch?> FindDelimiterMatchAsync(string scriptText, int offset, CancellationToken cancellationToken = default) =>
+            _native.FindDelimiterMatchAsync(scriptText, offset, cancellationToken);
+
+        public async Task<ScriptParseResult?> ParseWorkspaceSourceAsync(string scriptText, CancellationToken cancellationToken = default)
+        {
+            if (scriptText.StartsWith("# wait for release", StringComparison.Ordinal))
+            {
+                Entered.TrySetResult();
+                await Release.Task;
+                // A stale response must be retired even when the underlying worker finishes after cancellation.
+                return await _native.ParseWorkspaceSourceAsync(scriptText, CancellationToken.None);
+            }
+            return await _native.ParseWorkspaceSourceAsync(scriptText, cancellationToken);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EscapeRetiresAnUnopenedFileReadEvenIfTheReaderReturnsLate()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-problem-jump-race-");
+        var reader = new DelayedProblemSource();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "Verify-Sensor.ps1"), "Write-Output @", token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+                services.AddSingleton<IWorkspaceTextSearch>(reader));
+            await shell.ViewModel.OpenFolderAsync(root.FullName, token);
+            var original = Assert.Single(shell.ViewModel.Documents);
+            Press(shell.Window, Key.M, PhysicalKey.M, RawInputModifiers.Control | RawInputModifiers.Shift);
+            var window = Assert.Single(shell.Window.OwnedWindows.OfType<WorkspaceProblemsWindow>());
+            var model = Assert.IsType<WorkspaceProblemsViewModel>(window.DataContext);
+            await model.ScanOrCancelAsync();
+            var pending = model.NavigateAsync(Assert.Single(model.VisibleProblems));
+            await reader.Entered.Task.WaitAsync(TimeSpan.FromSeconds(8), token);
+            Press(window, Key.Escape, PhysicalKey.Escape);
+            Assert.False(window.IsVisible);
+            reader.Release.TrySetResult();
+            Assert.Null(await pending.WaitAsync(TimeSpan.FromSeconds(8), token));
+            Assert.Same(original, Assert.Single(shell.ViewModel.Documents));
+            Assert.Same(original, shell.ViewModel.SelectedDocument);
+            Assert.False(shell.ViewModel.NavigateSourceBackCommand.CanExecute(null));
+        }
+        finally
+        {
+            reader.Release.TrySetResult();
+            root.Delete(recursive: true);
+        }
+    }
+
+    private sealed class DelayedProblemSource : IWorkspaceTextSearch
+    {
+        private readonly WorkspaceTextSearch _inner = new();
+        private int _reads;
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) =>
+            _inner.FindAsync(root, query, matchCase, openBuffers, cancellationToken);
+
+        public async Task<string?> ReadSourceAsync(string root, string path, CancellationToken cancellationToken)
+        {
+            var source = await _inner.ReadSourceAsync(root, path, cancellationToken);
+            if (Interlocked.Increment(ref _reads) == 2)
+            {
+                Entered.TrySetResult();
+                await Release.Task;
+            }
+            return source;
         }
     }
 

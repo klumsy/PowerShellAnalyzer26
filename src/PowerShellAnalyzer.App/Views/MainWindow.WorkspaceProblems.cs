@@ -28,23 +28,23 @@ public partial class MainWindow
         var focusOrigin = FocusManager?.GetFocusedElement();
         using var model = new WorkspaceProblemsViewModel(owner);
         var window = _workspaceProblemsWindow = new WorkspaceProblemsWindow { DataContext = model };
-        var result = await window.ShowDialog<WorkspaceProblemsViewModel.WorkspaceProblem?>(this);
+        window.Closed += (_, _) => model.Dispose();
+        var result = await window.ShowDialog<WorkspaceProblemsViewModel.ProblemNavigation?>(this);
         if (!ReferenceEquals(_workspaceProblemsWindow, window))
         {
             return;
         }
         _workspaceProblemsWindow = null;
 
-        if (IsCurrent() && result is { } problem && WorkspaceProblemsViewModel.IsCurrent(owner, problem))
+        if (IsCurrent() && result is { } problem && problem.IsCurrent(owner))
         {
-            var origin = owner.CaptureSourceNavigationPoint();
             owner.SelectedDocument = problem.Document;
             Dispatcher.UIThread.Post(() =>
             {
                 if (IsCurrent() && ReferenceEquals(owner.SelectedDocument, problem.Document) &&
-                    WorkspaceProblemsViewModel.IsCurrent(owner, problem) && DocumentArea.RevealProblem(problem))
+                    problem.IsCurrent(owner) && DocumentArea.RevealProblem(problem))
                 {
-                    owner.RecordSourceJump(origin, problem.Document, problem.Document.CaretOffset);
+                    owner.RecordSourceJump(problem.Origin, problem.Document, problem.Document.CaretOffset);
                 }
             }, DispatcherPriority.Loaded);
         }

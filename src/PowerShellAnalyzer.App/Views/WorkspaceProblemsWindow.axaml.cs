@@ -16,7 +16,7 @@ public partial class WorkspaceProblemsWindow : Window
         AddHandler(KeyDownEvent, OnProblemsKeyDown, RoutingStrategies.Tunnel);
     }
 
-    private void OnProblemsKeyDown(object? sender, KeyEventArgs e)
+    private async void OnProblemsKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.KeyModifiers != KeyModifiers.None)
         {
@@ -40,29 +40,40 @@ public partial class WorkspaceProblemsWindow : Window
             else if (e.Key == Key.Enter)
             {
                 e.Handled = true;
-                GoTo(ProblemsList.SelectedItem);
+                await GoToAsync(ProblemsList.SelectedItem);
             }
         }
     }
 
-    private void OnGoToProblemClick(object? sender, RoutedEventArgs e) => GoTo(ProblemsList.SelectedItem);
+    private async void OnGoToProblemClick(object? sender, RoutedEventArgs e) => await GoToAsync(ProblemsList.SelectedItem);
     private void OnCloseProblemsClick(object? sender, RoutedEventArgs e) => Close();
 
-    private void OnProblemDoubleTapped(object? sender, TappedEventArgs e)
+    private async void OnScanFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is WorkspaceProblemsViewModel model)
+        {
+            await model.ScanOrCancelAsync();
+            if (IsVisible && ProblemsScanFolder.IsFocused)
+                ProblemsQuery.Focus();
+        }
+    }
+
+    private async void OnProblemDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (e.Source is Visual source && (source as ListBoxItem ?? source.FindAncestorOfType<ListBoxItem>()) is { } row &&
             ReferenceEquals(row.FindAncestorOfType<ListBox>(), ProblemsList))
         {
-            GoTo(row.DataContext);
+            await GoToAsync(row.DataContext);
         }
     }
 
-    private void GoTo(object? item)
+    private async Task GoToAsync(object? item)
     {
         if (item is WorkspaceProblemsViewModel.WorkspaceProblem problem &&
-            DataContext is WorkspaceProblemsViewModel model && model.Owns(problem))
+            DataContext is WorkspaceProblemsViewModel model &&
+            await model.NavigateAsync(problem) is { } navigation && IsVisible && ReferenceEquals(DataContext, model))
         {
-            Close(problem);
+            Close(navigation);
         }
     }
 }

@@ -17,6 +17,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IResultTableProjectionService, ResultTableProjectionService>();
         services.AddSingleton<ISessionProjectionService, SessionProjectionService>();
         services.AddSingleton<WorkspaceSymbolIndex>();
+        services.AddSingleton<WorkspaceDiagnosticsService>();
         services.AddSingleton<IXmlPresentationService, XmlPresentationService>();
         return services;
     }

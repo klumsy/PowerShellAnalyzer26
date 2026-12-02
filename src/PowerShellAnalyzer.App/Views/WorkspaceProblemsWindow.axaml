@@ -5,18 +5,23 @@
         x:DataType="vm:WorkspaceProblemsViewModel"
         Title="Problems" Width="620" Height="360" MinWidth="440" MinHeight="240"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="7">
-    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-      <TextBlock Text="Open tab diagnostics" FontWeight="SemiBold" VerticalAlignment="Center"/>
+  <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="7">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock Text="PowerShell diagnostics" FontWeight="SemiBold" VerticalAlignment="Center"/>
       <TextBlock Grid.Column="1" Text="{Binding CountLabel}" Foreground="#AEBBCD" FontSize="11"
                  VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="2" x:Name="ProblemsScanFolder" Classes="workbench toolbar"
+              Content="{Binding ScanButtonLabel}" IsEnabled="{Binding CanScanFolder}" Click="OnScanFolderClick"
+              ToolTip.Tip="Check PowerShell scripts, modules and manifests in the open folder. Uses unsaved drafts without running scripts."/>
     </Grid>
     <TextBox Grid.Row="1" x:Name="ProblemsQuery" Classes="workbench-input" Text="{Binding Query, Mode=TwoWay}"
              PlaceholderText="Filter by file, position, or message" AutomationProperties.Name="Filter problems"/>
-    <Border Grid.Row="2" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+    <TextBlock Grid.Row="2" x:Name="ProblemsScanStatus" Text="{Binding ScanStatus}" IsVisible="{Binding HasScanStatus}"
+               TextWrapping="Wrap" Foreground="#B4C4DA" FontSize="11" AutomationProperties.LiveSetting="Polite"/>
+    <Border Grid.Row="3" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
       <Grid RowDefinitions="Auto,*">
         <Border Background="#1B2938" BorderBrush="#2A3446" BorderThickness="0,0,0,1" Padding="9,4">
-          <Grid ColumnDefinitions="26,1.2*,64,2.6*" ColumnSpacing="8">
+          <Grid ColumnDefinitions="22,1.6*,60,2.2*" ColumnSpacing="8">
             <TextBlock Grid.Column="1" Text="File" FontSize="11" FontWeight="SemiBold"/>
             <TextBlock x:Name="ProblemsLocationHeading" Grid.Column="2" Text="Line:Col" FontSize="11" FontWeight="SemiBold"/>
             <TextBlock x:Name="ProblemsMessageHeading" Grid.Column="3" Text="Message" FontSize="11" FontWeight="SemiBold"/>
@@ -24,7 +29,7 @@
         </Border>
         <ListBox Grid.Row="1" x:Name="ProblemsList" ItemsSource="{Binding VisibleProblems}"
                  SelectedItem="{Binding Selected, Mode=TwoWay}" DoubleTapped="OnProblemDoubleTapped"
-                 AutomationProperties.Name="Parse issues in open documents" Background="Transparent" BorderThickness="0"
+                 AutomationProperties.Name="Parse issues" Background="Transparent" BorderThickness="0"
                  Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Visible">
           <ListBox.Styles>
@@ -35,7 +40,7 @@
           </ListBox.Styles>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:WorkspaceProblemsViewModel+WorkspaceProblem">
-              <Grid ColumnDefinitions="26,1.2*,64,2.6*" ColumnSpacing="8">
+              <Grid ColumnDefinitions="22,1.6*,60,2.2*" ColumnSpacing="8">
                 <PathIcon Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,2,0,0"
                           Foreground="#F39B8C"
                           Data="F0 M7,0 A7,7 0 1 1 7,14 A7,7 0 1 1 7,0 Z M6.25,3 H7.75 L7.5,8 H6.5 Z M6.25,9.5 H7.75 V11 H6.25 Z"/>
@@ -57,7 +62,7 @@
                    IsHitTestVisible="False"/>
       </Grid>
     </Border>
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
       <TextBlock Text="Up/Down select   Enter go to   Esc close" Foreground="#AEBBCD" FontSize="11"
                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <Button Grid.Column="1" x:Name="ProblemsGoToButton" Classes="workbench toolbar" Content="Go to Issue"

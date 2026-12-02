@@ -44,7 +44,7 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
     }, cancellationToken);
 
     public Task<WorkspaceSources> ReadSourcesAsync(string? root, IReadOnlyList<WorkspaceSymbolBuffer> buffers,
-        CancellationToken cancellationToken) => Task.Run(async () =>
+        CancellationToken cancellationToken, bool includeManifests = false) => Task.Run(async () =>
     {
         var entries = new List<WorkspaceSource>();
         var limitReached = false;
@@ -54,7 +54,7 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
         var openPaths = new HashSet<string>(comparer);
         foreach (var buffer in buffers.OrderByDescending(buffer => buffer.IsCurrent))
         {
-            if (buffer.Path is { } path && (!IsScript(path) || !openPaths.Add(path)))
+            if (buffer.Path is { } path && (!IsCandidate(path) || !openPaths.Add(path)))
                 continue;
             AddSource(buffer.Path, buffer.Path is { } fullPath && root is not null
                 ? Path.GetRelativePath(root, fullPath) : buffer.Path ?? buffer.Title, buffer.Text, buffer);
@@ -62,7 +62,7 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
 
         if (root is not null && totalLength < MaxTotalLength)
         {
-            var snapshot = await files.ScanAsync(root, cancellationToken, name => !ExcludedDirectories.Contains(name), IsScript)
+            var snapshot = await files.ScanAsync(root, cancellationToken, name => !ExcludedDirectories.Contains(name), IsCandidate)
                 .ConfigureAwait(false);
             limitReached |= snapshot.LimitReached;
             skipped += snapshot.UnreadableFolders;
@@ -92,6 +92,9 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
         }
 
         return new WorkspaceSources(entries.ToArray(), skipped, limitReached);
+
+        bool IsCandidate(string path) => IsScript(path) ||
+            includeManifests && Path.GetExtension(path).Equals(".psd1", StringComparison.OrdinalIgnoreCase);
 
         void AddSource(string? path, string displayPath, string source, WorkspaceSymbolBuffer? buffer)
         {

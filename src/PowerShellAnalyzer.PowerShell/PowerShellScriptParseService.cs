@@ -54,13 +54,23 @@ public sealed class PowerShellScriptParseService : IScriptParseService
         Task.Run(() =>
         {
             var script = Parser.ParseInput(scriptText, out var tokens, out var errors);
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ScriptParseResult(ProjectIssues(errors), FindFolds(scriptText, tokens, cancellationToken),
-                errors.Any(error => error.IncompleteInput))
-            {
-                ParagraphLayout = ParagraphExecutionService.ProjectLayout(script, tokens, errors)
-            };
+            return ProjectParse(scriptText, script, tokens, errors, cancellationToken);
         }, cancellationToken);
+
+    public Task<ScriptParseResult?> ParseWorkspaceSourceAsync(string scriptText, CancellationToken cancellationToken = default) =>
+        Task.Run(() => ParseGuardedEditorSource(scriptText, out var tokens, out var errors) is { } script
+            ? ProjectParse(scriptText, script, tokens, errors, cancellationToken) : null, cancellationToken);
+
+    private static ScriptParseResult ProjectParse(string text, ScriptBlockAst script, Token[] tokens, ParseError[] errors,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return new ScriptParseResult(ProjectIssues(errors), FindFolds(text, tokens, cancellationToken),
+            errors.Any(error => error.IncompleteInput))
+        {
+            ParagraphLayout = ParagraphExecutionService.ProjectLayout(script, tokens, errors)
+        };
+    }
 
     public Task<ScriptDelimiterMatch?> FindDelimiterMatchAsync(string scriptText, int caretOffset, CancellationToken cancellationToken = default) =>
         Task.Run(() => DelimiterMatching.Find(scriptText, caretOffset, cancellationToken), cancellationToken);
