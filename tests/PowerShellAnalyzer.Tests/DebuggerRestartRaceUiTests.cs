@@ -88,6 +88,9 @@ public sealed class DebuggerRestartRaceUiTests
             {
                 Assert.Equal(launchId, await session.FirstLaunchStop.Task.WaitAsync(Timeout, token));
                 Assert.True(runspace.IsWatchResumePending);
+                Assert.False(vm.StartOrContinueDebugCommand.CanExecute(null));
+                Assert.False(vm.StepIntoCommand.CanExecute(null));
+                Assert.False(vm.ContinueDebugCommand.CanExecute(null));
                 Assert.Same(original, Assert.Single(session.Launches));
                 Assert.False(pending.IsCompleted);
                 original.Publish(new DebuggerResumedEvent(DebugResumeActionKind.Stop, DateTimeOffset.UtcNow));

@@ -452,11 +452,11 @@
                                 AutomationProperties.Name="Run command" ToolTip.Tip="Run the command entry (Enter in the command box)">
                             <PathIcon Classes="workbench-glyph" Data="{StaticResource RunCommandIcon}"/>
                         </Button>
-                        <Button Classes="workbench toolbar toolbar-action" Command="{Binding StartOrContinueDebugCommand}"
+                        <Button x:Name="DebugToolbarButton" Classes="workbench toolbar toolbar-action" Command="{Binding StartOrContinueDebugCommand}"
                                 AutomationProperties.Name="Start or continue debugging" ToolTip.Tip="Start or continue debugging (F5)">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Classes="workbench-glyph" Data="{StaticResource DebugIcon}"/>
-                                <TextBlock x:Name="DebugToolbarLabel" Text="Debug" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="DebugToolbarLabel" Text="{Binding SelectedRunspace.CommandDebugButtonText, FallbackValue=Debug}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button Classes="workbench toolbar toolbar-action" Command="{Binding StopCommand}"

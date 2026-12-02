@@ -133,7 +133,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         CloseDocumentCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseDocumentAsync);
         CloseOtherDocumentsCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseOtherDocumentsAsync);
         RevertSelectedDocumentCommand = new AsyncRelayCommand(() => RevertSelectedDocumentAsync(), CanRevertSelectedDocument);
-        DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanRunAgainstDocument);
+        DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanStartDocumentDebugger);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         RestartDebugCommand = new AsyncRelayCommand(RestartDebugAsync, CanRestartDebug);
         Documents.CollectionChanged += OnRestartDocumentsChanged;
@@ -176,7 +176,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunRegion9Command = CreateRegionCommand(9);
         ContinueDebugCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.Continue), CanResumeDebugger);
         PauseDebugCommand = new AsyncRelayCommand(PauseDebuggerAsync, CanPauseDebugger);
-        StepIntoCommand = new AsyncRelayCommand(StepIntoAsync, CanStepInto);
+        StepIntoCommand = new AsyncRelayCommand(StepIntoAsync, CanStartOrContinueDebug);
         StepOverCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOver), CanResumeDebugger);
         StepOutCommand = new AsyncRelayCommand(() => ResumeDebuggerAsync(DebugResumeActionKind.StepOut), CanResumeDebugger);
         RunToCursorCommand = new AsyncRelayCommand(RunToCursorAsync, CanRunToCursor);
@@ -915,14 +915,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 EvaluateWatchExpressionCommand.NotifyCanExecuteChanged();
                 RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
                 RefreshWatchEntryCommand.NotifyCanExecuteChanged();
-                if (args.PropertyName == nameof(RunspaceTabViewModel.PendingDebuggerCommand))
-                {
-                    UpdateCommandStates();
-                }
+                if (args.PropertyName == nameof(RunspaceTabViewModel.PendingDebuggerCommand)) UpdateCommandStates();
+                else NotifyDebugLaunchAndResumeAvailability();
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.StopActionLabel) or nameof(RunspaceTabViewModel.PendingHostPrompt))
             {
                 StopCommand.NotifyCanExecuteChanged();
+                if (args.PropertyName == nameof(RunspaceTabViewModel.PendingHostPrompt)) NotifyDebugLaunchAndResumeAvailability();
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.WatchExpressionInput) or nameof(RunspaceTabViewModel.IsPausedWatchActive))
             {
@@ -1055,7 +1054,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
-        if (runspace is null || document is null || runspace.IsBusy)
+        if (runspace is null || document is null || !CanStartFileLaunch(runspace))
         {
             return;
         }
@@ -1086,7 +1085,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             Task? launch = null;
             await _uiDispatcher.InvokeAsync(() =>
             {
-                if (!_isDisposing && Interlocked.Read(ref _sourceRunIntent) == intent && !runspace.IsBusy &&
+                if (Interlocked.Read(ref _sourceRunIntent) == intent && CanStartFileLaunch(runspace) &&
                     ReferenceEquals(SelectedRunspace, runspace) && ReferenceEquals(SelectedDocument, document) &&
                     IsRestartEntryCurrent(entry))
                 {
@@ -1310,10 +1309,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task ResumeDebuggerAsync(DebugResumeActionKind action)
     {
+        if (!CanResumeDebugger() || SelectedRunspace is not { CurrentDebuggerStop: { } stop } runspace) return Task.CompletedTask;
         _pendingDebugRestart?.Cancellation.Cancel();
-        return SelectedRunspace is { IsDebuggerStopped: true, CurrentDebuggerStop: { } stop } runspace
-            ? LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop)
-            : Task.CompletedTask;
+        return LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop);
     }
 
     private void RemoveSelectedWatchExpression()
@@ -2871,8 +2869,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         NewDocumentCommand.NotifyCanExecuteChanged();
         CloseSelectedDocumentCommand.NotifyCanExecuteChanged();
         RevertSelectedDocumentCommand.NotifyCanExecuteChanged();
-        DebugDocumentCommand.NotifyCanExecuteChanged();
-        StartOrContinueDebugCommand.NotifyCanExecuteChanged();
+        NotifyDebugLaunchAndResumeAvailability();
         NotifyRestartAvailability();
         ParseDocumentCommand.NotifyCanExecuteChanged();
         ToggleBreakpointCommand.NotifyCanExecuteChanged();
@@ -2896,11 +2893,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunRegion7Command.NotifyCanExecuteChanged();
         RunRegion8Command.NotifyCanExecuteChanged();
         RunRegion9Command.NotifyCanExecuteChanged();
-        ContinueDebugCommand.NotifyCanExecuteChanged();
         PauseDebugCommand.NotifyCanExecuteChanged();
-        StepIntoCommand.NotifyCanExecuteChanged();
-        StepOverCommand.NotifyCanExecuteChanged();
-        StepOutCommand.NotifyCanExecuteChanged();
         RunToCursorCommand.NotifyCanExecuteChanged();
         ShowNextStatementCommand.NotifyCanExecuteChanged();
         DetachDebuggerCommand.NotifyCanExecuteChanged();
@@ -2929,13 +2922,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private bool CanRunAgainstDocument() => SelectedRunspace is { IsStartingProfile: false } && SelectedDocument is not null;
 
+    private bool CanStartFileLaunch(RunspaceTabViewModel runspace) => !_isDisposing && runspace is
+        { IsRetired: false, IsBusy: false, IsDebuggerStopped: false, IsStartingProfile: false, PendingHostPrompt: null };
+
+    private bool CanStartDocumentDebugger() => SelectedDocument is not null && SelectedRunspace is { } runspace && CanStartFileLaunch(runspace);
+
     private bool CanCloseSelectedDocument() => SelectedDocument is not null;
 
     private bool CanRevertSelectedDocument() => !string.IsNullOrWhiteSpace(SelectedDocument?.SourcePath);
 
-    private bool CanStartOrContinueDebug() =>
-        SelectedRunspace is { IsPausedWatchActive: false, PendingDebuggerCommand: null } tab &&
-        (tab.IsDebuggerStopped || (!tab.IsStartingProfile && SelectedDocument is not null));
+    private bool CanStartOrContinueDebug() => CanResumeDebugger() || CanStartDocumentDebugger();
+
+    private void NotifyDebugLaunchAndResumeAvailability()
+    {
+        DebugDocumentCommand.NotifyCanExecuteChanged();
+        StartOrContinueDebugCommand.NotifyCanExecuteChanged();
+        ContinueDebugCommand.NotifyCanExecuteChanged();
+        StepIntoCommand.NotifyCanExecuteChanged();
+        StepOverCommand.NotifyCanExecuteChanged();
+        StepOutCommand.NotifyCanExecuteChanged();
+    }
 
     private bool CanAddOrUpdateWatchExpression() =>
         SelectedRunspace is { IsPausedWatchActive: false, IsWatchResumePending: false, PendingDebuggerCommand: null } runspace &&
@@ -2957,11 +2963,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : runspace.EditingWatchEntry is null && runspace.SelectedVisibleWatchEntry is { IsEnabled: true };
     }
 
-    private bool CanResumeDebugger() =>
-        SelectedRunspace is { IsDebuggerStopped: true, IsPausedWatchActive: false, PendingDebuggerCommand: null };
-
-    private bool CanStepInto() => CanResumeDebugger() ||
-        (SelectedRunspace is { IsBusy: false, IsDebuggerStopped: false, IsStartingProfile: false } && SelectedDocument is not null);
+    private bool CanResumeDebugger() => !_isDisposing && SelectedRunspace is
+        { IsRetired: false, IsDebuggerStopped: true, CurrentDebuggerStop: not null, IsWatchResumePending: false,
+            IsPausedWatchActive: false, PendingDebuggerCommand: null, PendingHostPrompt: null };
 
     private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
 

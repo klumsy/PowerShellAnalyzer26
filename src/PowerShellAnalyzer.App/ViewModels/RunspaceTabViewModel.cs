@@ -643,6 +643,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string CommandInputModeLabel => IsDebuggerStopped ? "Debug Console" : "Command";
 
     public string CommandRunButtonText => IsDebuggerStopped ? "Eval" : "Run";
+    public string CommandDebugButtonText => IsDebuggerStopped ? "Continue" : "Debug";
 
     public string DebuggerStateSummary =>
         IsDebuggerStopped
@@ -1157,6 +1158,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));
                 OnPropertyChanged(nameof(CommandRunButtonText));
+                OnPropertyChanged(nameof(CommandDebugButtonText));
                 OnPropertyChanged(nameof(DebuggerStateSummary));
                 OnPropertyChanged(nameof(DebuggerFooterStatus));
                 OnPropertyChanged(nameof(WatchInteractionHint));

@@ -1986,7 +1986,10 @@
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}"
                 AutomationProperties.AutomationId="PsaConsoleRun" Command="{Binding RunCommandCommand}"/>
-        <Button Classes="compact" Grid.Row="1" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
+        <Button x:Name="CommandDebugButton" Classes="compact" Grid.Row="1" Grid.Column="2" MinWidth="66"
+                Content="{Binding SelectedRunspace.CommandDebugButtonText, FallbackValue=Debug}"
+                ToolTip.Tip="Debug the editor script or continue the current stop (F5)"
+                Command="{Binding StartOrContinueDebugCommand}"/>
         <Button x:Name="CommandStopButton" Classes="compact" Grid.Row="1" Grid.Column="3" MinWidth="78"
                 Content="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}" Command="{Binding StopCommand}"
                 ToolTip.Tip="{Binding SelectedRunspace.StopActionHint}"/>

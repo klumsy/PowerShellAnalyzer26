@@ -122,6 +122,8 @@ public sealed class CommandHistoryUiTests
         var window = shell.Window;
         var runspace = vm.SelectedRunspace!;
         await Submit(vm, "'ordinary command'");
+        // Submission returns when the native pipeline is admitted, not when the UI sees completion.
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ConsoleTranscript.Contains("ordinary command", StringComparison.Ordinal));
         var source = TestPaths.GetFixturePath("debug-console.ps1");
         await vm.OpenDocumentFromPathAsync(source, token);
         await runspace.Session.AddLineBreakpointAsync(source, 7, cancellationToken: token);
