@@ -44,6 +44,9 @@ public sealed partial class PowerShellSession
     private bool ConfirmNativeWorkspaceModuleCommands(CommandInvocationIntrinsics commands, WorkspaceModuleCompletion.ModuleBindings bindings,
         CancellationToken token)
     {
+        if (bindings.DependencyGraph.Count > 0 && (!HasNoModuleInvocationDefaults() ||
+            !ConfirmWorkspaceModuleIdentities(bindings.DependencyGraph, token)))
+            return false;
         var hasFolderLoader = false;
         foreach (var name in bindings.Commands)
         {
@@ -65,9 +68,7 @@ public sealed partial class PowerShellSession
         if (!hasFolderLoader) return true;
 
         // Invocation defaults can inject filters, recursion, or script blocks even into a literal command.
-        var defaults = _runspace.SessionStateProxy.PSVariable.GetValue("PSDefaultParameterValues");
-        if (defaults is not null && (!(defaults.GetType() == typeof(Hashtable) || defaults.GetType() == typeof(DefaultParameterDictionary)) ||
-            ((Hashtable)defaults).Count != 0)) return false;
+        if (!HasNoModuleInvocationDefaults()) return false;
 
         token.ThrowIfCancellationRequested();
         using var query = System.Management.Automation.PowerShell.Create();
@@ -89,6 +90,31 @@ public sealed partial class PowerShellSession
         {
             return false;
         }
+    }
+
+    private bool HasNoModuleInvocationDefaults()
+    {
+        var defaults = _runspace.SessionStateProxy.PSVariable.GetValue("PSDefaultParameterValues");
+        return defaults is null || (defaults.GetType() == typeof(Hashtable) || defaults.GetType() == typeof(DefaultParameterDictionary)) &&
+            ((Hashtable)defaults).Count == 0;
+    }
+
+    private bool ConfirmWorkspaceModuleIdentities(IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> graph, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var query = System.Management.Automation.PowerShell.Create();
+        query.Runspace = _runspace;
+        query.AddCommand(new CmdletInfo("Get-Module", typeof(Microsoft.PowerShell.Commands.GetModuleCommand))).AddParameter("All");
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        try
+        {
+            var loaded = RunWithoutBreakpoints(() => query.Invoke<PSModuleInfo>());
+            return !query.HadErrors && loaded.All(module =>
+                graph.FirstOrDefault(node => node.Name.Equals(module.Name, StringComparison.OrdinalIgnoreCase)) is not { } local ||
+                (string.Equals(local.Path, module.Path, pathComparison) || string.Equals(local.ScriptPath, module.Path, pathComparison)) &&
+                local.Version == module.Version && local.Guid == module.Guid);
+        }
+        catch (RuntimeException) { return false; }
     }
 
     private static bool HasNativeFileBaseName(IEnumerable<TypeData> types)

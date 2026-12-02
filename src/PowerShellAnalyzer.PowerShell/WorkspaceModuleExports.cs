@@ -5,7 +5,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request, CancellationToken token)
+internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest request, CancellationToken token)
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal;
@@ -18,16 +18,27 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly List<(string Path, DiskSiblingSource.Stamp? Stamp)> _reads = [];
     private readonly List<WorkspaceModuleFolderLoad.Snapshot> _folderReads = [];
+    private readonly Dictionary<string, Module> _modules = new(Paths);
+    private readonly HashSet<string> _activeModules = new(Paths);
     internal HashSet<string> LoaderCommands { get; } = new(Names);
     internal bool UsesFileBaseNames { get; private set; }
+    internal IReadOnlyList<ModuleIdentity> DependencyGraph => _modules.Values.Any(module => module.Required.Length > 0)
+        ? _modules.Values.Select(module => module.Identity).ToArray() : [];
     private int _readCharacters;
 
     internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues,
         WorkspaceScriptSnapshot Source, bool FromDraft, int NameOffset);
 
+    internal sealed record ModuleIdentity(string Name, string Path, string ScriptPath, Version Version, Guid Guid);
+
     private sealed record Definition(FunctionDefinitionAst Function, int Offset, WorkspaceScriptSnapshot Source,
         bool FromDraft, bool LiteralValues);
-    private sealed record Manifest(string? Root, string[] Nested, string[]? Functions, string[]? Aliases);
+    private sealed record Manifest(string? Root, string[] Nested, string[]? Functions, string[]? Aliases,
+        Requirement[] Required, Version Version, Guid Guid);
+    private sealed record Module(ModuleIdentity Identity, Export[] Exports, Module[] Required)
+    {
+        internal int Depth { get; } = Required.Length == 0 ? 0 : Required.Max(child => child.Depth + 1);
+    }
 
     public bool IsCurrent() => CheckSources(request.Caller.SourcePath, _reads, _folderReads, token);
 
@@ -81,11 +92,46 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
 
     public IReadOnlyList<Export>? Read(string workspace, string path)
     {
+        if (ReadModule(workspace, path, depth: 0) is not { } module)
+            return null;
+
+        var visited = new HashSet<string>(Paths);
+        var exports = new List<Export>();
+        Collect(module);
+        return exports;
+
+        void Collect(Module entry)
+        {
+            if (!visited.Add(entry.Identity.Path)) return;
+            foreach (var dependency in entry.Required) Collect(dependency);
+            exports.AddRange(entry.Exports);
+        }
+    }
+
+    private Module? ReadModule(string workspace, string path, int depth)
+    {
+        token.ThrowIfCancellationRequested();
+        if (depth > MaximumScriptDepth || !_activeModules.Add(path)) return null;
+        try
+        {
+            if (_modules.TryGetValue(path, out var verified))
+                return depth + verified.Depth <= MaximumScriptDepth ? verified : null;
+            if (ReadModuleCore(workspace, path, depth) is not { } module) return null;
+            _modules.Add(path, module);
+            return module;
+        }
+        finally { _activeModules.Remove(path); }
+    }
+
+    private Module? ReadModuleCore(string workspace, string path, int depth)
+    {
         token.ThrowIfCancellationRequested();
         var module = Path.GetFileNameWithoutExtension(path);
         var definitions = new Dictionary<string, Definition>(Names);
         var aliases = new Dictionary<string, string>(Names);
         Manifest? manifest = null;
+        var required = new List<Module>();
+        var scriptPath = path;
         if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
         {
             if (ReadSource(path) is not { } data || ReadManifest(data.Snapshot.Text) is not { } parsed)
@@ -93,6 +139,14 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             manifest = parsed;
             var directory = Path.GetDirectoryName(path)!;
             var modulePaths = new HashSet<string>(Paths);
+            foreach (var requirement in manifest.Required)
+            {
+                if (ResolveRequirementPath(workspace, directory, requirement.Path) is not { } dependencyPath ||
+                    !modulePaths.Add(dependencyPath) || ReadModule(workspace, dependencyPath, depth + 1) is not { } dependency ||
+                    !requirement.Matches(dependency.Identity) || dependency.Exports.Any(ShadowsLoader))
+                    return null;
+                required.Add(dependency);
+            }
             foreach (var name in manifest.Nested)
             {
                 if (ResolvePath(workspace, directory, name, scriptModuleOnly: true) is not { } child ||
@@ -104,10 +158,13 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                 foreach (var (nameOfFunction, definition) in childFunctions) definitions[nameOfFunction] = definition;
                 foreach (var (nameOfAlias, target) in childAliases) aliases[nameOfAlias] = target;
             }
-            if (manifest.Root is { Length: > 0 } rootName &&
-                (ResolvePath(workspace, directory, rootName, scriptModuleOnly: true) is not { } root ||
-                 !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases)))
-                return null;
+            if (manifest.Root is { Length: > 0 } rootName)
+            {
+                if (ResolvePath(workspace, directory, rootName, scriptModuleOnly: true) is not { } root ||
+                    !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases))
+                    return null;
+                scriptPath = root;
+            }
         }
         else if (!ReadScriptModule(workspace, path, definitions, aliases)) return null;
 
@@ -126,12 +183,15 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             if (!aliases.ContainsKey(target) && definitions.TryGetValue(target, out var definition))
                 result.Add(Project(name, definition));
         }
-        return result;
+        return new(new(module, path, scriptPath, manifest?.Version ?? new Version(0, 0), manifest?.Guid ?? Guid.Empty),
+            result.ToArray(), required.ToArray());
 
         Export Project(string name, Definition definition) =>
             new(name, module, Path.GetRelativePath(workspace, definition.Source.SourcePath).Replace(Path.DirectorySeparatorChar, '/'),
                 definition.Function, definition.LiteralValues, definition.Source, definition.FromDraft, definition.Offset);
     }
+
+    internal static bool ShadowsLoader(Export export) => IsLoaderBinding(export.Name) || Names.Equals(export.Name, "Import-Module");
 
     private bool ReadScriptModule(string workspace, string path, Dictionary<string, Definition> definitions, Dictionary<string, string> aliases)
     {
@@ -310,6 +370,9 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             GetExpression(only) is not HashtableAst table) return null;
         string? root = null;
         string[]? nested = null, functions = null, aliases = null;
+        Requirement[] required = [];
+        Version? version = null;
+        var guid = Guid.Empty;
         var keys = new HashSet<string>(Names);
         foreach (var entry in table.KeyValuePairs)
         {
@@ -336,6 +399,20 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                     return null;
                 nested = names;
             }
+            else if (Names.Equals(key.Value, "RequiredModules"))
+            {
+                if (ReadRequirements(value) is not { } requirements) return null;
+                required = requirements;
+            }
+            else if (Names.Equals(key.Value, "ModuleVersion"))
+            {
+                if (ReadVersion(value) is not { } parsedVersion) return null;
+                version = parsedVersion;
+            }
+            else if (Names.Equals(key.Value, "GUID"))
+            {
+                if (value is not StringConstantExpressionAst literal || !Guid.TryParse(literal.Value, out guid)) return null;
+            }
             else if (Names.Equals(key.Value, "DefaultCommandPrefix"))
             {
                 if (value is not StringConstantExpressionAst { Value.Length: 0 }) return null;
@@ -346,11 +423,11 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             }
             else if (!IsLiteralData(value)) return null;
         }
-        return string.IsNullOrEmpty(root) && nested is not { Length: > 0 }
-            ? null : new(root, nested ?? [], functions, aliases);
+        return version is null || string.IsNullOrEmpty(root) && nested is not { Length: > 0 } && required.Length == 0
+            ? null : new(root, nested ?? [], functions, aliases, required, version, guid);
     }
 
-    private static bool IsDependencyKey(string key) => new[] { "RequiredModules", "RequiredAssemblies",
+    private static bool IsDependencyKey(string key) => new[] { "RequiredAssemblies",
         "ScriptsToProcess", "TypesToProcess", "FormatsToProcess", "ModuleList" }.Contains(key, Names);
 
     private static bool IsLiteralData(ExpressionAst value) => value switch

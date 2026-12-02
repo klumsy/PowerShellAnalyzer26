@@ -77,23 +77,29 @@ public sealed class WorkspaceModuleSourceUiTests
     [InlineData("folder")]
     [InlineData("recursive-folder")]
     [InlineData("file-lists")]
+    [InlineData("required-module")]
     public async Task MultiFileModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource(string layout)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
+        var requiredModule = layout == "required-module";
         var splitSource = layout != "nested";
         var child = layout switch
         {
             "folder" => await WorkspaceModuleFolderLoadTests.WriteFixtureAsync(files, WorkspaceModuleFolderLoadTests.Loop, token),
             "recursive-folder" => await WorkspaceModuleFolderLoadTests.WriteRecursiveFixtureAsync(files, WorkspaceModuleFolderLoadTests.RecursiveLoop, token),
             "file-lists" => await WorkspaceModuleFileListTests.WriteFixtureAsync(files, token),
+            "required-module" => await WorkspaceModuleRequirementsTests.WriteFixtureAsync(files, token),
             "split" => await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, token),
             _ => await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token)
         };
-        var command = splitSource ? WorkspaceModuleHelpersTests.Command : WorkspaceModuleNestedTests.NestedFunction;
-        var relative = splitSource ? WorkspaceModuleHelpersTests.RelativeLeaf : WorkspaceModuleNestedTests.NestedFile;
-        var source = splitSource ? WorkspaceModuleHelpersTests.Leaf : WorkspaceModuleNestedTests.NestedSource;
-        var screenshotName = $"workspace-{layout}-module";
+        var module = requiredModule ? WorkspaceModuleRequirementsTests.Module : "Network";
+        var command = requiredModule ? WorkspaceModuleRequirementsTests.Command :
+            splitSource ? WorkspaceModuleHelpersTests.Command : WorkspaceModuleNestedTests.NestedFunction;
+        var relative = requiredModule ? WorkspaceModuleRequirementsTests.SourcePath :
+            splitSource ? WorkspaceModuleHelpersTests.RelativeLeaf : WorkspaceModuleNestedTests.NestedFile;
+        var source = await File.ReadAllTextAsync(child, token);
+        var screenshotName = requiredModule ? "workspace-required-module" : $"workspace-{layout}-module";
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
         var window = shell.Window;
@@ -103,7 +109,7 @@ public sealed class WorkspaceModuleSourceUiTests
         await vm.OpenFolderAsync(files.Root, token);
         await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
         var caller = vm.SelectedDocument!;
-        var prefix = WorkspaceModuleNestedTests.ManifestImport + $"\nNetwork\\{command} -Station No";
+        var prefix = WorkspaceModuleNestedTests.ManifestImport + $"\n{module}\\{command} -Station No";
         const string comment = " # keep this note";
         caller.Text = prefix + "Typo" + comment;
         caller.CaretOffset = prefix.Length;
@@ -127,13 +133,26 @@ public sealed class WorkspaceModuleSourceUiTests
             await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
             Assert.Equal(["'North Lab'"], view.VisibleCompletionItems);
         }
+        if (requiredModule)
+        {
+            var manifest = Path.Combine(files.Root, WorkspaceModuleRequirementsTests.ManifestPath);
+            var original = await File.ReadAllTextAsync(manifest, token);
+            await File.WriteAllTextAsync(manifest, original.Replace("1.2.0", "1.2.1", StringComparison.Ordinal), token);
+            Press(Key.Tab, PhysicalKey.Tab);
+            await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
+            Assert.Equal(prefix + "Typo" + comment, caller.Text);
+            await File.WriteAllTextAsync(manifest, original, token);
+            Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+            Assert.Equal(["'North Lab'"], view.VisibleCompletionItems);
+        }
         Press(Key.Tab, PhysicalKey.Tab);
         await UiTestHost.WaitForAsync(() => caller.Text == prefix[..^2] + "'North Lab'" + comment);
 
         editor.CaretOffset = caller.Text.IndexOf("North Lab", StringComparison.Ordinal) + 2;
         Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
         await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
-            card.FindControl<TextBlock>("SignatureOrigin")?.Text == $"Module file | Network | {relative}" &&
+            card.FindControl<TextBlock>("SignatureOrigin")?.Text == $"Module file | {module} | {relative}" &&
             card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
         Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == child || doc.SourcePath == files.ManifestPath);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshotName + "-signature.png", shell.ContentRoot)));

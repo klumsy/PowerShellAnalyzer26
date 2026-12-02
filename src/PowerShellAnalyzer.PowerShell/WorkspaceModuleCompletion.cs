@@ -142,7 +142,8 @@ internal static class WorkspaceModuleCompletion
             ? new(name.Value, match, scope.NativeBindings, scope.Reader.CreateWitness()) : null;
     }
 
-    internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames);
+    internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
+        IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph);
 
     internal sealed record BoundExport(string InvocationName, WorkspaceModuleExports.Export Export,
         ModuleBindings NativeBindings, IDefinitionDiskWitness Witness);
@@ -221,8 +222,11 @@ internal static class WorkspaceModuleCompletion
             exports.AddRange(members);
         }
         if (reader.LoaderCommands.Any(localNames.Contains)) return null;
+        var graph = reader.DependencyGraph;
+        if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
+            exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
-        return new(reader, exports, localNames, new(importers.ToArray(), reader.UsesFileBaseNames));
+        return new(reader, exports.Distinct().ToArray(), localNames, new(importers.ToArray(), reader.UsesFileBaseNames, graph));
 
         bool ScanBlock(NamedBlockAst? block, PipelineAst? call, bool allowImport, bool repeat = false)
         {
