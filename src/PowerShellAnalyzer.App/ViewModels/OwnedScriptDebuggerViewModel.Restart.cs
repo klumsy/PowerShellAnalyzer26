@@ -84,5 +84,5 @@ public sealed partial class OwnedScriptDebuggerViewModel
     }
 
     private readonly record struct LaunchOptions(bool CopyBreakpoints, bool ReviewConditions, bool CopyTracepoints,
-        ScriptLaunchOptions? Settings);
+        ScriptLaunchOptions? Settings, bool BreakOnErrors);
 }

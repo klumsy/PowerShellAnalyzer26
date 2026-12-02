@@ -173,10 +173,17 @@
     <Border Classes="owned-section" Padding="10,8">
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
         <TextBlock Text="{Binding SourceName}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-        <Border Grid.Column="1" Background="#1A3146" CornerRadius="3" Padding="7,3" HorizontalAlignment="Right">
-          <TextBlock x:Name="OwnedDebugState" Text="{Binding Status}" Foreground="#C3E4FF" FontWeight="SemiBold"
-                     AutomationProperties.LiveSetting="Polite"/>
-        </Border>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+          <Border x:Name="OwnedDebugErrorPolicyBadge" IsVisible="{Binding IsBreakOnErrorsLaunch}"
+                  Background="#3B2B20" CornerRadius="3" Padding="7,3"
+                  ToolTip.Tip="This launch uses PowerShell Break on Errors. Restart keeps the same setting.">
+            <TextBlock Text="Break on Errors" Foreground="#FFCC97" />
+          </Border>
+          <Border Background="#1A3146" CornerRadius="3" Padding="7,3">
+            <TextBlock x:Name="OwnedDebugState" Text="{Binding Status}" Foreground="#C3E4FF" FontWeight="SemiBold"
+                       AutomationProperties.LiveSetting="Polite"/>
+          </Border>
+        </StackPanel>
         <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding SourcePath}" Foreground="#A2B5CC"
                    TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding SourcePath}"/>
         <CheckBox Grid.Row="2" x:Name="OwnedDebugCopyBreakpoints"
@@ -195,11 +202,16 @@
                   Content="Review breakpoint conditions before running" MinHeight="22" Padding="4,0" FontSize="11.5"
                   IsVisible="{Binding CanRequestConditionReview}" IsChecked="{Binding ReviewBreakpointConditions, Mode=TwoWay}"
                   AutomationProperties.HelpText="Conditions can execute code. This option requires a second approval for the exact policy."/>
-        <CheckBox Grid.Row="4" Grid.ColumnSpan="2" x:Name="OwnedDebugCopyTracepoints"
+        <CheckBox Grid.Row="4" x:Name="OwnedDebugCopyTracepoints"
                   Content="Copy Verified Tracepoints" MinHeight="22" Padding="4,0" FontSize="11.5"
                   IsVisible="{Binding CanLaunch}" IsEnabled="{Binding CopyWorkspaceBreakpoints}"
                   IsChecked="{Binding CopyWorkspaceTracepoints, Mode=TwoWay}"
                   AutomationProperties.HelpText="Opt in to capturing the configured values from verified workspace tracepoints in this private run only."/>
+        <CheckBox Grid.Row="4" Grid.Column="1" x:Name="OwnedDebugBreakOnErrors"
+                  Content="Break on Errors" MinHeight="22" Padding="4,0" FontSize="11.5" HorizontalAlignment="Right"
+                  IsVisible="{Binding CanLaunch}" IsChecked="{Binding BreakOnErrors, Mode=TwoWay}"
+                  ToolTip.Tip="Pause on PowerShell errors in this private run unless the script overrides the error action."
+                  AutomationProperties.HelpText="Use PowerShell's Break error action in the private runspace. Restart preserves the launch setting."/>
       </Grid>
     </Border>
     <StackPanel Grid.Row="1" x:Name="OwnedDebugActionBar" Orientation="Horizontal" Spacing="4"

@@ -8,14 +8,11 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
 {
     public Task<IOwnedScriptDebugInvocation> LaunchAsync(string sourcePath, string expectedSource,
         IReadOnlyList<OwnedScriptBreakpoint> breakpoints, CancellationToken ownerCancellation) =>
-        StartAsync(sourcePath, expectedSource, breakpoints, null, ownerCancellation);
+        LaunchAsync(sourcePath, expectedSource, breakpoints, null, ownerCancellation);
 
     public Task<IOwnedScriptDebugInvocation> LaunchAsync(string sourcePath, string expectedSource,
-        IReadOnlyList<OwnedScriptBreakpoint> breakpoints, ScriptLaunchOptions options, CancellationToken ownerCancellation) =>
-        StartAsync(sourcePath, expectedSource, breakpoints, options, ownerCancellation);
-
-    private Task<IOwnedScriptDebugInvocation> StartAsync(string sourcePath, string expectedSource,
-        IReadOnlyList<OwnedScriptBreakpoint> breakpoints, ScriptLaunchOptions? options, CancellationToken ownerCancellation)
+        IReadOnlyList<OwnedScriptBreakpoint> breakpoints, ScriptLaunchOptions? options, CancellationToken ownerCancellation,
+        bool breakOnErrors = false)
     {
         var frozenBreakpoints = breakpoints.ToArray();
         return Task.Run<IOwnedScriptDebugInvocation>(async () =>
@@ -24,7 +21,7 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
             var session = new PowerShellSession("Owned script", objectInspection);
             try
             {
-                var invocation = session.PrepareOwnedDebugInvocation(sourcePath, expectedSource, frozenBreakpoints, options);
+                var invocation = session.PrepareOwnedDebugInvocation(sourcePath, expectedSource, frozenBreakpoints, options, breakOnErrors);
                 var lease = invocation is null ? null : session.TryAcquireOwnedDebugLease(invocation, invocation.Identity);
                 if (lease is null)
                 {

@@ -9,8 +9,9 @@ public interface IOwnedScriptDebugLauncher
         IReadOnlyList<OwnedScriptBreakpoint> breakpoints, CancellationToken ownerCancellation);
 
     Task<IOwnedScriptDebugInvocation> LaunchAsync(string sourcePath, string expectedSource,
-        IReadOnlyList<OwnedScriptBreakpoint> breakpoints, ScriptLaunchOptions options, CancellationToken ownerCancellation) =>
-        throw new NotSupportedException("This debugger launcher does not support configured arguments.");
+        IReadOnlyList<OwnedScriptBreakpoint> breakpoints, ScriptLaunchOptions? options, CancellationToken ownerCancellation,
+        bool breakOnErrors = false) =>
+        throw new NotSupportedException("This debugger launcher does not support configured launches.");
 }
 
 public interface IOwnedScriptDebugInvocation : IAsyncDisposable

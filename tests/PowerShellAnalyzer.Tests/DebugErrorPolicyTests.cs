@@ -1,12 +1,49 @@
 using System.Management.Automation;
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebugErrorPolicyTests
 {
+    [Theory]
+    [InlineData(false, "Write-Error 'relay failed'", true)]
+    [InlineData(true, "Write-Error 'relay failed'", true)]
+    [InlineData(true, "throw 'relay failed'", false)]
+    public async Task PrivateLaunchesUseTheirConfiguredErrorPolicy(bool breakOnErrors, string errorLine, bool runsTail)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var files = new ScriptFile();
+        var script = $"param([int]$Reading)\nWrite-Error 'keep going' -ErrorAction Continue\n{errorLine}\n'resumed tail'\n";
+        await File.WriteAllTextAsync(files.Path, script, token);
+        Assert.True(ScriptLaunchOptions.TryParse(null, """{"Reading":41}""", "[]", out var options, out var error), error);
+        await using var invocation = await new OwnedScriptDebugLauncher(new ObjectInspectionService())
+            .LaunchAsync(files.Path, script, [], options, token, breakOnErrors);
+
+        var first = Assert.IsType<DebuggerStoppedEvent>(await ReadNextStopOrCompletionAsync(invocation.Events, token)).StopInfo;
+        Assert.Equal((files.Path, 2), (first.ScriptPath, first.Line));
+        Assert.True(await invocation.TryResumeAsync(first.StopId, DebugResumeActionKind.Continue).WaitAsync(token));
+        var next = await ReadNextStopOrCompletionAsync(invocation.Events, token);
+        if (breakOnErrors)
+        {
+            var fault = Assert.IsType<DebuggerStoppedEvent>(next).StopInfo;
+            Assert.Equal((files.Path, 3), (fault.ScriptPath, fault.Line));
+            Assert.Empty(fault.Breakpoints);
+            Assert.Contains(fault.Locals, variable => variable.Name.Equals("Reading", StringComparison.OrdinalIgnoreCase)
+                && Equals(variable.RawValue, 41));
+            Assert.Equal(script, Assert.Single(fault.CallStack, frame => frame.Index == fault.ActiveFrameIndex).DataTips?.SourceText);
+            Assert.True(await invocation.TryResumeAsync(fault.StopId, DebugResumeActionKind.Continue).WaitAsync(token));
+            next = await ReadNextStopOrCompletionAsync(invocation.Events, token);
+        }
+        var summary = Assert.IsType<ExecutionCompletedEvent>(next).Summary;
+        Assert.False(summary.WasStopped);
+        Assert.Contains(summary.Errors, message => message.Contains("relay failed", StringComparison.Ordinal));
+        Assert.Equal(runsTail, summary.OutputObjects.Contains("resumed tail"));
+    }
+
     [Theory]
     [InlineData(false, "Write-Error 'relay failed'", true)]
     [InlineData(true, "Write-Error 'relay failed'", true)]

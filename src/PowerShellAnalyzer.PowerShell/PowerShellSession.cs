@@ -127,9 +127,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             throw new ArgumentException("Configured launches require verified script source and do not enter history.", nameof(request));
         }
         if (request.BreakOnErrors && (!request.StartInDebugger || request.Kind != ExecutionKind.File ||
-            (request.ExpectedSavedFileText is null && request.FileTextOverride is null) || ownedInvocation is not null))
+            (request.ExpectedSavedFileText is null && request.FileTextOverride is null)))
         {
-            throw new ArgumentException("Break on Errors requires a verified workbench debug launch.", nameof(request));
+            throw new ArgumentException("Break on Errors requires a verified local script debug launch.", nameof(request));
         }
 
         if (request.CursorTarget is not null && (request.Kind != ExecutionKind.File || request.StepAtEntry ||

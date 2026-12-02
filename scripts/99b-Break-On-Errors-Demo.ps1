@@ -1,4 +1,6 @@
 # Enable Debug > Break on Errors, then press F5. No line breakpoint is needed.
+# In the private debugger, check Break on Errors, start the saved script,
+# then Continue from its entry to reach the error.
 # With Continue, Write-Error reports the error and the survey runs to completion.
 # For the terminating case, use Debug with Arguments: {"Terminating":true}.
 param([switch] $Terminating)
