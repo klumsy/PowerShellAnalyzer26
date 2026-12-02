@@ -15,7 +15,9 @@ internal static class WorkspaceModuleFolderLoad
     private static readonly Regex Folder = new(@"\A(?:/[A-Za-z0-9_](?:[A-Za-z0-9_. -]*[A-Za-z0-9_-])?)*\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    internal sealed record Load(string FolderSuffix, bool Recursive, string[] Commands);
+    internal sealed record Load(string FolderSuffix, bool Recursive, string[] Commands, string? LoopVariable = null);
+    internal sealed record ListAssignment(string Variable, bool IsArray, Load Listing);
+    internal sealed record ListLoop(string Variable, string[] Lists);
     private sealed record Enumeration(string FolderSuffix, bool Recursive);
     internal sealed record DirectoryVersion(string Path, DiskSiblingSource.Stamp Stamp);
     internal sealed record Snapshot(string Path, bool Recursive, DirectoryVersion[] Directories, string[] Files)
@@ -26,17 +28,10 @@ internal static class WorkspaceModuleFolderLoad
 
     internal static Load? Parse(StatementAst statement)
     {
-        if (statement is ForEachStatementAst
-            {
-                Label: null, Flags: ForEachFlags.None, ThrottleLimit: null,
-                Variable: { VariablePath.IsUnqualified: true } variable,
-                Condition: PipelineAst condition,
-                Body: { Traps: null or { Count: 0 }, Statements: [var body] }
-            } && IsOrdinaryLoopVariable(variable.VariablePath.UserPath) &&
-            DotsFullName(body, name => Names.Equals(name, variable.VariablePath.UserPath)) && ReadEnumerationCommand(condition) is { } enumerate)
+        if (ReadForEach(statement) is { } loop && ReadEnumerationCommand(loop.Condition) is { } enumerate)
         {
             return ReadEnumeration(enumerate) is { } listing
-                ? new(listing.FolderSuffix, listing.Recursive, [enumerate.GetCommandName()!]) : null;
+                ? new(listing.FolderSuffix, listing.Recursive, [enumerate.GetCommandName()!], loop.Variable) : null;
         }
         if (statement is PipelineAst { PipelineElements: [CommandAst list, CommandAst each] } &&
             IsCommand(each, ForEachItem, "Microsoft.PowerShell.Core") &&
@@ -48,6 +43,63 @@ internal static class WorkspaceModuleFolderLoad
             return new(listingPipeline.FolderSuffix, listingPipeline.Recursive, [list.GetCommandName()!, each.GetCommandName()!]);
         return null;
     }
+
+    internal static ListAssignment? ParseListAssignment(StatementAst statement)
+    {
+        if (statement is not AssignmentStatementAst
+            { Operator: TokenKind.Equals, Left: VariableExpressionAst { VariablePath.IsUnqualified: true } target } assignment ||
+            !IsOrdinaryLoopVariable(target.VariablePath.UserPath)) return null;
+
+        var command = assignment.Right switch
+        {
+            PipelineAst pipeline => ReadEnumerationCommand(pipeline),
+            CommandExpressionAst { Redirections.Count: 0, Expression: ArrayExpressionAst
+                { SubExpression: { Traps: null or { Count: 0 }, Statements: [var inner] } } } =>
+                WorkspaceModuleExports.GetDirectCommand(inner),
+            _ => null
+        };
+        // The nonrecursive snapshot fails on a matching directory, even when the
+        // author omits -File. Recursive listings still require that switch.
+        return command is not null && ReadEnumeration(command) is { } listing
+            ? new(target.VariablePath.UserPath, assignment.Right is CommandExpressionAst,
+                new(listing.FolderSuffix, listing.Recursive, [command.GetCommandName()!])) : null;
+    }
+
+    internal static ListLoop? ParseListLoop(StatementAst statement)
+    {
+        if (ReadForEach(statement) is not { } loop || loop.Condition.PipelineElements is not
+            [CommandExpressionAst { Redirections.Count: 0, Expression: var sequence }]) return null;
+
+        if (sequence is ArrayExpressionAst
+            { SubExpression: { Traps: null or { Count: 0 }, Statements: [PipelineAst
+                { PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var content }] }] } })
+            sequence = content;
+
+        if (ReadListName(sequence) is { } list) return new(loop.Variable, [list]);
+        return sequence is BinaryExpressionAst { Operator: TokenKind.Plus } plus &&
+            ReadListName(plus.Left) is { } left && ReadListName(plus.Right) is { } right && !Names.Equals(left, right)
+            ? new(loop.Variable, [left, right]) : null;
+    }
+
+    internal static string? ReadBaseNameList(ExpressionAst value) =>
+        value.GetType() == typeof(MemberExpressionAst) && value is MemberExpressionAst
+        { Static: false, NullConditional: false, Member: StringConstantExpressionAst { Value: var member } } property &&
+        Names.Equals(member, "BaseName") ? ReadListName(property.Expression) : null;
+
+    private static string? ReadListName(ExpressionAst expression) =>
+        expression is VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable &&
+        IsOrdinaryLoopVariable(variable.VariablePath.UserPath) ? variable.VariablePath.UserPath : null;
+
+    private static (string Variable, PipelineAst Condition)? ReadForEach(StatementAst statement) =>
+        statement is ForEachStatementAst
+        {
+            Label: null, Flags: ForEachFlags.None, ThrottleLimit: null,
+            Variable: { VariablePath.IsUnqualified: true } variable,
+            Condition: PipelineAst pipeline,
+            Body: { Traps: null or { Count: 0 }, Statements: [var body] }
+        } && IsOrdinaryLoopVariable(variable.VariablePath.UserPath) &&
+        DotsFullName(body, name => Names.Equals(name, variable.VariablePath.UserPath))
+            ? (variable.VariablePath.UserPath, pipeline) : null;
 
     private static CommandAst? ReadEnumerationCommand(PipelineAst condition) => condition.PipelineElements switch
     {
@@ -128,6 +180,7 @@ internal static class WorkspaceModuleFolderLoad
         var filter = false;
         var literal = false;
         var recursive = false;
+        var errorAction = false;
         for (var index = 1; index < command.CommandElements.Count; index++)
         {
             if (command.CommandElements[index] is CommandParameterAst { Argument: null } parameter)
@@ -143,6 +196,9 @@ internal static class WorkspaceModuleFolderLoad
                 }
                 else if (Names.Equals(name, "Filter") && !filter && ++index < command.CommandElements.Count &&
                     command.CommandElements[index] is StringConstantExpressionAst { Value: "*.ps1" }) filter = true;
+                else if (Names.Equals(name, "ErrorAction") && !errorAction && ++index < command.CommandElements.Count &&
+                    command.CommandElements[index] is StringConstantExpressionAst action &&
+                    (Names.Equals(action.Value, "SilentlyContinue") || Names.Equals(action.Value, "Stop"))) errorAction = true;
                 else return null;
             }
             else if (path is null && command.CommandElements[index] is ExpandableStringExpressionAst positional)
@@ -176,7 +232,8 @@ internal static class WorkspaceModuleFolderLoad
         WorkspaceModuleExports.GetDirectCommand(statement) is { InvocationOperator: TokenKind.Dot, CommandElements:
             [MemberExpressionAst { Static: false, NullConditional: false,
                 Expression: VariableExpressionAst { VariablePath.IsUnqualified: true } item,
-                Member: StringConstantExpressionAst member }] } && matches(item.VariablePath.UserPath) && Names.Equals(member.Value, "FullName");
+                Member: StringConstantExpressionAst member } access] } && access.GetType() == typeof(MemberExpressionAst) &&
+                matches(item.VariablePath.UserPath) && Names.Equals(member.Value, "FullName");
 
     private static bool IsCommand(CommandAst command, string name, string module) =>
         command is { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0, CommandElements:

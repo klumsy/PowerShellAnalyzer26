@@ -10,6 +10,6 @@ function Get-PSASignalReading {
     [pscustomobject]@{
         Station = $Station
         Batch = $Batch
-        SignalDb = -42 - ($Batch % 7)
+        SignalDb = (Get-PSASignalLoss -Batch $Batch)
     }
 }

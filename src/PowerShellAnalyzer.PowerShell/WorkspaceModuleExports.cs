@@ -19,6 +19,7 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
     private readonly List<(string Path, DiskSiblingSource.Stamp? Stamp)> _reads = [];
     private readonly List<WorkspaceModuleFolderLoad.Snapshot> _folderReads = [];
     internal HashSet<string> LoaderCommands { get; } = new(Names);
+    internal bool UsesFileBaseNames { get; private set; }
     private int _readCharacters;
 
     internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues,
@@ -140,6 +141,7 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         var localAliases = new HashSet<string>(Names);
         var functionExports = new List<string>();
         var aliasExports = new List<string>();
+        var fileLists = new Dictionary<string, (WorkspaceModuleFolderLoad.Snapshot Folder, bool IsArray)>(Names);
         var explicitExports = false;
         var literalValues = true;
         if (!ReadScope(path, depth: 0)) return false;
@@ -179,19 +181,36 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                     definitions[definition.Name] = new(definition, nameToken.Extent.StartOffset, source.Snapshot, source.FromDraft, true);
                     continue;
                 }
-                if (depth == 0 && statement is TypeDefinitionAst || IsLiteralInitializer(statement))
+                if (IsLiteralInitializer(statement))
+                {
+                    var target = (VariableExpressionAst)((AssignmentStatementAst)statement).Left;
+                    if (fileLists.ContainsKey(target.VariablePath.UserPath.Split(':')[^1])) return false;
                     continue;
+                }
+                if (depth == 0 && statement is TypeDefinitionAst)
+                    continue;
+                if (depth == 0 && WorkspaceModuleFolderLoad.ParseListAssignment(statement) is { } assignment)
+                {
+                    if (fileLists.ContainsKey(assignment.Variable) || ReadFolder(file, assignment.Listing) is not { } folder)
+                        return false;
+                    fileLists.Add(assignment.Variable, (folder, assignment.IsArray));
+                    continue;
+                }
+                if (depth == 0 && WorkspaceModuleFolderLoad.ParseListLoop(statement) is { } loop)
+                {
+                    if (explicitExports || fileLists.ContainsKey(loop.Variable)) return false;
+                    foreach (var list in loop.Lists)
+                    {
+                        if (!fileLists.TryGetValue(list, out var resolved) || loop.Lists.Length > 1 && !resolved.IsArray ||
+                            resolved.Folder.Files.Any(child => !ReadScope(child, depth + 1, fromFolder: true)))
+                            return false;
+                    }
+                    continue;
+                }
                 if (WorkspaceModuleFolderLoad.Parse(statement) is { } load)
                 {
-                    if (explicitExports || _folderReads.Count >= MaximumNestedModules || load.Commands.Any(IsShadowed) ||
-                        DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
-                            load.FolderSuffix.Replace('/', Path.DirectorySeparatorChar))) is not { } folder ||
-                        folder.IndexOfAny(['[', ']', '*', '?']) >= 0 || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
-                        WorkspaceModuleFolderLoad.Read(folder, token, load.Recursive) is not { } snapshot)
+                    if (load.LoopVariable is { } variable && fileLists.ContainsKey(variable) || ReadFolder(file, load) is not { } snapshot)
                         return false;
-
-                    _folderReads.Add(snapshot);
-                    LoaderCommands.UnionWith(load.Commands);
                     // Unique names and stable loader bindings make the projection independent of provider order.
                     if (snapshot.Files.Any(child => !ReadScope(child, depth + 1, fromFolder: true))) return false;
                     continue;
@@ -215,7 +234,8 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                     return false;
                 if (depth == 0 && IsCommand(command, "Export-ModuleMember"))
                 {
-                    if (!ReadExportCommand(command, functionExports, aliasExports)) return false;
+                    if (!ReadExportCommand(command, functionExports, aliasExports, ReadFileBaseNames)) return false;
+                    LoaderCommands.Add(invokedName);
                     explicitExports = true;
                 }
                 else if ((IsCommand(command, "Set-Alias") || IsCommand(command, "New-Alias")) &&
@@ -224,10 +244,37 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                     !(fromFolder && IsLoaderBinding(name.Value)) && localAliases.Add(name.Value))
                 {
                     aliases[name.Value] = target.Value;
+                    LoaderCommands.Add(invokedName);
                 }
                 else return false;
             }
             return true;
+
+            string[]? ReadFileBaseNames(ExpressionAst expression)
+            {
+                if (WorkspaceModuleFolderLoad.ReadBaseNameList(expression) is not { } name ||
+                    !fileLists.TryGetValue(name, out var list) || list.Folder.Files.Length == 0)
+                    return null;
+
+                var names = list.Folder.Files.Select(Path.GetFileNameWithoutExtension).ToArray();
+                if (names.Any(name => name is null || !IsBare(name))) return null;
+                UsesFileBaseNames = true;
+                return names!;
+            }
+        }
+
+        WorkspaceModuleFolderLoad.Snapshot? ReadFolder(string file, WorkspaceModuleFolderLoad.Load load)
+        {
+            if (explicitExports || _folderReads.Count >= MaximumNestedModules || load.Commands.Any(IsShadowed) ||
+                DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
+                    load.FolderSuffix.Replace('/', Path.DirectorySeparatorChar))) is not { } folder ||
+                folder.IndexOfAny(['[', ']', '*', '?']) >= 0 || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
+                WorkspaceModuleFolderLoad.Read(folder, token, load.Recursive) is not { } snapshot)
+                return null;
+
+            _folderReads.Add(snapshot);
+            LoaderCommands.UnionWith(load.Commands);
+            return snapshot;
         }
 
         bool IsShadowed(string name) => definitions.ContainsKey(name) || aliases.ContainsKey(name);
@@ -319,16 +366,20 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         _ => false
     };
 
-    private static bool ReadExportCommand(CommandAst command, List<string> functions, List<string> aliases)
+    private static bool ReadExportCommand(CommandAst command, List<string> functions, List<string> aliases,
+        Func<ExpressionAst, string[]?> readFileBaseNames)
     {
         var args = command.CommandElements;
         if (args.Count == 1) return true; // Explicitly exports nothing.
+        var flags = new HashSet<string>(Names);
         for (var index = 1; index < args.Count; index += 2)
         {
             if (index + 1 == args.Count || args[index] is not CommandParameterAst { Argument: null } flag ||
-                args[index + 1] is not ExpressionAst value || ReadPatterns(value) is not { } names) return false;
-            if (Names.Equals(flag.ParameterName, "Function")) functions.AddRange(names);
-            else if (Names.Equals(flag.ParameterName, "Alias")) aliases.AddRange(names);
+                args[index + 1] is not ExpressionAst value || !flags.Add(flag.ParameterName)) return false;
+            if (Names.Equals(flag.ParameterName, "Function") && (ReadPatterns(value) ?? readFileBaseNames(value)) is { } functionsToAdd)
+                functions.AddRange(functionsToAdd);
+            else if (Names.Equals(flag.ParameterName, "Alias") && ReadPatterns(value) is { } aliasesToAdd)
+                aliases.AddRange(aliasesToAdd);
             else return false;
         }
         return true;
@@ -385,7 +436,8 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
     private static bool IsCommand(CommandAst command, string name) =>
         command.CommandElements[0] is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } literal &&
         literal.Value == literal.Extent.Text &&
-        (Names.Equals(name, literal.Value) || Names.Equals($"Microsoft.PowerShell.Core\\{name}", literal.Value));
+        (Names.Equals(name, literal.Value) ||
+            Names.Equals($"Microsoft.PowerShell.{(name == "Export-ModuleMember" ? "Core" : "Utility")}\\{name}", literal.Value));
 
     private static ScriptBlockAst? ParseScript(string text, out Token[] tokens, out ParseError[] errors) =>
         PowerShellScriptParseService.ParseGuardedEditorSource(text, out tokens, out errors) is

@@ -76,6 +76,7 @@ public sealed class WorkspaceModuleSourceUiTests
     [InlineData("split")]
     [InlineData("folder")]
     [InlineData("recursive-folder")]
+    [InlineData("file-lists")]
     public async Task MultiFileModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource(string layout)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -85,6 +86,7 @@ public sealed class WorkspaceModuleSourceUiTests
         {
             "folder" => await WorkspaceModuleFolderLoadTests.WriteFixtureAsync(files, WorkspaceModuleFolderLoadTests.Loop, token),
             "recursive-folder" => await WorkspaceModuleFolderLoadTests.WriteRecursiveFixtureAsync(files, WorkspaceModuleFolderLoadTests.RecursiveLoop, token),
+            "file-lists" => await WorkspaceModuleFileListTests.WriteFixtureAsync(files, token),
             "split" => await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, token),
             _ => await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token)
         };

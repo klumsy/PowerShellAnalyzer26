@@ -66,7 +66,7 @@ internal static class WorkspaceModuleCompletion
     }
 
     public static CompletionItem[] Append(WorkspaceCompletionRequest request, string source, Preamble? preamble,
-        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, Func<IReadOnlyList<string>, bool> confirmBindings, CancellationToken token)
+        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, Func<ModuleBindings, bool> confirmBindings, CancellationToken token)
     {
         var caret = request.CaretOffset;
         if (ParseCaller(request, source, preamble, token) is not { } caller)
@@ -142,12 +142,14 @@ internal static class WorkspaceModuleCompletion
             ? new(name.Value, match, scope.NativeBindings, scope.Reader.CreateWitness()) : null;
     }
 
+    internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames);
+
     internal sealed record BoundExport(string InvocationName, WorkspaceModuleExports.Export Export,
-        IReadOnlyList<string> NativeBindings, IDefinitionDiskWitness Witness);
+        ModuleBindings NativeBindings, IDefinitionDiskWitness Witness);
 
     private sealed record Caller(string Workspace, string Path, ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
     private sealed record ImportScope(WorkspaceModuleExports Reader, IReadOnlyList<WorkspaceModuleExports.Export> Exports,
-        IReadOnlySet<string> LocalNames, IReadOnlyList<string> NativeBindings);
+        IReadOnlySet<string> LocalNames, ModuleBindings NativeBindings);
 
     private static Caller? ParseCaller(WorkspaceCompletionRequest request, string source, Preamble? preamble, CancellationToken token)
     {
@@ -220,7 +222,7 @@ internal static class WorkspaceModuleCompletion
         }
         if (reader.LoaderCommands.Any(localNames.Contains)) return null;
         importers.UnionWith(reader.LoaderCommands);
-        return new(reader, exports, localNames, importers.ToArray());
+        return new(reader, exports, localNames, new(importers.ToArray(), reader.UsesFileBaseNames));
 
         bool ScanBlock(NamedBlockAst? block, PipelineAst? call, bool allowImport, bool repeat = false)
         {

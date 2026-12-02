@@ -41,20 +41,26 @@ public sealed partial class PowerShellSession
             export.Export.Module, export.Export.FromDraft, false, export.Witness);
     }
 
-    private bool ConfirmNativeWorkspaceModuleCommands(CommandInvocationIntrinsics commands, IReadOnlyList<string> names,
+    private bool ConfirmNativeWorkspaceModuleCommands(CommandInvocationIntrinsics commands, WorkspaceModuleCompletion.ModuleBindings bindings,
         CancellationToken token)
     {
         var hasFolderLoader = false;
-        foreach (var name in names)
+        foreach (var name in bindings.Commands)
         {
             var simpleName = name[(name.LastIndexOf('\\') + 1)..];
-            var importer = simpleName.Equals("Import-Module", StringComparison.OrdinalIgnoreCase);
-            var expected = importer ? typeof(Microsoft.PowerShell.Commands.ImportModuleCommand) :
-                simpleName.Equals(WorkspaceModuleFolderLoad.Enumerate, StringComparison.OrdinalIgnoreCase)
-                    ? typeof(Microsoft.PowerShell.Commands.GetChildItemCommand) : typeof(Microsoft.PowerShell.Commands.ForEachObjectCommand);
+            var expected = simpleName.ToUpperInvariant() switch
+            {
+                "IMPORT-MODULE" => typeof(Microsoft.PowerShell.Commands.ImportModuleCommand),
+                "EXPORT-MODULEMEMBER" => typeof(Microsoft.PowerShell.Commands.ExportModuleMemberCommand),
+                "GET-CHILDITEM" => typeof(Microsoft.PowerShell.Commands.GetChildItemCommand),
+                "FOREACH-OBJECT" => typeof(Microsoft.PowerShell.Commands.ForEachObjectCommand),
+                "SET-ALIAS" => typeof(Microsoft.PowerShell.Commands.SetAliasCommand),
+                "NEW-ALIAS" => typeof(Microsoft.PowerShell.Commands.NewAliasCommand),
+                _ => null
+            };
             if (ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is not CmdletInfo { ImplementingType: var actual } ||
                 actual != expected) return false;
-            hasFolderLoader |= !importer;
+            hasFolderLoader |= expected == typeof(Microsoft.PowerShell.Commands.GetChildItemCommand);
         }
         if (!hasFolderLoader) return true;
 
@@ -67,18 +73,41 @@ public sealed partial class PowerShellSession
         using var query = System.Management.Automation.PowerShell.Create();
         query.Runspace = _runspace;
         // Read the metadata with the SDK cmdlet, never the member value or a custom type adapter.
+        string[] typesToCheck = ["System.IO.FileInfo", "System.IO.FileSystemInfo", "System.MarshalByRefObject", "System.Object"];
+        if (bindings.UsesFileBaseNames)
+            typesToCheck = [.. typesToCheck, "System.Array", WildcardPattern.Escape("System.Object[]"), "System.String"];
         query.AddCommand(new CmdletInfo("Get-TypeData", typeof(Microsoft.PowerShell.Commands.GetTypeDataCommand)))
-            .AddParameter("TypeName", new[] { "System.IO.FileInfo", "System.IO.FileSystemInfo", "System.MarshalByRefObject", "System.Object" });
+            .AddParameter("TypeName", typesToCheck);
         try
         {
             var types = RunWithoutBreakpoints(() => query.Invoke<TypeData>());
             return !query.HadErrors && types.All(type => type.TypeAdapter is null &&
-                !type.Members.Keys.Contains("FullName", StringComparer.OrdinalIgnoreCase));
+                !type.Members.Keys.Contains("FullName", StringComparer.OrdinalIgnoreCase)) &&
+                (!bindings.UsesFileBaseNames || HasNativeFileBaseName(types));
         }
         catch (RuntimeException)
         {
             return false;
         }
+    }
+
+    private static bool HasNativeFileBaseName(IEnumerable<TypeData> types)
+    {
+        // This is the pinned SDK's FileInfo ETS getter, not a member that we invoke.
+        const string nativeGetter = "if ($this.Extension.Length -gt 0){$this.Name.Remove($this.Name.Length - $this.Extension.Length)}else{$this.Name}";
+        var nativeMemberFound = false;
+        foreach (var type in types)
+        {
+            if (type.TypeConverter is not null || type.Members.Keys.Any(name =>
+                    new[] { "Name", "Extension", "Length", "Remove" }.Contains(name, StringComparer.OrdinalIgnoreCase))) return false;
+            var baseName = type.Members.FirstOrDefault(pair => pair.Key.Equals("BaseName", StringComparison.OrdinalIgnoreCase)).Value;
+            if (baseName is null) continue;
+            if (!type.TypeName.Equals("System.IO.FileInfo", StringComparison.OrdinalIgnoreCase) ||
+                baseName is not ScriptPropertyData { SetScriptBlock: null, GetScriptBlock: { File: null or "" } getter } ||
+                getter.Ast.Extent.Text != nativeGetter) return false;
+            nativeMemberFound = true;
+        }
+        return nativeMemberFound;
     }
 
     private sealed record ModuleDefinitionSelection(WorkspaceModuleCompletion.BoundExport? Bound,
@@ -96,5 +125,5 @@ public sealed partial class PowerShellSession
             ? new(help with { SourceFileName = bound.Export.RelativePath, SourceDiskWitness = bound.Witness }, bound.NativeBindings) : null;
     }
 
-    private sealed record ModuleSignatureSelection(CommandSignatureHelp Help, IReadOnlyList<string> NativeBindings);
+    private sealed record ModuleSignatureSelection(CommandSignatureHelp Help, WorkspaceModuleCompletion.ModuleBindings NativeBindings);
 }

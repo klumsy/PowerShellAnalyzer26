@@ -1,6 +1,9 @@
-foreach ($commandFile in Get-ChildItem -LiteralPath "$PSScriptRoot/Public" -File -Filter '*.ps1' -Recurse) {
+$Public = @(Get-ChildItem -LiteralPath "$PSScriptRoot/Public" -File -Filter '*.ps1' -Recurse)
+$Private = @(Get-ChildItem -Path "$PSScriptRoot/Private/*.ps1" -ErrorAction SilentlyContinue)
+
+foreach ($commandFile in @($Private + $Public)) {
     . $commandFile.FullName
 }
 
 Set-Alias Get-PSASignal Get-PSASignalReading
-Export-ModuleMember -Function Get-PSASignalReading -Alias Get-PSASignal
+Export-ModuleMember -Function $Public.BaseName -Alias Get-PSASignal
