@@ -28,13 +28,13 @@
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="7"
           IsEnabled="{Binding !IsBusy}" IsVisible="{Binding IsRename}">
       <TextBox x:Name="RenameSymbolInput" Classes="workbench-input" MaxLength="128"
-               Text="{Binding Replacement, Mode=TwoWay}" PlaceholderText="New function or filter name"
-               AutomationProperties.Name="New symbol name"/>
+               Text="{Binding Replacement, Mode=TwoWay}" PlaceholderText="{Binding NamePlaceholder}"
+               AutomationProperties.Name="{Binding NamePlaceholder}"/>
       <Button Grid.Column="1" x:Name="ReviewWorkspaceRenameButton" Classes="workbench toolbar" Content="Review Rename"
               IsDefault="True" IsEnabled="{Binding CanReview}" Click="OnReview"/>
     </Grid>
     <Grid Grid.Row="2" ColumnDefinitions="1*,1.9*" ColumnSpacing="8" IsEnabled="{Binding !IsBusy}">
-      <Grid RowDefinitions="Auto,*" RowSpacing="5">
+      <Grid RowDefinitions="Auto,*" RowSpacing="5" IsVisible="{Binding !IsLocalRename}">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
           <TextBlock Text="Files" FontSize="12" VerticalAlignment="Center" FontWeight="SemiBold"/>
           <Button Grid.Column="1" Classes="workbench toolbar" Content="All" Click="OnIncludeAll" IsEnabled="{Binding HasFiles}" IsVisible="{Binding IsLiteral}"/>
@@ -57,7 +57,7 @@
           </ListBox.ItemTemplate>
         </ListBox>
       </Grid>
-      <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="5">
+      <Grid Grid.Column="{Binding PreviewColumn}" Grid.ColumnSpan="{Binding PreviewColumnSpan}" RowDefinitions="Auto,*" RowSpacing="5">
         <TextBlock Text="Before / After" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" MinHeight="22"/>
         <ListBox Grid.Row="1" x:Name="WorkspaceReplacePreview" ItemsSource="{Binding SelectedFile.Lines}" IsTabStop="False"
                  Background="#10161E" BorderBrush="#2A3446" BorderThickness="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -82,7 +82,7 @@
         <TextBlock Text="{Binding Status}" FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap" MaxLines="3"
                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
-      <Button Grid.Column="1" x:Name="ApplyWorkspaceReplaceButton" Classes="workbench toolbar" Content="Apply to Drafts"
+      <Button Grid.Column="1" x:Name="ApplyWorkspaceReplaceButton" Classes="workbench toolbar" Content="{Binding ApplyLabel}"
               IsEnabled="{Binding CanApply}" Click="OnApply"/>
       <Button Grid.Column="2" Classes="workbench toolbar" Content="Close" IsCancel="True" Click="OnClose"/>
     </Grid>

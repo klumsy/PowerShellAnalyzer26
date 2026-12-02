@@ -17,7 +17,8 @@ public static class WorkspaceReplacement
     public static Change? ComposeRename(WorkspaceSource source, IReadOnlyList<WorkspaceReference> occurrences,
         string oldName, string newName, CancellationToken token = default)
     {
-        if (source.Path is not { } path || source.Text.Length > WorkspaceTextMatch.MaxSourceCharacters) return null;
+        if (source is { Path: null, Buffer: null } || source.Text.Length > WorkspaceTextMatch.MaxSourceCharacters) return null;
+        var path = source.Path ?? source.DisplayPath;
         var fingerprint = WorkspaceTextMatch.Fingerprint(source.Text);
         var matches = new List<WorkspaceTextMatch>();
         foreach (var occurrence in occurrences)

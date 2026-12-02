@@ -9,9 +9,15 @@ public partial class MainWindow
     private WorkspaceReplaceWindow? _workspaceReplacement;
 
     private async void OnReplaceInFilesClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceReplacementAsync();
-    private async void OnRenameWorkspaceSymbolClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceReplacementAsync(rename: true);
+    private async void OnRenameWorkspaceSymbolClick(object? sender, RoutedEventArgs e) =>
+        await ShowWorkspaceReplacementAsync(WorkspaceEditMode.RenameSymbol);
+    private async void OnRenameLocalVariableClick(object? sender, RoutedEventArgs e) =>
+        await ShowWorkspaceReplacementAsync(WorkspaceEditMode.RenameLocalVariable);
 
-    private async Task ShowWorkspaceReplacementAsync(bool rename = false)
+    internal Task ShowLocalVariableRenameAsync(int caret) =>
+        ShowWorkspaceReplacementAsync(WorkspaceEditMode.RenameLocalVariable, caret);
+
+    private async Task ShowWorkspaceReplacementAsync(WorkspaceEditMode mode = WorkspaceEditMode.ReplaceInFiles, int? targetCaret = null)
     {
         if (_workspaceReplacement is { } existing)
         {
@@ -23,13 +29,21 @@ public partial class MainWindow
         WorkspaceReplaceWindow? dialog = null;
         bool IsDialogCurrent() => dialog is not null && ReferenceEquals(_workspaceReplacement, dialog) &&
             IsVisible && ReferenceEquals(DataContext, workspace);
-        var model = rename
-            ? DocumentArea.GetActiveEditorHelpSource() is { } editor
-                ? workspace.CreateWorkspaceReferenceSearch(editor.CaretOffset)?.CreateRename?.Invoke(IsDialogCurrent) : null
-            : workspace.CreateWorkspaceReplacement(IsDialogCurrent);
+        var caret = targetCaret ?? DocumentArea.GetActiveEditorHelpSource()?.CaretOffset;
+        var model = mode switch
+        {
+            WorkspaceEditMode.RenameLocalVariable when caret is { } offset => workspace.CreateLocalVariableRename(offset,
+                IsDialogCurrent, (draft, change) => DocumentArea.GetActiveEditorView()?.ApplyLocalVariableRename(draft, change) == true),
+            WorkspaceEditMode.RenameSymbol when caret is { } offset => workspace.CreateWorkspaceReferenceSearch(offset)?.CreateRename?.Invoke(IsDialogCurrent),
+            WorkspaceEditMode.ReplaceInFiles => workspace.CreateWorkspaceReplacement(IsDialogCurrent),
+            _ => null
+        };
         if (model is null)
         {
-            if (rename) workspace.StatusText = "Rename Symbol needs an open workspace and an idle runspace.";
+            if (mode == WorkspaceEditMode.RenameSymbol)
+                workspace.StatusText = "Rename Symbol needs an open workspace and an idle runspace.";
+            else if (mode == WorkspaceEditMode.RenameLocalVariable)
+                workspace.StatusText = "Put the caret on a PowerShell variable in the current editor.";
             return;
         }
         dialog = new WorkspaceReplaceWindow { DataContext = model };

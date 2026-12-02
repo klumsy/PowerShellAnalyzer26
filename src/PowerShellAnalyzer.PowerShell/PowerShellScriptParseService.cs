@@ -22,6 +22,10 @@ public sealed class PowerShellScriptParseService : IScriptParseService
         CancellationToken cancellationToken = default) =>
         Task.Run(() => SourceVariableNavigationResolver.Find(source, caret, cancellationToken), cancellationToken);
 
+    public static Task<WorkspaceRenameAnalysis> AnalyzeSourceVariableRenameAsync(WorkspaceSource source, int caret,
+        string newName, CancellationToken cancellationToken = default) =>
+        Task.Run(() => SourceVariableNavigationResolver.AnalyzeRename(source, caret, newName, cancellationToken), cancellationToken);
+
     public static bool? CheckRequiresDirectiveTrigger(string source, int caret) => RequiresDirectiveCompletion.CheckTrigger(source, caret);
 
     public static bool? CheckUsingPreambleTrigger(string source, int caret) => UsingPreambleCompletion.CheckSpaceTrigger(source, caret);

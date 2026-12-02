@@ -29,6 +29,8 @@ public sealed class WorkspaceReplacementFile : ViewModelBase
     public bool Included { get => _included; set { if (CanExclude) SetProperty(ref _included, value); } }
 }
 
+internal enum WorkspaceEditMode { ReplaceInFiles, RenameSymbol, RenameLocalVariable }
+
 public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
 {
     private const int MaximumSelectedFiles = 40;
@@ -44,7 +46,7 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
     internal WorkspaceReplaceViewModel(string root,
         Func<string, string, bool, CancellationToken, Task<WorkspaceReplacementReview>> review,
         Func<IReadOnlyList<WorkspaceReplacementFile>, CancellationToken, Task<string?>> apply, Func<bool> isCurrent,
-        bool isRename = false)
+        WorkspaceEditMode mode = WorkspaceEditMode.ReplaceInFiles)
     {
         Root = root;
         Scope = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
@@ -52,17 +54,27 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
         _review = review;
         _apply = apply;
         _isCurrent = isCurrent;
-        IsRename = isRename;
-        if (IsRename) _status = "Enter a different name for the function or filter at the caret.";
+        Mode = mode;
+        if (IsLocalRename) _status = "Enter the new name without the dollar sign.";
+        else if (IsRename) _status = "Enter a different name for the function or filter at the caret.";
     }
 
     public string Root { get; }
-    public bool IsRename { get; }
-    public bool IsLiteral => !IsRename;
-    public string Title => IsRename ? "Rename Symbol" : "Replace in Files";
-    public string Instruction => IsRename
-        ? "Review the declaration and verified callers together. Changes stay in editor drafts until you save."
-        : "Review literal replacements before editing. No files are saved until you choose Save or Save All.";
+    private WorkspaceEditMode Mode { get; }
+    public bool IsRename => !IsLiteral;
+    public bool IsLiteral => Mode == WorkspaceEditMode.ReplaceInFiles;
+    public bool IsLocalRename => Mode == WorkspaceEditMode.RenameLocalVariable;
+    public string Title => IsLocalRename ? "Rename Local Variable" : IsRename ? "Rename Symbol" : "Replace in Files";
+    public string Instruction => Mode switch
+    {
+        WorkspaceEditMode.RenameLocalVariable => "Review edits to one function in the active draft. No code runs and no files are saved.",
+        WorkspaceEditMode.RenameSymbol => "Review the declaration and verified callers together. Changes stay in editor drafts until you save.",
+        _ => "Review literal replacements before editing. No files are saved until you choose Save or Save All."
+    };
+    public string NamePlaceholder => IsLocalRename ? "New local variable name" : "New function or filter name";
+    public string ApplyLabel => IsLocalRename ? "Apply to Draft" : "Apply to Drafts";
+    public int PreviewColumn => IsLocalRename ? 0 : 1;
+    public int PreviewColumnSpan => IsLocalRename ? 2 : 1;
     public string Scope { get; }
     public string Query { get => _query; set { if (SetProperty(ref _query, value ?? "")) ResetReview(); } }
     public string Replacement { get => _replacement; set { if (SetProperty(ref _replacement, value ?? "")) ResetReview(); } }
@@ -78,6 +90,7 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
     public bool HasFiles => Files.Count > 0;
     public string SelectionSummary => !HasFiles ? "No preview yet" : SelectedCount > MaximumSelectedFiles
         ? IsRename ? $"This rename exceeds the {MaximumSelectedFiles}-file batch limit." : $"Select at most {MaximumSelectedFiles} files per batch."
+        : IsLocalRename ? $"{Files[0].Count} edits in this draft"
         : IsRename ? $"{Files.Sum(file => file.Count)} verified edits in {Files.Count} files"
         : $"{Files.Where(file => file.Included).Sum(file => file.Count)} changes in {SelectedCount} of {Files.Count} files";
 
@@ -87,7 +100,8 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
     {
         if (!CanReview || !_isCurrent()) return;
         SetFiles([]);
-        Status = IsRename ? "Verifying declarations and calls..." : "Reviewing workspace matches...";
+        Status = IsLocalRename ? "Checking local variable scope..." :
+            IsRename ? "Verifying declarations and calls..." : "Reviewing workspace matches...";
         await RunAsync(async token =>
         {
             var review = await _review(Query, Replacement, MatchCase, token);
@@ -102,7 +116,7 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
     {
         if (!CanApply || !_isCurrent()) return false;
         var selected = Files.Where(file => file.Included).ToArray();
-        Status = "Rechecking the selected files...";
+        Status = IsLocalRename ? "Rechecking the draft..." : "Rechecking the selected files...";
         return await RunAsync(async token =>
         {
             var error = await _apply(selected, token);

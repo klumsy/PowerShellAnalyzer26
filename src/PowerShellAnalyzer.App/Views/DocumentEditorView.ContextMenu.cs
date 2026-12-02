@@ -179,6 +179,16 @@ public partial class DocumentEditorView
                 }, DispatcherPriority.Input);
                 menu.Items.Add(definition);
             }
+            if (target?.Kind == BreakpointKind.Variable)
+            {
+                var rename = new MenuItem { Header = "Rename Local Variable..." };
+                rename.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) && Editor.CaretOffset == caret)
+                        _ = window.ShowLocalVariableRenameAsync(offset);
+                }, DispatcherPriority.Input);
+                menu.Items.Add(rename);
+            }
             if (selection is not null)
             {
                 if (CanRunSelection(owner))

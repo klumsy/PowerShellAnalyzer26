@@ -279,6 +279,7 @@
                 <MenuItem x:Name="WorkspaceCallHierarchyMenuItem" Header="Call Hierarchy..." Click="OnWorkspaceCallHierarchyClick"/>
                 <MenuItem x:Name="RenameWorkspaceSymbolMenuItem" Header="Rename Symbol..." Click="OnRenameWorkspaceSymbolClick"
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}"/>
+                <MenuItem x:Name="RenameLocalVariableMenuItem" Header="Rename Local Variable..." Click="OnRenameLocalVariableClick"/>
                 <MenuItem Header="Go to Matching Delimiter" Click="OnGoToMatchingDelimiterMenuItemClick" InputGesture="Ctrl+Oem5"/>
                 <MenuItem Header="Select Matching Delimiters" Click="OnSelectMatchingDelimitersMenuItemClick"/>
                 <Separator/>

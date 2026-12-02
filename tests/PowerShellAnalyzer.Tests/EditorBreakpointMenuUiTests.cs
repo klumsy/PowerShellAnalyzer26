@@ -64,7 +64,9 @@ public sealed class EditorBreakpointMenuUiTests
         Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
         item = await FindMenuItemAsync("Break on Variable Write");
         popup = TopLevel.GetTopLevel(item)!;
-        Press(popup, Key.Down, PhysicalKey.ArrowDown);
+        for (var move = 0; !item.IsFocused && move <= textView.ContextMenu!.Items.Count; move++)
+            Press(popup, Key.Down, PhysicalKey.ArrowDown);
+        Assert.True(item.IsFocused);
         Press(popup, Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() => textView.ContextMenu is null && runspace.Session.GetBreakpointSnapshot().Count == 2);
 

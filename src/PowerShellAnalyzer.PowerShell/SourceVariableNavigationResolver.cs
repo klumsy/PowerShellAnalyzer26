@@ -3,7 +3,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class SourceVariableNavigationResolver
+internal static partial class SourceVariableNavigationResolver
 {
     private static readonly SourceVariableNavigation NotVariable = new(false, null);
     private static readonly SourceVariableNavigation Unbound = new(true, null);
@@ -25,10 +25,7 @@ internal static class SourceVariableNavigationResolver
             return NotVariable;
         var variables = root.FindAll(node => node is VariableExpressionAst, searchNestedScriptBlocks: true)
             .Cast<VariableExpressionAst>().ToArray();
-        var selected = variables.Where(variable => variable.Extent.StartOffset <= caret && caret < variable.Extent.EndOffset)
-            .MinBy(variable => variable.Extent.EndOffset - variable.Extent.StartOffset) ??
-            variables.Where(variable => variable.Extent.EndOffset == caret)
-            .MinBy(variable => variable.Extent.EndOffset - variable.Extent.StartOffset);
+        var selected = SelectVariable(variables, caret);
         if (selected is null) return NotVariable;
         if (errors.Length != 0 || ParseName(selected) is not { } selectedName || FindOwner(selected, root) is not { } owner)
             return Unbound;
@@ -81,6 +78,12 @@ internal static class SourceVariableNavigationResolver
                 initializers.LastOrDefault(initializer => Precedes(initializer, site)) ?? fallback;
         }
     }
+
+    private static VariableExpressionAst? SelectVariable(IReadOnlyList<VariableExpressionAst> variables, int caret) =>
+        variables.Where(variable => variable.Extent.StartOffset <= caret && caret < variable.Extent.EndOffset)
+            .MinBy(variable => variable.Extent.EndOffset - variable.Extent.StartOffset) ??
+        variables.Where(variable => variable.Extent.EndOffset == caret)
+            .MinBy(variable => variable.Extent.EndOffset - variable.Extent.StartOffset);
 
     private static (string Name, bool ExplicitLocal)? ParseName(VariableExpressionAst node)
     {

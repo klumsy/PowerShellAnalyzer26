@@ -105,7 +105,7 @@ public sealed partial class MainWindowViewModel
         }
 
         WorkspaceReplaceViewModel CreateRename(Func<bool> isDialogCurrent) =>
-            new(root!, ReviewRenameAsync, ApplyRenameAsync, isDialogCurrent, isRename: true);
+            new(root!, ReviewRenameAsync, ApplyRenameAsync, isDialogCurrent, WorkspaceEditMode.RenameSymbol);
 
         async Task<WorkspaceReplacementReview> ReviewRenameAsync(string _, string newName, bool __, CancellationToken token)
         {

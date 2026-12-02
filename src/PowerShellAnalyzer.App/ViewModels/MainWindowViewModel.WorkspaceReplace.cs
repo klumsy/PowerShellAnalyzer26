@@ -103,6 +103,12 @@ public sealed partial class MainWindowViewModel
         }
 
         if (undo.All(item => !ReferenceEquals(item.Document, SelectedDocument))) SelectedDocument = undo[0].Document;
+        RecordWorkspaceDraftEdits(root, workspaceRequest, operation, undo, summary);
+    }
+
+    private void RecordWorkspaceDraftEdits(string root, long workspaceRequest, string operation,
+        IReadOnlyList<WorkspaceReplacementUndoItem> undo, string summary)
+    {
         _lastWorkspaceReplacement = new(root, workspaceRequest, operation, undo);
         OnPropertyChanged(nameof(HasWorkspaceReplacementUndo));
         OnPropertyChanged(nameof(UndoWorkspaceEditLabel));
