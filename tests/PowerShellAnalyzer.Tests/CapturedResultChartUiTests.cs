@@ -21,9 +21,11 @@ public sealed class CapturedResultChartUiTests
     public async Task ChartsFilteredGroupOrderAndRestoresTheAutomaticSourceWithoutExecuting()
     {
         var dir = Directory.CreateTempSubdirectory("psa-captured-chart-");
+        var pngPath = Path.Combine(dir.FullName, "captured-plot.png");
+        var pathPicker = new ChartImageExportTests.ChartPathPicker { Pick = () => Task.FromResult<string?>(pngPath) };
         try
         {
-            await using var shell = await UiTestHost.LaunchMainWindowAsync(dir.FullName);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(dir.FullName, workspacePicker: pathPicker);
             var vm = shell.ViewModel;
             var window = shell.Window;
             window.Width = 1120;
@@ -86,6 +88,12 @@ public sealed class CapturedResultChartUiTests
             var csv = await File.ReadAllLinesAsync(Assert.Single(dir.GetFiles("chart-*.csv", SearchOption.AllDirectories)).FullName,
                 TestContext.Current.CancellationToken);
             Assert.Contains("Peak,Ridge Annex,2,4.75,4.75", csv);
+            await ChartImageExportTests.InvokeChartActionAsync(window, "Save Chart Image as PNG...");
+            await UiTestHost.WaitForAsync(() => runspace.ChartExportStatus.EndsWith(pngPath, StringComparison.Ordinal));
+            using var png = SkiaSharp.SKBitmap.Decode(pngPath);
+            Assert.Equal(1440, png.Width);
+            Assert.Contains(png.Pixels, pixel => pixel == new SkiaSharp.SKColor(56, 192, 154));
+            Assert.Equal(delivery, runspace.LatestExecutionRequestId);
 
             var reset = UiTestHost.FindRequiredDescendant<Button>(window, "RestoreAutomaticChartButton");
             Click(window, reset, MouseButton.Left);

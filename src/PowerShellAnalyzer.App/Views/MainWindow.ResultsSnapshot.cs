@@ -8,6 +8,11 @@ public partial class MainWindow
 {
     private CancellationTokenSource? _resultsSnapshotOpen;
 
+    Task<string?> IResultsExportInteraction.PickChartImageSavePathAsync(string suggestedName) =>
+        DataContext is MainWindowViewModel owner && IsVisible
+            ? PickWorkspacePathAsync(owner, () => _workspacePicker.PickChartImageSavePathAsync(this, suggestedName))
+            : Task.FromResult<string?>(null);
+
     Task<string?> IResultsExportInteraction.PickResultsSnapshotSavePathAsync(string suggestedName) =>
         DataContext is MainWindowViewModel owner && IsVisible
             ? PickWorkspacePathAsync(owner, () => _workspacePicker.PickResultsSnapshotPathAsync(this, suggestedName))

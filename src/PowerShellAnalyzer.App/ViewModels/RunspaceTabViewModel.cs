@@ -5,6 +5,7 @@ using Avalonia.Collections;
 using Avalonia.Controls;
 using LiveChartsCore;
 using LiveChartsCore.Kernel.Sketches;
+using LiveChartsCore.Measure;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using ChartDisplayKind = PowerShellAnalyzer.Application.Models.ChartKind;
@@ -935,6 +936,22 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _chartMaximum, value);
     }
 
+    private bool _showChartLegend = true;
+
+    public bool ShowChartLegend
+    {
+        get => _showChartLegend;
+        set
+        {
+            if (!SetProperty(ref _showChartLegend, value)) return;
+            OnPropertyChanged(nameof(CartesianChartLegendPosition));
+            OnPropertyChanged(nameof(PieChartLegendPosition));
+        }
+    }
+
+    public LegendPosition CartesianChartLegendPosition => ShowChartLegend ? LegendPosition.Top : LegendPosition.Hidden;
+    public LegendPosition PieChartLegendPosition => ShowChartLegend ? LegendPosition.Right : LegendPosition.Hidden;
+
     private IReadOnlyList<string> _chartTypeOptions = [];
 
     public IReadOnlyList<string> ChartTypeOptions => _chartTypeOptions;
@@ -1610,7 +1627,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartAverage = 0;
         ChartMinimum = 0;
         ChartSummaryText = ChartEmptySummary;
-        ChartExportStatus = "Export chart data to CSV.";
+        ChartExportStatus = "Chart export is available when there is data.";
     }
 
     public void SelectTranscriptBlock(ConsoleTranscriptBlockViewModel? block)

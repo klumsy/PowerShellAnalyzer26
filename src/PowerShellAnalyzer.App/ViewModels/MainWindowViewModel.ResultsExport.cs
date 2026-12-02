@@ -7,6 +7,7 @@ internal interface IResultsExportInteraction
 {
     Task<string?> PickResultsExportPathAsync(string suggestedName);
     Task<string?> PickResultsSnapshotSavePathAsync(string suggestedName);
+    Task<string?> PickChartImageSavePathAsync(string suggestedName);
 }
 
 public sealed partial class MainWindowViewModel
@@ -21,6 +22,7 @@ public sealed partial class MainWindowViewModel
             _resultsExportInteraction = value;
             ExportGroupedResultsCommand.NotifyCanExecuteChanged();
             SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
+            ExportChartImageCommand.NotifyCanExecuteChanged();
         }
     }
 

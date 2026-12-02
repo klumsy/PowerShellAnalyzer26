@@ -1731,12 +1731,20 @@
                     <PathIcon Width="13" Height="13"
                               Data="M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5 L8.5,5 V6.5 H14 V1 H12.5 V4.5 Z"/>
                   </Button>
-                  <Button x:Name="ChartExportButton" Classes="workbench icon" Width="24" Height="24"
-                        Padding="0" VerticalAlignment="Center" HorizontalContentAlignment="Center"
-                        Command="{Binding ExportChartCommand}"
-                        AutomationProperties.Name="Export chart data as CSV" ToolTip.Tip="Export chart data as CSV">
-                  <PathIcon Width="13" Height="13"
-                            Data="M7,1 H9 V8 L11.5,5.5 L13,7 L8,12 L3,7 L4.5,5.5 L7,8 Z M2,11 H4 V13 H12 V11 H14 V15 H2 Z"/>
+                  <Button x:Name="ChartActionsButton" Classes="workbench icon" Width="24" Height="24" Padding="0"
+                          IsEnabled="{Binding SelectedRunspace.HasChartData}"
+                          AutomationProperties.Name="Chart actions" ToolTip.Tip="Chart actions">
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="Show Legend" ToggleType="CheckBox"
+                                  IsChecked="{Binding SelectedRunspace.ShowChartLegend, Mode=TwoWay}"/>
+                        <Separator/>
+                        <MenuItem Header="Save Chart Image as PNG..." Command="{Binding ExportChartImageCommand}"/>
+                        <MenuItem Header="Export Chart Data as CSV" Command="{Binding ExportChartCommand}"/>
+                      </MenuFlyout>
+                    </Button.Flyout>
+                    <PathIcon Width="13" Height="13"
+                              Data="M7,1 H9 V8 L11.5,5.5 L13,7 L8,12 L3,7 L4.5,5.5 L7,8 Z M2,11 H4 V13 H12 V11 H14 V15 H2 Z"/>
                   </Button>
                 </StackPanel>
               </Grid>
@@ -1781,15 +1789,15 @@
                                            Series="{Binding SelectedRunspace.ChartCartesianSeries}"
                                            XAxes="{Binding SelectedRunspace.ChartXAxes}"
                                            YAxes="{Binding SelectedRunspace.ChartYAxes}"
-                                           LegendPosition="Top" LegendTextSize="11"/>
+                                           LegendPosition="{Binding SelectedRunspace.CartesianChartLegendPosition}" LegendTextSize="11"/>
                         <lc:CartesianChart x:Name="HorizontalChartPlot" IsVisible="{Binding SelectedRunspace.IsHorizontalChartSelected}"
                                            Series="{Binding SelectedRunspace.ChartHorizontalSeries}"
                                            XAxes="{Binding SelectedRunspace.ChartHorizontalXAxes}"
                                            YAxes="{Binding SelectedRunspace.ChartHorizontalYAxes}"
-                                           LegendPosition="Top" LegendTextSize="11"/>
-                        <lc:PieChart IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
+                                           LegendPosition="{Binding SelectedRunspace.CartesianChartLegendPosition}" LegendTextSize="11"/>
+                        <lc:PieChart x:Name="PieChartPlot" IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
                                      Series="{Binding SelectedRunspace.ChartPieSeries}"
-                                     LegendPosition="Right"/>
+                                     LegendPosition="{Binding SelectedRunspace.PieChartLegendPosition}"/>
                       </Grid>
                     </TabItem>
                     <TabItem Header="Data">

@@ -164,7 +164,7 @@ public sealed class ChartLayoutUiTests
             var header = Find<Grid>("ChartHeader");
             var title = Find<TextBlock>("ChartTitle");
             var type = Find<ComboBox>("ChartTypePicker");
-            var export = Find<Button>("ChartExportButton");
+            var export = Find<Button>("ChartActionsButton");
             var summary = Find<TextBlock>("ChartSummary");
             var metrics = Find<Grid>("ChartMetrics");
             var body = Find<Border>("ChartBody");
@@ -252,6 +252,8 @@ public sealed class ChartLayoutUiTests
             Press(Key.Tab, PhysicalKey.Tab);
             Assert.True(export.IsFocused);
             Press(Key.Enter, PhysicalKey.Enter);
+            Assert.True(Assert.IsType<MenuFlyout>(export.Flyout).IsOpen);
+            await ChartImageExportTests.InvokeChartActionAsync(window, "Export Chart Data as CSV");
             await Assert.IsAssignableFrom<Task>(vm.ExportChartCommand.ExecutionTask);
             var csv = Assert.Single(artifacts.GetFiles("chart-*.csv", SearchOption.AllDirectories));
             Assert.Equal(new[] { "Series,Label,X,Y,DisplayValue", "Count,\"North, A\",1,3.125,3.125", "Count,South,2,7.25,7.25", "Count,West,3,5.375,5.375" },
@@ -294,7 +296,7 @@ public sealed class ChartLayoutUiTests
                 Assert.InRange(exportBounds.Width, 22, 26);
                 Assert.InRange(exportBounds.Height, 22, 26);
                 Assert.Equal("Chart type", AutomationProperties.GetName(type));
-                Assert.Equal("Export chart data as CSV", AutomationProperties.GetName(export));
+                Assert.Equal("Chart actions", AutomationProperties.GetName(export));
                 Assert.Equal(AutomationProperties.GetName(export), ToolTip.GetTip(export));
             }
 

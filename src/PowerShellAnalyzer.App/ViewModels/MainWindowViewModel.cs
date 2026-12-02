@@ -8,16 +8,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
 using CommunityToolkit.Mvvm.Input;
-using LiveChartsCore;
-using LiveChartsCore.Defaults;
-using LiveChartsCore.Measure;
-using LiveChartsCore.SkiaSharpView;
-using LiveChartsCore.SkiaSharpView.Painting;
 using PowerShellAnalyzer.App.Editor;
+using PowerShellAnalyzer.App.Models;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
-using SkiaSharp;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -190,6 +185,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RemoveWatchExpressionCommand = new RelayCommand(RemoveSelectedWatchExpression, CanRemoveSelectedWatchExpression);
         RefreshDebuggerStateCommand = new AsyncRelayCommand(RefreshSelectedDebuggerFrameAsync, CanExplicitlyRefreshWatches);
         ExportChartCommand = new AsyncRelayCommand(ExportChartAsync, CanExportChart);
+        ExportChartImageCommand = new AsyncRelayCommand(ExportChartImageAsync, CanExportChartImage);
         ExportGroupedResultsCommand = new AsyncRelayCommand(ExportGroupedResultsAsync, CanExportGroupedResults);
         SaveResultsSnapshotCommand = new AsyncRelayCommand(SaveResultsSnapshotAsync, CanSaveResultsSnapshot);
         ToggleFileExplorerCommand = new RelayCommand(ToggleFileExplorer);
@@ -582,6 +578,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             RefreshSourceNavigationState();
             StopDocumentParsing();
             RefreshFileExplorerCommand.Cancel();
+            ExportChartImageCommand.Cancel();
             StopExplorerWatches();
             _folderSearchRoot?.Dispose();
             _folderSearchRoot = null;
@@ -2884,6 +2881,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OnPropertyChanged(nameof(CanOpenQuickWatch));
         RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
         ExportChartCommand.NotifyCanExecuteChanged();
+        ExportChartImageCommand.NotifyCanExecuteChanged();
         ExportGroupedResultsCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanOpenGroupedResultChart));
         OnPropertyChanged(nameof(CanOpenGroupedResultSummary));
@@ -3917,14 +3915,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ? RunspaceTabViewModel.ChartEmptySummary
             : $"Projected {projection.Series.Count} series across {runspace.ChartPointCount} points. Max {projection.Maximum:0.###}, Avg {projection.Average:0.###}.";
         runspace.ChartExportStatus = projection.Series.Count == 0
-            ? "Export chart data to CSV."
-            : "Chart data ready to export.";
+            ? "Chart export is available when there is data."
+            : "Save the plot as PNG or export its values as CSV.";
 
         runspace.UpdateChartTypeOptions(projection.SupportedKinds.Select(static kind => kind.ToString()).ToArray());
         RefreshChartVisuals(runspace);
         if (ReferenceEquals(runspace, SelectedRunspace))
         {
             ExportChartCommand.NotifyCanExecuteChanged();
+            ExportChartImageCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -3990,175 +3989,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private static void RefreshChartVisuals(RunspaceTabViewModel runspace)
     {
         var projection = runspace.CurrentChartProjection;
-        if (projection is null || !projection.HasData)
-        {
-            runspace.ChartSeries = Array.Empty<ISeries>();
-            runspace.ChartCartesianSeries = Array.Empty<ISeries>();
-            runspace.ChartHorizontalSeries = Array.Empty<ISeries>();
-            runspace.ChartPieSeries = Array.Empty<ISeries>();
-            runspace.ChartXAxes = Array.Empty<Axis>();
-            runspace.ChartYAxes = Array.Empty<Axis>();
-            return;
-        }
+        var visuals = projection is null
+            ? new ChartVisuals(ChartKind.Column, [], [], [])
+            : ChartVisualFactory.Build(projection, ChartVisualFactory.SelectKind(projection, runspace.SelectedChartType));
 
-        var selectedKind = Enum.TryParse<ChartKind>(runspace.SelectedChartType, true, out var parsedKind) &&
-            projection.SupportedKinds.Contains(parsedKind)
-            ? parsedKind
-            : projection.SupportedKinds.FirstOrDefault();
-
-        var activeSeries = selectedKind switch
-        {
-            ChartKind.Line when projection.UsesScatterCoordinates => BuildCoordinateLineSeries(projection),
-            ChartKind.Line => BuildLineSeries(projection, filled: false),
-            ChartKind.Area => BuildLineSeries(projection, filled: true),
-            ChartKind.Pie => BuildPieSeries(projection, donut: false),
-            ChartKind.Donut => BuildPieSeries(projection, donut: true),
-            ChartKind.Scatter => BuildScatterSeries(projection),
-            _ => BuildBarSeries(projection, selectedKind)
-        };
-        runspace.ChartSeries = activeSeries;
-
-        if (selectedKind == ChartKind.Pie || selectedKind == ChartKind.Donut)
-        {
-            runspace.ChartCartesianSeries = Array.Empty<ISeries>();
-            runspace.ChartHorizontalSeries = Array.Empty<ISeries>();
-            runspace.ChartPieSeries = activeSeries;
-            runspace.ChartXAxes = Array.Empty<Axis>();
-            runspace.ChartYAxes = Array.Empty<Axis>();
-            return;
-        }
-
-        var horizontal = selectedKind is ChartKind.Bar or ChartKind.StackedBar;
-        runspace.ChartPieSeries = Array.Empty<ISeries>();
-
-        var value = CreateChartAxis(projection.UsesScatterCoordinates ? "Y" : "Value");
-        if (selectedKind is ChartKind.Bar or ChartKind.StackedBar or ChartKind.Column or ChartKind.StackedColumn)
-        {
-            var points = projection.Series.SelectMany(series => series.Points);
-            if (points.All(point => point.Y >= 0)) value.MinLimit = 0;
-            else if (points.All(point => point.Y <= 0)) value.MaxLimit = 0;
-        }
-        if (projection.UsesScatterCoordinates)
-        {
-            runspace.ChartXAxes = [CreateChartAxis("X")];
-            runspace.ChartYAxes = [value];
-            runspace.ChartCartesianSeries = activeSeries;
-            runspace.ChartHorizontalSeries = [];
-            return;
-        }
-
-        var categories = CreateChartAxis(null);
-        categories.Labels = projection.CategoryLabels.ToArray();
-        categories.Padding = new(2);
-        categories.LabelsDensity = 1.15f;
-        categories.MinSeparators = 1;
-        categories.IsInverted = horizontal;
-        if (horizontal)
-        {
-            // LiveCharts axes carry the bounds measured by their own chart instance.
-            runspace.ChartHorizontalXAxes = [value];
-            runspace.ChartHorizontalYAxes = [categories];
-            runspace.ChartHorizontalSeries = activeSeries;
-            runspace.ChartCartesianSeries = [];
-        }
-        else
-        {
-            runspace.ChartXAxes = [categories];
-            runspace.ChartYAxes = [value];
-            runspace.ChartCartesianSeries = activeSeries;
-            runspace.ChartHorizontalSeries = [];
-        }
-    }
-
-    private static Axis CreateChartAxis(string? name) => new()
-    {
-        Name = name,
-        TextSize = 11,
-        NameTextSize = 12,
-        LabelsPaint = new SolidColorPaint(new SKColor(180, 193, 209)),
-        NamePaint = new SolidColorPaint(new SKColor(180, 193, 209)),
-        SeparatorsPaint = new SolidColorPaint(new SKColor(43, 55, 72)) { StrokeThickness = 1 }
-    };
-
-    private static readonly SKColor[] ChartColors = [new(84, 164, 236), new(56, 192, 154), new(238, 169, 90), new(220, 120, 145)];
-
-    private static ISeries[] BuildBarSeries(ChartProjection projection, ChartKind kind) =>
-        projection.Series.Select<ChartSeriesProjection, ISeries>((series, index) =>
-        {
-            var values = AlignChartValues(projection, series);
-            var fill = new SolidColorPaint(ChartColors[index % ChartColors.Length]);
-            return kind switch
-            {
-                ChartKind.Bar => new RowSeries<double?> { Name = series.Name, Values = values, MaxBarWidth = 32, Fill = fill },
-                ChartKind.StackedBar => new StackedRowSeries<double?> { Name = series.Name, Values = values, MaxBarWidth = 32, Fill = fill },
-                ChartKind.StackedColumn => new StackedColumnSeries<double?> { Name = series.Name, Values = values, MaxBarWidth = 32, Fill = fill },
-                _ => new ColumnSeries<double?> { Name = series.Name, Values = values, MaxBarWidth = 32, Fill = fill }
-            };
-        }).ToArray();
-
-    private static double?[] AlignChartValues(ChartProjection projection, ChartSeriesProjection series)
-    {
-        // A missing value must leave a gap, not shift later values into a different category or stack.
-        var values = new double?[projection.CategoryLabels.Count];
-        foreach (var point in series.Points) values[(int)point.X - 1] = point.Y;
-        return values;
-    }
-
-    private static ISeries[] BuildLineSeries(ChartProjection projection, bool filled) =>
-        projection.Series
-            .Select((series, index) => new LineSeries<double?>
-            {
-                Name = series.Name,
-                Values = AlignChartValues(projection, series),
-                Fill = filled ? new SolidColorPaint(ChartColors[index % ChartColors.Length].WithAlpha(80)) : null,
-                Stroke = new SolidColorPaint(ChartColors[index % ChartColors.Length], 2),
-                GeometrySize = 8,
-                LineSmoothness = 0.35
-            })
-            .Cast<ISeries>()
-            .ToArray();
-
-    private static ISeries[] BuildScatterSeries(ChartProjection projection) =>
-        projection.Series
-            .Select(series => new ScatterSeries<ObservablePoint>
-            {
-                Name = series.Name,
-                Values = series.Points.Select(point => new ObservablePoint(
-                    projection.UsesScatterCoordinates ? point.X : point.X - 1, point.Y)).ToArray(),
-                GeometrySize = 10
-            })
-            .Cast<ISeries>()
-            .ToArray();
-
-    private static ISeries[] BuildCoordinateLineSeries(ChartProjection projection) =>
-        projection.Series.Select(series => new LineSeries<ObservablePoint>
-        {
-            Name = series.Name,
-            Values = series.Points.Select(static point => new ObservablePoint(point.X, point.Y)).ToArray(),
-            Fill = null,
-            GeometrySize = 8,
-            LineSmoothness = 0
-        }).Cast<ISeries>().ToArray();
-
-    private static ISeries[] BuildPieSeries(ChartProjection projection, bool donut)
-    {
-        var primarySeries = projection.Series.FirstOrDefault();
-        if (primarySeries is null)
-        {
-            return Array.Empty<ISeries>();
-        }
-
-        return primarySeries.Points
-            .Select(point => new PieSeries<double>
-            {
-                Name = point.Label,
-                Values = [point.Y],
-                InnerRadius = donut ? 48 : 0,
-                DataLabelsPosition = PolarLabelsPosition.Middle,
-                DataLabelsFormatter = chartPoint => point.Label
-            })
-            .Cast<ISeries>()
-            .ToArray();
+        runspace.ChartSeries = visuals.Series;
+        runspace.ChartPieSeries = visuals.IsPie ? visuals.Series : [];
+        runspace.ChartHorizontalSeries = visuals.IsHorizontal ? visuals.Series : [];
+        runspace.ChartCartesianSeries = visuals.IsPie || visuals.IsHorizontal ? [] : visuals.Series;
+        // LiveCharts axes carry the bounds measured by their own chart instance.
+        runspace.ChartHorizontalXAxes = visuals.IsHorizontal ? visuals.XAxes : [];
+        runspace.ChartHorizontalYAxes = visuals.IsHorizontal ? visuals.YAxes : [];
+        runspace.ChartXAxes = visuals.IsHorizontal ? [] : visuals.XAxes;
+        runspace.ChartYAxes = visuals.IsHorizontal ? [] : visuals.YAxes;
     }
 
     private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> CreateResultsTreeSource(

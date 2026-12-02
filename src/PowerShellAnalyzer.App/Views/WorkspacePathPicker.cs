@@ -14,10 +14,22 @@ public interface IWorkspacePathPicker
     Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
     Task<string?> PickBreakpointSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
     Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf) => Task.FromResult<string?>(null);
+    Task<string?> PickChartImageSavePathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickChartImageSavePathAsync(Window owner, string suggestedName)
+    {
+        using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Chart Image", SuggestedFileName = suggestedName,
+            DefaultExtension = "png", ShowOverwritePrompt = false,
+            FileTypeChoices = [new("PNG image") { Patterns = ["*.png"], MimeTypes = ["image/png"] }]
+        });
+        return GetLocalPath(item);
+    }
+
     public async Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf)
     {
         using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
