@@ -414,8 +414,7 @@ public partial class WorkbenchSidebarView : UserControl
         var transferModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         actions.Add(new Separator());
         AddStageAction("Cut", Key.X, cut: true);
-        if (!item.IsDirectory)
-            AddStageAction("Copy File", Key.C, cut: false);
+        AddStageAction(item.IsDirectory ? "Copy Folder" : "Copy File", Key.C, cut: false);
         if (viewModel.CaptureExplorerPaste(item) is { } paste)
         {
             var pasteAction = new MenuItem

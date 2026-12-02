@@ -17,8 +17,8 @@ internal sealed class UnixWorkspaceSearchAnchor(
     private const int TypeMask = 0xf000;
     private const int RegularFile = 0x8000;
     private const int CaseSensitive = 11; // _PC_CASE_SENSITIVE
-    private const byte DirectoryEntry = 4;
-    private const byte RegularEntry = 8;
+    internal const byte DirectoryEntry = 4;
+    internal const byte RegularEntry = 8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly object _gate = new();
     private bool _disposed;
@@ -173,6 +173,26 @@ internal sealed class UnixWorkspaceSearchAnchor(
     private IEnumerable<(string Name, byte Kind)> ReadDirectory(string relative, CancellationToken token)
     {
         using var fd = OpenDirectory(relative, token);
+        foreach (var (name, hint) in EnumerateOpenedDirectory(fd, token))
+        {
+            var kind = hint;
+            if (OperatingSystem.IsLinux() && kind == 0)
+            {
+                using var metadata = OpenLinuxRelative(Path.Combine(relative, name), LinuxWorkspaceSearchNative.OpenMetadata, token);
+                kind = (GetStat(metadata)?.Mode & TypeMask) switch
+                {
+                    0x4000 => DirectoryEntry,
+                    RegularFile => RegularEntry,
+                    _ => 0
+                };
+            }
+            yield return (name, kind);
+        }
+    }
+
+    internal static IEnumerable<(string Name, byte Kind)> EnumerateOpenedDirectory(SafeFileHandle fd, CancellationToken token,
+        bool strict = false)
+    {
         if (fd.IsInvalid) throw new IOException("The selected folder is unavailable or passes through a link.");
         var dir = FdOpenDir(fd);
         if (dir == IntPtr.Zero) throw new IOException("Could not enumerate the selected folder.");
@@ -192,28 +212,24 @@ internal sealed class UnixWorkspaceSearchAnchor(
                 // Both layouts have reclen at 16. Linux dirent64 uses a NUL-terminated name.
                 var nameOffset = linux ? 19 : 21;
                 var room = (ushort)Marshal.ReadInt16(entry, 16) - nameOffset;
-                if (room <= 0 || room > (linux ? LinuxWorkspaceSearchNative.PathMax : PathMax)) continue;
+                if (room <= 0 || room > (linux ? LinuxWorkspaceSearchNative.PathMax : PathMax))
+                {
+                    if (strict) throw new IOException("A directory entry could not be read.");
+                    continue;
+                }
                 var length = linux ? LinuxNameLength(entry, room) : (ushort)Marshal.ReadInt16(entry, 18);
                 if (length <= 0 || length >= room)
+                {
+                    if (strict) throw new IOException("A directory entry has an invalid name.");
                     continue;
+                }
                 var bytes = new byte[length];
                 Marshal.Copy(IntPtr.Add(entry, nameOffset), bytes, 0, length);
                 string name;
                 try { name = Utf8.GetString(bytes); }
-                catch (DecoderFallbackException) { continue; }
+                catch (DecoderFallbackException) when (!strict) { continue; }
                 if (name is "." or ".." || name.Contains('/') || name.Contains('\0')) continue;
-                var kind = Marshal.ReadByte(entry, linux ? 18 : 20);
-                if (linux && kind == 0)
-                {
-                    using var metadata = OpenLinuxRelative(Path.Combine(relative, name), LinuxWorkspaceSearchNative.OpenMetadata, token);
-                    kind = (GetStat(metadata)?.Mode & TypeMask) switch
-                    {
-                        0x4000 => DirectoryEntry,
-                        RegularFile => RegularEntry,
-                        _ => 0
-                    };
-                }
-                yield return (name, kind);
+                yield return (name, Marshal.ReadByte(entry, linux ? 18 : 20));
             }
         }
         finally

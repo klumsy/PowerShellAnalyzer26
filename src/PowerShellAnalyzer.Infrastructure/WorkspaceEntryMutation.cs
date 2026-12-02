@@ -5,7 +5,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Infrastructure;
 
-internal static class WorkspaceEntryMutation
+internal static partial class WorkspaceEntryMutation
 {
     private const string UnlinkedParent = "This operation requires an existing, unlinked workspace folder.";
 

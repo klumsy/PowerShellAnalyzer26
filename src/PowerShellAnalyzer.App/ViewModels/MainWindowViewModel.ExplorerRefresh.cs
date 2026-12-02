@@ -57,7 +57,7 @@ public sealed partial class MainWindowViewModel
                 var useDestination = revealMove && (selection is null || !move!.Contains(selection.FullPath));
                 var targetPath = revealCopy ? copy!.Path : useDestination ? move!.To :
                     selection is null ? null : move?.Map(selection.FullPath) ?? selection.FullPath;
-                var targetIsDirectory = revealCopy ? false : useDestination ? move!.IsDirectory : selection?.IsDirectory;
+                var targetIsDirectory = revealCopy ? copy!.IsDirectory : useDestination ? move!.IsDirectory : selection?.IsDirectory;
                 var expanded = move is null ? null : EnumerateFileExplorerItems(FileExplorerItems)
                     .Where(item => item.IsDirectory && item.IsExpanded && move.Contains(item.FullPath))
                     .Select(item => move.Map(item.FullPath)).ToHashSet(ExplorerPathComparer);

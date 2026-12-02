@@ -4,8 +4,11 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
@@ -13,6 +16,179 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ExplorerTransferUiTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task FolderCopyPreservesSavedBytesAndEmptyFoldersAndNeverOverwrites()
+    {
+        using var files = new Fixture();
+        var service = new WorkspaceFileService();
+        var nested = Directory.CreateDirectory(Path.Combine(files.Plans, "Nested", "Empty"));
+        var payload = Path.Combine(nested.Parent!.FullName, "Payload.bin");
+        byte[] bytes = [0, 0xFF, 3, 48, 0];
+        await File.WriteAllBytesAsync(payload, bytes, Token);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(files.SourceFile, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        await service.CopyWorkspaceDirectoryAsync(files.Root, [], ["Archive"], "Plans", "Plans", Token);
+        var copy = Path.Combine(files.Archive, "Plans");
+        Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(Path.Combine(copy, "Deploy.ps1"), Token));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(copy, "Nested", "Payload.bin"), Token));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(copy, "Nested", "Empty")));
+        if (!OperatingSystem.IsWindows())
+            Assert.True(File.GetUnixFileMode(Path.Combine(copy, "Deploy.ps1")).HasFlag(UnixFileMode.UserExecute));
+
+        var copiedScript = Path.Combine(copy, "Deploy.ps1");
+        await File.WriteAllTextAsync(copiedScript, "destination change", Token);
+        var collision = await Assert.ThrowsAsync<IOException>(() => service.CopyWorkspaceDirectoryAsync(
+            files.Root, [], ["Archive"], "Plans", "Plans", Token));
+        Assert.Contains("exist", collision.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("destination change", await File.ReadAllTextAsync(copiedScript, Token));
+        Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(files.SourceFile, Token));
+        Assert.Equal(copy, Assert.Single(Directory.EnumerateFileSystemEntries(files.Archive)));
+    }
+
+    [Fact]
+    public async Task FolderCopyRejectsDescendantsLinksAndExcessDepthWithoutLeavingAStagingTree()
+    {
+        using var files = new Fixture();
+        var service = new WorkspaceFileService();
+        var nested = Directory.CreateDirectory(Path.Combine(files.Plans, "Nested"));
+        await Assert.ThrowsAsync<IOException>(() => service.CopyWorkspaceDirectoryAsync(files.Root, [], ["Plans", "Nested"], "Plans", "Copy", Token));
+        if (!OperatingSystem.IsWindows() && Directory.Exists(Path.Combine(files.Root, "plans", "Nested")))
+            await Assert.ThrowsAsync<IOException>(() => service.CopyWorkspaceDirectoryAsync(files.Root, [], ["plans", "Nested"], "Plans", "Copy", Token));
+        Assert.Empty(nested.EnumerateFileSystemInfos());
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var link = Path.Combine(nested.FullName, "External.ps1");
+            File.CreateSymbolicLink(link, files.SourceFile);
+            Directory.CreateSymbolicLink(Path.Combine(files.Root, "Alias"), files.Archive);
+            await Assert.ThrowsAsync<IOException>(() => service.CopyWorkspaceDirectoryAsync(files.Root, [], ["Archive"], "Plans", "Copy", Token));
+            await Assert.ThrowsAsync<IOException>(() => service.CopyWorkspaceDirectoryAsync(files.Root, [], ["Alias"], "Plans", "Copy", Token));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
+            File.Delete(link);
+        }
+
+        for (var depth = 0; depth < 66; depth++) nested = nested.CreateSubdirectory("d");
+        var limit = await Assert.ThrowsAsync<IOException>(() => service.CopyWorkspaceDirectoryAsync(files.Root, [], ["Archive"], "Plans", "Copy", Token));
+        Assert.Contains("64 levels", limit.Message);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
+        Assert.True(File.Exists(files.SourceFile));
+    }
+
+    [Fact]
+    public async Task ExplorerListingsDoNotExposeTheTransferStagingName()
+    {
+        using var files = new Fixture();
+        Directory.CreateDirectory(Path.Combine(files.Archive, $".psa-copy-{Guid.NewGuid():N}.tmp"));
+        const string userName = ".psa-copy-not-a-guid.tmp";
+        await File.WriteAllTextAsync(Path.Combine(files.Archive, userName), "ordinary", Token);
+        Assert.Equal(userName, Assert.Single(await new WorkspaceFileService().GetEntriesAsync(files.Archive, Token)).Name);
+    }
+
+    [AvaloniaFact]
+    public async Task FolderCopyMenuAndKeyboardPasteRevealTheCopyWithoutOpeningOrRetargetingDocuments()
+    {
+        using var files = new Fixture();
+        Directory.CreateDirectory(Path.Combine(files.Plans, "Empty"));
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 900;
+        window.Height = 650;
+        window.SetSidebarPaneWidth(180);
+        await vm.OpenFolderAsync(files.Root, Token);
+        var (tree, bar) = GetExplorer(window);
+        var plans = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Plans);
+        var archive = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Archive);
+        await vm.OpenDocumentFromPathAsync(files.SourceFile, Token);
+        var document = vm.SelectedDocument!;
+        document.CaretLine = 1;
+        await vm.ToggleBreakpointCommand.ExecuteAsync(null);
+        var runspace = Assert.Single(vm.Runspaces);
+        var point = Assert.Single(runspace.Session.GetBreakpointSnapshot(), breakpoint => breakpoint.IsWorkspaceOwned);
+        document.Text = "'Private draft'";
+        var tabs = vm.Documents.Count;
+
+        var plansRow = await FocusAsync(tree, vm, plans);
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => plansRow.ContextMenu is { IsOpen: true } menu &&
+            menu.Items.OfType<MenuItem>().Any(option => Equals(option.Header, "Copy Folder") && option.Bounds.Width > 0));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-folder-copy-menu-180.png", shell.ContentRoot)));
+        Click(Assert.Single(plansRow.ContextMenu!.Items.OfType<MenuItem>(), option => Equals(option.Header, "Copy Folder")));
+        await UiTestHost.WaitForAsync(() => bar.IsEffectivelyVisible && vm.ExplorerTransferName == "Plans");
+        await FocusAsync(tree, vm, archive);
+        Press(window, Key.V, PhysicalKey.V, PasteModifier());
+        var copied = Path.Combine(files.Archive, "Plans");
+        await UiTestHost.WaitForAsync(() => vm.SelectedFileExplorerItem?.FullPath == copied &&
+            FindRow(tree, vm.SelectedFileExplorerItem!)?.IsKeyboardFocusWithin == true);
+        Assert.True(archive.IsExpanded);
+        Assert.True(vm.SelectedFileExplorerItem!.IsDirectory);
+        Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(Path.Combine(copied, "Deploy.ps1"), Token));
+        Assert.True(Directory.Exists(Path.Combine(copied, "Empty")));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-folder-copy-result-180.png", shell.ContentRoot)));
+
+        await FocusAsync(tree, vm, plans);
+        Press(window, Key.C, PhysicalKey.C, PasteModifier());
+        Click(UiTestHost.FindRequiredDescendant<Button>(window, "ExplorerPasteRoot"));
+        var rootCopy = Path.Combine(files.Root, "Plans copy");
+        await UiTestHost.WaitForAsync(() => vm.SelectedFileExplorerItem?.FullPath == rootCopy);
+        Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(Path.Combine(rootCopy, "Deploy.ps1"), Token));
+        Assert.Equal(tabs, vm.Documents.Count);
+        Assert.Same(document, vm.SelectedDocument);
+        Assert.Equal(files.SourceFile, document.SourcePath);
+        Assert.True(document.IsDirty);
+        Assert.Equal("'Private draft'", document.Text);
+        Assert.Equal(point, Assert.Single(runspace.Session.GetBreakpointSnapshot(), item => item.IsWorkspaceOwned));
+    }
+
+    [AvaloniaFact]
+    public async Task EscapeCancelsAnActiveFolderCopyAndClearsTheTransferBar()
+    {
+        using var files = new Fixture();
+        var gated = new CancelableFolderCopy();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(gated));
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        await vm.OpenFolderAsync(files.Root, Token);
+        var (tree, bar) = GetExplorer(window);
+        var plans = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Plans);
+        var archive = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Archive);
+        await FocusAsync(tree, vm, plans);
+        Press(window, Key.C, PhysicalKey.C, PasteModifier());
+        await FocusAsync(tree, vm, archive);
+        Press(window, Key.V, PhysicalKey.V, PasteModifier());
+        await gated.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.True(bar.IsEffectivelyVisible);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await gated.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.False(bar.IsEffectivelyVisible);
+        Assert.False(vm.HasExplorerTransfer);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
+    }
+
+    private sealed class CancelableFolderCopy : IWorkspaceFileService
+    {
+        private readonly WorkspaceFileService _inner = new();
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task CopyWorkspaceDirectoryAsync(string root, IReadOnlyList<string> from, IReadOnlyList<string> to,
+            string sourceName, string copyName, CancellationToken token)
+        {
+            Started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            finally { if (token.IsCancellationRequested) Canceled.TrySetResult(); }
+        }
+
+        public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string path, CancellationToken token) => _inner.GetEntriesAsync(path, token);
+        public Task<string> ReadAllTextAsync(string path, CancellationToken token) => _inner.ReadAllTextAsync(path, token);
+        public Task WriteAllTextAsync(string path, string content, CancellationToken token) => _inner.WriteAllTextAsync(path, content, token);
+        public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string path, string expected, string text, CancellationToken token) =>
+            _inner.WriteExistingTextIfUnchangedAsync(path, expected, text, token);
+        public Task CreateNewTextAsync(string path, string text, CancellationToken token) => _inner.CreateNewTextAsync(path, text, token);
+    }
 
     [Fact]
     public async Task CrossFolderCopyKeepsBytesAndNeverReplacesAnExistingEntry()

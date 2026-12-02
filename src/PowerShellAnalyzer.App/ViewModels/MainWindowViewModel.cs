@@ -548,6 +548,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         void StopWorkspaceWork()
         {
+            ClearExplorerTransfer();
             StopWorkspaceRecovery();
             _pendingDebugRestart?.Cancellation.Cancel();
             if (SelectedDocument is { } document)

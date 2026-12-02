@@ -24,6 +24,7 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         foreach (var child in new DirectoryInfo(directoryPath).EnumerateFileSystemInfos())
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (WorkspaceEntryMutation.IsTransferStagingName(child.Name)) continue;
             entries.Add(new WorkspaceFileEntry(child.Name, child.FullName, child is DirectoryInfo,
                 child is DirectoryInfo directory && MightContainChildren(directory)));
         }
@@ -195,6 +196,15 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         var from = sourceParent.ToArray();
         var to = destinationParent.ToArray();
         return Task.Run(() => WorkspaceEntryMutation.CopyFile(workspaceRoot, from, to, sourceName, copyName,
+            cancellationToken), cancellationToken);
+    }
+
+    public Task CopyWorkspaceDirectoryAsync(string workspaceRoot, IReadOnlyList<string> sourceParent, IReadOnlyList<string> destinationParent,
+        string sourceName, string copyName, CancellationToken cancellationToken = default)
+    {
+        var from = sourceParent.ToArray();
+        var to = destinationParent.ToArray();
+        return Task.Run(() => WorkspaceEntryMutation.CopyDirectory(workspaceRoot, from, to, sourceName, copyName,
             cancellationToken), cancellationToken);
     }
 

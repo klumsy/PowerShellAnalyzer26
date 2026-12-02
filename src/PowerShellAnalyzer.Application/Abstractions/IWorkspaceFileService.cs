@@ -41,6 +41,10 @@ public interface IWorkspaceFileService
         string sourceName, string copyName, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Workspace file copying is unavailable.");
 
+    Task CopyWorkspaceDirectoryAsync(string workspaceRoot, IReadOnlyList<string> sourceParent, IReadOnlyList<string> destinationParent,
+        string sourceName, string copyName, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Workspace folder copying is unavailable.");
+
     Task WriteNewResultsCsvAsync(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
         CancellationToken cancellationToken = default) => throw new NotSupportedException("Results export is unavailable.");
 }
