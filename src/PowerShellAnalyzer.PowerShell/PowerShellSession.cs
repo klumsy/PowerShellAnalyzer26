@@ -240,6 +240,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
         var stopped = false;
         ResetPendingConsoleBuffer();
+        var errorBody = wrapper is not null && wrapper.Script.AsSpan(wrapper.BodyStart, wrapper.BodyEnd - wrapper.BodyStart)
+            .SequenceEqual(request.ScriptText) && request.FileTextOverride is null && request.ExpectedSavedFileText is null
+            ? request.ScriptText : null;
+        var errorCapture = new RuntimeErrorCapture(wrapper?.Script, wrapper?.BodyStart ?? 0, errorBody,
+            request.Kind == ExecutionKind.Script ? request.SourcePath : null);
 
         powerShell.Streams.Error.DataAdded += (_, eventArgs) =>
         {
@@ -248,7 +253,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 (record.Exception is PipelineStoppedException || record.CategoryInfo.Reason == nameof(PipelineStoppedException)))
                 return;
             var text = record.ToString();
-            if (events.PublishData(new ErrorReceivedEvent(text, DateTimeOffset.UtcNow)))
+            if (events.PublishData(new ErrorReceivedEvent(text, DateTimeOffset.UtcNow) { Snapshot = errorCapture.Capture(record, text) }))
                 errors.Add(text);
         };
 
@@ -540,7 +545,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 else
                 {
                     errors.Add(runtimeException.Message);
-                    WriteEvent(events, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow));
+                    WriteEvent(events, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow)
+                    {
+                        Snapshot = errorCapture.Capture(runtimeException.ErrorRecord, runtimeException.Message)
+                    });
                 }
             }
             catch (Exception exception)

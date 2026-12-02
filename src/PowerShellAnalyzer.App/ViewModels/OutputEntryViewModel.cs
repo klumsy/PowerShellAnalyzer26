@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class OutputEntryViewModel
@@ -19,6 +21,7 @@ public sealed class OutputEntryViewModel
     public string Text { get; }
 
     public object? RawValue { get; }
+    public RuntimeErrorSnapshot? RuntimeError { get; init; }
 
     public DateTimeOffset Timestamp { get; }
 

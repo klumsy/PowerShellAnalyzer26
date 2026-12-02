@@ -66,6 +66,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
     {
         _verifiedEntry = false;
         _log.Clear();
+        _runtimeErrors.Clear();
         Output = string.Empty;
         _immediateTranscript.Clear();
         ImmediateTranscript = string.Empty;

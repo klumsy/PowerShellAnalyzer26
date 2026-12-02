@@ -30,9 +30,14 @@ public sealed class OwnedSourceExcerpt
     public int? MarkedColumn { get; }
     internal int? ExcerptColumn { get; }
     internal bool IsHistorical { get; private init; }
+    internal bool IsError { get; private init; }
 
     internal OwnedSourceExcerpt AsHistorical() =>
         new(Text, FirstLine, MarkedLine, false, HasClippedLines, MarkedColumn, ExcerptColumn) { IsHistorical = true };
+
+    internal static OwnedSourceExcerpt FromRuntimeError(RuntimeErrorSource source) =>
+        new(source.CapturedLine, source.Line, source.Line, false, source.IsClipped, source.Column,
+            source.Column - source.FirstColumn + 1) { IsHistorical = true, IsError = true };
 
     internal static OwnedSourceExcerpt? FromFullCapture(string source, int markedLine, bool isExecution, int markedColumn,
         CancellationToken token)

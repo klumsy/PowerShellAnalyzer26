@@ -364,7 +364,7 @@
                      Text="{Binding Output, Mode=OneWay}" AutomationProperties.Name="Private script output"
                      IsVisible="{Binding IsOutputPaneOpen}"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3" Margin="8,2,5,2">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="3" Margin="8,2,5,2">
               <TextBlock Text="Output" Classes="owned-label" VerticalAlignment="Center"
                          IsVisible="{Binding IsOutputPaneOpen}"/>
               <TextBlock Text="{Binding ImmediateScope}" Classes="owned-label" VerticalAlignment="Center"
@@ -388,12 +388,17 @@
                            ToolTip.Tip="{Binding TraceFilterCount, StringFormat='Showing {0} private captures'}"
                            AutomationProperties.LiveSetting="Polite"/>
               </Grid>
-              <ToggleButton Grid.Column="1" x:Name="OwnedDebugImmediateToggle" Classes="workbench toolbar"
+              <Button Grid.Column="1" x:Name="OwnedRuntimeErrorsButton" Classes="workbench toolbar"
+                      Content="{Binding RuntimeErrorsLabel}" IsVisible="{Binding HasRuntimeErrors}"
+                      MinHeight="22" Padding="6,1" Foreground="#FFCBA5"
+                      ToolTip.Tip="Inspect captured errors emitted by this script"
+                      Click="OnOwnedRuntimeErrorsClick"/>
+              <ToggleButton Grid.Column="2" x:Name="OwnedDebugImmediateToggle" Classes="workbench toolbar"
                             IsChecked="{Binding IsImmediatePaneOpen, Mode=TwoWay}" Content="Immediate"
                             MinHeight="22" Padding="6,1" ToolTip.Tip="Immediate window (Ctrl+Alt+I)"
                             AutomationProperties.HelpText="Switch to the paused frame's Immediate window."
                             Click="OnOwnedImmediateToggleClick"/>
-              <ToggleButton Grid.Column="2" x:Name="OwnedDebugTraceToggle" Classes="workbench toolbar"
+              <ToggleButton Grid.Column="3" x:Name="OwnedDebugTraceToggle" Classes="workbench toolbar"
                             Content="{Binding TraceToggleLabel}" IsVisible="{Binding CanShowTracePane}"
                             IsChecked="{Binding IsTracePaneOpen, Mode=TwoWay}" MinHeight="22" Padding="6,1"
                             AutomationProperties.HelpText="Switch between private trace captures and script output."/>

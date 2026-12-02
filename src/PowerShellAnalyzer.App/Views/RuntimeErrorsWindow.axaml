@@ -1,0 +1,114 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        x:Class="PowerShellAnalyzer.App.Views.RuntimeErrorsWindow"
+        x:DataType="vm:RuntimeErrorsViewModel"
+        Title="PowerShell Runtime Errors" Width="790" Height="465" MinWidth="560" MinHeight="400"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Window.Styles>
+    <Style Selector="Border.error-panel">
+      <Setter Property="Background" Value="#141D28"/>
+      <Setter Property="BorderBrush" Value="#354355"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="TextBlock.error-meta">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Foreground" Value="#A9B8CC"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="ListBox.error-list ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="7,5"/>
+    </Style>
+    <Style Selector="TextBox.error-text">
+      <Setter Property="FontFamily" Value="Cascadia Code, Menlo, Monaco, Consolas"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="AcceptsReturn" Value="True"/>
+      <Setter Property="Background" Value="#0C131D"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="7,4"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="9" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="1">
+        <TextBlock Text="POWERSHELL / EXECUTION" Foreground="#FFCA9F" FontSize="10" FontWeight="SemiBold"/>
+        <TextBlock Text="Runtime errors" FontSize="19" FontWeight="SemiBold"/>
+      </StackPanel>
+      <Border Grid.Column="1" Background="#392B25" CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Errors.Count, StringFormat='{}{0} captured'}" Foreground="#FFCA9F" FontSize="11"/>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="172,*" ColumnSpacing="8">
+      <Border Classes="error-panel">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="Error stream" Margin="8,6" Foreground="#B9CCDE" FontWeight="SemiBold"/>
+          <ListBox Grid.Row="1" x:Name="RuntimeErrorList" Classes="error-list" ItemsSource="{Binding Errors}"
+                   SelectedItem="{Binding SelectedError, Mode=TwoWay}" Background="#0E1722"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Captured errors">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:RuntimeErrorsViewModel+ErrorRow">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding Location}" Classes="error-meta" ToolTip.Tip="{Binding FullLocation}"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*" RowSpacing="7">
+        <Border Classes="error-panel" Padding="8,6">
+          <StackPanel Spacing="4">
+            <TextBlock x:Name="RuntimeErrorIdentifier" Text="{Binding SelectedError.Identifier}" FontWeight="SemiBold"
+                       Foreground="#FFCA9F" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedError.Identifier}"/>
+            <TextBlock Text="{Binding SelectedError.Error.ExceptionType}" Classes="error-meta"
+                       ToolTip.Tip="{Binding SelectedError.Error.ExceptionType}"/>
+            <TextBox x:Name="RuntimeErrorMessage" Text="{Binding SelectedError.Error.Message, Mode=OneWay}" Classes="error-text"
+                     TextWrapping="Wrap" MaxHeight="74" AutomationProperties.Name="Error message"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+          </StackPanel>
+        </Border>
+        <Border Grid.Row="1" Classes="error-panel" IsVisible="{Binding SelectedError.HasSource}">
+          <Grid RowDefinitions="Auto,Auto">
+            <Grid Margin="8,5" ColumnDefinitions="Auto,*" ColumnSpacing="7">
+              <TextBlock Text="Reported source" FontWeight="SemiBold" FontSize="11"/>
+              <TextBlock Grid.Column="1" Text="{Binding SelectedError.FullLocation}" Classes="error-meta"
+                         TextAlignment="Right" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding SelectedError.FullLocation}"/>
+            </Grid>
+            <views:OwnedCapturedSourceEditor Grid.Row="1" x:Name="RuntimeErrorSource"
+                   Excerpt="{Binding SelectedError.SourcePreview}" FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                   FontSize="11.5" Background="#0C131D" Foreground="#E2E8F0" Height="40" WordWrap="False"
+                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"/>
+          </Grid>
+        </Border>
+        <Border Grid.Row="2" Classes="error-panel">
+          <Grid RowDefinitions="Auto,*">
+            <TextBlock Text="PowerShell stack" Margin="8,5" FontWeight="SemiBold" FontSize="11"/>
+            <TextBox Grid.Row="1" x:Name="RuntimeErrorStack" Text="{Binding SelectedError.Error.ScriptStack, Mode=OneWay}"
+                     IsVisible="{Binding SelectedError.HasStack}" Classes="error-text" TextWrapping="Wrap"
+                     AutomationProperties.Name="PowerShell error stack" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+            <TextBlock Grid.Row="1" Text="The engine did not report a script stack." Margin="8,5" Classes="error-meta"
+                       IsVisible="{Binding !SelectedError.HasStack}"/>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="RuntimeErrorsStatus" Text="{Binding Status}" Classes="error-meta" TextWrapping="Wrap"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+        <Button x:Name="RuntimeErrorGoToSource" Content="Go to Source" Classes="workbench toolbar"
+                IsVisible="{Binding HasNavigator}" IsEnabled="{Binding CanGoToSource}" Click="OnGoToSourceClick"
+                ToolTip.Tip="Jump only if the source still matches the execution"/>
+        <Button x:Name="RuntimeErrorCopy" Content="Copy Details" Classes="workbench toolbar" Click="OnCopyClick"/>
+        <Button x:Name="RuntimeErrorClose" Content="Close" Classes="workbench toolbar" Click="OnCloseClick"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

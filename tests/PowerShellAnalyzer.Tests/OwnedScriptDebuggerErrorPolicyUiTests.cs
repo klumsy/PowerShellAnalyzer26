@@ -2,6 +2,8 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -47,8 +49,21 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Contains("retry scheduled", debugger.Output);
         Assert.DoesNotContain("separate immediate error", debugger.Output);
 
+        var errors = Button(window, "OwnedRuntimeErrorsButton");
+        await UiTestHost.WaitForAsync(() => errors.IsEffectivelyVisible && errors.Bounds.Width > 0);
+        Click(window, errors);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<RuntimeErrorsWindow>().Any());
+        var details = Assert.Single(window.OwnedWindows.OfType<RuntimeErrorsWindow>());
+        var capture = Assert.Single(Assert.IsType<RuntimeErrorsViewModel>(details.DataContext).Errors);
+        Assert.Contains("Telemetry timeout", capture.Error.Message);
+        Assert.Contains(": line 3", capture.Error.ScriptStack);
+        Assert.Null(capture.SourcePreview);
+        Assert.False(details.FindControl<Button>("RuntimeErrorGoToSource")!.IsVisible);
+        details.Close();
+
         Click(window, Button(window, "OwnedDebugRestart"));
         await WaitForEntryAsync();
+        Assert.False(errors.IsEffectivelyVisible);
         Assert.NotEqual(error, await ReachErrorAsync());
         Click(window, Button(window, "OwnedDebugStop"));
         await UiTestHost.WaitForAsync(() => debugger.Status == "Stopped");

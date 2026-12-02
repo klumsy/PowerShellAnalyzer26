@@ -151,7 +151,7 @@ public sealed class OwnedCapturedSourceEditor : TextEditor
         }
         AutomationProperties.SetHelpText(TextArea, excerpt is null ? "No captured source." :
             $"Read-only {(excerpt.IsFullSource ? "full captured source" : "excerpt")}. " +
-            $"{(excerpt.IsHistorical ? "Recorded stop" : excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}" +
+            $"{(excerpt.IsError ? "Recorded error" : excerpt.IsHistorical ? "Recorded stop" : excerpt.IsExecution ? "Execution" : "Inspected caller")} at line {excerpt.MarkedLine}" +
             (excerpt.MarkedColumn is { } column ? $", column {column}." : "."));
         _lineNumbers = new SourceLineNumbers(this)
         {

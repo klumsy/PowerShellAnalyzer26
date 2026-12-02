@@ -628,7 +628,7 @@
                             Background="#141414">
                       <StackPanel Spacing="0">
                         <Border Background="{Binding HeaderBackground}" Padding="6,0,2,0">
-                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                          <Grid ColumnDefinitions="*,Auto,Auto">
                             <TextBlock Name="TranscriptHeaderText"
                                        Text="{Binding HeaderPreview}"
                                        Foreground="{Binding HeaderForeground}"
@@ -637,7 +637,12 @@
                                        FontSize="11"
                                        TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center"/>
-                            <Button Grid.Column="1"
+                            <Button Grid.Column="1" Name="TranscriptRuntimeErrorsButton" Classes="workbench toolbar"
+                                    Margin="4,0,0,0" Padding="5,0" MinHeight="20" FontSize="10.5"
+                                    Content="{Binding RuntimeErrorsLabel}" IsVisible="{Binding HasRuntimeErrors}"
+                                    Foreground="#FFCBA5" ToolTip.Tip="Inspect captured PowerShell errors from this execution"
+                                    Click="OnTranscriptRuntimeErrorsClick"/>
+                            <Button Grid.Column="2" Margin="4,0,0,0"
                                     Name="TranscriptDisclosureButton"
                                     Classes="workbench icon"
                                     Width="22"

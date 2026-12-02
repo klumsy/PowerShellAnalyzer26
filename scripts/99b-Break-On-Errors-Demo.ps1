@@ -2,6 +2,7 @@
 # In the private debugger, check Break on Errors, start the saved script,
 # then Continue from its entry to reach the error.
 # With Continue, Write-Error reports the error and the survey runs to completion.
+# Open Errors in the transcript or private debugger to review the reported source and stack.
 # For the terminating case, use Debug with Arguments: {"Terminating":true}.
 param([switch] $Terminating)
 

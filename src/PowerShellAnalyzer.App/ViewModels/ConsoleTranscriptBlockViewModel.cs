@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -13,6 +14,12 @@ public sealed partial class ConsoleTranscriptBlockViewModel : ViewModelBase
     }
 
     public ObservableCollection<OutputEntryViewModel> Entries { get; } = [];
+    private int _runtimeErrorCount;
+    public bool HasRuntimeErrors => _runtimeErrorCount > 0;
+    public string RuntimeErrorsLabel => $"Errors {_runtimeErrorCount}";
+
+    internal RuntimeErrorSnapshot[] CaptureRuntimeErrors() => Entries.Select(entry => entry.RuntimeError).OfType<RuntimeErrorSnapshot>()
+        .Take(RuntimeErrorSnapshot.CaptureLimit).ToArray();
 
     private string _promptText;
 
@@ -141,7 +148,18 @@ public sealed partial class ConsoleTranscriptBlockViewModel : ViewModelBase
 
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        var count = e.Action == NotifyCollectionChangedAction.Reset ? Entries.Count(entry => entry.RuntimeError is not null) :
+            _runtimeErrorCount + Count(e.NewItems) - Count(e.OldItems);
+        if (count != _runtimeErrorCount)
+        {
+            _runtimeErrorCount = count;
+            OnPropertyChanged(nameof(HasRuntimeErrors));
+            OnPropertyChanged(nameof(RuntimeErrorsLabel));
+        }
         OnPropertyChanged(nameof(HeaderPreview));
         OnPropertyChanged(nameof(OutputTranscriptText));
+
+        static int Count(System.Collections.IList? items) =>
+            items?.OfType<OutputEntryViewModel>().Count(entry => entry.RuntimeError is not null) ?? 0;
     }
 }

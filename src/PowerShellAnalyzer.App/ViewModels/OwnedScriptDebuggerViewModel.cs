@@ -548,12 +548,15 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                     break;
                 case ErrorReceivedEvent error:
                     AppendLog(error.Text);
+                    if (error.Snapshot is { } snapshot && _runtimeErrors.Count < RuntimeErrorSnapshot.CaptureLimit)
+                        _runtimeErrors.Add(snapshot);
                     break;
                 case WarningReceivedEvent warning:
                     AppendLog($"WARNING: {warning.Text}");
                     break;
                 case ConsoleClearedEvent:
                     _log.Clear();
+                    _runtimeErrors.Clear();
                     break;
                 case TracepointHitEvent trace when HasTracePlan:
                     RecordTraceCapture(trace);

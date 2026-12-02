@@ -1847,7 +1847,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     break;
 
                 case ErrorReceivedEvent error:
-                    var errorEntry = new OutputEntryViewModel("error", error.Text, null, error.Timestamp);
+                    var errorEntry = new OutputEntryViewModel("error", error.Text, null, error.Timestamp) { RuntimeError = error.Snapshot };
                     runspace.ConsoleEntries.Add(errorEntry);
                     AppendTranscriptEntry(runspace, errorEntry);
                     AppendConsoleLine(transcriptBuilder, error.Text);
