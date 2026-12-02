@@ -175,6 +175,10 @@
                           IsEnabled="{Binding !!SelectedRunspace}" InputGesture="Ctrl+Alt+R"/>
                 <MenuItem x:Name="OutputHistoryMenuItem" Header="Output History..." Click="OnOutputHistoryClick"
                           IsEnabled="{Binding SelectedRunspace.HasOutputHistory}"/>
+                <MenuItem x:Name="ConsoleScrollingMenuItem" Header="{Binding SelectedRunspace.ConsoleScrollMenuLabel}"
+                          Click="OnToggleConsoleScrollingClick" IsEnabled="{Binding !!SelectedRunspace}"/>
+                <MenuItem x:Name="SaveConsoleTranscriptMenuItem" Header="Save Console Transcript..."
+                          Click="OnSaveConsoleTranscriptClick" IsEnabled="{Binding !!SelectedRunspace}"/>
                 <MenuItem x:Name="HistoryScriptBuilderMenuItem" Header="Build Script from History..." Click="OnHistoryScriptBuilderClick"
                           IsEnabled="{Binding !!SelectedRunspace}"/>
                 <MenuItem Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>

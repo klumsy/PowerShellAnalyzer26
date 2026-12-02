@@ -490,6 +490,22 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _consoleTranscript, value);
     }
 
+    private bool _isConsoleScrollPaused;
+
+    public bool IsConsoleScrollPaused
+    {
+        get => _isConsoleScrollPaused;
+        set
+        {
+            if (SetProperty(ref _isConsoleScrollPaused, value))
+                OnPropertyChanged(nameof(ConsoleScrollMenuLabel));
+        }
+    }
+
+    public string ConsoleScrollMenuLabel => IsConsoleScrollPaused ? "Resume Console Scrolling" : "Pause Console Scrolling";
+
+    internal Avalonia.Vector ConsoleScrollbackOffset { get; set; }
+
     private string _currentPromptText = "PS> ";
 
     public string CurrentPromptText

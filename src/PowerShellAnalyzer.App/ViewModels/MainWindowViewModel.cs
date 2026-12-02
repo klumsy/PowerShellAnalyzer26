@@ -2105,6 +2105,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.ConsoleEntries.Clear();
         runspace.ConsoleTranscript = string.Empty;
         runspace.TranscriptBlocks.Clear();
+        runspace.ConsoleScrollbackOffset = default;
         runspace.SelectedTranscriptBlock = null;
         _activeTranscriptBlocks.Remove(runspace);
     }
@@ -4180,7 +4181,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var block = new ConsoleTranscriptBlockViewModel(promptText, normalizedCommandText);
         runspace.TranscriptBlocks.Add(block);
-        runspace.SelectTranscriptBlock(block);
+        if (!runspace.IsConsoleScrollPaused) runspace.SelectTranscriptBlock(block);
         _activeTranscriptBlocks[runspace] = block;
     }
 
@@ -4206,7 +4207,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             IsExpanded = false
         };
         runspace.TranscriptBlocks.Add(promptBlock);
-        runspace.SelectTranscriptBlock(promptBlock);
+        if (!runspace.IsConsoleScrollPaused) runspace.SelectTranscriptBlock(promptBlock);
     }
 
     private ConsoleTranscriptBlockViewModel GetActiveTranscriptBlock(RunspaceTabViewModel runspace)
@@ -4218,7 +4219,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         block = new ConsoleTranscriptBlockViewModel(runspace.CurrentPromptText, string.Empty);
         runspace.TranscriptBlocks.Add(block);
-        runspace.SelectTranscriptBlock(block);
+        if (!runspace.IsConsoleScrollPaused) runspace.SelectTranscriptBlock(block);
         _activeTranscriptBlocks[runspace] = block;
         return block;
     }

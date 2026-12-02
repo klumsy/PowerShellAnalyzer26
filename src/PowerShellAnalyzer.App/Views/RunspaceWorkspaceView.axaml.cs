@@ -170,7 +170,7 @@ public partial class RunspaceWorkspaceView : UserControl
             _trackedRunspace.PropertyChanged -= OnTrackedRunspacePropertyChanged;
             _trackedRunspace.ProviderChildren.CollectionChanged -= OnProviderChildrenChanged;
             _trackedRunspace.TranscriptBlocks.CollectionChanged -= OnTranscriptBlocksChanged;
-            foreach (var block in _trackedRunspace.TranscriptBlocks)
+            foreach (var block in _subscribedTranscriptBlocks.ToArray())
             {
                 DetachTranscriptBlock(block);
             }
@@ -192,6 +192,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ResetCommandSuggestionPopup();
         DismissCommandSignatureHelp();
         _trackedRunspace = runspace;
+        _restoringConsoleScrollback = null;
 
         if (_trackedRunspace is not null)
         {
@@ -211,7 +212,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ResetHelpArticleScroll(force: true);
         SyncOutputPropertiesLayout();
         SyncHostPrompt(focusNewRequest: false);
-        FollowConsoleOutputToBottom();
+        RestoreConsoleViewport();
     }
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -221,7 +222,12 @@ public partial class RunspaceWorkspaceView : UserControl
             XmlOutlineButton.Flyout?.Hide();
         if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
             _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Console)
+        {
+            _restoringConsoleScrollback = null;
             CloseConsoleFind(restoreFocus: false);
+        }
+        else if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab))
+            RestoreConsoleViewport();
         if (e.PropertyName == nameof(RunspaceTabViewModel.HelpContent)) ResetHelpArticleScroll();
         UpdateResultsFindContext(e.PropertyName);
         if (_resultColumnChooser is { } columns && !IsCurrentColumnChooser(columns))
@@ -364,6 +370,12 @@ public partial class RunspaceWorkspaceView : UserControl
     private void OnTranscriptBlocksChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         OnConsoleFindCorpusChanged(e);
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            foreach (var block in _subscribedTranscriptBlocks.ToArray()) DetachTranscriptBlock(block);
+            if (_trackedRunspace is { } owner)
+                foreach (var block in owner.TranscriptBlocks) AttachTranscriptBlock(block);
+        }
         if (e.OldItems is not null)
         {
             foreach (var item in e.OldItems.OfType<ConsoleTranscriptBlockViewModel>())
@@ -435,10 +447,10 @@ public partial class RunspaceWorkspaceView : UserControl
         return TranscriptHistoryList.IsFocused;
     }
 
-    private async void FollowConsoleOutputToBottom()
+    private async Task FollowConsoleOutputToBottomAsync(RunspaceTabViewModel owner)
     {
-        if (_consoleFindHit is not null) return;
-        if (_trackedRunspace?.TranscriptBlocks.LastOrDefault() is { } latestBlock)
+        if (!CanFollowConsole(owner)) return;
+        if (owner.TranscriptBlocks.LastOrDefault() is { } latestBlock)
         {
             TranscriptHistoryList.ScrollIntoView(latestBlock);
         }
@@ -446,15 +458,21 @@ public partial class RunspaceWorkspaceView : UserControl
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Render);
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
 
-        ApplyTranscriptScrollToBottom();
+        ApplyTranscriptScrollToBottom(owner);
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Render);
-        ApplyTranscriptScrollToBottom();
+        ApplyTranscriptScrollToBottom(owner);
     }
 
-    private void ApplyTranscriptScrollToBottom()
+    private bool CanFollowConsole(RunspaceTabViewModel owner) =>
+        ReferenceEquals(owner, _trackedRunspace) && !owner.IsConsoleScrollPaused &&
+        owner.SelectedWorkspaceTab == RunspaceWorkspaceTab.Console &&
+        TranscriptHistoryList.IsEffectivelyVisible && _consoleFindHit is null &&
+        (owner.SelectedTranscriptBlock is null || ReferenceEquals(owner.SelectedTranscriptBlock, owner.TranscriptBlocks.LastOrDefault()));
+
+    private void ApplyTranscriptScrollToBottom(RunspaceTabViewModel owner)
     {
-        if (_consoleFindHit is not null) return;
+        if (!CanFollowConsole(owner)) return;
         var scrollViewer = FindTranscriptScrollViewer();
         if (scrollViewer is null)
         {
@@ -466,10 +484,21 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTranscriptScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (_consoleFindHit is not null || (e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0) ||
+        if (_trackedRunspace is not { SelectedWorkspaceTab: RunspaceWorkspaceTab.Console } owner ||
             e.Source is not ScrollViewer scroll || !ReferenceEquals(scroll.TemplatedParent, TranscriptHistoryList) ||
-            !TranscriptHistoryList.IsEffectivelyVisible || _trackedRunspace?.SelectedTranscriptBlock is not { } selected ||
-            !ReferenceEquals(selected, _trackedRunspace.TranscriptBlocks.LastOrDefault()))
+            !TranscriptHistoryList.IsEffectivelyVisible || !ReferenceEquals(TranscriptHistoryList.ItemsSource, owner.TranscriptBlocks))
+        {
+            return;
+        }
+
+        if (owner.IsConsoleScrollPaused)
+        {
+            if (_restoringConsoleScrollback is null && e.OffsetDelta != default)
+                owner.ConsoleScrollbackOffset = scroll.Offset;
+            return;
+        }
+
+        if (!CanFollowConsole(owner) || (e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0))
         {
             return;
         }
@@ -494,12 +523,14 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void AttachTranscriptBlock(ConsoleTranscriptBlockViewModel block)
     {
+        if (!_subscribedTranscriptBlocks.Add(block)) return;
         block.PropertyChanged += OnTranscriptBlockPropertyChanged;
         block.Entries.CollectionChanged += OnTranscriptEntriesChanged;
     }
 
     private void DetachTranscriptBlock(ConsoleTranscriptBlockViewModel block)
     {
+        if (!_subscribedTranscriptBlocks.Remove(block)) return;
         block.PropertyChanged -= OnTranscriptBlockPropertyChanged;
         block.Entries.CollectionChanged -= OnTranscriptEntriesChanged;
     }
@@ -527,18 +558,15 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void ScheduleConsoleFollow()
     {
-        _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        if (_consoleFollowQueued || _trackedRunspace is not { IsConsoleScrollPaused: false } owner) return;
+        _consoleFollowQueued = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
         {
-            if (_consoleFindHit is not null) return;
-            if (_trackedRunspace?.SelectedTranscriptBlock is null ||
-                ReferenceEquals(_trackedRunspace.SelectedTranscriptBlock, _trackedRunspace.TranscriptBlocks.LastOrDefault()))
-            {
-                FollowConsoleOutputToBottom();
-            }
+            _consoleFollowQueued = false;
+            if (ReferenceEquals(owner, _trackedRunspace))
+                await FollowConsoleOutputToBottomAsync(owner);
             else
-            {
-                BringSelectedTranscriptBlockIntoView();
-            }
+                ScheduleConsoleFollow();
         }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
@@ -752,17 +780,18 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTranscriptHistorySelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_trackedRunspace is not null)
+        if (_trackedRunspace is { } owner && TranscriptHistoryList.SelectedItem is ConsoleTranscriptBlockViewModel block &&
+            ReferenceEquals(TranscriptHistoryList.ItemsSource, owner.TranscriptBlocks) && owner.TranscriptBlocks.Contains(block))
         {
-            _trackedRunspace.SelectTranscriptBlock(TranscriptHistoryList.SelectedItem as ConsoleTranscriptBlockViewModel);
+            owner.SelectTranscriptBlock(block);
+            BringSelectedTranscriptBlockIntoView();
         }
-
-        BringSelectedTranscriptBlockIntoView();
     }
 
     private void BringSelectedTranscriptBlockIntoView()
     {
-        if (_consoleFindHit is not null || _trackedRunspace?.SelectedTranscriptBlock is null)
+        if (_consoleFindHit is not null || _restoringConsoleScrollback is not null ||
+            _trackedRunspace?.SelectedTranscriptBlock is null)
         {
             return;
         }

@@ -15,10 +15,22 @@ public interface IWorkspacePathPicker
     Task<string?> PickBreakpointSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
     Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf) => Task.FromResult<string?>(null);
     Task<string?> PickChartImageSavePathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
+    Task<string?> PickConsoleTranscriptPathAsync(Window owner) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickConsoleTranscriptPathAsync(Window owner)
+    {
+        using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Console Transcript", SuggestedFileName = "console-transcript.txt",
+            DefaultExtension = "txt", ShowOverwritePrompt = false,
+            FileTypeChoices = [new("Text transcript") { Patterns = ["*.txt"], MimeTypes = ["text/plain"] }]
+        });
+        return GetLocalPath(item);
+    }
+
     public async Task<string?> PickChartImageSavePathAsync(Window owner, string suggestedName)
     {
         using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions

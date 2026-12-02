@@ -23,7 +23,10 @@ internal sealed class SourcePublicationFiles : IDisposable
         return path;
     }
 
-    public static async Task WriteNewAsync(string path, string content, CancellationToken token)
+    public static Task WriteNewAsync(string path, string content, CancellationToken token) =>
+        WriteNewAsync(path, (writer, cancellationToken) => writer.WriteAsync(content.AsMemory(), cancellationToken), token);
+
+    internal static async Task WriteNewAsync(string path, Func<StreamWriter, CancellationToken, Task> write, CancellationToken token)
     {
         var options = new FileStreamOptions
         {
@@ -37,7 +40,7 @@ internal sealed class SourcePublicationFiles : IDisposable
             await using var stream = new FileStream(path, options);
             created = true;
             await using var writer = new StreamWriter(stream, new UTF8Encoding(false));
-            await writer.WriteAsync(content.AsMemory(), token).ConfigureAwait(false);
+            await write(writer, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
         }
         catch

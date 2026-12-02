@@ -550,7 +550,7 @@
           <Border x:Name="ConsoleSurface" Background="#0F141C"
                   BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                   BorderThickness="0,1,0,0">
-            <Grid RowDefinitions="Auto,*">
+            <Grid RowDefinitions="Auto,*,Auto">
               <Border x:Name="ConsoleFindBar" IsVisible="False" Padding="4,3"
                       Background="#182331" BorderBrush="#2A3A4D" BorderThickness="0,0,0,1"
                       AutomationProperties.Name="Find in Console">
@@ -580,11 +580,12 @@
                        BorderThickness="0"
                        Padding="0"
                        Focusable="True"
+                       AutoScrollToSelectedItem="False"
                        ScrollViewer.AllowAutoHide="False"
                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                        ScrollViewer.VerticalScrollBarVisibility="Auto"
                        ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}"
-                       SelectedItem="{Binding SelectedRunspace.SelectedTranscriptBlock}">
+                       SelectedItem="{Binding SelectedRunspace.SelectedTranscriptBlock, Mode=OneWay}">
                 <ListBox.Resources>
                   <x:Double x:Key="ScrollBarSize">12</x:Double>
                 </ListBox.Resources>
@@ -658,6 +659,16 @@
                   </DataTemplate>
                 </ListBox.ItemTemplate>
               </ListBox>
+              <Border Grid.Row="2" IsVisible="{Binding SelectedRunspace.IsConsoleScrollPaused}"
+                      Background="#172334" Padding="6,0,4,0" BorderBrush="#2A3A4D" BorderThickness="0,1,0,0">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <TextBlock Text="Scroll paused. Output is still live." FontSize="11" Foreground="#C6D5E6"
+                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                  <Button x:Name="ResumeConsoleScrollingButton" Grid.Column="1" Content="Follow latest"
+                          Classes="workbench toolbar" FontSize="11" Click="OnResumeConsoleScrollingClick"
+                          AutomationProperties.Name="Resume Console Scrolling"/>
+                </Grid>
+              </Border>
             </Grid>
           </Border>
         </TabItem>
