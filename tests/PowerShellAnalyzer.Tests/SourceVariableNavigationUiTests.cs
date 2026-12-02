@@ -3,7 +3,9 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
+using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
 
@@ -11,6 +13,87 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class SourceVariableNavigationUiTests
 {
+    [AvaloniaFact]
+    public async Task PointerReferencesUseTheVariableInTheClickedExpansionEvenWithAnotherVariableUnderTheCaret()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var draft = shell.ViewModel.SelectedDocument!;
+        const string source = """
+            $unrelated = 7
+            function Show-Route {
+                $options = @{ InputObject = 'North ridge' }
+                "Route: $($options.InputObject)"
+                Write-Output @options
+            }
+            'Literal: ${options}'
+            """;
+        draft.Text = source;
+        var owner = shell.Window;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(owner, "Editor");
+        var view = editor.TextArea.TextView;
+        await UiTestHost.WaitForAsync(() => editor.Text == source && view.VisualLinesValid);
+        Assert.True(editor.TextArea.Focus());
+        editor.CaretOffset = 3;
+        var read = source.LastIndexOf("$options", StringComparison.Ordinal);
+        var action = await OpenActionAsync("Find References");
+        Assert.Equal(3, editor.CaretOffset);
+        Assert.DoesNotContain(view.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Break on Variable Write"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(TopLevel.GetTopLevel(action)!,
+            "editor-interpolated-variable-menu.png", shell.ContentRoot)));
+        ClickAction(action);
+
+        await UiTestHost.WaitForAsync(() => owner.OwnedWindows.OfType<WorkspaceReferencesWindow>().Any());
+        var dialog = Assert.Single(owner.OwnedWindows.OfType<WorkspaceReferencesWindow>());
+        var list = dialog.FindControl<ListBox>("ReferenceList")!;
+        await UiTestHost.WaitForAsync(() => list.Items.Count == 3 && list.IsKeyboardFocusWithin);
+        var uses = list.Items.Cast<WorkspaceReference>().ToArray();
+        Assert.Equal(["Assignment", "Read", "Splat"], uses.Select(row => row.Kind));
+        Assert.Equal(read, uses[1].Offset);
+        Assert.Equal(source, draft.Text);
+        Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        dialog.Close();
+        await UiTestHost.WaitForAsync(() => editor.TextArea.IsFocused && view.ContextMenu is null);
+
+        ClickAction(await OpenActionAsync("Go to Definition"));
+        var definition = source.IndexOf("$options", StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => editor.TextArea.IsFocused && editor.CaretOffset == definition);
+        Assert.True(shell.ViewModel.NavigateSourceBackCommand.CanExecute(null));
+        shell.ViewModel.NavigateSourceBackCommand.Execute(null);
+        await UiTestHost.WaitForAsync(() => editor.CaretOffset == read + 3);
+
+        ClickSource(source.IndexOf("${options}", StringComparison.Ordinal) + 3);
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        Assert.Null(view.ContextMenu);
+
+        async Task<MenuItem> OpenActionAsync(string header)
+        {
+            ClickSource(read + 3);
+            await UiTestHost.WaitForAsync(() => view.ContextMenu is { IsOpen: true } menu &&
+                menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, header) && item.Bounds.Width > 0));
+            return Assert.Single(view.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, header));
+        }
+
+        static void ClickAction(MenuItem item)
+        {
+            var popup = TopLevel.GetTopLevel(item)!;
+            var point = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), popup)!.Value;
+            popup.MouseMove(point);
+            popup.MouseDown(point, MouseButton.Left);
+            popup.MouseUp(point, MouseButton.Left);
+        }
+
+        void ClickSource(int offset)
+        {
+            view.EnsureVisualLines();
+            var location = new TextViewPosition(editor.Document.GetLocation(offset));
+            var point = view.GetVisualPosition(location, VisualYPosition.TextMiddle) - view.ScrollOffset + new Vector(1, 0);
+            var client = view.TranslatePoint(point, owner)!.Value;
+            owner.MouseMove(client);
+            owner.MouseDown(client, MouseButton.Right);
+            owner.MouseUp(client, MouseButton.Right);
+        }
+    }
+
     [AvaloniaFact]
     public async Task KeyboardNavigatesAnUnsavedLocalAndSelectsItsExactSplatFromReferences()
     {

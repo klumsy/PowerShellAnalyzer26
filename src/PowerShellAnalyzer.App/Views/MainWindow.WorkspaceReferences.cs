@@ -11,7 +11,7 @@ public partial class MainWindow
 
     private async void OnFindReferencesClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceReferencesAsync();
 
-    private async Task ShowWorkspaceReferencesAsync()
+    internal async Task ShowWorkspaceReferencesAsync(int? targetOffset = null)
     {
         if (!IsVisible || DataContext is not MainWindowViewModel owner || _isWorkspacePickerOpen)
             return;
@@ -21,7 +21,7 @@ public partial class MainWindow
             return;
         }
         if (DocumentArea.GetActiveEditorHelpSource() is not { } editor ||
-            owner.CreateWorkspaceReferenceSearch(editor.CaretOffset, allowSourceVariable: true) is not { } search)
+            owner.CreateWorkspaceReferenceSearch(targetOffset ?? editor.CaretOffset, allowSourceVariable: true) is not { } search)
         {
             owner.StatusText = "Find References needs an open PowerShell script.";
             return;

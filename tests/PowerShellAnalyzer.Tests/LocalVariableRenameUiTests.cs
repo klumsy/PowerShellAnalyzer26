@@ -74,8 +74,10 @@ public sealed class LocalVariableRenameUiTests
         dialog.Close();
     }
 
-    [AvaloniaFact]
-    public async Task ContextMenuRenamesSavedSourceWithoutWritingAndEditorUndoRestoresIt()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ContextMenuRenamesSavedSourceWithoutWritingAndEditorUndoRestoresIt(bool interpolation)
     {
         var root = WorkspaceReferenceTests.CreateWorkspace();
         var token = TestContext.Current.CancellationToken;
@@ -91,12 +93,34 @@ public sealed class LocalVariableRenameUiTests
             var view = editor.TextArea.TextView;
             await UiTestHost.WaitForAsync(() => editor.Text == Sample && view.VisualLinesValid);
             Assert.True(editor.TextArea.Focus());
-            editor.CaretOffset = Sample.IndexOf("$displayArgs", StringComparison.Ordinal) + 2;
-            owner.KeyPress(Key.Apps, RawInputModifiers.None, PhysicalKey.ContextMenu, "");
-            owner.KeyRelease(Key.Apps, RawInputModifiers.None, PhysicalKey.ContextMenu, "");
+            editor.CaretOffset = interpolation
+                ? Sample.IndexOf("${displayArgs}", StringComparison.Ordinal) + 3
+                : Sample.IndexOf("$displayArgs", StringComparison.Ordinal) + 2;
+            if (interpolation)
+            {
+                owner.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+                owner.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+            }
+            else
+            {
+                bool? pressHandled = null;
+                editor.TextArea.AddHandler(InputElement.KeyDownEvent, (_, args) =>
+                {
+                    if (args.Key == Key.Apps) pressHandled = args.Handled;
+                }, RoutingStrategies.Tunnel, handledEventsToo: true);
+                owner.KeyPress(Key.Apps, RawInputModifiers.None, PhysicalKey.ContextMenu, null);
+                Assert.False(pressHandled);
+                owner.KeyRelease(Key.Apps, RawInputModifiers.None, PhysicalKey.ContextMenu, null);
+            }
             await UiTestHost.WaitForAsync(() => view.ContextMenu is { IsOpen: true } menu &&
                 menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Rename Local Variable...")));
-            var rename = view.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Rename Local Variable..."));
+            var actions = view.ContextMenu!.Items.OfType<MenuItem>().ToArray();
+            if (interpolation)
+            {
+                Assert.Contains(actions, item => Equals(item.Header, "Go to Definition"));
+                Assert.DoesNotContain(actions, item => Equals(item.Header, "Break on Variable Write"));
+            }
+            var rename = Assert.Single(actions, item => Equals(item.Header, "Rename Local Variable..."));
             rename.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             view.ContextMenu?.Close();
 

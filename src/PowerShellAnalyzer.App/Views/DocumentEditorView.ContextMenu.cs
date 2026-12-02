@@ -17,11 +17,13 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class DocumentEditorView
 {
     private int _editorMenuRequest;
+    private bool _editorMenuChordDown;
 
     private void WireEditorMenu()
     {
         Editor.TextArea.ContextRequested += OnEditorContextRequested;
         Editor.TextArea.AddHandler(KeyDownEvent, OnEditorContextKeyDown, RoutingStrategies.Tunnel);
+        Editor.TextArea.AddHandler(KeyUpEvent, OnEditorContextKeyUp, RoutingStrategies.Tunnel);
         Editor.TextArea.AddHandler(PointerPressedEvent, CancelPendingEditorMenu, RoutingStrategies.Tunnel);
     }
 
@@ -44,11 +46,19 @@ public partial class DocumentEditorView
     private void OnEditorContextKeyDown(object? sender, KeyEventArgs e)
     {
         CancelPendingEditorMenu(sender, e);
-        if ((e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
-            (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None))
-        {
-            e.Handled = TryRequestEditorMenu(Editor.CaretOffset, pointer: null);
-        }
+        if (e.Key != Key.F10) return;
+        // The Menu key uses Avalonia's ContextRequested on release. Shift+F10 must
+        // use the modifiers on press, since Shift can be released first.
+        _editorMenuChordDown = e.KeyModifiers == KeyModifiers.Shift &&
+            TryRequestEditorMenu(Editor.CaretOffset, pointer: null);
+        e.Handled = _editorMenuChordDown;
+    }
+
+    private void OnEditorContextKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F10 || !_editorMenuChordDown) return;
+        _editorMenuChordDown = false;
+        e.Handled = true;
     }
 
     private bool TryRequestEditorMenu(int offset, Point? pointer)
@@ -65,6 +75,8 @@ public partial class DocumentEditorView
 
         var text = Editor.Text;
         var version = Editor.Document.Version;
+        var sourcePathRevision = document.SourcePathRevision;
+        var source = new WorkspaceSource(document.SourcePath, document.Title, text, null);
         var caret = Editor.CaretOffset;
         var selectionStart = Editor.SelectionStart;
         var selectionLength = Editor.SelectionLength;
@@ -74,24 +86,31 @@ public partial class DocumentEditorView
         var canResolveCommands = !runspace.IsBusy && !runspace.IsDebuggerStopped;
         var scrollOffset = textView.ScrollOffset;
         var focused = topLevel.FocusManager?.GetFocusedElement();
-        var anchor = pointer ??
-            (textView.GetVisualPosition(Editor.TextArea.Caret.Position, VisualYPosition.TextBottom) - scrollOffset);
         _ = ResolveAndOpenAsync();
         return true;
 
         async Task ResolveAndOpenAsync()
         {
             var target = await Task.Run(() => EditorBreakpointTarget.Resolve(text, offset, atCaret: pointer is null));
-            var parameter = canResolveCommands && target is null
+            // A variable inside an expandable string is a language action target
+            // even when it is not eligible for the breakpoint menu item.
+            var variable = target?.Kind != BreakpointKind.Command
+                ? await PowerShellScriptParseService.GetSourceVariableNavigationAsync(source, offset)
+                : null;
+            var hasVariableActions = target?.Kind == BreakpointKind.Variable || variable?.Definition is not null;
+            var parameter = canResolveCommands && target is null && variable is not { IsVariable: true }
                 ? await PowerShellScriptParseService.GetSourceParameterUseAsync(text, offset) : null;
             if (request != _editorMenuRequest || !ReferenceEquals(version, Editor.Document.Version) ||
                 !ReferenceEquals(topLevel, TopLevel.GetTopLevel(this)) || !IsEffectivelyVisible || !IsCurrentContext() ||
                 !ReferenceEquals(focused, topLevel.FocusManager?.GetFocusedElement()) || caret != Editor.CaretOffset ||
-                scrollOffset != textView.ScrollOffset || HasExistingContextActions())
+                selectionStart != Editor.SelectionStart || selectionLength != Editor.SelectionLength ||
+                pointer is not null && scrollOffset != textView.ScrollOffset || HasExistingContextActions())
             {
                 return;
             }
 
+            var anchor = pointer ??
+                (textView.GetVisualPosition(Editor.TextArea.Caret.Position, VisualYPosition.TextBottom) - textView.ScrollOffset);
             var menu = new ContextMenu
             {
                 Placement = PlacementMode.AnchorAndGravity,
@@ -161,7 +180,7 @@ public partial class DocumentEditorView
                 };
                 menu.Items.Add(item);
             }
-            if (target?.Kind == BreakpointKind.Variable ||
+            if (hasVariableActions ||
                 (target?.Kind == BreakpointKind.Command || parameter is not null) &&
                 runspace is { IsBusy: false, IsDebuggerStopped: false })
             {
@@ -172,19 +191,32 @@ public partial class DocumentEditorView
                 };
                 definition.Click += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
-                    if (IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) && Editor.CaretOffset == caret)
+                    if (CanUseTarget())
                     {
                         _ = GoToDefinitionAsync(offset);
                     }
                 }, DispatcherPriority.Input);
                 menu.Items.Add(definition);
             }
-            if (target?.Kind == BreakpointKind.Variable)
+            if (variable?.Definition is not null)
+            {
+                var references = new MenuItem
+                {
+                    Header = "Find References",
+                    InputGesture = new KeyGesture(Key.F12, KeyModifiers.Shift)
+                };
+                references.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (CanUseTarget()) _ = window.ShowWorkspaceReferencesAsync(offset);
+                }, DispatcherPriority.Input);
+                menu.Items.Add(references);
+            }
+            if (hasVariableActions)
             {
                 var rename = new MenuItem { Header = "Rename Local Variable..." };
                 rename.Click += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
-                    if (IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) && Editor.CaretOffset == caret)
+                    if (CanUseTarget())
                         _ = window.ShowLocalVariableRenameAsync(offset);
                 }, DispatcherPriority.Input);
                 menu.Items.Add(rename);
@@ -220,7 +252,10 @@ public partial class DocumentEditorView
         }
 
         bool IsCurrentContext() => ReferenceEquals(DataContext, document) &&
-            ReferenceEquals(document, owner.SelectedDocument) && ReferenceEquals(runspace, owner.SelectedRunspace);
+            ReferenceEquals(document, owner.SelectedDocument) && ReferenceEquals(runspace, owner.SelectedRunspace) &&
+            sourcePathRevision == document.SourcePathRevision;
+
+        bool CanUseTarget() => IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) && Editor.CaretOffset == caret;
 
         bool CanAddWatch(MainWindowViewModel.EditorWatchTarget target) => IsCurrentContext() &&
             ReferenceEquals(version, Editor.Document.Version) && owner.IsCurrentEditorWatch(target) &&
