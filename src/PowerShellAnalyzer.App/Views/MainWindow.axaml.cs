@@ -31,6 +31,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     private double _preferredInspectorWidth = DefaultInspectorWidth;
     private readonly GridLength _defaultRunspaceHeight;
     private readonly GridLength _defaultEditorHeight;
+    private readonly double _minimumRunspaceHeight;
+    private readonly double _minimumEditorHeight;
 
     public MainWindow() : this(null)
     {
@@ -44,6 +46,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         UpdateToolbarDensity(Width);
         _defaultRunspaceHeight = CenterWorkbenchGrid.RowDefinitions[0].Height;
         _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
+        _minimumRunspaceHeight = CenterWorkbenchGrid.RowDefinitions[0].MinHeight;
+        _minimumEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].MinHeight;
+        ConfigureCenterLayout();
         Opened += OnOpened;
         Closed += OnClosed;
         Activated += (_, _) => SetCurrentValue(ToolTip.ServiceEnabledProperty, true);
@@ -493,6 +498,19 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnSearchShortcutKeyDown(object? sender, KeyEventArgs e)
     {
+        if (TryHandleCenterLayoutShortcut(e))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key is Key.Oem5 or Key.OemBackslash &&
+            e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt))
+        {
+            e.Handled = DocumentArea.SetEditorSplit(!DocumentArea.IsEditorSplit, focusEditor: true);
+            return;
+        }
+
         if (e.Key == Key.R && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt))
         {
             e.Handled = true;
@@ -659,6 +677,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
 
         viewModel.ShowDocumentMap = false;
+        SetCenterLayout(CenterLayout.Balanced);
+        DocumentArea.SetEditorSplit(false);
         viewModel.IsFileExplorerVisible = true;
         viewModel.IsPropertyPaneVisible = true;
         _preferredSidebarWidth = DefaultSidebarWidth;
@@ -672,6 +692,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CenterWorkbenchGrid.RowDefinitions[0].Height = _defaultRunspaceHeight;
         CenterWorkbenchGrid.RowDefinitions[2].Height = _defaultEditorHeight;
     }
+
+    private void OnSplitEditorClick(object? sender, RoutedEventArgs e) =>
+        DocumentArea.SetEditorSplit(!DocumentArea.IsEditorSplit, focusEditor: true);
 
     private void OnResetLayoutToolbarButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {

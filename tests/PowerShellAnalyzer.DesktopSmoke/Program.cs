@@ -259,6 +259,31 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             Peer<IInvokeProvider>(FindByName<Button>(summary, "SummaryClose")).Invoke();
             await WaitUntilAsync(() => !summary.IsVisible);
 
+            Stage("Split the source editor and restore the native workbench layout");
+            editor.CaretOffset = 0;
+            var toggleEditorSplit = Peer<IInvokeProvider>(FindByName<Button>(window, "DocumentSplitButton"));
+            toggleEditorSplit.Invoke();
+            await WaitUntilAsync(() => EditorPanes().Length == 2 && EditorPanes()[1].TextArea.IsFocused);
+            var secondEditor = EditorPanes()[1];
+            secondEditor.CaretOffset = source.IndexOf("[pscustomobject]", StringComparison.Ordinal);
+            if (!ReferenceEquals(editor.Document, secondEditor.Document) || editor.CaretOffset != 0 || document.CaretLine != 3)
+                throw new InvalidOperationException("The second native pane does not share the buffer or own its caret.");
+            await CaptureAsync(window, "native-editor-split.png");
+            var center = window.FindControl<Grid>("CenterWorkbenchGrid")!;
+            var runspacePane = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var editorPane = window.FindControl<DocumentAreaView>("DocumentArea")!;
+            var preferredHeight = center.RowDefinitions[2].Height;
+            var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            Press(secondEditor.TextArea, Key.Down, PhysicalKey.ArrowDown, modifier | KeyModifiers.Alt);
+            await WaitUntilAsync(() => !runspacePane.IsEffectivelyVisible && Math.Abs(editorPane.Bounds.Height - center.Bounds.Height) < 1);
+            Press(secondEditor.TextArea, Key.P, PhysicalKey.P, modifier);
+            await WaitUntilAsync(() => runspacePane.IsEffectivelyVisible && input.IsFocused);
+            if (center.RowDefinitions[2].Height != preferredHeight || EditorPanes().Length != 2)
+                throw new InvalidOperationException("Restoring both panes changed the editor split or preferred height.");
+            toggleEditorSplit.Invoke();
+            await WaitUntilAsync(() => EditorPanes().Length == 1);
+            _report["EditorLayout"] = new { SharedBuffer = true, IndependentCaret = true, RestoredHeight = true };
+
             Stage("Render HTML and replace it in the native WebView");
             await VerifyHtmlAsync(runspace, "North relay 42");
             await VerifyHtmlAsync(runspace, "Updated relay 43");
@@ -287,6 +312,9 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             _report["Status"] = "Passed";
             Stage("Complete");
             return 0;
+
+            TextEditor[] EditorPanes() => window.GetVisualDescendants().OfType<TextEditor>()
+                .Where(control => control.Name == "Editor" && control.IsEffectivelyVisible).ToArray();
 
             bool IsStoppedAt(int line) => runspace.IsDebuggerStopped && runspace.SelectedCallStackFrame?.FrameInfo is { } frame &&
                 frame.Line == line && frame.ScriptPath == path && document.CurrentExecutionLine == line;

@@ -156,6 +156,14 @@
                 <MenuItem Header="Reset Layout" Click="OnResetLayoutMenuItemClick"/>
                 <MenuItem Header="Exit"/>
             </MenuItem>
+            <MenuItem Header="_View">
+                <MenuItem x:Name="CenterShowBothMenuItem" Header="Show Editor and Runspace" ToggleType="Radio" IsChecked="True"
+                          Click="OnShowBothCenterPanes"/>
+                <MenuItem x:Name="CenterMaximizeRunspaceMenuItem" Header="Maximize Runspace" ToggleType="Radio"
+                          InputGesture="Ctrl+Alt+Up" Click="OnMaximizeRunspacePane"/>
+                <MenuItem x:Name="CenterMaximizeEditorMenuItem" Header="Maximize Editor" ToggleType="Radio"
+                          InputGesture="Ctrl+Alt+Down" Click="OnMaximizeEditorPane"/>
+            </MenuItem>
             <MenuItem x:Name="RunMenu" Header="_Run" SubmenuOpened="OnRunMenuOpened">
                 <MenuItem Header="Run Command" Command="{Binding RunCommandCommand}"/>
                 <MenuItem x:Name="CommandHistoryMenuItem" Header="Command History..." Click="OnCommandHistoryClick"
@@ -183,6 +191,8 @@
                 <MenuItem Header="Copy" Click="OnCopyMenuItemClick" InputGesture="Ctrl+C"/>
                 <MenuItem Header="Paste" Click="OnPasteMenuItemClick" InputGesture="Ctrl+V"/>
                 <MenuItem Header="Select All" Click="OnSelectAllMenuItemClick" InputGesture="Ctrl+A"/>
+                <MenuItem x:Name="SplitEditorMenuItem" Header="Split Editor / Close Split" Click="OnSplitEditorClick"
+                          InputGesture="Ctrl+Alt+Oem5" IsEnabled="{Binding !!SelectedDocument}"/>
                 <Separator/>
                 <MenuItem Header="Indent Selection" Click="OnIndentMenuItemClick" InputGesture="Tab"/>
                 <MenuItem Header="Outdent Selection" Click="OnOutdentMenuItemClick" InputGesture="Shift+Tab"/>

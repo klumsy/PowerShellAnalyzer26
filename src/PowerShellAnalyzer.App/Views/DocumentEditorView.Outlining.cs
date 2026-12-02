@@ -1,4 +1,5 @@
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Folding;
 using PowerShellAnalyzer.App.ViewModels;
@@ -27,7 +28,7 @@ public partial class DocumentEditorView
         }
     }
 
-    private void ResetOutline()
+    internal void ResetOutline()
     {
         _foldingManager?.Clear();
         _unresolvedCollapses.Clear();
@@ -36,7 +37,7 @@ public partial class DocumentEditorView
 
     private void StashOutlineViewState()
     {
-        if (!_restoreOutlineViewState && _foldingManager is { } manager &&
+        if (!IsSecondaryPane && !_restoreOutlineViewState && _foldingManager is { } manager &&
             _attachedDocument is { } document && Editor.Text == document.Text)
         {
             var collapsed = manager.AllFoldings.Where(static section => section.IsFolded)
@@ -207,8 +208,9 @@ public partial class DocumentEditorView
 
     private void RevealDebuggerCaret()
     {
-        if (_attachedDocument is { } document && Editor.Text == document.Text)
+        if (IsActivePane && _attachedDocument is { } document && Editor.Text == document.Text)
         {
+            this.FindAncestorOfType<DocumentAreaView>()?.RequestEditorSurface();
             RevealOffset(document.CaretOffset);
         }
     }

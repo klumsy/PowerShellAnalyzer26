@@ -1,4 +1,5 @@
 using Avalonia.Collections;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -16,9 +17,13 @@ public partial class DocumentAreaView : UserControl
     private Grid? _tabStrip;
     private ScrollViewer? _tabViewport;
     private Button? _tabOverflow;
+    private Button? _splitButton;
     private bool _tabRevealQueued;
 
     internal event Func<DocumentTabViewModel, Task>? CompareWithDiskRequested;
+    internal event Action? RevealEditorRequested;
+
+    internal void RequestEditorSurface() => RevealEditorRequested?.Invoke();
 
     public DocumentAreaView()
     {
@@ -44,6 +49,8 @@ public partial class DocumentAreaView : UserControl
         _tabStrip = e.NameScope.Get<Grid>("DocumentTabStrip");
         _tabViewport = e.NameScope.Get<ScrollViewer>("DocumentTabViewport");
         _tabOverflow = e.NameScope.Get<Button>("DocumentTabOverflow");
+        _splitButton = e.NameScope.Get<Button>("DocumentSplitButton");
+        UpdateSplitButton();
         // MenuFlyout's presenter retains the backing list it first sees.
         var items = new AvaloniaList<MenuItem> { ResetBehavior = ResetBehavior.Remove };
         var flyout = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight, ItemsSource = items };
@@ -79,7 +86,7 @@ public partial class DocumentAreaView : UserControl
             }
 
             // Compare with the whole strip so the overflow button cannot keep itself visible.
-            var needsOverflow = _tabViewport.Extent.Width > _tabStrip.Bounds.Width + 0.01;
+            var needsOverflow = _tabViewport.Extent.Width > _tabStrip.Bounds.Width - (_splitButton?.Bounds.Width ?? 0) + 0.01;
             if (_tabOverflow.IsVisible != needsOverflow)
             {
                 _tabOverflow.IsVisible = needsOverflow;
@@ -184,6 +191,7 @@ public partial class DocumentAreaView : UserControl
 
     public bool FocusActiveEditor()
     {
+        RequestEditorSurface();
         var editorView = GetActiveEditorView();
         return editorView?.FocusEditor() == true;
     }
@@ -198,12 +206,16 @@ public partial class DocumentAreaView : UserControl
     internal Task RunActiveSelectionAsync(MainWindowViewModel owner) =>
         GetActiveEditorView()?.RunSelectionAsync(owner) ?? Task.CompletedTask;
 
-    internal bool RevealProblem(WorkspaceProblemsViewModel.ProblemNavigation problem) =>
-        GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, problem.Document) &&
-        editor.NavigateToParseIssue(problem.Issue, focusEditor: true);
+    internal bool RevealProblem(WorkspaceProblemsViewModel.ProblemNavigation problem)
+    {
+        RequestEditorSurface();
+        return GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, problem.Document) &&
+            editor.NavigateToParseIssue(problem.Issue, focusEditor: true);
+    }
 
     internal void FocusActiveSearchMatch(DocumentTabViewModel document, int offset, int length)
     {
+        RequestEditorSurface();
         if (GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
         {
             editor.FocusSearchMatch(offset, length);
@@ -214,7 +226,9 @@ public partial class DocumentAreaView : UserControl
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (isCurrent() && GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
+            if (!isCurrent()) return;
+            RequestEditorSurface();
+            if (GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
             {
                 editor.FocusSourceLocation(offset);
             }
@@ -259,7 +273,7 @@ public partial class DocumentAreaView : UserControl
             ? editor.InsertFunctionHelpAsync()
             : Task.CompletedTask;
 
-    public void ShowFindInActiveEditor() => GetActiveEditorView()?.ShowFindBar(withReplace: false);
+    public void ShowFindInActiveEditor() => ShowSearchBar(withReplace: false);
 
     internal bool NavigateFindInActiveEditor(bool forward)
     {
@@ -272,9 +286,19 @@ public partial class DocumentAreaView : UserControl
         return true;
     }
 
-    public void ShowReplaceInActiveEditor() => GetActiveEditorView()?.ShowFindBar(withReplace: true);
+    public void ShowReplaceInActiveEditor() => ShowSearchBar(withReplace: true);
 
-    public void ShowGotoLineInActiveEditor() => GetActiveEditorView()?.ShowGotoLineBar();
+    private void ShowSearchBar(bool withReplace)
+    {
+        RequestEditorSurface();
+        GetActiveEditorView()?.ShowFindBar(withReplace);
+    }
+
+    public void ShowGotoLineInActiveEditor()
+    {
+        RequestEditorSurface();
+        GetActiveEditorView()?.ShowGotoLineBar();
+    }
 
     internal Task GoToActiveEditorDefinitionAsync() => GetActiveEditorView()?.GoToDefinitionAtCaretAsync() ?? Task.CompletedTask;
 
@@ -304,9 +328,34 @@ public partial class DocumentAreaView : UserControl
     internal DocumentEditorView? GetActiveEditorView()
     {
         var selectedDocument = (DataContext as MainWindowViewModel)?.SelectedDocument;
-        return this.GetVisualDescendants()
-            .OfType<DocumentEditorView>()
-            .FirstOrDefault(view => ReferenceEquals(view.DataContext, selectedDocument))
-            ?? this.GetVisualDescendants().OfType<DocumentEditorView>().FirstOrDefault();
+        var editor = GetEditorSplitHost()?.ActiveEditor;
+        return editor is not null && ReferenceEquals(editor.DataContext, selectedDocument) ? editor : null;
+    }
+
+    internal bool IsEditorSplit { get; private set; }
+
+    internal bool SetEditorSplit(bool enabled, bool focusEditor = false)
+    {
+        if (focusEditor) RequestEditorSurface();
+        var host = GetEditorSplitHost();
+        if (enabled && host is null) return false;
+        IsEditorSplit = enabled;
+        host?.SetSplit(enabled, focusEditor);
+        UpdateSplitButton();
+        return true;
+    }
+
+    private DocumentEditorSplitView? GetEditorSplitHost() => this.GetVisualDescendants()
+        .OfType<DocumentEditorSplitView>().FirstOrDefault(view => view.IsEffectivelyVisible);
+
+    private void OnDocumentSplitClick(object? sender, RoutedEventArgs e) =>
+        SetEditorSplit(!IsEditorSplit, focusEditor: true);
+
+    private void UpdateSplitButton()
+    {
+        if (_splitButton is not { } button) return;
+        var label = IsEditorSplit ? "Close Second Editor Pane" : "Split Editor";
+        AutomationProperties.SetName(button, label);
+        ToolTip.SetTip(button, $"{label} (Cmd/Ctrl+Alt+Backslash)");
     }
 }

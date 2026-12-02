@@ -388,8 +388,11 @@ public partial class RunspaceWorkspaceView : UserControl
         ScheduleConsoleFollow();
     }
 
+    internal event Action? RevealRunspaceRequested;
+
     public bool FocusCommandEntry()
     {
+        RevealRunspaceRequested?.Invoke();
         CommandBox.Focus();
         return CommandBox.IsFocused;
     }
@@ -424,6 +427,8 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             return false;
         }
+
+        RevealRunspaceRequested?.Invoke();
 
         if (latest)
         {

@@ -16,8 +16,8 @@
         <TabControl.Template>
           <ControlTemplate>
             <Grid RowDefinitions="Auto,*">
-              <Grid x:Name="DocumentTabStrip" ColumnDefinitions="*,Auto" Background="#101620">
-                <Border x:Name="DocumentTabDivider" Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom"
+              <Grid x:Name="DocumentTabStrip" ColumnDefinitions="*,Auto,Auto" Background="#101620">
+                <Border x:Name="DocumentTabDivider" Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom"
                         Background="#2A3446" IsHitTestVisible="False"/>
                 <ScrollViewer x:Name="DocumentTabViewport" Focusable="False" ClipToBounds="True"
                               HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
@@ -27,6 +27,13 @@
                         Padding="0" Width="24" VerticalAlignment="Center" IsVisible="False"
                         HorizontalContentAlignment="Center" Content="…"
                         AutomationProperties.Name="Open documents" ToolTip.Tip="Open documents"/>
+                <Button x:Name="DocumentSplitButton" Grid.Column="2" Classes="workbench icon"
+                        Padding="0" Width="26" Height="22" MinHeight="22" VerticalAlignment="Center"
+                        AutomationProperties.Name="Split Editor" ToolTip.Tip="Split Editor (Cmd/Ctrl+Alt+Backslash)"
+                        Click="OnDocumentSplitClick">
+                  <PathIcon Width="13" Height="13"
+                            Data="M1,2 H15 V14 H1 Z M2.5,3.5 V12.5 H7.25 V3.5 Z M8.75,3.5 V12.5 H13.5 V3.5 Z"/>
+                </Button>
               </Grid>
               <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ClipToBounds="True"
                                 Margin="{TemplateBinding Padding}"
@@ -90,8 +97,7 @@
         </TabControl.ItemTemplate>
         <TabControl.ContentTemplate>
           <DataTemplate x:DataType="vm:DocumentTabViewModel">
-            <views:DocumentEditorView HorizontalAlignment="Stretch"
-                                      VerticalAlignment="Stretch"/>
+            <views:DocumentEditorSplitView/>
           </DataTemplate>
         </TabControl.ContentTemplate>
       </TabControl>

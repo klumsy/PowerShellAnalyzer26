@@ -152,7 +152,7 @@ public partial class DocumentEditorView : UserControl
         Editor.TextArea.KeyDown += OnEditorKeyDown;
     }
 
-    private void SyncFromViewModel()
+    private void SyncFromViewModel(bool restoreCaret = true)
     {
         if (DataContext is not DocumentTabViewModel document)
         {
@@ -163,14 +163,16 @@ public partial class DocumentEditorView : UserControl
 
         try
         {
-            if (!string.Equals(Editor.Text, document.Text, StringComparison.Ordinal))
+            if (!IsSecondaryPane && !string.Equals(Editor.Text, document.Text, StringComparison.Ordinal))
             {
                 ResetOutline();
+                SplitHost?.ResetSecondaryOutline();
                 Editor.Text = document.Text;
             }
 
-            Editor.CaretOffset = Math.Clamp(document.CaretOffset, 0, Editor.Document.TextLength);
-            UpdateDocumentCaretFromEditor(document);
+            if (restoreCaret)
+                Editor.CaretOffset = Math.Clamp(document.CaretOffset, 0, Editor.Document.TextLength);
+            if (IsActivePane) UpdateDocumentCaretFromEditor(document);
         }
         finally
         {
@@ -236,6 +238,12 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
+        if (e.PropertyName == nameof(DocumentTabViewModel.CaretSummary) && IsActivePane && sender is DocumentTabViewModel activeDocument)
+        {
+            EditorCaretStatus.Text = activeDocument.CaretSummary;
+            return;
+        }
+
         if (_syncingFromViewModel || _syncingFromEditor || sender is not DocumentTabViewModel document)
         {
             return;
@@ -254,7 +262,15 @@ public partial class DocumentEditorView : UserControl
             return;
         }
 
-        if (e.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.CaretOffset))
+        if (e.PropertyName == nameof(DocumentTabViewModel.Text))
+        {
+            // An edit to the shared buffer has already reached both views.
+            if (!IsSecondaryPane && Editor.Text != document.Text)
+                SyncFromViewModel(restoreCaret: IsActivePane);
+            UpdateActiveParseIssueFromCaret();
+        }
+
+        if (e.PropertyName == nameof(DocumentTabViewModel.CaretOffset) && IsActivePane)
         {
             SyncFromViewModel();
             if (document.CaretLine > 0 && document.CaretColumn > 0)
@@ -280,7 +296,10 @@ public partial class DocumentEditorView : UserControl
 
     private void UpdateCaretMarkerDescription()
     {
-        var number = Editor.TextArea.Caret.Line;
+        var caret = Editor.TextArea.Caret;
+        var number = caret.Line;
+        EditorCaretStatus.Text = IsActivePane && DataContext is DocumentTabViewModel document
+            ? document.CaretSummary : $"Ln {number}, Col {caret.Column}";
         var view = Editor.TextArea.TextView;
         var description = view.VisualLinesValid && view.GetVisualLine(number) is { } visualLine
             ? _markerMargin.DescribeLines(visualLine.FirstDocumentLine.LineNumber, visualLine.LastDocumentLine.LineNumber)
@@ -505,7 +524,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorDocumentChanging(object? sender, DocumentChangeEventArgs edit)
     {
-        if (!_syncingFromViewModel)
+        if (!_syncingFromViewModel && !IsSecondaryPane)
         {
             _sourceEdits.Add(new SourceTextEdit(edit.Offset, edit.RemovedText.Text, edit.InsertedText.Text));
         }
@@ -519,7 +538,7 @@ public partial class DocumentEditorView : UserControl
         DismissCompletion();
         OnSignatureInputChanged();
         DismissDataTip();
-        if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
+        if (_syncingFromViewModel || IsSecondaryPane || DataContext is not DocumentTabViewModel document)
         {
             _sourceEdits.Clear();
             return;
@@ -530,7 +549,7 @@ public partial class DocumentEditorView : UserControl
         _syncingFromEditor = true;
         try
         {
-            UpdateDocumentCaretFromEditor(document);
+            if (IsActivePane) UpdateDocumentCaretFromEditor(document);
             document.SetEditorText(Editor.Text, edits);
         }
         finally
@@ -549,7 +568,7 @@ public partial class DocumentEditorView : UserControl
         CancelAliasExpansion();
         DismissCompletion();
         OnSignatureInputChanged();
-        if (_syncingFromViewModel || DataContext is not DocumentTabViewModel document)
+        if (_syncingFromViewModel || SplitHost?.IsSyncingBuffer == true || !IsActivePane || DataContext is not DocumentTabViewModel document)
         {
             return;
         }
@@ -1192,7 +1211,7 @@ public partial class DocumentEditorView : UserControl
 
     private void UpdateActiveParseIssueFromCaret()
     {
-        if (DataContext is not DocumentTabViewModel document || Editor.Document is null)
+        if (!IsActivePane || DataContext is not DocumentTabViewModel document || Editor.Document is null)
         {
             return;
         }

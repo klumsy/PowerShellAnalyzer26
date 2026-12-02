@@ -178,7 +178,7 @@
           <PathIcon Width="11" Height="10" Data="M1,3 L5.5,8 10,3 8.7,1.8 5.5,5.3 2.3,1.8 Z"/>
         </Button>
         <TextBlock Grid.Column="5" x:Name="EditorCaretStatus"
-                   Text="{Binding CaretSummary}"
+                   Text="Ln 1, Col 1"
                    VerticalAlignment="Center"
                    FontSize="10.5"
                    Foreground="#94A3B8"/>

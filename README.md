@@ -17,6 +17,8 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 ## What you can do with it
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, [linked-field snippets](docs/snippets.md), and a file explorer. Fold multiline blocks, hashtables, and numbered regions.
+- Choose **Edit > Split Editor** or the split icon next to the document tabs to work in two parts of the same draft. Drag the divider to resize. Each pane has its own scroll position and caret, while text, undo, breakpoints, and saving are shared. Run Selection and Debug Selection use the active pane.
+- Use **View > Maximize Editor** or **Maximize Runspace** to give that pane the full center area. **Show Editor and Runspace** restores the previous divider. A PowerShell input prompt automatically brings the runspace back into view.
 - Open **Search > Document Outline** (`Cmd/Ctrl+Shift+U`) to navigate regions, functions, types, and methods in the current draft. The sidebar tracks the caret's scope. Enter or double-click reveals the declaration, and Back returns to the starting point.
 - Open **Run > Command History** (`Cmd/Ctrl+Alt+R`) to search submitted commands in the selected runspace, including the Debug Console. Recall puts the exact command in the input without running it. Press Down past the newest entry to return to the unfinished draft.
 - Use **Run > Build Script from History** to turn selected Console commands into an untitled PowerShell draft. Review the commands in their original order. Debug Console entries, prompts, and output aren't included. The app neither runs the draft nor writes a script file.

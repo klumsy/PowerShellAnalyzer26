@@ -37,6 +37,7 @@ public partial class RunspaceWorkspaceView
         _hostPromptFocusOrigin = null;
         _displayedHostPrompt = prompt;
         RunspaceHostPrompt.ShowPrompt(prompt);
+        if (prompt is not null) RevealRunspaceRequested?.Invoke();
 
         if (prompt is not null && focusNewRequest)
         {
