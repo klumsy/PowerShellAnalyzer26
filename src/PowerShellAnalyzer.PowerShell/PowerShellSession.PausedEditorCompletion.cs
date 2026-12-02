@@ -5,6 +5,112 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
+    public async Task<IReadOnlyList<CompletionItem>> CompletePausedCallerAsync(DebugStopInfo stop,
+        DebugCallStackFrameInfo frame, string text, int caretOffset, string? sourcePath = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if ((uint)caretOffset > (uint)text.Length)
+        {
+            return [];
+        }
+
+        long revision;
+        lock (_debugSync)
+        {
+            if (!HasCallerScopeLocked())
+            {
+                return [];
+            }
+            revision = _pausedSignatureRevision;
+        }
+
+        var draft = await Task.Run(() =>
+        {
+            if (sourcePath is null)
+            {
+                var syntax = CommandSignatureContext.ParseWithoutDiscovery(text);
+                var key = PausedIndexKeySlice.TryCreateConsoleSlot(text, caretOffset);
+                return (Key: key, Member: key is null && syntax is not null
+                    ? PausedEditorMemberSlice.TryCreateDraftSlot(text, caretOffset, syntax) : null, Variables: syntax);
+            }
+
+            if (frame.DataTips?.SourceText is not { } frozen ||
+                PausedEditorMemberSlice.ParseFrozenSource(frozen) is not { } source)
+            {
+                return default;
+            }
+            var overlayKey = PausedIndexKeySlice.TryCreateOverlay(source, frozen, text, caretOffset, frame.Line, frame.Column);
+            return (overlayKey, overlayKey is null
+                ? PausedEditorMemberSlice.TryCreateOverlay(frozen, text, caretOffset, frame.Line, frame.Column, source) : null, null);
+        }, cancellationToken).ConfigureAwait(false);
+        if (draft is (null, null, null))
+        {
+            return [];
+        }
+
+        Task<IReadOnlyList<CompletionItem>>? request;
+        lock (_debugSync)
+        {
+            if (!IsCurrentLocked())
+            {
+                return [];
+            }
+            revision = ++_pausedSignatureRevision;
+            request = TryQueueDebuggerOperation<IReadOnlyList<CompletionItem>>(
+                CompleteAtStop, cancellationToken, expectedStopId: stop.StopId, onRetired: static () => []);
+        }
+        if (request is null)
+        {
+            return [];
+        }
+
+        var items = await request.ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return IsCurrent() ? items : [];
+
+        bool HasCallerScopeLocked() =>
+            !_disposed && stop is { StopId: > 0, IsAttachedRunspace: false, WasOwnedScriptBreakpoint: false } &&
+            _attachedStopDebugger is null && IsCompletionStopCurrentLocked(stop) &&
+            frame.Index > stop.ActiveFrameIndex && frame.HasVerifiedLocalScope && !frame.IsHostInfrastructure &&
+            ReferenceEquals(_currentDebugStopInfo?.CallStack.ElementAtOrDefault(frame.Index), frame) &&
+            (sourcePath is null || Path.IsPathFullyQualified(sourcePath) && SameCursorSourcePath(frame.ScriptPath, sourcePath));
+
+        bool IsCurrentLocked() => revision == _pausedSignatureRevision && HasCallerScopeLocked();
+
+        bool IsCurrent()
+        {
+            lock (_debugSync)
+            {
+                return IsCurrentLocked();
+            }
+        }
+
+        IReadOnlyList<CompletionItem> CompleteAtStop()
+        {
+            if (!IsCurrent() || _runspace.Debugger.GetCallStack().ElementAtOrDefault(frame.Index) is not { } nativeFrame ||
+                RunWithoutBreakpoints(() => GetVerifiedDebuggerScope(frame.Index + 1, nativeFrame)) is not { } scope)
+            {
+                return [];
+            }
+
+            if (draft.Key is { } key)
+            {
+                return key.Receiver is { } receiver && TryReadStoredCompletionReceiver(scope, receiver.Name, receiver.Accesses, out var value)
+                    ? ProjectStoredIndexKeys(key, value, cancellationToken) : [];
+            }
+
+            if (draft.Member is { } member)
+            {
+                return member.ReceiverName is { } name && TryReadStoredCompletionReceiver(scope, name, member.ReceiverAccesses, out var value) &&
+                    value is not null && IsCurrent()
+                    ? CompleteStoredMember(text, caretOffset, member, value, cancellationToken) : [];
+            }
+
+            return draft.Variables is { } syntax ? CompleteStoredVariable(text, syntax, scope, caretOffset) : [];
+        }
+    }
+
     public async Task<IReadOnlyList<CompletionItem>> CompletePausedEditorAsync(DebugStopInfo stop, string sourcePath,
         string editorText, int caretOffset, CancellationToken cancellationToken = default)
     {
@@ -119,6 +225,11 @@ public sealed partial class PowerShellSession
             return [];
         }
 
+        return ProjectStoredIndexKeys(key, value, token);
+    }
+
+    private static IReadOnlyList<CompletionItem> ProjectStoredIndexKeys(PausedIndexKeySlice key, object? value, CancellationToken token)
+    {
         var rows = new List<CompletionItem>();
         foreach (var name in KnownStringDictionary.CaptureStoredKeys(value is PSObject wrapped ? wrapped.BaseObject : value))
         {

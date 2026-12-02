@@ -6,6 +6,7 @@ function Invoke-PausedCompletionLeaf($kind) {
 
 function Invoke-PausedCompletionCaller {
     $psaPausedValue = [pscustomobject]@{ InnerCaller = 3 }
+    $psaPausedCallerMap = @{ 'Caller Key' = 3 }
     Invoke-PausedCompletionLeaf 'first'
     Invoke-PausedCompletionLeaf 'second'
 }

@@ -3113,7 +3113,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         var runspace = SelectedRunspace;
         if (runspace is null || (cursorIndex >= 0 && cursorIndex != runspace.CommandCaretIndex) ||
-            (runspace.IsDebuggerStopped && (runspace.IsWatchResumePending || GetSelectedDebuggerFrameIndex(runspace) != 0)))
+            (runspace.IsDebuggerStopped && runspace.IsWatchResumePending))
         {
             return null;
         }
@@ -3574,6 +3574,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var stop = runspace.CurrentDebuggerStop;
         var isStopped = runspace.IsDebuggerStopped;
+        var frame = runspace.SelectedCallStackFrame;
+        var caller = frame is { Index: > 0 } ? frame.FrameInfo : null;
         if (isStopped)
         {
             // SDK completion can invoke custom completers or dynamic parameters. Never do it on typing at a stop.
@@ -3589,9 +3591,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 return;
             }
 
-            if (GetSelectedDebuggerFrameIndex(runspace) != 0)
+            if (caller is not null && (!caller.HasVerifiedLocalScope || caller.IsHostInfrastructure || stop.WasOwnedScriptBreakpoint))
             {
-                runspace.StatusText = "Completion is unavailable for caller frames. Select the top (stopped) frame.";
+                runspace.StatusText = "Completion is unavailable in this caller frame. Select a verified local frame.";
                 StatusText = runspace.StatusText;
                 return;
             }
@@ -3626,7 +3628,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             var completions = stop is null
                 ? await runspace.Session.CompleteAsync(text, cursor, refresh.Token)
-                : await runspace.Session.CompletePausedDebuggerAsync(stop, text, cursor, refresh.Token);
+                : caller is null
+                    ? await runspace.Session.CompletePausedDebuggerAsync(stop, text, cursor, refresh.Token)
+                    : await runspace.Session.CompletePausedCallerAsync(stop, caller, text, cursor, cancellationToken: refresh.Token);
             if (!CanPublish() || completions.Count == 0)
             {
                 return;
@@ -3674,7 +3678,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         bool CanPublish() => ReferenceEquals(_commandCompletionRefresh, refresh) && !refresh.IsCancellationRequested &&
             ReferenceEquals(SelectedRunspace, runspace) && ReferenceEquals(runspace.CurrentDebuggerStop, stop) &&
-            runspace.IsDebuggerStopped == isStopped && (!isStopped || !runspace.IsWatchResumePending) &&
+            runspace.IsDebuggerStopped == isStopped && (!isStopped ||
+                !runspace.IsWatchResumePending && ReferenceEquals(runspace.SelectedCallStackFrame, frame)) &&
             runspace.CommandText == text && runspace.CommandCaretIndex == caret;
     }
 

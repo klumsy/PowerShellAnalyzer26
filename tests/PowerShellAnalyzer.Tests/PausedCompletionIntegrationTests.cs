@@ -8,6 +8,52 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class PausedCompletionIntegrationTests
 {
     [Fact]
+    public async Task VerifiedCallerCompletesOnlyItsStoredVariablesMembersAndKeys()
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        await using var session = new PowerShellSession("caller-completion");
+        var reader = await StartFixtureAsync(session, token);
+        var stop = await ReadStopAsync(reader, token);
+        var caller = Assert.Single(stop.CallStack, frame => frame.FunctionName == "Invoke-PausedCompletionCaller");
+        Assert.True(caller.HasVerifiedLocalScope);
+
+        const string prefix = "$psaPausedValue.In";
+        const string tail = "; $global:psaPausedDraftRan = $true";
+        var item = Assert.Single(await session.CompletePausedCallerAsync(stop, caller, prefix + tail, prefix.Length,
+            cancellationToken: token));
+        Assert.Equal("InnerCaller", item.CompletionText);
+        Assert.Equal(CompletionKind.Property, item.Kind);
+        Assert.Equal("$psaPausedValue.InnerCaller" + tail,
+            new CommandTextEditService().ApplyCompletion(prefix + tail, item, prefix.Length).Text);
+
+        const string variable = "$psaPausedCallerM";
+        var local = Assert.Single(await session.CompletePausedCallerAsync(stop, caller, variable, variable.Length,
+            cancellationToken: token));
+        Assert.Equal("$psaPausedCallerMap", local.CompletionText);
+        Assert.Equal(CompletionKind.Variable, local.Kind);
+        const string key = "$psaPausedCallerMap[";
+        var storedKey = Assert.Single(await session.CompletePausedCallerAsync(stop, caller, key + "]" + tail, key.Length,
+            cancellationToken: token));
+        Assert.Equal("'Caller Key'", storedKey.CompletionText);
+        Assert.Equal((key.Length, 0), (storedKey.ReplacementIndex, storedKey.ReplacementLength));
+        Assert.Empty(await session.CompletePausedCallerAsync(stop, caller, "Get-Pro", 7, cancellationToken: token));
+        Assert.Empty(await session.CompletePausedCallerAsync(stop, caller, "$psaPausedLocal", "$psaPausedLocal".Length,
+            cancellationToken: token));
+        Assert.Empty(await session.CompletePausedCallerAsync(stop, caller with { }, prefix, prefix.Length,
+            cancellationToken: token));
+        Assert.False(reader.TryRead(out _));
+
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, token);
+        await ReadStopAsync(reader, token);
+        Assert.Empty(await session.CompletePausedCallerAsync(stop, caller, prefix, prefix.Length, cancellationToken: token));
+        await session.ResumeDebuggerAsync(DebugResumeActionKind.Continue, token);
+        var completed = Assert.Single((await DrainAsync(reader, token)).OfType<ExecutionCompletedEvent>());
+        Assert.Empty(completed.Summary.Errors);
+        Assert.Equal(false, Assert.Single(completed.Summary.OutputObjects));
+    }
+
+    [Fact]
     public async Task CompletesInStoppedLeafWithExactSpansWithoutSubmittingDraftOrResuming()
     {
         using var timeout = CreateTimeout();

@@ -35,8 +35,8 @@ public sealed class PausedEditorCompletionUiTests
 
         function Invoke-PsaPausedEditorCaller {
             $psaPausedValue = [pscustomobject]@{ InnerCaller = 0 }
-            Invoke-PsaPausedEditorLeaf ([pscustomobject]@{ InnerFirst = 1 })
-            Invoke-PsaPausedEditorLeaf ([pscustomobject]@{ InnerSecond = 2 })
+            Invoke-PsaPausedEditorLeaf ([pscustomobject]@{ InnerFirst = 1 }) $psaPausedValue.In # caller slot
+            Invoke-PsaPausedEditorLeaf ([pscustomobject]@{ InnerSecond = 2 }) $psaPausedValue.In # caller slot
         }
 
         Invoke-PsaPausedEditorCaller
@@ -106,6 +106,36 @@ public sealed class PausedEditorCompletionUiTests
         Assert.Empty(ui.View.VisibleCompletionItems);
         ui.AssertStillParked(stop, frame, transcript);
         Assert.DoesNotContain(AfterStatement, ui.Runspace.ResultRows);
+        await ui.AssertSavedBytesAsync();
+    });
+
+    [AvaloniaFact]
+    public Task CtrlSpaceCompletesTheCallerAtItsSuspendedInvocation() => WithStoppedEditorAsync(async ui =>
+    {
+        var stop = ui.GetVerifiedStop();
+        var caller = Assert.Single(ui.Runspace.CallStackFrames, frame => frame.FunctionName == Caller);
+        var transcript = ui.Runspace.ConsoleTranscript;
+        ui.Runspace.SelectedCallStackFrame = caller;
+        var line = ui.Editor.Document.GetLineByNumber(caller.FrameInfo.Line);
+        var index = ui.Editor.Text.IndexOf(Receiver + Prefix, line.Offset, line.Length, StringComparison.Ordinal);
+        Assert.True(index > line.Offset);
+        var caret = index + Receiver.Length + Prefix.Length;
+        ui.Editor.CaretOffset = caret;
+        Assert.True(ui.View.FocusEditor());
+        Press(ui.Shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => ui.View.IsCompletionWindowOpen);
+        AssertOpenWith(ui.View, "InnerCaller");
+        ui.AssertStillParked(stop, caller, transcript);
+
+        var screenshot = await UiTestHost.CaptureAsync(ui.Shell.Window,
+            $"paused-caller-editor-completion-{Guid.NewGuid():N}.png", ui.Shell.ContentRoot);
+        Assert.True(new FileInfo(screenshot).Length > 0);
+        TestContext.Current.TestOutputHelper?.WriteLine($"Headless screenshot: {screenshot}");
+
+        Press(ui.Shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(Source[..(caret - Prefix.Length)] + "InnerCaller" + Source[caret..], ui.Editor.Text);
+        ui.AssertNoPopup();
+        ui.AssertStillParked(stop, caller, transcript);
         await ui.AssertSavedBytesAsync();
     });
 

@@ -97,16 +97,8 @@ public sealed partial class PowerShellSession
                 if (PausedEditorMemberSlice.TryCreateDraftSlot(draft, caret, parsed) is { ReceiverName: { } name } member &&
                     TryReadStored(name, member.ReceiverAccesses, out var stored) && stored is not null)
                 {
-                    var start = member.ReceiverEnd;
-                    var input = string.Concat(StoredCompletionReceiver, draft.AsSpan(start, member.MemberEnd - start));
-                    var delta = StoredCompletionReceiver.Length - start;
-                    var position = caret + delta;
-                    return CompleteInDebugger(input, position, token, stored, script => TrackDebuggerConsoleCommand(evaluation, script))
-                        .Where(row => row.Kind is CompletionKind.Method or CompletionKind.Property &&
-                            row.ReplacementIndex >= member.MemberStart + delta && row.ReplacementIndex <= position &&
-                            row.ReplacementLength >= position - row.ReplacementIndex &&
-                            row.ReplacementLength <= input.Length - row.ReplacementIndex)
-                        .Select(row => row with { ReplacementIndex = row.ReplacementIndex - delta }).ToArray();
+                    return CompleteStoredMember(draft, caret, member, stored, token,
+                        script => TrackDebuggerConsoleCommand(evaluation, script));
                 }
 
                 // Never ask a completer in the executing frame to resolve the caller's variables.
@@ -115,29 +107,48 @@ public sealed partial class PowerShellSession
             });
         }
 
-        bool TryReadStored(string name, IReadOnlyList<StoredDebuggerAccess> accesses, out object? value)
+        bool TryReadStored(string name, IReadOnlyList<StoredDebuggerAccess> accesses, out object? value) =>
+            TryReadStoredCompletionReceiver(_ownedWatchScopes?.GetValueOrDefault(frameIndex), name, accesses, out value);
+    }
+
+    private IReadOnlyList<CompletionItem> CompleteStoredMember(string draft, int caret, PausedEditorMemberSlice member,
+        object stored, CancellationToken token, Func<string?, bool>? trackCommand = null)
+    {
+        // Do not let the engine bind a caller's receiver name against the executing frame.
+        var start = member.ReceiverEnd;
+        var input = string.Concat(StoredCompletionReceiver, draft.AsSpan(start, member.MemberEnd - start));
+        var delta = StoredCompletionReceiver.Length - start;
+        var position = caret + delta;
+        return CompleteInDebugger(input, position, token, stored, trackCommand)
+            .Where(row => row.Kind is CompletionKind.Method or CompletionKind.Property &&
+                row.ReplacementIndex >= member.MemberStart + delta && row.ReplacementIndex <= position &&
+                row.ReplacementLength >= position - row.ReplacementIndex &&
+                row.ReplacementLength <= input.Length - row.ReplacementIndex)
+            .Select(row => row with { ReplacementIndex = row.ReplacementIndex - delta }).ToArray();
+    }
+
+    private static bool TryReadStoredCompletionReceiver(PSVariable[]? scope, string name,
+        IReadOnlyList<StoredDebuggerAccess> accesses, out object? value)
+    {
+        var path = new VariablePath(name);
+        var lookup = path.IsLocal ? name[(name.IndexOf(':') + 1)..] : name;
+        value = null;
+        if (!(path.IsLocal || path.IsUnqualified) ||
+            scope?.FirstOrDefault(item => item.Name.Equals(lookup, StringComparison.OrdinalIgnoreCase)) is not { } slot ||
+            !IsStoredDebuggerVariable(slot))
         {
-            var path = new VariablePath(name);
-            var lookup = path.IsLocal ? name[(name.IndexOf(':') + 1)..] : name;
-            value = null;
-            if (!(path.IsLocal || path.IsUnqualified) ||
-                _ownedWatchScopes?.GetValueOrDefault(frameIndex)?.FirstOrDefault(item =>
-                    item is not null && item.Name.Equals(lookup, StringComparison.OrdinalIgnoreCase)) is not { } slot ||
-                !IsStoredDebuggerVariable(slot))
+            return false;
+        }
+
+        value = slot.Value;
+        foreach (var access in accesses)
+        {
+            if (!access.TryRead(value, out value))
             {
                 return false;
             }
-
-            value = slot.Value;
-            foreach (var access in accesses)
-            {
-                if (!access.TryRead(value, out value))
-                {
-                    return false;
-                }
-            }
-            return true;
         }
+        return true;
     }
 
     private static CompletionItem[] CompleteStoredVariable(string draft, ScriptBlockAst script, PSVariable[] scope, int caret)

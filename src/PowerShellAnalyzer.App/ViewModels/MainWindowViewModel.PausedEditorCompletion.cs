@@ -12,10 +12,10 @@ public sealed partial class MainWindowViewModel
                 IsDebuggerStopped: true, IsApplyingDebuggerStop: false, IsWatchResumePending: false,
                 PendingDebuggerCommand: null, CurrentDebuggerStop:
                 { StopId: > 0, ActiveFrameIndex: 0, IsAttachedRunspace: false, WasOwnedScriptBreakpoint: false } stop,
-                SelectedCallStackFrame: { Index: 0, FrameInfo:
+                SelectedCallStackFrame: { FrameInfo:
                     { HasVerifiedLocalScope: true, IsHostInfrastructure: false, DataTips: { } source } } frame
             } runspace ||
-            !PathsEqual(path, stop.ScriptPath) || !PathsEqual(path, frame.FrameInfo.ScriptPath) ||
+            (frame.Index == 0 && !PathsEqual(path, stop.ScriptPath)) || !PathsEqual(path, frame.FrameInfo.ScriptPath) ||
             !string.Equals(document.Text, editorText, StringComparison.Ordinal))
         {
             return null;
@@ -43,7 +43,10 @@ public sealed partial class MainWindowViewModel
 
     internal Task<IReadOnlyList<CompletionItem>> GetPausedEditorCompletionsAsync(PausedEditorCompletionContext context,
         int caretOffset, CancellationToken cancellationToken) => IsPausedEditorCompletionCurrent(context)
-            ? context.Runspace.Session.CompletePausedEditorAsync(
+            ? context.Frame.Index > 0
+                ? context.Runspace.Session.CompletePausedCallerAsync(context.Stop, context.Frame.FrameInfo, context.EditorText,
+                    caretOffset, context.Document.SourcePath, cancellationToken)
+                : context.Runspace.Session.CompletePausedEditorAsync(
                 context.Stop, context.Stop.ScriptPath, context.EditorText, caretOffset, cancellationToken)
             : Task.FromResult<IReadOnlyList<CompletionItem>>([]);
 

@@ -113,11 +113,16 @@ public sealed class PausedCompletionUiTests
         Assert.False(popup.IsOpen);
         Assert.Empty(runspace.CommandSuggestions);
         Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
-        Assert.Contains("unavailable for caller frames", vm.StatusText);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal("InnerCaller", Assert.Single(runspace.CommandSuggestions).CompletionText);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal("$psaPausedValue.InnerCaller" + suffix, commandBox.Text);
         Assert.False(popup.IsOpen);
 
         runspace.SelectedCallStackFrame = active;
         Assert.True(commandBox.Focus());
+        commandBox.Text = draft;
+        commandBox.CaretIndex = prefix.Length;
         Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
         await UiTestHost.WaitForAsync(() => popup.IsOpen);
         Press(shell.Window, Key.Tab, PhysicalKey.Tab);

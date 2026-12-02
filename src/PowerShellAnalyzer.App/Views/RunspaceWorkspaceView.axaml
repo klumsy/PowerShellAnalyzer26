@@ -1662,7 +1662,7 @@
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
-                 ToolTip.Tip="Ctrl+Space completion. Ctrl+Shift+Space signature help. Both need the verified top frame when paused. Cmd/Ctrl+Alt+R command history."
+                 ToolTip.Tip="Ctrl+Space completion (stored values only in a verified caller). Ctrl+Shift+Space signature help (stopped frame only when paused). Cmd/Ctrl+Alt+R command history."
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}"
                 AutomationProperties.AutomationId="PsaConsoleRun" Command="{Binding RunCommandCommand}"/>
