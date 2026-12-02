@@ -7,6 +7,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
 {
     private readonly MainWindowViewModel _owner;
+    private readonly WorkspaceDiagnosticTarget? _target;
+    private readonly Func<bool>? _targetIsCurrent;
     private readonly HashSet<DocumentTabViewModel> _documents = [];
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _pendingScan;
@@ -24,9 +26,12 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
     private IReadOnlyList<WorkspaceProblem> _visible = [];
     private bool _projecting;
 
-    internal WorkspaceProblemsViewModel(MainWindowViewModel owner)
+    internal WorkspaceProblemsViewModel(MainWindowViewModel owner, WorkspaceDiagnosticTarget? target = null,
+        Func<bool>? targetIsCurrent = null)
     {
         _owner = owner;
+        _target = target;
+        _targetIsCurrent = targetIsCurrent;
         owner.Documents.CollectionChanged += OnDocumentsChanged;
         owner.PropertyChanged += OnOwnerChanged;
         SyncDocuments();
@@ -46,6 +51,8 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
     }
 
     public IReadOnlyList<WorkspaceProblem> VisibleProblems => _visible;
+    public string ScopeLabel => _target?.RelativePath ?? "PowerShell diagnostics";
+    public bool IsWorkspaceScope => _target is null;
     public bool HasNoVisibleProblems => _visible.Count == 0;
     public string EmptyMessage => _pendingScan is not null ? "Checking PowerShell sources..." : _problems.Count != 0
         ? "No issues match this filter."
@@ -71,11 +78,12 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
     public bool CanGoTo => !_navigating && _selected is { } problem && Owns(problem);
     public bool CanReviewCorrection => CanGoTo && _selected?.Issue.Correction is not null;
 
-    public bool CanScanFolder => !_disposed && !_navigating && !_pendingAnalysis && _owner.CanOpenWorkspaceQuickOpen;
-    public bool CanAnalyze => !_disposed && !_navigating && _pendingScan is null;
+    public bool CanScanFolder => !_disposed && !_navigating && !_pendingAnalysis && _owner.CanOpenWorkspaceQuickOpen && ScopeIsCurrent();
+    public bool CanAnalyze => IsWorkspaceScope && !_disposed && !_navigating && _pendingScan is null;
     public bool CanAnalyzeFolder => CanAnalyze && _owner.CanOpenWorkspaceQuickOpen;
     public bool CanCancelAnalysis => _pendingAnalysis && _pendingScan is not null;
-    public string ScanButtonLabel => _pendingScan is null || _pendingAnalysis ? "Scan Folder" : "Cancel Scan";
+    public string ScanButtonLabel => _pendingScan is null || _pendingAnalysis
+        ? _target is { IsFolder: false } ? "Check File" : "Scan Folder" : "Cancel Scan";
     public bool HasScanStatus => ScanStatus.Length > 0;
     public string ScanStatus
     {
@@ -87,7 +95,7 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
         }
     }
 
-    internal bool Owns(WorkspaceProblem problem) => !_disposed && _visible.Contains(problem) && IsCurrent(problem);
+    internal bool Owns(WorkspaceProblem problem) => !_disposed && ScopeIsCurrent() && _visible.Contains(problem) && IsCurrent(problem);
 
     internal Task ScanOrCancelAsync() => CheckSourcesAsync(analyze: false, folder: true);
 
@@ -105,7 +113,8 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
             OnScanStateChanged();
             return;
         }
-        if ((analyze ? !CanAnalyze : !CanScanFolder) || _owner.CaptureWorkspaceProblemScope(folder) is not { } scope)
+        if ((analyze ? !CanAnalyze : !CanScanFolder) ||
+            _owner.CaptureWorkspaceProblemScope(folder, _target, _targetIsCurrent) is not { } scope)
             return;
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -129,7 +138,7 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
             drafts.Add(buffer, new(document, document.TextRevision, document.SourcePathRevision));
         }
         ScanStatus = analyze ? "Running built-in ScriptAnalyzer rules without running scripts..." :
-            "Scanning folder without running scripts...";
+            _target is { IsFolder: false } ? "Checking file without running it..." : "Scanning folder without running scripts...";
         OnScanStateChanged();
         Refresh();
 
@@ -258,7 +267,8 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
 
     private void OnOwnerChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(MainWindowViewModel.WorkspaceFolderPath))
+        if (e.PropertyName != nameof(MainWindowViewModel.WorkspaceFolderPath) &&
+            !(e.PropertyName == nameof(MainWindowViewModel.IsFileExplorerVisible) && !ScopeIsCurrent()))
             return;
 
         var pending = _pendingScan;
@@ -269,7 +279,7 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
         _scannedFiles = [];
         _analysisScope = null;
         _analysisFiles = [];
-        ScanStatus = "The folder changed. Scan again.";
+        ScanStatus = _target is null ? "The folder changed. Scan again." : "The Explorer scope changed. Close and reopen to check it.";
         OnScanStateChanged();
         Refresh();
     }
@@ -318,7 +328,9 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
 
     private void Refresh()
     {
-        var live = _owner.Documents.Where(doc => doc.ParseFeedbackRevision == doc.TextRevision)
+        var current = ScopeIsCurrent();
+        var live = _owner.Documents.Where(doc => current && _target?.Contains(doc.SourcePath) != false &&
+                doc.ParseFeedbackRevision == doc.TextRevision)
             .SelectMany(doc => doc.ParseIssues.Select(issue => new WorkspaceProblem(doc, issue, doc.TextRevision)));
         if (_scope?.IsCurrent() == true)
             live = live.Concat(_scannedFiles.Where(IsVisibleScanFile).SelectMany(file => file.Problems));
@@ -327,6 +339,8 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
         _problems = live.ToArray();
         Filter();
     }
+
+    private bool ScopeIsCurrent() => _targetIsCurrent?.Invoke() != false;
 
     private void Filter()
     {

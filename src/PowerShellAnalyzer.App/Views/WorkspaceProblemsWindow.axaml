@@ -7,14 +7,15 @@
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
   <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="7">
     <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-      <TextBlock Text="PowerShell diagnostics" FontWeight="SemiBold" VerticalAlignment="Center"
-                 TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="ProblemsScopeLabel" Text="{Binding ScopeLabel}" FontWeight="SemiBold" VerticalAlignment="Center"
+                 TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding ScopeLabel}"/>
       <TextBlock Grid.Column="1" Text="{Binding CountLabel}" Foreground="#AEBBCD" FontSize="11"
                  VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       <Button Grid.Column="2" x:Name="ProblemsScanFolder" Classes="workbench toolbar"
               Content="{Binding ScanButtonLabel}" IsEnabled="{Binding CanScanFolder}" Click="OnScanFolderClick"
               ToolTip.Tip="Check PowerShell scripts, modules and manifests in the open folder. Uses unsaved drafts without running scripts."/>
       <Button Grid.Column="3" x:Name="ProblemsAnalyze" Classes="workbench toolbar" Content="Analyze"
+              IsVisible="{Binding IsWorkspaceScope}"
               AutomationProperties.Name="Run ScriptAnalyzer rules"
               ToolTip.Tip="Run built-in rules from your installed PSScriptAnalyzer module in a separate PowerShell process.">
         <Button.Flyout>

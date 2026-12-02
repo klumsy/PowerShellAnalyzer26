@@ -9,6 +9,46 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceDiagnosticsServiceTests
 {
     [Fact]
+    public async Task ScopedScanUsesTheExactFileOrSubtreeWithoutReadingSiblingScripts()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-diagnostic-scope-");
+        try
+        {
+            var north = root.CreateSubdirectory("North");
+            var file = Path.Combine(north.FullName, "Relay.ps1");
+            var nested = Path.Combine(north.CreateSubdirectory("Config").FullName, "Relay.psd1");
+            var neighbor = Path.Combine(root.CreateSubdirectory("Northern").FullName, "Relay.ps1");
+            await File.WriteAllTextAsync(file, "'saved content is valid'", token);
+            await File.WriteAllTextAsync(nested, "@{ RootModule = 'Missing.psm1'", token);
+            await File.WriteAllTextAsync(neighbor, "Write-Output @", token);
+            await File.WriteAllTextAsync(Path.Combine(north.FullName, "Readme.md"), "Write-Output @", token);
+            var drafts = new[]
+            {
+                new WorkspaceSymbolBuffer("Relay.ps1", file, "using module './Absent.psm1'\nWrite-Output @", true),
+                new WorkspaceSymbolBuffer("Relay.ps1", neighbor, "Write-Output @", false),
+                new WorkspaceSymbolBuffer("Untitled", null, "Write-Output @", false),
+            };
+            var diagnostics = WithParser(new PowerShellScriptParseService());
+            var folderScope = Assert.IsType<WorkspaceDiagnosticTarget>(WorkspaceDiagnosticTarget.Create(root.FullName, north.FullName, true));
+            Assert.False(folderScope.Contains(neighbor));
+            var folder = await diagnostics.ScanAsync(root.FullName, drafts, token, folderScope);
+            Assert.Equal(2, folder.ParsedSources);
+            Assert.Equal(1, folder.SyntaxOnlySources);
+            Assert.Equal(new[] { file, nested }, folder.Reports.Select(report => report.Source.Path));
+            Assert.Same(drafts[0], folder.Reports[0].Source.Buffer);
+            Assert.Equal(2, Assert.Single(folder.Reports[0].Parse.Issues).Line);
+
+            var fileScope = Assert.IsType<WorkspaceDiagnosticTarget>(WorkspaceDiagnosticTarget.Create(root.FullName, nested, false));
+            var single = await diagnostics.ScanAsync(root.FullName, drafts, token, fileScope);
+            Assert.Equal(1, single.ParsedSources);
+            Assert.Equal(nested, Assert.Single(single.Reports).Source.Path);
+            Assert.Null(WorkspaceDiagnosticTarget.Create(north.FullName, neighbor, false));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task ScanSeparatesUncheckedSourcesFromCheckedSourcesWithNoIssues()
     {
         var token = TestContext.Current.CancellationToken;

@@ -68,7 +68,7 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
     }, cancellationToken);
 
     public Task<WorkspaceSources> ReadSourcesAsync(string? root, IReadOnlyList<WorkspaceSymbolBuffer> buffers,
-        CancellationToken cancellationToken, bool includeManifests = false) => Task.Run(async () =>
+        CancellationToken cancellationToken, bool includeManifests = false, WorkspaceDiagnosticTarget? target = null) => Task.Run(async () =>
     {
         var entries = new List<WorkspaceSource>();
         var limitReached = false;
@@ -78,19 +78,30 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
         var openPaths = new HashSet<string>(comparer);
         foreach (var buffer in buffers.OrderByDescending(buffer => buffer.IsCurrent))
         {
+            if (target is not null && !target.Contains(buffer.Path))
+                continue;
             if (buffer.Path is { } path && (!IsCandidate(path) || !openPaths.Add(path)))
                 continue;
             AddSource(buffer.Path, buffer.Path is { } fullPath && root is not null
                 ? Path.GetRelativePath(root, fullPath) : buffer.Path ?? buffer.Title, buffer.Text, buffer);
         }
 
-        if (root is not null && totalLength < MaxTotalLength)
+        if (root is not null && target is { IsFolder: false } fileTarget)
         {
-            var snapshot = await files.ScanAsync(root, cancellationToken, name => !ExcludedDirectories.Contains(name), IsCandidate)
-                .ConfigureAwait(false);
+            if (IsCandidate(fileTarget.Path) && !openPaths.Contains(fileTarget.Path))
+            {
+                var source = await sources.ReadSourceAsync(root, fileTarget.Path, cancellationToken).ConfigureAwait(false);
+                if (source is null) skipped++;
+                else AddSource(fileTarget.Path, fileTarget.RelativePath, source, null);
+            }
+        }
+        else if (root is not null && totalLength < MaxTotalLength)
+        {
+            var snapshot = await files.ScanAsync(root, cancellationToken, name => !ExcludedDirectories.Contains(name), IsCandidate,
+                target is null ? null : target.ShouldVisit).ConfigureAwait(false);
             limitReached |= snapshot.LimitReached;
             skipped += snapshot.UnreadableFolders;
-            var candidates = snapshot.Files.Where(file => !openPaths.Contains(file.FullPath))
+            var candidates = snapshot.Files.Where(file => !openPaths.Contains(file.FullPath) && target?.Contains(file.FullPath) != false)
                 .OrderBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(file => file.RelativePath, StringComparer.Ordinal);
             var visited = 0;

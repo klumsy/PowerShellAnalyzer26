@@ -7,20 +7,21 @@ public sealed partial class MainWindowViewModel
 {
     private readonly WorkspaceDiagnosticsService _workspaceDiagnostics;
 
-    internal WorkspaceProblemScope? CaptureWorkspaceProblemScope(bool folder = true)
+    internal WorkspaceProblemScope? CaptureWorkspaceProblemScope(bool folder = true, WorkspaceDiagnosticTarget? target = null,
+        Func<bool>? targetIsCurrent = null)
     {
-        if (_isDisposing || folder && !CanOpenWorkspaceQuickOpen)
+        if (_isDisposing || folder && !CanOpenWorkspaceQuickOpen || targetIsCurrent?.Invoke() == false)
             return null;
 
         var root = WorkspaceFolderPath;
         var request = Volatile.Read(ref _workspaceOpenRequest);
         return new(folder ? root : null, () => !_isDisposing && root == WorkspaceFolderPath &&
-            request == Volatile.Read(ref _workspaceOpenRequest));
+            request == Volatile.Read(ref _workspaceOpenRequest) && targetIsCurrent?.Invoke() != false, target);
     }
 
     internal Task<WorkspaceDiagnosticScan> ScanWorkspaceProblemsAsync(WorkspaceProblemScope scope,
         IReadOnlyList<WorkspaceSymbolBuffer> buffers, CancellationToken token) =>
-        _workspaceDiagnostics.ScanAsync(scope.Root!, buffers, token);
+        _workspaceDiagnostics.ScanAsync(scope.Root!, buffers, token, scope.Target);
 
     internal Task<WorkspaceDiagnosticScan> AnalyzeWorkspaceProblemsAsync(WorkspaceProblemScope scope,
         IReadOnlyList<WorkspaceSymbolBuffer> buffers, CancellationToken token) =>
@@ -43,5 +44,5 @@ public sealed partial class MainWindowViewModel
         document.SetParseFeedback(FormatParseFeedback(issues.Count, result.IsSyntaxOnly), issues);
     }
 
-    internal sealed record WorkspaceProblemScope(string? Root, Func<bool> IsCurrent);
+    internal sealed record WorkspaceProblemScope(string? Root, Func<bool> IsCurrent, WorkspaceDiagnosticTarget? Target = null);
 }

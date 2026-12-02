@@ -3218,6 +3218,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         };
 
         item.IsDirty = IsDocumentDirty(item.FullPath);
+        ApplyExplorerParseCount(item);
         return item;
     }
 

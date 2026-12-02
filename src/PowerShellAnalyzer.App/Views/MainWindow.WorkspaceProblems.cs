@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -12,9 +13,13 @@ public partial class MainWindow
 
     private async void OnWorkspaceProblemsClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceProblemsAsync();
 
-    private async Task ShowWorkspaceProblemsAsync()
+    internal Task ShowExplorerProblemsAsync(FileExplorerItemViewModel item, Func<bool> isCurrent) =>
+        DataContext is MainWindowViewModel owner && isCurrent() && owner.CaptureExplorerDiagnosticTarget(item) is { } target
+            ? ShowWorkspaceProblemsAsync(target, isCurrent) : Task.CompletedTask;
+
+    private async Task ShowWorkspaceProblemsAsync(WorkspaceDiagnosticTarget? target = null, Func<bool>? targetIsCurrent = null)
     {
-        if (!IsVisible || DataContext is not MainWindowViewModel owner || _isWorkspacePickerOpen)
+        if (!IsVisible || DataContext is not MainWindowViewModel owner || _isWorkspacePickerOpen || targetIsCurrent?.Invoke() == false)
         {
             return;
         }
@@ -26,9 +31,11 @@ public partial class MainWindow
 
         var revision = ++_workspaceProblemsRevision;
         var focusOrigin = FocusManager?.GetFocusedElement();
-        using var model = new WorkspaceProblemsViewModel(owner);
+        using var model = new WorkspaceProblemsViewModel(owner, target, targetIsCurrent);
         var window = _workspaceProblemsWindow = new WorkspaceProblemsWindow { DataContext = model };
         window.Closed += (_, _) => model.Dispose();
+        if (target is not null)
+            window.Opened += (_, _) => _ = model.ScanOrCancelAsync();
         var result = await window.ShowDialog<WorkspaceProblemsViewModel.ProblemNavigation?>(this);
         if (!ReferenceEquals(_workspaceProblemsWindow, window))
         {
@@ -36,12 +43,12 @@ public partial class MainWindow
         }
         _workspaceProblemsWindow = null;
 
-        if (IsCurrent() && result is { } problem && problem.IsCurrent(owner))
+        if (IsCurrent() && targetIsCurrent?.Invoke() != false && result is { } problem && problem.IsCurrent(owner))
         {
             owner.SelectedDocument = problem.Document;
             Dispatcher.UIThread.Post(() =>
             {
-                if (IsCurrent() && ReferenceEquals(owner.SelectedDocument, problem.Document) &&
+                if (IsCurrent() && targetIsCurrent?.Invoke() != false && ReferenceEquals(owner.SelectedDocument, problem.Document) &&
                     problem.IsCurrent(owner) && DocumentArea.RevealProblem(problem))
                 {
                     owner.RecordSourceJump(problem.Origin, problem.Document, problem.Document.CaretOffset);

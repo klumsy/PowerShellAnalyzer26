@@ -54,10 +54,16 @@ public sealed partial class MainWindowViewModel
                 QueueAutoParse(document);
             }
         }
+        RefreshExplorerParseCounts();
     }
 
     private void OnParseDocumentChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.SourcePath) or
+            nameof(DocumentTabViewModel.ParseIssues))
+        {
+            RefreshExplorerParseCounts();
+        }
         if (e.PropertyName == nameof(DocumentTabViewModel.Text) && sender is DocumentTabViewModel document)
         {
             document.AwaitingFirstRestoredParse = false;

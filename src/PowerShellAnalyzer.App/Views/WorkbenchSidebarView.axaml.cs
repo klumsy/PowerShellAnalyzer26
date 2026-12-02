@@ -423,6 +423,16 @@ public partial class WorkbenchSidebarView : UserControl
             };
             actions.Add(find);
         }
+        if (item.CanCheckSyntax && topLevel is MainWindow problemsOwner)
+        {
+            var check = new MenuItem { Header = "Check Syntax..." };
+            check.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                    await problemsOwner.ShowExplorerProblemsAsync(item, target.IsCurrent);
+            };
+            actions.Add(check);
+        }
 
         var transferModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         actions.Add(new Separator());

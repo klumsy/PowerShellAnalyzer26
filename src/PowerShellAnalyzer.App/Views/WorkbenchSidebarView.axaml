@@ -221,7 +221,7 @@
         </TreeView.Resources>
         <TreeView.ItemTemplate>
           <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
-            <Grid ColumnDefinitions="18,*,Auto"
+            <Grid ColumnDefinitions="18,*,Auto,Auto"
                   Classes="explorer-row"
                   Classes.placeholder="{Binding IsPlaceholder}"
                   Loaded="OnExplorerRowLoaded"
@@ -245,7 +245,14 @@
                          FontSize="11.5"
                          VerticalAlignment="Center"
                          TextTrimming="LeadingCharacterEllipsis"/>
-              <TextBlock Grid.Column="2"
+              <Border Grid.Column="2" Name="ExplorerParseIssueBadge" IsVisible="{Binding HasParseIssues}"
+                      Background="#3C2427" CornerRadius="3" Padding="4,0" Margin="4,0,0,0"
+                      MinWidth="15" VerticalAlignment="Center"
+                      ToolTip.Tip="{Binding ParseIssueDescription}">
+                <TextBlock Text="{Binding ParseIssueBadge}" Foreground="#F4ABA6" FontSize="9.5" FontWeight="SemiBold"
+                           TextAlignment="Center" AutomationProperties.Name="{Binding ParseIssueDescription}"/>
+              </Border>
+              <TextBlock Grid.Column="3"
                          Classes="explorer-dirty-marker"
                          IsVisible="{Binding IsDirty}"
                          AutomationProperties.Name="Unsaved changes"

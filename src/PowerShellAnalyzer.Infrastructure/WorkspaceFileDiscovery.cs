@@ -10,14 +10,16 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
     internal const int MaxFiles = 4_000;
 
     public Task<WorkspaceFileSnapshot> ScanAsync(string root, CancellationToken cancellationToken,
-        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null) =>
-        Task.Run(() => Scan(Path.GetFullPath(root), cancellationToken, includeDirectory, includeFile), cancellationToken);
+        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null,
+        Func<string, bool, bool>? includePath = null) =>
+        Task.Run(() => Scan(Path.GetFullPath(root), cancellationToken, includeDirectory, includeFile, includePath), cancellationToken);
 
     public Task<bool> CanOpenAsync(string root, string filePath, CancellationToken cancellationToken) =>
         Task.Run(() => CanOpen(Path.GetFullPath(root), filePath, cancellationToken), cancellationToken);
 
     internal static WorkspaceFileSnapshot Scan(string root, CancellationToken cancellationToken,
-        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null)
+        Func<string, bool>? includeDirectory = null, Func<string, bool>? includeFile = null,
+        Func<string, bool, bool>? includePath = null)
     {
         var files = new List<WorkspaceFileMatch>();
         var pending = new Queue<DirectoryInfo>();
@@ -51,7 +53,7 @@ public sealed class WorkspaceFileDiscovery : IWorkspaceFileDiscovery
                         return new WorkspaceFileSnapshot(files, true, unreadableFolders);
                     }
 
-                    if (IsLink(entry.Attributes))
+                    if (includePath?.Invoke(entry.FullName, entry is DirectoryInfo) == false || IsLink(entry.Attributes))
                     {
                         continue;
                     }

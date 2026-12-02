@@ -16,9 +16,9 @@ public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IS
     }
 
     public async Task<WorkspaceDiagnosticScan> ScanAsync(string root, IReadOnlyList<WorkspaceSymbolBuffer> drafts,
-        CancellationToken token)
+        CancellationToken token, WorkspaceDiagnosticTarget? target = null)
     {
-        var sources = await catalog.ReadSourcesAsync(root, drafts, token, includeManifests: true).ConfigureAwait(false);
+        var sources = await catalog.ReadSourcesAsync(root, drafts, token, includeManifests: true, target).ConfigureAwait(false);
         var reports = new List<WorkspaceDiagnosticReport>();
         var parsed = 0;
         var syntaxOnly = 0;

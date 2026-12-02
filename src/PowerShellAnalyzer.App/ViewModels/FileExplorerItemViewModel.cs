@@ -37,6 +37,25 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
     public bool IsPowerShellData => _extension == ".psd1";
     public bool IsStructuredData => _extension is ".json" or ".jsonc" or ".xml" or ".yaml" or ".yml" or ".csv" or ".toml";
     public bool IsDocumentation => _extension is ".md" or ".rst" or ".txt";
+    internal bool CanCheckSyntax => !IsPlaceholder && (IsDirectory || IsScript || IsModule || IsPowerShellData);
+
+    private int _parseIssueCount;
+    public int ParseIssueCount
+    {
+        get => _parseIssueCount;
+        internal set
+        {
+            if (!SetProperty(ref _parseIssueCount, value)) return;
+            OnPropertyChanged(nameof(HasParseIssues));
+            OnPropertyChanged(nameof(ParseIssueBadge));
+            OnPropertyChanged(nameof(ParseIssueDescription));
+        }
+    }
+
+    public bool HasParseIssues => ParseIssueCount > 0;
+    public string ParseIssueBadge => ParseIssueCount > 99 ? "99+" : ParseIssueCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
+    public string ParseIssueDescription => $"{ParseIssueCount:N0} current parse {(ParseIssueCount == 1 ? "issue" : "issues")} " +
+        (IsDirectory ? "in open files in this folder" : "in the open file");
 
     private bool _hasChildren;
 
