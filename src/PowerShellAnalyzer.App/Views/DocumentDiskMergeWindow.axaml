@@ -1,0 +1,101 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.DocumentDiskMergeWindow"
+        x:DataType="vm:DocumentDiskMergeViewModel"
+        Title="Merge Disk Changes" Width="780" Height="490" MinWidth="555" MinHeight="350"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="#0C1119">
+  <Window.Styles>
+    <Style Selector="TextBox.merge-source">
+      <Setter Property="FontFamily" Value="Cascadia Code, Menlo, Consolas, monospace"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="AcceptsReturn" Value="True"/>
+      <Setter Property="TextWrapping" Value="NoWrap"/>
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
+    </Style>
+    <Style Selector="TextBlock.merge-detail">
+      <Setter Property="Foreground" Value="#B5C5D8"/>
+      <Setter Property="FontSize" Value="11"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+    <StackPanel Spacing="2">
+      <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Classes="merge-detail" Text="{Binding FilePath}" ToolTip.Tip="{Binding FilePath}" TextTrimming="LeadingCharacterEllipsis"/>
+    </StackPanel>
+    <TextBlock Grid.Row="1" x:Name="MergeSummary" Text="{Binding Summary}" TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Polite" Foreground="#CBDEF2"/>
+    <TabControl Grid.Row="2" x:Name="MergeTabs" Classes="workbench-tabs">
+      <TabItem x:Name="ConflictTab" Header="Conflicts" IsVisible="{Binding HasConflicts}">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="7" Margin="0,6,0,0">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
+            <ComboBox x:Name="MergeConflictPicker" ItemsSource="{Binding Conflicts}" SelectedItem="{Binding SelectedConflict, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.Name="Conflict and current decision">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DocumentMergeConflictViewModel">
+                  <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Grid.Column="1" x:Name="PreviousMergeConflictButton" Classes="workbench toolbar"
+                    Content="Previous" Click="OnPreviousConflictClick" AutomationProperties.Name="Previous conflict"/>
+            <Button Grid.Column="2" x:Name="NextMergeConflictButton" Classes="workbench toolbar"
+                    Content="Next" Click="OnNextConflictClick" AutomationProperties.Name="Next conflict"/>
+          </Grid>
+          <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="8">
+            <Border Background="#111C2A" BorderBrush="#344C68" BorderThickness="1" CornerRadius="4" Padding="6">
+              <Grid RowDefinitions="Auto,*" RowSpacing="4">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <TextBlock Text="Editor draft" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                  <Button Grid.Column="1" x:Name="KeepMergeEditorButton" Classes="workbench toolbar" Content="Keep Editor"
+                          Click="OnKeepEditorClick" IsEnabled="{Binding CanResolve}"/>
+                </Grid>
+                <TextBox Grid.Row="1" Classes="merge-source workbench-input" Text="{Binding SelectedConflict.Editor, Mode=OneWay}"
+                         AutomationProperties.Name="Conflicting editor text"/>
+                <TextBlock Grid.Row="1" Classes="merge-detail" Margin="6" Text="(No lines in the editor draft)" IsHitTestVisible="False"
+                           IsVisible="{Binding SelectedConflict.IsEditorEmpty}"/>
+              </Grid>
+            </Border>
+            <Border Grid.Column="1" Background="#10221F" BorderBrush="#30584F" BorderThickness="1" CornerRadius="4" Padding="6">
+              <Grid RowDefinitions="Auto,*" RowSpacing="4">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <TextBlock Text="On disk" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                  <Button Grid.Column="1" x:Name="TakeMergeDiskButton" Classes="workbench toolbar" Content="Use Disk"
+                          Click="OnUseDiskClick" IsEnabled="{Binding CanResolve}"/>
+                </Grid>
+                <TextBox Grid.Row="1" Classes="merge-source workbench-input" Text="{Binding SelectedConflict.Disk, Mode=OneWay}"
+                         AutomationProperties.Name="Conflicting disk text"/>
+                <TextBlock Grid.Row="1" Classes="merge-detail" Margin="6" Text="(No lines on disk)" IsHitTestVisible="False"
+                           IsVisible="{Binding SelectedConflict.IsDiskEmpty}"/>
+              </Grid>
+            </Border>
+          </Grid>
+          <Expander Grid.Row="2" Header="Original (last saved)" Padding="6,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <Grid>
+              <TextBox Classes="merge-source workbench-input" Text="{Binding SelectedConflict.Original, Mode=OneWay}"
+                       MaxHeight="82" AutomationProperties.Name="Original text before either edit"/>
+              <TextBlock Classes="merge-detail" Margin="6" Text="(No original lines)" IsHitTestVisible="False"
+                         IsVisible="{Binding SelectedConflict.IsOriginalEmpty}"/>
+            </Grid>
+          </Expander>
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="MergePreviewTab" Header="Merged Draft">
+        <Grid Margin="0,6,0,0">
+          <TextBox x:Name="MergePreviewText" Classes="merge-source workbench-input" Text="{Binding Preview, Mode=OneWay}"
+                   IsVisible="{Binding HasPreview}" AutomationProperties.Name="Merged draft preview"/>
+          <TextBlock Text="{Binding PreviewNotice}" Classes="merge-detail" IsVisible="{Binding !HasPreview}"
+                     Margin="8" TextWrapping="Wrap"/>
+        </Grid>
+      </TabItem>
+    </TabControl>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock Classes="merge-detail" Text="Apply updates only the editor. Save writes the file." TextWrapping="Wrap" VerticalAlignment="Center"/>
+      <Button Grid.Column="1" x:Name="ApplyMergeButton" Classes="workbench toolbar" Content="Apply to Editor"
+              Click="OnApplyClick" IsEnabled="{Binding CanApply}"/>
+      <Button Grid.Column="2" x:Name="CancelMergeButton" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+    </Grid>
+  </Grid>
+</Window>

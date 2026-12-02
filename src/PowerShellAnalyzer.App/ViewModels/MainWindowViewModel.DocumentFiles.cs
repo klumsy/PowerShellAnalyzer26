@@ -27,7 +27,7 @@ public sealed partial class MainWindowViewModel
 
     internal DocumentDiskComparisonViewModel? CaptureDiskComparison(DocumentTabViewModel? document) =>
         document is { SourcePath: { Length: > 0 } path } && IsOpenDocument(document) && !_documentFileOperationInProgress
-            ? new(_workspaceFileService, path, document.Text) : null;
+            ? new(_workspaceFileService, path, document.Text, document.LastSavedText) : null;
 
     internal async Task<WorkspaceCloseReview?> ReviewWindowCloseAsync()
     {
@@ -388,7 +388,7 @@ public sealed partial class MainWindowViewModel
                 {
                     StatusText = result == WorkspaceFileWriteResult.Missing
                         ? $"Save conflict: {document.Title} is missing. Use Save As to keep your edits in a new file."
-                        : $"Save conflict: {document.Title} changed on disk. Use File > Compare with Disk to review. Save As to a new file, or use File > Revert File.";
+                        : $"Save conflict: {document.Title} changed on disk. Use File > Compare with Disk to review or Merge Disk Changes to combine edits. Save As to a new file, or use File > Revert File.";
                     return false;
                 }
             }

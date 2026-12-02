@@ -82,6 +82,7 @@ public partial class DocumentDiskComparisonWindow : Window
 
     private void OnPreviousChangeClick(object? sender, RoutedEventArgs e) => MoveToChange(next: false);
     private void OnNextChangeClick(object? sender, RoutedEventArgs e) => MoveToChange(next: true);
+    private void OnMergeChangesClick(object? sender, RoutedEventArgs e) => Close(true);
     private void OnCloseComparisonClick(object? sender, RoutedEventArgs e) => Close();
 
     private async void OnComparisonKeyDown(object? sender, KeyEventArgs e)

@@ -15,7 +15,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     {
         _title = title;
         _text = text;
-        LastSavedText = text;
+        DiskBaseline = new(text);
         _sourcePath = sourcePath;
         BreakpointLines.CollectionChanged += (_, _) =>
         {
@@ -123,7 +123,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     internal event Action<string, string, IReadOnlyList<SourceTextEdit>?>? SourceTextEdited;
     internal long TextRevision { get; private set; }
     // Disk baseline, not the current buffer: an asynchronous save may commit an older revision.
-    internal string LastSavedText { get; private set; }
+    internal DocumentDiskBaseline DiskBaseline { get; private set; }
+    internal string LastSavedText => DiskBaseline.Text;
 
     public string Text
     {
@@ -138,12 +139,10 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             var previous = _text;
             _text = value;
             TextRevision++;
-            if (!IsDirty)
-            {
-                IsDirty = true;
-            }
+            if (!string.Equals(value, LastSavedText, StringComparison.Ordinal)) IsDirty = true;
 
             SourceTextEdited?.Invoke(previous, value, edits);
+            if (string.Equals(_text, LastSavedText, StringComparison.Ordinal)) IsDirty = false;
             OnPropertyChanged(nameof(Text));
             OnPropertyChanged(nameof(DisplayTitle));
         }
@@ -415,7 +414,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     {
         var previous = _text;
         _text = text;
-        LastSavedText = text;
+        DiskBaseline = new(text);
         if ((sourcePath is not null && sourcePath != _sourcePath) || _workingCopyPath is not null)
         {
             SourcePathRevision++;
@@ -439,12 +438,23 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     internal void MarkSaved(string text, string path)
     {
         KeepOpen();
-        LastSavedText = text;
+        DiskBaseline = new(text);
         SourcePath = path;
         Title = Path.GetFileName(path);
         IsDirty = !string.Equals(Text, text, StringComparison.Ordinal);
     }
+
+    internal bool TryReplaceDiskBaseline(DocumentDiskBaseline expected, DocumentDiskBaseline replacement)
+    {
+        if (!ReferenceEquals(DiskBaseline, expected)) return false;
+        DiskBaseline = replacement;
+        IsDirty = !string.Equals(Text, replacement.Text, StringComparison.Ordinal);
+        OnPropertyChanged(nameof(DiskBaseline));
+        return true;
+    }
 }
+
+internal sealed record DocumentDiskBaseline(string Text);
 
 internal sealed record DocumentOutline(long Revision, IReadOnlyList<ScriptFold> Folds, bool HasIncompleteInput,
     ScriptParagraphLayout? ParagraphLayout);

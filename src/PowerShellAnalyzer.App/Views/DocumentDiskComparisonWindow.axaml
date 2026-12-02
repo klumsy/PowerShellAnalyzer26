@@ -74,10 +74,12 @@
         </ListBox>
       </Grid>
     </Border>
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
       <TextBlock Text="Read-only snapshot. Ctrl/Cmd+C copies the selected line." Foreground="#AEBBCD"
                  VerticalAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
-      <Button Grid.Column="1" x:Name="CloseComparisonButton" Classes="workbench toolbar" Content="Close" Click="OnCloseComparisonClick"/>
+      <Button Grid.Column="1" x:Name="ReviewMergeButton" Classes="workbench toolbar" Content="Merge Changes..."
+              IsVisible="{Binding CanMerge}" Click="OnMergeChangesClick"/>
+      <Button Grid.Column="2" x:Name="CloseComparisonButton" Classes="workbench toolbar" Content="Close" Click="OnCloseComparisonClick"/>
     </Grid>
   </Grid>
 </Window>

@@ -296,7 +296,7 @@ public partial class DocumentAreaView : UserControl
             ? editor.GetQuickWatchExpression()
             : null;
 
-    private DocumentEditorView? GetActiveEditorView()
+    internal DocumentEditorView? GetActiveEditorView()
     {
         var selectedDocument = (DataContext as MainWindowViewModel)?.SelectedDocument;
         return this.GetVisualDescendants()

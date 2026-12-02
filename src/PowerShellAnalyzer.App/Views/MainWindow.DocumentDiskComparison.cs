@@ -19,7 +19,7 @@ public partial class MainWindow
 
     private async Task ShowDiskComparisonAsync(DocumentTabViewModel document)
     {
-        if (DataContext is not MainWindowViewModel owner || !IsVisible || _isWorkspacePickerOpen)
+        if (DataContext is not MainWindowViewModel owner || !IsVisible || _isWorkspacePickerOpen || _documentMergeWindow is not null)
         {
             return;
         }
@@ -35,12 +35,17 @@ public partial class MainWindow
         }
         var origin = FocusManager?.GetFocusedElement();
         var window = _documentDiskComparisonWindow = new DocumentDiskComparisonWindow { DataContext = comparison };
-        await window.ShowDialog(this);
+        var merge = await window.ShowDialog<bool>(this);
         if (!ReferenceEquals(_documentDiskComparisonWindow, window))
         {
             return;
         }
         _documentDiskComparisonWindow = null;
+        if (merge && ReferenceEquals(DataContext, owner))
+        {
+            await ShowDiskMergeAsync(document);
+            return;
+        }
         Dispatcher.UIThread.Post(() =>
         {
             if (_documentDiskComparisonWindow is null && IsVisible && ReferenceEquals(DataContext, owner) &&
@@ -53,6 +58,7 @@ public partial class MainWindow
 
     private void CloseDiskComparison()
     {
+        CloseDiskMerge();
         var window = _documentDiskComparisonWindow;
         _documentDiskComparisonWindow = null;
         window?.Close();

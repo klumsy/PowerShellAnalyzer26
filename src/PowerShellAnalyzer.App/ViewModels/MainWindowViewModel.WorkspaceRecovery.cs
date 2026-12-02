@@ -141,7 +141,7 @@ public sealed partial class MainWindowViewModel
 
     private void OnRecoveryDocumentChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.IsDirty) or
+        if (args.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.DiskBaseline) or
             nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.Title) or
             nameof(DocumentTabViewModel.CaretOffset) or nameof(DocumentTabViewModel.IsPreview))
             QueueRecoveryCheckpoint();

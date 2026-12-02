@@ -8,19 +8,23 @@ public sealed class DocumentDiskComparisonViewModel : ViewModelBase, IDisposable
     private readonly IWorkspaceFileService _files;
     private readonly CancellationTokenSource _cancellation = new();
     private readonly string _editorText;
+    private readonly string _lastSaved;
+    private bool _canMerge;
     private string _summary = "Reading the disk snapshot...";
     private IReadOnlyList<DocumentTextComparison.Line> _rows = [];
 
-    internal DocumentDiskComparisonViewModel(IWorkspaceFileService files, string path, string editorText)
+    internal DocumentDiskComparisonViewModel(IWorkspaceFileService files, string path, string editorText, string lastSaved)
     {
         _files = files;
         FilePath = path;
         FileName = Path.GetFileName(path);
         _editorText = editorText;
+        _lastSaved = lastSaved;
     }
 
     public string FilePath { get; }
     public string FileName { get; }
+    public bool CanMerge { get => _canMerge; private set => SetProperty(ref _canMerge, value); }
     public string Summary
     {
         get => _summary;
@@ -45,6 +49,7 @@ public sealed class DocumentDiskComparisonViewModel : ViewModelBase, IDisposable
             }
             var disk = await _files.ReadTextWithinLimitAsync(FilePath, DocumentTextComparison.CharacterLimit, token);
             token.ThrowIfCancellationRequested();
+            CanMerge = disk is not null && disk != _lastSaved;
             var result = disk is null ? null : await Task.Run(() => DocumentTextComparison.Compare(disk, _editorText, token), token);
             token.ThrowIfCancellationRequested();
             if (result is null)
