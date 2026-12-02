@@ -247,7 +247,7 @@ public sealed class LocalRunspacesViewModel : ViewModelBase, IDisposable
 
     private void OnControllerChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped))
+        if (args.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsStartingProfile))
         {
             AttachCommand.NotifyCanExecuteChanged();
         }

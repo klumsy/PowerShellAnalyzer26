@@ -137,6 +137,8 @@
                               IsEnabled="{Binding CanResetSelectedRunspace}"/>
                     <MenuItem x:Name="CloseRunspaceMenuItem" Header="Close Runspace..." Click="OnCloseRunspaceMenuClick"
                               IsEnabled="{Binding CanCloseSelectedRunspace}"/>
+                    <Separator/>
+                    <MenuItem x:Name="RunspaceStartupProfileMenuItem" Header="Startup Profile..." Click="OnRunspaceStartupProfileClick"/>
                 </MenuItem>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
                 <MenuItem Header="Toggle Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>

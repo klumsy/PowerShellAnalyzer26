@@ -51,6 +51,18 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal string WorkspaceSlot { get; }
     internal volatile bool IsRetired;
 
+    private string? _pendingStartupProfile;
+    internal string? PendingStartupProfile
+    {
+        get => _pendingStartupProfile;
+        set
+        {
+            if (SetProperty(ref _pendingStartupProfile, value)) OnPropertyChanged(nameof(IsStartingProfile));
+        }
+    }
+    public bool IsStartingProfile => PendingStartupProfile is not null;
+    internal string? StartupProfileWarning { get; init; }
+
     private bool _canCloseTab;
     public bool CanCloseTab
     {

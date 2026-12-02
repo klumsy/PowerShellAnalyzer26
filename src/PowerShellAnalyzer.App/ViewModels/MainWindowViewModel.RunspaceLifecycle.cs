@@ -19,7 +19,7 @@ public sealed partial class MainWindowViewModel
         CanCommitRunspaceRemoval(runspace, reset);
 
     private bool CanCommitRunspaceRemoval(RunspaceTabViewModel runspace, bool reset) => !_isDisposing &&
-        !_documentFileOperationInProgress && _activeExplorerRelocation is null && !runspace.IsRetired && !runspace.IsBusy &&
+        !_documentFileOperationInProgress && _activeExplorerRelocation is null && !runspace.IsRetired && !runspace.IsBusy && !runspace.IsStartingProfile &&
         !runspace.IsDebuggerStopped && !runspace.IsUpdatingReloadedBreakpoints && (reset || Runspaces.Count > 1) && Runspaces.Contains(runspace);
 
     internal string? GetRunspaceNameError(RunspaceTabViewModel runspace, string name)
@@ -70,8 +70,7 @@ public sealed partial class MainWindowViewModel
             })) return;
 
             unowned = null;
-            await RefreshProvidersAsync(runspace).ConfigureAwait(false);
-            await RefreshPromptAsync(runspace).ConfigureAwait(false);
+            await InitializePublishedRunspaceAsync(runspace).ConfigureAwait(false);
         }
         finally
         {
@@ -132,11 +131,11 @@ public sealed partial class MainWindowViewModel
             await _sessionManager.CloseSessionAsync(runspace.Session).ConfigureAwait(false);
             if (replacement is not null)
             {
-                await RefreshProvidersAsync(replacement).ConfigureAwait(false);
-                await RefreshPromptAsync(replacement).ConfigureAwait(false);
+                var hasStartup = replacement.IsStartingProfile || replacement.StartupProfileWarning is not null;
+                await InitializePublishedRunspaceAsync(replacement).ConfigureAwait(false);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (ReferenceEquals(SelectedRunspace, replacement) && replacement.LatestExecutionRequestId == 0)
+                    if (!hasStartup && ReferenceEquals(SelectedRunspace, replacement) && replacement.LatestExecutionRequestId == 0)
                         StatusText = $"Reset {replacement.Name}.";
                 });
             }
@@ -157,11 +156,16 @@ public sealed partial class MainWindowViewModel
     private async Task<(RunspaceTabViewModel Tab, BreakpointWorkspaceRestore Restored)> PrepareRunspaceAsync(string name, string slot,
         IReadOnlyList<SavedWorkspaceBreakpoint>? definitions = null)
     {
+        var (profile, warning) = await ReadRunspaceStartupAsync().ConfigureAwait(false);
         var session = await _sessionManager.CreateSessionAsync(slot).ConfigureAwait(false);
         try
         {
             var restored = await RestoreBreakpointWorkspaceSlotAsync(slot, session, definitions).ConfigureAwait(false);
-            return (new(name, session, slot), restored);
+            return (new(name, session, slot)
+            {
+                PendingStartupProfile = profile is { Enabled: true } ? profile.ScriptText : null,
+                StartupProfileWarning = warning
+            }, restored);
         }
         catch
         {
@@ -203,7 +207,7 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanResetSelectedRunspace));
         var closeAllowed = CanChangeRunspaceList && !_documentFileOperationInProgress && Runspaces.Count > 1;
         foreach (var runspace in Runspaces)
-            runspace.CanCloseTab = closeAllowed && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
+            runspace.CanCloseTab = closeAllowed && !runspace.IsBusy && !runspace.IsStartingProfile && !runspace.IsDebuggerStopped &&
                 !runspace.IsUpdatingReloadedBreakpoints && !runspace.IsRetired;
     }
 }

@@ -71,6 +71,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
         IUserSnippetStore userSnippetStore,
+        IRunspaceProfileStore runspaceProfileStore,
         IScriptParseService scriptParseService,
         IFunctionHelpScaffoldService functionHelpScaffoldService,
         IOwnedScriptDebugLauncher ownedScriptDebugLauncher,
@@ -89,6 +90,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _paragraphExecutionService = paragraphExecutionService;
         _snippetCatalog = snippetCatalog;
         _userSnippetStore = userSnippetStore;
+        _runspaceProfileStore = runspaceProfileStore;
         _workspaceFileService = workspaceFileService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
         _workspaceTextSearch = workspaceTextSearch;
@@ -103,10 +105,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _ownedScriptDebugLauncher = ownedScriptDebugLauncher;
         _persistBreakpoints = persistBreakpoints;
 
-        RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, () => SelectedRunspace is { IsPausedWatchActive: false });
-        RunDocumentCommand = new AsyncRelayCommand(RunDocumentAsync, CanExecuteAgainstDocument);
-        RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanExecuteAgainstDocument);
-        RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanExecuteAgainstDocument);
+        RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, () => SelectedRunspace is { IsPausedWatchActive: false } tab &&
+            (!tab.IsStartingProfile || tab.IsDebuggerStopped));
+        RunDocumentCommand = new AsyncRelayCommand(RunDocumentAsync, CanRunAgainstDocument);
+        RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanRunAgainstDocument);
+        RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanRunAgainstDocument);
         NewDocumentCommand = new RelayCommand(CreateNewDocument);
         NavigateSourceBackCommand = new RelayCommand(() => NavigateSourceHistory(forward: false), () => _canNavigateSourceBack);
         NavigateSourceForwardCommand = new RelayCommand(() => NavigateSourceHistory(forward: true), () => _canNavigateSourceForward);
@@ -115,7 +118,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         CloseDocumentCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseDocumentAsync);
         CloseOtherDocumentsCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseOtherDocumentsAsync);
         RevertSelectedDocumentCommand = new AsyncRelayCommand(() => RevertSelectedDocumentAsync(), CanRevertSelectedDocument);
-        DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanExecuteAgainstDocument);
+        DebugDocumentCommand = new AsyncRelayCommand(DebugDocumentAsync, CanRunAgainstDocument);
         StartOrContinueDebugCommand = new AsyncRelayCommand(StartOrContinueDebugAsync, CanStartOrContinueDebug);
         RestartDebugCommand = new AsyncRelayCommand(RestartDebugAsync, CanRestartDebug);
         Documents.CollectionChanged += OnRestartDocumentsChanged;
@@ -809,7 +812,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 CancelSelectedInspectorRead(runspace);
             }
-            else if (args.PropertyName is nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy))
+            else if (args.PropertyName is nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsStartingProfile))
             {
                 if (args.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerStopped))
                 {
@@ -893,7 +896,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task RunCommandAsync()
     {
         var runspace = SelectedRunspace;
-        if (runspace is null)
+        if (runspace is null || (runspace.IsStartingProfile && !runspace.IsDebuggerStopped))
         {
             return;
         }
@@ -1232,7 +1235,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task RefreshProvidersAsync() => SelectedRunspace is { } runspace ? RefreshProvidersAsync(runspace) : Task.CompletedTask;
 
-    private async Task RefreshProvidersAsync(RunspaceTabViewModel runspace)
+    private async Task RefreshProvidersAsync(RunspaceTabViewModel runspace, bool reportStatus = true)
     {
         if (_isDisposing || runspace.IsRetired) return;
 
@@ -1263,8 +1266,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ProviderDescriptionText = string.Empty;
             runspace.ProviderRootText = string.Empty;
 
-            runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
-            if (ReferenceEquals(SelectedRunspace, runspace)) StatusText = runspace.StatusText;
+            if (reportStatus)
+            {
+                runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
+                if (ReferenceEquals(SelectedRunspace, runspace)) StatusText = runspace.StatusText;
+            }
         });
     }
 
@@ -1303,7 +1309,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private AsyncRelayCommand CreateRegionCommand(int hotkeyNumber) =>
-        new(() => RunRegionAsync(hotkeyNumber), CanExecuteAgainstDocument);
+        new(() => RunRegionAsync(hotkeyNumber), CanRunAgainstDocument);
 
     private Task ResumeDebuggerAsync(DebugResumeActionKind action)
     {
@@ -1627,21 +1633,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null,
-        DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null)
+        DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null, bool startupProfile = false)
     {
-        if (_isDisposing || runspace.IsRetired) return;
+        if (_isDisposing || runspace.IsRetired || (runspace.IsStartingProfile && !startupProfile)) return;
         Interlocked.Increment(ref _sourceRunIntent);
         if (request.SourcePath is { } path && _activeExplorerRelocation?.Touches(path) == true)
         {
             await ReportArtifactStatusAsync(runspace, "Wait for Explorer to finish moving this script.").ConfigureAwait(false);
             return;
         }
-        if (runspace.IsUpdatingReloadedBreakpoints)
+        if (!startupProfile && runspace.IsUpdatingReloadedBreakpoints)
         {
             await ReportArtifactStatusAsync(runspace, "Wait for source breakpoints to finish updating.").ConfigureAwait(false);
             return;
         }
-        runspace.LastExecutionScriptText = request.ScriptText;
+        if (!startupProfile) runspace.LastExecutionScriptText = request.ScriptText;
         var deliveryId = runspace.ReserveExecutionRequest();
         if (_pendingDebugRestart is not null && restarting is null)
         {
@@ -1671,10 +1677,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ExecutionDeliveryId = deliveryId;
             runspace.RestartableDebugDelivery = restartableDelivery;
             runspace.PendingHostPrompt = null;
-            BeginTranscriptCommandBlock(runspace, request.ScriptText);
+            BeginTranscriptCommandBlock(runspace, startupProfile ? "Runspace startup profile" : request.ScriptText);
             runspace.IsBusy = true;
             runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
-            StatusText = runspace.StatusText;
+            if (ReferenceEquals(SelectedRunspace, runspace)) StatusText = runspace.StatusText;
             if (submittedDraft is not null && runspace.CommandText == submittedDraft)
             {
                 runspace.CommandText = string.Empty;
@@ -2048,15 +2054,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 RefreshLiveInspectorPreview(runspace);
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
-                runspace.StatusText = completed.Summary.DebugSourceError ?? (completed.Summary.WasStopped
-                    ? "Execution stopped."
-                    : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.");
+                var finishedProfile = runspace.IsStartingProfile;
+                runspace.PendingStartupProfile = null;
+                runspace.StatusText = finishedProfile ? FormatStartupProfileCompletion(completed.Summary) :
+                    completed.Summary.DebugSourceError ?? (completed.Summary.WasStopped
+                        ? "Execution stopped."
+                        : $"Completed with {completed.Summary.OutputObjects.Count} outputs and {completed.Summary.Errors.Count} errors.");
                 runspace.ClearProgress();
                 runspace.ReplaceDebuggerLocals([]);
                 runspace.SetCallStackFrames([]);
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
                 _ = RefreshPromptAsync(runspace);
+                if (finishedProfile) _ = RefreshProvidersAsync(runspace, reportStatus: false);
                 if (runspace.RestartableDebugDelivery is { } delivery && delivery.Id == deliveryId)
                 {
                     runspace.RestartableDebugDelivery = null;
@@ -2975,13 +2985,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private bool CanExecuteAgainstDocument() => SelectedRunspace is not null && SelectedDocument is not null;
 
+    private bool CanRunAgainstDocument() => SelectedRunspace is { IsStartingProfile: false } && SelectedDocument is not null;
+
     private bool CanCloseSelectedDocument() => SelectedDocument is not null;
 
     private bool CanRevertSelectedDocument() => !string.IsNullOrWhiteSpace(SelectedDocument?.SourcePath);
 
     private bool CanStartOrContinueDebug() =>
-        SelectedRunspace is { IsPausedWatchActive: false, PendingDebuggerCommand: null } &&
-        (SelectedRunspace.IsDebuggerStopped || SelectedDocument is not null);
+        SelectedRunspace is { IsPausedWatchActive: false, PendingDebuggerCommand: null } tab &&
+        (tab.IsDebuggerStopped || (!tab.IsStartingProfile && SelectedDocument is not null));
 
     private bool CanAddOrUpdateWatchExpression() =>
         SelectedRunspace is { IsPausedWatchActive: false, IsWatchResumePending: false, PendingDebuggerCommand: null } runspace &&
@@ -2992,7 +3004,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private bool CanEvaluateWatchNow()
     {
-        if (SelectedRunspace is not { IsDebuggerStopped: false, IsWatchResumePending: false } runspace)
+        if (SelectedRunspace is not { IsDebuggerStopped: false, IsWatchResumePending: false, IsStartingProfile: false } runspace)
         {
             return false;
         }
@@ -3007,7 +3019,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SelectedRunspace is { IsDebuggerStopped: true, IsPausedWatchActive: false, PendingDebuggerCommand: null };
 
     private bool CanStepInto() => CanResumeDebugger() ||
-        (SelectedRunspace is { IsBusy: false, IsDebuggerStopped: false } && SelectedDocument is not null);
+        (SelectedRunspace is { IsBusy: false, IsDebuggerStopped: false, IsStartingProfile: false } && SelectedDocument is not null);
 
     private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
 

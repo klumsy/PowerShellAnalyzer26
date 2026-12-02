@@ -104,6 +104,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceSymbols();
         CloseDiskComparison();
         _snippetLibraryWindow?.Close();
+        _runspaceProfileWindow?.Close();
         if (_propertiesDockRunspace is not null)
         {
             _propertiesDockRunspace.PropertyChanged -= OnPropertiesDockRunspaceChanged;
@@ -120,6 +121,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        _runspaceProfileWindow?.Close();
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
         if (!ReferenceEquals(_trackedViewModel, DataContext))

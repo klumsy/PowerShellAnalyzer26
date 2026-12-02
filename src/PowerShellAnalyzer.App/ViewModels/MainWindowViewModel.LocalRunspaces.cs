@@ -32,7 +32,7 @@ public sealed partial class MainWindowViewModel
 
     internal bool CanUseLocalAttachController(RunspaceTabViewModel? controller) =>
         !_isDisposing && !_documentFileOperationInProgress && ReferenceEquals(SelectedRunspace, controller) &&
-        controller is { IsRetired: false, IsBusy: false, IsDebuggerStopped: false, IsUpdatingReloadedBreakpoints: false } &&
+        controller is { IsRetired: false, IsBusy: false, IsStartingProfile: false, IsDebuggerStopped: false, IsUpdatingReloadedBreakpoints: false } &&
         controller.Session.ActiveLocalRunspaceId is not null;
 
     internal async Task<string?> AttachLocalRunspaceAsync(LocalRunspaceInfo target, RunspaceTabViewModel controller)
