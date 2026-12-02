@@ -55,6 +55,7 @@ public partial class RunspaceWorkspaceView : UserControl
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         ConfigureProviderRowActions(ProviderTreeGrid);
         ConfigureProviderRowActions(ProviderChildGrid);
+        ProviderExplorerPane.AddHandler(KeyDownEvent, OnProviderAddressKeyDown, RoutingStrategies.Tunnel);
         ProviderDetailsTabs.SelectionChanged += (_, e) =>
         {
             if (ReferenceEquals(e.Source, ProviderDetailsTabs))
@@ -200,6 +201,7 @@ public partial class RunspaceWorkspaceView : UserControl
         CloseResultFilter();
         InvalidateResultRowActions();
         InvalidateProviderRowActions();
+        CloseCompactProviderAddress();
         AttachProviderSource(null);
         ResetCommandSuggestionPopup();
         DismissCommandSignatureHelp();
@@ -275,6 +277,7 @@ public partial class RunspaceWorkspaceView : UserControl
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ProviderTreeSource))
         {
             InvalidateProviderRowActions();
+            CloseCompactProviderAddress();
         }
 
         if (e.PropertyName is nameof(RunspaceTabViewModel.IsPropertiesDockedInOutput) or nameof(RunspaceTabViewModel.IsOutputPropertiesVisibilityRequested))

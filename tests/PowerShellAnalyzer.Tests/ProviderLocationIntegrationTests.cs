@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
@@ -6,6 +7,55 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ProviderLocationIntegrationTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task ProviderAddressResolvesLiteralNamesAndDriveRootsWithoutReadingValuesOrChangingLocation()
+    {
+        var workspace = Directory.CreateTempSubdirectory("psa-provider-address-");
+        try
+        {
+            const string folder = "Harbor [stage]'";
+            var target = workspace.CreateSubdirectory(folder).FullName;
+            workspace.CreateSubdirectory("Harbor s'");
+            var file = Path.Combine(target, "config [1].ps1");
+            await File.WriteAllBytesAsync(file, [1, 2, 3, 4], Token);
+            await using var owner = new PowerShellSession("provider-address-owner");
+            var original = (await owner.GetPromptInfoAsync(Token)).Location;
+            var root = workspace.FullName.Replace("'", "''", StringComparison.Ordinal);
+            await ExecuteAsync(owner, $"New-PSDrive -Name Survey -PSProvider FileSystem -Root '{root}' -Scope Global | Out-Null");
+            await ExecuteAsync(owner, "function Get-Item { throw 'Do not invoke this shadow' }");
+            var context = Assert.IsAssignableFrom<ProviderLocationContext>(owner.CaptureProviderLocationContext());
+
+            var resolved = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, "Survey:/" + folder, Token)).Entry);
+            Assert.True(resolved.IsContainer);
+            Assert.Equal(target, resolved.DisplayPath);
+            Assert.StartsWith("Survey:", resolved.LocationPath!, StringComparison.Ordinal);
+            Assert.Contains("FileSystem::", resolved.LiteralProviderPath!, StringComparison.Ordinal);
+            var leaf = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, file, Token)).Entry);
+            Assert.False(leaf.IsContainer);
+            Assert.Equal(4L, leaf.SizeBytes);
+            Assert.Equal(file, leaf.DisplayPath);
+
+            var env = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, "Env:", Token)).Entry);
+            Assert.Equal("Env", env.Name);
+            Assert.True(env.IsContainer);
+            var item = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, "Env:PATH", Token)).Entry);
+            Assert.False(item.IsContainer);
+            Assert.Equal(new[] { "PSPath" }, Assert.IsType<PSObject>(item.RawValue).Properties.Select(property => property.Name));
+
+            Assert.Null((await owner.TryResolveProviderPathAsync(context, "Survey:/*", Token)).Entry);
+            var fromCurrent = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, ".", Token)).Entry);
+            Assert.True(fromCurrent.IsContainer);
+            Assert.Equal(original, (await owner.GetPromptInfoAsync(Token)).Location);
+            Assert.Equal(new object?[] { 0 }, (await ExecuteAsync(owner, "@(Get-History).Count")).OutputObjects);
+            context = Assert.IsAssignableFrom<ProviderLocationContext>(owner.CaptureProviderLocationContext());
+            Assert.Null((await owner.TrySetProviderLocationAsync(context, "Env:", Token)).Error);
+            var environmentLocation = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, ".", Token)).Entry);
+            Assert.Equal("Environment", environmentLocation.ProviderName);
+            Assert.True(environmentLocation.IsContainer);
+        }
+        finally { workspace.Delete(recursive: true); }
+    }
 
     [Fact]
     public async Task LiteralLocationUsesTheNativeCmdletAndPreservesTheNamedDrive()
@@ -59,11 +109,13 @@ public sealed class ProviderLocationIntegrationTests
         var permit = Assert.IsAssignableFrom<ProviderLocationContext>(owner.CaptureProviderLocationContext());
         var destination = Assert.Single(await owner.GetDrivesAsync(Token), item => item.Name == "Env").LocationPath!;
         Assert.Equal(ProviderLocationChange.Unavailable, await other.TrySetProviderLocationAsync(permit, destination, Token));
+        Assert.Equal(ProviderPathResolution.Unavailable, await other.TryResolveProviderPathAsync(permit, destination, Token));
 
         var reader = await owner.ExecuteAsync(new("Start-Sleep -Milliseconds 300", AddToHistory: false), Token);
         Assert.Null(owner.CaptureProviderLocationContext());
         await foreach (var _ in reader.ReadAllAsync(Token)) { }
         Assert.Equal(ProviderLocationChange.Unavailable, await owner.TrySetProviderLocationAsync(permit, destination, Token));
+        Assert.Equal(ProviderPathResolution.Unavailable, await owner.TryResolveProviderPathAsync(permit, destination, Token));
         var current = Assert.IsAssignableFrom<ProviderLocationContext>(owner.CaptureProviderLocationContext());
         var missing = Path.Combine(Path.GetTempPath(), $"psa-nonexistent-{Guid.NewGuid():N} [missing]");
         var rejected = await owner.TrySetProviderLocationAsync(current, missing, Token);

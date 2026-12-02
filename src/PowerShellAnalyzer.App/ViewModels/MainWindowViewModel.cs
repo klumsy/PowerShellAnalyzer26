@@ -334,6 +334,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _commandCompletionRefresh?.Cancel();
                 if (previousRunspace is not null)
                 {
+                    previousRunspace.CancelProviderAddress();
                     ClearCommandSuggestions(previousRunspace);
                     CancelSelectedInspectorRead(previousRunspace);
                     CancelInspectorEdits(previousRunspace);
@@ -799,6 +800,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedProvider))
             {
+                if (!runspace.IsApplyingProviderVisit)
+                {
+                    runspace.CancelProviderAddress();
+                    if (runspace.SelectedProvider is { IsPlaceholder: false } selectedProvider)
+                        runspace.RecordProviderVisit(selectedProvider);
+                    else
+                        runspace.ResetProviderAddressDraft();
+                }
                 runspace.SelectedProviderChild = null;
                 runspace.ProviderChildren.Clear();
                 _ = LoadProviderChildrenAsync(runspace);
@@ -1259,6 +1268,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             runspace.SelectedProvider = null;
+            runspace.CancelProviderAddress();
+            runspace.ProviderAddressRoot = null;
             runspace.ProviderItems.Clear();
             runspace.ProviderChildren.Clear();
             foreach (var drive in drives)
@@ -1267,6 +1278,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
 
             runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
+            runspace.NotifyProviderRootsReady();
             runspace.ProviderChildrenStatusText = "Expand a provider item to load its children.";
             runspace.ProviderSummaryText = "Select a provider item to inspect it.";
             runspace.ProviderSelectionDetailText = "Pick a provider root or child to inspect its path, type, and actions.";

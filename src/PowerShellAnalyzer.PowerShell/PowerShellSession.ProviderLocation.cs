@@ -18,16 +18,27 @@ public sealed partial class PowerShellSession
     }
 
     public Task<ProviderLocationChange> TrySetProviderLocationAsync(ProviderLocationContext context, string literalPath,
-        CancellationToken cancellationToken = default) => Task.Run(async () =>
+        CancellationToken cancellationToken = default) => string.IsNullOrWhiteSpace(literalPath)
+        ? Task.FromResult(ProviderLocationChange.Unavailable)
+        : RunIdleProviderQueryAsync(context, ProviderLocationChange.Unavailable, () =>
+        {
+            using var pipeline = BuildLiteralLocationPipeline(literalPath);
+            pipeline.AddParameter("PassThru");
+            var result = RunWithoutBreakpoints(() => pipeline.Invoke());
+            return result.FirstOrDefault()?.BaseObject is PathInfo location
+                ? new(location.Path, null)
+                : new(null, "PowerShell did not return a working location.");
+        }, error => new(null, error.ErrorRecord?.ToString() ?? error.Message), cancellationToken);
+
+    private Task<T> RunIdleProviderQueryAsync<T>(ProviderLocationContext context, T unavailable, Func<T> invoke,
+        Func<RuntimeException, T> onError, CancellationToken cancellationToken) => Task.Run(async () =>
     {
-        if (string.IsNullOrWhiteSpace(literalPath) ||
-            context is not ProviderLocationAdmission admission || !ReferenceEquals(admission.Owner, this))
-            return ProviderLocationChange.Unavailable;
+        if (context is not ProviderLocationAdmission admission || !ReferenceEquals(admission.Owner, this)) return unavailable;
 
         Task reservation;
         lock (_pipelineSync)
         {
-            if (!IsIdle()) return ProviderLocationChange.Unavailable;
+            if (!IsIdle()) return unavailable;
             reservation = _executionGate.WaitAsync(cancellationToken);
         }
 
@@ -38,20 +49,15 @@ public sealed partial class PowerShellSession
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!IsIdle() || _runspace.RunspaceAvailability != RunspaceAvailability.Available || _runspace.Debugger.InBreakpoint)
-                    return ProviderLocationChange.Unavailable;
+                    return unavailable;
             }
 
             // Keep the execution gate, not the admission lock, while calling the provider.
-            using var pipeline = BuildLiteralLocationPipeline(literalPath);
-            pipeline.AddParameter("PassThru");
-            var result = RunWithoutBreakpoints(() => pipeline.Invoke());
-            return result.FirstOrDefault()?.BaseObject is PathInfo location
-                ? new(location.Path, null)
-                : new(null, "PowerShell did not return a working location.");
+            return invoke();
         }
         catch (RuntimeException error)
         {
-            return new(null, error.ErrorRecord?.ToString() ?? error.Message);
+            return onError(error);
         }
         finally
         {

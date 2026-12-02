@@ -139,6 +139,30 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             var document = vm.SelectedDocument!;
             await WaitUntilAsync(() => document.SourcePath == path && document.Text == source &&
                 window.GetVisualDescendants().OfType<TextEditor>().Any(control => control.Name == "Editor" && control.Text == source));
+
+            Stage("Browse a literal provider path without changing the runspace location");
+            var initialLocation = runspace.CurrentLocationPath;
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            await WaitUntilAsync(() => runspace.CanBrowseProviderAddress && window.GetVisualDescendants().OfType<TextBox>()
+                .Any(control => control.IsEffectivelyVisible && control.Name == "ProviderAddressBox"));
+            var address = FindByName<TextBox>(window, "ProviderAddressBox");
+            var addressValue = Peer<IValueProvider>(address);
+            var go = Peer<IInvokeProvider>(FindByName<Button>(window, "ProviderAddressGo"));
+            addressValue.SetValue(scratch);
+            go.Invoke();
+            await WaitUntilAsync(() => runspace.SelectedProvider?.DisplayPath == scratch &&
+                runspace.ProviderChildren.Any(entry => entry.DisplayPath == path));
+            addressValue.SetValue(path);
+            go.Invoke();
+            await WaitUntilAsync(() => runspace.SelectedProvider is { CanOpenInEditor: true } entry && entry.DisplayPath == path);
+            Peer<IInvokeProvider>(FindByName<Button>(window, "ProviderAddressBack")).Invoke();
+            await WaitUntilAsync(() => runspace.SelectedProvider?.DisplayPath == scratch && runspace.ProviderChildren.Any(entry => entry.DisplayPath == path));
+            if (runspace.CurrentLocationPath != initialLocation || !ReferenceEquals(document, vm.SelectedDocument))
+                throw new InvalidOperationException("A provider address changed the REPL location or selected source document.");
+            await CaptureAsync(window, "native-provider-address.png");
+            _report["ProviderAddress"] = new { Leaf = Path.GetFileName(path), BackRestoresChildren = true, LocationUnchanged = true };
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Console;
+
             var editor = window.GetVisualDescendants().OfType<TextEditor>().Single(control => control.Name == "Editor" && control.IsEffectivelyVisible);
             editor.TextArea.Focus();
 

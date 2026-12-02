@@ -126,6 +126,9 @@ public interface IPowerShellSession : IAsyncDisposable
 
     ProviderLocationContext? CaptureProviderLocationContext() => null;
 
+    Task<ProviderPathResolution> TryResolveProviderPathAsync(ProviderLocationContext context, string literalPath,
+        CancellationToken cancellationToken = default) => Task.FromResult(ProviderPathResolution.Unavailable);
+
     Task<ProviderLocationChange> TrySetProviderLocationAsync(ProviderLocationContext context, string literalPath,
         CancellationToken cancellationToken = default) => Task.FromResult(ProviderLocationChange.Unavailable);
 

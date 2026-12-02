@@ -1090,13 +1090,49 @@
         </TabItem>
 
         <TabItem Header="Provider Explorer">
-          <Grid x:Name="ProviderExplorerPane" Margin="4,3,4,4" ClipToBounds="True">
+          <Grid x:Name="ProviderExplorerPane" Margin="4,3,4,4" ClipToBounds="True" SizeChanged="OnProviderAddressPaneSizeChanged">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="0.44*" MinWidth="100"/>
               <ColumnDefinition Width="6"/>
               <ColumnDefinition Width="0.56*" MinWidth="120"/>
             </Grid.ColumnDefinitions>
-            <TreeDataGrid x:Name="ProviderTreeGrid"
+            <Border x:Name="ProviderAddressHost" Grid.ColumnSpan="3" VerticalAlignment="Top" ZIndex="4"
+                    Background="#111720" Padding="2,0,2,4">
+              <StackPanel Spacing="2">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="4">
+                <Button x:Name="ProviderAddressBack" Classes="workbench compact" Width="24" Padding="4"
+                        AutomationProperties.Name="Back in provider history" ToolTip.Tip="Back in provider history"
+                        IsEnabled="{Binding SelectedRunspace.CanGoBackProviderAddress}" Click="OnProviderBackClick">
+                  <PathIcon Width="11" Height="11" Data="M8,1 L3,6 8,11 9,10 5,6 9,2 Z"/>
+                </Button>
+                <Button Grid.Column="1" x:Name="ProviderAddressForward" Classes="workbench compact" Width="24" Padding="4"
+                        AutomationProperties.Name="Forward in provider history" ToolTip.Tip="Forward in provider history"
+                        IsEnabled="{Binding SelectedRunspace.CanGoForwardProviderAddress}" Click="OnProviderForwardClick">
+                  <PathIcon Width="11" Height="11" Data="M3,1 L8,6 3,11 2,10 6,6 2,2 Z"/>
+                </Button>
+                <TextBox Grid.Column="2" x:Name="ProviderAddressBox" Classes="workbench-input" Height="24" MinHeight="0" MinWidth="0" Padding="6,2"
+                         Text="{Binding SelectedRunspace.ProviderAddress, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="Provider path (e.g. Env:)" ToolTip.Tip="Enter a literal provider path. Ctrl/Cmd+L focuses the address."
+                         AutomationProperties.Name="Provider address" VerticalContentAlignment="Center"/>
+                <Button Grid.Column="3" x:Name="ProviderAddressGo" Classes="workbench compact" Content="Go" Padding="6,2"
+                        AutomationProperties.Name="Browse provider address" ToolTip.Tip="Browse the literal path (Enter)"
+                        IsEnabled="{Binding SelectedRunspace.CanGoToProviderAddress}" Click="OnProviderGoClick"/>
+                <Button Grid.Column="4" x:Name="ProviderBrowseCurrentLocation" Classes="workbench compact" Width="24" Padding="4"
+                        AutomationProperties.Name="Browse current runspace location" ToolTip.Tip="Browse the current runspace location without changing it"
+                        IsEnabled="{Binding SelectedRunspace.CanBrowseProviderAddress}" Click="OnBrowseProviderCurrentLocationClick">
+                  <PathIcon Width="13" Height="13" Data="{StaticResource ProviderLocationGlyph}"/>
+                </Button>
+              </Grid>
+              <TextBlock x:Name="ProviderAddressNotice" Classes="explorer-meta"
+                         Text="{Binding SelectedRunspace.ProviderAddressNotice}" ToolTip.Tip="{Binding SelectedRunspace.ProviderAddressNotice}"
+                         IsVisible="{Binding !!SelectedRunspace.ProviderAddressNotice}" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </Border>
+            <TreeDataGrid Grid.Row="1" x:Name="ProviderTreeGrid"
                           Classes="compact-grid explorer-grid"
                           AutomationProperties.Name="Provider tree"
                           AutomationProperties.HelpText="Right-click or press Shift+F10 to copy a path or set a container as the runspace location."
@@ -1105,7 +1141,7 @@
                           CanUserSortColumns="False"
                           ShowColumnHeaders="True"/>
 
-            <GridSplitter x:Name="ProviderExplorerSplitter"
+            <GridSplitter Grid.Row="1" x:Name="ProviderExplorerSplitter"
                           Classes="workbench-splitter"
                           AutomationProperties.Name="Resize provider tree and details"
                           Grid.Column="1"
@@ -1114,7 +1150,7 @@
                           ResizeDirection="Columns"
                           Background="{DynamicResource TreeDataGridGridLinesBrush}"/>
 
-            <Grid x:Name="ProviderDetailsPane" Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="4" Margin="4,0,0,0"
+            <Grid Grid.Row="1" x:Name="ProviderDetailsPane" Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="4" Margin="4,0,0,0"
                   SizeChanged="OnProviderDetailsPaneSizeChanged">
               <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="2" Margin="2,0">
                 <TextBlock x:Name="ProviderDetailsHeading" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
@@ -1126,10 +1162,6 @@
                 <TextBlock x:Name="ProviderChildrenStatus" Grid.Row="2" Grid.ColumnSpan="2" Classes="explorer-meta"
                            Text="{Binding SelectedRunspace.ProviderChildrenStatusText}"
                            Opacity="0.8"/>
-                <TextBlock x:Name="ProviderCurrentLocation" Grid.Row="3" Grid.ColumnSpan="2" Classes="explorer-meta"
-                           Text="{Binding SelectedRunspace.CurrentLocationPath, StringFormat='Location: {0}', TargetNullValue='Location unavailable'}"
-                           ToolTip.Tip="{Binding SelectedRunspace.CurrentLocationPath}"
-                           AutomationProperties.Name="Current runspace location" Opacity="0.8"/>
                 <WrapPanel x:Name="ProviderDetailsActions" ItemSpacing="4" LineSpacing="3">
                   <Button x:Name="ProviderReloadButton" Classes="workbench compact provider-action"
                           AutomationProperties.Name="Reload provider"
@@ -1161,6 +1193,18 @@
                     </Panel>
                   </Button>
                 </WrapPanel>
+                <Grid Grid.Row="3" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="3">
+                  <TextBlock x:Name="ProviderCurrentLocation" Classes="explorer-meta"
+                             Text="{Binding SelectedRunspace.CurrentLocationPath, StringFormat='Location: {0}', TargetNullValue='Location unavailable'}"
+                             ToolTip.Tip="{Binding SelectedRunspace.CurrentLocationPath}"
+                             AutomationProperties.Name="Current runspace location" Opacity="0.8" VerticalAlignment="Center"/>
+                  <Button Grid.Column="1" x:Name="ProviderCompactAddressButton" Classes="workbench compact"
+                          Width="23" Height="14" MinHeight="0" Padding="3,0" IsVisible="False"
+                          AutomationProperties.Name="Show provider address" ToolTip.Tip="Show provider address (Ctrl/Cmd+L)"
+                          Click="OnShowCompactProviderAddressClick">
+                    <PathIcon Width="11" Height="11" Data="{StaticResource ProviderLocationGlyph}"/>
+                  </Button>
+                </Grid>
               </Grid>
 
               <TabControl x:Name="ProviderDetailsTabs" Grid.Row="1" Classes="tool-tabs" FontSize="11">

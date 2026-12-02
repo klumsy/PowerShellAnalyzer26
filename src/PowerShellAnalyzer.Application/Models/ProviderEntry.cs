@@ -14,3 +14,8 @@ public sealed record ProviderEntry(
     public long? SizeBytes { get; init; }
     public DateTime? LastModifiedUtc { get; init; }
 }
+
+public sealed record ProviderPathResolution(ProviderEntry? Entry, string? Error)
+{
+    public static ProviderPathResolution Unavailable { get; } = new(null, "Browse a path when this runspace is idle.");
+}

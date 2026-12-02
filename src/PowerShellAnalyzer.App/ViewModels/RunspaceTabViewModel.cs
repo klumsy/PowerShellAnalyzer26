@@ -57,7 +57,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         get => _pendingStartupProfile;
         set
         {
-            if (SetProperty(ref _pendingStartupProfile, value)) OnPropertyChanged(nameof(IsStartingProfile));
+            if (SetProperty(ref _pendingStartupProfile, value))
+            {
+                OnPropertyChanged(nameof(IsStartingProfile));
+                if (IsStartingProfile) CancelProviderAddress();
+                NotifyProviderNavigation();
+            }
         }
     }
     public bool IsStartingProfile => PendingStartupProfile is not null;
@@ -390,6 +395,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _selectedWorkspaceTab, value))
             {
                 OnPropertyChanged(nameof(SelectedWorkspaceTabIndex));
+                if (value != RunspaceWorkspaceTab.ProviderExplorer) CancelProviderAddress();
+                NotifyProviderNavigation();
             }
         }
     }
@@ -1031,6 +1038,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 ExecutionRevision++;
             if (SetProperty(ref _isBusy, value))
             {
+                if (value) CancelProviderAddress();
+                NotifyProviderNavigation();
                 OnPropertyChanged(nameof(CanManageBreakpoints));
                 OnPropertyChanged(nameof(CanEditBreakpointActions));
                 OnPropertyChanged(nameof(IsDebuggerRunning));
@@ -1077,6 +1086,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             }
             if (SetProperty(ref _isDebuggerStopped, value))
             {
+                if (value) CancelProviderAddress();
+                NotifyProviderNavigation();
                 OnPropertyChanged(nameof(CanManageBreakpoints));
                 OnPropertyChanged(nameof(CanEditBreakpointActions));
                 OnPropertyChanged(nameof(IsDebuggerRunning));

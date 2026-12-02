@@ -186,6 +186,7 @@ public sealed partial class MainWindowViewModel
         runspace.FinishPendingDebuggerCommand();
         runspace.RestartableDebugDelivery?.Completion.TrySetResult(false);
         CancelProviderPropertiesRequest(runspace);
+        runspace.CancelProviderAddress();
     }
 
     private void StartRunspaceListChange()
