@@ -6,15 +6,19 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     private DebuggerStopArchive.RecordedFrame? _selectedFrame;
     private DebuggerStopArchive.RecordedBreakpointHit? _selectedBreakpointHit;
     private bool _showBreakpointHits;
+    private bool _isNavigating;
+    private string _navigationStatus = string.Empty;
     private (DebuggerStopArchive.RecordedStop Stop, DebuggerStopArchive.RecordedFrame Frame)? _baseline;
     private bool _showUnchanged;
     private IReadOnlyList<DebuggerStopComparison.ComparedLocal> _comparison = [];
 
     internal DebuggerStopHistoryViewModel(IReadOnlyList<DebuggerStopArchive.RecordedStop> stops, string contextLabel,
-        long? initialBreakpointStopId = null)
+        long? initialBreakpointStopId = null,
+        Func<DebuggerStopArchive.RecordedSourceTarget, Func<bool>, CancellationToken, Task<WorkspaceSymbolNavigation?>>? navigate = null)
     {
         Stops = stops;
         ContextLabel = contextLabel;
+        Navigate = navigate;
         _selectedStop = initialBreakpointStopId is { } id ? stops.FirstOrDefault(stop => stop.StopId == id) : stops.FirstOrDefault();
         _selectedFrame = _selectedStop?.ExecutionFrame;
         _selectedBreakpointHit = BreakpointHits.FirstOrDefault();
@@ -23,6 +27,7 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
 
     public IReadOnlyList<DebuggerStopArchive.RecordedStop> Stops { get; }
     public string ContextLabel { get; }
+    internal Func<DebuggerStopArchive.RecordedSourceTarget, Func<bool>, CancellationToken, Task<WorkspaceSymbolNavigation?>>? Navigate { get; }
     public string Summary => Stops.FirstOrDefault() is { } latest && latest.Number > Stops.Count
         ? $"{Stops.Count} latest of {latest.Number} stops"
         : $"{Stops.Count} recorded {(Stops.Count == 1 ? "stop" : "stops")}";
@@ -63,6 +68,26 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         }
     }
     public bool HasNoSource => SelectedFrame?.Source is null;
+    public bool HasSourceJump => Navigate is not null && SelectedFrame?.JumpTarget is not null;
+    public bool CanJumpToSource => HasSourceJump && !_isNavigating;
+    public string Status => string.IsNullOrEmpty(_navigationStatus)
+        ? "Read-only captures. Comparison matches names, not scopes or live objects." : _navigationStatus;
+
+    internal bool IsNavigating
+    {
+        get => _isNavigating;
+        set
+        {
+            if (SetProperty(ref _isNavigating, value)) OnPropertyChanged(nameof(CanJumpToSource));
+        }
+    }
+
+    internal void SetNavigationStatus(string text)
+    {
+        if (_navigationStatus == text) return;
+        _navigationStatus = text;
+        OnPropertyChanged(nameof(Status));
+    }
     public string FrameContext => SelectedFrame is { } frame && SelectedStop is { } stop
         ? $"{frame.Role}  /  {frame.Function}  /  {stop.Reason}" : "";
     public string LocalsTitle => SelectedFrame is { IsExecution: false } ? "Caller-frame locals" : "Execution-frame locals";
@@ -184,8 +209,11 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
 
     private void RefreshFrame()
     {
+        SetNavigationStatus(string.Empty);
         OnPropertyChanged(nameof(SelectedFrame));
         OnPropertyChanged(nameof(HasNoSource));
+        OnPropertyChanged(nameof(HasSourceJump));
+        OnPropertyChanged(nameof(CanJumpToSource));
         OnPropertyChanged(nameof(FrameContext));
         OnPropertyChanged(nameof(LocalsTitle));
         RefreshComparison();

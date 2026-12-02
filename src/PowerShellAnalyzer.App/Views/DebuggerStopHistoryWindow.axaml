@@ -249,10 +249,14 @@
         </Border>
       </Grid>
     </Grid>
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-      <TextBlock Text="Read-only captures. Comparison matches names, not scopes or live objects."
-                 Classes="history-meta" VerticalAlignment="Center"/>
-      <Button Grid.Column="1" x:Name="StopHistoryClose" Classes="workbench toolbar" Content="Close" Padding="12,3"
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="StopHistoryStatus" Text="{Binding Status}" ToolTip.Tip="{Binding Status}"
+                 Classes="history-meta" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="StopHistoryGoToSource" Classes="workbench toolbar" Content="Go to Source"
+              IsVisible="{Binding HasSourceJump}" IsEnabled="{Binding CanJumpToSource}"
+              ToolTip.Tip="Open the matching source in the editor without changing the debugger stop."
+              Click="OnGoToSourceClick"/>
+      <Button Grid.Column="2" x:Name="StopHistoryClose" Classes="workbench toolbar" Content="Close" Padding="12,3"
               Click="OnCloseClick"/>
     </Grid>
   </Grid>

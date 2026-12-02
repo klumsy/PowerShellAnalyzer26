@@ -11,6 +11,7 @@ public partial class DebuggerStopHistoryWindow : Window
 {
     private DebuggerStopHistoryViewModel? _history;
     private bool _syncingFramePicker;
+    private CancellationTokenSource? _navigation;
 
     public DebuggerStopHistoryWindow()
     {
@@ -44,6 +45,7 @@ public partial class DebuggerStopHistoryWindow : Window
 
     private void BindHistory(DebuggerStopHistoryViewModel? history)
     {
+        _navigation?.Cancel();
         if (_history is not null) _history.PropertyChanged -= OnHistoryChanged;
         _history = history;
         if (_history is not null) _history.PropertyChanged += OnHistoryChanged;
@@ -52,8 +54,41 @@ public partial class DebuggerStopHistoryWindow : Window
 
     private void OnHistoryChanged(object? sender, PropertyChangedEventArgs args)
     {
+        if (args.PropertyName is nameof(DebuggerStopHistoryViewModel.SelectedFrame) or nameof(DebuggerStopHistoryViewModel.SelectedStop))
+            _navigation?.Cancel();
         if (args.PropertyName is nameof(DebuggerStopHistoryViewModel.Frames) or nameof(DebuggerStopHistoryViewModel.SelectedFrame))
             SyncFramePicker();
+    }
+
+    private async void OnGoToSourceClick(object? sender, RoutedEventArgs e)
+    {
+        if (_history is not { CanJumpToSource: true, SelectedStop: { } stop, SelectedFrame: { JumpTarget: { } source } frame,
+            Navigate: { } navigate } history) return;
+
+        using var request = new CancellationTokenSource();
+        _navigation = request;
+        history.IsNavigating = true;
+        history.SetNavigationStatus("Checking recorded source...");
+        try
+        {
+            var target = await navigate(source, IsCurrent, request.Token);
+            if (!IsCurrent()) return;
+            if (target is not null) Close(target);
+            else history.SetNavigationStatus("Source changed or is unavailable. The captured excerpt is unchanged.");
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (IsCurrent()) history.SetNavigationStatus("The matching source could not be read.");
+        }
+        finally
+        {
+            _navigation = null;
+            history.IsNavigating = false;
+        }
+
+        bool IsCurrent() => IsVisible && !request.IsCancellationRequested && ReferenceEquals(_history, history) &&
+            ReferenceEquals(history.SelectedStop, stop) && ReferenceEquals(history.SelectedFrame, frame);
     }
 
     private void SyncFramePicker()

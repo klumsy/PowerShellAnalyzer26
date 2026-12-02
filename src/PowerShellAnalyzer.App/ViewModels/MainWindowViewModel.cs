@@ -678,7 +678,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task<bool> OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken, Func<bool>? isCurrent,
         Func<string, bool>? acceptsText = null, Action<DocumentTabViewModel>? onSelected = null,
-        Func<CancellationToken, Task<string?>>? readSource = null, bool recordSourceJump = false, bool preview = false)
+        Func<CancellationToken, Task<string?>>? readSource = null, bool recordSourceJump = false, bool preview = false,
+        bool includeWorkingCopy = false)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -727,7 +728,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         bool? TrySelectOpenDocument()
         {
-            if (Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath)) is not { } existing)
+            var existing = Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, filePath));
+            if (existing is null && includeWorkingCopy)
+                existing = Documents.FirstOrDefault(document => PathsEqual(document.WorkingCopyPath, filePath));
+            if (existing is null)
             {
                 return null;
             }

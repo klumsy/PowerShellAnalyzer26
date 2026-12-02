@@ -83,7 +83,15 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Same(liveLocals, debugger.Locals);
         Assert.Equal(liveStop, debugger.StopId);
         Assert.Equal("'leave me alone'", debugger.ImmediateDraft);
-        history.Close();
+        var go = Button(history, "StopHistoryGoToSource");
+        var column = Assert.IsType<DebuggerStopArchive.RecordedSourceTarget>(frame.JumpTarget).Column;
+        await UiTestHost.WaitForAsync(() => go.IsEffectivelyVisible && go.IsEffectivelyEnabled && go.Bounds.Width > 0);
+        Click(history, go);
+        await UiTestHost.WaitForAsync(() => !history.IsVisible && vm.SelectedDocument is { CaretLine: 9 });
+        Assert.Equal(column, vm.SelectedDocument!.CaretColumn);
+        Assert.Same(executingFrame, debugger.SelectedFrame);
+        Assert.Equal(liveStop, debugger.StopId);
+        Assert.Equal("'leave me alone'", debugger.ImmediateDraft);
 
         Click(window, Button(window, "OwnedDebugContinue"));
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != liveStop);

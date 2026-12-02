@@ -67,10 +67,41 @@ public sealed class DebuggerStopArchiveTests
         Assert.Null(unverified.Source);
         Assert.Empty(unverified.Locals);
         Assert.False(unverified.HasVerifiedLocals);
+        Assert.Null(unverified.JumpTarget);
         var verified = Assert.Single(capture.Frames, frame => frame.Index == 4);
         Assert.Equal(24, verified.Locals.Count);
         Assert.Equal(31, verified.OmittedLocals);
         Assert.True(verified.Source is { MarkedLine: 2, IsHistorical: true, IsExecution: false });
+        Assert.Equal(new DebuggerStopArchive.RecordedSourceTarget(path, 2, 1,
+            RuntimeErrorSource.Fingerprint("first\nsecond\nthird\n")!), verified.JumpTarget);
+    }
+
+    [Fact]
+    public void RequiresAnExactVerifiedLocalPositionAndBoundedSourceForNavigation()
+    {
+        var path = Path.GetFullPath("history.ps1");
+        const string script = "  Write-Output 'item'";
+        var frame = new DebugCallStackFrameInfo(0, "Script", path, 1, 3, "", [])
+        {
+            HasVerifiedLocalScope = true,
+            DataTips = new(script, [])
+        };
+        var stop = new DebugStopInfo(path, 1, 3, "Script", "history.ps1", 0, [], [frame], []);
+        Assert.NotNull(DebuggerStopArchive.Project(stop).Execution.JumpTarget);
+        Assert.Null(DebuggerStopArchive.Project(stop with { IsAttachedRunspace = true }).Execution.JumpTarget);
+        Assert.Null(DebuggerStopArchive.Project(stop with { Column = 0 }).Execution.JumpTarget);
+        Assert.Null(DebuggerStopArchive.Project(stop with { Column = script.Length + 2 }).Execution.JumpTarget);
+        Assert.Null(DebuggerStopArchive.Project(stop with
+        {
+            ScriptPath = "history.ps1",
+            CallStack = [frame with { ScriptPath = "history.ps1" }]
+        }).Execution.JumpTarget);
+        var oversized = DebuggerStopArchive.Project(stop with
+        {
+            CallStack = [frame with { DataTips = new(script + "\n#" + new string('x', 512 * 1024), []) }]
+        }).Execution;
+        Assert.NotNull(oversized.Source);
+        Assert.Null(oversized.JumpTarget);
     }
 
     [Fact]

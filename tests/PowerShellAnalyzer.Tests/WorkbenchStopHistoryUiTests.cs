@@ -6,9 +6,13 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using AvaloniaEdit;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -179,6 +183,122 @@ public sealed class WorkbenchStopHistoryUiTests
             Assert.Equal(expectedLine, frame.Source?.MarkedLine);
             Assert.Equal(expectedValue, Assert.Single(frame.Locals, v => v.Name == "reading").Value);
             Assert.DoesNotContain(frame.Locals, v => v.Name == "probe");
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task JumpsToAnUnchangedClosedWorkspaceFileButDoesNotReplaceAnEditedBuffer()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(files.CallerPath, NestedScript, token);
+        var sourceReader = new DelayedHistorySource();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceTextSearch>(sourceReader));
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(files.Root, token);
+        Assert.Equal(files.Root, vm.WorkspaceFolderPath);
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var original = vm.SelectedDocument!;
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(files.CallerPath, 4, cancellationToken: token));
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.HasDebuggerStopHistory && runspace.IsDebuggerStopped);
+        var liveStop = runspace.CurrentDebuggerStop;
+        var liveFrame = runspace.SelectedCallStackFrame;
+        var draft = runspace.CommandText = "'do not execute'";
+        await vm.CloseDocumentCommand.ExecuteAsync(original);
+        Assert.DoesNotContain(original, vm.Documents);
+        var origin = Assert.IsType<DocumentTabViewModel>(vm.SelectedDocument);
+        var originOffset = origin.CaretOffset;
+
+        await File.WriteAllTextAsync(files.CallerPath, "# Changed on disk\n", token);
+        var (history, model, go) = await OpenCallerAsync();
+        Click(history, go);
+        await UiTestHost.WaitForAsync(() => model.Status.Contains("Source changed", StringComparison.Ordinal));
+        Assert.True(history.IsVisible);
+        Assert.Same(origin, vm.SelectedDocument);
+        Assert.DoesNotContain(vm.Documents, document => document.SourcePath == files.CallerPath);
+        Assert.Equal(9, model.SelectedFrame?.Source?.MarkedLine);
+
+        await File.WriteAllTextAsync(files.CallerPath, NestedScript, token);
+        var caller = model.SelectedFrame!;
+        await UiTestHost.WaitForAsync(() => go.IsEffectivelyEnabled);
+        Click(history, go);
+        try
+        {
+            await sourceReader.Entered.Task.WaitAsync(token);
+            model.SelectedFrame = model.SelectedStop!.ExecutionFrame;
+        }
+        finally
+        {
+            sourceReader.Release.TrySetResult();
+        }
+        await UiTestHost.WaitForAsync(() => history.IsVisible && go.IsEffectivelyEnabled);
+        Assert.Same(origin, vm.SelectedDocument);
+        Assert.DoesNotContain(vm.Documents, document => document.SourcePath == files.CallerPath);
+        model.SelectedFrame = caller;
+        await UiTestHost.WaitForAsync(() => go.IsEffectivelyEnabled);
+        var recordedColumn = Assert.IsType<DebuggerStopArchive.RecordedSourceTarget>(model.SelectedFrame?.JumpTarget).Column;
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(history, "debugger-stop-history-source-jump.png", shell.ContentRoot)));
+        Click(history, go);
+        await UiTestHost.WaitForAsync(() => !history.IsVisible && vm.SelectedDocument?.SourcePath == files.CallerPath);
+        var reopened = vm.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+        await UiTestHost.WaitForAsync(() => editor.TextArea.IsKeyboardFocusWithin &&
+            editor.TextArea.Caret.Line == 9 && editor.TextArea.Caret.Column == recordedColumn);
+        Assert.Equal((9, recordedColumn), (reopened.CaretLine, reopened.CaretColumn));
+        Assert.Equal(NestedScript, reopened.Text);
+        Assert.Same(liveStop, runspace.CurrentDebuggerStop);
+        Assert.Same(liveFrame, runspace.SelectedCallStackFrame);
+        Assert.Equal(draft, runspace.CommandText);
+        vm.NavigateSourceBackCommand.Execute(null);
+        Assert.Same(origin, vm.SelectedDocument);
+        Assert.Equal(originOffset, origin.CaretOffset);
+
+        reopened.Text = "# Unsaved change\n" + NestedScript;
+        (history, model, go) = await OpenCallerAsync();
+        Click(history, go);
+        await UiTestHost.WaitForAsync(() => model.Status.Contains("Source changed", StringComparison.Ordinal));
+        Assert.True(history.IsVisible);
+        Assert.Same(origin, vm.SelectedDocument);
+        Assert.StartsWith("# Unsaved change", reopened.Text, StringComparison.Ordinal);
+        Assert.Equal(NestedScript, await File.ReadAllTextAsync(files.CallerPath, token));
+        history.Close();
+
+        async Task<(DebuggerStopHistoryWindow Window, DebuggerStopHistoryViewModel Model, Button Go)> OpenCallerAsync()
+        {
+            _ = shell.Window.ShowDebuggerStopHistoryAsync();
+            var dialog = Assert.Single(shell.Window.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+            var history = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
+            var frame = Assert.Single(history.Frames, row => row.Function == "Invoke-RelaySurvey");
+            dialog.FindControl<ComboBox>("StopHistoryFramePicker")!.SelectedItem = frame;
+            var button = dialog.FindControl<Button>("StopHistoryGoToSource")!;
+            await UiTestHost.WaitForAsync(() => button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Bounds.Width > 0);
+            return (dialog, history, button);
+        }
+    }
+
+    private sealed class DelayedHistorySource : IWorkspaceTextSearch
+    {
+        private readonly WorkspaceTextSearch _inner = new();
+        private int _reads;
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) =>
+            _inner.FindAsync(root, query, matchCase, openBuffers, cancellationToken);
+
+        public async Task<string?> ReadSourceAsync(string root, string path, CancellationToken cancellationToken)
+        {
+            var text = await _inner.ReadSourceAsync(root, path, cancellationToken);
+            if (Interlocked.Increment(ref _reads) == 2)
+            {
+                Entered.TrySetResult();
+                await Release.Task; // Model an I/O completion that arrives despite cancellation.
+            }
+            return text;
         }
     }
 

@@ -47,6 +47,7 @@ public partial class MainWindow
             window = new OwnedScriptDebuggerWindow
             {
                 DataContext = debugger,
+                SourceWorkbench = this,
                 WatchSetPathPicker = _workspacePicker,
                 PickLaunchDirectory = _workspacePicker.PickFolderAsync
             };

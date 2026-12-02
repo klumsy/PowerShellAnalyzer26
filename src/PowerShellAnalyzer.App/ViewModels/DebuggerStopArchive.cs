@@ -43,9 +43,12 @@ public sealed class DebuggerStopArchive
             (string.IsNullOrEmpty(stop.ScriptPath) || execution.Line == stop.Line && string.Equals(execution.ScriptPath, stop.ScriptPath,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
         var location = DebuggerSourceLocation.FromStop(stop)?.DisplayText ?? "Source unavailable";
+        var executionText = verifiedStop ? execution?.DataTips?.SourceText : null;
+        Dictionary<string, string?>? fingerprints = null;
+        var executionExcerpt = OwnedSourceExcerpt.FromCapture(executionText, stop.Line, false, stop.Column);
         var primary = ProjectFrame(stop.ActiveFrameIndex, true, execution?.FunctionName ?? stop.FunctionName, location,
-            verifiedStop ? OwnedSourceExcerpt.FromCapture(execution!.DataTips?.SourceText, stop.Line, false, stop.Column) : null,
-            stop.Locals.Select(ProjectLocal), stop.Locals.Count, verifiedStop);
+            executionExcerpt, stop.Locals.Select(ProjectLocal), stop.Locals.Count, verifiedStop) with
+        { JumpTarget = CaptureSourceTarget(stop.ScriptPath, executionText, executionExcerpt) };
         var frames = new List<RecordedFrame>(FrameLimit) { primary };
         var omitted = active is { Length: > 1 } ? activeGroup!.Count() : 0;
         foreach (var group in candidates.Where(group => group.Key != stop.ActiveFrameIndex))
@@ -58,10 +61,12 @@ public sealed class DebuggerStopArchive
 
             var caller = group.First();
             var verified = verifiedStop && caller.HasVerifiedLocalScope;
+            var text = verified ? caller.DataTips?.SourceText : null;
+            var excerpt = OwnedSourceExcerpt.FromCapture(text, caller.Line, false, caller.Column);
             frames.Add(ProjectFrame(caller.Index, false, caller.FunctionName,
                 DebuggerSourceLocation.FromFrame(caller)?.DisplayText ?? "Source unavailable",
-                verified ? OwnedSourceExcerpt.FromCapture(caller.DataTips?.SourceText, caller.Line, false, caller.Column) : null,
-                caller.Locals.Select(ProjectLocal), caller.Locals.Count, verified));
+                excerpt, caller.Locals.Select(ProjectLocal), caller.Locals.Count, verified) with
+            { JumpTarget = CaptureSourceTarget(caller.ScriptPath, text, excerpt) });
         }
         var hits = stop.Breakpoints.Take(BreakpointHitLimit).Select(ProjectBreakpointHit).ToArray();
         return new(stop.StopId, primary, frames.AsReadOnly(), omitted)
@@ -69,6 +74,18 @@ public sealed class DebuggerStopArchive
             BreakpointHits = Array.AsReadOnly(hits),
             OmittedBreakpointHits = stop.Breakpoints.Count - hits.Length
         };
+
+        RecordedSourceTarget? CaptureSourceTarget(string? path, string? text, OwnedSourceExcerpt? excerpt)
+        {
+            if (excerpt is not { MarkedColumn: { } column } || path is not { Length: > 0 and <= 4096 } ||
+                !Path.IsPathFullyQualified(path) || text is null) return null;
+
+            // Frames in the same script share the runtime's source string.
+            fingerprints ??= new(ReferenceEqualityComparer.Instance);
+            if (!fingerprints.TryGetValue(text, out var fingerprint))
+                fingerprints[text] = fingerprint = RuntimeErrorSource.Fingerprint(text);
+            return fingerprint is not null ? new(path, excerpt.MarkedLine, column, fingerprint) : null;
+        }
     }
 
     private static RecordedBreakpointHit ProjectBreakpointHit(BreakpointInfo point)
@@ -168,6 +185,7 @@ public sealed class DebuggerStopArchive
     public sealed record RecordedFrame(int Index, bool IsExecution, string Function, string Location,
         OwnedSourceExcerpt? Source, IReadOnlyList<RecordedLocal> Locals, int OmittedLocals, bool HasVerifiedLocals)
     {
+        internal RecordedSourceTarget? JumpTarget { get; init; }
         public string Role => IsExecution ? "Execution" : "Caller";
         public string Ordinal => Index < 0 ? Role : $"#{Index}";
         public string PickerLabel => $"{Ordinal}  {Function}";
@@ -181,6 +199,8 @@ public sealed class DebuggerStopArchive
                 _ => $"{Locals.Count} captured locals"
             };
     }
+
+    internal sealed record RecordedSourceTarget(string Path, int Line, int Column, string Fingerprint);
 
     public sealed record RecordedLocal(string Name, string Type, string Value, string? Change, string? Previous)
     {

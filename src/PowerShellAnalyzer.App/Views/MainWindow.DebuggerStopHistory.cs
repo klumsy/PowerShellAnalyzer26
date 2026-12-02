@@ -21,7 +21,9 @@ public partial class MainWindow
 
         var dialog = new DebuggerStopHistoryWindow
         {
-            DataContext = new DebuggerStopHistoryViewModel(runspace.CaptureDebuggerStopHistory(), $"WORKBENCH DEBUGGER / {runspace.Name}", stopId)
+            DataContext = new DebuggerStopHistoryViewModel(runspace.CaptureDebuggerStopHistory(), $"WORKBENCH DEBUGGER / {runspace.Name}", stopId,
+                owner.CreateStopHistoryNavigator(() => ReferenceEquals(DataContext, owner) &&
+                    ReferenceEquals(owner.SelectedRunspace, runspace) && runspace.CanBrowseDebuggerStopHistory))
         };
         _workbenchStopHistory = dialog;
         owner.PropertyChanged += Validate;
@@ -29,7 +31,8 @@ public partial class MainWindow
         DataContextChanged += ValidateContext;
         try
         {
-            await dialog.ShowDialog(this);
+            if (await dialog.ShowDialog<WorkspaceSymbolNavigation?>(this) is { } target)
+                FocusStopHistorySource(owner, target);
         }
         finally
         {
@@ -46,5 +49,15 @@ public partial class MainWindow
                 !runspace.CanBrowseDebuggerStopHistory))
                 dialog.Close();
         }
+    }
+
+    internal void FocusStopHistorySource(MainWindowViewModel owner, WorkspaceSymbolNavigation target)
+    {
+        if (!IsCurrent()) return;
+        Activate();
+        DocumentArea.RevealSourceLocation(target.Document, target.Offset, IsCurrent);
+
+        bool IsCurrent() => IsVisible && ReferenceEquals(DataContext, owner) && target.IsCurrent(owner) &&
+            target.Document.CaretOffset == target.Offset;
     }
 }
