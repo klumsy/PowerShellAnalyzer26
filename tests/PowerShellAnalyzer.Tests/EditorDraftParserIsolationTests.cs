@@ -242,7 +242,7 @@ public sealed class EditorDraftParserIsolationTests
     }
 
     [Theory]
-    [InlineData("using <# separator #> module './not-loaded.psm1'")]
+    [InlineData("using <# separator #> module $modulePath")]
     [InlineData("using assembly './not-loaded.dll'")]
     [InlineData("configuration PsaExample {}")]
     [InlineData("[System.Int32, PsaAbsentAssembly]")]
@@ -259,6 +259,18 @@ public sealed class EditorDraftParserIsolationTests
             static (_, _) => throw new InvalidOperationException("Guarded source reached the SDK"),
             static _ => false, TestContext.Current.CancellationToken));
         Assert.False(EditorCompletionTrigger.IsEligible(source, source.Length));
+    }
+
+    [Theory]
+    [InlineData("using <# separator #> module './not-loaded.psm1'")]
+    [InlineData("using `\nmodule @{ModuleName='NotLoaded'; RequiredVersion='1.0'}")]
+    public void LiteralPreambleMakesTriggerEligibleWithoutRelaxingTheRawDraftGuard(string preamble)
+    {
+        var source = preamble + "\nfunction Get-PsaDraft {}\nGet-PsaDr";
+        Assert.Empty(EditorDraftCompletion.Complete(source, source.Length,
+            static (_, _) => throw new InvalidOperationException("The unmasked source reached the SDK"),
+            static _ => false, TestContext.Current.CancellationToken));
+        Assert.True(EditorCompletionTrigger.IsEligible(source, source.Length));
     }
 
     [Theory]

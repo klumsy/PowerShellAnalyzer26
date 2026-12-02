@@ -12,6 +12,48 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceNamedModuleUiTests
 {
     [AvaloniaFact]
+    public async Task VersionPinnedMultilineModuleCompletesThePinnedClassFromTheLiveEditor()
+    {
+        using var files = new WorkspaceNamedModuleTests.Fixture();
+        using var environment = new WorkspaceNamedModuleTests.ModuleEnvironment();
+        var token = TestContext.Current.CancellationToken;
+        var marker = WorkspaceModuleTypeCompletionTests.WriteTypes(files, "1.0.0", "RegionPinned");
+        WorkspaceModuleTypeCompletionTests.WriteTypes(files, WorkspaceNamedModuleTests.Current, "RegionLatest");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        environment.Use(files.ModuleRoot);
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1100;
+        window.Height = 745;
+        vm.AutoParse = true;
+        await vm.OpenFolderAsync(files.Files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.Files.CallerPath, token);
+        var document = vm.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        const string before = "using module @{\r\n    ModuleName = '" + WorkspaceNamedModuleTests.Module + "'\r\n" +
+            "    RequiredVersion = '1.0.0'\r\n}\r\nusing namespace System.Text\r\n\r\n#region @1 Relay status\r\n" +
+            "$relay = [PsaRelayRecord]::new('North Beacon')\r\n$relay.";
+        const string tail = " # selected deployment\r\n#endregion";
+        document.Text = before + "RegTypo" + tail;
+        editor.CaretOffset = before.Length + 3;
+        Assert.True(view.FocusEditor());
+        await UiTestHost.WaitForAsync(() => document.ParseSummary.StartsWith("Syntax only", StringComparison.Ordinal));
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        window.KeyRelease(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems.Contains("RegionPinned"));
+        Assert.DoesNotContain("RegionLatest", view.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "version-pinned-module-intellisense.png", shell.ContentRoot)));
+        files.WriteVersion("3.0.0");
+        WorkspaceModuleTypeCompletionTests.WriteTypes(files, "3.0.0", "RegionUnpinned");
+        window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        await UiTestHost.WaitForAsync(() => document.Text == before + "RegionPinned" + tail);
+        Assert.Equal(before.Length + "RegionPinned".Length, editor.CaretOffset);
+        Assert.False(File.Exists(marker));
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count != 0);
+    }
+
+    [AvaloniaFact]
     public async Task TypeMembersAcceptTheBoundVersionAndReplaceOnlyTheActiveToken()
     {
         using var files = new WorkspaceNamedModuleTests.Fixture();

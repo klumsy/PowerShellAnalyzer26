@@ -1713,7 +1713,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     return splats;
                 }
-                if (editor && workspace is not null && modulePreamble?.Imports.Any(WorkspaceNamedModuleLookup.IsName) == true &&
+                if (editor && workspace is not null && modulePreamble?.UsesVerifiedTypeRoute == true &&
                     WorkspaceModuleTypeCompletion.Complete(workspace, modulePreamble, ReadWorkspaceRequirementContext(modulePreamble, workspace.Caller.Text),
                         ConfirmWorkspaceBindings, Complete, cancellationToken) is { } types)
                 {
@@ -1725,6 +1725,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     return verified;
                 }
+                if (editor && WorkspaceModuleCompletion.BlocksQualifiedNativeFallback(modulePreamble, cursorIndex))
+                    return [];
 
                 var baseline = editor
                     ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)

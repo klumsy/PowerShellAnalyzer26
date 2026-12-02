@@ -35,7 +35,7 @@ internal static class ScriptWhitespaceFormatter
     {
         var masked = PowerShellScriptParseService.MaskWorkspaceModulePreamble(source);
         if (!PowerShellScriptParseService.CanParseGuardedEditorSource(masked))
-            masked = SyntaxOnlyDependencyPreamble.Mask(masked, token) ?? masked;
+            masked = SyntaxOnlyDependencyPreamble.ReadSyntaxOnly(masked, token)?.Text ?? masked;
         token.ThrowIfCancellationRequested();
         var ast = PowerShellScriptParseService.ParseGuardedEditorSource(masked, out var tokens, out errors);
         syntax = ast is null ? null : new(masked, ast, tokens.Where(item => item.Kind != TokenKind.EndOfInput).ToArray());

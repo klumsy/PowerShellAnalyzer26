@@ -107,6 +107,7 @@ public sealed partial class PowerShellSession
 
     private static bool NeedsWorkspaceDirectory(WorkspaceModuleCompletion.Preamble? preamble, string source) =>
         preamble?.Requirements?.Modules.Any(module => module.UsesCurrentDirectory) == true ||
+        preamble?.Imports.Any(module => module.UsingUsesCurrentDirectory) == true ||
         WorkspaceModuleCompletion.MightImportFromCurrentDirectory(source);
 
     private string? ReadRequirementDirectory()

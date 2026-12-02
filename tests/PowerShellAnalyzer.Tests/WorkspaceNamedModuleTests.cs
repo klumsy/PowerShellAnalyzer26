@@ -17,6 +17,10 @@ public sealed class WorkspaceNamedModuleTests
     [InlineData("Import-Module PsaWorkspaceTelemetry", Current)]
     [InlineData("Import-Module -Name 'PsaWorkspaceTelemetry' -Force", Current)]
     [InlineData("using module 'PsaWorkspaceTelemetry'", Current)]
+    [InlineData("using `\r\nmodule @{\r\nModuleName='PsaWorkspaceTelemetry'\r\nRequiredVersion='1.0.0'\r\n}", "1.0.0")]
+    [InlineData("using module @{ModuleName='PsaWorkspaceTelemetry'; ModuleVersion='1.0.0'; MaximumVersion='1.9.9'; GUID='" + Guid + "'};", "1.0.0")]
+    [InlineData("using namespace System.Text; using module @{ModuleName='PsaWorkspaceTelemetry'; RequiredVersion='1.0.0'}; using namespace System.IO", "1.0.0")]
+    [InlineData("using module @{ModuleName='./Modules/" + Module + "/1.0.0/" + Module + ".psd1'; RequiredVersion='1.0.0'}", "1.0.0")]
     [InlineData("#requires -Modules PsaWorkspaceTelemetry", Current)]
     [InlineData("Import-Module -FullyQualifiedName @{ModuleName='PsaWorkspaceTelemetry'; RequiredVersion='1.0.0'}", "1.0.0")]
     [InlineData("#requires -Modules @{ModuleName='PsaWorkspaceTelemetry'; ModuleVersion='1.0.0'; MaximumVersion='1.9.9'; GUID='" + Guid + "'}", "1.0.0")]
@@ -27,6 +31,8 @@ public sealed class WorkspaceNamedModuleTests
         using var environment = new ModuleEnvironment();
         await using var session = new PowerShellSession("workspace-named-module");
         environment.Use(files.ModuleRoot);
+        var relativeSpecification = preamble.Contains("ModuleName='./Modules/", StringComparison.Ordinal);
+        if (relativeSpecification) await ChangeLocationAsync(files.Files.Root);
         var source = files.Source(version);
         const string call = Module + "\\" + Command;
         WorkspaceCompletionRequest Request(string invocation) => files.Files.Request(preamble + "\n" + invocation);
@@ -53,7 +59,18 @@ public sealed class WorkspaceNamedModuleTests
         Assert.Equal(new[] { declaration, caller }, references.Entries.Select(entry => entry.Source));
 
         await File.WriteAllTextAsync(files.Files.CallerPath, caller.Text, Token);
+        if (relativeSpecification)
+        {
+            await ChangeLocationAsync(files.ModuleRoot);
+            Assert.False(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+            Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(Request(call + "^"), Token));
+            Assert.Empty(await session.CompleteEditorAsync(Request(Module + "\\Get-PsaNamedC^"), Token));
+            await ChangeLocationAsync(files.Files.Root);
+        }
         Assert.Equal([$"{version}:North Lab"], await ExecuteAsync(session, $"& '{files.Files.CallerPath.Replace("'", "''", StringComparison.Ordinal)}'"));
+
+        async Task ChangeLocationAsync(string folder) => Assert.Empty(await ExecuteAsync(session,
+            $"Set-Location -LiteralPath '{folder.Replace("'", "''", StringComparison.Ordinal)}'"));
     }
 
     [Fact]
@@ -117,6 +134,21 @@ public sealed class WorkspaceNamedModuleTests
         Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Files.Request(preamble + "\n" + Command + "^"), Token));
     }
 
+    [Theory]
+    [InlineData("PsaWorkspaceTelemetry")]
+    [InlineData("./PsaWorkspaceTelemetry.psd1")]
+    public async Task MissingPinnedVersionDoesNotFallBackToAutoImportingTheInstalledModule(string dependency)
+    {
+        using var files = new Fixture();
+        using var environment = new ModuleEnvironment();
+        await using var session = new PowerShellSession("missing-pinned-module");
+        environment.Use(files.ModuleRoot);
+        var request = files.Files.Request($"using module @{{ ModuleName = '{dependency}'; RequiredVersion = '99.0.0' }}\n{Module}\\Get-PsaNamedC^");
+        Assert.Empty(await session.CompleteEditorAsync(request, Token));
+        Assert.Empty(await session.CompleteEditorAsync(request.Caller.Text, request.CaretOffset, Token));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(Command, CommandTypes.Function, false));
+    }
+
     private static Task<CommandSignatureHelp?> SignatureAsync(PowerShellSession session, WorkspaceCompletionRequest request) =>
         session.GetEditorCommandSignatureHelpAsync(new(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts), Token);
 
@@ -126,7 +158,7 @@ public sealed class WorkspaceNamedModuleTests
         ExecutionSummary? summary = null;
         await foreach (var item in events.ReadAllAsync(Token))
         {
-            Assert.IsNotType<ErrorReceivedEvent>(item);
+            Assert.False(item is ErrorReceivedEvent, (item as ErrorReceivedEvent)?.Text);
             if (item is ExecutionCompletedEvent completed) summary = completed.Summary;
         }
         return Assert.IsType<ExecutionSummary>(summary).OutputObjects;

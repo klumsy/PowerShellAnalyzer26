@@ -243,7 +243,8 @@ public sealed class EditorDraftCompletionTests
             static string Quote(string path) => "'" + path.Replace("'", "''", StringComparison.Ordinal) + "'";
             await File.WriteAllTextAsync(module, $"[System.IO.File]::WriteAllText({Quote(marker)}, 'imported')", Token);
             await using var session = new PowerShellSession("editor-draft-no-parser-discovery");
-            Assert.Empty(await EditorAsync(session, $"using <# guard #> module {Quote(module)}\n" + Definition + "Get-PsaDr^"));
+            var item = Assert.Single(await EditorAsync(session, $"using <# guard #> module {Quote(module)}\n" + Definition + "Get-PsaDr^"));
+            Assert.Equal(("Get-PsaDraftWidget", CompletionKind.Command), (item.CompletionText, item.Kind));
             Assert.False(File.Exists(marker));
         }
         finally

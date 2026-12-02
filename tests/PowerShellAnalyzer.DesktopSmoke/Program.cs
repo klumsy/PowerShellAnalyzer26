@@ -400,6 +400,22 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             if (alternate.HtmlDocumentContent.Contains("outside the report", StringComparison.Ordinal))
                 throw new InvalidOperationException("A plain pipeline result replaced or contaminated the HTML report");
             _report["StreamedHtmlTableRow"] = "Native relay | 58";
+
+            Stage("Diagnose script body behind a multiline versioned module preamble");
+            alternate.SelectedWorkspaceTab = RunspaceWorkspaceTab.Console;
+            vm.AutoParse = true;
+            var dependencyFile = Path.Combine(scratch, "PinnedRelay.ps1");
+            const string dependencySource = "using `\r\nmodule @{\r\n    ModuleName = 'PsaNativeAbsentModule'\r\n" +
+                "    RequiredVersion = '1.0.0'\r\n}\r\n\r\n#region @1 Relay diagnostics\r\nWrite-Output @\r\n#endregion\r\n";
+            await File.WriteAllTextAsync(dependencyFile, dependencySource);
+            await vm.OpenDocumentFromPathAsync(dependencyFile);
+            await WaitUntilAsync(() => vm.SelectedDocument is { SourcePath: var dependencyPath } draft && dependencyPath == dependencyFile &&
+                draft.ParseSummary.StartsWith("Syntax only", StringComparison.Ordinal) && draft.ParseIssues.Count == 1);
+            var issue = vm.SelectedDocument!.ParseIssues.Single();
+            if (issue.Line != 8 || issue.Column != 14 || issue.StartOffset != dependencySource.LastIndexOf('@'))
+                throw new InvalidOperationException("The dependency preamble changed the original diagnostic coordinates.");
+            await CaptureAsync(window, "native-versioned-dependency-diagnostic.png");
+            _report["VersionedDependencyDiagnostics"] = new { issue.Line, issue.Column, issue.StartOffset, SyntaxOnly = true };
             _report["Status"] = "Passed";
             Stage("Complete");
             return 0;

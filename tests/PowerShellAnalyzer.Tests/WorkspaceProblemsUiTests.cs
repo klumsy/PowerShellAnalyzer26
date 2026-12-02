@@ -146,6 +146,8 @@ public sealed class WorkspaceProblemsUiTests
                 "using module './Sensors.psm1'\nWrite-Output @", token);
             await File.WriteAllTextAsync(Path.Combine(root.FullName, "Continued-import.ps1"),
                 "using `\nmodule './Sensors.psm1'\nWrite-Output @", token);
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "Computed-import.ps1"),
+                "using module $Env:PSA_MODULE\nWrite-Output @", token);
 
             await using var shell = await UiTestHost.LaunchMainWindowAsync();
             var vm = shell.ViewModel;
@@ -171,7 +173,7 @@ public sealed class WorkspaceProblemsUiTests
             Assert.True(scan.Focus());
             Press(problems, Key.Space, PhysicalKey.Space);
             await UiTestHost.WaitForAsync(() => model.ScanStatus.StartsWith("Checked ", StringComparison.Ordinal));
-            Assert.Contains("2 syntax-only (dependencies not resolved).", model.ScanStatus);
+            Assert.Contains("3 syntax-only (dependencies not resolved).", model.ScanStatus);
             Assert.Contains("1 skipped (parser context required).", model.ScanStatus);
             Assert.False(File.Exists(marker));
             Assert.Equal(originalCount, vm.Documents.Count);
@@ -183,7 +185,8 @@ public sealed class WorkspaceProblemsUiTests
             Assert.Contains(model.VisibleProblems, row => row.FilePath == manifest);
             Assert.Contains(model.VisibleProblems, row => row.FilePath == unopened && row.Issue.Line == 4);
             Assert.Contains(model.VisibleProblems, row => row.FileName == "Needs-module.ps1" && row.Issue.Line == 2);
-            Assert.DoesNotContain(model.VisibleProblems, row => row.FileName == "Continued-import.ps1");
+            Assert.Contains(model.VisibleProblems, row => row.FileName == "Continued-import.ps1" && row.Issue.Line == 3);
+            Assert.DoesNotContain(model.VisibleProblems, row => row.FileName == "Computed-import.ps1");
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(problems, "workspace-diagnostics-folder-440.png", shell.ContentRoot)));
             problems.Width = 620;
             problems.Height = 360;

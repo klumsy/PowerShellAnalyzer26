@@ -17,7 +17,7 @@ public sealed class WorkspaceDiagnosticsServiceTests
         {
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Health.ps1"), "'healthy'", token);
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Prerequisite.ps1"), "#requires -Modules example\nWrite-Output @", token);
-            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "RequiresContext.ps1"), "using `\nmodule example\nWrite-Output @", token);
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "RequiresContext.ps1"), "using `\nmodule $name\nWrite-Output @", token);
             await File.WriteAllBytesAsync(Path.Combine(directory.FullName, "Binary.ps1"), [0, 1, 2], token);
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "README.md"), "Write-Output @", token);
             await File.WriteAllTextAsync(Path.Combine(directory.CreateSubdirectory("obj").FullName, "Generated.ps1"), "Write-Output @", token);

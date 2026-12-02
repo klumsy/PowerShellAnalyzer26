@@ -79,17 +79,16 @@ public sealed class PowerShellScriptParseService : IScriptParseService
         {
             if (ParsePassiveEditorText(scriptText, out var tokens, out var errors) is { } script)
                 return ProjectParse(scriptText, script, tokens, errors, cancellationToken);
-            if (SyntaxOnlyDependencyPreamble.Mask(scriptText, cancellationToken) is not { } masked ||
-                ParsePassiveEditorText(masked, out tokens, out errors) is null) return null;
+            if (SyntaxOnlyDependencyPreamble.ReadSyntaxOnly(scriptText, cancellationToken) is not { } scan) return null;
 
             cancellationToken.ThrowIfCancellationRequested();
             // Imported types are intentionally absent. Never pass the masked AST to Run Paragraph.
-            errors = errors.Where(error => error.ErrorId != "TypeNotFound").ToArray();
-            return new ScriptParseResult(ProjectIssues(errors), FindFolds(scriptText, tokens, cancellationToken),
+            errors = scan.Errors.Where(error => error.ErrorId != "TypeNotFound").ToArray();
+            return new ScriptParseResult(ProjectIssues(errors, scriptText), FindFolds(scriptText, scan.Tokens, cancellationToken),
                 errors.Any(error => error.IncompleteInput)) { IsSyntaxOnly = true };
         }, cancellationToken);
 
-    private static ScriptBlockAst? ParsePassiveEditorText(string text, out Token[] tokens, out ParseError[] errors)
+    internal static ScriptBlockAst? ParsePassiveEditorText(string text, out Token[] tokens, out ParseError[] errors)
     {
         if (!text.Contains("#requires", StringComparison.OrdinalIgnoreCase) &&
             !CommandSignatureContext.MayDiscoverFromKeyword(text) &&
@@ -127,11 +126,12 @@ public sealed class PowerShellScriptParseService : IScriptParseService
             return ProjectIssues(errors);
         }, cancellationToken);
 
-    private static ParseIssue[] ProjectIssues(ParseError[] errors) => errors.Select(error => new ParseIssue(
+    private static ParseIssue[] ProjectIssues(ParseError[] errors, string? originalText = null) => errors.Select(error => new ParseIssue(
         error.Message,
         error.Extent.StartLineNumber,
         error.Extent.StartColumnNumber,
-        error.Extent.Text,
+        originalText is not null && error.Extent.StartOffset >= 0 && error.Extent.EndOffset >= error.Extent.StartOffset &&
+            error.Extent.EndOffset <= originalText.Length ? originalText[error.Extent.StartOffset..error.Extent.EndOffset] : error.Extent.Text,
         error.Extent.StartOffset,
         error.Extent.EndOffset)).ToArray();
 

@@ -104,11 +104,9 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     internal IReadOnlyList<Export>? ReadScriptRequirement(string workspace, string? currentDirectory, Requirement requirement) =>
         ReadRequirement(workspace, currentDirectory, requirement, depth: 0) is { } module ? ReadClosure(module) : null;
 
-    internal UsingTypeSource? ReadUsingTypes(string workspace, string callerDirectory, string import)
+    internal UsingTypeSource? ReadUsingTypes(string workspace, string? directory, Requirement import)
     {
-        var module = WorkspaceNamedModuleLookup.IsName(import)
-            ? ReadRequirement(workspace, null, new(import, null, null, null, null), depth: 0)
-            : ResolvePath(workspace, callerDirectory, import) is { } path ? ReadModule(workspace, path, depth: 0) : null;
+        var module = ReadRequirement(workspace, directory, import, depth: 0);
         // PowerShell using module brings in declarations made in the root script,
         // not types from NestedModules or files dot-sourced by that script.
         return module is null ? null : new(module.Identity, module.RootTypes);

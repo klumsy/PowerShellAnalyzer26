@@ -7,7 +7,9 @@ internal sealed partial class WorkspaceModuleExports
     internal sealed record Requirement(string Path, Version? Exact, Version? Minimum, Version? Maximum, Guid? Guid)
     {
         internal bool IsName => WorkspaceNamedModuleLookup.IsName(Path);
+        internal bool HasModuleSpecification => Exact is not null || Minimum is not null || Maximum is not null || Guid is not null;
         internal bool UsesCurrentDirectory => !IsName && !System.IO.Path.IsPathFullyQualified(Path);
+        internal bool UsingUsesCurrentDirectory => HasModuleSpecification && UsesCurrentDirectory;
         internal bool IsExplicitScriptFile => Path.AsSpan().IndexOfAny('/', '\\') >= 0 &&
             (Path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) || Path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase));
 

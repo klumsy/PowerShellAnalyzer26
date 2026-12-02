@@ -9,6 +9,7 @@ public sealed class ScriptParseServiceIntegrationTests
     [InlineData("using module './Do Not Load.psm1'")]
     [InlineData("using module @{ ModuleName = 'Pkg'; RequiredVersion = '2.0' }")]
     [InlineData("using assembly './DisposableProbe.dll'")]
+    [InlineData("using module CustomModel; using assembly './DisposableProbe.dll'")]
     [InlineData("#requires -Modules 'First', @{ ModuleName = 'Second'; ModuleVersion = '1.0' }")]
     [InlineData("#requires -Version 7.5 -PSEdition Core -RunAsAdministrator")]
     public async Task DependencyPreambleChecksBodyAndKeepsOriginalCoordinates(string directive)
@@ -38,6 +39,37 @@ public sealed class ScriptParseServiceIntegrationTests
         Assert.Empty(result.Issues);
     }
 
+    [Theory]
+    [InlineData("using `\r\nmodule CustomModel\r\n", "")]
+    [InlineData("using module @{\r\n ModuleName = 'CustomModel'\r\n RequiredVersion = '2.0'\r\n}\r\n", "")]
+    [InlineData("using module CustomModel; ", "")]
+    [InlineData("$x = 1 #requires -Version:7.0\r\n", "\r\n#requires -Modules 'Telemetry'")]
+    [InlineData("function Get-Markers {\r\n    #requires -Modules 'Telemetry'\r\n    'ready'\r\n}\r\n", "")]
+    [InlineData("$literal = @'\r\n#requires -Modules $(Get-Date)\r\n'@\r\n", "\r\n#requires -Modules 'Telemetry'")]
+    public async Task ContinuedUsingAndScriptWideRequirementsKeepTheBodyOffsets(string before, string after)
+    {
+        const string erroneousBody = "Write-Output @";
+        var source = before + erroneousBody + after;
+        var result = Assert.IsType<ScriptParseResult>(await new PowerShellScriptParseService().ParseWorkspaceSourceAsync(
+            source, TestContext.Current.CancellationToken));
+        Assert.True(result.IsSyntaxOnly);
+        Assert.Null(result.ParagraphLayout);
+        var issue = Assert.Single(result.Issues);
+        Assert.Equal((before.Length + erroneousBody.Length - 1, before.Length + erroneousBody.Length, "@"),
+            (issue.StartOffset, issue.EndOffset, issue.ExtentText));
+    }
+
+    [Fact]
+    public void TheDirectiveSeparatorMustNotBeInsideCommentOrLiteralText()
+    {
+        const string source = "using module 'First;part.psm1' # ; just a note`\r\nusing module Real; 'body'";
+        var scan = Assert.IsType<SyntaxOnlyDependencyPreamble.UsingScan>(SyntaxOnlyDependencyPreamble.ReadUsingPreamble(source));
+        Assert.Equal(2, scan.Dependencies.Length);
+        Assert.Equal(source.Length, scan.Text.Length);
+        Assert.Contains("# ; just a note`\r\n", scan.Text);
+        Assert.EndsWith("; 'body'", scan.Text);
+    }
+
     [Fact]
     public async Task AutomaticParsingRetainsUnqualifiedGenericTypesAndOrdinaryParagraphLayout()
     {
@@ -50,13 +82,17 @@ public sealed class ScriptParseServiceIntegrationTests
     }
 
     [Theory]
-    [InlineData("using `\nmodule CustomModel\nWrite-Output @")]
+    [InlineData("using `\nmodule $Env:MODULE\nWrite-Output @")]
     [InlineData("using module $Env:MODULE\nWrite-Output @")]
-    [InlineData("using module CustomModel; Write-Output @")]
+    [InlineData("using module CustomModel; using module $Env:MODULE; Write-Output @")]
     [InlineData("Write-Output @\nusing module CustomModel")]
     [InlineData("using module CustomModel\n[Type, AssemblyProbe]::Static()")]
     [InlineData("using assembly 'Probe.dll'\nconfiguration ShouldNotRun {}")]
     [InlineData("#requires -Modules @{ ModuleName = (Get-Date); ModuleVersion = '1.0' }\nWrite-Output @")]
+    [InlineData("function Convert-Report {\n    #requires -Modules $(Get-Date)\n    Write-Output @\n}")]
+    [InlineData("#requires -Modules $(Get-Date)\nusing module CustomModel\nWrite-Output @")]
+    [InlineData("using module @{\n#requires -Modules $(Get-Date)\nModuleName='Pkg'\nModuleVersion='1.0'\n}\nWrite-Output @")]
+    [InlineData("Write-Output @ #requiresx -Version 7.0")]
     public async Task UnsupportedDependencyOrDiscoverySyntaxIsNotReportedAsChecked(string source)
     {
         var parser = new PowerShellScriptParseService();
