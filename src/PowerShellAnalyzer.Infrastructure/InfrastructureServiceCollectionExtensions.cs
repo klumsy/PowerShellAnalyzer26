@@ -11,6 +11,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<ISnippetCatalog>(_ => new FileSnippetCatalog(
             Directory.Exists(snippetDirectory) ? snippetDirectory : Path.Combine(AppContext.BaseDirectory, "snippets")));
         services.AddSingleton<IWorkspaceFileService, WorkspaceFileService>();
+        services.AddSingleton<IWorkspaceTrashService, WorkspaceTrashService>();
         services.AddSingleton<IWorkspaceFileDiscovery, WorkspaceFileDiscovery>();
         services.AddSingleton<IWorkspaceTextSearch, WorkspaceTextSearch>();
         services.AddSingleton<IBreakpointWorkspaceStore, JsonBreakpointWorkspaceStore>();

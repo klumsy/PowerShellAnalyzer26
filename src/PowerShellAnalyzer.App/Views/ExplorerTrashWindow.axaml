@@ -1,0 +1,56 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.ExplorerTrashWindow" x:DataType="vm:ExplorerTrashReview"
+        Title="Move to Trash" Width="495" MinWidth="390" SizeToContent="Height" MaxHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7">
+  <StackPanel Margin="15" Spacing="10">
+    <Grid ColumnDefinitions="24,*" ColumnSpacing="9">
+      <Border Width="23" Height="23" CornerRadius="4" Background="#483326" VerticalAlignment="Top">
+        <PathIcon Width="12" Height="12" Foreground="#F4BE86"
+                  Data="M0,2 H12 V3 H0 Z M4,0 H8 V1 H4 Z M2,4 H10 L9,12 H3 Z"/>
+      </Border>
+      <StackPanel Grid.Column="1" Spacing="3">
+        <TextBlock Text="Move to Trash?" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding Description}" FontSize="12" Foreground="#B6C5D8" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Grid>
+    <Border Background="#16202C" BorderBrush="#324052" BorderThickness="1" Padding="9,6" CornerRadius="4">
+      <StackPanel Spacing="3">
+        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Text="{Binding RelativePath}" FontSize="11" Foreground="#B6C5D8"
+                   TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding RelativePath}"/>
+      </StackPanel>
+    </Border>
+    <StackPanel IsVisible="{Binding HasTabs}" Spacing="5">
+      <TextBlock Text="Open tabs stay in the editor" FontWeight="SemiBold"/>
+      <TextBlock Text="Unsaved edits are kept. Use Save As to save a draft to a new path."
+                 FontSize="11" Foreground="#B6C5D8" TextWrapping="Wrap"/>
+      <Border BorderBrush="#324052" BorderThickness="0,1,0,1" Padding="0,3">
+        <ScrollViewer MaxHeight="128" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding Tabs}" AutomationProperties.Name="Affected open tabs">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ExplorerTrashReview+OpenTab">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="4,3">
+                  <TextBlock Text="{Binding Path}" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding State}" FontSize="11" Foreground="#F4BE86"/>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Border>
+    </StackPanel>
+    <TextBlock x:Name="ExplorerTrashError" IsVisible="False" TextWrapping="Wrap"
+               Foreground="#F4BE86" AutomationProperties.LiveSetting="Assertive"/>
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock Text="Restore the item from system Trash." FontSize="11" Foreground="#B6C5D8"
+                 VerticalAlignment="Center" TextWrapping="Wrap"/>
+      <Button Grid.Column="1" x:Name="ExplorerTrashCancel" Classes="workbench toolbar" Content="Cancel"
+              IsCancel="True" Click="OnCancel"/>
+      <Button Grid.Column="2" x:Name="ExplorerTrashConfirm" Classes="workbench toolbar" Content="Move to Trash"
+              Click="OnConfirm"/>
+    </Grid>
+  </StackPanel>
+</Window>

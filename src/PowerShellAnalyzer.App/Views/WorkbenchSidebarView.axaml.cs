@@ -227,6 +227,13 @@ public partial class WorkbenchSidebarView : UserControl
         {
             e.Handled = OpenExplorerRowMenu(row, item, viewModel, fromPointer: false);
         }
+        else if (e.Key == ExplorerTrashGesture.Key && e.KeyModifiers == ExplorerTrashGesture.KeyModifiers &&
+            ReferenceEquals(SidebarExplorerTree.SelectedItem, item) && TopLevel.GetTopLevel(this) is MainWindow trashOwner &&
+            viewModel.CanReviewExplorerTrash(item))
+        {
+            e.Handled = true;
+            await trashOwner.ShowExplorerTrashAsync(item);
+        }
         else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
         {
             e.Handled = true;
@@ -244,6 +251,9 @@ public partial class WorkbenchSidebarView : UserControl
             await clipboard.SetTextAsync(item.FullPath);
         }
     }
+
+    private static KeyGesture ExplorerTrashGesture { get; } =
+        OperatingSystem.IsMacOS() ? new(Key.Back, KeyModifiers.Meta) : new(Key.Delete);
 
     private bool TryMovePastExplorerStatus(TreeViewItem? current, int direction)
     {
@@ -487,6 +497,17 @@ public partial class WorkbenchSidebarView : UserControl
                 }
             };
             actions.Add(action);
+        }
+
+        if (topLevel is MainWindow trashOwner)
+        {
+            var trash = new MenuItem { Header = "Move to Trash...", InputGesture = ExplorerTrashGesture,
+                IsEnabled = viewModel.CanReviewExplorerTrash(item) };
+            trash.Click += async (_, _) =>
+            {
+                if (IsCurrent()) await trashOwner.ShowExplorerTrashAsync(item);
+            };
+            actions.Add(trash);
         }
 
         actions.Add(new Separator());

@@ -39,6 +39,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IPowerShellSessionManager _sessionManager;
     private readonly ISnippetCatalog _snippetCatalog;
     private readonly IWorkspaceFileService _workspaceFileService;
+    private readonly IWorkspaceTrashService _workspaceTrashService;
     private readonly IWorkspaceFileDiscovery _workspaceFileDiscovery;
     private readonly IWorkspaceTextSearch _workspaceTextSearch;
     private readonly WorkspaceSymbolIndex _workspaceSymbolIndex;
@@ -60,6 +61,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IParagraphExecutionService paragraphExecutionService,
         ISnippetCatalog snippetCatalog,
         IWorkspaceFileService workspaceFileService,
+        IWorkspaceTrashService workspaceTrashService,
         IWorkspaceFileDiscovery workspaceFileDiscovery,
         IWorkspaceTextSearch workspaceTextSearch,
         WorkspaceSymbolIndex workspaceSymbolIndex,
@@ -100,6 +102,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _runspaceProfileStore = runspaceProfileStore;
         _scriptLaunchProfileStore = scriptLaunchProfileStore;
         _workspaceFileService = workspaceFileService;
+        _workspaceTrashService = workspaceTrashService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
         _workspaceTextSearch = workspaceTextSearch;
         _workspaceSymbolIndex = workspaceSymbolIndex;
@@ -720,7 +723,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         });
 
         bool CanApply() => !_isDisposing && !cancellationToken.IsCancellationRequested && isCurrent?.Invoke() != false &&
-            _activeExplorerRelocation?.Contains(filePath) != true;
+            _activeExplorerRelocation?.Contains(filePath) != true && _activeExplorerTrash?.Contains(filePath) != true;
 
         bool? TrySelectOpenDocument()
         {
@@ -1631,6 +1634,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         if (_isDisposing || runspace.IsRetired || (runspace.IsStartingProfile && !startupProfile)) return;
         Interlocked.Increment(ref _sourceRunIntent);
+        if (request.SourcePath is { } trashPath && _activeExplorerTrash?.Contains(trashPath) == true)
+        {
+            await ReportArtifactStatusAsync(runspace, "Wait for Explorer to finish recycling this script.").ConfigureAwait(false);
+            return;
+        }
         if (request.SourcePath is { } path && _activeExplorerRelocation?.Touches(path) == true)
         {
             await ReportArtifactStatusAsync(runspace, "Wait for Explorer to finish moving this script.").ConfigureAwait(false);
@@ -3307,7 +3315,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return Task.CompletedTask;
         }
 
-        if (_activeExplorerRelocation?.Contains(item.FullPath) == true ||
+        if (_activeExplorerRelocation?.Contains(item.FullPath) == true || _activeExplorerTrash?.Contains(item.FullPath) == true ||
             preview && _documentFileOperationInProgress || CaptureExplorerRow(item) is not { } row)
         {
             return Task.CompletedTask;

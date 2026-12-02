@@ -6,6 +6,7 @@
   </PropertyGroup>
   
   <ItemGroup>
+    <InternalsVisibleTo Include="PowerShellAnalyzer.Tests" />
     <ProjectReference Include="..\PowerShellAnalyzer.Application\PowerShellAnalyzer.Application.csproj" />
   </ItemGroup>
 </Project>

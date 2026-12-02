@@ -206,7 +206,7 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
-                AutomationProperties.HelpText="Type a name to select a visible file or folder. Drag an item onto a folder or the workspace path to move it. Ctrl/Cmd+X stages a move, Ctrl/Cmd+C stages a saved-file copy, and Ctrl/Cmd+V pastes into the selected folder. Escape cancels a drag or staged item."
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Drag an item onto a folder or the workspace path to move it. Ctrl/Cmd+X stages a move, Ctrl/Cmd+C stages a saved-file copy, and Ctrl/Cmd+V pastes into the selected folder. Use Delete or Cmd+Backspace on macOS to review a move to Trash. Escape cancels a drag or staged item."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">

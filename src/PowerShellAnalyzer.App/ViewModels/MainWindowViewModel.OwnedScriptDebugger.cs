@@ -70,6 +70,7 @@ public sealed partial class MainWindowViewModel
 
         bool CanLaunchSource() => !_isDisposing && ReferenceEquals(SelectedDocument, document) && Documents.Contains(document) &&
             _activeExplorerRelocation?.Contains(path) != true &&
+            _activeExplorerTrash?.Contains(path) != true && !document.CanSaveMissingDocument &&
             !document.IsDirty && document.SourcePath == path && document.TextRevision == revision &&
             string.Equals(document.LastSavedText, savedText, StringComparison.Ordinal);
 
