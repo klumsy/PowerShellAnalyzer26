@@ -210,6 +210,7 @@
                 <MenuItem x:Name="WorkspaceProblemsMenuItem" Header="Problems..." Click="OnWorkspaceProblemsClick"
                           InputGesture="Ctrl+Shift+M"/>
                 <MenuItem Header="Go to Definition" Click="OnGoToDefinitionMenuItemClick" InputGesture="Alt+F12"/>
+                <MenuItem x:Name="FindReferencesMenuItem" Header="Find References..." Click="OnFindReferencesClick" InputGesture="Shift+F12"/>
                 <MenuItem Header="Go to Matching Delimiter" Click="OnGoToMatchingDelimiterMenuItemClick" InputGesture="Ctrl+Oem5"/>
                 <MenuItem Header="Select Matching Delimiters" Click="OnSelectMatchingDelimitersMenuItemClick"/>
                 <Separator/>

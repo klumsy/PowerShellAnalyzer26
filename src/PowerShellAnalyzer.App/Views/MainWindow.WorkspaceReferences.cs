@@ -1,0 +1,55 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using PowerShellAnalyzer.App.ViewModels;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class MainWindow
+{
+    private WorkspaceReferencesWindow? _workspaceReferencesWindow;
+
+    private async void OnFindReferencesClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceReferencesAsync();
+
+    private async Task ShowWorkspaceReferencesAsync()
+    {
+        if (!IsVisible || DataContext is not MainWindowViewModel owner || _isWorkspacePickerOpen)
+            return;
+        if (_workspaceReferencesWindow is { } active)
+        {
+            active.Activate();
+            return;
+        }
+        if (DocumentArea.GetActiveEditorHelpSource() is not { } editor ||
+            owner.CreateWorkspaceReferenceSearch(editor.CaretOffset) is not { } search)
+        {
+            owner.StatusText = "Find References needs an open script and an idle runspace.";
+            return;
+        }
+
+        var focusOrigin = FocusManager?.GetFocusedElement();
+        var window = new WorkspaceReferencesWindow { Search = search };
+        _workspaceReferencesWindow = window;
+        var jump = await window.ShowDialog<WorkspaceReferencesWindow.ReferenceJump?>(this);
+        if (!ReferenceEquals(_workspaceReferencesWindow, window))
+            return;
+        _workspaceReferencesWindow = null;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_workspaceReferencesWindow is not null || !IsVisible || !ReferenceEquals(owner, DataContext))
+                return;
+            if (jump is { } result && result.Target.IsCurrent(owner))
+                DocumentArea.FocusActiveSearchMatch(result.Target.Document, result.Target.Offset, result.Length);
+            else if (focusOrigin is not Control { IsEffectivelyVisible: true } control ||
+                     GetTopLevel(control) != this || !control.Focus())
+                DocumentArea.FocusActiveEditor();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void CloseWorkspaceReferences()
+    {
+        var window = _workspaceReferencesWindow;
+        _workspaceReferencesWindow = null;
+        window?.Close();
+    }
+}

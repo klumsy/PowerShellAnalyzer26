@@ -970,12 +970,15 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool HasChartData => ChartBars.Count > 0;
 
     private bool _isBusy;
+    internal long ExecutionRevision { get; private set; }
 
     public bool IsBusy
     {
         get => _isBusy;
         set
         {
+            if (value && !_isBusy)
+                ExecutionRevision++;
             if (SetProperty(ref _isBusy, value))
             {
                 OnPropertyChanged(nameof(CanManageBreakpoints));

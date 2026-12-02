@@ -1,0 +1,116 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class WorkspaceReferencesWindow : Window
+{
+    private readonly CancellationTokenSource _lifetime = new();
+    private WorkspaceReferences? _result;
+    private bool _navigating;
+
+    internal MainWindowViewModel.ReferenceSearch? Search { get; init; }
+
+    public WorkspaceReferencesWindow()
+    {
+        InitializeComponent();
+        Opened += OnOpened;
+        Closed += (_, _) =>
+        {
+            _lifetime.Cancel();
+            _lifetime.Dispose();
+        };
+        AddHandler(KeyDownEvent, OnReferenceKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private async void OnOpened(object? sender, EventArgs e)
+    {
+        CloseReferenceButton.Focus();
+        if (Search is not { } search)
+            return;
+        var token = _lifetime.Token;
+        try
+        {
+            _result = await search.Build(token);
+            if (token.IsCancellationRequested)
+                return;
+            if (_result is not { } result)
+            {
+                ReferenceHeading.Text = "No verified declaration";
+                ReferenceStatus.Text = "Try the name of a source function or filter, or a supported call in an idle runspace.";
+                return;
+            }
+            var calls = result.Entries.Count - 1;
+            ReferenceHeading.Text = $"{result.Name}  |  {calls} verified {(calls == 1 ? "call" : "calls")}";
+            ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
+                ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
+                : "Searched open PowerShell drafts and available workspace scripts.";
+            ReferenceList.ItemsSource = result.Entries;
+            ReferenceList.SelectedIndex = calls > 0 ? 1 : 0;
+            ReferenceList.Focus();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private void OnReferenceSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
+        OpenReferenceButton.IsEnabled = !_navigating && ReferenceList.SelectedItem is WorkspaceReference;
+
+    private async void OnReferenceKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None)
+            return;
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Close();
+        }
+        else if (e.Key == Key.Enter && ReferenceList.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            await OpenReferenceAsync(ReferenceList.SelectedItem);
+        }
+    }
+
+    private async void OnReferenceDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.Source is Visual source && (source as ListBoxItem ?? source.FindAncestorOfType<ListBoxItem>()) is { } row &&
+            ReferenceEquals(row.FindAncestorOfType<ListBox>(), ReferenceList))
+            await OpenReferenceAsync(row.DataContext);
+    }
+
+    private async void OnOpenReferenceClick(object? sender, RoutedEventArgs e) => await OpenReferenceAsync(ReferenceList.SelectedItem);
+    private void OnCloseReferenceClick(object? sender, RoutedEventArgs e) => Close();
+
+    private async Task OpenReferenceAsync(object? item)
+    {
+        if (_navigating || Search is not { } search || _result is not { } result || item is not WorkspaceReference row)
+            return;
+        var token = _lifetime.Token;
+        _navigating = true;
+        OpenReferenceButton.IsEnabled = false;
+        try
+        {
+            var target = await search.Open(result, row, token);
+            if (token.IsCancellationRequested)
+                return;
+            if (target is not null)
+                Close(new ReferenceJump(target, row.Length));
+            else
+                ReferenceStatus.Text = "The source or runspace changed. Close and run Find References again.";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            _navigating = false;
+            if (!token.IsCancellationRequested)
+                OpenReferenceButton.IsEnabled = ReferenceList.SelectedItem is WorkspaceReference;
+        }
+    }
+
+    internal sealed record ReferenceJump(WorkspaceSymbolNavigation Target, int Length);
+}

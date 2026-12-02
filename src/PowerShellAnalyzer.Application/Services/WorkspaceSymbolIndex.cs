@@ -15,7 +15,38 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
     public Task<WorkspaceSymbolSnapshot> BuildAsync(string? root, IReadOnlyList<WorkspaceSymbolBuffer> buffers,
         CancellationToken cancellationToken) => Task.Run(async () =>
     {
+        var catalog = await ReadSourcesAsync(root, buffers, cancellationToken).ConfigureAwait(false);
         var entries = new List<WorkspaceSymbolEntry>();
+        var limitReached = catalog.LimitReached;
+        var skipped = catalog.SkippedSources;
+        foreach (var source in catalog.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entries.Count >= MaxSymbols)
+            {
+                limitReached = true;
+                break;
+            }
+            if (parser.Parse(source.Text, cancellationToken) is not { } symbols)
+            {
+                skipped++;
+                continue;
+            }
+            var available = MaxSymbols - entries.Count;
+            limitReached |= symbols.Count > available;
+            foreach (var symbol in symbols.Take(available))
+                entries.Add(new(symbol, source.Path, source.DisplayPath, source.Text, source.Buffer));
+        }
+        return new WorkspaceSymbolSnapshot(entries.OrderBy(entry => entry.Symbol.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.DisplayPath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.DisplayPath, StringComparer.Ordinal)
+            .ThenBy(entry => entry.Symbol.Offset).ToArray(), skipped, limitReached);
+    }, cancellationToken);
+
+    public Task<WorkspaceSources> ReadSourcesAsync(string? root, IReadOnlyList<WorkspaceSymbolBuffer> buffers,
+        CancellationToken cancellationToken) => Task.Run(async () =>
+    {
+        var entries = new List<WorkspaceSource>();
         var limitReached = false;
         var skipped = 0;
         var totalLength = 0;
@@ -25,11 +56,11 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
         {
             if (buffer.Path is { } path && (!IsScript(path) || !openPaths.Add(path)))
                 continue;
-            AddSymbols(buffer.Path, buffer.Path is { } fullPath && root is not null
+            AddSource(buffer.Path, buffer.Path is { } fullPath && root is not null
                 ? Path.GetRelativePath(root, fullPath) : buffer.Path ?? buffer.Title, buffer.Text, buffer);
         }
 
-        if (root is not null && entries.Count < MaxSymbols && totalLength < MaxTotalLength)
+        if (root is not null && totalLength < MaxTotalLength)
         {
             var snapshot = await files.ScanAsync(root, cancellationToken, name => !ExcludedDirectories.Contains(name), IsScript)
                 .ConfigureAwait(false);
@@ -42,7 +73,7 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
             foreach (var file in candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (++visited > MaxDiskFiles || entries.Count >= MaxSymbols || totalLength >= MaxTotalLength)
+                if (++visited > MaxDiskFiles || totalLength >= MaxTotalLength)
                 {
                     limitReached = true;
                     break;
@@ -52,7 +83,7 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
                 if (source is null)
                     skipped++;
                 else
-                    AddSymbols(file.FullPath, file.RelativePath, source, null);
+                    AddSource(file.FullPath, file.RelativePath, source, null);
             }
         }
         else if (root is not null)
@@ -60,29 +91,18 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
             limitReached = true;
         }
 
-        return new WorkspaceSymbolSnapshot(entries.OrderBy(entry => entry.Symbol.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(entry => entry.DisplayPath, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(entry => entry.DisplayPath, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Symbol.Offset).ToArray(), skipped, limitReached);
+        return new WorkspaceSources(entries.ToArray(), skipped, limitReached);
 
-        void AddSymbols(string? path, string displayPath, string source, WorkspaceSymbolBuffer? buffer)
+        void AddSource(string? path, string displayPath, string source, WorkspaceSymbolBuffer? buffer)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (source.Length > MaxSourceLength || source.Length > MaxTotalLength - totalLength || entries.Count >= MaxSymbols)
+            if (source.Length > MaxSourceLength || source.Length > MaxTotalLength - totalLength)
             {
                 limitReached = true;
                 return;
             }
             totalLength += source.Length;
-            if (parser.Parse(source, cancellationToken) is not { } symbols)
-            {
-                skipped++;
-                return;
-            }
-            var available = MaxSymbols - entries.Count;
-            limitReached |= symbols.Count > available;
-            foreach (var symbol in symbols.Take(available))
-                entries.Add(new(symbol, path, displayPath, source, buffer));
+            entries.Add(new(path, displayPath, source, buffer));
         }
     }, cancellationToken);
 

@@ -103,6 +103,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceReplacement();
         CloseWorkspaceProblems();
         CloseWorkspaceSymbols();
+        CloseWorkspaceReferences();
         CloseDiskComparison();
         _snippetLibraryWindow?.Close();
         _runspaceProfileWindow?.Close();
@@ -134,6 +135,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
         CloseWorkspaceSymbols();
+        CloseWorkspaceReferences();
         CloseDiskComparison();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
@@ -158,6 +160,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceTextSearch;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceReplacement;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceSymbols;
+        viewModel.WorkspaceFolderCommitted += CloseWorkspaceReferences;
         viewModel.SourceNavigationRequested += OnSourceNavigationRequested;
         viewModel.DocumentFileInteraction = this;
         viewModel.ResultsExportInteraction = this;
@@ -176,6 +179,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceTextSearch;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceReplacement;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceSymbols;
+        viewModel.WorkspaceFolderCommitted -= CloseWorkspaceReferences;
         viewModel.SourceNavigationRequested -= OnSourceNavigationRequested;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
@@ -305,6 +309,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             e.Handled = true;
             ShowQuickWatch(DocumentArea.ActiveEditorHasFocus());
+            return;
+        }
+
+        if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.Shift && DocumentArea.ActiveEditorHasFocus())
+        {
+            e.Handled = true;
+            _ = ShowWorkspaceReferencesAsync();
             return;
         }
 

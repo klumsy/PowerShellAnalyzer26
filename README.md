@@ -16,6 +16,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, [linked-field snippets](docs/snippets.md), and a file explorer. Fold multiline blocks, hashtables, and numbered regions.
 - Use **Search > Find in Files** (`Cmd/Ctrl+Shift+F`) to search the open workspace, including unsaved changes to open files. Preview matches and jump to their exact line and column.
+- Use **Search > Find References** (`Shift+F12`) on a function or filter name or a supported call. Jump to verified source calls in open drafts and the workspace without executing code. Literal dot-sourced functions and local module exports are supported where their bindings can be verified.
 - Use **Search > Replace in Files** (`Cmd/Ctrl+Shift+H`) to preview literal replacements across the workspace and choose which files to edit. Apply updates editor drafts only. Save or Save All writes them to disk; **Search > Undo Replace in Files** reverts the last batch while its drafts are unchanged and unsaved.
 - Use **Edit > Insert Function Help** (`Cmd/Ctrl+Shift+D` in the editor) to start [native comment-based help](docs/function-help-authoring.md) for the function at the caret.
 - Use [live editor parse diagnostics](docs/screenshots/live-editor-diagnostics.png) to jump to syntax issues by line and column. Press `F8` to parse the current buffer without running it.
