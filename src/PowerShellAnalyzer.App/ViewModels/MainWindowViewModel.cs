@@ -3562,9 +3562,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     internal bool IsCommandCompletionRefreshPending => _commandCompletionRefresh is not null;
 
-    internal void CancelCommandCompletion()
+    internal void CancelPausedCommandCompletion()
     {
-        if (SelectedRunspace is { } runspace)
+        if (SelectedRunspace is { IsDebuggerStopped: true } runspace)
             InvalidateCommandSuggestions(runspace);
     }
 
