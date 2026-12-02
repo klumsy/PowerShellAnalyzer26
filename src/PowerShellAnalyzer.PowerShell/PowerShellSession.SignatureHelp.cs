@@ -187,7 +187,8 @@ public sealed partial class PowerShellSession
             allowLegacyCommandFallback: true, openingOnly: openingOnly);
         cancellationToken.ThrowIfCancellationRequested();
         var localScript = method is null && includeDraft && !openingOnly && workspace is not null
-            ? WorkspaceScriptInvocation.Signature(workspace, cancellationToken) : null;
+            ? WorkspaceScriptInvocation.Signature(workspace, cancellationToken,
+                await CaptureWorkspaceScriptDirectoryAsync(workspace.Caller.Text, cancellationToken).ConfigureAwait(false)) : null;
         if (method is null && context is null && localScript is null)
         {
             return null;
@@ -197,7 +198,7 @@ public sealed partial class PowerShellSession
             ? DotSourcedSignatureHelp.Project(workspace, context, cancellationToken) : null;
         var module = context is { DraftFunction: null } && workspace is not null && sibling is null
             ? ReadWorkspaceModuleSignature(workspace, source, preamble, context, cancellationToken,
-                await CaptureWorkspaceRequirementsAsync(preamble, cancellationToken).ConfigureAwait(false)) : null;
+                await CaptureWorkspaceRequirementsAsync(preamble, workspace.Caller.Text, cancellationToken).ConfigureAwait(false)) : null;
 
         var handoff = Stopwatch.StartNew();
         while (true)
@@ -245,7 +246,8 @@ public sealed partial class PowerShellSession
                 }
             }
 
-            var help = localScript is not null && !HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, localScript.InvocationPath)
+            var help = localScript is not null && CanUseWorkspaceScript(_runspace.SessionStateProxy.InvokeCommand,
+                localScript.InvocationPath, localScript.Directory)
                 ? localScript.Help : null;
             if (help is null && context is not null)
             {

@@ -15,7 +15,7 @@ public sealed partial class PowerShellSession
         WorkspaceCompletionRequest request, CancellationToken cancellationToken)
     {
         var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(request.Caller.Text);
-        var requirements = await CaptureWorkspaceRequirementsAsync(preamble, cancellationToken).ConfigureAwait(false);
+        var requirements = await CaptureWorkspaceRequirementsAsync(preamble, request.Caller.Text, cancellationToken).ConfigureAwait(false);
         if (WorkspaceModuleCompletion.Resolve(request, preamble?.Text ?? request.Caller.Text, preamble,
                 context: null, cancellationToken, requirements) is not { } bound)
             return null;
@@ -48,8 +48,8 @@ public sealed partial class PowerShellSession
         if (bindings.RequiredDirectory is { } requiredDirectory && !string.Equals(requiredDirectory, ReadRequirementDirectory(),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
         if (bindings.NamedModulePath is { } path && WorkspaceNamedModuleLookup.ReadModulePath() != path) return false;
-        if (bindings.DependencyGraph.Count > 0 && (!HasNoModuleInvocationDefaults() ||
-            !ConfirmWorkspaceModuleIdentities(bindings, token)))
+        if ((bindings.HasRelativeImport || bindings.DependencyGraph.Count > 0) && !HasNoModuleInvocationDefaults() ||
+            bindings.DependencyGraph.Count > 0 && !ConfirmWorkspaceModuleIdentities(bindings, token))
             return false;
         var hasFolderLoader = false;
         foreach (var name in bindings.Commands)
@@ -97,16 +97,17 @@ public sealed partial class PowerShellSession
     }
 
     private Task<WorkspaceModuleCompletion.RequirementContext?> CaptureWorkspaceRequirementsAsync(WorkspaceModuleCompletion.Preamble? preamble,
-        CancellationToken token) => NeedsRequirementDirectory(preamble) ?
-        ConfirmDefinitionAsync<WorkspaceModuleCompletion.RequirementContext>(_ => ReadWorkspaceRequirementContext(preamble), token) :
-        Task.FromResult<WorkspaceModuleCompletion.RequirementContext?>(ReadWorkspaceRequirementContext(preamble));
+        string source, CancellationToken token) => NeedsWorkspaceDirectory(preamble, source) ?
+        ConfirmDefinitionAsync<WorkspaceModuleCompletion.RequirementContext>(_ => ReadWorkspaceRequirementContext(preamble, source), token) :
+        Task.FromResult<WorkspaceModuleCompletion.RequirementContext?>(ReadWorkspaceRequirementContext(preamble, source));
 
-    private WorkspaceModuleCompletion.RequirementContext ReadWorkspaceRequirementContext(WorkspaceModuleCompletion.Preamble? preamble) =>
-        new(NeedsRequirementDirectory(preamble) ? ReadRequirementDirectory() : null, WorkspaceNamedModuleLookup.ReadModulePath(),
+    private WorkspaceModuleCompletion.RequirementContext ReadWorkspaceRequirementContext(WorkspaceModuleCompletion.Preamble? preamble, string source) =>
+        new(NeedsWorkspaceDirectory(preamble, source) ? ReadRequirementDirectory() : null, WorkspaceNamedModuleLookup.ReadModulePath(),
             ConfirmWorkspaceRequirementsAsync);
 
-    private static bool NeedsRequirementDirectory(WorkspaceModuleCompletion.Preamble? preamble) =>
-        preamble?.Requirements?.Modules.Any(module => module.UsesCurrentDirectory) == true;
+    private static bool NeedsWorkspaceDirectory(WorkspaceModuleCompletion.Preamble? preamble, string source) =>
+        preamble?.Requirements?.Modules.Any(module => module.UsesCurrentDirectory) == true ||
+        WorkspaceModuleCompletion.MightImportFromCurrentDirectory(source);
 
     private string? ReadRequirementDirectory()
     {

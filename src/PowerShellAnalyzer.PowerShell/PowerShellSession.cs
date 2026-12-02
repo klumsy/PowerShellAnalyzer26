@@ -1727,7 +1727,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             var items = RunWithoutBreakpoints(() =>
             {
                 if (editor && workspace is not null && WorkspaceScriptInvocation.Complete(workspace,
-                        path => HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, path), cancellationToken) is { } localScript)
+                        path => HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, path), cancellationToken,
+                        WorkspaceRelativePath.MightAppear(workspace.Caller.Text) ? ReadWorkspaceScriptDirectory() : null) is { } localScript)
                 {
                     return localScript;
                 }
@@ -1748,17 +1749,16 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     return splats;
                 }
                 if (editor && workspace is not null && modulePreamble?.Imports.Any(WorkspaceNamedModuleLookup.IsName) == true &&
-                    WorkspaceModuleTypeCompletion.Complete(workspace, modulePreamble, ReadWorkspaceRequirementContext(modulePreamble),
+                    WorkspaceModuleTypeCompletion.Complete(workspace, modulePreamble, ReadWorkspaceRequirementContext(modulePreamble, workspace.Caller.Text),
                         ConfirmWorkspaceBindings, Complete, cancellationToken) is { } types)
                 {
                     return types;
                 }
-                // Native qualified completion can auto-load an unimported module. Use the
-                // verified source first when the script explicitly binds the candidate by name.
-                if (editor && workspace is not null && WorkspaceModuleCompletion.CompleteNamed(workspace, scriptText, modulePreamble,
-                        HasLiveCommand, ConfirmWorkspaceBindings, Complete, cancellationToken, ReadWorkspaceRequirementContext(modulePreamble)) is { } named)
+                // Native qualified completion can auto-load an unimported module. Prefer the verified binding.
+                if (editor && workspace is not null && WorkspaceModuleCompletion.CompleteVerified(workspace, scriptText, modulePreamble,
+                        HasLiveCommand, ConfirmWorkspaceBindings, Complete, cancellationToken, ReadWorkspaceRequirementContext(modulePreamble, workspace.Caller.Text)) is { } verified)
                 {
-                    return named;
+                    return verified;
                 }
 
                 var baseline = editor
@@ -1774,7 +1774,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
                     baseline = WorkspaceModuleCompletion.Append(workspace, scriptText, modulePreamble, baseline,
                         HasLiveCommand, ConfirmWorkspaceBindings,
-                        cancellationToken, ReadWorkspaceRequirementContext(modulePreamble));
+                        cancellationToken, ReadWorkspaceRequirementContext(modulePreamble, workspace.Caller.Text));
                 }
 
                 baseline = LiveModuleQualifierCompletion.CompleteIfMissing(

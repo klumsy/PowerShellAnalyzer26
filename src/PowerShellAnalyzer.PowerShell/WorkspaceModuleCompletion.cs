@@ -93,7 +93,7 @@ internal static class WorkspaceModuleCompletion
         RequirementContext? requirements = null) => CompleteCore(request, source, preamble, baseline, hasLiveCommand, confirmBindings,
             token, requirements, namedOnly: false, out _, out _);
 
-    internal static CompletionItem[]? CompleteNamed(WorkspaceCompletionRequest request, string source, Preamble? preamble,
+    internal static CompletionItem[]? CompleteVerified(WorkspaceCompletionRequest request, string source, Preamble? preamble,
         Func<string, bool> hasLiveCommand, Func<ModuleBindings, bool> confirmBindings, Func<string, int, CompletionItem[]> complete,
         CancellationToken token, RequirementContext requirements)
     {
@@ -132,7 +132,7 @@ internal static class WorkspaceModuleCompletion
         if (slot is null && value is null ||
             slot?.Kind != EditorDraftCompletion.SlotKind.CommandName && EditorDraftScope.HasUncertainParameters(invocation) ||
             ReadImports(request, caller, invocation, preamble, token, requirements) is not { } imports ||
-            namedOnly && imports.NativeBindings.NamedModulePath is null || !confirmBindings(imports.NativeBindings))
+            namedOnly && imports.NativeBindings is { NamedModulePath: null, HasRelativeImport: false } || !confirmBindings(imports.NativeBindings))
             return baseline;
 
         var commandSlot = slot?.Kind == EditorDraftCompletion.SlotKind.CommandName;
@@ -199,7 +199,7 @@ internal static class WorkspaceModuleCompletion
 
     internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
         IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph, string? RequiredDirectory, string? NamedModulePath,
-        IReadOnlyList<ModuleTypeBinding>? TypeBindings = null);
+        IReadOnlyList<ModuleTypeBinding>? TypeBindings = null, bool HasRelativeImport = false);
 
     internal sealed record ModuleTypeBinding(string ModulePath, IReadOnlyDictionary<string, string> Declarations);
 
@@ -217,6 +217,9 @@ internal static class WorkspaceModuleCompletion
     {
         public async Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
             await Files.IsCurrentAsync(cancellationToken).ConfigureAwait(false) &&
+            (!Bindings.HasRelativeImport || Bindings.RequiredDirectory is { } directory &&
+                await Task.Run(() => DiskSiblingSource.ReadDirectoryStamp(directory, cancellationToken) is not null,
+                    cancellationToken).ConfigureAwait(false)) &&
             await ConfirmAsync(Bindings, cancellationToken).ConfigureAwait(false);
     }
 
@@ -273,6 +276,7 @@ internal static class WorkspaceModuleCompletion
         var hasRequirements = required.Length > 0;
         if (hasRequirements && (context is null || !VerifyRequirementScope(body.Scope))) return null;
         var requiredDirectory = required.Any(module => module.UsesCurrentDirectory) ? context?.Directory : null;
+        var hasRelativeImport = false;
         if (requiredDirectory is null && required.Any(module => module.UsesCurrentDirectory)) return null;
         foreach (var relative in ReferenceEquals(body.Scope, script) ? preamble?.Imports ?? [] : [])
         {
@@ -309,13 +313,14 @@ internal static class WorkspaceModuleCompletion
             exports.AddRange(members);
         }
         if (reader.LoaderCommands.Any(localNames.Contains)) return null;
-        var graph = reader.GetDependencyGraph(hasRequirements);
+        var graph = reader.GetDependencyGraph(hasRequirements || hasRelativeImport);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
         return new(reader, exports.Distinct().ToArray(), localNames,
-            new(importers.ToArray(), reader.UsesFileBaseNames, graph, requiredDirectory, reader.UsedNamedLookup ? context?.ModulePath : null),
-            hasRequirements || reader.UsedNamedLookup);
+            new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
+                reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport),
+            hasRequirements || hasRelativeImport || reader.UsedNamedLookup);
 
         bool VerifyRequirementScope(ScriptBlockAst scope)
         {
@@ -384,6 +389,7 @@ internal static class WorkspaceModuleCompletion
                         !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst fn &&
                             Names.Equals(CommandSignatureContext.UnqualifiedName(fn), ImportCommand), true) is not null) ||
                     !(GetRelativeImport(import) is { } path ? TryAddImport(path) :
+                        GetCurrentDirectoryImport(import) is { } relative ? TryAddCurrentDirectoryImport(relative) :
                         GetNamedImport(import) is { } named && TryAddNamed(named)))
                     return false;
                 importers.Add(importer.Value);
@@ -405,12 +411,36 @@ internal static class WorkspaceModuleCompletion
             namedImports.Add(named);
             return true;
         }
+
+        bool TryAddCurrentDirectoryImport(string relative)
+        {
+            if (!ReferenceEquals(body.Scope, script) || imports.Count + namedImports.Count == MaxImports ||
+                WorkspaceRelativePath.Resolve(workspace, context?.Directory, relative, token) is not { } path) return false;
+            imports.Add(path);
+            hasRelativeImport = true;
+            return true;
+        }
     }
 
     internal static bool MightImportWorkspaceModule(string source) =>
         source.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) || source.Contains(ImportCommand, StringComparison.OrdinalIgnoreCase) ||
         source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && source.Contains("-Modules", StringComparison.OrdinalIgnoreCase) ||
         source.Contains("using", StringComparison.OrdinalIgnoreCase) && source.Contains("module", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool MightImportFromCurrentDirectory(string source) =>
+        WorkspaceRelativePath.MightAppear(source) && source.Contains(ImportCommand, StringComparison.OrdinalIgnoreCase);
+
+    private static string? GetCurrentDirectoryImport(CommandAst command)
+    {
+        var arguments = command.CommandElements;
+        var index = arguments.Count > 1 && arguments[1] is CommandParameterAst { Argument: null } flag &&
+            Names.Equals(flag.ParameterName, "Name") ? 2 : 1;
+        return index < arguments.Count && arguments[index] is StringConstantExpressionAst literal &&
+            WorkspaceScriptInvocation.IsOrdinaryPathLiteral(literal) && WorkspaceRelativePath.IsExplicit(literal.Value) &&
+            (literal.Value.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase) || literal.Value.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase)) &&
+            (arguments.Count == index + 1 || arguments.Count == index + 2 && arguments[^1] is CommandParameterAst { Argument: null } force &&
+                Names.Equals(force.ParameterName, "Force")) ? literal.Value : null;
+    }
 
     private static WorkspaceModuleExports.Requirement? GetNamedImport(CommandAst command)
     {

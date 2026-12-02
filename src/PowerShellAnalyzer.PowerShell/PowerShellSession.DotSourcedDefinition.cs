@@ -27,9 +27,31 @@ public sealed partial class PowerShellSession
 
     public Task<WorkspaceScriptDefinitionLocation?> GetWorkspaceScriptDefinitionAsync(
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
-        Task.Run(async () => WorkspaceScriptInvocation.Definition(request, cancellationToken) is { } projection
-            ? await ConfirmDefinitionAsync(commands => HasWorkspaceScriptOverride(commands, projection.InvocationPath)
-                ? null : projection.Location, cancellationToken).ConfigureAwait(false) : null, cancellationToken);
+        Task.Run(async () =>
+        {
+            var relative = await CaptureWorkspaceScriptDirectoryAsync(request.Caller.Text, cancellationToken).ConfigureAwait(false);
+            return WorkspaceScriptInvocation.Definition(request, cancellationToken, relative) is { } projection &&
+                await ConfirmDefinitionAsync(commands => CanUseWorkspaceScript(commands, projection.InvocationPath, projection.Directory)
+                    ? projection.Location : null, cancellationToken).ConfigureAwait(false) is { } location &&
+                await location.DiskWitness.IsCurrentAsync(cancellationToken).ConfigureAwait(false) ? location : null;
+        }, cancellationToken);
+
+    private WorkspaceScriptInvocation.RelativeContext ReadWorkspaceScriptDirectory() =>
+        new(ReadRequirementDirectory(), ConfirmWorkspaceScriptDirectoryAsync);
+
+    private Task<WorkspaceScriptInvocation.RelativeContext?> CaptureWorkspaceScriptDirectoryAsync(string text, CancellationToken token) =>
+        WorkspaceScriptInvocation.MightCallScript(text) && WorkspaceRelativePath.MightAppear(text)
+            ? ConfirmDefinitionAsync(_ => ReadWorkspaceScriptDirectory(), token)
+            : Task.FromResult<WorkspaceScriptInvocation.RelativeContext?>(null);
+
+    private async Task<bool> ConfirmWorkspaceScriptDirectoryAsync(string invocation, string directory, CancellationToken token) =>
+        await ConfirmDefinitionAsync(commands => CanUseWorkspaceScript(commands, invocation, directory) ? directory : null,
+            token).ConfigureAwait(false) is not null;
+
+    private bool CanUseWorkspaceScript(CommandInvocationIntrinsics commands, string invocation, string? directory) =>
+        (directory is null || string.Equals(directory, ReadRequirementDirectory(),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) &&
+        !HasWorkspaceScriptOverride(commands, invocation);
 
     private static bool HasWorkspaceScriptOverride(CommandInvocationIntrinsics commands, string path) =>
         commands.GetCommands(path, CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter, nameIsPattern: false)

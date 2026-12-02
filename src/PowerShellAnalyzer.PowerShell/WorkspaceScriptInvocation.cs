@@ -10,11 +10,14 @@ internal static class WorkspaceScriptInvocation
 
     public static bool MightCallScript(ReadOnlySpan<char> text) => text.Contains(".ps1", StringComparison.OrdinalIgnoreCase);
 
-    public static CompletionItem[]? Complete(WorkspaceCompletionRequest request, Func<string, bool> hasOverride, CancellationToken token)
+    internal sealed record RelativeContext(string? Directory, Func<string, string, CancellationToken, Task<bool>> ConfirmAsync);
+
+    public static CompletionItem[]? Complete(WorkspaceCompletionRequest request, Func<string, bool> hasOverride, CancellationToken token,
+        RelativeContext? relative = null)
     {
         var text = request.Caller.Text;
         var caret = request.CaretOffset;
-        if (Find(request, onName: false, token) is not { } call || EditorDraftScope.HasUncertainParameters(call.Command))
+        if (Find(request, onName: false, token, relative) is not { } call || EditorDraftScope.HasUncertainParameters(call.Command))
             return null;
 
         var slot = EditorDraftCompletion.FindSlot(text, caret, call.Caller, call.Tokens);
@@ -54,9 +57,9 @@ internal static class WorkspaceScriptInvocation
             !used.Any(name => parameter.StartsWith(name, StringComparison.OrdinalIgnoreCase))));
     }
 
-    public static SignatureProjection? Signature(WorkspaceSignatureHelpRequest request, CancellationToken token)
+    public static SignatureProjection? Signature(WorkspaceSignatureHelpRequest request, CancellationToken token, RelativeContext? relative = null)
     {
-        if (Find(new(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts), onName: false, token) is not { } call ||
+        if (Find(new(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts), onName: false, token, relative) is not { } call ||
             EditorDraftScope.HasUncertainParameters(call.Command) || ReadTarget(call, request.OpenScripts, token) is not { } target ||
             DraftFunctionSignature.Read(target.Script, null, token, allowLiteralValidateSet: true) is not { } signature)
             return null;
@@ -65,20 +68,20 @@ internal static class WorkspaceScriptInvocation
         var source = target.FromDraft ? CommandSignatureSource.LocalScriptDraft : CommandSignatureSource.LocalScriptDisk;
         return StaticCommandSignatures.ProjectDeclaration(Path.GetFileName(call.TargetPath), signature, context, null, source) is { } help &&
             target.Witness.IsCurrent(token) ? new(help with { SourceFileName = call.RelativePath, SourceDiskWitness = target.Witness },
-                call.InvocationPath) : null;
+                call.InvocationPath, call.Relative?.Directory) : null;
     }
 
-    public static DefinitionProjection? Definition(WorkspaceCompletionRequest request, CancellationToken token)
+    public static DefinitionProjection? Definition(WorkspaceCompletionRequest request, CancellationToken token, RelativeContext? relative = null)
     {
-        if (Find(request, onName: true, token) is not { } call || ReadTarget(call, request.OpenScripts, token) is not { } target)
+        if (Find(request, onName: true, token, relative) is not { } call || ReadTarget(call, request.OpenScripts, token) is not { } target)
             return null;
         var offset = target.Script.ParamBlock?.Extent.StartOffset ?? target.Tokens.FirstOrDefault(item =>
             item.Kind is not (TokenKind.NewLine or TokenKind.Comment or TokenKind.EndOfInput))?.Extent.StartOffset;
         return offset is { } location && target.Witness.IsCurrent(token)
-            ? new(new(target.Source, location, target.FromDraft, target.Witness), call.InvocationPath) : null;
+            ? new(new(target.Source, location, target.FromDraft, target.Witness), call.InvocationPath, call.Relative?.Directory) : null;
     }
 
-    private static Call? Find(WorkspaceCompletionRequest request, bool onName, CancellationToken token)
+    private static Call? Find(WorkspaceCompletionRequest request, bool onName, CancellationToken token, RelativeContext? relativeContext)
     {
         var (workspaceRoot, caller, caret, _) = request;
         var text = caller.Text;
@@ -92,7 +95,7 @@ internal static class WorkspaceScriptInvocation
             script.FindAll(node => node is CommandAst or ScriptBlockExpressionAst or SubExpressionAst or ParenExpressionAst or ArrayExpressionAst,
                 searchNestedScriptBlocks: true).Where(node => ContainsCaret(node, text, caret))
                 .OrderByDescending(node => node.Extent.StartOffset).ThenBy(node => node.Extent.EndOffset).FirstOrDefault()
-                is not CommandAst { InvocationOperator: TokenKind.Ampersand or TokenKind.Unknown, Redirections.Count: 0 } command)
+                is not CommandAst { InvocationOperator: TokenKind.Ampersand or TokenKind.Dot or TokenKind.Unknown, Redirections.Count: 0 } command)
             return null;
 
         var name = command.CommandElements[0];
@@ -101,7 +104,8 @@ internal static class WorkspaceScriptInvocation
 
         string? targetPath = null;
         string? invocationPath = null;
-        if (name is ExpandableStringExpressionAst expandable && command.InvocationOperator == TokenKind.Ampersand &&
+        RelativeContext? relativeUse = null;
+        if (name is ExpandableStringExpressionAst expandable && command.InvocationOperator is TokenKind.Ampersand or TokenKind.Dot &&
             DotSourcedDefinitionResolver.GetHelperRelativePath(expandable) is { } relative)
         {
             var directory = Path.GetDirectoryName(callerPath)!;
@@ -111,7 +115,12 @@ internal static class WorkspaceScriptInvocation
         else if (name is StringConstantExpressionAst literal && IsOrdinaryPathLiteral(literal))
         {
             invocationPath = literal.Value;
-            targetPath = OperatingSystem.IsWindows() ? invocationPath.Replace('/', '\\') : invocationPath;
+            if (WorkspaceRelativePath.IsExplicit(invocationPath))
+            {
+                relativeUse = relativeContext;
+                targetPath = WorkspaceRelativePath.Resolve(root, relativeUse?.Directory, invocationPath, token);
+            }
+            else targetPath = OperatingSystem.IsWindows() ? invocationPath.Replace('/', '\\') : invocationPath;
         }
 
         if (targetPath is null || DiskSiblingSource.NormalizeLocalPath(targetPath) is not { } path || Paths.Equals(callerPath, path) ||
@@ -119,7 +128,7 @@ internal static class WorkspaceScriptInvocation
             !HasStablePathBindings(script, command, token) || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
             return null;
         return new(callerPath, path, invocationPath!, Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'),
-            script, tokens, command);
+            script, tokens, command, relativeUse);
     }
 
     private static bool ContainsCaret(Ast node, string source, int caret)
@@ -131,7 +140,7 @@ internal static class WorkspaceScriptInvocation
                 .IndexOfAnyExcept(' ', '\t') < 0);
     }
 
-    private static bool IsOrdinaryPathLiteral(StringConstantExpressionAst literal)
+    internal static bool IsOrdinaryPathLiteral(StringConstantExpressionAst literal)
     {
         var raw = literal.Extent.Text.AsSpan();
         return literal.Value.Length <= 4096 && literal.Value.AsSpan().IndexOfAny("*?[\r\n") < 0 &&
@@ -181,18 +190,20 @@ internal static class WorkspaceScriptInvocation
             PowerShellScriptParseService.ParseGuardedEditorSource(source.Text, out var tokens, out var errors) is not
                 { UsingStatements.Count: 0 } script || errors.Length != 0)
             return null;
-        return new(source, script, tokens, draft is not null, new(call.CallerPath, call.TargetPath, disk?.Version));
+        return new(source, script, tokens, draft is not null, new(call.CallerPath, call.TargetPath, disk?.Version, call.InvocationPath, call.Relative));
     }
 
-    public sealed record DefinitionProjection(WorkspaceScriptDefinitionLocation Location, string InvocationPath);
-    public sealed record SignatureProjection(CommandSignatureHelp Help, string InvocationPath);
+    public sealed record DefinitionProjection(WorkspaceScriptDefinitionLocation Location, string InvocationPath, string? Directory);
+    public sealed record SignatureProjection(CommandSignatureHelp Help, string InvocationPath, string? Directory);
     private sealed record Call(string CallerPath, string TargetPath, string InvocationPath, string RelativePath,
-        ScriptBlockAst Caller, Token[] Tokens, CommandAst Command);
+        ScriptBlockAst Caller, Token[] Tokens, CommandAst Command, RelativeContext? Relative);
     private sealed record Target(WorkspaceScriptSnapshot Source, ScriptBlockAst Script, Token[] Tokens, bool FromDraft, Witness Witness);
-    private sealed record Witness(string Caller, string Target, DiskSiblingSource.Stamp? Stamp) : IDefinitionDiskWitness
+    private sealed record Witness(string Caller, string Target, DiskSiblingSource.Stamp? Stamp, string Invocation, RelativeContext? Relative) : IDefinitionDiskWitness
     {
-        public Task<bool> IsCurrentAsync(CancellationToken token) => Task.Run(() => IsCurrent(token), token);
-        public bool IsCurrent(CancellationToken token) => DiskSiblingSource.IsOrdinaryFile(Caller, token) &&
+        public async Task<bool> IsCurrentAsync(CancellationToken token) => await Task.Run(() => IsCurrent(token), token).ConfigureAwait(false) &&
+            (Relative is not { Directory: { } directory } || await Relative.ConfirmAsync(Invocation, directory, token).ConfigureAwait(false));
+        public bool IsCurrent(CancellationToken token) => (Relative?.Directory is not { } directory ||
+                DiskSiblingSource.ReadDirectoryStamp(directory, token) is not null) && DiskSiblingSource.IsOrdinaryFile(Caller, token) &&
             (Stamp is { } stamp ? DiskSiblingSource.IsCurrent(Target, stamp, token) : DiskSiblingSource.IsOrdinaryFile(Target, token));
     }
 }

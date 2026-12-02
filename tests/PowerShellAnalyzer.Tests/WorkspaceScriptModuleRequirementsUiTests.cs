@@ -11,8 +11,10 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceScriptModuleRequirementsUiTests
 {
-    [AvaloniaFact]
-    public async Task RelativeRequirementRetiresTheOpenCandidateOnLocationChangeAndNavigatesAfterRestore()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RelativeModuleBindingRetiresTheOpenCandidateOnLocationChangeAndNavigatesAfterRestore(bool import)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
@@ -30,7 +32,7 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
         var document = vm.SelectedDocument!;
         var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
-        const string prefix = WorkspaceScriptModuleRequirementsTests.Relative + "\r\n\r\n" +
+        var prefix = (import ? "Import-Module './Core/SurveyTelemetry.psd1'" : WorkspaceScriptModuleRequirementsTests.Relative) + "\r\n\r\n" +
             WorkspaceScriptModuleRequirementsTests.Module + "\\" + WorkspaceScriptModuleRequirementsTests.Command + " -Station Nor";
         const string suffix = "thTypo # keep the comment";
         document.Text = prefix + suffix;
@@ -54,7 +56,8 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
         await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
             card.FindControl<TextBlock>("SignatureOrigin")?.Text == "Module file | SurveyTelemetry | Core/SurveyTelemetry.psm1" &&
             card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-script-requirement-signature.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            import ? "workspace-relative-import-signature.png" : "workspace-script-requirement-signature.png", shell.ContentRoot)));
 
         editor.CaretOffset = document.Text.IndexOf(WorkspaceScriptModuleRequirementsTests.Command, StringComparison.Ordinal) + 4;
         Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
@@ -63,7 +66,8 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
             UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == offset);
         Assert.False(vm.SelectedDocument!.IsDirty);
         Assert.DoesNotContain(vm.SelectedRunspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count != 0);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-script-requirement-definition.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            import ? "workspace-relative-import-definition.png" : "workspace-script-requirement-definition.png", shell.ContentRoot)));
 
         async Task OpenCompletionAsync()
         {

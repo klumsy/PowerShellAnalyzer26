@@ -5,13 +5,16 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceScriptInvocationUiTests
 {
-    [AvaloniaFact]
-    public async Task CompletesArgumentShowsSignatureAndJumpsToTheExactScriptWithoutExecutingIt()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompletesArgumentShowsSignatureAndJumpsToTheExactScriptWithoutExecutingIt(bool relative)
     {
         using var files = new WorkspaceScriptInvocationTests.Files();
         var token = TestContext.Current.CancellationToken;
@@ -24,7 +27,9 @@ public sealed class WorkspaceScriptInvocationUiTests
         await vm.OpenFolderAsync(files.Root, token);
         await vm.OpenDocumentFromPathAsync(files.Caller, token);
         var caller = vm.SelectedDocument!;
-        var invocation = WorkspaceScriptInvocationTests.Call;
+        var invocation = relative ? "& './jobs/Route plan.ps1'" : WorkspaceScriptInvocationTests.Call;
+        var session = Assert.IsType<PowerShellSession>(vm.SelectedRunspace!.Session);
+        if (relative) await WorkspaceScriptModuleRequirementsTests.SetLocationAsync(session, files.Root);
         var prefix = invocation + " -Zone 'North";
         const string untouched = " -IncludeMap # keep this note";
         caller.Text = prefix + "Typo'" + untouched;
@@ -35,7 +40,19 @@ public sealed class WorkspaceScriptInvocationUiTests
         Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
         await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
         Assert.Equal(new[] { "'North Lab'", "'North Ridge'" }, view.VisibleCompletionItems);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "companion-script-completion.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, relative ? "relative-script-completion.png" : "companion-script-completion.png", shell.ContentRoot)));
+
+        if (relative)
+        {
+            var elsewhere = Directory.CreateDirectory(Path.Combine(files.Root, "Elsewhere")).FullName;
+            await WorkspaceScriptModuleRequirementsTests.SetLocationAsync(session, elsewhere);
+            Press(Key.Tab, PhysicalKey.Tab);
+            await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
+            Assert.Equal(prefix + "Typo'" + untouched, caller.Text);
+            await WorkspaceScriptModuleRequirementsTests.SetLocationAsync(session, files.Root);
+            Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        }
 
         // Mutate the verified disk source while its old row is visible.
         var revised = WorkspaceScriptInvocationTests.Definition.Replace("North Lab", "North Dock", StringComparison.Ordinal);
@@ -54,7 +71,7 @@ public sealed class WorkspaceScriptInvocationUiTests
         await UiTestHost.WaitForAsync(() => FindCard() is { Bounds.Height: > 0 });
         Assert.Equal("Script file | jobs/Route plan.ps1", FindCard()!.FindControl<TextBlock>("SignatureOrigin")!.Text);
         Assert.Equal("-Region", FindCard()!.FindControl<TextBlock>("SignatureActiveParameter")!.Text);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "companion-script-signature.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, relative ? "relative-script-signature.png" : "companion-script-signature.png", shell.ContentRoot)));
 
         var invocationOffset = invocation.IndexOf("Route plan", StringComparison.Ordinal) + 1;
         editor.CaretOffset = invocationOffset;
