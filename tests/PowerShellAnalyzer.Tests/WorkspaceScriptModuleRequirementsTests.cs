@@ -115,7 +115,6 @@ public sealed class WorkspaceScriptModuleRequirementsTests
     [InlineData("@'\n#Requires -Modules './Network.psd1'\n'@\n")]
     [InlineData("<#\n#Requires -Modules './Network.psd1'\n#>\n")]
     [InlineData("#Requires -Modules $modulePath\n")]
-    [InlineData("#Requires -Modules SurveyTelemetry\n")]
     [InlineData("#Requires -Modules 'SurveyTelemetry.psd1'\n")]
     [InlineData("#Requires -Modules './Network.psd1'\n#Requires -PSEdition Desktop\n")]
     [InlineData("#Requires -Modules './Network.psd1'\n#Requires -Version 99.0\n")]

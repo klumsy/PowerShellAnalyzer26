@@ -6,12 +6,15 @@ internal sealed partial class WorkspaceModuleExports
 {
     internal sealed record Requirement(string Path, Version? Exact, Version? Minimum, Version? Maximum, Guid? Guid)
     {
-        internal bool UsesCurrentDirectory => !System.IO.Path.IsPathFullyQualified(Path);
+        internal bool IsName => WorkspaceNamedModuleLookup.IsName(Path);
+        internal bool UsesCurrentDirectory => !IsName && !System.IO.Path.IsPathFullyQualified(Path);
         internal bool IsExplicitScriptFile => Path.AsSpan().IndexOfAny('/', '\\') >= 0 &&
             (Path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) || Path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase));
 
-        internal bool Matches(ModuleIdentity module) => (Exact is null || module.Version == Exact) &&
-            (Minimum is null || module.Version >= Minimum) && (Maximum is null || module.Version <= Maximum) &&
+        internal bool MatchesVersion(Version version) => (Exact is null || version == Exact) &&
+            (Minimum is null || version >= Minimum) && (Maximum is null || version <= Maximum);
+
+        internal bool Matches(ModuleIdentity module) => MatchesVersion(module.Version) &&
             (Guid is null || module.Guid == Guid);
     }
 

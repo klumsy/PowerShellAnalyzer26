@@ -5,7 +5,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest request, CancellationToken token)
+internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest request, CancellationToken token, string? modulePath = null)
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal;
@@ -20,9 +20,12 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     private readonly List<WorkspaceModuleFolderLoad.Snapshot> _folderReads = [];
     private readonly Dictionary<string, Module> _modules = new(Paths);
     private readonly HashSet<string> _activeModules = new(Paths);
+    private readonly List<WorkspaceNamedModuleLookup.Selection> _namedReads = [];
     internal HashSet<string> LoaderCommands { get; } = new(Names);
     internal bool UsesFileBaseNames { get; private set; }
-    internal IReadOnlyList<ModuleIdentity> GetDependencyGraph(bool scriptRequirement) => scriptRequirement || _modules.Values.Any(module => module.Required.Length > 0)
+    internal bool UsedNamedLookup => _namedReads.Count != 0;
+    internal IReadOnlyList<ModuleIdentity> GetDependencyGraph(bool scriptRequirement) => scriptRequirement || UsedNamedLookup ||
+        _modules.Values.Any(module => module.Required.Length > 0)
         ? _modules.Values.Select(module => module.Identity).ToArray() : [];
     private int _readCharacters;
 
@@ -40,21 +43,25 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         internal int Depth { get; } = Required.Length == 0 ? 0 : Required.Max(child => child.Depth + 1);
     }
 
-    public bool IsCurrent() => CheckSources(request.Caller.SourcePath, _reads, _folderReads, token);
+    public bool IsCurrent() => CheckSources(request.Caller.SourcePath, _reads, _folderReads, modulePath, _namedReads, token);
 
-    internal IDefinitionDiskWitness CreateWitness() => new Witness(request.Caller.SourcePath, _reads.ToArray(), _folderReads.ToArray());
+    internal IDefinitionDiskWitness CreateWitness() => new Witness(request.Caller.SourcePath, _reads.ToArray(), _folderReads.ToArray(),
+        modulePath, _namedReads.ToArray());
 
     private static bool CheckSources(string caller, IReadOnlyList<(string Path, DiskSiblingSource.Stamp? Stamp)> reads,
-        IReadOnlyList<WorkspaceModuleFolderLoad.Snapshot> folders, CancellationToken cancellationToken) =>
+        IReadOnlyList<WorkspaceModuleFolderLoad.Snapshot> folders, string? modulePath,
+        IReadOnlyList<WorkspaceNamedModuleLookup.Selection> named, CancellationToken cancellationToken) =>
+        (named.Count == 0 || modulePath is not null && WorkspaceNamedModuleLookup.ReadModulePath() == modulePath &&
+            named.All(selection => selection.IsCurrent(modulePath, cancellationToken))) &&
         DiskSiblingSource.IsOrdinaryFile(caller, cancellationToken) && folders.All(folder => folder.IsCurrent(cancellationToken)) &&
         reads.All(read => read.Stamp is { } stamp ? DiskSiblingSource.IsCurrent(read.Path, stamp, cancellationToken) :
             DiskSiblingSource.IsOrdinaryFile(read.Path, cancellationToken));
 
     private sealed record Witness(string Caller, (string Path, DiskSiblingSource.Stamp? Stamp)[] Reads,
-        WorkspaceModuleFolderLoad.Snapshot[] Folders) : IDefinitionDiskWitness
+        WorkspaceModuleFolderLoad.Snapshot[] Folders, string? ModulePath, WorkspaceNamedModuleLookup.Selection[] Named) : IDefinitionDiskWitness
     {
         public Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
-            Task.Run(() => CheckSources(Caller, Reads, Folders, cancellationToken), cancellationToken);
+            Task.Run(() => CheckSources(Caller, Reads, Folders, ModulePath, Named, cancellationToken), cancellationToken);
     }
 
     internal static string? ResolvePath(string workspace, string directory, string relative, bool scriptModuleOnly = false)
@@ -94,9 +101,20 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         ? ReadClosure(module) : null;
 
     internal IReadOnlyList<Export>? ReadScriptRequirement(string workspace, string? currentDirectory, Requirement requirement) =>
-        ResolveRequirementPath(workspace, currentDirectory, requirement.Path) is { } path &&
-        ReadModule(workspace, path, depth: 0) is { } module && requirement.Matches(module.Identity)
-            ? ReadClosure(module) : null;
+        ReadRequirement(workspace, currentDirectory, requirement, depth: 0) is { } module ? ReadClosure(module) : null;
+
+    private Module? ReadRequirement(string workspace, string? directory, Requirement requirement, int depth)
+    {
+        if (!requirement.IsName)
+            return ResolveRequirementPath(workspace, directory, requirement.Path) is { } path &&
+                ReadModule(workspace, path, depth) is { } local && requirement.Matches(local.Identity) ? local : null;
+        if (modulePath is null || _namedReads.Count >= MaximumSourceReads ||
+            WorkspaceNamedModuleLookup.Find(workspace, modulePath, requirement, token) is not { } named ||
+            ReadModule(workspace, named.Path, depth) is not { } module || !requirement.Matches(module.Identity) ||
+            named.DirectoryVersion is { } version && module.Identity.Version != version) return null;
+        _namedReads.Add(new(workspace, requirement, named));
+        return module;
+    }
 
     private static IReadOnlyList<Export> ReadClosure(Module module)
     {
@@ -146,9 +164,8 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             var modulePaths = new HashSet<string>(Paths);
             foreach (var requirement in manifest.Required)
             {
-                if (ResolveRequirementPath(workspace, directory, requirement.Path) is not { } dependencyPath ||
-                    !modulePaths.Add(dependencyPath) || ReadModule(workspace, dependencyPath, depth + 1) is not { } dependency ||
-                    !requirement.Matches(dependency.Identity) || dependency.Exports.Any(ShadowsLoader))
+                if (ReadRequirement(workspace, directory, requirement, depth + 1) is not { } dependency ||
+                    !modulePaths.Add(dependency.Identity.Path) || dependency.Exports.Any(ShadowsLoader))
                     return null;
                 required.Add(dependency);
             }

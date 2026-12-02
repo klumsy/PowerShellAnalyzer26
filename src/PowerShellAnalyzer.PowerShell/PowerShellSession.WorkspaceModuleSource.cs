@@ -47,6 +47,7 @@ public sealed partial class PowerShellSession
     {
         if (bindings.RequiredDirectory is { } requiredDirectory && !string.Equals(requiredDirectory, ReadRequirementDirectory(),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
+        if (bindings.NamedModulePath is { } path && WorkspaceNamedModuleLookup.ReadModulePath() != path) return false;
         if (bindings.DependencyGraph.Count > 0 && (!HasNoModuleInvocationDefaults() ||
             !ConfirmWorkspaceModuleIdentities(bindings.DependencyGraph, token)))
             return false;
@@ -96,12 +97,16 @@ public sealed partial class PowerShellSession
     }
 
     private Task<WorkspaceModuleCompletion.RequirementContext?> CaptureWorkspaceRequirementsAsync(WorkspaceModuleCompletion.Preamble? preamble,
-        CancellationToken token) => preamble?.Requirements is null ? Task.FromResult<WorkspaceModuleCompletion.RequirementContext?>(null) :
-        ConfirmDefinitionAsync(_ => ReadWorkspaceRequirementContext(preamble), token);
+        CancellationToken token) => NeedsRequirementDirectory(preamble) ?
+        ConfirmDefinitionAsync<WorkspaceModuleCompletion.RequirementContext>(_ => ReadWorkspaceRequirementContext(preamble), token) :
+        Task.FromResult<WorkspaceModuleCompletion.RequirementContext?>(ReadWorkspaceRequirementContext(preamble));
 
-    private WorkspaceModuleCompletion.RequirementContext? ReadWorkspaceRequirementContext(WorkspaceModuleCompletion.Preamble? preamble) =>
-        preamble?.Requirements is { } required ? new(required.Modules.Any(module => module.UsesCurrentDirectory) ? ReadRequirementDirectory() : null,
-            ConfirmWorkspaceRequirementsAsync) : null;
+    private WorkspaceModuleCompletion.RequirementContext ReadWorkspaceRequirementContext(WorkspaceModuleCompletion.Preamble? preamble) =>
+        new(NeedsRequirementDirectory(preamble) ? ReadRequirementDirectory() : null, WorkspaceNamedModuleLookup.ReadModulePath(),
+            ConfirmWorkspaceRequirementsAsync);
+
+    private static bool NeedsRequirementDirectory(WorkspaceModuleCompletion.Preamble? preamble) =>
+        preamble?.Requirements?.Modules.Any(module => module.UsesCurrentDirectory) == true;
 
     private string? ReadRequirementDirectory()
     {

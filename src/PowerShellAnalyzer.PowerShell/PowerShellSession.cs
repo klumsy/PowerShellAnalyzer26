@@ -1740,6 +1740,13 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     return splats;
                 }
+                // Native qualified completion can auto-load an unimported module. Use the
+                // verified source first when the script explicitly binds the candidate by name.
+                if (editor && workspace is not null && WorkspaceModuleCompletion.CompleteNamed(workspace, scriptText, modulePreamble,
+                        HasLiveCommand, ConfirmWorkspaceBindings, Complete, cancellationToken, ReadWorkspaceRequirementContext(modulePreamble)) is { } named)
+                {
+                    return named;
+                }
 
                 var baseline = editor
                     ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
@@ -1753,7 +1760,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
                     baseline = WorkspaceModuleCompletion.Append(workspace, scriptText, modulePreamble, baseline,
-                        HasLiveCommand, names => ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, names, cancellationToken),
+                        HasLiveCommand, ConfirmWorkspaceBindings,
                         cancellationToken, ReadWorkspaceRequirementContext(modulePreamble));
                 }
 
@@ -1785,6 +1792,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
+
+            bool ConfirmWorkspaceBindings(WorkspaceModuleCompletion.ModuleBindings bindings) =>
+                ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, bindings, cancellationToken);
 
             CommandInfo? FindContextCommand(string name, Func<string, bool> isDraftName) =>
                 ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken, out _,

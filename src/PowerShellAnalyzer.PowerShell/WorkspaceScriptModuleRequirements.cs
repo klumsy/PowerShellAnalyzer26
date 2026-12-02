@@ -68,7 +68,7 @@ internal static class WorkspaceScriptModuleRequirements
             if (Names.Equals(flag.ParameterName, "Modules"))
             {
                 if (WorkspaceModuleExports.ReadRequirements(value) is not { Length: > 0 } required ||
-                    modules.Count + required.Length > MaxDirectives || required.Any(module => !module.IsExplicitScriptFile)) return false;
+                    modules.Count + required.Length > MaxDirectives || required.Any(module => !module.IsExplicitScriptFile && !module.IsName)) return false;
                 modules.AddRange(required);
             }
             else if (Names.Equals(flag.ParameterName, "Version"))
