@@ -35,8 +35,8 @@ public sealed class PowerShellScriptParseService : IScriptParseService
         return CommandSignatureContext.ParseWithIsolatedDynamicKeywords(source, out tokens, out errors);
     }
 
-    // The trigger's extra parse must not inherit callbacks from a previous parse
-    // on the worker. Native-only buffers still use the normal parser for DSC/using.
+    // Asking whether a keystroke should trigger completion must never start discovery.
+    // Explicit SDK completion still has its separate native routes.
     public static ScriptBlockAst? ParseEditorCompletionTrigger(string scriptText, out Token[] tokens, out ParseError[] errors)
     {
         if (EditorCompletionGuard.Classify(scriptText) is
@@ -47,7 +47,7 @@ public sealed class PowerShellScriptParseService : IScriptParseService
             return null;
         }
 
-        return CommandSignatureContext.ParseWithIsolatedDynamicKeywords(scriptText, out tokens, out errors);
+        return ParsePassiveEditorText(scriptText, out tokens, out errors);
     }
 
     public Task<ScriptParseResult> ParseAsync(string scriptText, CancellationToken cancellationToken = default) =>
@@ -63,10 +63,10 @@ public sealed class PowerShellScriptParseService : IScriptParseService
     public Task<ScriptParseResult?> ParseWorkspaceSourceAsync(string scriptText, CancellationToken cancellationToken = default) =>
         Task.Run(() =>
         {
-            if (ParseDiagnosticSource(scriptText, out var tokens, out var errors) is { } script)
+            if (ParsePassiveEditorText(scriptText, out var tokens, out var errors) is { } script)
                 return ProjectParse(scriptText, script, tokens, errors, cancellationToken);
             if (SyntaxOnlyDependencyPreamble.Mask(scriptText, cancellationToken) is not { } masked ||
-                ParseDiagnosticSource(masked, out tokens, out errors) is null) return null;
+                ParsePassiveEditorText(masked, out tokens, out errors) is null) return null;
 
             cancellationToken.ThrowIfCancellationRequested();
             // Imported types are intentionally absent. Never pass the masked AST to Run Paragraph.
@@ -75,7 +75,7 @@ public sealed class PowerShellScriptParseService : IScriptParseService
                 errors.Any(error => error.IncompleteInput)) { IsSyntaxOnly = true };
         }, cancellationToken);
 
-    private static ScriptBlockAst? ParseDiagnosticSource(string text, out Token[] tokens, out ParseError[] errors)
+    private static ScriptBlockAst? ParsePassiveEditorText(string text, out Token[] tokens, out ParseError[] errors)
     {
         if (!text.Contains("#requires", StringComparison.OrdinalIgnoreCase) &&
             !CommandSignatureContext.MayDiscoverFromKeyword(text) &&

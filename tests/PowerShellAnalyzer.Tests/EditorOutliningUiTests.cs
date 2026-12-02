@@ -228,6 +228,38 @@ public sealed class EditorOutliningUiTests
     }
 
     [AvaloniaFact]
+    public async Task TypingInADependencyBearingDocumentDoesNotProbeAnAssembly()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editor = Editor(shell);
+        var missingAssembly = $"PsaTypingProbe{Guid.NewGuid():N}";
+        var callbacks = 0;
+        Assembly? Resolve(AssemblyLoadContext _, AssemblyName name)
+        {
+            if (name.Name == missingAssembly) Interlocked.Increment(ref callbacks);
+            return null;
+        }
+
+        var context = AssemblyLoadContext.GetLoadContext(typeof(Parser).Assembly)!;
+        context.Resolving += Resolve;
+        try
+        {
+            editor.Text = $"[PsaProbe.Type, {missingAssembly}]\nGet-Proces";
+            editor.CaretOffset = editor.Text.Length;
+            Assert.True(editor.TextArea.Focus());
+            shell.Window.KeyTextInput("s");
+            await UiTestHost.WaitForAsync(() => document.Text.EndsWith("Get-Process", StringComparison.Ordinal) &&
+                document.ParseSummary.StartsWith("Auto Parse skipped", StringComparison.Ordinal));
+            Assert.Equal(0, Volatile.Read(ref callbacks));
+        }
+        finally
+        {
+            context.Resolving -= Resolve;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task AutoParseOffDoesNotProbeAssemblyResolutionAndF8RefreshesTheOutline()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
