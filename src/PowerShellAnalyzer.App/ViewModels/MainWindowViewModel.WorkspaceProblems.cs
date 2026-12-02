@@ -36,7 +36,7 @@ public sealed partial class MainWindowViewModel
     {
         CancelDocumentParse(document);
         document.SetOutline(result);
-        document.SetParseFeedback(issues.Count == 1 ? "1 parse issue" : $"{issues.Count} parse issues", issues);
+        document.SetParseFeedback(FormatParseFeedback(issues.Count, result.IsSyntaxOnly), issues);
     }
 
     internal sealed record WorkspaceProblemScope(string Root, Func<bool> IsCurrent);

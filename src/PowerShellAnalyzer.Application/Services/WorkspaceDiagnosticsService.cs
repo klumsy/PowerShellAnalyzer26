@@ -13,6 +13,7 @@ public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IS
         var sources = await catalog.ReadSourcesAsync(root, drafts, token, includeManifests: true).ConfigureAwait(false);
         var reports = new List<WorkspaceDiagnosticReport>();
         var parsed = 0;
+        var syntaxOnly = 0;
         var skipped = 0;
         var found = 0;
         var limited = sources.LimitReached;
@@ -32,6 +33,7 @@ public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IS
                 continue;
             }
             parsed++;
+            if (result.IsSyntaxOnly) syntaxOnly++;
             if (result.Issues.Count == 0)
                 continue;
 
@@ -41,6 +43,6 @@ public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IS
             reports.Add(new(source, result with { Issues = visible }));
             found += visible.Length;
         }
-        return new(reports.ToArray(), parsed, skipped, sources.SkippedSources, limited);
+        return new(reports.ToArray(), parsed, skipped, sources.SkippedSources, limited) { SyntaxOnlySources = syntaxOnly };
     }
 }

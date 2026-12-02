@@ -5,6 +5,7 @@ public sealed record ScriptParseResult(
     IReadOnlyList<ScriptFold> Folds,
     bool HasIncompleteInput)
 {
+    public bool IsSyntaxOnly { get; init; }
     public ScriptParagraphLayout? ParagraphLayout { get; init; }
 }
 

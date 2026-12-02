@@ -186,6 +186,48 @@ public sealed class EditorOutliningUiTests
     }
 
     [AvaloniaFact]
+    public async Task AutoParseShowsSyntaxOnlyDiagnosticsButDoesNotProbeDependencies()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var document = Assert.Single(shell.ViewModel.Documents);
+        var editor = Editor(shell);
+        var missingAssembly = $"PsaAutoParseProbe{Guid.NewGuid():N}";
+        var callbacks = 0;
+        Assembly? Resolve(AssemblyLoadContext _, AssemblyName name)
+        {
+            if (name.Name == missingAssembly) Interlocked.Increment(ref callbacks);
+            return null;
+        }
+
+        var context = AssemblyLoadContext.GetLoadContext(typeof(Parser).Assembly)!;
+        context.Resolving += Resolve;
+        try
+        {
+            editor.Text = "using module './Unloaded.psm1'\n#region @1 Live body\nfunction Test-Sample {\n    Write-Output @\n}\n#endregion";
+            await UiTestHost.WaitForAsync(() => document.ParseSummary == "Syntax only: 1 parse issue. Dependencies not resolved.");
+            var issue = Assert.Single(document.ParseIssues);
+            Assert.Equal(4, issue.Line);
+            Assert.Equal(editor.Text.IndexOf("@\n}", StringComparison.Ordinal), issue.StartOffset);
+            await UiTestHost.WaitForAsync(() => Folds(editor).Length == 2);
+            Assert.Equal(document.TextRevision, document.Outline?.Revision);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-dependency-syntax-only.png", shell.ContentRoot)));
+
+            editor.Text = $"[PsaProbe.Type, {missingAssembly}]";
+            await UiTestHost.WaitForAsync(() => document.ParseSummary.StartsWith("Auto Parse skipped", StringComparison.Ordinal));
+            Assert.Equal(0, Volatile.Read(ref callbacks));
+            Assert.Empty(document.ParseIssues);
+            Assert.NotEqual(document.TextRevision, document.Outline?.Revision);
+
+            await shell.ViewModel.ParseDocumentCommand.ExecuteAsync(null);
+            Assert.True(Volatile.Read(ref callbacks) > 0);
+        }
+        finally
+        {
+            context.Resolving -= Resolve;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task AutoParseOffDoesNotProbeAssemblyResolutionAndF8RefreshesTheOutline()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

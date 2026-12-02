@@ -17,16 +17,21 @@ public sealed class WorkspaceDiagnosticsServiceTests
         {
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Health.ps1"), "'healthy'", token);
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Prerequisite.ps1"), "#requires -Modules example\nWrite-Output @", token);
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "RequiresContext.ps1"), "using `\nmodule example\nWrite-Output @", token);
             await File.WriteAllBytesAsync(Path.Combine(directory.FullName, "Binary.ps1"), [0, 1, 2], token);
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "README.md"), "Write-Output @", token);
             await File.WriteAllTextAsync(Path.Combine(directory.CreateSubdirectory("obj").FullName, "Generated.ps1"), "Write-Output @", token);
 
             var scan = await WithParser(new PowerShellScriptParseService()).ScanAsync(directory.FullName, [], token);
-            Assert.Equal(1, scan.ParsedSources);
+            Assert.Equal(2, scan.ParsedSources);
+            Assert.Equal(1, scan.SyntaxOnlySources);
             Assert.Equal(1, scan.SkippedByParser);
             Assert.Equal(1, scan.UnreadableSources);
             Assert.False(scan.LimitReached);
-            Assert.Empty(scan.Reports);
+            var report = Assert.Single(scan.Reports);
+            Assert.Equal("Prerequisite.ps1", report.Source.DisplayPath);
+            Assert.True(report.Parse.IsSyntaxOnly);
+            Assert.Equal(2, Assert.Single(report.Parse.Issues).Line);
         }
         finally
         {

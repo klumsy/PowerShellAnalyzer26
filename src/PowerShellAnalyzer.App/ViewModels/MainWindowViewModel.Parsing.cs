@@ -124,15 +124,19 @@ public sealed partial class MainWindowViewModel
             }
 
             token.ThrowIfCancellationRequested();
-            result = await _scriptParseService.ParseAsync(request.Text, token).ConfigureAwait(false);
-            issues = result.Issues.OrderBy(issue => issue.Line).ThenBy(issue => issue.Column)
-                .Select(issue => new ParseIssueViewModel(issue)).ToArray();
-            summary = issues.Length switch
+            result = request.Automatic
+                ? await _scriptParseService.ParseEditorSourceAsync(request.Text, token).ConfigureAwait(false)
+                : await _scriptParseService.ParseAsync(request.Text, token).ConfigureAwait(false);
+            if (result is null)
             {
-                0 => "Parse succeeded.",
-                1 => "1 parse issue",
-                _ => $"{issues.Length} parse issues"
-            };
+                summary = "Auto Parse skipped: full parser context required. Press F8 to parse.";
+            }
+            else
+            {
+                issues = result.Issues.OrderBy(issue => issue.Line).ThenBy(issue => issue.Column)
+                    .Select(issue => new ParseIssueViewModel(issue)).ToArray();
+                summary = FormatParseFeedback(issues.Length, result.IsSyntaxOnly);
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -165,6 +169,17 @@ public sealed partial class MainWindowViewModel
 
             request.Cancellation.Dispose();
         });
+    }
+
+    private static string FormatParseFeedback(int count, bool syntaxOnly)
+    {
+        var summary = count switch
+        {
+            0 => "Parse succeeded.",
+            1 => "1 parse issue",
+            _ => $"{count} parse issues"
+        };
+        return syntaxOnly ? $"Syntax only: {(count == 0 ? "no issues" : summary)}. Dependencies not resolved." : summary;
     }
 
     private void CancelDocumentParse(DocumentTabViewModel document)

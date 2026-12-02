@@ -130,6 +130,7 @@ public sealed class WorkspaceProblemsUiTests
             var manifest = Path.Combine(root.FullName, "RelaySettings.psd1");
             var marker = Path.Combine(root.FullName, "module-was-loaded.txt");
             const string source = """
+                using module '../Sensors.psm1'
                 #region Sensor read
                 $sensorName = 'North-01'
                 Write-Output @
@@ -143,6 +144,8 @@ public sealed class WorkspaceProblemsUiTests
                 $"[IO.File]::WriteAllText('{marker.Replace("'", "''", StringComparison.Ordinal)}', 'loaded')", token);
             await File.WriteAllTextAsync(Path.Combine(root.FullName, "Needs-module.ps1"),
                 "using module './Sensors.psm1'\nWrite-Output @", token);
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "Continued-import.ps1"),
+                "using `\nmodule './Sensors.psm1'\nWrite-Output @", token);
 
             await using var shell = await UiTestHost.LaunchMainWindowAsync();
             var vm = shell.ViewModel;
@@ -168,6 +171,7 @@ public sealed class WorkspaceProblemsUiTests
             Assert.True(scan.Focus());
             Press(problems, Key.Space, PhysicalKey.Space);
             await UiTestHost.WaitForAsync(() => model.ScanStatus.StartsWith("Checked ", StringComparison.Ordinal));
+            Assert.Contains("2 syntax-only (dependencies not resolved).", model.ScanStatus);
             Assert.Contains("1 skipped (parser context required).", model.ScanStatus);
             Assert.False(File.Exists(marker));
             Assert.Equal(originalCount, vm.Documents.Count);
@@ -177,8 +181,9 @@ public sealed class WorkspaceProblemsUiTests
             Assert.Same(draft, issue.Document);
             Assert.Equal(4, issue.Issue.Line);
             Assert.Contains(model.VisibleProblems, row => row.FilePath == manifest);
-            Assert.Contains(model.VisibleProblems, row => row.FilePath == unopened && row.Issue.Line == 3);
-            Assert.DoesNotContain(model.VisibleProblems, row => row.FileName == "Needs-module.ps1");
+            Assert.Contains(model.VisibleProblems, row => row.FilePath == unopened && row.Issue.Line == 4);
+            Assert.Contains(model.VisibleProblems, row => row.FileName == "Needs-module.ps1" && row.Issue.Line == 2);
+            Assert.DoesNotContain(model.VisibleProblems, row => row.FileName == "Continued-import.ps1");
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(problems, "workspace-diagnostics-folder-440.png", shell.ContentRoot)));
             problems.Width = 620;
             problems.Height = 360;
@@ -208,8 +213,11 @@ public sealed class WorkspaceProblemsUiTests
             var opened = vm.SelectedDocument!;
             Assert.Equal(source, opened.Text);
             Assert.False(opened.IsDirty);
-            Assert.Equal(3, opened.ActiveParseIssue!.Line);
+            Assert.Equal(4, opened.ActiveParseIssue!.Line);
             Assert.Equal(opened.ActiveParseIssue.StartOffset, FindActiveEditor(window, opened).CaretOffset);
+            Assert.Equal("Syntax only: 1 parse issue. Dependencies not resolved.", opened.ParseSummary);
+            Assert.False(File.Exists(marker));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-dependency-diagnostic-jump.png", shell.ContentRoot)));
             Assert.Equal(source, await File.ReadAllTextAsync(unopened, token));
             vm.NavigateSourceBackCommand.Execute(null);
             await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedDocument, origin) && area.ActiveEditorHasFocus());

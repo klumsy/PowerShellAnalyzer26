@@ -57,9 +57,35 @@ public sealed class PowerShellScriptParseService : IScriptParseService
             return ProjectParse(scriptText, script, tokens, errors, cancellationToken);
         }, cancellationToken);
 
+    public Task<ScriptParseResult?> ParseEditorSourceAsync(string scriptText, CancellationToken cancellationToken = default) =>
+        ParseWorkspaceSourceAsync(scriptText, cancellationToken);
+
     public Task<ScriptParseResult?> ParseWorkspaceSourceAsync(string scriptText, CancellationToken cancellationToken = default) =>
-        Task.Run(() => ParseGuardedEditorSource(scriptText, out var tokens, out var errors) is { } script
-            ? ProjectParse(scriptText, script, tokens, errors, cancellationToken) : null, cancellationToken);
+        Task.Run(() =>
+        {
+            if (ParseDiagnosticSource(scriptText, out var tokens, out var errors) is { } script)
+                return ProjectParse(scriptText, script, tokens, errors, cancellationToken);
+            if (SyntaxOnlyDependencyPreamble.Mask(scriptText, cancellationToken) is not { } masked ||
+                ParseDiagnosticSource(masked, out tokens, out errors) is null) return null;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            // Imported types are intentionally absent. Never pass the masked AST to Run Paragraph.
+            errors = errors.Where(error => error.ErrorId != "TypeNotFound").ToArray();
+            return new ScriptParseResult(ProjectIssues(errors), FindFolds(scriptText, tokens, cancellationToken),
+                errors.Any(error => error.IncompleteInput)) { IsSyntaxOnly = true };
+        }, cancellationToken);
+
+    private static ScriptBlockAst? ParseDiagnosticSource(string text, out Token[] tokens, out ParseError[] errors)
+    {
+        if (!text.Contains("#requires", StringComparison.OrdinalIgnoreCase) &&
+            !CommandSignatureContext.MayDiscoverFromKeyword(text) &&
+            !CommandSignatureContext.MayProbeAssembly(text, allowUnqualifiedTypeLists: true))
+            return CommandSignatureContext.ParseWithIsolatedDynamicKeywords(text, out tokens, out errors);
+
+        tokens = [];
+        errors = [];
+        return null;
+    }
 
     private static ScriptParseResult ProjectParse(string text, ScriptBlockAst script, Token[] tokens, ParseError[] errors,
         CancellationToken cancellationToken)

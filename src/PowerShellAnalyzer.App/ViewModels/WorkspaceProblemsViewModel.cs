@@ -120,6 +120,7 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
                 report.Source.Buffer is { } buffer ? drafts[buffer] : null)).ToArray();
             var refreshed = _scannedFiles.Count(file => file.Draft is { } draft && !draft.IsCurrent(_owner));
             ScanStatus = $"Checked {result.ParsedSources} sources." +
+                (result.SyntaxOnlySources == 0 ? "" : $" {result.SyntaxOnlySources} syntax-only (dependencies not resolved).") +
                 (result.SkippedByParser == 0 ? "" : $" {result.SkippedByParser} skipped (parser context required).") +
                 (result.UnreadableSources == 0 ? "" : $" {result.UnreadableSources} unreadable.") +
                 (result.LimitReached ? " Scan limit reached." : "") +
