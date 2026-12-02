@@ -59,6 +59,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IOnlineHelpEnrichmentService onlineHelpEnrichmentService,
         IObjectDisplayTextService objectDisplayTextService,
         IResultTableProjectionService resultTableProjectionService,
+        IResultsSnapshotStore resultsSnapshotStore,
         IRegionExecutionService regionExecutionService,
         IParagraphExecutionService paragraphExecutionService,
         ISnippetCatalog snippetCatalog,
@@ -86,6 +87,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _onlineHelpEnrichmentService = onlineHelpEnrichmentService;
         _objectDisplayTextService = objectDisplayTextService;
         _resultTableProjectionService = resultTableProjectionService;
+        _resultsSnapshotStore = resultsSnapshotStore;
         _regionExecutionService = regionExecutionService;
         _paragraphExecutionService = paragraphExecutionService;
         _snippetCatalog = snippetCatalog;
@@ -176,6 +178,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RefreshDebuggerStateCommand = new AsyncRelayCommand(RefreshSelectedDebuggerFrameAsync, CanExplicitlyRefreshWatches);
         ExportChartCommand = new AsyncRelayCommand(ExportChartAsync, CanExportChart);
         ExportGroupedResultsCommand = new AsyncRelayCommand(ExportGroupedResultsAsync, CanExportGroupedResults);
+        SaveResultsSnapshotCommand = new AsyncRelayCommand(SaveResultsSnapshotAsync, CanSaveResultsSnapshot);
         ToggleFileExplorerCommand = new RelayCommand(ToggleFileExplorer);
         RefreshFileExplorerCommand = new AsyncRelayCommand(
             RefreshFileExplorerAsync, CanRefreshFileExplorer, AsyncRelayCommandOptions.AllowConcurrentExecutions);
@@ -2980,6 +2983,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RefreshDebuggerStateCommand.NotifyCanExecuteChanged();
         ExportChartCommand.NotifyCanExecuteChanged();
         ExportGroupedResultsCommand.NotifyCanExecuteChanged();
+        SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();
     }

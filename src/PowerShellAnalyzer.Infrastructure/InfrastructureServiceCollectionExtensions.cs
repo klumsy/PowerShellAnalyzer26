@@ -19,6 +19,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IRunspaceProfileStore, JsonRunspaceProfileStore>();
         services.AddSingleton<IWorkspaceSessionStore, JsonWorkspaceSessionStore>();
         services.AddSingleton<IDebuggerWatchSetStore, JsonDebuggerWatchSetStore>();
+        services.AddSingleton<IResultsSnapshotStore, JsonResultsSnapshotStore>();
         return services;
     }
 }

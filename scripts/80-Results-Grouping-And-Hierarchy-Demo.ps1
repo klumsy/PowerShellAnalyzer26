@@ -32,6 +32,8 @@ $topFiles = Get-ChildItem . -File | Select-Object -First 3
 #endregion
 
 #region @2 Nested Custom Objects
+# After running this region, use File > Save Results Snapshot and reopen it
+# in a read-only viewer. Expand Meta and Services even if they were collapsed here.
 @(
     [pscustomobject]@{
         Name = 'server01'

@@ -10,11 +10,32 @@ public interface IWorkspacePathPicker
     Task<string?> PickFileAsync(Window owner);
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
+    Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName)
+    {
+        var snapshot = new FilePickerFileType("PowerShell Analyzer results snapshot") { Patterns = ["*.psa-results.json"] };
+        if (suggestedName is not null)
+        {
+            using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save Results Snapshot", SuggestedFileName = suggestedName,
+                DefaultExtension = "json", FileTypeChoices = [snapshot], ShowOverwritePrompt = false
+            });
+            return GetLocalPath(item);
+        }
+        var items = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open Results Snapshot", AllowMultiple = false, FileTypeFilter = [snapshot]
+        });
+        using var selected = items.FirstOrDefault();
+        return GetLocalPath(selected);
+    }
+
     public async Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export)
     {
         var json = new FilePickerFileType("Debugger watch set") { Patterns = ["*.json"], MimeTypes = ["application/json"] };

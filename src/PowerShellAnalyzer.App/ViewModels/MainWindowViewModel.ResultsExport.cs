@@ -6,6 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 internal interface IResultsExportInteraction
 {
     Task<string?> PickResultsExportPathAsync(string suggestedName);
+    Task<string?> PickResultsSnapshotSavePathAsync(string suggestedName);
 }
 
 public sealed partial class MainWindowViewModel
@@ -19,6 +20,7 @@ public sealed partial class MainWindowViewModel
         {
             _resultsExportInteraction = value;
             ExportGroupedResultsCommand.NotifyCanExecuteChanged();
+            SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
         }
     }
 
