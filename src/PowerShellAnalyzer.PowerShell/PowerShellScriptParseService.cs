@@ -29,6 +29,10 @@ public sealed class PowerShellScriptParseService : IScriptParseService
     public static string MaskWorkspaceModulePreamble(string source) =>
         WorkspaceModuleCompletion.MaskLocalUsingPreamble(source)?.Text ?? source;
 
+    public Task<IDebugSelectionPlan?> PrepareDebugSelectionAsync(string source, string path, int offset, int length,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => NativeDebugSelectionPlan.Prepare(source, path, offset, length, cancellationToken), cancellationToken);
+
     public static bool CanParseGuardedEditorSource(string source) =>
         // Requirements are not inert comments: the SDK can reparse their contents.
         !source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && CommandSignatureContext.CanParseWithoutDiscovery(source);

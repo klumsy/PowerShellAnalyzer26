@@ -190,6 +190,9 @@ public partial class DocumentAreaView : UserControl
 
     public bool ActiveEditorHasFocus() => GetActiveEditorView()?.IsEditorFocused == true;
 
+    internal Task DebugActiveSelectionAsync(MainWindowViewModel owner) =>
+        GetActiveEditorView()?.DebugSelectionAsync(owner) ?? Task.CompletedTask;
+
     internal bool RevealProblem(WorkspaceProblemsViewModel.ProblemNavigation problem) =>
         GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, problem.Document) &&
         editor.NavigateToParseIssue(problem.Issue, focusEditor: true);

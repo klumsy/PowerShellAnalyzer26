@@ -246,13 +246,14 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         return null;
     }
 
-    internal static ScriptBlockAst? ParseWithIsolatedDynamicKeywords(string source, out Token[] tokens, out ParseError[] errors)
+    internal static ScriptBlockAst? ParseWithIsolatedDynamicKeywords(string source, out Token[] tokens, out ParseError[] errors,
+        string? fileName = null)
     {
         // Dynamic keyword callbacks are thread-local. Don't inherit them on pooled workers.
         DynamicKeyword.Push();
         try
         {
-            return Parser.ParseInput(source, out tokens, out errors);
+            return Parser.ParseInput(source, fileName, out tokens, out errors);
         }
         catch (ParseException)
         {

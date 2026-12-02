@@ -10,4 +10,6 @@ public interface IScriptParseService
     Task<ScriptParseResult?> ParseWorkspaceSourceAsync(string scriptText, CancellationToken cancellationToken = default) =>
         Task.FromResult<ScriptParseResult?>(null);
     Task<ScriptDelimiterMatch?> FindDelimiterMatchAsync(string scriptText, int caretOffset, CancellationToken cancellationToken = default);
+    Task<IDebugSelectionPlan?> PrepareDebugSelectionAsync(string source, string path, int offset, int length,
+        CancellationToken cancellationToken = default) => Task.FromResult<IDebugSelectionPlan?>(null);
 }

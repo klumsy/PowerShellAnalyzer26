@@ -310,6 +310,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             return;
         }
 
+        if (e.Key == Key.F11 && e.KeyModifiers == KeyModifiers.Control && DocumentArea.ActiveEditorHasFocus())
+        {
+            e.Handled = true;
+            _ = DocumentArea.DebugActiveSelectionAsync(viewModel);
+            return;
+        }
+
         if (e.Key == Key.F9 && e.KeyModifiers == KeyModifiers.Shift)
         {
             e.Handled = true;
@@ -473,6 +480,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
                 return;
             }
         }
+    }
+
+    private async void OnDebugSelectionClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel owner)
+            await DocumentArea.DebugActiveSelectionAsync(owner);
     }
 
     private void OnSearchShortcutKeyDown(object? sender, KeyEventArgs e)

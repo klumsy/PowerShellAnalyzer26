@@ -134,6 +134,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             throw new ArgumentException("Run to Cursor requires a verified file source and no entry stop.", nameof(request));
         }
 
+        if (request.DebugSelection is not null && (request.DebugSelection is not NativeDebugSelectionPlan selection ||
+            selection.Source != request.FileTextOverride || selection.Path != request.SourcePath ||
+            selection.SelectedText != request.ScriptText || !request.StartInDebugger || !request.StepAtEntry ||
+            request.ScriptLaunch is not null || request.AddToHistory || ownedInvocation is not null))
+            throw new ArgumentException("Debugging a selection requires its exact captured source and entry stop.", nameof(request));
+
         if (request.FileTextOverride is not null || request.ExpectedSavedFileText is not null ||
             request.StepAtEntry || request.LineBreakpointTargets is { Count: > 0 })
         {
@@ -215,7 +221,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         if (!isParagraph && wrapper is not null)
         {
             powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null ||
-                request.ScriptLaunch is not null || request.BreakOnErrors);
+                request.ScriptLaunch is not null || request.BreakOnErrors || request.DebugSelection is not null);
         }
 
         void CaptureOutput(PSObject? item) =>
@@ -308,6 +314,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         _ = Task.Run(() =>
         {
             IReadOnlyList<BreakpointInfo>? previousBindings = null;
+            string? selectionBindingPath = null;
             string? debugSourceError = null;
             LaunchLocation? launchLocation = null;
             var pickerAttachReserved = false;
@@ -374,14 +381,17 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
                 if (request.FileTextOverride is not null)
                 {
-                    // Keep the saved file's identity for breakpoint binding and $PSScriptRoot.
-                    var ast = Parser.ParseInput(request.FileTextOverride, request.SourcePath!, out _, out var parseErrors);
-                    if (parseErrors.Length > 0)
+                    if (request.DebugSelection is NativeDebugSelectionPlan selectedSource)
                     {
-                        throw new ParseException(parseErrors);
+                        powerShell.AddArgument(((ScriptBlockAst)selectedSource.Script.Copy()).GetScriptBlock());
                     }
-
-                    powerShell.AddArgument(ast.GetScriptBlock());
+                    else
+                    {
+                        // Keep the saved file's identity for breakpoint binding and $PSScriptRoot.
+                        var ast = Parser.ParseInput(request.FileTextOverride, request.SourcePath!, out _, out var parseErrors);
+                        if (parseErrors.Length > 0) throw new ParseException(parseErrors);
+                        powerShell.AddArgument(ast.GetScriptBlock());
+                    }
                 }
                 else if (request.ExpectedSavedFileText is not null)
                 {
@@ -435,6 +445,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                             previousBindings = CaptureTrackedLineBindings(targets);
                         }
                         BindTrackedLineBreakpoints(request.SourcePath!, targets);
+                    }
+
+                    if (request.DebugSelection is NativeDebugSelectionPlan debugSelection)
+                    {
+                        NativeDebugSelectionBinding.RequeueBreakpoints(_runspace.Debugger, debugSelection.Path);
+                        selectionBindingPath = debugSelection.Path;
                     }
 
                     if (cursorTarget is not null && !TryInstallRunToCursorBreakpoint(cursorTarget))
@@ -558,6 +574,19 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     var message = $"Could not reset debugger stepping: {resetError}";
                     errors.Add(message);
                     WriteEvent(events, new ErrorReceivedEvent(message, DateTimeOffset.UtcNow));
+                }
+
+                if (selectionBindingPath is not null)
+                {
+                    try
+                    {
+                        NativeDebugSelectionBinding.RequeueBreakpoints(_runspace.Debugger, selectionBindingPath);
+                    }
+                    catch (Exception error)
+                    {
+                        errors.Add(error.Message);
+                        WriteEvent(events, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+                    }
                 }
 
                 if (previousBindings is not null)

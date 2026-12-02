@@ -19,4 +19,5 @@ public sealed record ExecutionRequest(
     public LocalRunspaceAttachTarget? LocalRunspaceAttach { get; init; }
     public ScriptLaunchOptions? ScriptLaunch { get; init; }
     public bool BreakOnErrors { get; init; }
+    public IDebugSelectionPlan? DebugSelection { get; init; }
 }

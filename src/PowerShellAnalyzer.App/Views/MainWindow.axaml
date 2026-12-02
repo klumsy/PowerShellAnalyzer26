@@ -234,6 +234,9 @@
             </MenuItem>
             <MenuItem x:Name="DebugMenu" Header="_Debug">
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
+                <MenuItem x:Name="DebugSelectionMenuItem" Header="Debug Selection" InputGesture="Ctrl+F11"
+                          Click="OnDebugSelectionClick" IsEnabled="{Binding !SelectedRunspace.IsBusy}"
+                          AutomationProperties.HelpText="Step into the complete statements selected in the active script"/>
                 <MenuItem x:Name="DebugWithArgumentsMenuItem" Header="Debug with Arguments..." Click="OnDebugWithArgumentsClick"/>
                 <MenuItem x:Name="RestartDebuggerMenuItem" Header="Restart Debugging" Command="{Binding RestartDebugCommand}"
                           InputGesture="Ctrl+Shift+F5" AutomationProperties.HelpText="Stop and rerun the original saved entry script"/>
