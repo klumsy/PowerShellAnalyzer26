@@ -21,9 +21,15 @@ unzip -q "$release/$linux_name.zip" -d "$scratch"
 codesign --verify --deep --strict "$mac_app"
 
 verify() {
+    verify_with_environment 'PATH=/usr/bin:/bin' PSA_STARTUP_NO_DIALOG=1 "$@"
+}
+
+verify_with_environment() {
+    local search_path=$1 setting=$2
+    shift 2
     local expected=$1 witness=$2 status=0 output
     shift 2
-    output=$(env -i PATH=/usr/bin:/bin HOME="$HOME" PSA_STARTUP_NO_DIALOG=1 "$@" 2>&1) || status=$?
+    output=$(env -i "$search_path" "$setting" HOME="$HOME" "$@" 2>&1) || status=$?
     if [[ $status != "$expected" || $output != *"$witness"* ]]; then
         printf 'Expected code %s and text "%s", got %s:\n%s\n' "$expected" "$witness" "$status" "$output" >&2
         return 1
@@ -48,3 +54,31 @@ test_missing "$mac" libcoreclr.dylib "$mac_launcher"
 test_missing "$mac" System.Management.Automation.dll "$mac_launcher"
 test_missing "$linux" libcoreclr.so "$linux_launcher"
 test_missing "$linux" Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1 "$linux_launcher"
+
+# Exercise the desktop alert contract without opening a real window.
+helpers="$scratch/helpers"
+mkdir "$helpers"
+ln -s /bin/echo "$helpers/zenity"
+ln -s /bin/echo "$helpers/kdialog"
+mv "$linux/libcoreclr.so" "$scratch/withheld"
+verify_with_environment "PATH=$helpers:/usr/bin:/bin" DISPLAY=:99 78 \
+    '--error --title PowerShell Analyzer 2026 could not start --text Missing or unreadable bundled file: libcoreclr.so' \
+    "$linux_launcher"
+rm "$helpers/zenity"
+ln -s /usr/bin/false "$helpers/zenity"
+verify_with_environment "PATH=$helpers:/usr/bin:/bin" DISPLAY=:99 78 \
+    '--title PowerShell Analyzer 2026 could not start --error Missing or unreadable bundled file: libcoreclr.so' \
+    "$linux_launcher"
+
+# Neither checking an install nor explicitly suppressing dialogs may invoke a helper.
+for flag in --check-install normal; do
+    output=$(env -i "PATH=$helpers:/usr/bin:/bin" DISPLAY=:99 HOME="$HOME" \
+        PSA_STARTUP_NO_DIALOG="$([[ $flag == normal ]] && printf 1 || printf 0)" \
+        "$linux_launcher" "$flag" 2>&1) && status=0 || status=$?
+    if [[ $status != 78 || $output != *libcoreclr.so* || $output == *'--title'* ]]; then
+        printf 'Expected a terminal-only preflight error, got %s:\n%s\n' "$status" "$output" >&2
+        exit 1
+    fi
+done
+printf 'Verified check-only and quiet preflight without desktop alerts.\n'
+mv "$scratch/withheld" "$linux/libcoreclr.so"

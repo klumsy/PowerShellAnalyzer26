@@ -7,6 +7,15 @@ check_only=false
 
 fail() {
     printf 'PowerShell Analyzer 2026 could not start.\n%s\n' "$1" >&2
+    if ! "$check_only" && [ "${PSA_STARTUP_NO_DIALOG:-}" != 1 ] && [ -n "${DISPLAY:-}" ]; then
+        title='PowerShell Analyzer 2026 could not start'
+        if command -v zenity >/dev/null 2>&1 &&
+            zenity --error --title "$title" --text "$1" 2>/dev/null; then
+            :
+        elif command -v kdialog >/dev/null 2>&1; then
+            kdialog --title "$title" --error "$1" 2>/dev/null || :
+        fi
+    fi
     exit 78
 }
 

@@ -41,7 +41,7 @@ After building the release ZIPs on Apple Silicon, run:
 bash eng/test-release-launchers.sh artifacts/releases/1.1.0 1.1.0
 ```
 
-This verifies the signed macOS bundle and the Linux launcher in extracted scratch copies, then removes individual runtime or module files to check the failure messages. It needs no separate PowerShell and does not launch the app or the Linux GUI. The Windows launcher check above runs on Windows CI separately.
+This verifies the signed macOS bundle and the Linux launcher in extracted scratch copies, then removes individual runtime or module files to check the failure messages. Test substitutes check Linux alert invocation, fallback, and suppression without a Linux desktop. The check needs no separate PowerShell and does not launch the app or a real dialog. The Windows launcher check above runs on Windows CI separately.
 
 ## Run The Native Workbench Smoke
 
