@@ -69,6 +69,8 @@ public sealed partial class MainWindowViewModel
             });
             if (_isDisposing) return null;
 
+            await RestoreRecentWorkspaceAsync().ConfigureAwait(false);
+
             if (await _workspaceSessionStore.LoadAsync(_artifactRoot, CancellationToken.None).ConfigureAwait(false) is not { } session)
                 return null;
 
@@ -107,7 +109,7 @@ public sealed partial class MainWindowViewModel
                 if (restoreLayout && session.Folder is { } folder)
                 {
                     expectedRequest++;
-                    await OpenFolderAsync(folder);
+                    await OpenWorkspaceFolderAsync(folder, CancellationToken.None, recordRecent: false);
                     folderUnavailable = WorkspaceFolderPath != folder;
                     restoreLayout = CanRestoreLayout(expectedRequest);
                 }

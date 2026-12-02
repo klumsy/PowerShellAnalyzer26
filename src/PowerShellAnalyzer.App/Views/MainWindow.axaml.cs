@@ -107,6 +107,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
+        CloseRecentWorkspace();
         CloseCommandHistory();
         CloseWorkspaceTextSearch();
         CloseWorkspaceReplacement();
@@ -145,6 +146,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             RetireOwnedScriptDebugger(_trackedViewModel);
         }
         CloseWorkspaceQuickOpen();
+        CloseRecentWorkspace();
         CloseCommandHistory();
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
@@ -346,6 +348,14 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             e.Handled = true;
             _ = OpenContextHelpAsync(viewModel);
+            return;
+        }
+
+        if (e.Key == Key.T && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            if (viewModel.ReopenClosedEditorCommand.CanExecute(null))
+                viewModel.ReopenClosedEditorCommand.Execute(null);
             return;
         }
 

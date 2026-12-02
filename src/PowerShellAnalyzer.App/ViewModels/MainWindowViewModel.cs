@@ -69,6 +69,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         WorkspaceSymbolIndex workspaceSymbolIndex,
         WorkspaceDiagnosticsService workspaceDiagnostics,
         IWorkspaceSessionStore workspaceSessionStore,
+        IRecentWorkspaceStore recentWorkspaceStore,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
@@ -103,6 +104,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceTextSearch = workspaceTextSearch;
         _workspaceSymbolIndex = workspaceSymbolIndex;
         _workspaceSessionStore = workspaceSessionStore;
+        _recentWorkspaceStore = recentWorkspaceStore;
         WorkspaceSessionEnabled = workspaceSessionPersistence == WorkspaceSessionPersistence.Enabled;
         ToggleWorkspaceCrashRecoveryCommand = new AsyncRelayCommand(ToggleCrashRecoveryAsync, CanToggleCrashRecovery);
         _xmlPresentationService = xmlPresentationService;
@@ -122,6 +124,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         NavigateSourceForwardCommand = new RelayCommand(() => NavigateSourceHistory(forward: true), () => _canNavigateSourceForward);
         Documents.CollectionChanged += OnSourceNavigationDocumentsChanged;
         CloseSelectedDocumentCommand = new AsyncRelayCommand(() => CloseDocumentAsync(SelectedDocument), CanCloseSelectedDocument);
+        ReopenClosedEditorCommand = new AsyncRelayCommand(ReopenClosedEditorAsync, CanReopenClosedEditor);
         CloseDocumentCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseDocumentAsync);
         CloseOtherDocumentsCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseOtherDocumentsAsync);
         RevertSelectedDocumentCommand = new AsyncRelayCommand(() => RevertSelectedDocumentAsync(), CanRevertSelectedDocument);
@@ -528,13 +531,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
 
-    internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted;
+    internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted || !_recentWorkspaceWrite.IsCompleted;
 
     internal async Task FlushProfileWritesAsync()
     {
         do
         {
-            await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite);
+            await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite, _recentWorkspaceWrite);
         } while (IsProfileWritePending);
     }
 
@@ -553,7 +556,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite,
-                _workspaceRecoveryWrite, _workspaceRecoveryPreferenceWrite).ConfigureAwait(false);
+                _workspaceRecoveryWrite, _workspaceRecoveryPreferenceWrite, _recentWorkspaceWrite).ConfigureAwait(false);
         }
         finally
         {
@@ -589,11 +592,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    public async Task OpenFolderAsync(string folderPath, CancellationToken cancellationToken = default)
+    public Task OpenFolderAsync(string folderPath, CancellationToken cancellationToken = default) =>
+        OpenWorkspaceFolderAsync(folderPath, cancellationToken);
+
+    private async Task<bool> OpenWorkspaceFolderAsync(string folderPath, CancellationToken cancellationToken,
+        bool recordRecent = true)
     {
         if (string.IsNullOrWhiteSpace(folderPath))
         {
-            return;
+            return false;
         }
 
         var request = Interlocked.Increment(ref _workspaceOpenRequest);
@@ -603,11 +610,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             folderPath = Path.GetFullPath(folderPath);
             searchRoot = await _workspaceTextSearch.CaptureFolderSearchRootAsync(folderPath, cancellationToken).ConfigureAwait(false);
             var entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            return await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested)
                 {
-                    return;
+                    return false;
                 }
 
                 _fileExplorerRevealRevision++;
@@ -628,9 +635,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     FileExplorerItems.Add(CreateFileExplorerItem(entry));
                 }
                 StatusText = $"Opened folder {folderPath}.";
+                if (recordRecent) RememberWorkspacePath(folderPath, isFolder: true);
                 WorkspaceFolderCommitted?.Invoke();
                 SyncExplorerWatches();
                 QueueExplorerFollow();
+                return true;
             });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
@@ -642,6 +651,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     StatusText = $"Could not open folder: {error.Message}";
                 }
             });
+            return false;
         }
         finally
         {
@@ -725,6 +735,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var origin = recordSourceJump ? CaptureSourceNavigationPoint() : null;
             SelectedDocument = document;
             onSelected?.Invoke(document);
+            if (!preview) RememberOpenedDocument(document);
             RecordSourceJump(origin, document, document.CaretOffset);
         }
     }
@@ -3116,6 +3127,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         TrackDocumentBreakpoints(document);
         document.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName == nameof(DocumentTabViewModel.IsPreview) && !document.IsPreview && Documents.Contains(document))
+            {
+                RememberOpenedDocument(document);
+            }
             if (args.PropertyName is nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.SourcePath) or
                 nameof(DocumentTabViewModel.WorkingCopyPath) or nameof(DocumentTabViewModel.Text))
             {

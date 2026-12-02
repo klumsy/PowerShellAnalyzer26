@@ -205,6 +205,7 @@ public sealed partial class MainWindowViewModel
         }
 
         _documentFileOperationInProgress = true;
+        ReopenClosedEditorCommand.NotifyCanExecuteChanged();
         InvalidateExplorerWatchForDocumentOperation();
         ToggleBreakpointCommand.NotifyCanExecuteChanged();
         try
@@ -214,6 +215,7 @@ public sealed partial class MainWindowViewModel
         finally
         {
             _documentFileOperationInProgress = false;
+            ReopenClosedEditorCommand.NotifyCanExecuteChanged();
             ToggleBreakpointCommand.NotifyCanExecuteChanged();
             ResumeExplorerWatchAfterDocumentOperation();
         }
@@ -261,6 +263,7 @@ public sealed partial class MainWindowViewModel
 
         var index = Documents.IndexOf(document);
         var selected = SelectedDocument;
+        RememberClosedEditor(document);
         Documents.RemoveAt(index);
         if (Documents.Count == 0)
         {
@@ -413,6 +416,7 @@ public sealed partial class MainWindowViewModel
         }
 
         document.MarkSaved(savedText, filePath);
+        if (!PathsEqual(sourcePath, filePath)) RememberOpenedDocument(document);
         StatusText = document.IsDirty
             ? $"Saved {document.Title}; newer edits are still unsaved."
             : $"Saved {document.Title}.";
