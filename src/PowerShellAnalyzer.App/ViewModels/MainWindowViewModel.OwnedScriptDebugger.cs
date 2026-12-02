@@ -107,7 +107,8 @@ public sealed partial class MainWindowViewModel
                 }
 
                 return snapshot.Where(point => point.Kind == BreakpointKind.Line && PathsEqual(point.Path, path))
-                    .GroupBy(point => point.Line).Where(group => group.Count() == 1).Select(group => group.Single())
+                    .GroupBy(point => (point.Line, IsTracepoint: point.Tracepoint is not null)).Where(group => group.Count() == 1)
+                    .Select(group => group.Single())
                     .Where(point => point is { IsWorkspaceOwned: true, Enabled: true, IsMuted: false, IsBindingSuppressed: false,
                         Column: 0, HasCustomAction: false } &&
                         (point.Tracepoint is null || includeTracepoints && point is { Condition: null, HitFilter: null }) &&
@@ -116,7 +117,7 @@ public sealed partial class MainWindowViewModel
                         owner.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) && ReferenceEquals(tracked.Document, document) &&
                         tracked.Witness is { } witness && witness.Line == point.Line && tracked.Anchor.Line == point.Line &&
                         witness.TextHash == hash && PathsEqual(witness.Path, path))
-                    .OrderBy(point => point.Line).Select(point => point with
+                    .OrderBy(point => point.Line).ThenBy(point => point.Tracepoint is not null).Select(point => point with
                     {
                         HitCount = 0,
                         Tracepoint = point.Tracepoint is { } trace

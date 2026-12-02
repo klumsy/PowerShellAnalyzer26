@@ -112,8 +112,8 @@ public sealed partial class PowerShellSession
                 return Skip("A line breakpoint needs verified saved source.");
 
             var definition = entry.ToWorkspaceDefinition(Name, source?.Path);
-            if (native.Any(point => SameTarget(definition, point.Kind, point.Path, point.Line, point.Column, point.Target, point.Access)) ||
-                preceding.Any(point => SameTarget(definition, point.Kind, point.SourcePath, point.Line, point.Column, point.Target, point.Access)))
+            if (native.Any(point => SameTarget(definition, point.Kind, point.Path, point.Line, point.Column, point.Target, point.Access, point.Tracepoint is not null)) ||
+                preceding.Any(point => SameTarget(definition, point.Kind, point.SourcePath, point.Line, point.Column, point.Target, point.Access, point.Tracepoint is not null)))
                 return Skip("A breakpoint already targets this location.");
             try
             {
@@ -137,9 +137,10 @@ public sealed partial class PowerShellSession
     }
 
     private static bool SameTarget(SavedWorkspaceBreakpoint definition, BreakpointKind kind, string? path,
-        int line, int column, string? target, VariableBreakpointAccess? access) => definition.Kind == kind &&
+        int line, int column, string? target, VariableBreakpointAccess? access, bool isTracepoint) => definition.Kind == kind &&
         BreakpointSetPaths.Equals(definition.SourcePath ?? string.Empty, path ?? string.Empty) &&
         definition.Line == line && definition.Column == column && string.Equals(definition.Target, target, StringComparison.OrdinalIgnoreCase) &&
+        (definition.Tracepoint is not null) == isTracepoint &&
         (definition.Access ?? VariableBreakpointAccess.Write) == (access ?? VariableBreakpointAccess.Write);
 
     private static readonly StringComparer BreakpointSetPaths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;

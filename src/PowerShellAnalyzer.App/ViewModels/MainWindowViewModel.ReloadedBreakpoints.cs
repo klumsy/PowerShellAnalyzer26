@@ -112,13 +112,12 @@ public sealed partial class MainWindowViewModel
     private static LineBreakpointTarget[] ResolveReloadTargets(IReadOnlyList<LineBreakpointTarget> targets,
         WorkspaceBreakpointAnchor previous, WorkspaceBreakpointAnchor current)
     {
-        var resolved = targets.Select(target => target with
-        {
-            Line = target.Line is { } oldLine && previous.Capture(oldLine) is { } anchor ? current.Resolve(oldLine, anchor) : null
-        }).ToArray();
+        var resolved = targets.Select(target => (Original: target, Line:
+            target.Line is { } oldLine && previous.Capture(oldLine) is { } anchor ? current.Resolve(oldLine, anchor) : null)).ToArray();
+        // Multiple rules from one original line can move together. Do not merge separate source locations.
         var collisions = resolved.Where(target => target.Line is not null).GroupBy(target => target.Line)
-            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
-        return resolved.Select(target => collisions.Contains(target.Line) ? target with { Line = null } : target).ToArray();
+            .Where(group => group.Select(target => target.Original.Line).Distinct().Skip(1).Any()).Select(group => group.Key).ToHashSet();
+        return resolved.Select(target => target.Original with { Line = collisions.Contains(target.Line) ? null : target.Line }).ToArray();
     }
 
     internal async Task RebindSourceBreakpointAtCaretAsync(RunspaceTabViewModel runspace, BreakpointViewModel breakpoint)
@@ -146,9 +145,9 @@ public sealed partial class MainWindowViewModel
         var (line, text, revision) = (document.CaretLine, document.Text, document.TextRevision);
         var anchor = SourceBreakpointAnchor.Create(text, line);
         if (anchor is null || runspace.Breakpoints.Any(row => row.Id != breakpoint.Id && row.Kind == BreakpointKind.Line &&
-            !row.IsUnbound && row.Line == line && PathsEqual(row.Path, path)))
+            !row.IsUnbound && row.Line == line && row.IsTracepoint == breakpoint.IsTracepoint && PathsEqual(row.Path, path)))
         {
-            await ReportAsync("Choose a nonblank line without another breakpoint.");
+            await ReportAsync("Choose a nonblank line without another rule of this kind.");
             return;
         }
 

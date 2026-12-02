@@ -259,6 +259,44 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             Peer<IInvokeProvider>(FindByName<Button>(summary, "SummaryClose")).Invoke();
             await WaitUntilAsync(() => !summary.IsVisible);
 
+            Stage("Author a stop and tracepoint from the native editor gutter");
+            editor.CaretOffset = editor.Document.GetLineByNumber(3).Offset;
+            var sourceGutter = editor.TextArea.LeftMargins.OfType<Control>().Single(margin => margin.Name == "EditorMarkerGutter");
+            await OpenLineActionAsync("SourceAddStopRule");
+            await WaitUntilAsync(() => window.OwnedWindows.OfType<BreakpointConditionWindow>().Any(dialog => dialog.IsVisible));
+            var stopEditor = window.OwnedWindows.OfType<BreakpointConditionWindow>().Single(dialog => dialog.IsVisible);
+            Peer<IValueProvider>(FindByName<TextBox>(stopEditor, "ConditionInput")).SetValue("$reading -eq 42");
+            await CaptureAsync(stopEditor, "native-source-stop-rule.png");
+            Peer<IInvokeProvider>(FindByName<Button>(stopEditor, "ApplyConditionButton")).Invoke();
+            await WaitUntilAsync(() => !stopEditor.IsVisible && runspace.Breakpoints.Any(point => point.Condition == "$reading -eq 42"));
+            var stopRule = runspace.Breakpoints.Single(point => point.Line == 3);
+            await OpenLineActionAsync("SourceAddTracepoint");
+            await WaitUntilAsync(() => window.OwnedWindows.OfType<TracepointWindow>().Any(dialog => dialog.IsVisible));
+            var traceEditor = window.OwnedWindows.OfType<TracepointWindow>().Single(dialog => dialog.IsVisible);
+            Peer<IValueProvider>(FindByName<TextBox>(traceEditor, "TracepointMessageInput")).SetValue("Native source trace");
+            Peer<IValueProvider>(FindByName<TextBox>(traceEditor, "TracepointVariablesInput")).SetValue("reading");
+            Peer<IInvokeProvider>(FindByName<Button>(traceEditor, "ApplyTracepointButton")).Invoke();
+            await WaitUntilAsync(() => !traceEditor.IsVisible && document.MixedBreakpointLines.SequenceEqual([3]));
+            InvokeKeyBinding(window, Key.F5, PhysicalKey.F5);
+            await WaitUntilAsync(() => IsStoppedAt(3) && runspace.TraceCaptures.Any(point => point.Description == "Native source trace" &&
+                point.Values.Any(value => value.DisplayValue == "42")));
+            if (stopRule.HitCount != 1 || runspace.Breakpoints.Single(point => point.IsTracepoint).HitCount != 1)
+                throw new InvalidOperationException("The stop and tracepoint did not stay independent.");
+            await CaptureAsync(window, "native-source-mixed-rules.png");
+            _report["SourceRule"] = new { Line = 3, Condition = stopRule.Condition, TraceValue = 42 };
+            InvokeKeyBinding(window, Key.F5, PhysicalKey.F5);
+            await WaitUntilAsync(() => !runspace.IsBusy);
+
+            async Task OpenLineActionAsync(string name)
+            {
+                editor.TextArea.Focus();
+                Press(editor.TextArea, Key.F9, PhysicalKey.F9, KeyModifiers.Alt);
+                await WaitUntilAsync(() => sourceGutter.ContextMenu?.IsOpen == true);
+                var menu = sourceGutter.ContextMenu!;
+                menu.Items.OfType<MenuItem>().Single(item => item.Name == name).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                menu.Close();
+            }
+
             Stage("Split the source editor and restore the native workbench layout");
             editor.CaretOffset = 0;
             var toggleEditorSplit = Peer<IInvokeProvider>(FindByName<Button>(window, "DocumentSplitButton"));

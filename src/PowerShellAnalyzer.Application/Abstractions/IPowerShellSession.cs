@@ -151,6 +151,14 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<bool> TryRemoveEditorLineBreakpointAsync(int breakpointId, long? expectedStopId,
         CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    Task<BreakpointInfo?> TryAddConfiguredLineBreakpointAsync(string sourcePath, int line, EditorLineBreakpointRule rule,
+        BreakpointEditContext context, bool deferBinding = false, IReadOnlyList<BreakpointInfo>? displaced = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<BreakpointInfo?>(null);
+
+    Task<bool> TryEditConfiguredLineBreakpointAsync(BreakpointInfo expected, EditorLineBreakpointRule rule,
+        BreakpointEditContext context, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     Task<BreakpointInfo> AddNamedBreakpointAsync(
         BreakpointKind kind,
         string target,

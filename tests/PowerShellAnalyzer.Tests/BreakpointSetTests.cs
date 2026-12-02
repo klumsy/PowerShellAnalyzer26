@@ -24,7 +24,7 @@ public sealed class BreakpointSetTests
         var managedLine = await source.RestoreWorkspaceBreakpointAsync(new("source", BreakpointKind.Line,
             sourceScript, 2, 0, true, Condition: "$marker -eq 3", HitFilter: HitRule), 2, token);
         var trace = await source.RestoreWorkspaceBreakpointAsync(new("source", BreakpointKind.Line,
-            sourceScript, 3, 0, true, Tracepoint: new("Completed dispatch", ["marker"])), 3, token);
+            sourceScript, 2, 0, true, Tracepoint: new("Completed dispatch", ["marker"])), 2, token);
         var managedName = await source.AddNamedBreakpointAsync(BreakpointKind.Variable, "$marker", VariableBreakpointAccess.Read,
             cancellationToken: token);
         var existing = await source.AddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output", cancellationToken: token);
@@ -58,9 +58,9 @@ public sealed class BreakpointSetTests
             await destination.TryImportBreakpointSetAsync(files.TargetRoot, approved, admission, token));
         Assert.Equal(3, imported.Count);
         Assert.All(imported, row => Assert.True(row.Point.IsWorkspaceOwned && !row.Point.Enabled));
-        var line = Assert.Single(imported, row => row.Point.Kind == BreakpointKind.Line && row.Point.Line == 2);
+        var line = Assert.Single(imported, row => row.Point.Kind == BreakpointKind.Line && row.Point.Tracepoint is null);
         var importedTrace = Assert.Single(imported, row => row.Point.Tracepoint is not null);
-        Assert.Equal("Completed dispatch", importedTrace.Point.Tracepoint!.Message);
+        Assert.Equal((2, "Completed dispatch"), (importedTrace.Point.Line, importedTrace.Point.Tracepoint!.Message));
         Assert.Equal((destinationScript, 2, "$marker -eq 3", HitRule), (line.Point.Path, line.Point.Line, line.Point.Condition, line.Point.HitFilter));
         Assert.True(Assert.Single(destination.GetBreakpointSnapshot(), point => point.Id == old.Id).Enabled);
 

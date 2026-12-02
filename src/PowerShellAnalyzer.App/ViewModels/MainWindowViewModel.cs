@@ -1083,82 +1083,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task ToggleBreakpointAsync(int? requestedLine)
     {
-        var runspace = SelectedRunspace;
-        var document = SelectedDocument;
-        if (runspace is null || document is null || !CanToggleLineBreakpoint())
+        if (SelectedDocument is not { } document ||
+            CaptureSourceLineBreakpointTarget(document, requestedLine ?? Math.Max(document.CaretLine, 1)) is not { } target) return;
+
+        var stops = GetSourceLineBreakpoints(target.Runspace, document, target.Line).Where(point => !point.IsTracepoint).ToArray();
+        var error = stops switch
         {
-            return;
-        }
-
-        var stop = runspace.CurrentDebuggerStop;
-        var expectedStopId = stop?.StopId;
-        var line = requestedLine ?? Math.Max(document.CaretLine, 1);
-        try
-        {
-            var tracked = runspace.SourceBreakpointAnchors.FirstOrDefault(entry =>
-                ReferenceEquals(entry.Value.Document, document) && entry.Value.Anchor.Line == line);
-            if (tracked.Value is not null)
-            {
-                var removed = await runspace.Session.TryRemoveEditorLineBreakpointAsync(tracked.Key, expectedStopId).ConfigureAwait(false);
-                await PublishBreakpointChangeAsync(runspace, removed
-                    ? $"Breakpoint removed from line {line}." : "Breakpoint not removed. The debugger state or breakpoint changed.").ConfigureAwait(false);
-                return;
-            }
-
-            var text = document.Text;
-            var sourceRevision = document.TextRevision;
-            var savedPath = !document.IsDirty && document.LastSavedText == text ? document.SourcePath : null;
-            if (SourceBreakpointAnchor.Create(text, line) is not { } anchor)
-            {
-                await PublishBreakpointChangeAsync(runspace, "Set a breakpoint on a source line with content.").ConfigureAwait(false);
-                return;
-            }
-
-            var matchesStop = stop is not null && IsBreakpointForDocument(document, stop.ScriptPath);
-            if (stop is not null &&
-                ((document.IsDirty && document.SourcePath is not null) ||
-                 (matchesStop && !stop!.CallStack.Any(frame => IsBreakpointForDocument(document, frame.ScriptPath) &&
-                     frame.DataTips?.SourceText == text))))
-            {
-                await PublishBreakpointChangeAsync(runspace,
-                    "Finish debugging before setting a breakpoint in edited source.").ConfigureAwait(false);
-                return;
-            }
-
-            var sourcePath = matchesStop ? stop!.ScriptPath : GetExecutableSourcePath(document);
-            if (runspace.Session.GetBreakpointSnapshot().Any(bp => bp.Line == line && bp.Column == 0 &&
-                PathsEqual(bp.Path, sourcePath) && !runspace.SourceBreakpointAnchors.ContainsKey(bp.Id)))
-            {
-                await PublishBreakpointChangeAsync(runspace, "Use Breakpoint Manager to change this existing breakpoint.").ConfigureAwait(false);
-                return;
-            }
-            var breakpoint = await runspace.Session.TryAddEditorLineBreakpointAsync(sourcePath, line, expectedStopId,
-                deferBinding: document.IsDirty && document.SourcePath is not null).ConfigureAwait(false);
-            if (breakpoint is null)
-            {
-                await PublishBreakpointChangeAsync(runspace, "Breakpoint not set. Wait for an idle runspace or a local debugger stop.")
-                    .ConfigureAwait(false);
-                return;
-            }
-            await _uiDispatcher.InvokeAsync(() =>
-            {
-                if (text != document.Text)
-                {
-                    anchor.Apply(text, document.Text, SourceTextEdit.Between(text, document.Text));
-                }
-                var witness = savedPath is not null && document.TextRevision == sourceRevision && !document.IsDirty &&
-                    document.LastSavedText == text && PathsEqual(document.SourcePath, savedPath) &&
-                    PathsEqual(breakpoint.Path, savedPath) && breakpoint.Line == line &&
-                    breakpoint is { IsWorkspaceOwned: true, IsBindingSuppressed: false, Column: 0 }
-                    ? new SavedSourceBreakpointWitness(savedPath, SavedSourceBreakpointWitness.Hash(text), line) : null;
-                runspace.SourceBreakpointAnchors[breakpoint.Id] = new(document, anchor, witness);
-            });
-            await PublishBreakpointChangeAsync(runspace, $"Breakpoint set at line {line}.").ConfigureAwait(false);
-        }
-        catch (InvalidOperationException exception)
-        {
-            await PublishBreakpointChangeAsync(runspace, exception.Message).ConfigureAwait(false);
-        }
+            [] => await AddSourceLineBreakpointAsync(target, new()).ConfigureAwait(false),
+            [var point] when target.Runspace.SourceBreakpointAnchors.ContainsKey(point.Id) =>
+                await ChangeSourceLineBreakpointAsync(target, point.NativeDefinition, BreakpointBatchChange.Remove).ConfigureAwait(false),
+            _ => "Use Breakpoint Actions on this source line to change the existing rules."
+        };
+        if (error is not null) await PublishBreakpointChangeAsync(target.Runspace, error).ConfigureAwait(false);
     }
 
     private Task ToggleBookmarkAsync()

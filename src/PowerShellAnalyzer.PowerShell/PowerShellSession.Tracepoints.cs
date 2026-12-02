@@ -32,7 +32,12 @@ public sealed partial class PowerShellSession
         var previous = GetTracepointRegistration(breakpoint);
         if (tracepoint is null)
         {
-            return previous is null || ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, null);
+            if (previous is null) return true;
+            // Preserve the independent stop instead of creating a second one while clearing the trace.
+            if (_runspace.Debugger.GetBreakpoints().OfType<LineBreakpoint>().Any(point => point.Id != breakpoint.Id &&
+                point.Line == breakpoint.Line && SameBreakpointPath(point.Script, breakpoint.Script) &&
+                GetTracepointRegistration(point) is null)) return _runspace.Debugger.RemoveBreakpoint(breakpoint);
+            return ReplaceLineBreakpoint(breakpoint, breakpoint.Script, breakpoint.Line, null);
         }
 
         if (breakpoint.Action is not null && previous is null)

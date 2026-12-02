@@ -28,7 +28,7 @@
                AutomationProperties.LiveSetting="Assertive"/>
     <Grid ColumnDefinitions="*,Auto">
       <Button x:Name="RemoveTracepointButton" Classes="workbench" Content="Remove Tracepoint" Click="OnRemoveClick"
-              IsVisible="False" AutomationProperties.HelpText="Restore this line to a standard breakpoint."/>
+              IsVisible="False" AutomationProperties.HelpText="Restore this line to a standard breakpoint unless it already has a stop rule."/>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
         <Button x:Name="ApplyTracepointButton" Classes="workbench" Content="Apply" IsDefault="True" Click="OnApplyClick"/>
         <Button x:Name="CancelTracepointButton" Classes="workbench" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>

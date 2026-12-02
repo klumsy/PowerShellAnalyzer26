@@ -249,8 +249,23 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         }
     }
 
+    private IReadOnlyList<int> _mixedBreakpointLines = [];
+
+    public IReadOnlyList<int> MixedBreakpointLines
+    {
+        get => _mixedBreakpointLines;
+        internal set
+        {
+            if (SetProperty(ref _mixedBreakpointLines, value))
+            {
+                OnPropertyChanged(nameof(HasTracepoints));
+                OnPropertyChanged(nameof(StateSummary));
+            }
+        }
+    }
+
     public bool HasBreakpoints => BreakpointLines.Count > 0;
-    public bool HasTracepoints => TracepointLines.Count > 0;
+    public bool HasTracepoints => TracepointLines.Count + MixedBreakpointLines.Count > 0;
     public bool HasStoppingBreakpoints => BreakpointLines.Any(line => !TracepointLines.Contains(line));
 
     public ObservableCollection<int> BookmarkLines { get; } = [];
@@ -393,7 +408,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
             if (HasTracepoints)
             {
-                states.Add($"{TracepointLines.Count} tracepoint{(TracepointLines.Count == 1 ? string.Empty : "s")}");
+                var traces = TracepointLines.Count + MixedBreakpointLines.Count;
+                states.Add($"{traces} tracepoint{(traces == 1 ? string.Empty : "s")}");
             }
 
             if (HasBookmarks)

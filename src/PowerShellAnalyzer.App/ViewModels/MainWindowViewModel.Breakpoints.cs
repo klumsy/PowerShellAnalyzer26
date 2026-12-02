@@ -202,7 +202,7 @@ public sealed partial class MainWindowViewModel
             }
 
             var message = tracepoint is null
-                ? "Tracepoint removed. Restored the standard line breakpoint."
+                ? "Tracepoint removed."
                 : "Tracepoint saved.";
             await PublishBreakpointChangeAsync(runspace, message).ConfigureAwait(false);
             return null;
@@ -539,6 +539,13 @@ public sealed partial class MainWindowViewModel
         if (!document.TracepointLines.SequenceEqual(traces))
         {
             document.TracepointLines = traces;
+        }
+
+        var mixed = lines.Where(static group => group.Any(point => point.IsTracepoint) && group.Any(point => !point.IsTracepoint))
+            .Select(static group => group.Key).ToArray();
+        if (!document.MixedBreakpointLines.SequenceEqual(mixed))
+        {
+            document.MixedBreakpointLines = mixed;
         }
 
         if (!document.BreakpointLines.SequenceEqual(lines.Select(static group => group.Key)))

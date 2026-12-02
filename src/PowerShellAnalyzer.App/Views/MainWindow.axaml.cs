@@ -501,6 +501,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnSearchShortcutKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F9 && e.KeyModifiers == KeyModifiers.Alt)
+        {
+            e.Handled = ShowLineBreakpointActions();
+            return;
+        }
+
         if (TryHandleCenterLayoutShortcut(e))
         {
             e.Handled = true;

@@ -19,7 +19,7 @@ public sealed partial class PowerShellSession
 
         if (invocation.Breakpoints.Any(point => point.Line < 1 || point.HitFilter is { IsValid: false } ||
                 point.Tracepoint is not null && (point.HitFilter is not null || point.Condition is not null)) ||
-            invocation.Breakpoints.Select(point => point.Line).Distinct().Count() != invocation.Breakpoints.Count)
+            invocation.Breakpoints.Select(point => (point.Line, IsTracepoint: point.Tracepoint is not null)).Distinct().Count() != invocation.Breakpoints.Count)
         {
             throw new DebugSourceVerificationException("Invalid or duplicate owned breakpoint locations or hit rules.");
         }

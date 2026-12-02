@@ -268,6 +268,9 @@
                           ToolTip.Tip="{StaticResource DebuggerPauseDescription}"
                           AutomationProperties.HelpText="{StaticResource DebuggerPauseDescription}"/>
                 <MenuItem Header="Toggle Breakpoint" Command="{Binding ToggleBreakpointCommand}" InputGesture="F9"/>
+                <MenuItem x:Name="SourceLineBreakpointActionsMenuItem" Header="Breakpoint Actions at Caret..."
+                          InputGesture="Alt+F9" Click="OnSourceLineBreakpointActionsClick"
+                          IsEnabled="{Binding SelectedRunspace.CanEditBreakpointActions}"/>
                 <MenuItem x:Name="BreakpointsMenuItem" Header="Breakpoints..." Click="OnBreakpointsMenuItemClick"/>
                 <MenuItem x:Name="BreakOnErrorsMenuItem" Header="Break on Errors"
                           ToggleType="CheckBox" IsChecked="{Binding SelectedRunspace.BreakOnErrors, Mode=TwoWay}"

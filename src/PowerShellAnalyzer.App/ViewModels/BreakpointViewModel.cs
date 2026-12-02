@@ -109,7 +109,7 @@ public sealed class BreakpointViewModel : ViewModelBase
         _ when _hasCustomAction => "This breakpoint's custom PowerShell action is not overwritten by a tracepoint.",
         _ when Condition is not null => "Clear the condition before adding a tracepoint. Conditions are not overwritten.",
         _ when HitFilter is not null => "Clear the hit rule before adding a tracepoint. Hit rules are not overwritten.",
-        _ when IsTracepoint => "This tracepoint logs without pausing. Remove it to restore a standard line breakpoint.",
+        _ when IsTracepoint => "This tracepoint logs without pausing. Removing it restores a standard stop unless there is already a stop on this line.",
         _ => "Add a tracepoint to log this line's hits without pausing the script."
     };
 

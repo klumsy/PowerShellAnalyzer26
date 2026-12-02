@@ -129,6 +129,7 @@ public partial class DocumentEditorView : UserControl
         }
 
         _markerMargin.ToggleBreakpointRequested = ToggleBreakpointAtLineAsync;
+        _markerMargin.BreakpointActionsRequested = ShowLineBreakpointActions;
         Editor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
         {
             _markerMargin.ClearHover();
@@ -256,7 +257,7 @@ public partial class DocumentEditorView : UserControl
         }
 
         if (e.PropertyName is nameof(DocumentTabViewModel.DisabledBreakpointLines) or nameof(DocumentTabViewModel.PendingBreakpointLines)
-            or nameof(DocumentTabViewModel.TracepointLines))
+            or nameof(DocumentTabViewModel.TracepointLines) or nameof(DocumentTabViewModel.MixedBreakpointLines))
         {
             InvalidateEditorMarkers();
             return;
@@ -1574,7 +1575,7 @@ public partial class DocumentEditorView : UserControl
 
     private sealed class DocumentMarkerMargin : AbstractMargin
     {
-        private const string GutterHelp = "Editor markers. Hover on a line for details, or click to toggle a line breakpoint.";
+        private const string GutterHelp = "Editor markers. Click to toggle a stop. Right-click or use Alt+F9 for breakpoint actions.";
         private static readonly IBrush BreakpointBrush = new SolidColorBrush(Color.Parse("#E06767"));
         private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#F2BF51"));
         private static readonly IBrush BookmarkBrush = new SolidColorBrush(Color.Parse("#659AF9"));
@@ -1599,11 +1600,19 @@ public partial class DocumentEditorView : UserControl
 
         public Func<int, Task>? ToggleBreakpointRequested { get; set; }
 
+        public Func<int, double, bool>? BreakpointActionsRequested { get; set; }
+
         public DocumentMarkerMargin()
         {
             AutomationProperties.SetName(this, "Editor marker gutter");
             AutomationProperties.SetHelpText(this, GutterHelp);
             ToolTip.SetShouldUseOverlayLayer(this, true);
+            ContextRequested += (_, e) =>
+            {
+                if (e.TryGetPosition(this, out var point) && FindLine(point.Y) is { } line)
+                    e.Handled = BreakpointActionsRequested?.Invoke(line.FirstDocumentLine.LineNumber,
+                        line.VisualTop + line.TextLines[0].Height - TextView!.VerticalOffset) == true;
+            };
         }
 
         protected override Size MeasureOverride(Size availableSize) => new(EditorGutterMarkers.Width, 0);
@@ -1673,6 +1682,13 @@ public partial class DocumentEditorView : UserControl
             var scale = glyph.Bounds.Width / 11;
             var center = glyph.Bounds.Center;
             using var transform = context.PushTransform(new Matrix(scale, 0, 0, scale, center.X, top + center.Y));
+            if (glyph.Marker == EditorGutterMarker.Breakpoint && glyph.HasMixedBreakpoints)
+            {
+                context.DrawEllipse(fill, stroke, new Point(-1.6, 0.7), 3.3, 3.3);
+                using var accent = context.PushTransform(new Matrix(.62, 0, 0, .62, 2.2, -1.4));
+                context.DrawGeometry(outline ? null : TracepointBrush, outline ? TracepointPen : null, TracepointDiamond);
+                return;
+            }
             if (shape is null)
             {
                 context.DrawEllipse(fill, stroke, default, 4.5, 4.5);

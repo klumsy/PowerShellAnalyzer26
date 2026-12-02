@@ -26,17 +26,21 @@ public partial class TracepointWindow : Window
     }
 
     internal TracepointWindow(RunspaceTabViewModel runspace, BreakpointViewModel breakpoint,
-        Func<TracepointInfo?, Task<string?>> applyTracepoint) : this()
+        Func<TracepointInfo?, Task<string?>> applyTracepoint) : this(runspace.Name,
+            $"{breakpoint.FileName}:{breakpoint.Location}", breakpoint.Path, breakpoint.Tracepoint, applyTracepoint, allowConversion: true) { }
+
+    internal TracepointWindow(string runspaceName, string location, string? path, TracepointInfo? existing,
+        Func<TracepointInfo?, Task<string?>> applyTracepoint, bool allowConversion = false) : this()
     {
         _applyTracepoint = applyTracepoint;
-        Title = breakpoint.IsTracepoint ? "Edit Tracepoint" : "Add Tracepoint";
-        TracepointLocation.Text = $"{runspace.Name} / {breakpoint.FileName}:{breakpoint.Location}";
-        ToolTip.SetTip(TracepointLocation, breakpoint.Path);
-        if (breakpoint.Tracepoint is { } tracepoint)
+        Title = existing is not null ? "Edit Tracepoint" : "Add Tracepoint";
+        TracepointLocation.Text = $"{runspaceName} / {location}";
+        ToolTip.SetTip(TracepointLocation, path);
+        if (existing is { } tracepoint)
         {
             TracepointMessageInput.Text = tracepoint.Message;
             TracepointVariablesInput.Text = string.Join(", ", tracepoint.Variables);
-            RemoveTracepointButton.IsVisible = true;
+            RemoveTracepointButton.IsVisible = allowConversion;
         }
     }
 

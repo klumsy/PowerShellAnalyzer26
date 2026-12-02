@@ -34,13 +34,17 @@ public partial class BreakpointConditionWindow : Window
     }
 
     internal BreakpointConditionWindow(RunspaceTabViewModel runspace, BreakpointViewModel breakpoint,
-        Func<string, BreakpointHitFilter?, Task<string?>> applyRules) : this()
+        Func<string, BreakpointHitFilter?, Task<string?>> applyRules) : this(runspace.Name,
+            $"{breakpoint.FileName}:{breakpoint.Location}", breakpoint.Path, breakpoint.Condition, breakpoint.HitFilter, applyRules) { }
+
+    internal BreakpointConditionWindow(string runspaceName, string location, string? path, string? condition,
+        BreakpointHitFilter? filter, Func<string, BreakpointHitFilter?, Task<string?>> applyRules) : this()
     {
         _applyRules = applyRules;
-        ConditionLocation.Text = $"{runspace.Name} / {breakpoint.FileName}:{breakpoint.Location}";
-        ToolTip.SetTip(ConditionLocation, breakpoint.Path);
-        ConditionInput.Text = breakpoint.Condition;
-        if (breakpoint.HitFilter is { } hitFilter)
+        ConditionLocation.Text = $"{runspaceName} / {location}";
+        ToolTip.SetTip(ConditionLocation, path);
+        ConditionInput.Text = condition;
+        if (filter is { } hitFilter)
         {
             HitModePicker.SelectedItem = HitModePicker.Items.OfType<ComboBoxItem>()
                 .First(item => Equals(item.Tag, hitFilter.Mode));

@@ -24,6 +24,50 @@ public sealed partial class PowerShellSession
             GetWorkspaceBreakpointState(native) is not null && _runspace.Debugger.RemoveBreakpoint(native),
             expectedStopId, cancellationToken);
 
+    public Task<BreakpointInfo?> TryAddConfiguredLineBreakpointAsync(string sourcePath, int line, EditorLineBreakpointRule rule,
+        BreakpointEditContext context, bool deferBinding = false, IReadOnlyList<BreakpointInfo>? displaced = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(line);
+        ArgumentNullException.ThrowIfNull(rule);
+        var pendingSourceRelocations = displaced?.ToArray() ?? [];
+        return TryEditBreakpointAsync<BreakpointInfo?>(() =>
+        {
+            if (_runspace.Debugger.GetBreakpoints().OfType<LineBreakpoint>().Any(point =>
+                point.Line == line && SameBreakpointPath(sourcePath, point.Script) &&
+                (GetTracepointRegistration(point) is not null) == (rule.Tracepoint is not null) &&
+                !IsDisplaced(point))) return null;
+
+            // Validate and install the final native action inside one admission. There is no unconditional intermediate point.
+            var condition = string.IsNullOrWhiteSpace(rule.Condition) ? null : rule.Condition.Trim();
+            var definition = new SavedWorkspaceBreakpoint(Name, BreakpointKind.Line, sourcePath, line, 0, true,
+                Condition: condition, Tracepoint: rule.Tracepoint, HitFilter: rule.HitFilter);
+            return RestoreWorkspaceLineBreakpoint(definition, deferBinding ? null : line);
+
+            // A moved editor anchor may still be bound at an earlier position until the next file launch.
+            bool IsDisplaced(LineBreakpoint point) => GetWorkspaceBreakpointState(point) is not null &&
+                pendingSourceRelocations.Any(expected => expected.Id == point.Id &&
+                    ToBreakpointInfo(point) == (expected with { HitCount = point.HitCount }));
+        }, context, cancellationToken);
+    }
+
+    public Task<bool> TryEditConfiguredLineBreakpointAsync(BreakpointInfo expected, EditorLineBreakpointRule rule,
+        BreakpointEditContext context, CancellationToken cancellationToken = default) => TryEditBreakpointAsync(() =>
+    {
+        if (_runspace.Debugger.GetBreakpoint(expected.Id) is not LineBreakpoint current ||
+            ToBreakpointInfo(current) != (expected with { HitCount = current.HitCount }) ||
+            (expected.Tracepoint is not null) != (rule.Tracepoint is not null)) return false;
+
+        if (rule.Tracepoint is { } trace)
+        {
+            if (!string.IsNullOrWhiteSpace(rule.Condition) || rule.HitFilter is not null)
+                throw new ArgumentException("A tracepoint cannot also have a stop rule.", nameof(rule));
+            return SetLineBreakpointTracepoint(expected.Id, trace);
+        }
+        return SetLineBreakpointPolicy(current, rule.Condition, rule.HitFilter);
+    }, context, cancellationToken);
+
     public BreakpointEditContext? CaptureBreakpointEditContext(long? expectedStopId)
     {
         if (expectedStopId is { } stopId)

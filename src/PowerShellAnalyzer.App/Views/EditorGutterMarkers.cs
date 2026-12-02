@@ -21,10 +21,11 @@ internal enum EditorGutterBreakpointState
 }
 
 internal readonly record struct EditorGutterLine(int Number, EditorGutterMarker Markers,
-    bool IsTracepoint = false, EditorGutterBreakpointState BreakpointState = EditorGutterBreakpointState.Enabled);
+    bool IsTracepoint = false, EditorGutterBreakpointState BreakpointState = EditorGutterBreakpointState.Enabled,
+    bool HasMixedBreakpoints = false);
 
 internal readonly record struct EditorGutterGlyph(EditorGutterMarker Marker, Rect Bounds, bool IsFolded,
-    bool IsTracepoint, EditorGutterBreakpointState BreakpointState);
+    bool IsTracepoint, EditorGutterBreakpointState BreakpointState, bool HasMixedBreakpoints = false);
 
 internal sealed class EditorGutterMarkers
 {
@@ -45,13 +46,14 @@ internal sealed class EditorGutterMarkers
 
         var byLine = new Dictionary<int, EditorGutterLine>();
         var tracepoints = document.TracepointLines.ToHashSet();
+        var mixed = document.MixedBreakpointLines.ToHashSet();
         var disabled = document.DisabledBreakpointLines.ToHashSet();
         var pending = document.PendingBreakpointLines.ToHashSet();
         foreach (var number in document.BreakpointLines)
         {
             byLine[number] = new(number, EditorGutterMarker.Breakpoint, tracepoints.Contains(number),
                 pending.Contains(number) ? EditorGutterBreakpointState.Pending :
-                disabled.Contains(number) ? EditorGutterBreakpointState.Disabled : EditorGutterBreakpointState.Enabled);
+                disabled.Contains(number) ? EditorGutterBreakpointState.Disabled : EditorGutterBreakpointState.Enabled, mixed.Contains(number));
         }
 
         foreach (var number in document.BookmarkLines)
@@ -135,7 +137,8 @@ internal sealed class EditorGutterMarkers
             {
                 if ((all & marker) != 0)
                 {
-                    glyphs[count++] = new(marker, default, (visible & marker) == 0, breakpoint.IsTracepoint, breakpoint.BreakpointState);
+                    glyphs[count++] = new(marker, default, (visible & marker) == 0, breakpoint.IsTracepoint, breakpoint.BreakpointState,
+                        breakpoint.HasMixedBreakpoints);
                 }
             }
             if (count == 0)
@@ -185,7 +188,11 @@ internal sealed class EditorGutterMarkers
                 };
                 var location = $"at line {line.Number}" + (line.Number == first ? string.Empty : " inside fold");
                 if ((line.Markers & EditorGutterMarker.Execution) != 0) labels.Add($"Paused {location}");
-                if ((line.Markers & EditorGutterMarker.Breakpoint) != 0) labels.Add($"{state}{(line.IsTracepoint ? "tracepoint" : "breakpoint")} {location}");
+                if ((line.Markers & EditorGutterMarker.Breakpoint) != 0)
+                {
+                    var kind = line.HasMixedBreakpoints ? "breakpoint and tracepoint" : line.IsTracepoint ? "tracepoint" : "breakpoint";
+                    labels.Add($"{state}{kind} {location}");
+                }
                 if ((line.Markers & EditorGutterMarker.Bookmark) != 0) labels.Add($"bookmark {location}");
                 if ((line.Markers & EditorGutterMarker.Diagnostic) != 0) labels.Add($"diagnostic {location}");
             }
