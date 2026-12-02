@@ -1,0 +1,114 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.ResultColumnFiltersWindow"
+        x:DataType="vm:ResultColumnFiltersViewModel"
+        Title="Filter Result Columns" Width="690" Height="490" MinWidth="560" MinHeight="410"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Window.Styles>
+    <Style Selector="Border.facet-panel">
+      <Setter Property="Background" Value="#141D28"/>
+      <Setter Property="BorderBrush" Value="#304255"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="TextBlock.facet-meta">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Foreground" Value="#A5B7D1"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="ListBox.facet-list ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="7,3"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="9" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="2">
+        <TextBlock Text="RESULTS EXPLORER / GROUPED" Foreground="#8BDCD4" FontSize="10" FontWeight="SemiBold"/>
+        <TextBlock Text="Filter by captured value" FontSize="19" FontWeight="SemiBold"/>
+        <TextBlock Text="Keep any checked value in each filtered column. All column filters must match."
+                   Classes="facet-meta" TextWrapping="Wrap"/>
+      </StackPanel>
+      <Border Grid.Column="1" Background="#1C3041" CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
+        <TextBlock Text="{Binding ActiveLabel}" Foreground="#B8D9EC" FontSize="11" AutomationProperties.LiveSetting="Polite"/>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="150,*" ColumnSpacing="8">
+      <Border Classes="facet-panel">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="Columns" Margin="8,6" Foreground="#B9CCDE" FontWeight="SemiBold"/>
+          <ListBox Grid.Row="1" x:Name="FacetColumns" Classes="facet-list" ItemsSource="{Binding Columns}"
+                   SelectedItem="{Binding SelectedColumn, Mode=TwoWay}" IsEnabled="{Binding !IsApplying}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" Background="#0E1722"
+                   AutomationProperties.Name="Filterable result columns">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ResultColumnFiltersViewModel+Column">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" ToolTip.Tip="{Binding Label}">
+                  <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Grid.Column="1" Text="Active" Foreground="#8BDCD4" FontSize="10"
+                             VerticalAlignment="Center" IsVisible="{Binding IsFiltered}"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Classes="facet-panel">
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="8,6">
+            <TextBox x:Name="FacetSearch" Classes="workbench-input" Text="{Binding Search, Mode=TwoWay}"
+                     PlaceholderText="Find a captured value" MaxLength="160" AutomationProperties.Name="Search captured values"
+                     AutomationProperties.HelpText="Down moves to the value list. Space toggles the focused value."
+                     IsEnabled="{Binding CanSelectValues}" MinHeight="24" Padding="6,2"/>
+            <TextBlock Grid.Column="1" Classes="facet-meta" Text="{Binding CountLabel}" VerticalAlignment="Center"/>
+          </Grid>
+          <Border Grid.Row="1" Background="#1C2836" Padding="8,4">
+            <Grid ColumnDefinitions="26,*,90,54" ColumnSpacing="5">
+              <TextBlock Grid.Column="1" Text="Captured value" Classes="facet-meta"/>
+              <TextBlock Grid.Column="2" Text="Kind" Classes="facet-meta"/>
+              <TextBlock Grid.Column="3" Text="Rows" Classes="facet-meta" TextAlignment="Right"/>
+            </Grid>
+          </Border>
+          <ListBox Grid.Row="2" x:Name="FacetValues" Classes="facet-list" ItemsSource="{Binding VisibleValues}"
+                   IsEnabled="{Binding CanSelectValues}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   AutomationProperties.Name="Captured column values" Background="#0E1722">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ResultColumnFiltersViewModel+Choice">
+                <Grid ColumnDefinitions="26,*,90,54" ColumnSpacing="5">
+                  <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsTabStop="False" MinWidth="0" MinHeight="22"
+                            Padding="0" AutomationProperties.Name="{Binding Display}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Display}" TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding Display}" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Kind}" Classes="facet-meta" VerticalAlignment="Center"
+                             ToolTip.Tip="{Binding Kind}"/>
+                  <TextBlock Grid.Column="3" Text="{Binding Count, StringFormat=N0}" Classes="facet-meta"
+                             TextAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Margin="8,5">
+            <Button x:Name="FacetResetColumn" HorizontalAlignment="Left" Classes="workbench toolbar" Content="Reset column"
+                    IsEnabled="{Binding CanResetColumn}" Click="OnResetColumn"/>
+            <Button Grid.Column="1" x:Name="FacetSelectShown" Classes="workbench toolbar" Content="Select shown"
+                    IsEnabled="{Binding CanBulkToggle}" Click="OnSelectShown" ToolTip.Tip="Check all values shown by the search"/>
+            <Button Grid.Column="2" x:Name="FacetClearShown" Classes="workbench toolbar" Content="Clear shown"
+                    IsEnabled="{Binding CanBulkToggle}" Click="OnClearShown" ToolTip.Tip="Uncheck all values shown by the search"/>
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="7">
+      <TextBlock x:Name="FacetNotice" Text="{Binding Notice}" Classes="facet-meta" TextWrapping="Wrap"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+        <Button x:Name="FacetCancel" Classes="workbench toolbar" Content="Cancel" Click="OnCancel"/>
+        <Button x:Name="FacetApply" Classes="workbench accent" Content="Apply filters" Click="OnApply"
+                IsEnabled="{Binding CanApply}"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

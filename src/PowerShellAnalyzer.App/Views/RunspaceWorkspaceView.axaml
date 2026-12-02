@@ -1144,6 +1144,9 @@
                                TextChanged="OnResultFilterTextChanged"/>
                       <TextBlock x:Name="ResultFilterStatus" Classes="explorer-meta" TextWrapping="Wrap"
                                  AutomationProperties.LiveSetting="Polite"/>
+                      <Button x:Name="ResultColumnFiltersButton" Classes="compact" Content="Column filters..."
+                              HorizontalAlignment="Left" Click="OnResultColumnFiltersClick"
+                              ToolTip.Tip="Filter individual columns by captured value. Apply any pending text filter first."/>
                       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                         <Button x:Name="ResultFilterClear" Classes="compact" Content="Clear filter"
                                 Click="OnResultFilterClearClick"/>

@@ -10,6 +10,7 @@ public partial class RunspaceWorkspaceView
 {
     private ResultFilterCapture? _resultFilter;
     private CancellationTokenSource? _resultFilterRequest;
+    private ResultColumnFiltersWindow? _resultColumnFiltersWindow;
 
     private void ConfigureResultFilter()
     {
@@ -30,7 +31,8 @@ public partial class RunspaceWorkspaceView
             return;
         }
 
-        _resultFilter = new(owner, runspace, runspace.ResultHistory, source, runspace.GroupedFilter?.Query ?? "");
+        _resultFilter = new(owner, runspace, runspace.ResultHistory, source, runspace.GroupedFilter?.Query ?? "",
+            runspace.GroupedFilter?.Columns.Count ?? 0);
         ResultFilterInput.Text = _resultFilter.Query;
         ShowResultFilterPrompt();
     }
@@ -52,6 +54,7 @@ public partial class RunspaceWorkspaceView
     {
         OnResultFilterClosed(null, EventArgs.Empty);
         ResultFilterButton.Flyout?.Hide();
+        _resultColumnFiltersWindow?.Close();
     }
 
     private bool IsCurrentResultFilter(ResultFilterCapture capture) => ReferenceEquals(_resultFilter, capture) &&
@@ -69,11 +72,15 @@ public partial class RunspaceWorkspaceView
         ResultFilterInput.IsReadOnly = pending;
         ResultFilterApply.IsEnabled = !pending && _resultFilter is { } capture &&
             (ResultFilterInput.Text?.Trim() ?? "") != capture.Query;
-        ResultFilterClear.IsEnabled = !pending && _resultFilter is { Query.Length: > 0 };
+        ResultFilterClear.IsEnabled = !pending && _resultFilter is { } filter && (filter.Query.Length > 0 || filter.ColumnCount > 0);
+        ResultColumnFiltersButton.IsEnabled = !pending && _resultFilter is { } current &&
+            (ResultFilterInput.Text?.Trim() ?? "") == current.Query;
+        ResultColumnFiltersButton.Content = _resultFilter is { ColumnCount: > 0 } active
+            ? $"Column filters ({active.ColumnCount})..." : "Column filters...";
         ResultFilterStatus.Text = pending ? "Matching captured rows..." : "Every word must match a captured cell, even in hidden columns.";
     }
 
-    private async Task ApplyResultFilterAsync(string query)
+    private async Task ApplyResultFilterAsync(string query, bool clearColumns = false)
     {
         if (_resultFilterRequest is not null || _resultFilter is not { } capture || !IsCurrentResultFilter(capture))
         {
@@ -85,7 +92,7 @@ public partial class RunspaceWorkspaceView
         try
         {
             var applied = await capture.Owner.SetGroupedResultFilterAsync(capture.Runspace, query,
-                () => ReferenceEquals(_resultFilterRequest, request) && IsCurrentResultFilter(capture), request.Token);
+                () => ReferenceEquals(_resultFilterRequest, request) && IsCurrentResultFilter(capture), request.Token, clearColumns);
             if (applied && ReferenceEquals(_resultFilter, capture))
             {
                 CloseResultFilter();
@@ -120,9 +127,34 @@ public partial class RunspaceWorkspaceView
 
     private async void OnResultFilterApplyClick(object? sender, RoutedEventArgs e) =>
         await ApplyResultFilterAsync(ResultFilterInput.Text ?? "");
-    private async void OnResultFilterClearClick(object? sender, RoutedEventArgs e) => await ApplyResultFilterAsync("");
+    private async void OnResultFilterClearClick(object? sender, RoutedEventArgs e) => await ApplyResultFilterAsync("", clearColumns: true);
     private void OnResultFilterCancelClick(object? sender, RoutedEventArgs e) => CloseResultFilter();
 
+    private async void OnResultColumnFiltersClick(object? sender, RoutedEventArgs e)
+    {
+        if (_resultFilter is not { } capture || !IsCurrentResultFilter(capture) || _resultColumnFiltersWindow is not null ||
+            capture.Runspace.CachedResultProjection is not { } table || TopLevel.GetTopLevel(this) is not Window parent) return;
+        var original = capture.Runspace.GroupedFilter;
+        var model = new ResultColumnFiltersViewModel(table.Columns, original?.Columns ?? []);
+        if (model.Columns.Count == 0) return;
+        // The popup must close before the modal takes focus.
+        ResultFilterButton.Flyout?.Hide();
+        var window = _resultColumnFiltersWindow = new(model, table, capture.History.Token, IsCurrent,
+            (rules, token) => capture.Owner.SetGroupedResultFilterAsync(capture.Runspace, capture.Query, rules, IsCurrent, token));
+        try { await window.ShowDialog(parent); }
+        finally
+        {
+            if (ReferenceEquals(_resultColumnFiltersWindow, window)) _resultColumnFiltersWindow = null;
+            if (ReferenceEquals(_trackedRunspace, capture.Runspace) && ResultFilterButton.IsEffectivelyVisible)
+                ResultFilterButton.Focus(NavigationMethod.Tab);
+        }
+
+        bool IsCurrent() => ReferenceEquals(_viewModel, capture.Owner) && ReferenceEquals(_trackedRunspace, capture.Runspace) &&
+            capture.Owner.CanFilterGroupedResults(capture.Runspace) && ReferenceEquals(capture.Runspace.ResultHistory, capture.History) &&
+            ReferenceEquals(capture.Runspace.CachedResultProjection, table) && ReferenceEquals(capture.Runspace.GroupedFilter, original) &&
+            ReferenceEquals(ResultsTreeGrid.Source, capture.Source) && IsActiveResultGrid(ResultsTreeGrid, capture.Runspace);
+    }
+
     private sealed record ResultFilterCapture(MainWindowViewModel Owner, RunspaceTabViewModel Runspace,
-        CancellationTokenSource History, object Source, string Query);
+        CancellationTokenSource History, object Source, string Query, int ColumnCount);
 }

@@ -238,6 +238,11 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             CloseResultFilter();
         }
+        if (_resultColumnFiltersWindow is { IsVisible: true } columnsDialog &&
+            (_viewModel is not { } owner || _trackedRunspace is not { } capture || !owner.CanFilterGroupedResults(capture)))
+        {
+            columnsDialog.Close();
+        }
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults)
             or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.AuthoredResultGroupKeys))
         {

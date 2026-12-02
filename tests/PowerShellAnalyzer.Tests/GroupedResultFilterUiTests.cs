@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -11,6 +12,131 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class GroupedResultFilterUiTests
 {
+    [AvaloniaFact]
+    public async Task ColumnsStageTypedChoicesWithCountsAndCombineWithTheExistingTextFilter()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        var runspace = Assert.Single(vm.Runspaces);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var (button, flyout, input, textApply, clear) = Controls(workspace);
+        var columnFilters = workspace.FindControl<Button>("ResultColumnFiltersButton")!;
+        runspace.CommandText = """
+            [pscustomobject]@{ Name='Harbor'; Sector='North'; Status='Ready'; Signal=1 }
+            [pscustomobject]@{ Name='Harbor text'; Sector='North'; Status='Ready'; Signal='1' }
+            [pscustomobject]@{ Name='Harbor spare'; Sector='South'; Status='Hold'; Signal=1 }
+            [pscustomobject]@{ Name='Ridge'; Sector='South'; Status='Ready'; Signal=1 }
+            [pscustomobject]@{ Name='Cliff'; Sector='North'; Status='Ready' }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        await UiTestHost.WaitForAsync(() => vm.CanFilterGroupedResults(runspace) && runspace.VisibleResultRows.Count == 5);
+        runspace.SelectedResultGrouping = "Sector";
+        var history = runspace.ResultHistory;
+        var projection = runspace.CachedResultProjection!;
+        var hierarchy = runspace.HierarchicalResultRoots.ToArray();
+        vm.SetGroupedResultColumnVisible(runspace, "Signal", false);
+
+        await OpenFilterAsync(button, flyout, input);
+        var dialog = await OpenColumnsAsync();
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        var model = Assert.IsType<ResultColumnFiltersViewModel>(dialog.DataContext);
+        await SelectColumnAsync(model, "Signal");
+        Assert.Equal(3, Assert.Single(model.VisibleValues, value => value.Kind == "number").Count);
+        Assert.Equal(1, Assert.Single(model.VisibleValues, value => value.Kind == "text").Count);
+        Assert.Equal(1, Assert.Single(model.VisibleValues, value => value.Kind == "Missing").Count);
+        var search = dialog.FindControl<TextBox>("FacetSearch")!;
+        await UiTestHost.WaitForAsync(() => search.IsEnabled && search.Bounds.Width > 0);
+        Assert.True(search.Focus());
+        dialog.KeyTextInput("text");
+        var values = dialog.FindControl<ListBox>("FacetValues")!;
+        await UiTestHost.WaitForAsync(() => values.Items.Count == 1);
+        dialog.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        dialog.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        await UiTestHost.WaitForAsync(() => values.IsKeyboardFocusWithin);
+        dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        Assert.False(Assert.Single(model.VisibleValues).IsChecked);
+        search.Text = "Missing";
+        Click(dialog.FindControl<Button>("FacetClearShown")!);
+        Assert.False(Assert.Single(model.VisibleValues).IsChecked);
+        await SelectColumnAsync(model, "Status");
+        Assert.True(Assert.Single(model.VisibleValues, value => value.Display == "Hold").IsChecked);
+        await UiTestHost.WaitForAsync(() => values.GetVisualDescendants().OfType<ListBoxItem>()
+            .Any(item => item.DataContext is ResultColumnFiltersViewModel.Choice { Display: "Hold" }));
+        var hold = values.GetVisualDescendants().OfType<ListBoxItem>()
+            .Single(item => item.DataContext is ResultColumnFiltersViewModel.Choice { Display: "Hold" });
+        Click(UiTestHost.FindRequiredDescendant<CheckBox>(hold));
+        Assert.False(Assert.Single(model.VisibleValues, value => value.Display == "Hold").IsChecked);
+        Assert.Equal(5, runspace.VisibleResultRows.Count);
+        Assert.Equal("2 columns filtered", model.ActiveLabel);
+        await SelectColumnAsync(model, "Signal");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-filter-captured-columns-560.png", shell.ContentRoot)));
+        Click(dialog.FindControl<Button>("FacetApply")!);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && runspace.VisibleResultRows.Count == 2);
+        Assert.Equal(new[] { "Harbor", "Ridge" }, runspace.VisibleResultRows.Select(row => row["Name"]));
+        Assert.Equal(2, runspace.GroupedFilter!.Columns.Count);
+        Assert.Equal("Sector", runspace.SelectedResultGrouping);
+        Assert.Same(history, runspace.ResultHistory);
+        Assert.Same(projection, runspace.CachedResultProjection);
+        Assert.Equal(hierarchy, runspace.HierarchicalResultRoots);
+        Assert.DoesNotContain("Signal", runspace.GetDisplayedGroupedResultColumns());
+
+        await OpenFilterAsync(button, flyout, input);
+        input.Text = "Harbor";
+        Click(textApply);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && runspace.VisibleResultRows.Count == 1);
+        Assert.Equal("Harbor", Assert.Single(runspace.VisibleResultRows)["Name"]);
+        Assert.Equal(2, runspace.GroupedFilter!.Columns.Count);
+        await OpenFilterAsync(button, flyout, input);
+        Click(clear);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && runspace.VisibleResultRows.Count == 5);
+        Assert.False(runspace.HasGroupedResultFilter);
+
+        async Task<ResultColumnFiltersWindow> OpenColumnsAsync()
+        {
+            Click(columnFilters);
+            await UiTestHost.WaitForAsync(() => !flyout.IsOpen && window.OwnedWindows.OfType<ResultColumnFiltersWindow>().Any());
+            return Assert.Single(window.OwnedWindows.OfType<ResultColumnFiltersWindow>());
+        }
+
+        static async Task SelectColumnAsync(ResultColumnFiltersViewModel model, string key)
+        {
+            model.SelectedColumn = Assert.Single(model.Columns, column => column.Label == key);
+            await UiTestHost.WaitForAsync(() => model.CanSelectValues && model.VisibleValues.Length > 0);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ReplacingTheCaptureRetiresAnUnappliedColumnFilter()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var (button, flyout, input, _, _) = Controls(workspace);
+        await PopulateAsync(shell, runspace);
+        await OpenFilterAsync(button, flyout, input);
+        Click(workspace.FindControl<Button>("ResultColumnFiltersButton")!);
+        await UiTestHost.WaitForAsync(() => shell.Window.OwnedWindows.OfType<ResultColumnFiltersWindow>().Any());
+        var dialog = Assert.Single(shell.Window.OwnedWindows.OfType<ResultColumnFiltersWindow>());
+        var model = Assert.IsType<ResultColumnFiltersViewModel>(dialog.DataContext);
+        model.SelectedColumn = model.Columns.Single(column => column.Label == "Status");
+        await UiTestHost.WaitForAsync(() => model.CanSelectValues && model.VisibleValues.Length == 2);
+        model.VisibleValues[0].IsChecked = false;
+        Assert.True(model.CanApply);
+
+        await PopulateAsync(shell, runspace);
+        var staleApply = dialog.FindControl<Button>("FacetApply")!;
+        staleApply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible || model.Notice.Contains("changed", StringComparison.Ordinal));
+        Assert.False(runspace.HasGroupedResultFilter);
+        Assert.Equal(3, runspace.VisibleResultRows.Count);
+        if (dialog.IsVisible) dialog.Close();
+    }
+
     [AvaloniaFact]
     public async Task FilterMatchesHiddenCellsWithoutLosingSelectionDisclosureOrUnderlyingCapture()
     {

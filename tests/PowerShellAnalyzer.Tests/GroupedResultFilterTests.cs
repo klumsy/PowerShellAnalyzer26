@@ -1,5 +1,8 @@
+using System.Collections.Frozen;
+using System.Management.Automation;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -18,6 +21,54 @@ public sealed class GroupedResultFilterTests
         var updated = Row(0, "North", "Ready");
         Assert.Empty(match.Match(table with { Rows = [updated, south] }));
         Assert.Same(north, Assert.Single(match.Match(table)));
+    }
+
+    [Fact]
+    public void FacetsUseTypedIdentityIncludeMissingAndDoNotReadDeferredProperties()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var numeric = AsOutput("North", 1);
+        var text = AsOutput("North", "1");
+        var blank = AsOutput("East", null);
+        var missing = AsOutput("East", null, hasSignal: false);
+        var deferred = AsOutput("South", null, hasSignal: false);
+        deferred.Properties.Add(new PSScriptProperty("Signal", ScriptBlock.Create("throw 'must not run'")));
+        var table = new ResultTableProjectionService().Project([numeric, text, blank, missing, deferred, AsOutput("South", 1L)]);
+        var facet = ResultColumnFacet.Read(table, "Signal", token);
+        Assert.True(facet.IsComplete);
+        Assert.Equal(5, facet.Values.Count);
+        Assert.Equal(new[] { "Blank", "Deferred", "Missing", "number", "text" },
+            facet.Values.Select(value => value.Key.Kind).Order(StringComparer.Ordinal));
+        var number = Assert.Single(facet.Values, value => value.Key.Kind == "number");
+        var stringValue = Assert.Single(facet.Values, value => value.Key.Kind == "text");
+        Assert.Equal("1", number.Display);
+        Assert.Equal("1", stringValue.Display);
+        Assert.Equal(2, number.Count);
+        var filter = GroupedResultFilter.Create("north", table, token, [new("Signal", new[] { number.Key }.ToFrozenSet())]);
+        Assert.Same(numeric, Assert.Single(filter.Match(table)).Source);
+        var changed = new ResultTableProjectionService().Project([AsOutput("North", "1")]);
+        Assert.Empty(filter.Match(changed));
+    }
+
+    [Fact]
+    public void HighCardinalityDoesNotPresentAPartialChoiceSet()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var rows = Enumerable.Range(0, ResultColumnFacet.DistinctLimit + 1)
+            .Select(index => Row(index, index.ToString(System.Globalization.CultureInfo.InvariantCulture), "Ready")).ToArray();
+        var table = new ResultTableProjection(["Name", "Status"], rows);
+        Assert.True(ResultColumnFacet.Read(table, "Status", token).IsComplete);
+        var facet = ResultColumnFacet.Read(table, "Name", token);
+        Assert.False(facet.IsComplete);
+        Assert.Empty(facet.Values);
+    }
+
+    private static PSObject AsOutput(string name, object? signal, bool hasSignal = true)
+    {
+        var row = new PSObject();
+        row.Properties.Add(new PSNoteProperty("Name", name));
+        if (hasSignal) row.Properties.Add(new PSNoteProperty("Signal", signal));
+        return row;
     }
 
     private static ResultTableRow Row(int index, string name, string status) =>

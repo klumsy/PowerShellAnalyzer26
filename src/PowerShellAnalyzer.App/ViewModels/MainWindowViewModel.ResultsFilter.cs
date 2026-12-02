@@ -12,8 +12,13 @@ public sealed partial class MainWindowViewModel
             CachedResultProjection.Rows.Count: > 0
         };
 
+    internal Task<bool> SetGroupedResultFilterAsync(RunspaceTabViewModel runspace, string text,
+        Func<bool> ownsRequest, CancellationToken cancellationToken, bool clearColumns = false) =>
+        SetGroupedResultFilterAsync(runspace, text, clearColumns ? [] : runspace.GroupedFilter?.Columns ?? [],
+            ownsRequest, cancellationToken);
+
     internal async Task<bool> SetGroupedResultFilterAsync(RunspaceTabViewModel runspace, string text,
-        Func<bool> ownsRequest, CancellationToken cancellationToken)
+        IReadOnlyList<ResultColumnPredicate> columns, Func<bool> ownsRequest, CancellationToken cancellationToken)
     {
         if (!CanFilterGroupedResults(runspace) || runspace.CachedResultProjection is not { } table || !ownsRequest())
         {
@@ -28,7 +33,8 @@ public sealed partial class MainWindowViewModel
         {
             var (filter, layout) = await Task.Run(() =>
             {
-                var next = query.Length == 0 ? null : GroupedResultFilter.Create(query, table, pending.Token);
+                var next = query.Length == 0 && columns.Count == 0 ? null :
+                    GroupedResultFilter.Create(query, table, pending.Token, columns);
                 return (next, _groupedResultLayout.Build(current with { Filter = next }, pending.Token));
             }, pending.Token);
             if (pending.IsCancellationRequested || !CanFilterGroupedResults(runspace) || !ownsRequest() ||
@@ -62,9 +68,11 @@ internal sealed class GroupedResultFilter
     private readonly string[] _terms;
     private readonly Dictionary<ResultTableRow, bool> _matched;
 
-    private GroupedResultFilter(string query, ResultTableProjection table, CancellationToken token)
+    private GroupedResultFilter(string query, ResultTableProjection table, CancellationToken token,
+        IReadOnlyList<ResultColumnPredicate> columns)
     {
         Query = query;
+        Columns = Array.AsReadOnly(columns.ToArray());
         _terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         _matched = new(table.Rows.Count);
         foreach (var row in table.Rows)
@@ -75,8 +83,10 @@ internal sealed class GroupedResultFilter
     }
 
     internal string Query { get; }
+    internal IReadOnlyList<ResultColumnPredicate> Columns { get; }
 
-    internal static GroupedResultFilter Create(string query, ResultTableProjection table, CancellationToken token) => new(query, table, token);
+    internal static GroupedResultFilter Create(string query, ResultTableProjection table, CancellationToken token,
+        IReadOnlyList<ResultColumnPredicate>? columns = null) => new(query, table, token, columns ?? []);
 
     internal IEnumerable<ResultTableRow> Match(ResultTableProjection table, CancellationToken token = default)
     {
@@ -89,5 +99,6 @@ internal sealed class GroupedResultFilter
     }
 
     private bool Includes(ResultTableRow row) =>
+        Columns.All(column => column.Includes(row)) &&
         _terms.All(term => row.Cells.Values.Any(cell => cell.Contains(term, StringComparison.OrdinalIgnoreCase)));
 }
