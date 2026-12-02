@@ -14,9 +14,10 @@ public sealed partial class PowerShellSession
     private async Task<WorkspaceModuleDefinitionLocation?> FindWorkspaceModuleDefinitionAsync(
         WorkspaceCompletionRequest request, CancellationToken cancellationToken)
     {
-        var preamble = WorkspaceModuleCompletion.MaskLocalUsingPreamble(request.Caller.Text);
+        var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(request.Caller.Text);
+        var requirements = await CaptureWorkspaceRequirementsAsync(preamble, cancellationToken).ConfigureAwait(false);
         if (WorkspaceModuleCompletion.Resolve(request, preamble?.Text ?? request.Caller.Text, preamble,
-                context: null, cancellationToken) is not { } bound)
+                context: null, cancellationToken, requirements) is not { } bound)
             return null;
 
         // Capture loaded metadata inside the gate, but do not read source files there.
@@ -44,6 +45,8 @@ public sealed partial class PowerShellSession
     private bool ConfirmNativeWorkspaceModuleCommands(CommandInvocationIntrinsics commands, WorkspaceModuleCompletion.ModuleBindings bindings,
         CancellationToken token)
     {
+        if (bindings.RequiredDirectory is { } requiredDirectory && !string.Equals(requiredDirectory, ReadRequirementDirectory(),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
         if (bindings.DependencyGraph.Count > 0 && (!HasNoModuleInvocationDefaults() ||
             !ConfirmWorkspaceModuleIdentities(bindings.DependencyGraph, token)))
             return false;
@@ -91,6 +94,26 @@ public sealed partial class PowerShellSession
             return false;
         }
     }
+
+    private Task<WorkspaceModuleCompletion.RequirementContext?> CaptureWorkspaceRequirementsAsync(WorkspaceModuleCompletion.Preamble? preamble,
+        CancellationToken token) => preamble?.Requirements is null ? Task.FromResult<WorkspaceModuleCompletion.RequirementContext?>(null) :
+        ConfirmDefinitionAsync(_ => ReadWorkspaceRequirementContext(preamble), token);
+
+    private WorkspaceModuleCompletion.RequirementContext? ReadWorkspaceRequirementContext(WorkspaceModuleCompletion.Preamble? preamble) =>
+        preamble?.Requirements is { } required ? new(required.Modules.Any(module => module.UsesCurrentDirectory) ? ReadRequirementDirectory() : null,
+            ConfirmWorkspaceRequirementsAsync) : null;
+
+    private string? ReadRequirementDirectory()
+    {
+        // The provider's current location, not the .ps1 directory or the last FileSystem location.
+        var location = _runspace.SessionStateProxy.Path.CurrentLocation;
+        return location.Provider?.ImplementingType == typeof(Microsoft.PowerShell.Commands.FileSystemProvider)
+            ? DiskSiblingSource.NormalizeLocalPath(location.ProviderPath) : null;
+    }
+
+    private async Task<bool> ConfirmWorkspaceRequirementsAsync(WorkspaceModuleCompletion.ModuleBindings bindings, CancellationToken token) =>
+        await ConfirmDefinitionAsync(commands => ConfirmNativeWorkspaceModuleCommands(commands, bindings, token) ? bindings : null,
+            token).ConfigureAwait(false) is not null;
 
     private bool HasNoModuleInvocationDefaults()
     {
@@ -140,10 +163,11 @@ public sealed partial class PowerShellSession
         LoadedCommandDefinition.Source? Loaded, string? Module);
 
     private static ModuleSignatureSelection? ReadWorkspaceModuleSignature(WorkspaceSignatureHelpRequest request,
-        string source, WorkspaceModuleCompletion.Preamble? preamble, CommandSignatureContext context, CancellationToken token)
+        string source, WorkspaceModuleCompletion.Preamble? preamble, CommandSignatureContext context, CancellationToken token,
+        WorkspaceModuleCompletion.RequirementContext? requirements)
     {
         if (WorkspaceModuleCompletion.Resolve(new(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts),
-                source, preamble, context, token) is not { } bound ||
+                source, preamble, context, token, requirements) is not { } bound ||
             DraftFunctionSignature.Read(bound.Export.Function, token, allowLiteralValidateSet: bound.Export.LiteralValues) is not { } signature)
             return null;
         var origin = bound.Export.FromDraft ? CommandSignatureSource.LocalModuleDraft : CommandSignatureSource.LocalModuleDisk;

@@ -179,7 +179,7 @@ public sealed partial class PowerShellSession
         WorkspaceSignatureHelpRequest? workspace, bool openingOnly)
     {
         var preamble = includeDraft && !openingOnly && workspace is not null
-            ? WorkspaceModuleCompletion.MaskLocalUsingPreamble(scriptText) : null;
+            ? WorkspaceModuleCompletion.MaskWorkspacePreamble(scriptText) : null;
         var source = preamble?.Text ?? scriptText;
         if (preamble is not null && !PowerShellScriptParseService.CanParseGuardedEditorSource(source))
             return null;
@@ -196,7 +196,8 @@ public sealed partial class PowerShellSession
         var sibling = context is { DraftFunction: null } && workspace is not null
             ? DotSourcedSignatureHelp.Project(workspace, context, cancellationToken) : null;
         var module = context is { DraftFunction: null } && workspace is not null && sibling is null
-            ? ReadWorkspaceModuleSignature(workspace, source, preamble, context, cancellationToken) : null;
+            ? ReadWorkspaceModuleSignature(workspace, source, preamble, context, cancellationToken,
+                await CaptureWorkspaceRequirementsAsync(preamble, cancellationToken).ConfigureAwait(false)) : null;
 
         var handoff = Stopwatch.StartNew();
         while (true)

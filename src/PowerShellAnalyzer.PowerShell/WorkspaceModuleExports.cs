@@ -22,7 +22,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     private readonly HashSet<string> _activeModules = new(Paths);
     internal HashSet<string> LoaderCommands { get; } = new(Names);
     internal bool UsesFileBaseNames { get; private set; }
-    internal IReadOnlyList<ModuleIdentity> DependencyGraph => _modules.Values.Any(module => module.Required.Length > 0)
+    internal IReadOnlyList<ModuleIdentity> GetDependencyGraph(bool scriptRequirement) => scriptRequirement || _modules.Values.Any(module => module.Required.Length > 0)
         ? _modules.Values.Select(module => module.Identity).ToArray() : [];
     private int _readCharacters;
 
@@ -90,11 +90,16 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             Paths.Equals(Path.GetFullPath(relative, workspace), path);
     }
 
-    public IReadOnlyList<Export>? Read(string workspace, string path)
-    {
-        if (ReadModule(workspace, path, depth: 0) is not { } module)
-            return null;
+    public IReadOnlyList<Export>? Read(string workspace, string path) => ReadModule(workspace, path, depth: 0) is { } module
+        ? ReadClosure(module) : null;
 
+    internal IReadOnlyList<Export>? ReadScriptRequirement(string workspace, string? currentDirectory, Requirement requirement) =>
+        ResolveRequirementPath(workspace, currentDirectory, requirement.Path) is { } path &&
+        ReadModule(workspace, path, depth: 0) is { } module && requirement.Matches(module.Identity)
+            ? ReadClosure(module) : null;
+
+    private static IReadOnlyList<Export> ReadClosure(Module module)
+    {
         var visited = new HashSet<string>(Paths);
         var exports = new List<Export>();
         Collect(module);

@@ -27,7 +27,7 @@ public sealed class PowerShellScriptParseService : IScriptParseService
     }
 
     public static string MaskWorkspaceModulePreamble(string source) =>
-        WorkspaceModuleCompletion.MaskLocalUsingPreamble(source)?.Text ?? source;
+        WorkspaceModuleCompletion.MaskWorkspacePreamble(source)?.Text ?? source;
 
     public Task<IDebugSelectionPlan?> PrepareDebugSelectionAsync(string source, string path, int offset, int length,
         CancellationToken cancellationToken = default) =>

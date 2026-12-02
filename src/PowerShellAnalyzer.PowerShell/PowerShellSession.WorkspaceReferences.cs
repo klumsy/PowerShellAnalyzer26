@@ -82,8 +82,7 @@ public sealed partial class PowerShellSession
             : null;
 
         if (await GetBufferDefinitionAsync(source.Text, offset, workspace, token).ConfigureAwait(false) is { } local)
-            return source.Text.Contains("using", StringComparison.OrdinalIgnoreCase) &&
-                PowerShellScriptParseService.MaskWorkspaceModulePreamble(source.Text) != source.Text
+            return WorkspaceModuleCompletion.MaskLocalUsingPreamble(source.Text) is not null
                 ? null : new(source, local.Name, local.NameOffset, local.ImportWitness);
         if (workspace is null)
             return null;

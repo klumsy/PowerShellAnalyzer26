@@ -4,14 +4,18 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal sealed partial class WorkspaceModuleExports
 {
-    private sealed record Requirement(string Path, Version? Exact, Version? Minimum, Version? Maximum, Guid? Guid)
+    internal sealed record Requirement(string Path, Version? Exact, Version? Minimum, Version? Maximum, Guid? Guid)
     {
+        internal bool UsesCurrentDirectory => !System.IO.Path.IsPathFullyQualified(Path);
+        internal bool IsExplicitScriptFile => Path.AsSpan().IndexOfAny('/', '\\') >= 0 &&
+            (Path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) || Path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase));
+
         internal bool Matches(ModuleIdentity module) => (Exact is null || module.Version == Exact) &&
             (Minimum is null || module.Version >= Minimum) && (Maximum is null || module.Version <= Maximum) &&
             (Guid is null || module.Guid == Guid);
     }
 
-    private static string? ResolveRequirementPath(string workspace, string directory, string value)
+    private static string? ResolveRequirementPath(string workspace, string? directory, string value)
     {
         if (value.Length is <= 0 or > 4096) return null;
         if (Path.IsPathFullyQualified(value))
@@ -21,13 +25,14 @@ internal sealed partial class WorkspaceModuleExports
                 ? path : null;
         }
 
+        if (directory is null) return null;
         var local = value.Replace('\\', '/');
         if (local.StartsWith("./", StringComparison.Ordinal)) local = local[2..];
         else if (!local.Contains('/')) return null; // Bare names can bind via PSModulePath.
         return ResolvePath(workspace, directory, local);
     }
 
-    private static Requirement[]? ReadRequirements(ExpressionAst value)
+    internal static Requirement[]? ReadRequirements(ExpressionAst value)
     {
         var result = new List<Requirement>();
         return Read(value, depth: 0) ? result.ToArray() : null;

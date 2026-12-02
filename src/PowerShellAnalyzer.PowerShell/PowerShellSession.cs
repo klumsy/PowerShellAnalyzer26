@@ -1705,7 +1705,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             ? WorkspaceModuleCompletion.MaskForCommandCompletion(scriptText, cursorIndex) : null;
         if (modulePreamble is not null)
         {
-            // The SDK must not parse a local using module directive while offering
+            // The SDK must not parse a local module directive while offering
             // passive completion. The masked text has the original editor offsets.
             scriptText = modulePreamble.Text;
         }
@@ -1754,7 +1754,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
                     baseline = WorkspaceModuleCompletion.Append(workspace, scriptText, modulePreamble, baseline,
                         HasLiveCommand, names => ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, names, cancellationToken),
-                        cancellationToken);
+                        cancellationToken, ReadWorkspaceRequirementContext(modulePreamble));
                 }
 
                 baseline = LiveModuleQualifierCompletion.CompleteIfMissing(

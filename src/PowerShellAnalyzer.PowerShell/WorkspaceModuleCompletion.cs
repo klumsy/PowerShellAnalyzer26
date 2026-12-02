@@ -14,11 +14,14 @@ internal static class WorkspaceModuleCompletion
         """^using[ \t]+module[ \t]+(?:'(?<path>\.{1,2}[/\\][a-z0-9_./\\ -]+)'|"(?<path>\.{1,2}[/\\][a-z0-9_./\\ -]+)"|(?<path>\.{1,2}[/\\][a-z0-9_./\\-]+))\s*$""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    internal sealed record Preamble(string Text, IReadOnlyList<string> Imports, int End);
+    internal sealed record Preamble(string Text, IReadOnlyList<string> Imports, int End, WorkspaceScriptModuleRequirements.Scan? Requirements = null);
+
+    internal sealed record RequirementContext(string? Directory, Func<ModuleBindings, CancellationToken, Task<bool>> ConfirmAsync);
 
     internal static Preamble? MaskForCommandCompletion(string source, int caret)
     {
-        if (MaskLocalUsingPreamble(source) is not { } preamble || caret <= preamble.End || caret > source.Length ||
+        if (MaskWorkspacePreamble(source) is not { } preamble || caret <= preamble.End || caret > source.Length ||
+            preamble.Requirements?.Directives.Any(span => caret >= span.Start && caret <= span.End) == true ||
             PowerShellScriptParseService.ParseGuardedEditorSource(preamble.Text, out var tokens, out _) is not { } script)
             return null;
 
@@ -32,6 +35,13 @@ internal static class WorkspaceModuleCompletion
                 { CommandElements: [StringConstantExpressionAst name, ..] } command &&
             DotSourcedLiteralValues.FindValueSite(preamble.Text, caret, script, tokens, command, name, []) is not null
             ? preamble : null;
+    }
+
+    internal static Preamble? MaskWorkspacePreamble(string source)
+    {
+        var preamble = MaskLocalUsingPreamble(source);
+        return WorkspaceScriptModuleRequirements.Read(preamble?.Text ?? source) is not { } requirements ? preamble :
+            new(requirements.Masked, preamble?.Imports ?? [], preamble?.End ?? -1, requirements);
     }
 
     internal static Preamble? MaskLocalUsingPreamble(string source)
@@ -66,7 +76,8 @@ internal static class WorkspaceModuleCompletion
     }
 
     public static CompletionItem[] Append(WorkspaceCompletionRequest request, string source, Preamble? preamble,
-        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, Func<ModuleBindings, bool> confirmBindings, CancellationToken token)
+        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, Func<ModuleBindings, bool> confirmBindings, CancellationToken token,
+        RequirementContext? requirements = null)
     {
         var caret = request.CaretOffset;
         if (ParseCaller(request, source, preamble, token) is not { } caller)
@@ -81,7 +92,7 @@ internal static class WorkspaceModuleCompletion
         var value = slot is null ? DotSourcedLiteralValues.FindValueSite(source, caret, caller.Script, caller.Tokens, invocation, name, baseline) : null;
         if (slot is null && value is null ||
             slot?.Kind != EditorDraftCompletion.SlotKind.CommandName && EditorDraftScope.HasUncertainParameters(invocation) ||
-            ReadImports(request, caller, invocation, preamble, token) is not { } imports || !confirmBindings(imports.NativeBindings))
+            ReadImports(request, caller, invocation, preamble, token, requirements) is not { } imports || !confirmBindings(imports.NativeBindings))
             return baseline;
 
         var commandSlot = slot?.Kind == EditorDraftCompletion.SlotKind.CommandName;
@@ -110,7 +121,7 @@ internal static class WorkspaceModuleCompletion
         if (additions.Count == 0 || !imports.Reader.IsCurrent())
             return baseline;
 
-        var witness = imports.Reader.CreateWitness();
+        var witness = CreateWitness(imports, requirements);
         return [.. baseline, .. additions.Select(item => item with { SourceDiskWitness = witness })];
 
         void Add(string text, string label, string detail, CompletionKind kind)
@@ -122,7 +133,7 @@ internal static class WorkspaceModuleCompletion
     }
 
     internal static BoundExport? Resolve(WorkspaceCompletionRequest request, string source, Preamble? preamble,
-        CommandSignatureContext? context, CancellationToken token)
+        CommandSignatureContext? context, CancellationToken token, RequirementContext? requirements = null)
     {
         if (ParseCaller(request, source, preamble, token) is not { } caller)
             return null;
@@ -134,23 +145,37 @@ internal static class WorkspaceModuleCompletion
                 Names.Equals(context.InvocationName, word.Value)), true) as CommandAst;
         if (invocation is null || GetName(invocation) is not { } name || !CommandSignatureContext.IsCommandName(name.Value) ||
             context is not null && EditorDraftScope.HasUncertainParameters(invocation) ||
-            ReadImports(request, caller, invocation, preamble, token) is not { } scope || scope.LocalNames.Contains(name.Value))
+            ReadImports(request, caller, invocation, preamble, token, requirements) is not { } scope || scope.LocalNames.Contains(name.Value))
             return null;
         var qualified = name.Value.Contains('\\');
         return scope.Exports.Where(export => Names.Equals(name.Value, qualified ? $"{export.Module}\\{export.Name}" : export.Name))
             .Take(2).ToArray() is [var match] && scope.Reader.IsCurrent()
-            ? new(name.Value, match, scope.NativeBindings, scope.Reader.CreateWitness()) : null;
+            ? new(name.Value, match, scope.NativeBindings, CreateWitness(scope, requirements)) : null;
     }
 
     internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
-        IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph);
+        IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph, string? RequiredDirectory);
+
+    private static IDefinitionDiskWitness CreateWitness(ImportScope scope, RequirementContext? context)
+    {
+        var files = scope.Reader.CreateWitness();
+        return scope.HasScriptRequirement && context is not null ? new RequirementWitness(files, scope.NativeBindings, context.ConfirmAsync) : files;
+    }
+
+    private sealed record RequirementWitness(IDefinitionDiskWitness Files, ModuleBindings Bindings,
+        Func<ModuleBindings, CancellationToken, Task<bool>> ConfirmAsync) : IDefinitionDiskWitness
+    {
+        public async Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
+            await Files.IsCurrentAsync(cancellationToken).ConfigureAwait(false) &&
+            await ConfirmAsync(Bindings, cancellationToken).ConfigureAwait(false);
+    }
 
     internal sealed record BoundExport(string InvocationName, WorkspaceModuleExports.Export Export,
         ModuleBindings NativeBindings, IDefinitionDiskWitness Witness);
 
     private sealed record Caller(string Workspace, string Path, ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
     private sealed record ImportScope(WorkspaceModuleExports Reader, IReadOnlyList<WorkspaceModuleExports.Export> Exports,
-        IReadOnlySet<string> LocalNames, ModuleBindings NativeBindings);
+        IReadOnlySet<string> LocalNames, ModuleBindings NativeBindings, bool HasScriptRequirement);
 
     private static Caller? ParseCaller(WorkspaceCompletionRequest request, string source, Preamble? preamble, CancellationToken token)
     {
@@ -176,7 +201,7 @@ internal static class WorkspaceModuleCompletion
             name.Value == name.Extent.Text && IsCommandSpelling(name.Value) ? name : null;
 
     private static ImportScope? ReadImports(WorkspaceCompletionRequest request, Caller caller, CommandAst invocation,
-        Preamble? preamble, CancellationToken token)
+        Preamble? preamble, CancellationToken token, RequirementContext? context)
     {
         var (workspace, callerPath, script, tokens, errors) = caller;
         if (invocation is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst active } ||
@@ -193,6 +218,11 @@ internal static class WorkspaceModuleCompletion
         var imports = new List<string>();
         var importers = new HashSet<string>(Names);
         var localNames = new HashSet<string>(Names);
+        var required = preamble?.Requirements?.Modules ?? [];
+        var hasRequirements = required.Length > 0;
+        if (hasRequirements && (context is null || !VerifyRequirementScope(body.Scope))) return null;
+        var requiredDirectory = required.Any(module => module.UsesCurrentDirectory) ? context?.Directory : null;
+        if (requiredDirectory is null && required.Any(module => module.UsesCurrentDirectory)) return null;
         foreach (var relative in ReferenceEquals(body.Scope, script) ? preamble?.Imports ?? [] : [])
         {
             if (!TryAddImport(relative)) return null;
@@ -211,22 +241,62 @@ internal static class WorkspaceModuleCompletion
         }
         if (!ScanBlock(body.Block, active, allowImport: body.Block.Unnamed || phase != TokenKind.Process,
                 repeat: !body.Block.Unnamed && phase == TokenKind.Process) ||
-            imports.Count == 0 || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
+            imports.Count == 0 && !hasRequirements || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
             return null;
 
         var reader = new WorkspaceModuleExports(request, token);
         var exports = new List<WorkspaceModuleExports.Export>();
+        foreach (var requirement in required)
+        {
+            if (reader.ReadScriptRequirement(workspace, requiredDirectory, requirement) is not { } members) return null;
+            exports.AddRange(members);
+        }
         foreach (var path in imports.Distinct(OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal))
         {
             if (reader.Read(workspace, path) is not { } members) return null;
             exports.AddRange(members);
         }
         if (reader.LoaderCommands.Any(localNames.Contains)) return null;
-        var graph = reader.DependencyGraph;
+        var graph = reader.GetDependencyGraph(hasRequirements);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
-        return new(reader, exports.Distinct().ToArray(), localNames, new(importers.ToArray(), reader.UsesFileBaseNames, graph));
+        return new(reader, exports.Distinct().ToArray(), localNames,
+            new(importers.ToArray(), reader.UsesFileBaseNames, graph, requiredDirectory), hasRequirements);
+
+        bool VerifyRequirementScope(ScriptBlockAst scope)
+        {
+            // #requires is enforced before the script runs. For a nested call, a caller that can
+            // mutate command bindings before entry is not evidence of the original import.
+            for (var current = scope; !ReferenceEquals(current, script);)
+            {
+                if (current.Parent is not FunctionDefinitionAst { Parent: NamedBlockAst { Unnamed: true,
+                    Traps: null or { Count: 0 }, Parent: ScriptBlockAst enclosing } block } function) return false;
+                var reached = false;
+                var invoked = false;
+                foreach (var statement in block.Statements)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (ReferenceEquals(statement, function)) reached = true;
+                    if (WorkspaceModuleExports.IsLiteralInitializer(statement)) continue;
+                    if (statement is FunctionDefinitionAst declaration && CommandSignatureContext.IsDeclarationIn(block, declaration,
+                            CommandSignatureContext.GetFunctionNameToken(declaration, tokens), tokens, errors, block.Extent.EndOffset, allowFilter: true))
+                    {
+                        if (!localNames.Add(declaration.Name)) return false;
+                        continue;
+                    }
+                    if (reached && !invoked && WorkspaceModuleExports.GetDirectCommand(statement) is
+                        { InvocationOperator: TokenKind.Unknown, CommandElements: [_] } call && Names.Equals(call.GetCommandName(), function.Name))
+                    {
+                        invoked = true;
+                        continue;
+                    }
+                    return false;
+                }
+                current = enclosing;
+            }
+            return true;
+        }
 
         bool ScanBlock(NamedBlockAst? block, PipelineAst? call, bool allowImport, bool repeat = false)
         {
@@ -278,6 +348,7 @@ internal static class WorkspaceModuleCompletion
 
     internal static bool MightImportWorkspaceModule(string source) =>
         source.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
+        source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && source.Contains("-Modules", StringComparison.OrdinalIgnoreCase) ||
         source.Contains("using", StringComparison.OrdinalIgnoreCase) &&
         (source.Contains(".psm1", StringComparison.OrdinalIgnoreCase) || source.Contains(".psd1", StringComparison.OrdinalIgnoreCase));
 
