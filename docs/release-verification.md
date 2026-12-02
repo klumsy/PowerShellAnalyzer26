@@ -20,6 +20,8 @@ powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirec
 
 To check a release ZIP instead, extract the entire trusted archive and point `-PublishDirectory` at the folder containing `PowerShellAnalyzer.App.exe`. The probe uses built-in Windows PowerShell for UI Automation, but the command runs inside the app's **embedded** PowerShell.
 
+On a Windows 11 ARM64 development VM, the same command with `-AllowArm64Host` checks the x64 package under Windows emulation. The report labels this separately from the Windows x64 runner and verifies the executable's PE architecture before launching it. This does not replace the x64 release gate.
+
 The probe opens one workbench using a temporary working directory and an absolute `PSA_PROFILE_ROOT`. It does not load the operator's saved workspace or use installed PowerShell modules in place of the packaged modules. The separate test profile is removed when the run finishes.
 
 For release packaging, RID-specific self-contained `dotnet publish` stages the SDK's platform-specific module manifests in `Modules`. The release ZIP script uses that same publish output.

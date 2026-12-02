@@ -3,14 +3,16 @@
 param(
     [Parameter(Mandatory)] [string] $PublishDirectory,
     [Parameter(Mandatory)] [string] $ReportDirectory,
-    [ValidateRange(5, 120)] [int] $TimeoutSeconds = 45
+    [ValidateRange(5, 120)] [int] $TimeoutSeconds = 45,
+    [switch] $AllowArm64Host
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$osArchitecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
-    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
-    throw 'Native package smoke requires a Windows x64 host.'
+    ($osArchitecture -ne 'X64' -and -not ($AllowArm64Host -and $osArchitecture -eq 'Arm64'))) {
+    throw 'Use Windows x64 for release verification. Use -AllowArm64Host only to check x64 emulation on Windows ARM64.'
 }
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::UserInteractive) {
     throw 'Run this check with Windows PowerShell (powershell.exe) in an interactive desktop session.'
@@ -23,7 +25,8 @@ $report = [ordered]@{
     Status = 'Failed'
     Stage = 'Check package'
     Windows = [Environment]::OSVersion.VersionString
-    Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    Architecture = $osArchitecture
+    ExecutionMode = if ($osArchitecture -eq 'Arm64') { 'Windows x64 emulation' } else { 'Windows x64' }
     StartedUtc = [DateTime]::UtcNow.ToString('o')
 }
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa-win-smoke-' + [Guid]::NewGuid().ToString('N'))
@@ -34,6 +37,21 @@ $app = $null
 function New-IdCondition([string] $Id) {
     [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+}
+
+function Assert-X64Executable([string] $Path) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Invalid DOS executable header.' }
+        $reader.BaseStream.Position = 0x3C
+        $offset = $reader.ReadInt32()
+        if ($offset -lt 0x40 -or $offset -gt $reader.BaseStream.Length - 6) { throw 'Invalid PE offset.' }
+        $reader.BaseStream.Position = $offset
+        if ($reader.ReadUInt32() -ne 0x00004550 -or $reader.ReadUInt16() -ne 0x8664) {
+            throw 'The test requires the Windows x64 package executable.'
+        }
+    }
+    finally { $reader.Dispose() }
 }
 
 function Find-Element([System.Windows.Automation.AutomationElement] $Root, [string] $Id) {
@@ -71,6 +89,8 @@ try {
             throw "The published package is missing $file."
         }
     }
+    Assert-X64Executable $exe
+    $report['ExecutableArchitecture'] = 'X64'
     $report['ExecutableSha256'] = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
@@ -87,6 +107,8 @@ try {
         RedirectStandardError = Join-Path $results 'app-stderr.log'
     }
     $app = Start-Process @processOptions
+    # Windows PowerShell's Start-Process result needs a live handle before it can report an exit code.
+    if ($app.Handle -eq [IntPtr]::Zero) { throw 'Could not retain a handle to the workbench process.' }
 
     $window = Wait-ForDesktop 'Find the native workbench window' {
         if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq 'PowerShell Analyzer 2026') {
@@ -123,10 +145,23 @@ try {
         }
     }
     $report['ConsoleOutput'] = $result
-    $report.Stage = 'Close the workbench'
-    if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
-        throw 'The native workbench did not exit cleanly.'
+    $null = Wait-ForDesktop 'Wait for the runspace to become idle' {
+        $element = Find-Element $window 'PsaConsoleRun'
+        if ($element -and $element.Current.IsEnabled) { $element }
     }
+
+    $report.Stage = 'Request native window close'
+    $app.Refresh()
+    $report['CloseRequested'] = $app.CloseMainWindow()
+    if (-not $report['CloseRequested']) {
+        throw 'Windows did not accept a close request for the workbench main window.'
+    }
+    $report.Stage = 'Wait for normal process exit'
+    if (-not $app.WaitForExit(15000)) {
+        throw 'The workbench did not exit within 15 seconds after the close request.'
+    }
+    $report['ExitCode'] = $app.ExitCode
+    if ($report['ExitCode'] -ne 0) { throw "The workbench exited with code $($report['ExitCode'])." }
     $report.Status = 'Passed'
     $report.Stage = 'Complete'
     Write-Host "Native Windows package passed: $result"

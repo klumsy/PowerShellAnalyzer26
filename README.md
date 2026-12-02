@@ -10,7 +10,7 @@ The original design brought the object pipeline into the REPL (read, evaluate, p
 
 PowerShell Analyzer was an early fixture in the community's discussion of what a PowerShell IDE could be. Scott Hanselman was writing about it by June 2006, PowerShell architect Jeffrey Snover highlighted our feature walkthrough in January 2007, and the PowerShell Team included Analyzer in its first-six-months ecosystem roundup. [Hanselman, June 2006](https://www.hanselman.com/blog/free-powershell-ide) · [PowerShell Team, January 2007](https://devblogs.microsoft.com/powershell/powershell-analyzer-the-video/) · [PowerShell's first six months](https://devblogs.microsoft.com/powershell/powershell-hits-a-million-downloads-in-the-first-six-months/)
 
-The original was a Windows Forms application from the .NET Framework 2.0 era. It hosted Windows PowerShell through `System.Management.Automation` and used commercial Actipro and Infragistics controls for editing and data views. The 2026 edition rebuilds that workflow on **.NET 11, PowerShell 7.7, and Avalonia 12**. It targets desktop Windows, macOS, and Linux. The current desktop smoke test was performed on Apple Silicon macOS.
+The original was a Windows Forms application from the .NET Framework 2.0 era. It hosted Windows PowerShell through `System.Management.Automation` and used commercial Actipro and Infragistics controls for editing and data views. The 2026 edition rebuilds that workflow on **.NET 11, PowerShell 7.7, and Avalonia 12**. It targets desktop Windows, macOS, and Linux. Desktop smoke checks include Apple Silicon macOS and the x64 package on Windows 11 ARM64 under emulation. See the [Windows release verification guide](docs/release-verification.md) for the separate x64 release gate.
 
 ## What you can do with it
 
@@ -104,7 +104,7 @@ dotnet build PowerShellAnalyzer26.sln --no-restore
 dotnet run --project src/PowerShellAnalyzer.App --no-build
 ```
 
-For the full suite, install [PowerShell 7.7](https://github.com/PowerShell/PowerShell/releases/tag/v7.7.0), put `pwsh` on `PATH`, and run:
+For the full suite, install [PowerShell 7.7](https://github.com/PowerShell/PowerShell/releases/tag/v7.7.0) and put it ahead of any older `pwsh` on `PATH`. The cross-process debugger tests launch that executable rather than the embedded SDK. Then run:
 
 ```sh
 pwsh --version
