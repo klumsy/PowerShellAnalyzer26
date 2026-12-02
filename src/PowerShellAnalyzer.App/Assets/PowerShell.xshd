@@ -11,25 +11,52 @@
   <Color name="Operator" foreground="#C586C0" />
   <Color name="Attribute" foreground="#D7BA7D" />
   <Color name="Boolean" foreground="#4FC1FF" fontWeight="bold" />
-  <Color name="Region" foreground="#808080" />
+  <Color name="Region" foreground="#8CBF79" />
+  <Color name="Code" foreground="#D8E4F5" />
 
   <RuleSet ignoreCase="true">
+    <Import ruleSet="CodeRules" />
+  </RuleSet>
+
+  <RuleSet name="ExpandableText" ignoreCase="true">
+    <Span begin="`" end=".|$" />
+    <Span begin="&quot;&quot;" end="(?=.)|$" />
+    <Span color="Code" ruleSet="InterpolationCode" multiline="true">
+      <Begin color="Operator">\$\(</Begin>
+      <End color="Operator">\)</End>
+    </Span>
+    <Import ruleSet="VariableRules" />
+  </RuleSet>
+
+  <RuleSet name="InterpolationCode" ignoreCase="true">
+    <!-- Only interpolation needs an expression stack. Regular code stays line-oriented. -->
+    <Span begin="\(" end="\)" ruleSet="InterpolationCode" multiline="true" />
+    <Import ruleSet="CodeRules" />
+  </RuleSet>
+
+  <RuleSet name="VariableRules" ignoreCase="true">
+    <Span color="Variable" begin="\$\{" end="\}" multiline="true">
+      <RuleSet>
+        <Span begin="`" end=".|$" />
+      </RuleSet>
+    </Span>
+    <Rule color="Boolean">\$(?:true|false|null)(?![\w:])</Rule>
+    <Rule color="Variable">\$(?:[\w][\w:]*|[?$^])</Rule>
+  </RuleSet>
+
+  <RuleSet name="CodeRules" ignoreCase="true">
+    <Span color="Comment" begin="&lt;#" end="#&gt;" multiline="true" />
+    <Span color="Region" begin="^\s*#(?:end)?region\b" end="\n" />
     <Span color="Comment" begin="#" end="\n" />
-    <Span color="String" begin="@'" end="'@" multiline="true" />
-    <Span color="String" begin="@&quot;" end="&quot;@" multiline="true" />
-    <Span color="String" begin="'" end="'" multiline="true" />
-    <Span color="String" begin="&quot;" end="&quot;" multiline="true" />
-
-    <Keywords color="Region">
-      <Word>#region</Word>
-      <Word>#endregion</Word>
-    </Keywords>
-
-    <Keywords color="Boolean">
-      <Word>$true</Word>
-      <Word>$false</Word>
-      <Word>$null</Word>
-    </Keywords>
+    <Span begin="`" end=".|$" />
+    <Span color="String" begin="@'[ \t]*$" end="^'@" multiline="true" />
+    <Span color="String" begin="@&quot;[ \t]*$" end="^&quot;@" ruleSet="ExpandableText" multiline="true" />
+    <Span color="String" begin="'" end="'(?!')" multiline="true">
+      <RuleSet>
+        <Span begin="''" end="(?=.)|$" />
+      </RuleSet>
+    </Span>
+    <Span color="String" begin="&quot;" end="&quot;(?!&quot;)" ruleSet="ExpandableText" multiline="true" />
 
     <Keywords color="Keyword">
       <Word>begin</Word>
@@ -111,7 +138,7 @@
       <Word>-split</Word>
     </Keywords>
 
-    <Rule color="Variable">\$[A-Za-z_][A-Za-z0-9_:]*</Rule>
+    <Import ruleSet="VariableRules" />
     <Rule color="Attribute">\[[A-Za-z_][A-Za-z0-9_.]*\]</Rule>
     <Rule color="Type">\[[A-Za-z_][A-Za-z0-9_.`\[\], ]*\]</Rule>
     <Rule color="Number">\b\d+(\.\d+)?\b</Rule>

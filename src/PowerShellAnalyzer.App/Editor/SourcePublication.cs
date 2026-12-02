@@ -21,7 +21,7 @@ internal static class SourcePublisher
         new("", "243247"), new("Comment", "426746"), new("Keyword", "233D9B", true),
         new("Command", "714007"), new("String", "A12D26"), new("Number", "0B685B"),
         new("Variable", "1E4F83"), new("Type", "00646A"), new("Operator", "763B85"),
-        new("Attribute", "79521F"), new("Boolean", "233D9B", true), new("Region", "52627C")
+        new("Attribute", "79521F"), new("Boolean", "233D9B", true), new("Region", "52627C"), new("Code", "243247")
     ];
 
     internal sealed record PaletteEntry(string Name, string Hex, bool Bold = false);
