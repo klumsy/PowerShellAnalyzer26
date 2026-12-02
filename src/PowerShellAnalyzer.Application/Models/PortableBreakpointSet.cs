@@ -19,7 +19,8 @@ public sealed record PortableBreakpointEntry(BreakpointKind Kind, string? Relati
         !segment.Any(ch => char.IsControl(ch) || ch is '\\' or ':' or '*' or '?' or '"' or '<' or '>' or '|'));
 }
 
-public sealed record BreakpointSetExportTarget(BreakpointInfo Expected, string? SavedText, string? SavedHash);
+public sealed record BreakpointSetExportTarget(BreakpointInfo Expected, string? SavedText, string? SavedHash,
+    bool IsExactStatement = false);
 public sealed record BreakpointSetExport(IReadOnlyList<PortableBreakpointEntry> Entries, int Skipped);
 public sealed record BreakpointSetReviewRow(PortableBreakpointEntry Entry, string? Reason);
 public sealed record ImportedBreakpoint(BreakpointInfo Point, string? SavedText);

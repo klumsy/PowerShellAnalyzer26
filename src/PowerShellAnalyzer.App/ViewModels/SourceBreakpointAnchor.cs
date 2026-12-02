@@ -48,6 +48,8 @@ internal sealed class SourceBreakpointAnchor
     private int _offset;
     private string _statement;
     private bool _requiresExplicitRebind;
+    private string? _exactSource;
+    private int _exactLine;
 
     private SourceBreakpointAnchor(int offset, int line, string statement)
     {
@@ -57,6 +59,9 @@ internal sealed class SourceBreakpointAnchor
     }
 
     public int? Line { get; private set; }
+    public int Column { get; private init; }
+    public int MarkerLength { get; private init; }
+    public bool IsExactStatement => Column > 0;
 
     public static SourceBreakpointAnchor UnboundAfterReload()
     {
@@ -65,7 +70,7 @@ internal sealed class SourceBreakpointAnchor
         return anchor;
     }
 
-    public static SourceBreakpointAnchor? Create(string text, int line)
+    public static SourceBreakpointAnchor? Create(string text, int line, int column = 0, int markerLength = 0)
     {
         foreach (var candidate in EnumerateLines(text))
         {
@@ -75,6 +80,21 @@ internal sealed class SourceBreakpointAnchor
             }
 
             var content = text.AsSpan(candidate.Start, candidate.End - candidate.Start);
+            if (column > 0)
+            {
+                if (column > content.Length || char.IsWhiteSpace(content[column - 1])) return null;
+                var remaining = content[(column - 1)..];
+                if (markerLength == 0)
+                {
+                    markerLength = remaining.IndexOfAny(" \t;|(){}".AsSpan());
+                    if (markerLength < 0) markerLength = remaining.Length;
+                }
+                return new(candidate.Start + column - 1, line, string.Empty)
+                {
+                    _exactSource = text, _exactLine = line, Column = column,
+                    MarkerLength = Math.Clamp(markerLength, 1, Math.Min(32, remaining.Length))
+                };
+            }
             var statement = content.Trim();
             return statement.IsEmpty ? null : new(candidate.Start + content.Length - content.TrimStart().Length,
                 line, statement.ToString());
@@ -84,6 +104,12 @@ internal sealed class SourceBreakpointAnchor
 
     public void Apply(string oldText, string newText, SourceTextEdit edit)
     {
+        if (IsExactStatement)
+        {
+            // Only the reviewed buffer can arm this exact native position. Undo can restore it.
+            Line = !_requiresExplicitRebind && newText == _exactSource ? _exactLine : null;
+            return;
+        }
         if (_requiresExplicitRebind)
         {
             return;

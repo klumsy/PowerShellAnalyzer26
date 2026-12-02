@@ -13,13 +13,23 @@ public partial class MainWindow
 
     private void OnSourceLineBreakpointActionsClick(object? sender, RoutedEventArgs e) => ShowLineBreakpointActions();
 
+    private void OnStatementBreakpointClick(object? sender, RoutedEventArgs e) => ShowStatementBreakpointAtCaret();
+
+    private bool ShowStatementBreakpointAtCaret()
+    {
+        if (DocumentArea.GetActiveEditorView() is not { } editor) return false;
+        _ = editor.ShowStatementBreakpointAtCaretAsync();
+        return true;
+    }
+
     internal async Task ShowSourceLineRuleEditorAsync(MainWindowViewModel owner, MainWindowViewModel.SourceLineBreakpointTarget target,
         bool isTracepoint, BreakpointInfo? expected)
     {
         if (_sourceLineRuleEditor is not null || !IsVisible || !ReferenceEquals(DataContext, owner) ||
             !owner.IsCurrentSourceLineBreakpointTarget(target)) return;
 
-        var location = $"{target.Document.Title}:{target.Line}" + (expected is { Column: > 0 } ? $":{expected.Column}" : string.Empty);
+        var column = target.Statement?.Column ?? expected?.Column ?? 0;
+        var location = $"{target.Document.Title}:{target.Line}" + (column > 0 ? $":{column}" : string.Empty);
         var path = target.Document.SourcePath;
         Window dialog = isTracepoint
             ? new TracepointWindow(target.Runspace.Name, location, path, expected?.Tracepoint,

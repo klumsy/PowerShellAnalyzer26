@@ -35,7 +35,7 @@ public sealed partial class PowerShellSession
                     {
                         var definition = row.Definition!;
                         var point = definition.Kind == BreakpointKind.Line
-                            ? RestoreWorkspaceLineBreakpoint(definition, definition.Line)
+                            ? RestoreWorkspaceLineBreakpoint(definition, definition.Column == 0 ? definition.Line : null)
                             : RestoreWorkspaceNamedBreakpoint(definition, null);
                         imported.Add(new(point, row.Source?.Snapshot.Text));
                     }
@@ -63,7 +63,8 @@ public sealed partial class PowerShellSession
             var point = target.Expected;
             if (_runspace.Debugger.GetBreakpoint(point.Id) is not { } native ||
                 ToBreakpointInfo(native) != (point with { HitCount = native.HitCount })) return null;
-            if (!point.IsWorkspaceOwned || point.HasCustomAction || point.IsBindingSuppressed) continue;
+            if (!point.IsWorkspaceOwned || point.HasCustomAction ||
+                point.IsBindingSuppressed && !(point.Column > 0 && target.IsExactStatement && target.SavedText is not null)) continue;
 
             string? relative = null;
             string? hash = null;
@@ -104,7 +105,7 @@ public sealed partial class PowerShellSession
                     return Skip("Saved file is missing, linked, unreadable, or too large.");
                 if (!string.Equals(saved.Hash, entry.SourceHash, StringComparison.OrdinalIgnoreCase))
                     return Skip("Saved source differs from the exported file.");
-                if (entry.Kind == BreakpointKind.Line && !saved.HasSourceLine(entry.Line))
+                if (entry.Kind == BreakpointKind.Line && !saved.HasSourceLine(entry.Line, entry.Column))
                     return Skip("The saved line does not contain source.");
                 source = saved;
             }
@@ -168,10 +169,11 @@ public sealed partial class PowerShellSession
         public string Path => path;
         public DiskSiblingSource.Snapshot Snapshot => snapshot;
         public string Hash { get; } = PortableBreakpointEntry.Fingerprint(snapshot.Text);
-        public bool HasSourceLine(int line)
+        public bool HasSourceLine(int line, int column)
         {
             _lines ??= snapshot.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
-            return line > 0 && line <= _lines.Length && !string.IsNullOrWhiteSpace(_lines[line - 1]);
+            return line > 0 && line <= _lines.Length && !string.IsNullOrWhiteSpace(_lines[line - 1]) &&
+                (column == 0 || column > 0 && column <= _lines[line - 1].Length && !char.IsWhiteSpace(_lines[line - 1][column - 1]));
         }
     }
 }

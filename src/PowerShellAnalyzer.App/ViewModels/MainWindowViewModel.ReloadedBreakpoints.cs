@@ -17,7 +17,7 @@ public sealed partial class MainWindowViewModel
 
         var owners = Runspaces.Select(runspace => new ReloadBreakpointOwner(runspace,
                 runspace.Session.GetBreakpointSnapshot().Where(point => point is
-                    { Kind: BreakpointKind.Line, IsWorkspaceOwned: true, IsBindingSuppressed: false } &&
+                    { Kind: BreakpointKind.Line, Column: 0, IsWorkspaceOwned: true, IsBindingSuppressed: false } &&
                     (PathsEqual(point.Path, path) || runspace.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) &&
                         ReferenceEquals(tracked.Document, document)))
                     .Select(point => new LineBreakpointTarget(point.Id,
@@ -142,29 +142,37 @@ public sealed partial class MainWindowViewModel
             await ReportAsync("Open the breakpoint's saved script and place the caret on its new line.");
             return;
         }
-        var (line, text, revision) = (document.CaretLine, document.Text, document.TextRevision);
-        var anchor = SourceBreakpointAnchor.Create(text, line);
-        if (anchor is null || runspace.Breakpoints.Any(row => row.Id != breakpoint.Id && row.Kind == BreakpointKind.Line &&
-            !row.IsUnbound && row.Line == line && row.IsTracepoint == breakpoint.IsTracepoint && PathsEqual(row.Path, path)))
-        {
-            await ReportAsync("Choose a nonblank line without another rule of this kind.");
-            return;
-        }
+        var (line, text, revision, caret) = (document.CaretLine, document.Text, document.TextRevision, document.CaretOffset);
 
         runspace.IsUpdatingReloadedBreakpoints = true;
         ToggleBreakpointCommand.NotifyCanExecuteChanged();
         try
         {
+            var isExact = breakpoint.Column > 0;
+            var position = isExact ? await runspace.Session.ResolveStatementBreakpointAsync(text, line, caret) : null;
+            var column = position?.Column ?? 0;
+            if (isExact && position is null ||
+                SourceBreakpointAnchor.Create(text, line, column, position?.MarkerLength ?? 0) is not { } anchor ||
+                runspace.Breakpoints.Any(row => row.Id != breakpoint.Id && row.Kind == BreakpointKind.Line &&
+                    !row.IsUnbound && row.Line == line && row.Column == column && row.IsTracepoint == breakpoint.IsTracepoint &&
+                    PathsEqual(row.Path, path)))
+            {
+                await ReportAsync(isExact ? "Choose an executable statement without another rule of this kind."
+                    : "Choose a nonblank line without another rule of this kind.");
+                return;
+            }
             var diskText = await _workspaceFileService.ReadAllTextAsync(path);
             if (diskText != text || !IsOpenDocument(document) || document.IsDirty || document.Text != text ||
                 !PathsEqual(document.SourcePath, path) || !Runspaces.Contains(runspace) ||
-                !runspace.Breakpoints.Contains(breakpoint) || !breakpoint.CanRebindSource)
+                !runspace.Breakpoints.Contains(breakpoint) || !breakpoint.CanRebindSource ||
+                isExact && (!ReferenceEquals(SelectedDocument, document) || document.CaretOffset != caret))
             {
                 await ReportAsync("Source changed. Revert to Saved or save the document before rebinding.");
                 return;
             }
 
-            if (!await runspace.Session.TryRebindWorkspaceLineBreakpointAsync(breakpoint.Id, path, line, context))
+            if (!await runspace.Session.TryRebindWorkspaceLineBreakpointAsync(breakpoint.Id, path, line, context,
+                    column: position?.Column))
             {
                 await ReportAsync("The breakpoint or runspace changed during source verification. Try rebinding again while idle.");
                 return;
@@ -179,7 +187,8 @@ public sealed partial class MainWindowViewModel
                 document.LastSavedText == text && breakpoint.Column == 0
                 ? new SavedSourceBreakpointWitness(path, SavedSourceBreakpointWitness.Hash(text), line) : null;
             runspace.SourceBreakpointAnchors[breakpoint.Id] = new(target, anchor, witness);
-            await ReportAsync($"Rebound breakpoint to {System.IO.Path.GetFileName(path)}:{line}.");
+            await ReportAsync($"Rebound breakpoint to {System.IO.Path.GetFileName(path)}:{line}" +
+                (column > 0 ? $":{column}." : "."));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
         {

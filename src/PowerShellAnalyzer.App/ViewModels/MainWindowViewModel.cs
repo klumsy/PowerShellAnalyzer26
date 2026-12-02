@@ -1114,7 +1114,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (SelectedDocument is not { } document ||
             CaptureSourceLineBreakpointTarget(document, requestedLine ?? Math.Max(document.CaretLine, 1)) is not { } target) return;
 
-        var stops = GetSourceLineBreakpoints(target.Runspace, document, target.Line).Where(point => !point.IsTracepoint).ToArray();
+        var stops = GetSourceLineBreakpoints(target.Runspace, document, target.Line)
+            .Where(point => point.Column == 0 && !point.IsTracepoint).ToArray();
         var error = stops switch
         {
             [] => await AddSourceLineBreakpointAsync(target, new()).ConfigureAwait(false),

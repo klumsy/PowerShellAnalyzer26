@@ -31,19 +31,20 @@ public sealed partial class PowerShellSession
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(line);
         ArgumentNullException.ThrowIfNull(rule);
+        ArgumentOutOfRangeException.ThrowIfNegative(rule.Column);
         var pendingSourceRelocations = displaced?.ToArray() ?? [];
         return TryEditBreakpointAsync<BreakpointInfo?>(() =>
         {
             if (_runspace.Debugger.GetBreakpoints().OfType<LineBreakpoint>().Any(point =>
-                point.Line == line && SameBreakpointPath(sourcePath, point.Script) &&
+                point.Line == line && point.Column == rule.Column && SameBreakpointPath(sourcePath, point.Script) &&
                 (GetTracepointRegistration(point) is not null) == (rule.Tracepoint is not null) &&
                 !IsDisplaced(point))) return null;
 
             // Validate and install the final native action inside one admission. There is no unconditional intermediate point.
             var condition = string.IsNullOrWhiteSpace(rule.Condition) ? null : rule.Condition.Trim();
-            var definition = new SavedWorkspaceBreakpoint(Name, BreakpointKind.Line, sourcePath, line, 0, true,
+            var definition = new SavedWorkspaceBreakpoint(Name, BreakpointKind.Line, sourcePath, line, rule.Column, true,
                 Condition: condition, Tracepoint: rule.Tracepoint, HitFilter: rule.HitFilter);
-            return RestoreWorkspaceLineBreakpoint(definition, deferBinding ? null : line);
+            return RestoreWorkspaceLineBreakpoint(definition, deferBinding || rule.Column > 0 ? null : line);
 
             // A moved editor anchor may still be bound at an earlier position until the next file launch.
             bool IsDisplaced(LineBreakpoint point) => GetWorkspaceBreakpointState(point) is not null &&

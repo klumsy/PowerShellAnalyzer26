@@ -217,6 +217,22 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
     public ObservableCollection<int> BreakpointLines { get; } = [];
 
+    internal sealed record StatementBreakpointMark(int Line, int Column, int Length, bool Enabled, bool IsTracepoint);
+    private IReadOnlyList<StatementBreakpointMark> _statementBreakpointMarks = [];
+    private IReadOnlyList<int> _lineWideBreakpointTints = [];
+
+    internal IReadOnlyList<StatementBreakpointMark> StatementBreakpointMarks
+    {
+        get => _statementBreakpointMarks;
+        set => SetProperty(ref _statementBreakpointMarks, value);
+    }
+
+    internal IReadOnlyList<int> LineWideBreakpointTints
+    {
+        get => _lineWideBreakpointTints;
+        set => SetProperty(ref _lineWideBreakpointTints, value);
+    }
+
     private IReadOnlyList<int> _disabledBreakpointLines = [];
 
     public IReadOnlyList<int> DisabledBreakpointLines

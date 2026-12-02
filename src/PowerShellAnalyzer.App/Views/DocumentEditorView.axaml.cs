@@ -257,7 +257,8 @@ public partial class DocumentEditorView : UserControl
         }
 
         if (e.PropertyName is nameof(DocumentTabViewModel.DisabledBreakpointLines) or nameof(DocumentTabViewModel.PendingBreakpointLines)
-            or nameof(DocumentTabViewModel.TracepointLines) or nameof(DocumentTabViewModel.MixedBreakpointLines))
+            or nameof(DocumentTabViewModel.TracepointLines) or nameof(DocumentTabViewModel.MixedBreakpointLines)
+            or nameof(DocumentTabViewModel.StatementBreakpointMarks) or nameof(DocumentTabViewModel.LineWideBreakpointTints))
         {
             InvalidateEditorMarkers();
             return;
@@ -1522,6 +1523,9 @@ public partial class DocumentEditorView : UserControl
         private static readonly IBrush TracepointBrush = new SolidColorBrush(Color.Parse("#2058BEB9"));
         private static readonly IBrush ParseIssueBrush = new SolidColorBrush(Color.Parse("#332B1B05"));
         private static readonly IBrush CurrentExecutionBrush = new SolidColorBrush(Color.Parse("#2247B36B"));
+        private static readonly IBrush StatementStopBrush = new SolidColorBrush(Color.Parse("#804B52"));
+        private static readonly IBrush StatementTraceBrush = new SolidColorBrush(Color.Parse("#3C7773"));
+        private static readonly IBrush DisabledStatementBrush = new SolidColorBrush(Color.Parse("#384150"));
         private static readonly IBrush ParseIssueForeground = new SolidColorBrush(Color.Parse("#FDE68A"));
 
         public DocumentTabViewModel? Document { get; set; }
@@ -1534,8 +1538,7 @@ public partial class DocumentEditorView : UserControl
                 return;
             }
 
-            if (document.BreakpointLines.Contains(line.LineNumber) && !document.DisabledBreakpointLines.Contains(line.LineNumber) &&
-                !document.PendingBreakpointLines.Contains(line.LineNumber))
+            if (document.LineWideBreakpointTints.Contains(line.LineNumber))
             {
                 var brush = document.TracepointLines.Contains(line.LineNumber) ? TracepointBrush : BreakpointBrush;
                 ColorizeRange(line.Offset, line.EndOffset, properties => properties.SetBackgroundBrush(brush));
@@ -1544,6 +1547,13 @@ public partial class DocumentEditorView : UserControl
             if (document.CurrentExecutionLine == line.LineNumber)
             {
                 ColorizeRange(line.Offset, line.EndOffset, static properties => properties.SetBackgroundBrush(CurrentExecutionBrush));
+            }
+
+            foreach (var point in document.StatementBreakpointMarks.Where(point => point.Line == line.LineNumber))
+            {
+                var start = line.Offset + point.Column - 1;
+                var brush = point.Enabled ? point.IsTracepoint ? StatementTraceBrush : StatementStopBrush : DisabledStatementBrush;
+                ColorizeRange(start, Math.Min(start + point.Length, line.EndOffset), properties => properties.SetBackgroundBrush(brush));
             }
 
             foreach (var issue in document.ParseIssues)

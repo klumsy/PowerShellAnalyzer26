@@ -12,6 +12,38 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DocumentEditorView
 {
+    internal async Task ShowStatementBreakpointAtCaretAsync()
+    {
+        if (DataContext is not DocumentTabViewModel document ||
+            this.FindAncestorOfType<MainWindow>() is not { DataContext: MainWindowViewModel owner } window)
+            return;
+        if (owner.SelectedRunspace is not { IsBusy: false, IsDebuggerStopped: false } ||
+            owner.CaptureSourceLineBreakpointTarget(document, Editor.TextArea.Caret.Line) is not { } captured)
+        {
+            owner.StatusText = "Finish debugging before setting a statement breakpoint.";
+            return;
+        }
+
+        var offset = Editor.CaretOffset;
+        var target = await owner.ResolveSourceStatementBreakpointTargetAsync(captured, offset);
+        if (!ReferenceEquals(DataContext, document) || !IsActivePane || Editor.CaretOffset != offset ||
+            !owner.IsCurrentSourceLineBreakpointTarget(captured)) return;
+        if (target?.Statement is not { } position)
+        {
+            owner.StatusText = "Place the caret inside an executable assignment or pipeline to set a statement breakpoint.";
+            return;
+        }
+
+        var row = owner.GetSourceLineBreakpoints(target.Runspace, document, target.Line)
+            .FirstOrDefault(point => point.Column == position.Column && !point.IsTracepoint);
+        if (row is { CanEditCondition: false })
+        {
+            owner.StatusText = "Use Breakpoints to manage the existing rule at this position.";
+            return;
+        }
+        await window.ShowSourceLineRuleEditorAsync(owner, target, false, row?.NativeDefinition);
+    }
+
     internal bool ShowLineBreakpointActionsAtCaret()
     {
         var caret = Editor.TextArea.Caret;
@@ -40,8 +72,8 @@ public partial class DocumentEditorView
         var rows = owner.GetSourceLineBreakpoints(target.Runspace, document, line);
         var heading = new MenuItem { Header = $"Line {line}  /  {Clip(target.Runspace.Name, 26)}", IsEnabled = false };
         menu.Items.Add(heading);
-        if (!rows.Any(point => !point.IsTracepoint)) menu.Items.Add(Action("Add Stop Rule...", "SourceAddStopRule", false));
-        if (!rows.Any(point => point.IsTracepoint)) menu.Items.Add(Action("Add Tracepoint...", "SourceAddTracepoint", true));
+        if (!rows.Any(point => point.Column == 0 && !point.IsTracepoint)) menu.Items.Add(Action("Add Stop Rule...", "SourceAddStopRule", false));
+        if (!rows.Any(point => point.Column == 0 && point.IsTracepoint)) menu.Items.Add(Action("Add Tracepoint...", "SourceAddTracepoint", true));
         if (rows.Count > 0)
         {
             if (menu.Items.Count > 1) menu.Items.Add(new Separator());

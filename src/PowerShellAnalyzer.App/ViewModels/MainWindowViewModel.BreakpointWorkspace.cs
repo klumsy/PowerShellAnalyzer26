@@ -76,7 +76,9 @@ public sealed partial class MainWindowViewModel
                         sourceFiles[path] = file;
                     }
                     source = file?.Text;
-                    line = file?.Index.Resolve(definition.Line, anchor);
+                    line = definition.Column == 0 ? file?.Index.Resolve(definition.Line, anchor) :
+                        file?.Index.MatchesExactSource(definition.Line, anchor) == true &&
+                        SourceBreakpointAnchor.Create(file.Text, definition.Line, definition.Column) is not null ? definition.Line : null;
                     // A relocated workbench anchor cannot certify the current script for a private launch.
                     if (file is not null && anchor.VerifiedForPrivateLaunch && definition.Column == 0 &&
                         line == definition.Line && Path.IsPathFullyQualified(path) &&
@@ -88,7 +90,7 @@ public sealed partial class MainWindowViewModel
 
                 try
                 {
-                    var native = await session.RestoreWorkspaceBreakpointAsync(definition, line).ConfigureAwait(false);
+                    var native = await session.RestoreWorkspaceBreakpointAsync(definition, definition.Column == 0 ? line : null).ConfigureAwait(false);
                     var exact = witness is not null &&
                         native is { IsWorkspaceOwned: true, IsBindingSuppressed: false, Column: 0 } &&
                         native.Line == witness.Line && PathsEqual(native.Path, witness.Path);
@@ -121,7 +123,7 @@ public sealed partial class MainWindowViewModel
                 drafts.Add(restored.NativeId, new(restored.Definition, null));
                 if (restored is not { Source: { } text, BoundLine: { } line } ||
                     restored.Definition.SourcePath is not { } path ||
-                    SourceBreakpointAnchor.Create(text, line) is not { } anchor)
+                    SourceBreakpointAnchor.Create(text, line, restored.Definition.Column) is not { } anchor)
                 {
                     continue;
                 }

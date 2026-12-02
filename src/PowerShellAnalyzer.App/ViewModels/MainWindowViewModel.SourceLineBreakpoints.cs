@@ -5,7 +5,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     internal sealed record SourceLineBreakpointTarget(RunspaceTabViewModel Runspace, DocumentTabViewModel Document,
-        int Line, long TextRevision, long PathRevision, BreakpointEditContext Context);
+        int Line, long TextRevision, long PathRevision, BreakpointEditContext Context,
+        StatementBreakpointPosition? Statement = null);
 
     internal SourceLineBreakpointTarget? CaptureSourceLineBreakpointTarget(DocumentTabViewModel document, int line)
     {
@@ -14,6 +15,13 @@ public sealed partial class MainWindowViewModel
         // Reserve an untitled buffer's virtual path before capturing its revision, without writing a file.
         _ = GetExecutableSourcePath(document);
         return new(runspace, document, line, document.TextRevision, document.SourcePathRevision, context);
+    }
+
+    internal async Task<SourceLineBreakpointTarget?> ResolveSourceStatementBreakpointTargetAsync(SourceLineBreakpointTarget target, int offset)
+    {
+        if (!IsCurrentSourceLineBreakpointTarget(target)) return null;
+        var position = await target.Runspace.Session.ResolveStatementBreakpointAsync(target.Document.Text, target.Line, offset);
+        return position is not null && IsCurrentSourceLineBreakpointTarget(target) ? target with { Statement = position } : null;
     }
 
     internal IReadOnlyList<BreakpointViewModel> GetSourceLineBreakpoints(RunspaceTabViewModel runspace, DocumentTabViewModel document, int line) =>
@@ -27,35 +35,39 @@ public sealed partial class MainWindowViewModel
     internal async Task<string?> AddSourceLineBreakpointAsync(SourceLineBreakpointTarget target, EditorLineBreakpointRule rule)
     {
         if (!IsCurrentSourceLineBreakpointTarget(target)) return BreakpointEditorContextChanged;
-        var (runspace, document, line, revision, _, context) = target;
+        var (runspace, document, line, revision, _, context, statement) = target;
         var text = document.Text;
-        if (SourceBreakpointAnchor.Create(text, line) is not { } anchor)
+        var column = statement?.Column ?? 0;
+        if (SourceBreakpointAnchor.Create(text, line, column, statement?.MarkerLength ?? 0) is not { } anchor)
             return "Select a source line with content.";
-        if (GetSourceLineBreakpoints(runspace, document, line).Any(row => row.IsTracepoint == (rule.Tracepoint is not null)))
-            return "This line already has a rule of that kind. Use its source menu to edit it.";
+        if (GetSourceLineBreakpoints(runspace, document, line).Any(row => row.Column == column &&
+                row.IsTracepoint == (rule.Tracepoint is not null)))
+            return "This location already has a rule of that kind. Use its source menu to edit it.";
 
         var stop = runspace.CurrentDebuggerStop;
         var matchesStop = stop is not null && IsBreakpointForDocument(document, stop.ScriptPath);
         var deferBinding = document.IsDirty && document.SourcePath is not null;
-        if (stop is not null && (deferBinding || matchesStop && !stop.CallStack.Any(frame =>
+        if (stop is not null && (statement is not null || deferBinding || matchesStop && !stop.CallStack.Any(frame =>
             IsBreakpointForDocument(document, frame.ScriptPath) && frame.DataTips?.SourceText == text)))
             return "Finish debugging before setting a breakpoint in edited source.";
 
         var savedPath = !document.IsDirty && document.LastSavedText == text ? document.SourcePath : null;
         var sourcePath = matchesStop ? stop!.ScriptPath : GetExecutableSourcePath(document);
         var displaced = runspace.Session.GetBreakpointSnapshot().Where(point => point.Kind == BreakpointKind.Line &&
-            point.Line == line && PathsEqual(point.Path, sourcePath) &&
+            point.Line == line && point.Column == column && PathsEqual(point.Path, sourcePath) &&
             runspace.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) &&
             ReferenceEquals(tracked.Document, document) && tracked.Anchor.Line != line).ToArray();
         deferBinding |= displaced.Length > 0 && document.SourcePath is not null;
         try
         {
-            var point = await runspace.Session.TryAddConfiguredLineBreakpointAsync(sourcePath, line, rule, context, deferBinding, displaced)
+            var point = await runspace.Session.TryAddConfiguredLineBreakpointAsync(sourcePath, line, rule with { Column = column },
+                context, deferBinding, displaced)
                 .ConfigureAwait(false);
             if (point is null) return "The breakpoint or runspace changed. Reopen the source line menu.";
             await TrackNewEditorLineBreakpointAsync(runspace, document, savedPath, revision, text, line, anchor, point).ConfigureAwait(false);
-            await PublishBreakpointChangeAsync(runspace, rule.Tracepoint is not null
-                ? $"Tracepoint set at line {line}." : $"Breakpoint set at line {line}.").ConfigureAwait(false);
+            await PublishBreakpointChangeAsync(runspace, statement is not null
+                ? $"Statement breakpoint set at {line}:{column} for the next editor debug launch."
+                : rule.Tracepoint is not null ? $"Tracepoint set at line {line}." : $"Breakpoint set at line {line}.").ConfigureAwait(false);
             return null;
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)

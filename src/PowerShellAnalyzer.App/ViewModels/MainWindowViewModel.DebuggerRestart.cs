@@ -162,7 +162,7 @@ public sealed partial class MainWindowViewModel
         return new ExecutionRequest(entry.Selection?.SelectedText ?? $"& '{path}'", ExecutionKind.File, displayName, entry.Path,
             AddToHistory: entry.LaunchOptions is null && entry.Selection is null, StartInDebugger: startInDebugger,
             FileTextOverride: fromBuffer ? entry.Text : null, StepAtEntry: entry.StepAtEntry,
-            LineBreakpointTargets: GetDebugBreakpointTargets(runspace, entry.Document),
+            LineBreakpointTargets: GetDebugBreakpointTargets(runspace, entry.Document, startInDebugger),
             ExpectedSavedFileText: fromBuffer ? null : entry.Text, CursorTarget: cursor)
         {
             ScriptLaunch = entry.LaunchOptions,
@@ -171,9 +171,11 @@ public sealed partial class MainWindowViewModel
         };
     }
 
-    private static LineBreakpointTarget[] GetDebugBreakpointTargets(RunspaceTabViewModel runspace, DocumentTabViewModel document) =>
+    private static LineBreakpointTarget[] GetDebugBreakpointTargets(RunspaceTabViewModel runspace, DocumentTabViewModel document,
+        bool armStatementRules) =>
         runspace.SourceBreakpointAnchors.Where(entry => ReferenceEquals(entry.Value.Document, document))
-            .Select(entry => new LineBreakpointTarget(entry.Key, entry.Value.Anchor.Line)).ToArray();
+            .Where(entry => armStatementRules || !entry.Value.Anchor.IsExactStatement)
+            .Select(entry => new LineBreakpointTarget(entry.Key, entry.Value.Anchor.Line, entry.Value.Anchor.IsExactStatement)).ToArray();
 
     private void OnRestartEntryChanged(DocumentTabViewModel document)
     {

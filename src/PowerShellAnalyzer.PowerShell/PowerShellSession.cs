@@ -117,6 +117,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         {
             throw new ArgumentException("Saved file verification requires a native file execution.", nameof(request));
         }
+        if (request.LineBreakpointTargets?.Any(target => target.ExactStatement) == true &&
+            (!request.StartInDebugger || request.ExpectedSavedFileText is null && request.FileTextOverride is null))
+            throw new ArgumentException("Statement breakpoint bindings require a verified editor debug launch.", nameof(request));
+
         if (request.ScriptLaunch is not null && (request.Kind != ExecutionKind.File || request.AddToHistory ||
             (request.ExpectedSavedFileText is null && request.FileTextOverride is null)))
         {
@@ -450,6 +454,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                         if (request.FileTextOverride is not null)
                         {
                             previousBindings = CaptureTrackedLineBindings(targets);
+                        }
+                        else if (targets.Any(target => target.ExactStatement))
+                        {
+                            previousBindings = CaptureTrackedLineBindings(targets.Where(target => target.ExactStatement).ToArray());
                         }
                         BindTrackedLineBreakpoints(request.SourcePath!, targets);
                     }

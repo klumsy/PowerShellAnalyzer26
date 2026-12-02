@@ -528,6 +528,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnSearchShortcutKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F9 && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt))
+        {
+            e.Handled = ShowStatementBreakpointAtCaret();
+            return;
+        }
+
         if (e.Key == Key.F9 && e.KeyModifiers == KeyModifiers.Alt)
         {
             e.Handled = ShowLineBreakpointActions();

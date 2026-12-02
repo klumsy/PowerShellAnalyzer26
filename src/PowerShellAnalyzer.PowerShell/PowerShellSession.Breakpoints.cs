@@ -171,8 +171,8 @@ public sealed partial class PowerShellSession
     }
 
     private bool ReplaceLineBreakpoint(LineBreakpoint breakpoint, string path, int line, ScriptBlock? action,
-        bool? suppressBinding = null) =>
-        ReplaceNativeBreakpoint(breakpoint, new LineBreakpoint(path, line, breakpoint.Column, action, breakpoint.Id),
+        bool? suppressBinding = null, int? column = null) =>
+        ReplaceNativeBreakpoint(breakpoint, new LineBreakpoint(path, line, column ?? breakpoint.Column, action, breakpoint.Id),
             () => new LineBreakpoint(breakpoint.Script, breakpoint.Line, breakpoint.Column, breakpoint.Action, breakpoint.Id), suppressBinding);
 
     private bool ReplaceNativeBreakpoint(Breakpoint breakpoint, Breakpoint replacement, Func<Breakpoint> restore,
@@ -295,7 +295,7 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private bool BindTrackedLineBreakpoint(string sourcePath, LineBreakpointTarget target)
+    private bool BindTrackedLineBreakpoint(string sourcePath, LineBreakpointTarget target, int? column = null, bool suppressAfterRebind = false)
     {
         if (_runspace.Debugger.GetBreakpoint(target.Id) is not LineBreakpoint breakpoint ||
             GetWorkspaceBreakpointState(breakpoint) is not { } state)
@@ -307,10 +307,18 @@ public sealed partial class PowerShellSession
         {
             UpdateWorkspaceBreakpointState(state with { IsBindingSuppressed = true });
         }
-        else if ((state.IsBindingSuppressed || line != breakpoint.Line || !SameBreakpointPath(sourcePath, breakpoint.Script)) &&
-            !ReplaceLineBreakpoint(breakpoint, sourcePath, line, breakpoint.Action, suppressBinding: false))
+        else if (line != breakpoint.Line || column is { } requested && requested != breakpoint.Column ||
+                 !SameBreakpointPath(sourcePath, breakpoint.Script))
         {
-            throw new InvalidOperationException($"Could not rebind breakpoint {target.Id}.");
+            if (!ReplaceLineBreakpoint(breakpoint, sourcePath, line, breakpoint.Action, suppressBinding: suppressAfterRebind, column: column))
+                throw new InvalidOperationException($"Could not rebind breakpoint {target.Id}.");
+        }
+        else if (state.IsBindingSuppressed != suppressAfterRebind)
+        {
+            if (target.ExactStatement || column is > 0)
+                UpdateWorkspaceBreakpointState(state with { IsBindingSuppressed = suppressAfterRebind });
+            else if (!ReplaceLineBreakpoint(breakpoint, sourcePath, line, breakpoint.Action, suppressBinding: suppressAfterRebind))
+                throw new InvalidOperationException($"Could not rebind breakpoint {target.Id}.");
         }
 
         return true;
@@ -334,13 +342,15 @@ public sealed partial class PowerShellSession
     }
 
     public Task<bool> TryRebindWorkspaceLineBreakpointAsync(int breakpointId, string sourcePath, int line,
-        BreakpointEditContext context, CancellationToken cancellationToken = default)
+        BreakpointEditContext context, CancellationToken cancellationToken = default, int? column = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(line);
+        if (column is { } requested) ArgumentOutOfRangeException.ThrowIfNegativeOrZero(requested);
         return context is BreakpointEditAdmission { StopId: null }
-            ? TryEditBreakpointAsync(() => BindTrackedLineBreakpoint(sourcePath, new(breakpointId, line)), context, cancellationToken)
+            ? TryEditBreakpointAsync(() => BindTrackedLineBreakpoint(sourcePath, new(breakpointId, line, column is > 0),
+                column, suppressAfterRebind: column is > 0), context, cancellationToken)
             : Task.FromResult(false);
     }
 
@@ -359,10 +369,15 @@ public sealed partial class PowerShellSession
             }
             var restored = state with { IsBindingSuppressed = previous.IsBindingSuppressed };
             // Replace to queue a fresh sequence-point binding after running the dirty source.
-            if (previous.Line != native.Line || !SameBreakpointPath(previous.Path, native.Script) ||
+            if (previous.Column > 0 && previous.Line == native.Line && previous.Column == native.Column &&
+                SameBreakpointPath(previous.Path, native.Script) && previous.IsBindingSuppressed)
+            {
+                UpdateWorkspaceBreakpointState(restored);
+            }
+            else if (previous.Line != native.Line || previous.Column != native.Column || !SameBreakpointPath(previous.Path, native.Script) ||
                 native.Enabled != restored.IsEffectivelyEnabled(WorkspaceBreakpointsMuted))
             {
-                ReplaceLineBreakpoint(native, previous.Path, previous.Line, native.Action, previous.IsBindingSuppressed);
+                ReplaceLineBreakpoint(native, previous.Path, previous.Line, native.Action, previous.IsBindingSuppressed, previous.Column);
             }
             else if (previous.IsBindingSuppressed != state.IsBindingSuppressed)
             {

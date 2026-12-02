@@ -172,6 +172,9 @@ public interface IPowerShellSession : IAsyncDisposable
         CancellationToken cancellationToken = default) =>
         Task.FromResult<BreakpointInfo?>(null);
 
+    Task<StatementBreakpointPosition?> ResolveStatementBreakpointAsync(string source, int line, int caretOffset,
+        CancellationToken cancellationToken = default) => Task.FromResult<StatementBreakpointPosition?>(null);
+
     Task<bool> TryEditConfiguredLineBreakpointAsync(BreakpointInfo expected, EditorLineBreakpointRule rule,
         BreakpointEditContext context, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
@@ -243,7 +246,7 @@ public interface IPowerShellSession : IAsyncDisposable
         Task.FromResult<BreakpointInfo?>(null);
 
     Task<bool> TryRebindWorkspaceLineBreakpointAsync(int breakpointId, string sourcePath, int line, BreakpointEditContext context,
-        CancellationToken cancellationToken = default) => Task.FromResult(false);
+        CancellationToken cancellationToken = default, int? column = null) => Task.FromResult(false);
 
     Task<IReadOnlyList<int>?> TryRelocateWorkspaceBreakpointsAsync(IReadOnlyList<WorkspaceBreakpointRelocation> relocations,
         BreakpointEditContext context, CancellationToken cancellationToken = default) =>

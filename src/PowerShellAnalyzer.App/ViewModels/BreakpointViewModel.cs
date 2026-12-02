@@ -31,6 +31,7 @@ public sealed class BreakpointViewModel : ViewModelBase
     {
         BreakpointKind.Variable => $"Variable · {AccessLabel(_access)}",
         BreakpointKind.Line when IsTracepoint => "Tracepoint",
+        BreakpointKind.Line when Column > 0 => "Statement",
         _ => Kind.ToString()
     };
 
@@ -52,6 +53,7 @@ public sealed class BreakpointViewModel : ViewModelBase
 
     private int _column;
     public int Column => _column;
+    internal int StatementMarkerLength { get; private set; }
 
     public string Location => IsUnbound ? "Unbound" : Column > 0 ? $"{Line}:{Column}" : $"{Line}";
     public bool CanNavigate => Kind == BreakpointKind.Line && !IsUnbound && Line > 0;
@@ -99,7 +101,8 @@ public sealed class BreakpointViewModel : ViewModelBase
     }
 
     public bool CanEditCondition => (Kind == BreakpointKind.Line || _isWorkspaceOwned) && !_hasCustomAction && !IsTracepoint;
-    public bool CanEditTracepoint => Kind == BreakpointKind.Line && !_hasCustomAction && Condition is null && HitFilter is null;
+    public bool CanEditTracepoint => Kind == BreakpointKind.Line && (Column == 0 || IsTracepoint) &&
+        !_hasCustomAction && Condition is null && HitFilter is null;
 
     public string TracepointButtonLabel => IsTracepoint ? "Edit Tracepoint..." : "Add Tracepoint...";
 
@@ -120,6 +123,7 @@ public sealed class BreakpointViewModel : ViewModelBase
         var displayPath = tracked?.TargetPath ?? breakpoint.Path;
         var displayLine = tracked is null ? breakpoint.Line : tracked.Anchor.Line ?? 0;
         var unbound = tracked is null ? breakpoint.IsBindingSuppressed : tracked.Anchor.Line is null;
+        StatementMarkerLength = tracked?.Anchor.MarkerLength ?? 0;
         var kindChanged = SetProperty(ref _kind, breakpoint.Kind, nameof(Kind));
         var ownershipChanged = _isWorkspaceOwned != breakpoint.IsWorkspaceOwned;
         _isWorkspaceOwned = breakpoint.IsWorkspaceOwned;
@@ -219,6 +223,7 @@ public sealed class BreakpointViewModel : ViewModelBase
     {
         BreakpointKind.Command => $"Command breakpoint: {breakpoint.Target}",
         BreakpointKind.Variable => $"Variable breakpoint ({AccessLabel(breakpoint.Access)}): {FormatVariableName(breakpoint.Target)}",
+        BreakpointKind.Line when breakpoint.Column > 0 => "Statement breakpoint",
         _ => "Line breakpoint"
     };
 

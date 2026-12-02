@@ -366,12 +366,9 @@ public sealed partial class MainWindowViewModel
             {
                 RefreshDebuggerExecutionMarker();
             }
-            if (ReferenceEquals(_reloadingBreakpointDocument, document))
-            {
-                return;
-            }
             var owners = Runspaces.Select(runspace => (Runspace: runspace, Anchors: runspace.SourceBreakpointAnchors.Values
-                .Where(item => ReferenceEquals(item.Document, document)).ToArray()))
+                .Where(item => ReferenceEquals(item.Document, document) &&
+                    (!ReferenceEquals(_reloadingBreakpointDocument, document) || item.Anchor.IsExactStatement)).ToArray()))
                 .Where(item => item.Anchors.Length > 0).ToArray();
             if (owners.Length == 0)
             {
@@ -487,7 +484,7 @@ public sealed partial class MainWindowViewModel
             }
 
             var pending = tracked?.Anchor.Line is { } line && (line != breakpoint.Line ||
-                !PathsEqual(tracked.TargetPath, breakpoint.Path) || breakpoint.IsBindingSuppressed);
+                !PathsEqual(tracked.TargetPath, breakpoint.Path) || breakpoint.IsBindingSuppressed && !tracked.Anchor.IsExactStatement);
             row.Update(breakpoint, tracked, pending);
         }
 
@@ -525,6 +522,17 @@ public sealed partial class MainWindowViewModel
             .GroupBy(static breakpoint => breakpoint.Line)
             .OrderBy(static group => group.Key)
             .ToArray();
+
+        var statementMarks = lines.SelectMany(group => group.Where(point => point.Column > 0)
+            .Select(point => new DocumentTabViewModel.StatementBreakpointMark(point.Line, point.Column,
+                Math.Max(1, point.StatementMarkerLength), point.IsBoundEnabled, point.IsTracepoint))).ToArray();
+        if (!document.StatementBreakpointMarks.SequenceEqual(statementMarks))
+            document.StatementBreakpointMarks = statementMarks;
+
+        var lineWideTints = lines.Where(group => group.Any(point => point.Column == 0 && point.IsBoundEnabled && !point.IsPending))
+            .Select(group => group.Key).ToArray();
+        if (!document.LineWideBreakpointTints.SequenceEqual(lineWideTints))
+            document.LineWideBreakpointTints = lineWideTints;
 
         var disabled = lines.Where(static group => group.All(static breakpoint => !breakpoint.Enabled))
             .Select(static group => group.Key).ToArray();
