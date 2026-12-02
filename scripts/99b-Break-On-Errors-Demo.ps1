@@ -1,0 +1,20 @@
+# Enable Debug > Break on Errors, then press F5. No line breakpoint is needed.
+# With Continue, Write-Error reports the error and the survey runs to completion.
+# For the terminating case, use Debug with Arguments: {"Terminating":true}.
+param([switch] $Terminating)
+
+$station = 'North Ridge'
+$lastReading = 41
+$pending = 3
+
+if ($Terminating) {
+    throw "No readings are available for $station"
+}
+
+Write-Error "No new readings are available for $station"
+
+[pscustomobject]@{
+    Station     = $station
+    LastReading = $lastReading
+    Pending     = $pending
+}

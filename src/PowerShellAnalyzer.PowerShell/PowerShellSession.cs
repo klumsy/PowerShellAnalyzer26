@@ -117,6 +117,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             throw new ArgumentException("Configured launches require verified script source and do not enter history.", nameof(request));
         }
+        if (request.BreakOnErrors && (!request.StartInDebugger || request.Kind != ExecutionKind.File ||
+            (request.ExpectedSavedFileText is null && request.FileTextOverride is null) || ownedInvocation is not null))
+        {
+            throw new ArgumentException("Break on Errors requires a verified workbench debug launch.", nameof(request));
+        }
 
         if (request.CursorTarget is not null && (request.Kind != ExecutionKind.File || request.StepAtEntry ||
             (request.ExpectedSavedFileText is null && request.FileTextOverride is null)))
@@ -210,7 +215,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
             new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) : BuildExecutionScript(request);
         if (!isParagraph && wrapper is not null)
         {
-            powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null || request.ScriptLaunch is not null);
+            powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null ||
+                request.ScriptLaunch is not null || request.BreakOnErrors);
         }
 
         void CaptureOutput(PSObject? item) =>
@@ -396,6 +402,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         SetLaunchLocation("FileSystem::" + directory);
                     }
                 }
+                if (wrapper?.ErrorPolicy is { } errorPolicy)
+                    powerShell.AddArgument(errorPolicy);
 
                 // Add by type, without registering a command in the user's runspace.
                 if (!processAttach)
@@ -1746,6 +1754,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
         lock (_debugSync)
         {
             ownedInvocation = _activeOwnedDebugInvocation;
+            if (isLocal && _activeExecutionWrapper?.ErrorPolicy is not null && _debugResumeSource?.Task.IsCompleted == false)
+            {
+                // An evaluation inside the paused frame can inherit Break. Do not replace the owning stop.
+                eventArgs.ResumeAction = DebuggerResumeAction.Continue;
+                return;
+            }
             if (TryStopUnpublishedOwnedEntry(ownedInvocation))
             {
                 return;
@@ -1788,6 +1802,19 @@ public sealed partial class PowerShellSession : IPowerShellSession
             }
 
             entry.WrapperScript = null;
+        }
+
+        if (isLocal && _activeExecutionWrapper is { ErrorPolicy: not null } errorWrapper &&
+            GetWrapperStepPosition(eventArgs, errorWrapper.Script) is not null)
+        {
+            // A terminating error can break again as it unwinds through each generated scope.
+            lock (_debugSync)
+            {
+                var stopping = ReferenceEquals(_pipelineStopRequested, pipeline);
+                eventArgs.ResumeAction = stopping ? DebuggerResumeAction.Stop : DebuggerResumeAction.Continue;
+                _wasStoppedInDebugger |= stopping;
+            }
+            return;
         }
 
         if (isLocal && entry?.LeasePath is { } leasePath && string.Equals(leasePath, eventArgs.InvocationInfo.ScriptName,
@@ -2063,9 +2090,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
 
         DebugResumeActionKind action;
+        var errorPolicy = isLocal ? _activeExecutionWrapper?.ErrorPolicy : null;
+        var policyAtStop = errorPolicy?.Value;
 
         try
         {
+            // The wrapper owns this variable. Evaluations inside a stop must not inherit its Break action.
+            if (policyAtStop is ActionPreference.Break)
+                errorPolicy!.Value = ActionPreference.Continue;
             while (true)
             {
                 IDebuggerRequest? request;
@@ -2099,6 +2131,8 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
         finally
         {
+            if (policyAtStop is ActionPreference.Break && errorPolicy!.Value is ActionPreference.Continue)
+                errorPolicy.Value = policyAtStop;
             lock (_debugSync)
             {
                 _debugResumeSource = null;
@@ -2477,12 +2511,17 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private static ExecutionWrapper BuildExecutionScript(ExecutionRequest request)
     {
         var hasCapturedSource = request.FileTextOverride is not null || request.ExpectedSavedFileText is not null;
-        var parameters = request.ScriptLaunch is not null ? "param($__psaDebugScript, $__psaNamed, $__psaPositional)\n" :
-            hasCapturedSource ? "param($__psaDebugScript)\n" : "";
-        var prefix = parameters + "$PSStyle.OutputRendering = 'PlainText'\n. {\n";
+        var arguments = request.ScriptLaunch is not null ? "$__psaDebugScript, $__psaNamed, $__psaPositional" : "$__psaDebugScript";
+        if (request.BreakOnErrors)
+            arguments += ", $__psaErrorPolicy";
+        var parameters = hasCapturedSource ? "param(" + arguments + ")\n" : "";
+        var prefix = parameters + "$PSStyle.OutputRendering = 'PlainText'\n" +
+            (request.BreakOnErrors ? "$ExecutionContext.SessionState.PSVariable.Set($__psaErrorPolicy)\n" : "") + ". {\n";
         var body = request.ScriptLaunch is not null ? "& $__psaDebugScript @__psaNamed @__psaPositional" :
             hasCapturedSource ? "& $__psaDebugScript" : request.ScriptText;
-        return new ExecutionWrapper(prefix + body + "\n}", prefix.Length, prefix.Length + body.Length, request.Kind == ExecutionKind.File);
+        return new ExecutionWrapper(prefix + body + "\n}", prefix.Length, prefix.Length + body.Length,
+            request.Kind == ExecutionKind.File,
+            request.BreakOnErrors ? new PSVariable("ErrorActionPreference", ActionPreference.Break) : null);
     }
 
     private sealed record CapturedOutputEvent(PSObject? Input, DateTimeOffset Timestamp) : SessionEvent(Timestamp);
@@ -3561,15 +3600,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
         }
     }
 
-    private sealed class SessionPsHost : PSHost
+    private sealed class SessionPsHost(PowerShellSession session) : PSHost, IHostSupportsInteractiveSession
     {
         private readonly Guid _instanceId = Guid.NewGuid();
-        private readonly SessionPsHostUserInterface _ui;
-
-        public SessionPsHost(PowerShellSession session)
-        {
-            _ui = new SessionPsHostUserInterface(session);
-        }
+        private readonly SessionPsHostUserInterface _ui = new(session);
 
         public override CultureInfo CurrentCulture => CultureInfo.CurrentCulture;
 
@@ -3582,6 +3616,12 @@ public sealed partial class PowerShellSession : IPowerShellSession
         public override PSHostUserInterface UI => _ui;
 
         public override Version Version => new(1, 0);
+
+        // The engine uses the host's current runspace for cmdlet error-action stops.
+        public Runspace Runspace => session._runspace;
+        public bool IsRunspacePushed => false;
+        public void PushRunspace(Runspace runspace) => throw new PSNotSupportedException("Use a separate runspace tab.");
+        public void PopRunspace() => throw new PSNotSupportedException("The host does not switch its runspace.");
 
         public override void EnterNestedPrompt()
         {

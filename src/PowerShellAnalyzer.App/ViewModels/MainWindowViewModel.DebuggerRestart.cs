@@ -164,7 +164,8 @@ public sealed partial class MainWindowViewModel
             LineBreakpointTargets: GetDebugBreakpointTargets(runspace, entry.Document),
             ExpectedSavedFileText: fromBuffer ? null : entry.Text, CursorTarget: cursor)
         {
-            ScriptLaunch = entry.LaunchOptions
+            ScriptLaunch = entry.LaunchOptions,
+            BreakOnErrors = entry.BreakOnErrors
         };
     }
 
@@ -207,7 +208,8 @@ public sealed partial class MainWindowViewModel
 internal enum DebugEntrySource { SavedFile, EditorBuffer, WorkingCopy }
 
 internal sealed record DebugEntry(DocumentTabViewModel Document, string Path, string Text,
-    long TextRevision, long PathRevision, bool StepAtEntry, DebugEntrySource Source, ScriptLaunchOptions? LaunchOptions = null);
+    long TextRevision, long PathRevision, bool StepAtEntry, DebugEntrySource Source, ScriptLaunchOptions? LaunchOptions = null,
+    bool BreakOnErrors = false);
 
 internal sealed record RestartableDebugDelivery(DebugEntry Entry, long Id)
 {

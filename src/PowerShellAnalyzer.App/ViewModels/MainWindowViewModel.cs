@@ -1012,7 +1012,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         document.KeepOpen();
         var entry = new DebugEntry(document, GetExecutableSourcePath(document), document.Text,
-            document.TextRevision, document.SourcePathRevision, stepAtEntry, GetDebugEntrySource(document), launchOptions);
+            document.TextRevision, document.SourcePathRevision, stepAtEntry, GetDebugEntrySource(document), launchOptions,
+            BreakOnErrors: startInDebugger && runspace.BreakOnErrors);
         var displayName = cursor is null ? $"{(startInDebugger ? "Debug" : "Run")} {document.DisplayTitle}" :
             $"Run to line {cursor.Line} in {document.DisplayTitle}";
         if (entry.Source == DebugEntrySource.WorkingCopy)

@@ -191,5 +191,6 @@ public sealed partial class PowerShellSession
     private static bool IsDebuggerSteppingFailure(Exception error) =>
         error is InvalidOperationException or NotSupportedException or NullReferenceException;
 
-    private sealed record ExecutionWrapper(string Script, int BodyStart, int BodyEnd, bool IsFileInvocation);
+    private sealed record ExecutionWrapper(string Script, int BodyStart, int BodyEnd, bool IsFileInvocation,
+        PSVariable? ErrorPolicy = null);
 }

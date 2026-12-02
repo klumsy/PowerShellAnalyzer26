@@ -224,7 +224,7 @@
                 <MenuItem x:Name="NavigateForwardMenuItem" Header="Navigate Forward" Command="{Binding NavigateSourceForwardCommand}"
                           InputGesture="Ctrl+Shift+OemMinus"/>
             </MenuItem>
-            <MenuItem Header="_Debug">
+            <MenuItem x:Name="DebugMenu" Header="_Debug">
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
                 <MenuItem x:Name="DebugWithArgumentsMenuItem" Header="Debug with Arguments..." Click="OnDebugWithArgumentsClick"/>
                 <MenuItem x:Name="RestartDebuggerMenuItem" Header="Restart Debugging" Command="{Binding RestartDebugCommand}"
@@ -234,6 +234,10 @@
                           AutomationProperties.HelpText="{StaticResource DebuggerPauseDescription}"/>
                 <MenuItem Header="Toggle Breakpoint" Command="{Binding ToggleBreakpointCommand}" InputGesture="F9"/>
                 <MenuItem x:Name="BreakpointsMenuItem" Header="Breakpoints..." Click="OnBreakpointsMenuItemClick"/>
+                <MenuItem x:Name="BreakOnErrorsMenuItem" Header="Break on Errors"
+                          ToggleType="CheckBox" IsChecked="{Binding SelectedRunspace.BreakOnErrors, Mode=TwoWay}"
+                          IsEnabled="{Binding !SelectedRunspace.IsBusy}"
+                          AutomationProperties.HelpText="Use PowerShell's Break error action for the next local debug launch"/>
                 <MenuItem x:Name="MuteWorkspaceBreakpointsMenuItem" Header="Mute Workspace Breakpoints"
                           ToggleType="CheckBox" IsChecked="{Binding SelectedRunspace.WorkspaceBreakpointsMuted, Mode=OneWay}"
                           Command="{Binding ToggleWorkspaceBreakpointMuteCommand}"/>
