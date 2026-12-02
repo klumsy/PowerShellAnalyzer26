@@ -5,7 +5,7 @@
     <key>CFBundleDisplayName</key>
     <string>PowerShell Analyzer 2026</string>
     <key>CFBundleExecutable</key>
-    <string>PowerShellAnalyzer.App</string>
+    <string>LaunchPowerShellAnalyzer</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.klumsy.PowerShellAnalyzer26</string>
     <key>CFBundleName</key>

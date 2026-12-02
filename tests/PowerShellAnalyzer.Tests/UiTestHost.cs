@@ -25,7 +25,7 @@ internal static class UiTestHost
         IWorkspacePathPicker? workspacePicker = null, IWorkspaceDocumentDialog? workspaceDocumentDialog = null,
         IClassicDesktopStyleApplicationLifetime? desktopLifetime = null, bool persistBreakpoints = false,
         WorkspaceSessionPersistence workspaceSessionPersistence = WorkspaceSessionPersistence.Disabled,
-        Action<MainWindow>? onShown = null)
+        Action<MainWindow>? onShown = null, bool waitForInitialRunspace = true)
     {
         var contentRoot = TestPaths.FindRepoRoot();
         var host = Host.CreateDefaultBuilder()
@@ -56,11 +56,12 @@ internal static class UiTestHost
         window.Show();
         onShown?.Invoke(window);
 
-        await WaitForAsync(() =>
-            viewModel.Runspaces.Count > 0 &&
-            viewModel.SelectedRunspace is not null &&
-            viewModel.Documents.Count > 0 &&
-            viewModel.SelectedDocument is not null);
+        if (waitForInitialRunspace)
+            await WaitForAsync(() =>
+                viewModel.Runspaces.Count > 0 &&
+                viewModel.SelectedRunspace is not null &&
+                viewModel.Documents.Count > 0 &&
+                viewModel.SelectedDocument is not null);
 
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
         return new UiShellHandle(host, window, viewModel, contentRoot);

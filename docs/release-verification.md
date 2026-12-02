@@ -1,7 +1,8 @@
 # Desktop Release Verification
 
-The [Windows release check](../.github/workflows/windows-release-check.yml) has four independent checks on the Windows x64 runner:
+The [Windows release check](../.github/workflows/windows-release-check.yml) has five independent checks on the Windows x64 runner:
 
+- Check the release launcher in a scratch package. A complete package passes with no window opened; missing .NET and PowerShell payload files must produce a named error and nonzero exit before either runtime loads.
 - Run the workbench integration and Avalonia Headless tests on Windows. These cover the embedded PowerShell runtime, IntelliSense, debugger, results, and workspace workflows.
 - Launch the self-contained `win-x64` executable on the Windows desktop. The smoke test uses Windows UI Automation to set the command box, invoke Run, read the evaluated result from the live transcript, and close the app normally.
 - Run a separate native-backend workbench smoke with the production controls and embedded PowerShell. It tests completion, exact editor selections, debugger steps, pinned Watch refresh, same-line stop and trace rules, typed results, the split editor and center layout, and native HTML including a streamed `ConvertTo-Html` page.
@@ -17,6 +18,7 @@ Use a signed-in Windows x64 desktop and the SDK pinned in [global.json](../globa
 
 ```powershell
 dotnet publish src/PowerShellAnalyzer.App -c Release -r win-x64 --self-contained true -o artifacts/win-x64
+powershell.exe -NoProfile -File eng/windows/Test-LauncherPreflight.ps1 -PublishDirectory artifacts/win-x64
 powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirectory artifacts/win-x64 -ReportDirectory TestResults/windows-release/native
 powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirectory artifacts/win-x64 -ReportDirectory TestResults/windows-release/keyboard -ReplayKeyboard
 ```
@@ -30,6 +32,16 @@ The probe opens one workbench using a temporary working directory and an absolut
 Use `-ReplayKeyboard` only on an idle, unlocked test desktop, with a US keyboard layout and an empty report directory. It starts a fresh workbench with one fixture and does not use the clipboard. It aborts if Windows cannot give the app the foreground, focus moves to a different window before input, or an external modifier is held. On macOS or Linux, `pwsh -NoProfile -File eng/windows/Test-NativeKeyboardContract.ps1` checks the harness's input structure and fixture without claiming Windows keyboard delivery.
 
 For release packaging, RID-specific self-contained `dotnet publish` stages the SDK's platform-specific module manifests in `Modules`. The release ZIP script uses that same publish output.
+
+## Check Startup Messages Without The Desktop
+
+After building the release ZIPs on Apple Silicon, run:
+
+```sh
+bash eng/test-release-launchers.sh artifacts/releases/1.1.0 1.1.0
+```
+
+This verifies the signed macOS bundle and the Linux launcher in extracted scratch copies, then removes individual runtime or module files to check the failure messages. It needs no separate PowerShell and does not launch the app or the Linux GUI. The Windows launcher check above runs on Windows CI separately.
 
 ## Run The Native Workbench Smoke
 

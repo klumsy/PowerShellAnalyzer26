@@ -51,18 +51,22 @@ make_mac_bundle() {
     cp eng/macos/Info.plist "$contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$contents/Info.plist"
+    xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc \
+        -framework AppKit eng/macos/LaunchApplication.m -o "$contents/MacOS/LaunchPowerShellAnalyzer"
 
     # Keep .NET's app-relative paths while separating native code and managed resources.
     mkdir "$contents/Resources"
     for item in "$contents/MacOS/"*; do
         name=${item##*/}
         if [[ -f $item && $(file -b "$item") == Mach-O* ]]; then
-            if [[ $name != "$assembly" ]]; then
+            if [[ $name != LaunchPowerShellAnalyzer ]]; then
                 if ! codesign --verify "$item" 2>/dev/null; then
                     codesign --force --sign - "$item"
                 fi
                 # The .NET host resolves the managed DLL's symlink before finding its runtime.
-                ln -s "../MacOS/$name" "$contents/Resources/$name"
+                if [[ $name != "$assembly" ]]; then
+                    ln -s "../MacOS/$name" "$contents/Resources/$name"
+                fi
             fi
         else
             mv "$item" "$contents/Resources/"
@@ -114,8 +118,15 @@ for rid in "${rids[@]}"; do
     archive="$name.zip"
     if [[ $rid == osx-arm64 ]]; then
         make_mac_bundle "$contents"
+        "$contents/MacOS/LaunchPowerShellAnalyzer" --check-install
         ditto -c -k --keepParent "$payload" "$staging/$archive"
     else
+        if [[ $rid == win-x64 ]]; then
+            cp 'eng/windows/Start PowerShell Analyzer.cmd' "$payload/"
+        else
+            install -m 755 eng/linux/launch-psa.sh "$payload/launch-psa.sh"
+            "$payload/launch-psa.sh" --check-install
+        fi
         (cd "$staging" && zip -q -r "$archive" "$name")
     fi
     unzip -tq "$staging/$archive"

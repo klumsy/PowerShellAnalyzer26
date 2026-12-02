@@ -4,6 +4,8 @@
 
 [Download v1.0.0 for macOS, Windows, or Linux](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.0.0). See the [release guide](docs/releases/v1.0.0.md) for launch instructions, dependencies, and signing status.
 
+The release ZIPs bundle .NET and PowerShell. Extract the entire ZIP before launching. Installing a separate runtime will not fix files that are missing from the archive. See the [v1.1 startup and dependency guide](docs/releases/v1.1.0.md) for the current branch's launchers and optional features.
+
 In 2006, when PowerShell was still known as Monad, our workbench took its cues from SQL Query Analyzer. PowerShell's pipeline carries rich objects with types, properties, and nested values, and Analyzer could bind those objects directly to a property grid. The same results could become grouped tables, expandable object trees, charts and graphs, or HTML reports. You could inspect a single value and then zoom back out to see patterns across the whole result set. It brought rich, mixed output to an interactive shell years before Jupyter notebooks made that style of working familiar to a wider audience. [Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/)
 
 The original design brought the object pipeline into the REPL (read, evaluate, print, loop). Run a small piece of code, inspect what it returned, and decide what to try next while the result is still in front of you. The numbered shortcuts borrowed an idea from real-time strategy games, where players assign groups of units to number keys and recall them instantly. In Analyzer, the groups are sections of a script. Assign a section with `#region @1` through `#region @9` and run it with the matching shortcut whenever you need fresh feedback.
@@ -148,7 +150,7 @@ dotnet test PowerShellAnalyzer26.sln -c Release
 
 The starter snippets and test fixtures are included in the clone. The app writes scratch debug scripts, HTML previews, and chart exports to its `PowerShellAnalyzer26` directory in your local application data. Tests keep their local artifacts under `Agentworking/`, which Git ignores along with build outputs and test results.
 
-To reproduce the binary ZIPs on macOS, install [`jq`](https://jqlang.org/download/), make sure the pinned .NET SDK is on `PATH`, and run `bash eng/package-release.sh`. It cross-publishes the three self-contained builds and writes the archives and SHA-256 checksums under `artifacts/releases/<version>/`. The macOS bundle is ad-hoc signed, not notarized.
+To reproduce the binary ZIPs on macOS, install [`jq`](https://jqlang.org/download/) and the Xcode command-line tools, make sure the pinned .NET SDK is on `PATH`, and run `bash eng/package-release.sh`. It cross-publishes the three self-contained builds and writes the archives and SHA-256 checksums under `artifacts/releases/<version>/`. The macOS bundle is ad-hoc signed, not notarized.
 
 See [desktop release verification](docs/release-verification.md) for the Windows checks, the native workbench smoke, and the isolated Linux keyboard replay.
 

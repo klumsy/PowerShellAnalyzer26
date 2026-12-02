@@ -90,7 +90,7 @@ public sealed class PowerShellWorkspaceRuleAnalyzer : IWorkspaceRuleAnalyzer
             return Unavailable("No eligible PowerShell sources to analyze.");
 
         if (FindPowerShellOnPath() is not { } pwsh)
-            return Unavailable("Rule analysis requires PowerShell (pwsh on PATH) and PSScriptAnalyzer.");
+            return Unavailable("Optional rule analysis requires a separate PowerShell (pwsh on PATH) and PSScriptAnalyzer. The embedded console and syntax checking still work.");
         var start = new ProcessStartInfo(pwsh)
         {
             WorkingDirectory = AppContext.BaseDirectory,
@@ -116,7 +116,7 @@ public sealed class PowerShellWorkspaceRuleAnalyzer : IWorkspaceRuleAnalyzer
         }
         catch (Win32Exception)
         {
-            return Unavailable("Rule analysis requires PowerShell (pwsh on PATH) and PSScriptAnalyzer.");
+            return Unavailable("Optional rule analysis requires a separate PowerShell (pwsh on PATH) and PSScriptAnalyzer. The embedded console and syntax checking still work.");
         }
 
         var runToken = deadline.Token;

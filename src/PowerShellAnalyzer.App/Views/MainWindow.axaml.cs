@@ -96,7 +96,15 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     {
         if (DataContext is MainWindowViewModel viewModel)
         {
-            await viewModel.InitializeAsync();
+            try { await viewModel.InitializeAsync(); }
+            catch (Exception error)
+            {
+                var message = StartupFailure.Describe(error, StartupFailure.CurrentPlatform);
+                StartupFailure.Report(error, message, showDialog: false);
+                if (!IsVisible || !ReferenceEquals(viewModel, DataContext)) return;
+                viewModel.StatusText = message.Headline;
+                await new StartupFailureWindow(message).ShowDialog(this);
+            }
         }
     }
 

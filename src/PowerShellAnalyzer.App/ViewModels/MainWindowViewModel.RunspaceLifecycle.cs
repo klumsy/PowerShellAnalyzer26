@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -160,7 +161,12 @@ public sealed partial class MainWindowViewModel
         IReadOnlyList<SavedWorkspaceBreakpoint>? definitions = null)
     {
         var (profile, warning) = await ReadRunspaceStartupAsync().ConfigureAwait(false);
-        var session = await _sessionManager.CreateSessionAsync(slot).ConfigureAwait(false);
+        IPowerShellSession session;
+        try { session = await _sessionManager.CreateSessionAsync(slot).ConfigureAwait(false); }
+        catch (Exception error) when (error is not OperationCanceledException && !_isDisposing)
+        {
+            throw new RunspaceStartupException(error);
+        }
         try
         {
             var restored = await RestoreBreakpointWorkspaceSlotAsync(slot, session, definitions).ConfigureAwait(false);
