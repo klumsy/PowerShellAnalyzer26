@@ -189,7 +189,7 @@
         <StackPanel Margin="0,6" Spacing="8">
           <StackPanel Spacing="4">
             <Border Classes="debugger-section">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
                 <ToggleButton x:Name="DebuggerCallStackDisclosure" Theme="{StaticResource DebuggerDisclosureTheme}"
                               Content="Call Stack" AutomationProperties.Name="Call Stack section"
                               AutomationProperties.HeadingLevel="2"
@@ -197,12 +197,17 @@
                               IsChecked="{Binding SelectedRunspace.IsDebuggerCallStackExpanded, Mode=TwoWay}"/>
                 <TextBlock Grid.Column="1" x:Name="DebuggerCallStackSelection"
                            Classes="debugger-detail debugger-cell"
-                           Text="{Binding SelectedRunspace.SelectedCallStackFrame.Index, StringFormat='Frame {0}'}"
+                           Text="{Binding SelectedRunspace.SelectedCallStackFrame.Index, StringFormat='#{0}'}"
                            IsVisible="{Binding SelectedRunspace.SelectedCallStackFrame, Converter={x:Static ObjectConverters.IsNotNull}}"
                            ToolTip.Tip="{Binding SelectedRunspace.DebuggerFrameSummary}"
                            TextAlignment="Right"
                            VerticalAlignment="Center"/>
-                <Button Grid.Column="2"
+                <Button Grid.Column="2" x:Name="DebuggerStopHistoryButton" Classes="workbench toolbar debugger-action"
+                        Content="History" Padding="5,1" IsVisible="{Binding SelectedRunspace.HasDebuggerStopHistory}"
+                        IsEnabled="{Binding SelectedRunspace.CanBrowseDebuggerStopHistory}"
+                        AutomationProperties.Name="Open stop history" ToolTip.Tip="Review recorded stops without changing execution"
+                        Click="OnDebuggerStopHistoryClick"/>
+                <Button Grid.Column="3"
                         x:Name="CallStackActionsButton"
                         Classes="workbench toolbar debugger-action"
                         Content="..."

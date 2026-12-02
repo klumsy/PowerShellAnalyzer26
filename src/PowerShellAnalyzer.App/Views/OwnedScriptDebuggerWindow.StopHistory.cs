@@ -5,7 +5,7 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class OwnedScriptDebuggerWindow
 {
-    private OwnedStopHistoryWindow? _stopHistoryWindow;
+    private DebuggerStopHistoryWindow? _stopHistoryWindow;
 
     private async void OnOwnedStopHistoryClick(object? sender, RoutedEventArgs e)
     {
@@ -15,7 +15,10 @@ public partial class OwnedScriptDebuggerWindow
         }
 
         // The child owns an immutable display snapshot, never a debugger invocation or evaluation context.
-        var dialog = new OwnedStopHistoryWindow { DataContext = new OwnedStopHistoryViewModel(debugger.CaptureStopHistory()) };
+        var dialog = new DebuggerStopHistoryWindow
+        {
+            DataContext = new DebuggerStopHistoryViewModel(debugger.CaptureStopHistory(), "PRIVATE DEBUGGER / CAPTURES")
+        };
         _stopHistoryWindow = dialog;
         try
         {

@@ -77,7 +77,7 @@ public sealed class DebuggerLocalChangesUiTests
         Assert.Equal("Warming up: 1/1", entry.DisplayValue);
         var frameSummary = view.FindControl<TextBlock>("DebuggerCallStackSelection")!;
         var watchSummary = view.FindControl<TextBlock>("DebuggerWatchCount")!;
-        Assert.Equal($"Frame {frame!.Index}", frameSummary.Text);
+        Assert.Equal($"#{frame!.Index}", frameSummary.Text);
         Assert.Equal("1 expression", watchSummary.Text);
         Assert.False(Assert.Single(frameSummary.TextLayout.TextLines).HasCollapsed);
         Assert.False(Assert.Single(watchSummary.TextLayout.TextLines).HasCollapsed);

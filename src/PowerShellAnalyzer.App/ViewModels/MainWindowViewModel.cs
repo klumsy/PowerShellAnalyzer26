@@ -1995,6 +1995,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             case DebuggerStoppedEvent debugStop:
                 InvalidateCommandSuggestions(runspace);
                 ApplyDebuggerStop(runspace, debugStop.StopInfo);
+                runspace.RecordDebuggerStop(deliveryId, debugStop.StopInfo, debugStop.Timestamp);
                 break;
 
             case DebuggerCommandStartedEvent command:

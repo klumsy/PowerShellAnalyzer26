@@ -5,9 +5,9 @@ using Avalonia.Threading;
 
 namespace PowerShellAnalyzer.App.Views;
 
-public partial class OwnedStopHistoryWindow : Window
+public partial class DebuggerStopHistoryWindow : Window
 {
-    public OwnedStopHistoryWindow()
+    public DebuggerStopHistoryWindow()
     {
         InitializeComponent();
         Opened += (_, _) => Dispatcher.UIThread.Post(() =>

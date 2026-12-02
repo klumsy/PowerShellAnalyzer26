@@ -42,7 +42,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
             left.X + history.Bounds.Width <= right.X);
 
         var dialog = await OpenHistoryAsync(window);
-        var recording = Assert.IsType<OwnedStopHistoryViewModel>(dialog.DataContext);
+        var recording = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
         var list = dialog.FindControl<ListBox>("StopHistoryList")!;
         var locals = dialog.FindControl<DataGrid>("StopHistoryLocals")!;
         var source = dialog.FindControl<OwnedCapturedSourceEditor>("StopHistorySource")!;
@@ -58,7 +58,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
         await UiTestHost.WaitForAsync(() => recording.SelectedStop?.Number == 2 &&
             source.Excerpt is { MarkedLine: 2, IsHistorical: true, IsExecution: false } &&
             locals.GetVisualDescendants().OfType<DataGridRow>().Any(row =>
-                row.DataContext is OwnedScriptDebuggerViewModel.RecordedLocal { Name: "reading", Value: "12" } && row.Bounds.Height > 0));
+                row.DataContext is DebuggerStopArchive.RecordedLocal { Name: "reading", Value: "12" } && row.Bounds.Height > 0));
         Assert.True(source.IsReadOnly);
         Assert.True(locals.IsReadOnly);
         Assert.Equal(realStop, debugger.StopId);
@@ -82,7 +82,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Null(debugger.StopId);
         Assert.Contains("after the stops", debugger.Output);
         dialog = await OpenHistoryAsync(window);
-        Assert.Equal(3, Assert.IsType<OwnedStopHistoryViewModel>(dialog.DataContext).Stops.Count);
+        Assert.Equal(3, Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext).Stops.Count);
         Click(dialog, Button(dialog, "StopHistoryClose"));
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
 
@@ -117,7 +117,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
         var longText = new string('x', 508) + "\U0001F44D" + new string('x', 100);
         var raw = Enumerable.Range(0, 50).Select(i => new DebugVariableInfo($"capture{i}", "String", longText, new object())).ToArray();
         var frame = new DebugCallStackFrameInfo(0, "Active", files.Path, 1, 1, "", raw) { HasVerifiedLocalScope = true };
-        const int finalStop = OwnedScriptDebuggerViewModel.StopHistoryLimit + 5;
+        const int finalStop = DebuggerStopArchive.StopLimit + 5;
         for (var id = 1; id <= finalStop; ++id)
         {
             var stop = new DebugStopInfo(files.Path, 1, 1, "Active", "Active", 0, [], [frame], raw) { StopId = id };
@@ -126,26 +126,26 @@ public sealed partial class OwnedScriptDebuggerUiTests
         }
         await UiTestHost.WaitForAsync(() => debugger.StopId == finalStop && debugger.CanBrowseStopHistory);
         var archive = debugger.CaptureStopHistory();
-        Assert.Equal(OwnedScriptDebuggerViewModel.StopHistoryLimit, archive.Count);
+        Assert.Equal(DebuggerStopArchive.StopLimit, archive.Count);
         Assert.Equal(finalStop, archive[0].Number);
         Assert.Equal(6, archive[^1].Number);
-        Assert.Equal("32 latest of 37 stops", new OwnedStopHistoryViewModel(archive).Summary);
+        Assert.Equal("32 latest of 37 stops", new DebuggerStopHistoryViewModel(archive, "Test").Summary);
         foreach (var stop in archive)
         {
-            Assert.Equal(OwnedScriptDebuggerViewModel.StopHistoryLocalLimit, stop.Locals.Count);
+            Assert.Equal(DebuggerStopArchive.LocalLimit, stop.Locals.Count);
             Assert.Equal(2, stop.OmittedLocals);
             Assert.Null(stop.Source);
             Assert.All(stop.Locals, local => Assert.Equal(new string('x', 508) + "...", local.Value));
         }
     }
 
-    private static async Task<OwnedStopHistoryWindow> OpenHistoryAsync(Window parent)
+    private static async Task<DebuggerStopHistoryWindow> OpenHistoryAsync(Window parent)
     {
         var button = Button(parent, "OwnedDebugStopHistory");
         await UiTestHost.WaitForAsync(() => button.IsEffectivelyEnabled && button.Bounds.Width > 0);
         Click(parent, button);
-        OwnedStopHistoryWindow? dialog = null;
-        await UiTestHost.WaitForAsync(() => (dialog = parent.OwnedWindows.OfType<OwnedStopHistoryWindow>().SingleOrDefault()) is
+        DebuggerStopHistoryWindow? dialog = null;
+        await UiTestHost.WaitForAsync(() => (dialog = parent.OwnedWindows.OfType<DebuggerStopHistoryWindow>().SingleOrDefault()) is
             { IsVisible: true, Bounds.Width: > 0 });
         return dialog!;
     }

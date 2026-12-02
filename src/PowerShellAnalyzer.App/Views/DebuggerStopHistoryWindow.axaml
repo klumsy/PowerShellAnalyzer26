@@ -2,8 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         xmlns:views="using:PowerShellAnalyzer.App.Views"
-        x:Class="PowerShellAnalyzer.App.Views.OwnedStopHistoryWindow"
-        x:DataType="vm:OwnedStopHistoryViewModel"
+        x:Class="PowerShellAnalyzer.App.Views.DebuggerStopHistoryWindow"
+        x:DataType="vm:DebuggerStopHistoryViewModel"
         Title="Debugger Stop History" Width="750" Height="460" MinWidth="600" MinHeight="380"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
         Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="Debugger stop history">
@@ -39,7 +39,8 @@
   <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="9" KeyboardNavigation.TabNavigation="Cycle">
     <Grid ColumnDefinitions="*,Auto">
       <StackPanel Spacing="2">
-        <TextBlock Text="PRIVATE DEBUGGER / CAPTURES" Foreground="#8BDCD4" FontSize="10" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding ContextLabel}" Foreground="#8BDCD4" FontSize="10" FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ContextLabel}"/>
         <TextBlock Text="Stop history" FontSize="19" FontWeight="SemiBold"/>
       </StackPanel>
       <Border Grid.Column="1" VerticalAlignment="Bottom" Background="#1C3041" CornerRadius="4" Padding="8,4">
@@ -55,7 +56,7 @@
                    Background="#0E1722" Padding="2" AutoScrollToSelectedItem="True"
                    AutomationProperties.Name="Recorded stops">
             <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedStop">
+              <DataTemplate x:DataType="vm:DebuggerStopArchive+RecordedStop">
                 <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="3">
                   <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
                   <TextBlock Grid.Column="1" Text="{Binding TimestampLabel}" Classes="history-meta"/>
@@ -95,18 +96,18 @@
                       IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
                       SelectionMode="Single" ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Recorded execution-frame locals">
               <DataGrid.Columns>
-                <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal" Header="Name" Width="1*" Binding="{Binding Name}"/>
-                <DataGridTemplateColumn x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal" Header="Captured value" Width="1.5*"
+                <DataGridTextColumn x:DataType="vm:DebuggerStopArchive+RecordedLocal" Header="Name" Width="1*" Binding="{Binding Name}"/>
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopArchive+RecordedLocal" Header="Captured value" Width="1.5*"
                                         ClipboardContentBinding="{Binding Value}">
                   <DataGridTemplateColumn.CellTemplate>
-                    <DataTemplate x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal">
+                    <DataTemplate x:DataType="vm:DebuggerStopArchive+RecordedLocal">
                       <TextBlock Text="{Binding Value}" Margin="7,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                         <ToolTip.Tip><TextBlock Text="{Binding Details}" TextWrapping="Wrap" MaxWidth="320" MaxLines="16"/></ToolTip.Tip>
                       </TextBlock>
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn x:DataType="vm:OwnedScriptDebuggerViewModel+RecordedLocal" Header="Change" Width="101" Binding="{Binding Change}"/>
+                <DataGridTextColumn x:DataType="vm:DebuggerStopArchive+RecordedLocal" Header="Change" Width="101" Binding="{Binding Change}"/>
               </DataGrid.Columns>
             </DataGrid>
           </Grid>

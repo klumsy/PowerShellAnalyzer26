@@ -95,6 +95,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _pendingHostPrompt, value))
             {
                 OnPropertyChanged(nameof(HasPendingHostPrompt));
+                OnPropertyChanged(nameof(CanBrowseDebuggerStopHistory));
             }
         }
     }
@@ -990,6 +991,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(CanManageBreakpoints));
                 OnPropertyChanged(nameof(CanEditBreakpointActions));
                 OnPropertyChanged(nameof(IsDebuggerRunning));
+                OnPropertyChanged(nameof(CanBrowseDebuggerStopHistory));
                 OnPropertyChanged(nameof(DebuggerStateSummary));
                 OnPropertyChanged(nameof(DebuggerFooterStatus));
             }
@@ -1035,6 +1037,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(CanManageBreakpoints));
                 OnPropertyChanged(nameof(CanEditBreakpointActions));
                 OnPropertyChanged(nameof(IsDebuggerRunning));
+                OnPropertyChanged(nameof(CanBrowseDebuggerStopHistory));
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));
                 OnPropertyChanged(nameof(CommandRunButtonText));
