@@ -18,6 +18,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 - Use **Search > Find in Files** (`Cmd/Ctrl+Shift+F`) to search the open workspace, including unsaved changes to open files. Preview matches and jump to their exact line and column.
 - Use **Edit > Insert Function Help** (`Cmd/Ctrl+Shift+D` in the editor) to start [native comment-based help](docs/function-help-authoring.md) for the function at the caret.
 - Use [live editor parse diagnostics](docs/screenshots/live-editor-diagnostics.png) to jump to syntax issues by line and column. Press `F8` to parse the current buffer without running it.
+- Save reusable PowerShell with **Edit > Save Selection as Snippet**. **Edit > Snippet Library** lets you search, edit, duplicate, delete, and insert personal templates. List exact source text as optional linked fields, one per line, then press `Tab` to edit them after insertion. Personal snippets are stored locally, and insertion never runs the code.
 - Hover over a loaded command to see its synopsis when local help is available. Use `F1` to open the full PowerShell help view. Try the [command hover demo](scripts/61-Command-Hover-Demo.ps1).
 - Keep several runspaces open. Each has its own console transcript, provider browser, help view, and results.
 - Name runspaces by task using the tab menu or **File > Runspaces**. Close idle tabs with their close button, or reset a tab to start a fresh session without closing shared scripts. Stop or detach before closing or resetting a running tab.

@@ -1,0 +1,78 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels" xmlns:edit="using:AvaloniaEdit"
+        x:Class="PowerShellAnalyzer.App.Views.SnippetLibraryWindow" x:DataType="vm:SnippetLibraryViewModel"
+        Title="Snippet Library" Width="820" Height="550" MinWidth="650" MinHeight="470"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#0D1117">
+  <Grid RowDefinitions="Auto,*,Auto" ColumnDefinitions="180,*" Margin="14" RowSpacing="9" ColumnSpacing="10">
+    <Grid Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="3">
+        <TextBlock Text="Snippet Library" FontSize="17" FontWeight="SemiBold"/>
+        <TextBlock Text="Keep reusable PowerShell templates. Inserting a snippet never runs it." FontSize="11" Foreground="#AEBBCD"/>
+      </StackPanel>
+      <Button Grid.Column="1" Classes="workbench toolbar" Content="Refresh" IsEnabled="{Binding CanBrowse}" Click="OnRefresh"/>
+    </Grid>
+    <Grid Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="6" IsEnabled="{Binding CanBrowse}">
+      <TextBox x:Name="SnippetQuery" Classes="workbench-input" PlaceholderText="Find a snippet" Text="{Binding Query, Mode=TwoWay}"
+               AutomationProperties.Name="Find a snippet"/>
+      <ListBox Grid.Row="1" x:Name="SnippetList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+               Background="#10161E" BorderBrush="#2A3446" BorderThickness="1" AutomationProperties.Name="Snippet list"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" DoubleTapped="OnRowDoubleTapped">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:SnippetLibraryRow">
+            <StackPanel Spacing="2" ToolTip.Tip="{Binding Name}">
+              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="12"/>
+              <TextBlock Text="{Binding Kind}" Foreground="#90B7E2" FontSize="10"/>
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Grid>
+    <Grid Grid.Row="1" Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="6">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+        <TextBlock Text="{Binding DetailsHeading}" Foreground="#B9CDE4" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" IsVisible="{Binding !IsEditing}">
+          <Button x:Name="NewSnippetButton" Classes="workbench toolbar" Content="New" IsEnabled="{Binding CanNew}" Click="OnNew"/>
+          <Button x:Name="EditSnippetButton" Classes="workbench toolbar" Content="Edit" IsEnabled="{Binding CanEdit}" Click="OnEdit"/>
+          <Button x:Name="CopySnippetButton" Classes="workbench toolbar" Content="Duplicate" IsEnabled="{Binding CanCopy}" Click="OnCopy"/>
+          <Button x:Name="DeleteSnippetButton" Classes="workbench toolbar" Content="Delete" IsEnabled="{Binding CanEdit}" Click="OnAskDelete"/>
+        </StackPanel>
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="*,1.2*" ColumnSpacing="6">
+        <TextBox x:Name="SnippetName" Classes="workbench-input" PlaceholderText="Name" IsReadOnly="{Binding !CanType}"
+                 Text="{Binding Name, Mode=TwoWay}" AutomationProperties.Name="Snippet name"/>
+        <TextBox Grid.Column="1" x:Name="SnippetDescription" Classes="workbench-input" PlaceholderText="Description (optional)"
+                 IsReadOnly="{Binding !CanType}" Text="{Binding Description, Mode=TwoWay}" AutomationProperties.Name="Snippet description"/>
+      </Grid>
+      <Border Grid.Row="2" BorderThickness="1" BorderBrush="#2A3446" CornerRadius="4" ClipToBounds="True">
+        <edit:TextEditor x:Name="SnippetBody" IsReadOnly="{Binding !CanType}" ShowLineNumbers="True"
+                         FontFamily="Cascadia Code, Menlo, Consolas, monospace" FontSize="13" Background="#0D1321" Foreground="#E1E9F5"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="PowerShell snippet body"/>
+      </Border>
+      <Grid Grid.Row="3" ColumnDefinitions="154,*" ColumnSpacing="6">
+        <TextBlock Text="Linked fields (optional)&#10;Exact text, one per line" FontSize="11" Foreground="#AEBBCD" VerticalAlignment="Center"/>
+        <TextBox Grid.Column="1" x:Name="SnippetFields" Classes="workbench-input" AcceptsReturn="True" Height="59"
+                 Text="{Binding Fields, Mode=TwoWay}" IsReadOnly="{Binding !CanType}" AutomationProperties.Name="Linked fields"/>
+      </Grid>
+      <TextBlock Grid.Row="4" Text="{Binding ValidationText}" IsVisible="{Binding IsEditing}" TextWrapping="Wrap" Foreground="#E9BC8D" FontSize="11"
+                 AutomationProperties.LiveSetting="Polite" MinHeight="25"/>
+    </Grid>
+    <Grid Grid.Row="2" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"
+                 MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+        <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsConfirmingDelete}">
+          <TextBlock Text="{Binding RemovePrompt}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="145" Foreground="#E9BC8D"/>
+          <Button x:Name="ConfirmSnippetDeleteButton" Classes="workbench toolbar" Content="Confirm delete" IsEnabled="{Binding CanEdit}" Click="OnDelete"/>
+          <Button Classes="workbench toolbar" Content="Cancel delete" Click="OnCancelDelete"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsEditing}">
+          <Button x:Name="SaveSnippetButton" Classes="workbench toolbar" Content="Save" IsEnabled="{Binding CanSave}" Click="OnSave"/>
+          <Button x:Name="DiscardSnippetButton" Classes="workbench toolbar" Content="Discard draft" IsEnabled="{Binding CanDiscard}" Click="OnDiscard"/>
+        </StackPanel>
+        <Button x:Name="InsertLibrarySnippetButton" Classes="workbench toolbar" Content="Insert in Editor" IsVisible="{Binding !IsEditing}"
+                IsEnabled="{Binding CanInsert}" Click="OnInsert"/>
+        <Button Classes="workbench toolbar" Content="Close" IsCancel="True" Click="OnClose"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

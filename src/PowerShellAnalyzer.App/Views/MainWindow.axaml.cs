@@ -7,8 +7,6 @@ using Avalonia.VisualTree;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 using System;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.ComponentModel;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -26,7 +24,6 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     private readonly IWorkspaceDocumentDialog _workspaceDocumentDialog;
     private bool _isWorkspacePickerOpen;
     private MainWindowViewModel? _trackedViewModel;
-    private ObservableCollection<SnippetDefinition>? _trackedSnippets;
     private AppHelpWindow? _appHelpWindow;
     private BreakpointsWindow? _breakpointsWindow;
     private LocalRunspacesWindow? _localRunspacesWindow;
@@ -106,6 +103,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceProblems();
         CloseWorkspaceSymbols();
         CloseDiskComparison();
+        _snippetLibraryWindow?.Close();
         if (_propertiesDockRunspace is not null)
         {
             _propertiesDockRunspace.PropertyChanged -= OnPropertiesDockRunspaceChanged;
@@ -138,7 +136,6 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         _localRunspacesWindow?.Close();
         SubscribeToViewModel(_trackedViewModel);
         TrackPropertiesDockRunspace(_trackedViewModel?.SelectedRunspace);
-        TrackSnippetCollection(_trackedViewModel?.Snippets);
         CloseInvalidatedQuickWatch();
         SyncSidePaneLayout();
         RebuildSnippetMenu();
@@ -184,28 +181,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
     }
 
-    private void TrackSnippetCollection(ObservableCollection<SnippetDefinition>? snippets)
-    {
-        if (_trackedSnippets is not null)
-        {
-            _trackedSnippets.CollectionChanged -= OnSnippetsCollectionChanged;
-        }
-
-        _trackedSnippets = snippets;
-
-        if (_trackedSnippets is not null)
-        {
-            _trackedSnippets.CollectionChanged += OnSnippetsCollectionChanged;
-        }
-    }
-
-    private void OnSnippetsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        RebuildSnippetMenu();
-    }
-
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.Snippets)) RebuildSnippetMenu();
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
         {
             ClearQuickWatchPinReveal();
@@ -999,7 +977,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     {
         InsertSnippetMenuItem.Items.Clear();
 
-        if (_trackedSnippets is null || _trackedSnippets.Count == 0)
+        if (_trackedViewModel?.Snippets is not { Count: > 0 } snippets)
         {
             InsertSnippetMenuItem.Items.Add(new MenuItem
             {
@@ -1009,7 +987,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             return;
         }
 
-        foreach (var snippet in _trackedSnippets.OrderBy(static snippet => snippet.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (var snippet in snippets)
         {
             var item = new MenuItem
             {

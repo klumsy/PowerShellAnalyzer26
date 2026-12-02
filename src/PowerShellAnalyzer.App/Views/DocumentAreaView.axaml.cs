@@ -283,6 +283,8 @@ public partial class DocumentAreaView : UserControl
         GetActiveEditorView()?.InsertSnippet(snippet);
     }
 
+    internal SnippetEditorTarget? GetSnippetEditorTarget() => GetActiveEditorView()?.GetSnippetEditorTarget();
+
     internal ContextHelpSource? GetActiveEditorHelpSource() => GetActiveEditorView()?.GetHelpSource();
 
     internal string? GetActiveQuickWatchExpression() =>

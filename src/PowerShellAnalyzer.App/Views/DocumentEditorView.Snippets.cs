@@ -1,14 +1,20 @@
 using Avalonia.Input;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Snippets;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
+
+internal sealed record SnippetEditorTarget(DocumentTabViewModel Document, long Revision, int Offset, string Selection);
 
 public partial class DocumentEditorView
 {
     private InsertionContext? _activeSnippet;
     private TextAnchor? _snippetEnd;
+
+    internal SnippetEditorTarget? GetSnippetEditorTarget() => DataContext is DocumentTabViewModel document
+        ? new(document, document.TextRevision, Editor.SelectionStart, Editor.SelectedText) : null;
 
     public void InsertSnippet(SnippetDefinition definition)
     {

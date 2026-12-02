@@ -70,6 +70,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
+        IUserSnippetStore userSnippetStore,
         IScriptParseService scriptParseService,
         IFunctionHelpScaffoldService functionHelpScaffoldService,
         IOwnedScriptDebugLauncher ownedScriptDebugLauncher,
@@ -87,6 +88,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _regionExecutionService = regionExecutionService;
         _paragraphExecutionService = paragraphExecutionService;
         _snippetCatalog = snippetCatalog;
+        _userSnippetStore = userSnippetStore;
         _workspaceFileService = workspaceFileService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
         _workspaceTextSearch = workspaceTextSearch;
@@ -186,7 +188,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public ObservableCollection<FileExplorerItemViewModel> FileExplorerItems { get; } = [];
 
-    public ObservableCollection<SnippetDefinition> Snippets { get; } = [];
 
     public IAsyncRelayCommand RunCommandCommand { get; }
 
@@ -456,15 +457,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var snippets = await _snippetCatalog.GetSnippetsAsync().ConfigureAwait(false);
-
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            foreach (var snippet in snippets)
-            {
-                Snippets.Add(snippet);
-            }
-        });
+        await InitializeSnippetLibraryAsync().ConfigureAwait(false);
 
         var starterText = """
             #region @1 Chart
