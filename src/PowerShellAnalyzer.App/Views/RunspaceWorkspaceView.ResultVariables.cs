@@ -22,8 +22,7 @@ public partial class RunspaceWorkspaceView
     {
         if (_resultVariableWindow is not null || row is not IModelIndexableRow { ModelIndexPath: var path, Model: { } model } ||
             !CanStoreResultVariable(runspace, model) ||
-            grid.Source is not { } source || this.FindAncestorOfType<MainWindow>() is not { DataContext: MainWindowViewModel owner } window ||
-            runspace.Session.CaptureResultVariableContext() is not { } context)
+            grid.Source is not { } source || this.FindAncestorOfType<MainWindow>() is not { DataContext: MainWindowViewModel owner } window)
             return;
 
         var history = runspace.ResultHistory;
@@ -33,10 +32,35 @@ public partial class RunspaceWorkspaceView
             return;
         }
 
+        await StoreCapturedResultsAsync(window, owner, runspace, history, value, summary, count, IsTargetCurrent, fromMarks: false);
+
+        bool IsTargetCurrent() => IsCurrentResultActionGrid(grid, runspace) && ReferenceEquals(grid.Source, source) &&
+            CanStoreResultVariable(runspace, model) && OwnsModel(path) &&
+            (model is not HierarchicalResultNodeViewModel item || ReferenceEquals(item.RawValue, value));
+
+        bool OwnsModel(IndexPath index) => source switch
+        {
+            HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> grouped =>
+                grouped.TryGetModelAt(index, out var groupNode) && ReferenceEquals(groupNode, model),
+            HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel> hierarchy =>
+                hierarchy.TryGetModelAt(index, out var node) && ReferenceEquals(node, model),
+            _ => false
+        };
+    }
+
+    private async Task StoreCapturedResultsAsync(MainWindow window, MainWindowViewModel owner, RunspaceTabViewModel runspace,
+        CancellationTokenSource history, object? value, string summary, int? count, Func<bool> isTargetCurrent, bool fromMarks)
+    {
+        if (_resultVariableWindow is not null || !window.IsVisible || !ReferenceEquals(owner.SelectedRunspace, runspace) ||
+            !ReferenceEquals(runspace.ResultHistory, history) || !isTargetCurrent() ||
+            runspace.Session.CaptureResultVariableContext() is not { } context)
+            return;
+
         using var retired = CancellationTokenSource.CreateLinkedTokenSource(history.Token);
         var commandWasEmpty = string.IsNullOrWhiteSpace(runspace.CommandText);
         var commandRevision = runspace.CommandTextRevision;
-        var dialog = new ResultVariableWindow(summary, count is not null, StoreAsync);
+        var dialog = new ResultVariableWindow(summary, count is not null, StoreAsync,
+            title: fromMarks ? "Store Marked Results in Variable" : null);
         _resultVariableWindow = dialog;
         owner.PropertyChanged += OwnerChanged;
         runspace.PropertyChanged += RunspaceChanged;
@@ -84,19 +108,8 @@ public partial class RunspaceWorkspaceView
         }
 
         bool IsCurrent() => !retired.IsCancellationRequested && window.IsVisible && ReferenceEquals(window.DataContext, owner) &&
-            ReferenceEquals(owner.SelectedRunspace, runspace) && IsCurrentResultActionGrid(grid, runspace) &&
-            ReferenceEquals(grid.Source, source) && ReferenceEquals(runspace.ResultHistory, history) &&
-            CanStoreResultVariable(runspace, model) && OwnsModel(path) &&
-            (model is not HierarchicalResultNodeViewModel item || ReferenceEquals(item.RawValue, value));
-
-        bool OwnsModel(IndexPath index) => source switch
-        {
-            HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> grouped =>
-                grouped.TryGetModelAt(index, out var groupNode) && ReferenceEquals(groupNode, model),
-            HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel> hierarchy =>
-                hierarchy.TryGetModelAt(index, out var node) && ReferenceEquals(node, model),
-            _ => false
-        };
+            ReferenceEquals(owner.SelectedRunspace, runspace) && ReferenceEquals(runspace.ResultHistory, history) &&
+            isTargetCurrent();
 
         void OwnerChanged(object? sender, PropertyChangedEventArgs args)
         {
@@ -105,8 +118,10 @@ public partial class RunspaceWorkspaceView
         void RunspaceChanged(object? sender, PropertyChangedEventArgs args)
         {
             if (args.PropertyName is nameof(RunspaceTabViewModel.IsBusy) or nameof(RunspaceTabViewModel.IsDebuggerStopped) or
-                nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or
-                nameof(RunspaceTabViewModel.HierarchicalResultsTreeSource)) retired.Cancel();
+                nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.IsTraceResultsMode) ||
+                fromMarks && args.PropertyName == nameof(RunspaceTabViewModel.MarkedResultCount) ||
+                !fromMarks && args.PropertyName is (nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or
+                    nameof(RunspaceTabViewModel.HierarchicalResultsTreeSource))) retired.Cancel();
         }
         void Retire(object? sender, EventArgs args) => retired.Cancel();
     }

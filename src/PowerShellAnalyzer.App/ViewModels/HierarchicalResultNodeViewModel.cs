@@ -50,6 +50,13 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
 
     public object? RawValue => _rawValue;
 
+    private bool _isMarked;
+    public bool IsMarked
+    {
+        get => _isMarked;
+        internal set => SetProperty(ref _isMarked, value);
+    }
+
     internal Type? CapturedScalarNoteType { get; set; }
     internal bool IsCapturedArrayNote { get; set; }
     internal bool IsCapturedDictionaryNote { get; set; }

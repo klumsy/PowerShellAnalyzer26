@@ -25,6 +25,13 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
 
     public ResultTableRow? Row { get; }
 
+    private bool _isMarked;
+    public bool IsMarked
+    {
+        get => _isMarked;
+        internal set => SetProperty(ref _isMarked, value);
+    }
+
     public string GroupKey { get; }
 
     public bool IsGroup { get; }

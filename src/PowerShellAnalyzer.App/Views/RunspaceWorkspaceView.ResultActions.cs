@@ -88,16 +88,26 @@ public partial class RunspaceWorkspaceView
         var copyCell = e.Key == Key.C &&
             e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift);
         var drill = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None;
+        var mark = e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None &&
+            e.Source is not (Button or TextBox or TreeDataGridCell { IsEditing: true });
         var menu = (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
                    (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None);
-        if ((!copy && !copyCell && !drill && !menu) || sender is not TreeDataGrid grid ||
+        if ((!copy && !copyCell && !drill && !menu && !mark) || sender is not TreeDataGrid grid ||
             _trackedRunspace is not { } runspace || !IsCurrentResultActionGrid(grid, runspace) ||
             FindResultActionRow(grid, e.Source, allowGridSelection: true) is not { } target)
         {
             return;
         }
 
-        if (copyCell)
+        if (mark)
+        {
+            if (TryGetMarkableOutput(runspace, target.Row, out var index))
+            {
+                e.Handled = true;
+                _viewModel?.TryChangeResultMark(runspace, index, !runspace.IsResultMarked(index));
+            }
+        }
+        else if (copyCell)
         {
             e.Handled = true;
             if (FindResultClipboardCell(grid, target, e.Source) is { } cell)
@@ -342,6 +352,20 @@ public partial class RunspaceWorkspaceView
             {
                 menu.Items.Add(new MenuItem { Header = "Hidden by Grouped Filter", IsEnabled = false });
             }
+        }
+
+        if (TryGetMarkableOutput(runspace, target.Row, out var markIndex))
+        {
+            var marked = runspace.IsResultMarked(markIndex);
+            var mark = new MenuItem { Header = marked ? "Unmark Output" : "Mark Output", StaysOpenOnClick = true };
+            mark.Click += (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current && runspace.IsResultMarked(markIndex) == marked)
+                    _viewModel?.TryChangeResultMark(runspace, markIndex, !marked);
+            };
+            menu.Items.Add(mark);
         }
 
         if (CanStoreResultVariable(runspace, model))

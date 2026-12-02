@@ -26,12 +26,13 @@ public partial class ResultVariableWindow : Window
     }
 
     internal ResultVariableWindow(string summary, bool group, Func<string, CancellationToken, Task<ResultVariableAssignment>> store,
-        bool property = false)
+        bool property = false, string? title = null)
         : this()
     {
         _store = store;
         if (group) Title = "Store Result Group in Variable";
         if (property) Title = "Store Inspector Value in Variable";
+        if (title is not null) Title = title;
         ResultSummary.Text = summary;
         VariableInput.Text = property ? "$value" : group ? "$results" : "$result";
     }

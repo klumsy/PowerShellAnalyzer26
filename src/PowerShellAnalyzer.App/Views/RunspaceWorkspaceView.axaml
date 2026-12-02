@@ -20,6 +20,7 @@
     <StreamGeometry x:Key="ResultsFilterGlyph">M1,2 H15 L10,8 V12 L6,14 V8 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsHierarchyGlyph">M1,1 H6 V5 H1 Z M3,5 H4.5 V8 H10 V6 H15 V10 H10 V9.5 H4.5 V12 H10 V11 H15 V15 H10 V13.5 H3 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsTraceGlyph">M1,7 H4 L6,3 L9,11 L11,7 H15 V9 H12 L8.75,14 L5.75,6.75 L5,9 H1 Z</StreamGeometry>
+    <StreamGeometry x:Key="ResultMarkGlyph">M2,7 L4,5 L7,8 L13,2 L15,4 L7,12 Z</StreamGeometry>
     <DataTemplate x:Key="ResultsHierarchyIndexCell" x:DataType="vm:HierarchicalResultNodeViewModel">
       <Grid RowDefinitions="Auto,25" ClipToBounds="True">
         <Border Classes="hierarchy-heading" IsVisible="{Binding StartsBranch}">
@@ -90,14 +91,33 @@
       <Setter Property="BorderBrush" Value="{DynamicResource TreeDataGridGridLinesBrush}"/>
       <Setter Property="BorderThickness" Value="0,0,0,1"/>
     </Style>
+    <Style Selector="TreeDataGrid#ResultsTreeGrid TreeDataGridRow">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="RowBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+            <Panel>
+              <TreeDataGridCellsPresenter Name="PART_CellsPresenter" ElementFactory="{TemplateBinding ElementFactory}"
+                                          Items="{TemplateBinding Columns}" Rows="{TemplateBinding Rows}"/>
+              <Border x:Name="GroupedResultMark" Width="3" HorizontalAlignment="Left" Background="#62E1C1"
+                      IsHitTestVisible="False" IsVisible="{ReflectionBinding IsMarked, FallbackValue=False}"/>
+            </Panel>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
     <Style Selector="TreeDataGrid#HierarchicalResultsTreeGrid TreeDataGridRow">
       <Setter Property="Template">
         <ControlTemplate>
           <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
-            <views:ResultHierarchyCellsPresenter Name="PART_CellsPresenter"
-                                                 ElementFactory="{TemplateBinding ElementFactory}"
-                                                 Items="{TemplateBinding Columns}" Rows="{TemplateBinding Rows}"/>
+            <Panel>
+              <views:ResultHierarchyCellsPresenter Name="PART_CellsPresenter"
+                                                   ElementFactory="{TemplateBinding ElementFactory}"
+                                                   Items="{TemplateBinding Columns}" Rows="{TemplateBinding Rows}"/>
+              <Border x:Name="HierarchyResultMark" Width="3" HorizontalAlignment="Left" Background="#62E1C1"
+                      IsHitTestVisible="False" IsVisible="{ReflectionBinding IsMarked, FallbackValue=False}"/>
+            </Panel>
           </Border>
         </ControlTemplate>
       </Setter>
@@ -740,7 +760,7 @@
 
         <TabItem Header="Results Explorer">
           <Grid RowDefinitions="Auto,Auto,*" RowSpacing="4" Margin="0,3,0,4">
-            <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="1"
+            <Grid x:Name="ResultsExplorerToolbar" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="1"
                   SizeChanged="OnResultsToolbarSizeChanged">
               <Grid ColumnDefinitions="*,*,Auto,Auto,Auto" ColumnSpacing="1"
                     MaxWidth="630" HorizontalAlignment="Left"
@@ -961,7 +981,23 @@
                   </StackPanel>
                 </ToolTip.Tip>
               </TextBlock>
-              <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="1"
+              <Button x:Name="MarkedResultsButton" Grid.Column="1" Classes="workbench toolbar results-mode"
+                      AutomationProperties.Name="{Binding SelectedRunspace.MarkedResultCount, StringFormat='Review {0} marked results'}"
+                      ToolTip.Tip="Review marks. Space marks or unmarks a result row."
+                      IsEnabled="{Binding !SelectedRunspace.IsBusy}" Click="OnMarkedResultsClick">
+                <Button.IsVisible>
+                  <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                    <Binding Path="SelectedRunspace.HasMarkedResults"/>
+                    <Binding Path="!SelectedRunspace.IsTraceResultsMode"/>
+                  </MultiBinding>
+                </Button.IsVisible>
+                <StackPanel Orientation="Horizontal" Spacing="3">
+                  <PathIcon Data="{StaticResource ResultMarkGlyph}" Width="12" Height="12" Foreground="#62E1C1"/>
+                  <TextBlock Classes="results-wide-content" Text="Marked"/>
+                  <TextBlock Text="{Binding SelectedRunspace.MarkedResultCount}"/>
+                </StackPanel>
+              </Button>
+              <ToggleButton x:Name="ResultHierarchicalToggle" Grid.Column="2"
                             Classes="workbench toolbar results-mode"
                             AutomationProperties.Name="Hierarchy"
                             AutomationProperties.HelpText="Off shows grouped results; on shows hierarchical results."
@@ -973,7 +1009,7 @@
                   <PathIcon Classes="results-compact-content" Data="{StaticResource ResultsHierarchyGlyph}" Width="13" Height="13"/>
                 </Panel>
               </ToggleButton>
-              <ToggleButton Grid.Column="2" x:Name="TraceResultsToggle" Classes="workbench toolbar results-mode"
+              <ToggleButton Grid.Column="3" x:Name="TraceResultsToggle" Classes="workbench toolbar results-mode"
                             AutomationProperties.Name="{Binding SelectedRunspace.TraceToggleLabel}"
                             AutomationProperties.HelpText="Switch between pipeline results and tracepoint captures."
                             ToolTip.Tip="{Binding SelectedRunspace.TraceToggleLabel, StringFormat='Switch between pipeline results and tracepoint captures ({0}).'}"
@@ -1053,7 +1089,7 @@
               <TreeDataGrid x:Name="ResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Grouped results"
-                            AutomationProperties.HelpText="Ctrl/Cmd+F finds captured rows. Drag a column to Group to make it first, or Group keys to add a level. Shift-click a header to add a sort key. Right-click or press Shift+F10 for row actions or column choices. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
+                            AutomationProperties.HelpText="Ctrl/Cmd+F finds captured rows. Space marks an output row. Drag a column to Group to make it first, or Group keys to add a level. Shift-click a header to add a sort key. Right-click or press Shift+F10 for row actions or column choices. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
                             Source="{Binding SelectedRunspace.GroupedResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>
@@ -1064,7 +1100,7 @@
               <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Hierarchical results grid"
-                            AutomationProperties.HelpText="Ctrl/Cmd+F finds loaded rows. Expanded branches have headings for their own data shape. Right-click or press Shift+F10 for row actions. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
+                            AutomationProperties.HelpText="Ctrl/Cmd+F finds loaded rows. Space marks a top-level output. Expanded branches have headings for their own data shape. Right-click or press Shift+F10 for row actions. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
                             Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>

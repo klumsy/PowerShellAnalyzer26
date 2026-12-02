@@ -1,0 +1,55 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        x:Class="PowerShellAnalyzer.App.Views.MarkedResultsWindow"
+        Title="Marked Pipeline Results" Width="660" Height="352" MinWidth="530" MinHeight="255"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+    <StackPanel Spacing="3">
+      <TextBlock x:Name="MarkedResultsHeading" FontWeight="SemiBold" FontSize="16" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock Text="Pipeline order, including filtered-out rows. CSV uses the displayed grouped columns."
+                 Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Border Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <Grid RowDefinitions="Auto,*">
+        <Border Background="#1B2938" Padding="9,5">
+          <Grid ColumnDefinitions="72,*,145" ColumnSpacing="8">
+            <TextBlock Text="Output" FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="1" Text="Captured value" FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="2" Text="Type" FontSize="11" FontWeight="SemiBold"/>
+          </Grid>
+        </Border>
+        <ListBox Grid.Row="1" x:Name="MarkedResultList" AutomationProperties.Name="Marked outputs in pipeline order"
+                 SelectionChanged="OnSelectionChanged" Background="Transparent" BorderThickness="0" Padding="0"
+                 Focusable="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="9,4"/>
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="views:MarkedResultListItem">
+              <Grid ColumnDefinitions="72,*,145" ColumnSpacing="8">
+                <TextBlock Text="{Binding Ordinal, StringFormat='# {0}'}" Foreground="#62E1C1"
+                           FontFamily="monospace" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="1" Text="{Binding Caption}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Caption}"/>
+                <TextBlock Grid.Column="2" Text="{Binding TypeName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding TypeName}"
+                           Foreground="#AEBBCD"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock Grid.Row="1" x:Name="NoMarkedResultsText" Text="No marked outputs. Press Space on a result row to mark it."
+                   Margin="10" FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap" IsVisible="False"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+      <Button x:Name="RemoveMark" Classes="workbench toolbar" Content="Unmark" Click="OnRemoveClick"
+              ToolTip.Tip="Unmark the selected output (Delete)" IsEnabled="False"/>
+      <Button Grid.Column="1" x:Name="ClearMarks" Classes="workbench toolbar" Content="Clear All" Click="OnClearClick"/>
+      <Button Grid.Column="3" x:Name="ExportMarks" Classes="workbench toolbar" Content="Export CSV..." Click="OnExportClick"/>
+      <Button Grid.Column="4" x:Name="StoreMarks" Classes="workbench toolbar" Content="Store in Variable..." Click="OnStoreClick"/>
+      <Button Grid.Column="5" x:Name="CloseMarks" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

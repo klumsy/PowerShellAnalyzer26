@@ -539,6 +539,7 @@ public sealed partial class MainWindowViewModel
 
     private void RetireResultHistory(RunspaceTabViewModel runspace)
     {
+        runspace.ClearResultMarks();
         _groupedLayoutQueues.Remove(runspace);
         _publishedHierarchyObjects.Remove(runspace.ResultHistory);
         _pendingHierarchyPages.Remove(runspace.ResultHistory);
@@ -683,6 +684,13 @@ public sealed partial class MainWindowViewModel
     private void PublishGroupedResultSource(RunspaceTabViewModel runspace, HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
         PublishedGroupedLayout? published, bool restoreDisclosure, IndexPath selectedPath)
     {
+        if (published is not null)
+        {
+            foreach (var index in runspace.MarkedResultIndexes)
+                if (published.Layout.OutputPaths.TryGetValue(index, out var path) &&
+                    source.TryGetModelAt(path, out var node) && node?.Row?.OutputIndex == index)
+                    node.IsMarked = true;
+        }
         if (restoreDisclosure)
         {
             source.ExpandCollapseRecursive(node => node.IsGroupExpanded);
