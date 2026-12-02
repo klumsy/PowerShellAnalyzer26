@@ -15,6 +15,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 ## What you can do with it
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, [linked-field snippets](docs/snippets.md), and a file explorer. Fold multiline blocks, hashtables, and numbered regions.
+- Open **Search > Document Outline** (`Cmd/Ctrl+Shift+U`) to navigate regions, functions, types, and methods in the current draft. The sidebar tracks the caret's scope. Enter or double-click reveals the declaration, and Back returns to the starting point.
 - Open **Run > Command History** (`Cmd/Ctrl+Alt+R`) to search submitted commands in the selected runspace, including the Debug Console. Recall puts the exact command in the input without running it. Press Down past the newest entry to return to the unfinished draft.
 - In **Provider Explorer**, choose **Set Location** on a selected container, or right-click another row and choose **Set as Runspace Location**. The pane shows the owning runspace's actual working location. Other runspaces, the command draft, and results are unchanged.
 - Complete commands, parameters, and literal choices from verified local module files without importing them. Signature Help and Go to Definition use the same source, including `begin` imports used from `process` or `end`, and literal local script files in a manifest's `NestedModules` list. Try the [nested module demo](scripts/66b-Nested-Module-IntelliSense-Demo.ps1).

@@ -12,6 +12,30 @@ public sealed class WorkspaceSymbolIndex(IWorkspaceFileDiscovery files, IWorkspa
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
         { "bin", "obj", "node_modules", "Agentworking", ".repoql", ".vs" };
 
+    public Task<DocumentMapSnapshot> BuildDocumentMapAsync(string? path, string source, CancellationToken token) => Task.Run(() =>
+    {
+        if (path is not null && !IsScript(path))
+            return new DocumentMapSnapshot([], "Outline is available for PowerShell scripts and modules.");
+        if (source.Length > MaxSourceLength)
+            return new DocumentMapSnapshot([], "This document exceeds the outline size limit.");
+        if (parser.Parse(source, token) is not { } symbols)
+            return new DocumentMapSnapshot([], "Cannot outline this source without resolving dependencies.");
+
+        var entries = new List<DocumentMapEntry>();
+        var scopes = new Stack<SourceSymbol>();
+        foreach (var symbol in symbols.OrderBy(symbol => symbol.ScopeStart).ThenBy(symbol => symbol.Offset).Take(MaxSymbols))
+        {
+            token.ThrowIfCancellationRequested();
+            while (scopes.TryPeek(out var parent) && symbol.ScopeStart >= parent.ScopeEnd)
+                scopes.Pop();
+            // A region can cross a declaration boundary. Count only the scopes containing the complete symbol.
+            entries.Add(new(symbol, scopes.Count(parent => symbol.ScopeEnd <= parent.ScopeEnd)));
+            scopes.Push(symbol);
+        }
+        var notice = symbols.Count > MaxSymbols ? $"Showing the first {MaxSymbols:N0} symbols." : null;
+        return new(entries, notice);
+    }, token);
+
     public Task<WorkspaceSymbolSnapshot> BuildAsync(string? root, IReadOnlyList<WorkspaceSymbolBuffer> buffers,
         CancellationToken cancellationToken) => Task.Run(async () =>
     {

@@ -40,6 +40,24 @@ public sealed class WorkspaceSymbolParserTests
     }
 
     [Fact]
+    public void AssociatesNestedRegionAndDeclarationRangesWithExactSource()
+    {
+        const string source = "#region Outer\r\n#region Inner\r\nfunction Get-Leaf {\r\n  'one'\r\n}\r\n" +
+            "#endregion\r\n#endregion\r\n#region Unfinished\r\nfunction Get-Outside {}";
+        var symbols = new WorkspaceSymbolParser().Parse(source, TestContext.Current.CancellationToken)!;
+        var outer = Assert.Single(symbols, symbol => symbol.Name == "Outer");
+        var inner = Assert.Single(symbols, symbol => symbol.Name == "Inner");
+        var leaf = Assert.Single(symbols, symbol => symbol.Name == "Get-Leaf");
+        var unfinished = Assert.Single(symbols, symbol => symbol.Name == "Unfinished");
+        var outside = Assert.Single(symbols, symbol => symbol.Name == "Get-Outside");
+        Assert.Equal("function Get-Leaf {\r\n  'one'\r\n}", source[leaf.ScopeStart..leaf.ScopeEnd]);
+        Assert.True(outer.ScopeStart < inner.ScopeStart && inner.ScopeStart < leaf.ScopeStart);
+        Assert.True(leaf.ScopeEnd < inner.ScopeEnd && inner.ScopeEnd < outer.ScopeEnd);
+        Assert.Equal("#region Unfinished", source[unfinished.ScopeStart..unfinished.ScopeEnd]);
+        Assert.True(unfinished.ScopeEnd < outside.ScopeStart);
+    }
+
+    [Fact]
     public async Task ReadsDeclarationsAfterSimplePreambleWithoutImportingOrExecutingIt()
     {
         var token = TestContext.Current.CancellationToken;

@@ -16,6 +16,8 @@ public partial class MainWindow
     private void OnFocusExplorerClick(object? sender, RoutedEventArgs e) =>
         RequestExplorerFocus(fromMenu: sender is MenuItem);
 
+    private void OnDocumentMapClick(object? sender, RoutedEventArgs e) => WorkbenchSidebar.FocusDocumentMap();
+
     private void OnToggleExplorerToolbarClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel viewModel)
@@ -43,11 +45,12 @@ public partial class MainWindow
         var request = ++_explorerFocusRequest;
         var workspace = viewModel.WorkspaceFolderPath;
         var origin = FocusManager?.GetFocusedElement();
+        viewModel.ShowDocumentMap = false;
         viewModel.IsFileExplorerVisible = true;
         Dispatcher.UIThread.Post(() =>
         {
             if (request != _explorerFocusRequest || !IsVisible || !ReferenceEquals(DataContext, viewModel) ||
-                !viewModel.IsFileExplorerVisible || workspace != viewModel.WorkspaceFolderPath)
+                !viewModel.IsFileExplorerVisible || viewModel.ShowDocumentMap || workspace != viewModel.WorkspaceFolderPath)
             {
                 return;
             }

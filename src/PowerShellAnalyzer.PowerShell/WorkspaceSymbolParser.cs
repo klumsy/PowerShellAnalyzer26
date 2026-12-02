@@ -22,9 +22,11 @@ public sealed class WorkspaceSymbolParser : IWorkspaceSymbolParser
             return null;
 
         var symbols = new List<SourceSymbol>();
+        var regions = new Stack<int>();
         var tokenByOffset = new Dictionary<int, int>();
         for (var index = 0; index < tokens.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var token = tokens[index];
             tokenByOffset.TryAdd(token.Extent.StartOffset, index);
             if (token.Kind == TokenKind.Comment)
@@ -40,17 +42,17 @@ public sealed class WorkspaceSymbolParser : IWorkspaceSymbolParser
             {
                 case FunctionDefinitionAst { IsWorkflow: false, Parent: not FunctionMemberAst } function
                     when tokens[index].Kind is TokenKind.Function or TokenKind.Filter:
-                    AddName(NextToken(index), function.Name, function.IsFilter ? SourceSymbolKind.Filter : SourceSymbolKind.Function);
+                    AddName(NextToken(index), function.Name, function.IsFilter ? SourceSymbolKind.Filter : SourceSymbolKind.Function, function.Extent);
                     break;
                 case TypeDefinitionAst type when (type.IsClass || type.IsEnum) && tokens[index].Kind is TokenKind.Class or TokenKind.Enum:
-                    AddName(NextToken(index), type.Name, type.IsClass ? SourceSymbolKind.Class : SourceSymbolKind.Enum);
+                    AddName(NextToken(index), type.Name, type.IsClass ? SourceSymbolKind.Class : SourceSymbolKind.Enum, type.Extent);
                     break;
                 case FunctionMemberAst { Parent: TypeDefinitionAst owner } method:
                     for (var cursor = index; cursor + 1 < tokens.Length && tokens[cursor].Extent.StartOffset < method.Body.Extent.StartOffset; cursor++)
                     {
                         if (tokens[cursor].Text.Equals(method.Name, StringComparison.OrdinalIgnoreCase) &&
                             NextToken(cursor) is { Kind: TokenKind.LParen } &&
-                            AddName(tokens[cursor], method.Name, SourceSymbolKind.Method, owner.Name))
+                            AddName(tokens[cursor], method.Name, SourceSymbolKind.Method, method.Extent, owner.Name))
                             break;
                     }
                     break;
@@ -68,30 +70,45 @@ public sealed class WorkspaceSymbolParser : IWorkspaceSymbolParser
             return null;
         }
 
-        bool AddName(Token? token, string name, SourceSymbolKind kind, string? container = null)
+        bool AddName(Token? token, string name, SourceSymbolKind kind, IScriptExtent scope, string? container = null)
         {
             if (token is null || name.Length == 0 || token.Text != name ||
                 errors.Any(error => error.Extent.StartOffset < token.Extent.EndOffset &&
                     error.Extent.EndOffset > token.Extent.StartOffset))
                 return false;
             var extent = token.Extent;
-            symbols.Add(new(name, kind, container, extent.StartOffset, extent.StartLineNumber, extent.StartColumnNumber));
+            symbols.Add(new(name, kind, container, extent.StartOffset, extent.StartLineNumber, extent.StartColumnNumber)
+            {
+                ScopeStart = scope.StartOffset,
+                ScopeEnd = scope.EndOffset
+            });
             return true;
         }
 
         void AddRegion(Token token)
         {
-            const string marker = "#region";
             var text = token.Text.AsSpan();
             var extent = token.Extent;
-            if (!text.StartsWith(marker, StringComparison.OrdinalIgnoreCase) ||
-                text.Length > marker.Length && !char.IsWhiteSpace(text[marker.Length]) ||
+            const string start = "#region", end = "#endregion";
+            var opens = IsMarker(text, start);
+            if ((!opens && !IsMarker(text, end)) ||
                 !source.AsSpan(extent.StartOffset - extent.StartColumnNumber + 1, extent.StartColumnNumber - 1).Trim().IsEmpty)
                 return;
-            var name = text[marker.Length..].Trim();
+            if (!opens)
+            {
+                if (regions.TryPop(out var region))
+                    symbols[region] = symbols[region] with { ScopeEnd = extent.EndOffset };
+                return;
+            }
+            var name = text[start.Length..].Trim();
+            regions.Push(symbols.Count);
             symbols.Add(new(name.IsEmpty ? "Region" : name.ToString(), SourceSymbolKind.Region, null,
-                extent.StartOffset, extent.StartLineNumber, extent.StartColumnNumber));
+                extent.StartOffset, extent.StartLineNumber, extent.StartColumnNumber) { ScopeEnd = extent.EndOffset });
         }
+
+        static bool IsMarker(ReadOnlySpan<char> text, string marker) =>
+            text.StartsWith(marker, StringComparison.OrdinalIgnoreCase) &&
+            (text.Length == marker.Length || char.IsWhiteSpace(text[marker.Length]));
     }
 
     // Blank only complete, simple preamble lines. Keep the exact offsets, and run

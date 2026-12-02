@@ -31,6 +31,7 @@ public partial class WorkbenchSidebarView : UserControl
         SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerKeyUp, RoutingStrategies.Tunnel);
         ConfigureExplorerTypeNavigation();
         SidebarExplorerTree.ContextRequested += OnExplorerContextRequested;
+        DocumentMapList.AddHandler(KeyDownEvent, OnDocumentMapKeyDown, RoutingStrategies.Tunnel);
     }
 
     private static string? GetPathOrNull(string? path) =>

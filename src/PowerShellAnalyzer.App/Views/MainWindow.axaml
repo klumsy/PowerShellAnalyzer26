@@ -214,6 +214,8 @@
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
                 <MenuItem x:Name="WorkspaceSymbolsMenuItem" Header="Go to Symbol..." Click="OnWorkspaceSymbolsClick"
                           InputGesture="Ctrl+Shift+K"/>
+                <MenuItem x:Name="DocumentMapMenuItem" Header="Document Outline" Click="OnDocumentMapClick"
+                          InputGesture="Ctrl+Shift+U"/>
                 <MenuItem x:Name="WorkspaceProblemsMenuItem" Header="Problems..." Click="OnWorkspaceProblemsClick"
                           InputGesture="Ctrl+Shift+M"/>
                 <MenuItem Header="Go to Definition" Click="OnGoToDefinitionMenuItemClick" InputGesture="Alt+F12"/>

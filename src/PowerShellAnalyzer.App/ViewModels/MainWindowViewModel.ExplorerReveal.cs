@@ -133,6 +133,7 @@ public sealed partial class MainWindowViewModel
 
                 if (!automatic)
                 {
+                    ShowDocumentMap = false;
                     IsFileExplorerVisible = true;
                 }
                 if (!IsCurrent())

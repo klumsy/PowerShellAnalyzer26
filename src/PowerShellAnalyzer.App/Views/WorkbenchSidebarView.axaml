@@ -23,6 +23,7 @@
     <StreamGeometry x:Key="ExplorerQuickOpenIcon">M7,1 A6,6 0 1 0 10.5,11.9 L14,15 L15,14 L11.8,10.6 A6,6 0 0 0 7,1 Z M7,2.5 A4.5,4.5 0 1 1 7,11.5 A4.5,4.5 0 1 1 7,2.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerPasteIcon">M4,2 H6 V1 H10 V2 H12 V14 H4 Z M5.5,4 V12.5 H10.5 V4 Z M6.5,2 V3 H9.5 V2 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerClearIcon">M4,3 L8,7 L12,3 L13,4 L9,8 L13,12 L12,13 L8,9 L4,13 L3,12 L7,8 L3,4 Z</StreamGeometry>
+    <StreamGeometry x:Key="OutlineIcon">M2,2 H5 V5 H2 Z M7,2 H14 V3.5 H7 Z M4,7 H7 V10 H4 Z M9,7 H14 V8.5 H9 Z M4,12 H7 V15 H4 Z M9,12 H14 V13.5 H9 Z</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -74,6 +75,11 @@
     <Style Selector="TextBlock.explorer-item-name">
       <Setter Property="Foreground" Value="#DBE5EF"/>
     </Style>
+    <Style Selector="ListBox.document-outline ListBoxItem">
+      <Setter Property="MinHeight" Value="23"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
     <Style Selector="Grid.explorer-row.placeholder > TextBlock.explorer-item-name">
       <Setter Property="Foreground" Value="#9AA9BA"/>
       <Setter Property="FontStyle" Value="Italic"/>
@@ -84,7 +90,8 @@
           BorderBrush="{DynamicResource ThemeBorderMidBrush}"
           BorderThickness="0,0,1,0"
           MinWidth="180">
-    <Grid RowDefinitions="Auto,*" Margin="4,0">
+    <Panel Margin="4,0">
+    <Grid RowDefinitions="Auto,*" IsVisible="{Binding !ShowDocumentMap}">
       <Border BorderBrush="#273342" BorderThickness="0,0,0,1" Padding="5,3,3,4">
         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
           <TextBlock Text="Explorer"
@@ -93,6 +100,11 @@
                      FontSize="12"
                      VerticalAlignment="Center"/>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+            <Button x:Name="ShowDocumentMapButton" Classes="workbench icon" Click="OnShowDocumentMapClick"
+                    Background="Transparent" BorderBrush="Transparent"
+                    AutomationProperties.Name="Document Outline" ToolTip.Tip="Document Outline (Ctrl/Cmd+Shift+U)">
+              <PathIcon Data="{StaticResource OutlineIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+            </Button>
             <Button x:Name="ExplorerQuickOpenButton" Classes="workbench icon"
                     Background="Transparent" BorderBrush="Transparent"
                     AutomationProperties.Name="Quick Open workspace file" IsEnabled="{Binding CanOpenWorkspaceQuickOpen}"
@@ -259,5 +271,47 @@
         </Button>
       </StackPanel>
     </Grid>
+    <Grid RowDefinitions="Auto,*" IsVisible="{Binding ShowDocumentMap}">
+      <Border BorderBrush="#273342" BorderThickness="0,0,0,1" Padding="5,3,3,4">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+          <TextBlock Text="Outline" Foreground="#DBE5EF" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+            <Button x:Name="ReturnToExplorerButton" Classes="workbench icon" Click="OnReturnToExplorerClick"
+                    Background="Transparent" BorderBrush="Transparent"
+                    AutomationProperties.Name="Return to Explorer" ToolTip.Tip="Return to Explorer">
+              <PathIcon Data="{StaticResource ExplorerFolderIcon}" Foreground="#CFB17C" Width="12" Height="12"/>
+            </Button>
+            <Button Classes="workbench icon" Background="Transparent" BorderBrush="Transparent"
+                    Command="{Binding ToggleFileExplorerCommand}" AutomationProperties.Name="Hide sidebar" ToolTip.Tip="Hide sidebar">
+              <PathIcon Data="{StaticResource ExplorerCollapseIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+            </Button>
+          </StackPanel>
+          <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding SelectedDocument.Title}" Foreground="#B8CADB"
+                     FontSize="11" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
+          <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding DocumentMapStatus}" Foreground="#93A6BC"
+                     FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+        </Grid>
+      </Border>
+      <ListBox x:Name="DocumentMapList" Grid.Row="1" Classes="document-outline" ItemsSource="{Binding DocumentMapRows}"
+               Background="Transparent" BorderThickness="0" Padding="0,2,0,0" DoubleTapped="OnDocumentMapDoubleTapped"
+               Focusable="True" AutomationProperties.Name="Document outline" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:DocumentMapRow">
+            <Grid ColumnDefinitions="3,Auto,16,*,Auto" ColumnSpacing="4" Background="Transparent"
+                  AutomationProperties.Name="{Binding AccessibleLabel}" ToolTip.Tip="{Binding AccessibleLabel}">
+              <Border Background="#63BCFF" CornerRadius="1" Margin="0,3" IsVisible="{Binding IsCurrent}"/>
+              <Panel Grid.Column="1" Width="{Binding Indent}"/>
+              <TextBlock Grid.Column="2" Text="{Binding KindMarker}" Foreground="#92C2EA" FontSize="11"
+                         FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+              <TextBlock Grid.Column="3" Text="{Binding Name}" Foreground="#DBE5EF" FontSize="11.5"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="4" Text="{Binding Location}" Foreground="#93A6BC" FontSize="10.5"
+                         VerticalAlignment="Center" Margin="4,0,5,0"/>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Grid>
+    </Panel>
   </Border>
 </UserControl>

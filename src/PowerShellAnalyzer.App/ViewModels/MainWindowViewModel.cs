@@ -376,14 +376,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 if (previousDocument is not null)
                 {
                     previousDocument.PropertyChanged -= OnEditorWatchDocumentChanged;
+                    previousDocument.PropertyChanged -= OnDocumentMapSourceChanged;
                 }
                 if (value is not null && !_isDisposing)
                 {
                     value.PropertyChanged += OnEditorWatchDocumentChanged;
+                    value.PropertyChanged += OnDocumentMapSourceChanged;
                 }
                 Interlocked.Increment(ref _sourceRunIntent);
                 _fileExplorerRevealRevision++;
                 RefreshSourceNavigationState();
+                QueueDocumentMap();
                 OnDebuggerDocumentChanged();
                 if (_selectedRunspace is not null)
                 {
@@ -426,6 +429,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     InvalidatePendingExplorerFollow();
                 }
                 SyncExplorerWatches();
+                QueueDocumentMap();
             }
         }
     }
@@ -550,10 +554,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             ClearExplorerTransfer();
             StopWorkspaceRecovery();
+            QueueDocumentMap();
             _pendingDebugRestart?.Cancellation.Cancel();
             if (SelectedDocument is { } document)
             {
                 document.PropertyChanged -= OnEditorWatchDocumentChanged;
+                document.PropertyChanged -= OnDocumentMapSourceChanged;
             }
             Documents.CollectionChanged -= OnRestartDocumentsChanged;
             ownedCleanup = StopOwnedScriptDebuggerAsync();
@@ -602,6 +608,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ClearExplorerTransfer();
                 WorkspaceFolderPath = folderPath;
                 ClearWorkspaceReplacementUndo();
+                ShowDocumentMap = false;
                 IsFileExplorerVisible = true;
                 SelectedFileExplorerItem = null;
                 FileExplorerItems.Clear();

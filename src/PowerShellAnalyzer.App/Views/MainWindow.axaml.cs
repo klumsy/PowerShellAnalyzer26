@@ -367,6 +367,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             return;
         }
 
+        if (e.Key == Key.U && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            WorkbenchSidebar.FocusDocumentMap();
+            return;
+        }
+
         if (e.Key == Key.M && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
         {
             e.Handled = true;
@@ -635,6 +642,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             return;
         }
 
+        viewModel.ShowDocumentMap = false;
         viewModel.IsFileExplorerVisible = true;
         viewModel.IsPropertyPaneVisible = true;
         _preferredSidebarWidth = DefaultSidebarWidth;
