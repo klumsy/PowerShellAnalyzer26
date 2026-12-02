@@ -896,7 +896,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             return;
         }
 
-        if (!_propertiesInOutput && _showDebugger)
+        if (!_propertiesInOutput && InspectorSelection.ShowsSidebarDebugger)
         {
             SelectInspectorMode(0);
             if (viewModel.IsPropertyPaneVisible)
@@ -920,8 +920,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
         if (_propertiesInOutput)
         {
-            _showOutputDockDebugger = true;
-            SyncInspectorModePresentation();
+            _propertiesDockRunspace?.SelectInspectorDebugger(true, propertiesInOutput: true);
             return;
         }
 
@@ -943,8 +942,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     {
         if (_propertiesInOutput)
         {
-            _showOutputDockDebugger = false;
-            SyncInspectorModePresentation();
+            _propertiesDockRunspace?.SelectInspectorDebugger(false, propertiesInOutput: true);
             DebuggerPaneToolbarButton.Focus();
         }
     }
@@ -961,11 +959,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void SelectInspectorMode(int index)
     {
-        _showDebugger = index == 1;
-        if (_showDebugger && !_propertiesInOutput)
-        {
-            InspectorPropertiesView.CancelActiveEdit();
-        }
+        if (_propertiesDockRunspace is { } runspace)
+            runspace.SelectInspectorDebugger(index == 1, propertiesInOutput: false);
+        // A ToggleButton can change its visual state even if the selected mode didn't change.
         SyncInspectorModePresentation();
     }
 

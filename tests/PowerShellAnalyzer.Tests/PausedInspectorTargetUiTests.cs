@@ -31,6 +31,8 @@ public sealed class PausedInspectorTargetUiTests
         Press(Key.F5, PhysicalKey.F5);
         await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.CurrentDebuggerStop?.Line == 6 &&
             Entry("Caption")?.DisplayValue == "Captured output");
+        Click(window, window.FindControl<ToggleButton>("InspectorPropertiesModeButton")!);
+        Assert.True(inspector.IsEffectivelyVisible);
         var output = Assert.IsType<InspectorTargetViewModel>(picker.SelectedItem);
         Assert.Equal("Output", output.SourceKind);
         Assert.True(Entry("Caption")!.IsReadOnly);

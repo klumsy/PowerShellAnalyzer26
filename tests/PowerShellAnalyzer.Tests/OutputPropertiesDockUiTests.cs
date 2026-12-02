@@ -102,9 +102,11 @@ public sealed class OutputPropertiesDockUiTests
         Assert.Contains(first.InspectorEntries, entry => entry.DisplayValue == "North Beacon");
         Assert.True(debugger.IsEffectivelyVisible);
         shell.ViewModel.SelectedRunspace = other;
-        await UiTestHost.WaitForAsync(() => !dock.IsEffectivelyVisible);
+        await UiTestHost.WaitForAsync(() => !dock.IsEffectivelyVisible && !debugger.IsEffectivelyVisible);
         Assert.True(other.IsPropertiesDockedInOutput);
         Assert.False(other.IsOutputPropertiesVisibilityRequested);
+        Click(window, showDebugger);
+        await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible);
         Click(window, window.FindControl<Button>("HideDockedDebuggerPaneButton")!);
         await UiTestHost.WaitForAsync(() => !global.IsEffectivelyVisible && !debugger.IsEffectivelyVisible);
         Assert.True(showDebugger.IsFocused);
@@ -113,6 +115,8 @@ public sealed class OutputPropertiesDockUiTests
         Assert.False(other.IsPropertiesDockedInOutput);
         Assert.Contains(inspector, window.FindControl<Grid>("InspectorModeDetails")!.Children);
         await UiTestHost.WaitForAsync(() => inspector.IsEffectivelyVisible && global.IsEffectivelyVisible);
+        shell.ViewModel.SelectedRunspace = first;
+        await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && dock.IsEffectivelyVisible);
 
         TreeDataGridRow? GroupRow() => resultTree.GetVisualDescendants().OfType<TreeDataGridRow>()
             .FirstOrDefault(row => row.IsEffectivelyVisible && row.Bounds.Height > 0 && row.Model is ResultTreeNodeViewModel { IsGroup: true });

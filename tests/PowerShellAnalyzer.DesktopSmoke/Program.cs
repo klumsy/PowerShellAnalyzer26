@@ -185,7 +185,9 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
 
             Stage("Step into saved source");
             InvokeKeyBinding(window, Key.F11, PhysicalKey.F11);
-            await WaitUntilAsync(() => IsStoppedAt(1));
+            var liveDebugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+            await WaitUntilAsync(() => IsStoppedAt(1) && liveDebugger.IsEffectivelyVisible && editor.TextArea.IsKeyboardFocusWithin);
+            _report["FirstStopInspector"] = new { DebuggerVisible = true, EditorFocusPreserved = true };
 
             Stage("Watch a saved script local while stepping");
             InvokeKeyBinding(window, Key.F10, PhysicalKey.F10);

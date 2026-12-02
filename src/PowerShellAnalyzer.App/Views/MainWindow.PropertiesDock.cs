@@ -7,11 +7,8 @@ public partial class MainWindow
 {
     private RunspaceTabViewModel? _propertiesDockRunspace;
     private bool _propertiesInOutput;
-    private bool _showDebugger;
-    private bool? _showOutputDockDebugger;
-
-    private bool IsOutputDockDebuggerVisible => _showOutputDockDebugger ??
-        (_showDebugger && _trackedViewModel?.IsPropertyPaneVisible == true);
+    private InspectorPaneSelection InspectorSelection => _propertiesDockRunspace?.InspectorSelection ?? default;
+    private bool IsOutputDockDebuggerVisible => InspectorSelection.ShowsDockedDebugger(_trackedViewModel?.IsPropertyPaneVisible == true);
 
     private void TrackPropertiesDockRunspace(RunspaceTabViewModel? runspace)
     {
@@ -44,6 +41,10 @@ public partial class MainWindow
         {
             SyncPropertiesPlacement();
         }
+        else if (e.PropertyName == nameof(RunspaceTabViewModel.InspectorSelection))
+        {
+            SyncInspectorModePresentation();
+        }
     }
 
     private void SyncPropertiesPlacement()
@@ -51,6 +52,7 @@ public partial class MainWindow
         var docked = _propertiesDockRunspace is { IsPropertiesDockedInOutput: true };
         if (docked == _propertiesInOutput)
         {
+            SyncInspectorModePresentation();
             return;
         }
 
@@ -76,12 +78,15 @@ public partial class MainWindow
 
     private void SyncInspectorModePresentation()
     {
-        var showDebugger = _propertiesInOutput ? IsOutputDockDebuggerVisible : _showDebugger;
-        InspectorPropertiesModeButton.IsChecked = !_showDebugger;
+        var sidebarDebugger = InspectorSelection.ShowsSidebarDebugger;
+        var showDebugger = _propertiesInOutput ? IsOutputDockDebuggerVisible : sidebarDebugger;
+        if (!_propertiesInOutput && sidebarDebugger && InspectorPropertiesView.IsVisible)
+            InspectorPropertiesView.CancelActiveEdit();
+        InspectorPropertiesModeButton.IsChecked = !sidebarDebugger;
         InspectorPropertiesModeButton.IsVisible = !_propertiesInOutput;
         InspectorDebuggerModeButton.IsChecked = showDebugger;
         HideDockedDebuggerPaneButton.IsVisible = _propertiesInOutput;
-        InspectorPropertiesView.IsVisible = _propertiesInOutput || !_showDebugger;
+        InspectorPropertiesView.IsVisible = _propertiesInOutput || !sidebarDebugger;
         InspectorDebuggerView.IsVisible = showDebugger;
         SyncSidePaneLayout();
     }

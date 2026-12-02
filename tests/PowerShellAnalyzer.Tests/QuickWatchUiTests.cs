@@ -322,6 +322,11 @@ public sealed class QuickWatchUiTests
             vm.IsPropertyPaneVisible = false;
             Assert.False(debugger.IsEffectivelyVisible);
         }
+        else
+        {
+            Click(window, window.FindControl<ToggleButton>("InspectorPropertiesModeButton")!);
+            Assert.False(debugger.IsEffectivelyVisible);
+        }
 
         Assert.True(editor.TextArea.Focus());
         var caret = editor.CaretOffset;
@@ -425,6 +430,11 @@ public sealed class QuickWatchUiTests
         {
             Click(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
             await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && details.Bounds.Height > 0);
+        }
+        else
+        {
+            Click(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorPropertiesModeButton")!);
+            Assert.False(debugger.IsEffectivelyVisible);
         }
         Assert.True(editor.TextArea.Focus());
         editor.CaretOffset += "Write-Output ".Length;

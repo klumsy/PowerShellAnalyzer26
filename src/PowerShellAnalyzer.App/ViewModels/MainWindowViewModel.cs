@@ -1651,6 +1651,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ExecutionDeliveryId = deliveryId;
             runspace.RestartableDebugDelivery = restartableDelivery;
             runspace.PendingHostPrompt = null;
+            runspace.ResetInspectorDebuggerReveal();
             BeginTranscriptCommandBlock(runspace, startupProfile ? "Runspace startup profile" : request.ScriptText);
             runspace.IsBusy = true;
             runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
@@ -1941,6 +1942,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 InvalidateCommandSuggestions(runspace);
                 ApplyDebuggerStop(runspace, debugStop.StopInfo);
                 runspace.RecordDebuggerStop(deliveryId, debugStop.StopInfo, debugStop.Timestamp);
+                runspace.RevealInspectorForFirstDebugStop();
                 break;
 
             case DebuggerCommandStartedEvent command:
@@ -2015,6 +2017,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.IsBusy = false;
                 runspace.IsDebuggerPausePending = false;
                 runspace.IsDebuggerStopped = false;
+                runspace.ResetInspectorDebuggerReveal();
                 RefreshLiveInspectorPreview(runspace);
                 SetWatchEntriesEvaluable(runspace, canEvaluate: false);
                 RefreshBreakpointDisplay(runspace);
