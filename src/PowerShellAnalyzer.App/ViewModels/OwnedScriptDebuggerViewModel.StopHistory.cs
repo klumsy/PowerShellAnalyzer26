@@ -9,15 +9,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     internal IReadOnlyList<DebuggerStopArchive.RecordedStop> CaptureStopHistory() => _stopHistory.Capture();
 
-    private void RecordStop(CapturedStop stop, string reason, DateTimeOffset timestamp)
-    {
-        var active = stop.Frames.FirstOrDefault(static frame => frame.IsActive);
-        var locals = active is { HasVerifiedLocalScope: true } ? stop.Locals : [];
-        _stopHistory.Record(stop.StopId, stop.Location, reason, active?.FunctionName, timestamp, active?.Excerpt,
-            locals.Select(static local => new DebuggerStopArchive.RecordedLocal(local.Name, local.Type, local.Value,
-                local.ChangeBadge, local.PreviousValue) { HasComparableValue = local.HasComparableCapture }),
-            locals.Count, active is { HasVerifiedLocalScope: true });
-    }
+    private void RecordStop(CapturedStop stop, string reason, DateTimeOffset timestamp) =>
+        _stopHistory.Record(stop.Recording, reason, timestamp);
 
     private void ResetStopHistory() => _stopHistory.Clear();
 }

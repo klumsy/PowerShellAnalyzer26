@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -8,18 +9,59 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DebuggerStopHistoryWindow : Window
 {
+    private DebuggerStopHistoryViewModel? _history;
+    private bool _syncingFramePicker;
+
     public DebuggerStopHistoryWindow()
     {
         InitializeComponent();
+        DataContextChanged += (_, _) => BindHistory(DataContext as DebuggerStopHistoryViewModel);
+        Closed += (_, _) => BindHistory(null);
+        StopHistoryFramePicker.SelectionChanged += (_, _) =>
+        {
+            if (!_syncingFramePicker && _history is { } history &&
+                StopHistoryFramePicker.SelectedItem is DebuggerStopArchive.RecordedFrame frame)
+                history.SelectedFrame = frame;
+        };
         Opened += (_, _) => Dispatcher.UIThread.Post(FocusSelectedStop, DispatcherPriority.Loaded);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None })
             {
                 e.Handled = true;
-                Close();
+                if (StopHistoryFramePicker.IsDropDownOpen)
+                    StopHistoryFramePicker.IsDropDownOpen = false;
+                else
+                    Close();
             }
         }, RoutingStrategies.Tunnel);
+    }
+
+    private void BindHistory(DebuggerStopHistoryViewModel? history)
+    {
+        if (_history is not null) _history.PropertyChanged -= OnHistoryChanged;
+        _history = history;
+        if (_history is not null) _history.PropertyChanged += OnHistoryChanged;
+        SyncFramePicker();
+    }
+
+    private void OnHistoryChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is nameof(DebuggerStopHistoryViewModel.Frames) or nameof(DebuggerStopHistoryViewModel.SelectedFrame))
+            SyncFramePicker();
+    }
+
+    private void SyncFramePicker()
+    {
+        _syncingFramePicker = true;
+        try
+        {
+            // Update the item list and selection together; a list swap clears Avalonia's prior selection.
+            if (!ReferenceEquals(StopHistoryFramePicker.ItemsSource, _history?.Frames))
+                StopHistoryFramePicker.ItemsSource = _history?.Frames;
+            StopHistoryFramePicker.SelectedItem = _history?.SelectedFrame;
+        }
+        finally { _syncingFramePicker = false; }
     }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();

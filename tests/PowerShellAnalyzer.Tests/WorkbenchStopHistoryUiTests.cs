@@ -14,6 +14,95 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkbenchStopHistoryUiTests
 {
+    internal const string NestedScript = """
+        function Get-LinkReading {
+            $reading = 90
+            $probe = 'active sample'
+            $reading
+        }
+        function Invoke-RelaySurvey {
+            $reading = 12
+            $station = 'North ridge'
+            Get-LinkReading
+            $reading = 34
+            Get-LinkReading
+        }
+        Invoke-RelaySurvey
+        """;
+
+    [AvaloniaFact]
+    public async Task CallerFramesRemainBrowsableAndComparableAfterCompletingTheWorkbenchRun()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(files.CallerPath, NestedScript, token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(files.CallerPath, 4, cancellationToken: token));
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        for (var count = 1; count <= 2; count++)
+        {
+            await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.CaptureDebuggerStopHistory().Count == count);
+            Assert.Equal(4, runspace.CurrentDebuggerStop!.Line);
+            await vm.ContinueDebugCommand.ExecuteAsync(null);
+        }
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped);
+        var draft = runspace.CommandText = "'do not run'";
+        var output = runspace.TranscriptBlocks.ToArray();
+        var caret = vm.SelectedDocument!.CaretOffset;
+        await File.WriteAllTextAsync(files.CallerPath, "# Changed after recording", token);
+        shell.Window.FindControl<MenuItem>("DebuggerStopHistoryMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await UiTestHost.WaitForAsync(() => shell.Window.OwnedWindows.OfType<DebuggerStopHistoryWindow>().Any());
+        var dialog = Assert.Single(shell.Window.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        var model = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
+        var list = dialog.FindControl<ListBox>("StopHistoryList")!;
+        var picker = dialog.FindControl<ComboBox>("StopHistoryFramePicker")!;
+        var source = dialog.FindControl<OwnedCapturedSourceEditor>("StopHistorySource")!;
+        await UiTestHost.WaitForAsync(() => list.IsKeyboardFocusWithin && picker.Bounds.Width > 0);
+        Assert.Equal("Get-LinkReading", model.SelectedFrame?.Function);
+        Assert.Equal("90", Assert.Single(model.SelectedFrame!.Locals, v => v.Name == "reading").Value);
+
+        dialog.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        await UiTestHost.WaitForAsync(() => model.SelectedStop?.Number == 1);
+        SelectCaller(expectedLine: 9, expectedValue: "12");
+        await UiTestHost.WaitForAsync(() => source.Excerpt is { MarkedLine: 9, IsHistorical: true });
+        Assert.Contains("$station = 'North ridge'", source.Excerpt!.Text, StringComparison.Ordinal);
+        Click(dialog, dialog.FindControl<Button>("StopHistorySetBaseline")!);
+        Assert.Equal("Baseline: Stop 1 #1", model.BaselineLabel);
+        Assert.True(list.IsKeyboardFocusWithin);
+        dialog.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+        await UiTestHost.WaitForAsync(() => model.SelectedStop?.Number == 2);
+        Assert.Same(model.SelectedStop!.ExecutionFrame, model.SelectedFrame);
+        Assert.Same(model.SelectedFrame, picker.SelectedItem);
+        SelectCaller(expectedLine: 11, expectedValue: "34");
+        var comparison = dialog.FindControl<DataGrid>("StopHistoryComparison")!;
+        await UiTestHost.WaitForAsync(() => comparison.GetVisualDescendants().OfType<DataGridRow>().Any(row =>
+            row.DataContext is DebuggerStopComparison.ComparedLocal { Name: "reading", SelectedValue: "34" } && row.Bounds.Height > 0));
+        var reading = Assert.Single(model.ComparisonRows, row => row.Name == "reading");
+        Assert.Equal(("12", "34", "Different"), (reading.BaselineValue, reading.SelectedValue, reading.Status));
+        Assert.Equal(caret, vm.SelectedDocument!.CaretOffset);
+        Assert.Equal(draft, runspace.CommandText);
+        Assert.Equal(output, runspace.TranscriptBlocks.ToArray());
+        Assert.Null(runspace.CurrentDebuggerStop);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "debugger-caller-history-600.png", shell.ContentRoot)));
+        dialog.Close();
+
+        void SelectCaller(int expectedLine, string expectedValue)
+        {
+            var frame = Assert.Single(model.Frames, frame => frame.Function == "Invoke-RelaySurvey");
+            Assert.False(frame.IsExecution);
+            picker.SelectedItem = frame;
+            Assert.Same(frame, model.SelectedFrame);
+            Assert.Equal(expectedLine, frame.Source?.MarkedLine);
+            Assert.Equal(expectedValue, Assert.Single(frame.Locals, v => v.Name == "reading").Value);
+            Assert.DoesNotContain(frame.Locals, v => v.Name == "probe");
+        }
+    }
+
     [AvaloniaFact]
     public async Task NativeHistorySurvivesCompletionAndOrdinaryCommandsAndRespectsTheRunspaceBoundary()
     {
@@ -179,15 +268,22 @@ public sealed class WorkbenchStopHistoryUiTests
             DataTips = new DebugDataTipSnapshot("'must not be retained'", []),
             HasVerifiedLocalScope = true
         };
-        runspace.RecordDebuggerStop(8, new(path, 1, 1, "Invoke-Test", "", 0, [], [frame], [local])
-            { StopId = 100, IsAttachedRunspace = true }, DateTimeOffset.UtcNow);
-        runspace.RecordDebuggerStop(8, new(path, 1, 1, "Invoke-Test", "", 0, [], [frame with { HasVerifiedLocalScope = false }], [local])
-            { StopId = 101 }, DateTimeOffset.UtcNow);
-        runspace.RecordDebuggerStop(8, new(path, 2, 1, "Invoke-Test", "", 0, [], [frame], [local])
-            { StopId = 102 }, DateTimeOffset.UtcNow);
+        var caller = frame with { Index = 1 };
+        Record(new(path, 1, 1, "Invoke-Test", "", 0, [], [frame, caller], [local])
+            { StopId = 100, IsAttachedRunspace = true });
+        Record(new(path, 1, 1, "Invoke-Test", "", 0, [], [frame with { HasVerifiedLocalScope = false }, caller], [local])
+            { StopId = 101 });
+        Record(new(path, 2, 1, "Invoke-Test", "", 0, [], [frame, caller], [local]) { StopId = 102 });
         var records = runspace.CaptureDebuggerStopHistory();
         Assert.Equal(new long[] { 102, 101, 100 }, records.Select(stop => stop.StopId));
-        Assert.All(records, stop => { Assert.Empty(stop.Locals); Assert.Null(stop.Source); });
+        Assert.All(records.SelectMany(stop => stop.Frames), captured =>
+        {
+            Assert.Empty(captured.Locals);
+            Assert.Null(captured.Source);
+            Assert.False(captured.HasVerifiedLocals);
+        });
+
+        void Record(DebugStopInfo stop) => runspace.RecordDebuggerStop(8, DebuggerStopArchive.Project(stop), DateTimeOffset.UtcNow);
     }
 
     private static void Click(TopLevel root, Control control)

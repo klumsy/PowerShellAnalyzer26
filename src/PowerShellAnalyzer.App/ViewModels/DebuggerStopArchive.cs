@@ -1,4 +1,5 @@
 using System.Globalization;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -6,6 +7,8 @@ public sealed class DebuggerStopArchive
 {
     internal const int StopLimit = 32;
     internal const int LocalLimit = 48;
+    internal const int FrameLimit = 12;
+    internal const int CallerLocalLimit = 24;
     private const int TextLimit = 512;
     private readonly Queue<RecordedStop> _stops = new();
     private long _number;
@@ -14,24 +17,67 @@ public sealed class DebuggerStopArchive
     internal int Count => _stops.Count;
     internal IReadOnlyList<RecordedStop> Capture() => _stops.Reverse().ToArray();
 
-    internal bool Record(long stopId, string location, string reason, string? function, DateTimeOffset timestamp,
-        OwnedSourceExcerpt? source, IEnumerable<RecordedLocal> locals, int localCount, bool hasVerifiedLocals)
+    internal bool Record(StopCapture capture, string reason, DateTimeOffset timestamp)
     {
-        if (stopId <= _lastStopId) return false;
+        if (capture.StopId <= _lastStopId) return false;
 
-        _lastStopId = stopId;
-        var captured = hasVerifiedLocals ? locals.Take(LocalLimit).Select(static local => local with
+        _lastStopId = capture.StopId;
+        if (_stops.Count == StopLimit) _stops.Dequeue();
+        _stops.Enqueue(new(++_number, capture.StopId, Bound(reason), timestamp, capture.Execution, capture.Frames, capture.OmittedFrames));
+        return true;
+    }
+
+    internal static StopCapture Project(DebugStopInfo stop)
+    {
+        var candidates = stop.CallStack.Where(static frame => !frame.IsHostInfrastructure).GroupBy(static frame => frame.Index).ToArray();
+        var activeGroup = candidates.FirstOrDefault(group => group.Key == stop.ActiveFrameIndex);
+        var active = activeGroup?.Take(2).ToArray();
+        var execution = active is [var frame] ? frame : null;
+        var verifiedStop = !stop.IsAttachedRunspace && execution is { HasVerifiedLocalScope: true } &&
+            (string.IsNullOrEmpty(stop.ScriptPath) || execution.Line == stop.Line && string.Equals(execution.ScriptPath, stop.ScriptPath,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+        var location = DebuggerSourceLocation.FromStop(stop)?.DisplayText ?? "Source unavailable";
+        var primary = ProjectFrame(stop.ActiveFrameIndex, true, execution?.FunctionName ?? stop.FunctionName, location,
+            verifiedStop ? OwnedSourceExcerpt.FromCapture(execution!.DataTips?.SourceText, stop.Line, false, stop.Column) : null,
+            stop.Locals.Select(ProjectLocal), stop.Locals.Count, verifiedStop);
+        var frames = new List<RecordedFrame>(FrameLimit) { primary };
+        var omitted = active is { Length: > 1 } ? activeGroup!.Count() : 0;
+        foreach (var group in candidates.Where(group => group.Key != stop.ActiveFrameIndex))
+        {
+            if (frames.Count == FrameLimit || group.Skip(1).Any())
+            {
+                omitted += group.Count();
+                continue;
+            }
+
+            var caller = group.First();
+            var verified = verifiedStop && caller.HasVerifiedLocalScope;
+            frames.Add(ProjectFrame(caller.Index, false, caller.FunctionName,
+                DebuggerSourceLocation.FromFrame(caller)?.DisplayText ?? "Source unavailable",
+                verified ? OwnedSourceExcerpt.FromCapture(caller.DataTips?.SourceText, caller.Line, false, caller.Column) : null,
+                caller.Locals.Select(ProjectLocal), caller.Locals.Count, verified));
+        }
+        return new(stop.StopId, primary, frames.AsReadOnly(), omitted);
+    }
+
+    private static RecordedLocal ProjectLocal(DebugVariableInfo local) =>
+        new(local.Name, local.TypeName, local.DisplayValue,
+            local.Change is { } change ? change.IsNew ? "New" : "Changed" : null, local.Change?.PreviousDisplayValue)
+        { HasComparableValue = !local.IsTypeOnly && !local.IsSummary };
+
+    internal static RecordedFrame ProjectFrame(int index, bool isExecution, string? function, string location,
+        OwnedSourceExcerpt? source, IEnumerable<RecordedLocal> locals, int localCount, bool verified)
+    {
+        var captured = verified ? locals.Take(isExecution ? LocalLimit : CallerLocalLimit).Select(static local => local with
         {
             Name = Bound(local.Name), Type = Bound(local.Type), Value = Bound(local.Value),
             Previous = local.Previous is { } previous ? Bound(previous) : null,
-            HasCompleteName = local.Name.Length <= TextLimit,
+            HasCompleteName = local.HasCompleteName && local.Name.Length <= TextLimit,
             HasComparableValue = local.HasComparableValue && local.Type.Length <= TextLimit && local.Value.Length <= TextLimit
         }).ToArray() : [];
-        if (_stops.Count == StopLimit) _stops.Dequeue();
-        _stops.Enqueue(new(++_number, stopId, Bound(location), Bound(reason),
-            string.IsNullOrWhiteSpace(function) ? "<script>" : Bound(function), timestamp,
-            source?.AsHistorical(), Array.AsReadOnly(captured), Math.Max(0, localCount - captured.Length), hasVerifiedLocals));
-        return true;
+        return new(index, isExecution, string.IsNullOrWhiteSpace(function) ? "<script>" : Bound(function), Bound(location),
+            verified ? source?.AsHistorical() : null, Array.AsReadOnly(captured), verified ? Math.Max(0, localCount - captured.Length) : 0,
+            verified);
     }
 
     internal void Clear()
@@ -48,21 +94,35 @@ public sealed class DebuggerStopArchive
         return string.Concat(value.AsSpan(0, end), "...");
     }
 
-    public sealed record RecordedStop(long Number, long StopId, string Location, string Reason, string Function,
-        DateTimeOffset Timestamp, OwnedSourceExcerpt? Source, IReadOnlyList<RecordedLocal> Locals, int OmittedLocals, bool HasVerifiedLocals)
+    internal sealed record StopCapture(long StopId, RecordedFrame Execution, IReadOnlyList<RecordedFrame> Frames, int OmittedFrames);
+
+    public sealed record RecordedStop(long Number, long StopId, string Reason, DateTimeOffset Timestamp,
+        RecordedFrame ExecutionFrame, IReadOnlyList<RecordedFrame> Frames, int OmittedFrames)
     {
         public string Label => $"Stop {Number}";
         public string TimestampLabel => Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
-        public string Context => $"{Function}  /  {Reason}";
-        public string LocalsNotice => !HasVerifiedLocals ? "No verified locals were captured at this stop."
+        public string Location => ExecutionFrame.Location;
+        public OwnedSourceExcerpt? Source => ExecutionFrame.Source;
+        public IReadOnlyList<RecordedLocal> Locals => ExecutionFrame.Locals;
+        public int OmittedLocals => ExecutionFrame.OmittedLocals;
+        public bool HasVerifiedLocals => ExecutionFrame.HasVerifiedLocals;
+    }
+
+    public sealed record RecordedFrame(int Index, bool IsExecution, string Function, string Location,
+        OwnedSourceExcerpt? Source, IReadOnlyList<RecordedLocal> Locals, int OmittedLocals, bool HasVerifiedLocals)
+    {
+        public string Role => IsExecution ? "Execution" : "Caller";
+        public string Ordinal => Index < 0 ? Role : $"#{Index}";
+        public string PickerLabel => $"{Ordinal}  {Function}";
+        public string Details => $"{Role} frame  /  {Function}\n{Location}";
+        public string LocalsNotice => !HasVerifiedLocals ? "No verified locals for this frame."
             : OmittedLocals > 0 ? $"{Locals.Count} shown, {OmittedLocals} omitted"
             : Locals.Count switch
             {
-                0 => "No locals at this stop",
+                0 => "No locals in this frame",
                 1 => "1 captured local",
                 _ => $"{Locals.Count} captured locals"
             };
-        public bool HasNoSource => Source is null;
     }
 
     public sealed record RecordedLocal(string Name, string Type, string Value, string? Change, string? Previous)

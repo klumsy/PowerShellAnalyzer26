@@ -15,6 +15,51 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task OwnedHistoryPreservesCallerCapturesIndependentlyOfLiveFrameSelection()
+    {
+        using var files = new ScriptFile(WorkbenchStopHistoryUiTests.NestedScript);
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        await ToggleLineAsync(vm, 4);
+        var (window, debugger) = OpenOwned(shell.Window);
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.Location.Contains(":4:", StringComparison.Ordinal));
+
+        var executingFrame = debugger.SelectedFrame;
+        var liveLocals = debugger.Locals;
+        var liveStop = debugger.StopId;
+        debugger.ImmediateDraft = "'leave me alone'";
+        var history = await OpenHistoryAsync(window);
+        var recording = Assert.IsType<DebuggerStopHistoryViewModel>(history.DataContext);
+        var picker = history.FindControl<ComboBox>("StopHistoryFramePicker")!;
+        var frame = Assert.Single(recording.Frames, row => row.Function == "Invoke-RelaySurvey");
+        picker.SelectedItem = frame;
+        var source = history.FindControl<OwnedCapturedSourceEditor>("StopHistorySource")!;
+        await UiTestHost.WaitForAsync(() => source.Excerpt is { MarkedLine: 9, IsHistorical: true });
+        Assert.Equal("12", Assert.Single(frame.Locals, row => row.Name == "reading").Value);
+        Assert.Same(executingFrame, debugger.SelectedFrame);
+        Assert.Same(liveLocals, debugger.Locals);
+        Assert.Equal(liveStop, debugger.StopId);
+        Assert.Equal("'leave me alone'", debugger.ImmediateDraft);
+        history.Close();
+
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.StopId != liveStop);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        history = await OpenHistoryAsync(window);
+        recording = Assert.IsType<DebuggerStopHistoryViewModel>(history.DataContext);
+        frame = Assert.Single(recording.Frames, row => row.Function == "Invoke-RelaySurvey");
+        history.FindControl<ComboBox>("StopHistoryFramePicker")!.SelectedItem = frame;
+        Assert.Equal("34", Assert.Single(recording.SelectedFrame!.Locals, row => row.Name == "reading").Value);
+        Assert.Null(debugger.StopId);
+    }
+
+    [AvaloniaFact]
     public async Task OwnedStopHistoryShowsEarlierNativeValuesWithoutChangingExecutionAndRestartsFresh()
     {
         using var files = new ScriptFile("$reading = 12\n$reading = 34\n'after the stops'\n");

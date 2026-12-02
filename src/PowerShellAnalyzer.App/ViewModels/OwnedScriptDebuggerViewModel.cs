@@ -479,7 +479,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             {
                 while (batch.Count < BatchSize && events.TryRead(out var sessionEvent))
                 {
-                    batch.Add((sessionEvent, sessionEvent is DebuggerStoppedEvent stopped ? CaptureStop(stopped.StopInfo) : null));
+                    batch.Add((sessionEvent, sessionEvent is DebuggerStoppedEvent { StopInfo.StopId: > 0 } stopped
+                        ? CaptureStop(stopped.StopInfo) : null));
                 }
 
                 await DispatchAsync(() => ApplyEvents(invocation, batch), token).ConfigureAwait(false);
@@ -593,7 +594,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         var rule = DescribeHitRule(hit?.HitFilter);
         return new CapturedStop(stop.StopId, location, frames, locals, stop.WasOwnedScriptBreakpoint, stop.WasPauseRequested,
             stop.WasRunToCursor,
-            rule is null ? null : $"hit {hit!.HitCount}, rule: {rule}");
+            rule is null ? null : $"hit {hit!.HitCount}, rule: {rule}", DebuggerStopArchive.Project(stop));
     }
 
     private static IReadOnlyList<Local> ProjectLocals(IReadOnlyList<DebugVariableInfo> locals, bool verified) =>
@@ -603,7 +604,6 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             return new Local(item.Name, (item.IsTypeOnly ? structure?.Summary : null) ?? item.DisplayValue, item.TypeName)
             {
                 Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null,
-                HasComparableCapture = verified && !item.IsTypeOnly && !item.IsSummary,
                 Structure = structure
             };
         }).ToArray();
@@ -783,7 +783,6 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     }
     public sealed record Local(string Name, string Value, string Type)
     {
-        internal bool HasComparableCapture { get; init; }
         public DebugVariableChange? Change { get; init; }
         public DebugCapturedLocalStructure? Structure { get; init; }
         public bool HasCapturedMembers => Structure is { Members.Count: > 0 };
@@ -796,7 +795,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     }
     private sealed record CapturedStop(
         long StopId, string Location, IReadOnlyList<Frame> Frames, IReadOnlyList<Local> Locals,
-        bool WasOwnedScriptBreakpoint, bool WasPauseRequested, bool WasRunToCursor, string? HitDetail);
+        bool WasOwnedScriptBreakpoint, bool WasPauseRequested, bool WasRunToCursor, string? HitDetail, DebuggerStopArchive.StopCapture Recording);
     public sealed record BreakpointCapture(IReadOnlyList<OwnedScriptBreakpoint> Breakpoints, Func<CancellationToken, Task<bool>> IsCurrent);
     private enum Phase { Ready, Reviewing, Starting, Paused, Running, Detached, Stopping, Finished }
 }

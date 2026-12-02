@@ -58,7 +58,7 @@
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Bottom">
         <Button x:Name="StopHistorySetBaseline" Classes="workbench toolbar" Content="Set Baseline"
                 IsEnabled="{Binding CanSetBaseline}" Click="OnSetBaselineClick"
-                ToolTip.Tip="Pin the selected recorded stop, then choose a different verified stop to compare."/>
+                ToolTip.Tip="Pin the selected recorded frame, then choose another verified frame to compare."/>
         <Button x:Name="StopHistoryClearBaseline" Classes="workbench toolbar" Content="Clear"
                 IsVisible="{Binding HasBaseline}" Click="OnClearBaselineClick"
                 AutomationProperties.Name="Clear comparison baseline" ToolTip.Tip="Clear the comparison baseline"/>
@@ -94,31 +94,49 @@
       </Border>
       <Grid Grid.Column="1" RowDefinitions="Auto,*,1.35*" RowSpacing="7">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-          <StackPanel Spacing="1">
-            <TextBlock Text="{Binding SelectedStop.Location}" FontWeight="SemiBold" TextTrimming="LeadingCharacterEllipsis"/>
-            <TextBlock Text="{Binding SelectedStop.Context}" Classes="history-meta" ToolTip.Tip="{Binding SelectedStop.Context}"/>
+          <StackPanel Spacing="4">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" IsVisible="{Binding HasFramePicker}">
+              <TextBlock Text="Frame" Classes="history-meta" VerticalAlignment="Center"/>
+              <ComboBox Grid.Column="1" x:Name="StopHistoryFramePicker"
+                        AutomationProperties.Name="Recorded call stack frame" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Padding="6,2,20,2"
+                        MinHeight="24" FontSize="11">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:DebuggerStopArchive+RecordedFrame">
+                    <TextBlock Text="{Binding PickerLabel}" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Details}" AutomationProperties.HelpText="{Binding Details}"/>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBlock Grid.Column="2" Text="{Binding FrameCountNotice}" Classes="history-meta" VerticalAlignment="Center"/>
+            </Grid>
+            <StackPanel Spacing="1">
+              <TextBlock Text="{Binding SelectedFrame.Location}" FontWeight="SemiBold" TextTrimming="LeadingCharacterEllipsis"
+                         ToolTip.Tip="{Binding SelectedFrame.Location}"/>
+              <TextBlock Text="{Binding FrameContext}" Classes="history-meta" ToolTip.Tip="{Binding FrameContext}"/>
+            </StackPanel>
           </StackPanel>
           <TextBlock Grid.Column="1" Text="RECORDED" FontSize="10" Foreground="#8BDCD4" VerticalAlignment="Top"/>
         </Grid>
         <Border Grid.Row="1" Classes="history-panel">
           <Grid>
-            <views:OwnedCapturedSourceEditor x:Name="StopHistorySource" Excerpt="{Binding SelectedStop.Source}"
+            <views:OwnedCapturedSourceEditor x:Name="StopHistorySource" Excerpt="{Binding SelectedFrame.Source}"
                    FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" FontSize="11.5"
                    Background="#0C131D" Foreground="#E2E8F0" WordWrap="False"
                    HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/>
-            <TextBlock IsVisible="{Binding SelectedStop.HasNoSource, FallbackValue=True}" Text="No captured source for this stop."
+            <TextBlock IsVisible="{Binding HasNoSource}" Text="No captured source for this frame."
                        Classes="history-meta" Margin="8,5" IsHitTestVisible="False"/>
           </Grid>
         </Border>
         <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding !IsComparing}">
           <Grid RowDefinitions="Auto,*">
             <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="5">
-              <TextBlock Text="Execution-frame locals" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-              <TextBlock Grid.Column="1" Text="{Binding SelectedStop.LocalsNotice}" Classes="history-meta"/>
+              <TextBlock Text="{Binding LocalsTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="1" Text="{Binding SelectedFrame.LocalsNotice}" Classes="history-meta"/>
             </Grid>
-            <DataGrid Grid.Row="1" x:Name="StopHistoryLocals" ItemsSource="{Binding SelectedStop.Locals}" Classes="compact-grid"
+            <DataGrid Grid.Row="1" x:Name="StopHistoryLocals" ItemsSource="{Binding SelectedFrame.Locals}" Classes="compact-grid"
                       IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
-                      SelectionMode="Single" ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Recorded execution-frame locals">
+                      SelectionMode="Single" ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Recorded frame locals">
               <DataGrid.Columns>
                 <DataGridTextColumn x:DataType="vm:DebuggerStopArchive+RecordedLocal" Header="Name" Width="1*" Binding="{Binding Name}"/>
                 <DataGridTemplateColumn x:DataType="vm:DebuggerStopArchive+RecordedLocal" Header="Captured value" Width="1.5*"
@@ -141,6 +159,8 @@
             <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="6">
               <StackPanel>
                 <TextBlock Text="{Binding ComparisonTitle}" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding ComparisonFrames}" IsVisible="{Binding HasComparisonFrames}" Classes="history-meta"
+                           ToolTip.Tip="{Binding ComparisonFrames}"/>
                 <TextBlock Text="{Binding ComparisonSummary}" Classes="history-meta"
                            AutomationProperties.LiveSetting="Polite"/>
               </StackPanel>

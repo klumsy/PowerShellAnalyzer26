@@ -69,13 +69,16 @@ public sealed class DebuggerStopComparisonTests
     }
 
     private static void Record(DebuggerStopArchive archive, int id, DebuggerStopArchive.RecordedLocal[] locals,
-        int? count = null, bool verified = true) =>
-        Assert.True(archive.Record(id, "test.ps1:1", "Step", "test", DateTimeOffset.UtcNow, null, locals, count ?? locals.Length, verified));
+        int? count = null, bool verified = true)
+    {
+        var frame = DebuggerStopArchive.ProjectFrame(0, true, "test", "test.ps1:1", null, locals, count ?? locals.Length, verified);
+        Assert.True(archive.Record(new(id, frame, [frame], 0), "Step", DateTimeOffset.UtcNow));
+    }
 
-    private static (DebuggerStopArchive.RecordedStop Selected, DebuggerStopArchive.RecordedStop Baseline) Pair(DebuggerStopArchive archive)
+    private static (DebuggerStopArchive.RecordedFrame Selected, DebuggerStopArchive.RecordedFrame Baseline) Pair(DebuggerStopArchive archive)
     {
         var stops = archive.Capture();
-        return (stops[0], stops[1]);
+        return (stops[0].ExecutionFrame, stops[1].ExecutionFrame);
     }
 
     private static DebuggerStopArchive.RecordedLocal Local(string name, string value, string type = "Int32", bool complete = true) =>

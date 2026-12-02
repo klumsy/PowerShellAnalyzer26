@@ -1755,6 +1755,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var pending = batch.ToArray();
         batch.Clear();
+        // Stop events end their delivery batch. Project the bounded recording on the reader thread.
+        var stopCapture = pending[^1] is DebuggerStoppedEvent { StopInfo.StopId: > 0 } stopped
+            ? DebuggerStopArchive.Project(stopped.StopInfo) : null;
         var priority = pending.Any(IsSessionEventBoundary)
             ? Avalonia.Threading.DispatcherPriority.Default
             : Avalonia.Threading.DispatcherPriority.Background;
@@ -1764,7 +1767,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 if (!_isDisposing)
                 {
-                    ApplyEventBatch(runspace, deliveryId, pending);
+                    ApplyEventBatch(runspace, deliveryId, pending, stopCapture);
                 }
             }, priority);
         }
@@ -1774,7 +1777,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or DebuggerStoppedEvent or DebuggerResumedEvent or
             DebuggerCommandStartedEvent or DebuggerCommandCompletedEvent or BreakpointChangedEvent or HostPromptRequestedEvent or HostPromptClosedEvent;
 
-    private void ApplyEventBatch(RunspaceTabViewModel runspace, long deliveryId, IReadOnlyList<SessionEvent> sessionEvents)
+    private void ApplyEventBatch(RunspaceTabViewModel runspace, long deliveryId, IReadOnlyList<SessionEvent> sessionEvents,
+        DebuggerStopArchive.StopCapture? stopCapture)
     {
         if (runspace.IsRetired) return;
         var transcriptBuilder = new StringBuilder();
@@ -1876,7 +1880,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 default:
                     FlushPendingOutputs();
-                    ApplyEvent(runspace, deliveryId, sessionEvent, transcriptBuilder);
+                    ApplyEvent(runspace, deliveryId, sessionEvent, transcriptBuilder, stopCapture);
                     break;
             }
         }
@@ -1895,7 +1899,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         UpdateCommandStates();
     }
 
-    private void ApplyEvent(RunspaceTabViewModel runspace, long deliveryId, SessionEvent sessionEvent, StringBuilder transcriptBuilder)
+    private void ApplyEvent(RunspaceTabViewModel runspace, long deliveryId, SessionEvent sessionEvent, StringBuilder transcriptBuilder,
+        DebuggerStopArchive.StopCapture? stopCapture)
     {
         if (deliveryId != runspace.ExecutionDeliveryId && sessionEvent is ExecutionStartedEvent or ExecutionCompletedEvent or
             HostPromptRequestedEvent or HostPromptClosedEvent or DebuggerStoppedEvent or DebuggerResumedEvent)
@@ -1962,7 +1967,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             case DebuggerStoppedEvent debugStop:
                 InvalidateCommandSuggestions(runspace);
                 ApplyDebuggerStop(runspace, debugStop.StopInfo);
-                runspace.RecordDebuggerStop(deliveryId, debugStop.StopInfo, debugStop.Timestamp);
+                if (stopCapture is { } recording && recording.StopId == debugStop.StopInfo.StopId)
+                    runspace.RecordDebuggerStop(deliveryId, recording, debugStop.Timestamp);
                 runspace.RevealInspectorForFirstDebugStop();
                 break;
 

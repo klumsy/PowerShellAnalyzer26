@@ -4,7 +4,7 @@ public static class DebuggerStopComparison
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
-    internal static IReadOnlyList<ComparedLocal> Compare(DebuggerStopArchive.RecordedStop baseline, DebuggerStopArchive.RecordedStop selection)
+    internal static IReadOnlyList<ComparedLocal> Compare(DebuggerStopArchive.RecordedFrame baseline, DebuggerStopArchive.RecordedFrame selection)
     {
         if (!baseline.HasVerifiedLocals || !selection.HasVerifiedLocals) return [];
         var before = baseline.Locals.ToLookup(local => local.Name, Names);
@@ -32,7 +32,7 @@ public static class DebuggerStopComparison
         return rows.OrderBy(row => row.Result).ThenBy(row => row.Name, Names).ToArray();
     }
 
-    private static bool HasCompleteNames(DebuggerStopArchive.RecordedStop stop) =>
+    private static bool HasCompleteNames(DebuggerStopArchive.RecordedFrame stop) =>
         stop.OmittedLocals == 0 && stop.Locals.All(local => local.HasCompleteName);
 
     public enum Difference { Value, OnlySelected, OnlyBaseline, Unavailable, Same }

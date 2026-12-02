@@ -47,6 +47,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `99c-Debug-Selection-Demo.ps1`: select the complete `#region @3` block. Press **Ctrl+F11** and step with **F10** to inspect `$reading` in Locals. Continue to the end with **F5**; the messages outside the region are not emitted. While paused, **Ctrl+Shift+F5** restarts just the selected block.
 - `99d-Edit-Paused-Collections-Demo.ps1`: set the marked breakpoint and press **F5**. Watch `$readings[0]` and select `readings`, `route`, or `dispatch` in **Locals > View Value > Edit Items**. Change a value or reorder an array, Apply, then continue to compare the changed values with the original references.
 - `99e-Edit-Script-Locals-Demo.ps1`: set the marked top-level breakpoint and press **F5**. Edit `retryCount`, `retryDelay`, or `startedAt` with **Locals > View Value > Set Value**, then Continue to see the updated fields in the pipeline output.
+- `99g-Debugger-Caller-History-Demo.ps1`: break on the marked line and continue through both stops. Open **Stop History**, pick `Invoke-RelaySurvey` in **Frame** for Stop 1, and set the baseline. Select Stop 2 and its caller again to see its reading change from 12 to 34, while the executing function's reading stays at 90.
 
 Recommended first file:
 
