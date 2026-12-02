@@ -997,7 +997,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task DebugDocumentAsync() => LaunchDebugDocumentAsync(stepAtEntry: false);
 
-    private async Task LaunchDebugDocumentAsync(bool stepAtEntry, RunToCursorPosition? cursor = null)
+    private async Task LaunchDebugDocumentAsync(bool stepAtEntry, RunToCursorPosition? cursor = null,
+        ScriptLaunchOptions? launchOptions = null, bool startInDebugger = true)
     {
         var runspace = SelectedRunspace;
         var document = SelectedDocument;
@@ -1008,8 +1009,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         document.KeepOpen();
         var entry = new DebugEntry(document, GetExecutableSourcePath(document), document.Text,
-            document.TextRevision, document.SourcePathRevision, stepAtEntry, GetDebugEntrySource(document));
-        var displayName = cursor is null ? $"Debug {document.DisplayTitle}" : $"Run to line {cursor.Line} in {document.DisplayTitle}";
+            document.TextRevision, document.SourcePathRevision, stepAtEntry, GetDebugEntrySource(document), launchOptions);
+        var displayName = cursor is null ? $"{(startInDebugger ? "Debug" : "Run")} {document.DisplayTitle}" :
+            $"Run to line {cursor.Line} in {document.DisplayTitle}";
         if (entry.Source == DebugEntrySource.WorkingCopy)
         {
             var intent = Interlocked.Increment(ref _sourceRunIntent);
@@ -1046,8 +1048,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await LaunchAsync().ConfigureAwait(false);
 
-        Task LaunchAsync() => RunAgainstRunspaceAsync(runspace, CreateDebugEntryRequest(runspace, entry, displayName, cursor),
-            debugEntry: cursor is null ? entry : null);
+        Task LaunchAsync() => RunAgainstRunspaceAsync(runspace, CreateDebugEntryRequest(runspace, entry, displayName, cursor, startInDebugger),
+            debugEntry: cursor is null && startInDebugger ? entry : null);
     }
 
     private async Task StartOrContinueDebugAsync()

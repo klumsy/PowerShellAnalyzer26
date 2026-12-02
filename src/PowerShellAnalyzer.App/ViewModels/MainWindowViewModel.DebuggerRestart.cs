@@ -34,6 +34,12 @@ public sealed partial class MainWindowViewModel
         try
         {
             var entry = delivery.Entry;
+            if (entry.LaunchOptions?.WorkingDirectory is { } directory &&
+                !await Task.Run(() => Directory.Exists(directory), token).WaitAsync(token).ConfigureAwait(false))
+            {
+                await ReportCurrentFailureAsync("Cannot restart: the script working directory is no longer available.").ConfigureAwait(false);
+                return;
+            }
             if (entry.Source != DebugEntrySource.EditorBuffer)
             {
                 var fileText = await Task.Run(() => _workspaceFileService.ReadAllTextAsync(entry.Path, token), token)
@@ -148,14 +154,18 @@ public sealed partial class MainWindowViewModel
         ? DebugEntrySource.WorkingCopy : document.IsDirty ? DebugEntrySource.EditorBuffer : DebugEntrySource.SavedFile;
 
     private static ExecutionRequest CreateDebugEntryRequest(RunspaceTabViewModel runspace, DebugEntry entry,
-        string displayName, RunToCursorPosition? cursor = null)
+        string displayName, RunToCursorPosition? cursor = null, bool startInDebugger = true)
     {
         var path = entry.Path.Replace("'", "''", StringComparison.Ordinal);
         var fromBuffer = entry.Source == DebugEntrySource.EditorBuffer;
         return new ExecutionRequest($"& '{path}'", ExecutionKind.File, displayName, entry.Path,
-            StartInDebugger: true, FileTextOverride: fromBuffer ? entry.Text : null, StepAtEntry: entry.StepAtEntry,
+            AddToHistory: entry.LaunchOptions is null, StartInDebugger: startInDebugger,
+            FileTextOverride: fromBuffer ? entry.Text : null, StepAtEntry: entry.StepAtEntry,
             LineBreakpointTargets: GetDebugBreakpointTargets(runspace, entry.Document),
-            ExpectedSavedFileText: fromBuffer ? null : entry.Text, CursorTarget: cursor);
+            ExpectedSavedFileText: fromBuffer ? null : entry.Text, CursorTarget: cursor)
+        {
+            ScriptLaunch = entry.LaunchOptions
+        };
     }
 
     private static LineBreakpointTarget[] GetDebugBreakpointTargets(RunspaceTabViewModel runspace, DocumentTabViewModel document) =>
@@ -197,7 +207,7 @@ public sealed partial class MainWindowViewModel
 internal enum DebugEntrySource { SavedFile, EditorBuffer, WorkingCopy }
 
 internal sealed record DebugEntry(DocumentTabViewModel Document, string Path, string Text,
-    long TextRevision, long PathRevision, bool StepAtEntry, DebugEntrySource Source);
+    long TextRevision, long PathRevision, bool StepAtEntry, DebugEntrySource Source, ScriptLaunchOptions? LaunchOptions = null);
 
 internal sealed record RestartableDebugDelivery(DebugEntry Entry, long Id)
 {

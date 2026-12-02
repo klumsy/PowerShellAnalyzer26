@@ -149,6 +149,7 @@
             <MenuItem Header="_Run">
                 <MenuItem Header="Run Command" Command="{Binding RunCommandCommand}"/>
                 <MenuItem Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>
+                <MenuItem x:Name="RunWithArgumentsMenuItem" Header="Run with Arguments..." Click="OnRunWithArgumentsClick"/>
                 <MenuItem Header="Run Paragraph" Command="{Binding RunParagraphCommand}" InputGesture="F6"/>
                 <MenuItem Header="Run Single Line" Command="{Binding RunSingleLineCommand}" InputGesture="F7"/>
                 <MenuItem Header="Parse Now" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
@@ -221,6 +222,7 @@
             </MenuItem>
             <MenuItem Header="_Debug">
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
+                <MenuItem x:Name="DebugWithArgumentsMenuItem" Header="Debug with Arguments..." Click="OnDebugWithArgumentsClick"/>
                 <MenuItem x:Name="RestartDebuggerMenuItem" Header="Restart Debugging" Command="{Binding RestartDebugCommand}"
                           InputGesture="Ctrl+Shift+F5" AutomationProperties.HelpText="Stop and rerun the original saved entry script"/>
                 <MenuItem x:Name="PauseDebuggerMenuItem" Header="Pause" Command="{Binding PauseDebugCommand}"

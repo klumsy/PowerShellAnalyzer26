@@ -112,6 +112,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             throw new ArgumentException("Saved file verification requires a native file execution.", nameof(request));
         }
+        if (request.ScriptLaunch is not null && (request.Kind != ExecutionKind.File || request.AddToHistory ||
+            (request.ExpectedSavedFileText is null && request.FileTextOverride is null) || ownedInvocation is not null))
+        {
+            throw new ArgumentException("Configured launches require verified script source and do not enter history.", nameof(request));
+        }
 
         if (request.CursorTarget is not null && (request.Kind != ExecutionKind.File || request.StepAtEntry ||
             (request.ExpectedSavedFileText is null && request.FileTextOverride is null)))
@@ -205,7 +210,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) : BuildExecutionScript(request);
         if (!isParagraph && wrapper is not null)
         {
-            powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null);
+            powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null || request.ScriptLaunch is not null);
         }
 
         void CaptureOutput(PSObject? item) =>
@@ -298,6 +303,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
         {
             IReadOnlyList<BreakpointInfo>? previousBindings = null;
             string? debugSourceError = null;
+            LaunchLocation? launchLocation = null;
             var pickerAttachReserved = false;
             Runspace? processBridge = null;
             using var processOutput = processAttach ? new PSDataCollection<PSObject>() : null;
@@ -378,6 +384,17 @@ public sealed partial class PowerShellSession : IPowerShellSession
                         debuggerEntry!.SourceLease = OpenDebugSourceLease(expectedDebugPath!);
                     }
                     powerShell.AddArgument(CaptureVerifiedDebugSource(expectedDebugPath!, request.ExpectedSavedFileText));
+                }
+                if (request.ScriptLaunch is { } scriptLaunch)
+                {
+                    AddLaunchArguments(powerShell, scriptLaunch);
+                    if (scriptLaunch.WorkingDirectory is { } directory)
+                    {
+                        if (!Directory.Exists(directory))
+                            throw new InvalidOperationException("The script working directory no longer exists or is inaccessible.");
+                        launchLocation = CaptureLaunchLocation();
+                        SetLaunchLocation("FileSystem::" + directory);
+                    }
                 }
 
                 // Add by type, without registering a command in the user's runspace.
@@ -545,6 +562,22 @@ public sealed partial class PowerShellSession : IPowerShellSession
                     {
                         errors.Add(error.Message);
                         WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+                    }
+                }
+
+                if (launchLocation is { } previousLocation)
+                {
+                    try
+                    {
+                        if (previousLocation.FileSystem != previousLocation.Current)
+                            SetLaunchLocation(previousLocation.FileSystem);
+                        SetLaunchLocation(previousLocation.Current);
+                    }
+                    catch (Exception error)
+                    {
+                        var message = $"Could not restore the PowerShell working location: {error.Message}";
+                        errors.Add(message);
+                        WriteEvent(channel.Writer, new ErrorReceivedEvent(message, DateTimeOffset.UtcNow));
                     }
                 }
 
@@ -2444,8 +2477,11 @@ public sealed partial class PowerShellSession : IPowerShellSession
     private static ExecutionWrapper BuildExecutionScript(ExecutionRequest request)
     {
         var hasCapturedSource = request.FileTextOverride is not null || request.ExpectedSavedFileText is not null;
-        var prefix = (hasCapturedSource ? "param($__psaDebugScript)\n" : "") + "$PSStyle.OutputRendering = 'PlainText'\n. {\n";
-        var body = hasCapturedSource ? "& $__psaDebugScript" : request.ScriptText;
+        var parameters = request.ScriptLaunch is not null ? "param($__psaDebugScript, $__psaNamed, $__psaPositional)\n" :
+            hasCapturedSource ? "param($__psaDebugScript)\n" : "";
+        var prefix = parameters + "$PSStyle.OutputRendering = 'PlainText'\n. {\n";
+        var body = request.ScriptLaunch is not null ? "& $__psaDebugScript @__psaNamed @__psaPositional" :
+            hasCapturedSource ? "& $__psaDebugScript" : request.ScriptText;
         return new ExecutionWrapper(prefix + body + "\n}", prefix.Length, prefix.Length + body.Length, request.Kind == ExecutionKind.File);
     }
 

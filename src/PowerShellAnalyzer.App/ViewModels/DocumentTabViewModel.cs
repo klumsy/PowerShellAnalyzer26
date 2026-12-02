@@ -5,6 +5,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class DocumentTabViewModel : ViewModelBase
 {
+    internal ScriptLaunchOptions? LastScriptLaunch { get; set; }
     private string _text;
     private string _title;
     private string? _findQuery;
