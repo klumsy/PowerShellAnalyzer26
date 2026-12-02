@@ -10,6 +10,7 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal;
     private const int MaximumNestedModules = 12;
+    private const int MaximumScriptDepth = 8;
     private const int MaximumSourceReads = 64;
     private const int MaximumSourceCharacters = 2 * 1024 * 1024;
     private static readonly Regex LocalPath = new(
@@ -94,16 +95,16 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                     return null;
                 var childFunctions = new Dictionary<string, Definition>(Names);
                 var childAliases = new Dictionary<string, string>(Names);
-                if (!ReadScriptModule(child, childFunctions, childAliases)) return null;
+                if (!ReadScriptModule(workspace, child, childFunctions, childAliases)) return null;
                 foreach (var (nameOfFunction, definition) in childFunctions) definitions[nameOfFunction] = definition;
                 foreach (var (nameOfAlias, target) in childAliases) aliases[nameOfAlias] = target;
             }
             if (manifest.Root is { Length: > 0 } rootName &&
                 (ResolvePath(workspace, directory, rootName, scriptModuleOnly: true) is not { } root ||
-                 !modulePaths.Add(root) || !ReadScriptModule(root, definitions, aliases)))
+                 !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases)))
                 return null;
         }
-        else if (!ReadScriptModule(path, definitions, aliases)) return null;
+        else if (!ReadScriptModule(workspace, path, definitions, aliases)) return null;
 
         if (manifest?.Functions is { } functionPatterns) KeepMatching(definitions, functionPatterns);
         if (manifest?.Aliases is { } aliasPatterns) KeepMatching(aliases, aliasPatterns);
@@ -127,52 +128,20 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                 definition.Function, definition.LiteralValues, definition.Source, definition.FromDraft, definition.Offset);
     }
 
-    private bool ReadScriptModule(string path, Dictionary<string, Definition> definitions, Dictionary<string, string> aliases)
+    private bool ReadScriptModule(string workspace, string path, Dictionary<string, Definition> definitions, Dictionary<string, string> aliases)
     {
-        token.ThrowIfCancellationRequested();
-        if (ReadSource(path) is not { } source || ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not
-            { EndBlock.Statements.Count: <= 512 } script)
-            return false;
-        var literalValues = !script.FindAll(node => node is TypeDefinitionAst type &&
-            (Names.Equals(type.Name, "ValidateSet") || Names.Equals(type.Name, "ValidateSetAttribute")), true).Any();
+        var sources = new HashSet<string>(Paths);
         var inheritedAliases = aliases.Keys.ToHashSet(Names);
         var localFunctions = new HashSet<string>(Names);
         var localAliases = new HashSet<string>(Names);
         var functionExports = new List<string>();
         var aliasExports = new List<string>();
         var explicitExports = false;
-        foreach (var statement in script.EndBlock!.Statements)
-        {
-            token.ThrowIfCancellationRequested();
-            if (statement is FunctionDefinitionAst definition && CommandSignatureContext.GetFunctionNameToken(definition, tokens) is { } nameToken &&
-                CommandSignatureContext.IsDeclarationIn(script.EndBlock, definition, nameToken, tokens, errors, script.Extent.EndOffset, allowFilter: true))
-            {
-                if (explicitExports || !localFunctions.Add(definition.Name)) return false;
-                definitions[definition.Name] = new(definition, nameToken.Extent.StartOffset, source.Snapshot, source.FromDraft, literalValues);
-                continue;
-            }
-            if (statement is TypeDefinitionAst || IsLiteralInitializer(statement))
-                continue;
-            if (GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Unknown } command)
-                return false;
-            var invokedName = command.GetCommandName();
-            if (invokedName is null || definitions.ContainsKey(invokedName) || aliases.ContainsKey(invokedName))
-                return false;
+        var literalValues = true;
+        if (!ReadScope(path, depth: 0)) return false;
 
-            if (IsCommand(command, "Export-ModuleMember"))
-            {
-                if (!ReadExportCommand(command, functionExports, aliasExports)) return false;
-                explicitExports = true;
-            }
-            else if ((IsCommand(command, "Set-Alias") || IsCommand(command, "New-Alias")) &&
-                command.CommandElements is [_, StringConstantExpressionAst name, StringConstantExpressionAst target] &&
-                !explicitExports && IsBare(name.Value) && IsBare(target.Value) && localAliases.Add(name.Value))
-            {
-                aliases[name.Value] = target.Value;
-                continue;
-            }
-            else return false;
-        }
+        if (!literalValues)
+            foreach (var name in localFunctions) definitions[name] = definitions[name] with { LiteralValues = false };
 
         if (explicitExports)
         {
@@ -184,6 +153,62 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             foreach (var name in localAliases.Where(name => !inheritedAliases.Contains(name))) aliases.Remove(name);
         }
         return true;
+
+        bool ReadScope(string file, int depth)
+        {
+            token.ThrowIfCancellationRequested();
+            if (depth > MaximumScriptDepth || !sources.Add(file) || ReadSource(file) is not { } source ||
+                ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not { EndBlock.Statements.Count: <= 512 } script)
+                return false;
+
+            literalValues &= script.Find(node => node is TypeDefinitionAst type &&
+                (Names.Equals(type.Name, "ValidateSet") || Names.Equals(type.Name, "ValidateSetAttribute")), true) is null;
+            foreach (var statement in script.EndBlock!.Statements)
+            {
+                token.ThrowIfCancellationRequested();
+                if (statement is FunctionDefinitionAst definition &&
+                    CommandSignatureContext.GetFunctionNameToken(definition, tokens) is { } nameToken &&
+                    CommandSignatureContext.IsDeclarationIn(script.EndBlock, definition, nameToken, tokens, errors,
+                        script.Extent.EndOffset, allowFilter: true))
+                {
+                    if (explicitExports || !localFunctions.Add(definition.Name)) return false;
+                    definitions[definition.Name] = new(definition, nameToken.Extent.StartOffset, source.Snapshot, source.FromDraft, true);
+                    continue;
+                }
+                if (depth == 0 && statement is TypeDefinitionAst || IsLiteralInitializer(statement))
+                    continue;
+                if (GetDirectCommand(statement) is not { } command) return false;
+                if (command.InvocationOperator == TokenKind.Dot)
+                {
+                    // Read literal helpers into the same module binding table. Runtime code is never loaded.
+                    if (explicitExports || command.CommandElements is not [ExpandableStringExpressionAst helper] ||
+                        DotSourcedDefinitionResolver.GetHelperRelativePath(helper) is not { } relative ||
+                        DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
+                            relative.Replace('/', Path.DirectorySeparatorChar))) is not { } child ||
+                        !IsInside(workspace, child) || !ReadScope(child, depth + 1))
+                        return false;
+                    continue;
+                }
+
+                var invokedName = command.GetCommandName();
+                if (command.InvocationOperator != TokenKind.Unknown || invokedName is null ||
+                    definitions.ContainsKey(invokedName) || aliases.ContainsKey(invokedName))
+                    return false;
+                if (depth == 0 && IsCommand(command, "Export-ModuleMember"))
+                {
+                    if (!ReadExportCommand(command, functionExports, aliasExports)) return false;
+                    explicitExports = true;
+                }
+                else if ((IsCommand(command, "Set-Alias") || IsCommand(command, "New-Alias")) &&
+                    command.CommandElements is [_, StringConstantExpressionAst name, StringConstantExpressionAst target] &&
+                    !explicitExports && IsBare(name.Value) && IsBare(target.Value) && localAliases.Add(name.Value))
+                {
+                    aliases[name.Value] = target.Value;
+                }
+                else return false;
+            }
+            return true;
+        }
     }
 
     private static void KeepMatching<T>(Dictionary<string, T> binding, IReadOnlyList<string> patterns)

@@ -71,12 +71,19 @@ public sealed class WorkspaceModuleSourceUiTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task NestedModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MultiFileModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource(bool splitSource)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
-        var child = await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token);
+        var child = splitSource ? await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, token) :
+            await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token);
+        var command = splitSource ? WorkspaceModuleHelpersTests.Command : WorkspaceModuleNestedTests.NestedFunction;
+        var relative = splitSource ? WorkspaceModuleHelpersTests.RelativeLeaf : WorkspaceModuleNestedTests.NestedFile;
+        var source = splitSource ? WorkspaceModuleHelpersTests.Leaf : WorkspaceModuleNestedTests.NestedSource;
+        var screenshotName = splitSource ? "workspace-split-module" : "workspace-nested-module";
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
         var window = shell.Window;
@@ -86,7 +93,7 @@ public sealed class WorkspaceModuleSourceUiTests
         await vm.OpenFolderAsync(files.Root, token);
         await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
         var caller = vm.SelectedDocument!;
-        const string prefix = WorkspaceModuleNestedTests.ManifestImport + "\nNetwork\\Get-PsaRidgeReading -Station No";
+        var prefix = WorkspaceModuleNestedTests.ManifestImport + $"\nNetwork\\{command} -Station No";
         const string comment = " # keep this note";
         caller.Text = prefix + "Typo" + comment;
         caller.CaretOffset = prefix.Length;
@@ -102,19 +109,19 @@ public sealed class WorkspaceModuleSourceUiTests
         editor.CaretOffset = caller.Text.IndexOf("North Lab", StringComparison.Ordinal) + 2;
         Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
         await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
-            card.FindControl<TextBlock>("SignatureOrigin")?.Text == "Module file | Network | Parts/Ridge.psm1" &&
+            card.FindControl<TextBlock>("SignatureOrigin")?.Text == $"Module file | Network | {relative}" &&
             card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
         Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == child || doc.SourcePath == files.ManifestPath);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-nested-module-signature.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshotName + "-signature.png", shell.ContentRoot)));
 
-        editor.CaretOffset = caller.Text.IndexOf(WorkspaceModuleNestedTests.NestedFunction, StringComparison.Ordinal) + 3;
+        editor.CaretOffset = caller.Text.IndexOf(command, StringComparison.Ordinal) + 3;
         Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
-        var offset = WorkspaceModuleNestedTests.NestedSource.IndexOf(WorkspaceModuleNestedTests.NestedFunction, StringComparison.Ordinal);
+        var offset = source.IndexOf(command, StringComparison.Ordinal);
         await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == child &&
             UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == offset);
         Assert.False(vm.SelectedDocument!.IsDirty);
         Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-nested-module-definition.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshotName + "-definition.png", shell.ContentRoot)));
 
         void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
         {

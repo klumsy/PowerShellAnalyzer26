@@ -359,7 +359,7 @@ internal static class DotSourcedDefinitionResolver
         return imports;
     }
 
-    private static string? GetHelperRelativePath(ExpandableStringExpressionAst path)
+    internal static string? GetHelperRelativePath(ExpandableStringExpressionAst path)
     {
         if (path is not
             {
