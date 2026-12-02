@@ -1,0 +1,295 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using Microsoft.Extensions.Hosting;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application;
+using PowerShellAnalyzer.Infrastructure;
+using PowerShellAnalyzer.PowerShell;
+using WorkbenchApp = PowerShellAnalyzer.App.App;
+
+namespace PowerShellAnalyzer.DesktopSmoke;
+
+internal static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args is not [var directory])
+        {
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory>");
+            return 2;
+        }
+
+        var contentRoot = Directory.GetCurrentDirectory();
+        var reportDirectory = Directory.CreateDirectory(directory).FullName;
+        using var scratch = new TemporaryProfile();
+        Environment.SetEnvironmentVariable("PSA_PROFILE_ROOT", Path.Combine(scratch.Path, "Profile"));
+        if (OperatingSystem.IsWindows())
+            Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(scratch.Path, "WebView2"));
+        using var host = Host.CreateDefaultBuilder().ConfigureServices(services =>
+        {
+            services.AddPowerShellAnalyzerApplication();
+            services.AddPowerShellAnalyzerInfrastructure(contentRoot);
+            services.AddPowerShellAnalyzerPowerShell();
+        }).Build();
+        host.Start();
+        WorkbenchApp.Services = host.Services;
+        var run = new SmokeRun(reportDirectory, scratch.Path);
+        return AppBuilder.Configure(() => new SmokeApp(run)).UsePlatformDetect().WithInterFont()
+            .StartWithClassicDesktopLifetime([], ShutdownMode.OnExplicitShutdown);
+    }
+
+    private sealed class TemporaryProfile : IDisposable
+    {
+        internal string Path { get; } = Directory.CreateTempSubdirectory("psa-native-smoke-").FullName;
+
+        public void Dispose()
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try { Directory.Delete(Path, recursive: true); return; }
+                catch (IOException) when (attempt < 10) { Thread.Sleep(100); }
+            }
+        }
+    }
+}
+
+internal sealed class SmokeApp(SmokeRun run) : WorkbenchApp
+{
+    public override void OnFrameworkInitializationCompleted()
+    {
+        base.OnFrameworkInitializationCompleted();
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop || desktop.MainWindow is not MainWindow window)
+            throw new InvalidOperationException("The native smoke runner requires a desktop workbench window.");
+        window.Width = 1240;
+        window.Height = 800;
+        window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
+        {
+            var code = await run.ExecuteAsync(window);
+            desktop.Shutdown(code);
+        });
+    }
+}
+
+internal sealed class SmokeRun(string reportDirectory, string scratch)
+{
+    private const string InitialOutput = "psa-native-42-Core-FileSystem";
+    private const string HtmlDom = "document.getElementById('psa-native-reading')?.textContent ?? ''";
+    private readonly Dictionary<string, object> _report = new()
+    {
+        ["Status"] = "Running",
+        ["OS"] = RuntimeInformation.OSDescription,
+        ["Architecture"] = RuntimeInformation.ProcessArchitecture.ToString(),
+        ["Input"] = "Avalonia routed completion keys, debugger keybindings and automation peers; not OS keyboard injection"
+    };
+
+    internal async Task<int> ExecuteAsync(MainWindow window)
+    {
+        try
+        {
+            Stage("Native workbench");
+            var vm = (MainWindowViewModel)window.DataContext!;
+            await WaitUntilAsync(() => window.IsVisible && window.TryGetPlatformHandle() is { Handle: var windowHandle } &&
+                windowHandle != IntPtr.Zero && vm.SelectedRunspace is not null);
+            _report["NativeHost"] = window.TryGetPlatformHandle()?.HandleDescriptor ?? throw new InvalidOperationException("No platform handle");
+            var runspace = vm.SelectedRunspace!;
+            var input = FindById<TextBox>(window, "PsaConsoleInput");
+            var run = FindById<Button>(window, "PsaConsoleRun");
+            var inputValue = Peer<IValueProvider>(input);
+            var submit = Peer<IInvokeProvider>(run);
+
+            Stage("Embedded PowerShell console");
+            inputValue.SetValue("Microsoft.PowerShell.Utility\\Write-Output ('psa-native-' + (6 * 7) + '-' + $PSVersionTable.PSEdition + '-' + (Microsoft.PowerShell.Management\\Get-Location).Provider.Name)");
+            submit.Invoke();
+            await WaitUntilAsync(() => !runspace.IsBusy && VisibleOutput(window, InitialOutput));
+            _report["ConsoleOutput"] = InitialOutput;
+
+            Stage("Command IntelliSense and Tab acceptance");
+            inputValue.SetValue("[string]::IsNullOrEmp");
+            input.CaretIndex = input.Text!.Length;
+            input.Focus();
+            Press(input, Key.Space, PhysicalKey.Space, KeyModifiers.Control);
+            await WaitUntilAsync(() => runspace.CommandSuggestions.Any(item => item.Item.CompletionText == "IsNullOrEmpty("));
+            Press(input, Key.Tab, PhysicalKey.Tab);
+            await WaitUntilAsync(() => input.Text == "[string]::IsNullOrEmpty(");
+            _report["Completion"] = input.Text!;
+            inputValue.SetValue(string.Empty);
+
+            Stage("Open saved debug fixture");
+            var path = Path.Combine(scratch, "StationReading.ps1");
+            const string source = "$reading = 40\n$reading += 2\n[pscustomobject]@{ Station = 'North relay'; Reading = $reading; State = 'Nominal' }\n";
+            await File.WriteAllTextAsync(path, source);
+            using var openTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await vm.OpenDocumentFromPathAsync(path, openTimeout.Token);
+            var document = vm.SelectedDocument!;
+            await WaitUntilAsync(() => document.SourcePath == path && document.Text == source &&
+                window.GetVisualDescendants().OfType<TextEditor>().Any(control => control.Name == "Editor" && control.Text == source));
+            var editor = window.GetVisualDescendants().OfType<TextEditor>().Single(control => control.Name == "Editor" && control.IsEffectivelyVisible);
+            editor.TextArea.Focus();
+
+            Stage("Step into saved source");
+            InvokeKeyBinding(window, Key.F11, PhysicalKey.F11);
+            await WaitUntilAsync(() => IsStoppedAt(1));
+
+            Stage("Watch a saved script local while stepping");
+            InvokeKeyBinding(window, Key.F10, PhysicalKey.F10);
+            await WaitUntilAsync(() => IsStoppedAt(2));
+            Peer<IInvokeProvider>(FindByName<Button>(window, "DebuggerPaneToolbarButton")).Invoke();
+            await WaitUntilAsync(() => window.GetVisualDescendants().OfType<TextBox>()
+                .Any(control => control.Name == "WatchExpressionInputBox" && control.IsEffectivelyVisible));
+            var watchInput = FindByName<TextBox>(window, "WatchExpressionInputBox");
+            Peer<IValueProvider>(watchInput).SetValue("$reading");
+            Press(watchInput, Key.Enter, PhysicalKey.Enter);
+            await WaitUntilAsync(() => runspace.WatchEntries.SingleOrDefault()?.DisplayValue == "40");
+            var watch = runspace.WatchEntries.Single();
+            vm.TogglePinWatchEntryCommand.Execute(watch);
+            await WaitUntilAsync(() => runspace.PinnedWatchEntries.Contains(watch));
+            InvokeKeyBinding(window, Key.F10, PhysicalKey.F10);
+            await WaitUntilAsync(() => IsStoppedAt(3) &&
+                runspace.DebuggerLocals.Any(local => local.Name.TrimStart('$') == "reading" && local.DisplayValue == "42") &&
+                watch.DisplayValue == "42");
+            _report["DebuggerLines"] = new[] { 1, 2, 3 };
+            _report["DebuggerLocal"] = "reading = 42";
+            _report["PinnedWatch"] = new[] { "40", "42" };
+            await CaptureAsync(window, "native-debugger.png");
+
+            Stage("Continue to the typed results grid");
+            InvokeKeyBinding(window, Key.F5, PhysicalKey.F5);
+            await WaitUntilAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped && runspace.GroupedResultsTreeSource is not null);
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+            await WaitUntilAsync(() => runspace.GroupedResultsTreeSource?.Rows.Count > 0 &&
+                runspace.VisibleResultRows.Any(row => row["Station"] == "North relay" && row.GetCapturedChartNumber("Reading") == 42));
+            _report["ResultsRows"] = runspace.GroupedResultsTreeSource!.Rows.Count;
+            await CaptureAsync(window, "native-results.png");
+
+            Stage("Render HTML and replace it in the native WebView");
+            await VerifyHtmlAsync(runspace, "North relay 42");
+            await VerifyHtmlAsync(runspace, "Updated relay 43");
+
+            Stage("Restore each runspace's rendered HTML");
+            await vm.NewRunspaceCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(10));
+            var alternate = vm.SelectedRunspace!;
+            if (ReferenceEquals(runspace, alternate)) throw new InvalidOperationException("A separate runspace did not open");
+            await VerifyHtmlAsync(alternate, "Second runspace 17");
+            vm.SelectedRunspace = runspace;
+            if (runspace.SelectedWorkspaceTab != RunspaceWorkspaceTab.Html)
+                throw new InvalidOperationException("The first runspace lost its selected HTML tab");
+            await AssertRenderedHtmlAsync("Updated relay 43");
+            vm.SelectedRunspace = alternate;
+            await AssertRenderedHtmlAsync("Second runspace 17");
+            _report["HtmlDom"] = new[] { "North relay 42", "Updated relay 43", "Second runspace 17" };
+            _report["HtmlRunspaceRoundTrip"] = true;
+            _report["Status"] = "Passed";
+            Stage("Complete");
+            return 0;
+
+            bool IsStoppedAt(int line) => runspace.IsDebuggerStopped && runspace.SelectedCallStackFrame?.FrameInfo is { } frame &&
+                frame.Line == line && frame.ScriptPath == path && document.CurrentExecutionLine == line;
+
+            async Task VerifyHtmlAsync(RunspaceTabViewModel tab, string expected)
+            {
+                inputValue.SetValue($"'<h1 id=\"psa-native-reading\">{expected}</h1>' | Out-PSAHtml");
+                submit.Invoke();
+                await WaitUntilAsync(() => !tab.IsBusy && tab.HtmlDocumentContent.Contains(expected, StringComparison.Ordinal));
+                tab.SelectedWorkspaceTab = RunspaceWorkspaceTab.Html;
+                await AssertRenderedHtmlAsync(expected);
+            }
+
+            async Task AssertRenderedHtmlAsync(string expected)
+            {
+                NativeWebView? native = null;
+                await WaitUntilAsync(() =>
+                {
+                    native = window.GetVisualDescendants().OfType<NativeWebView>().FirstOrDefault(web => web.IsEffectivelyVisible);
+                    if (native?.AdapterInfo is DetailedWebViewAdapterInfo { UnavailableReason: not null } adapter)
+                        throw new InvalidOperationException($"Native WebView unavailable: {adapter.UnavailableReason}");
+                    return native?.TryGetPlatformHandle() is { Handle: var handle } && handle != IntPtr.Zero;
+                });
+                var timer = Stopwatch.StartNew();
+                while (timer.Elapsed < TimeSpan.FromSeconds(10))
+                {
+                    var content = await native!.InvokeScript(HtmlDom).WaitAsync(TimeSpan.FromSeconds(5));
+                    if (content?.Trim('"') == expected)
+                    {
+                        _report["WebView"] = native.TryGetPlatformHandle()?.HandleDescriptor ?? "Native view";
+                        return;
+                    }
+                    await Task.Delay(50);
+                }
+                throw new InvalidOperationException($"The native WebView did not render '{expected}'");
+            }
+        }
+        catch (Exception error)
+        {
+            _report["Status"] = "Failed";
+            _report["Error"] = error.ToString();
+            WriteReport();
+            Console.Error.WriteLine($"Desktop smoke failed at {_report["Stage"]}: {error.Message}");
+            return 1;
+        }
+    }
+
+    private void Stage(string name)
+    {
+        _report["Stage"] = name;
+        Console.WriteLine(name);
+        WriteReport();
+    }
+
+    private void WriteReport() => File.WriteAllText(Path.Combine(reportDirectory, "desktop-smoke.json"),
+        JsonSerializer.Serialize(_report, new JsonSerializerOptions { WriteIndented = true }));
+
+    private async Task CaptureAsync(Window window, string name)
+    {
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+        using var image = new RenderTargetBitmap(new((int)window.Bounds.Width, (int)window.Bounds.Height));
+        image.Render(window);
+        image.Save(Path.Combine(reportDirectory, name), PngBitmapEncoderOptions.Default);
+    }
+
+    private static bool VisibleOutput(Window window, string text) => window.GetVisualDescendants().OfType<TextBlock>().Any(output =>
+        output.IsEffectivelyVisible && AutomationProperties.GetAutomationId(output) == "PsaConsoleOutput" && output.Text?.Trim() == text);
+
+    private static T FindById<T>(Window window, string id) where T : Control => window.GetVisualDescendants().OfType<T>()
+        .Single(control => AutomationProperties.GetAutomationId(control) == id && control.IsEffectivelyVisible);
+
+    private static T FindByName<T>(Window window, string name) where T : Control => window.GetVisualDescendants().OfType<T>()
+        .Single(control => control.Name == name && control.IsEffectivelyVisible);
+
+    private static T Peer<T>(Control control) where T : class => ControlAutomationPeer.CreatePeerForElement(control).GetProvider<T>()
+        ?? throw new InvalidOperationException($"{control.Name} has no {typeof(T).Name} automation provider.");
+
+    private static void Press(InputElement target, Key key, PhysicalKey physical, KeyModifiers modifiers = KeyModifiers.None) => target.RaiseEvent(
+        new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, PhysicalKey = physical, KeyModifiers = modifiers });
+
+    private static void InvokeKeyBinding(Window window, Key key, PhysicalKey physical)
+    {
+        var args = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, PhysicalKey = physical };
+        window.KeyBindings.Single(binding => binding.Gesture?.Matches(args) == true).TryHandle(args);
+        if (!args.Handled) throw new InvalidOperationException($"Workbench keybinding {key} was not enabled.");
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (timer.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("The expected workbench state did not arrive.");
+            await Task.Delay(50);
+        }
+    }
+}

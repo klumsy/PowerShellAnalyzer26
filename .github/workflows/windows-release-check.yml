@@ -50,6 +50,15 @@ jobs:
           -PublishDirectory "$env:RUNNER_TEMP/psa-win-x64"
           -ReportDirectory TestResults/windows-release/native
 
+      - name: Exercise debugger, Watch and WebView on the Windows backend
+        if: always() && !cancelled() && steps.sdk.outcome == 'success'
+        timeout-minutes: 4
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+        run: >
+          dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release --
+          TestResults/windows-release/desktop
+
       - name: Upload results, native report and test screenshots
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
