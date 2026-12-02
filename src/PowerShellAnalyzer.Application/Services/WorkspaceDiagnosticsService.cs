@@ -24,7 +24,9 @@ public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IS
                 limited = true;
                 break;
             }
-            if (await parser.ParseWorkspaceSourceAsync(source.Text, token).ConfigureAwait(false) is not { } result)
+            var result = await parser.ParseWorkspaceSourceAsync(source.Text, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (result is null)
             {
                 skipped++;
                 continue;
@@ -42,4 +44,3 @@ public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IS
         return new(reports.ToArray(), parsed, skipped, sources.SkippedSources, limited);
     }
 }
-
