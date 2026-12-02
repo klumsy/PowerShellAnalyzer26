@@ -17,23 +17,24 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkbenchSplittersUiTests
 {
     [AvaloniaFact]
-    public async Task WorkbenchAndProviderGripsAreRenderedInsideExistingTracks()
+    public async Task WorkbenchAndProviderGripsStayInsideTheirTracksAndShellEdgesAreQuietWhenIdle()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
+        await UiTestHost.CaptureAsync(window, "workbench-idle-command-edges.png", shell.ContentRoot);
         var provider = await ShowProviderSplitterAsync(shell);
         var splitters = new[]
         {
-            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "SidebarSplitter"), 4d, "Resize sidebar"),
-            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "InspectorSplitter"), 4d, "Resize inspector"),
-            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "EditorSplitter"), 4d, "Resize runspace and editor"),
-            (provider, 6d, "Resize provider tree and details")
+            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "SidebarSplitter"), 4d, "Resize sidebar", true),
+            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "InspectorSplitter"), 4d, "Resize inspector", true),
+            (UiTestHost.FindRequiredDescendant<GridSplitter>(window, "EditorSplitter"), 4d, "Resize runspace and editor", false),
+            (provider, 6d, "Resize provider tree and details", false)
         };
-        var path = await UiTestHost.CaptureAsync(window, "workbench-splitter-grips.png", shell.ContentRoot);
+        var path = await UiTestHost.CaptureAsync(window, "workbench-idle-dividers.png", shell.ContentRoot);
         using var image = SKBitmap.Decode(path);
         Assert.NotNull(image);
 
-        foreach (var (splitter, thickness, label) in splitters)
+        foreach (var (splitter, thickness, label, quietWhenIdle) in splitters)
         {
             var track = Track(splitter);
             var grip = Grip(splitter);
@@ -48,9 +49,31 @@ public sealed class WorkbenchSplittersUiTests
 
             var center = CenterInWindow(track, window);
             var offGrip = center + (horizontal ? new Vector(22, 0) : new Vector(0, 22));
-            var gripColor = BrushColor(grip.Background);
-            Assert.Equal(gripColor, PixelAt(image, center));
-            Assert.NotEqual(gripColor, PixelAt(image, offGrip));
+            var offGripColor = PixelAt(image, offGrip);
+            if (quietWhenIdle)
+            {
+                Assert.Equal(0, grip.Opacity);
+                Assert.Equal(offGripColor, PixelAt(image, center));
+                window.MouseMove(offGrip);
+                Assert.True(splitter.IsPointerOver);
+                Assert.Equal(1, grip.Opacity);
+                window.MouseMove(new Point(20, 20));
+                Assert.Equal(0, grip.Opacity);
+
+                Assert.True(splitter.Focus(NavigationMethod.Tab));
+                Assert.Equal(1, grip.Opacity);
+                var focusedPath = await UiTestHost.CaptureAsync(window, $"workbench-{splitter.Name}-focused.png", shell.ContentRoot);
+                using var focusedImage = SKBitmap.Decode(focusedPath);
+                Assert.Equal(BrushColor(grip.Background), PixelAt(focusedImage, center));
+                Assert.True(UiTestHost.FindRequiredDescendant<Button>(window, "ResetLayoutToolbarButton").Focus());
+                Assert.Equal(0, grip.Opacity);
+            }
+            else
+            {
+                var gripColor = BrushColor(grip.Background);
+                Assert.Equal(gripColor, PixelAt(image, center));
+                Assert.NotEqual(gripColor, offGripColor);
+            }
         }
     }
 

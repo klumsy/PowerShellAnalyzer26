@@ -566,7 +566,7 @@
                 </Border>
             </Border>
             <GridSplitter x:Name="SidebarSplitter"
-                          Classes="workbench-splitter"
+                          Classes="workbench-splitter shell-edge"
                           AutomationProperties.Name="Resize sidebar"
                           Grid.Column="1"
                           Width="4"
@@ -602,7 +602,7 @@
             </Grid>
 
             <GridSplitter x:Name="InspectorSplitter"
-                          Classes="workbench-splitter"
+                          Classes="workbench-splitter shell-edge"
                           AutomationProperties.Name="Resize inspector"
                           Grid.Column="3"
                           Width="4"
