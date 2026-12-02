@@ -8,8 +8,14 @@ $ErrorActionPreference = 'Stop'
 
 foreach ($file in @('Test-NativePackage.ps1', 'NativeKeyboardReplay.ps1')) {
     $tokens = $errors = $null
-    $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $file), [ref]$tokens, [ref]$errors)
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $file), [ref]$tokens, [ref]$errors)
     if ($errors.Count -ne 0) { throw "$file did not parse: $errors" }
+    if ($file -eq 'NativeKeyboardReplay.ps1') {
+        $sender = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Send-Keyboard' }, $true)
+        if ($sender.Parameters[0].Attributes[0].TypeName.FullName -ne 'System.UInt16[]') {
+            throw 'Scan code binding must use the Windows PowerShell 5.1-compatible UInt16 array type.'
+        }
+    }
 }
 
 Add-Type -Path (Join-Path $PSScriptRoot 'NativeWindowsKeyboard.cs') -CompilerOptions '/langversion:5'
@@ -17,7 +23,7 @@ $type = [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]
 $expectedSize = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
 if ($type::InputSize -ne $expectedSize) { throw "Unexpected native input struct size: $($type::InputSize)" }
 $build = $type.GetMethod('BuildChord', [Reflection.BindingFlags]'Static,NonPublic')
-[object[]] $arguments = @([ushort[]]@(0x1d, 0xe04d), 2)
+[object[]] $arguments = @([System.UInt16[]]@(0x1d, 0xe04d), 2)
 $wire = $build.Invoke($null, $arguments)
 $events = @($wire | ForEach-Object { "$($_.Type):$($_.Data.Keyboard.VirtualKey):$($_.Data.Keyboard.Scan):$($_.Data.Keyboard.Flags)" })
 $chord = '1:0:29:8,1:0:77:9,1:0:77:11,1:0:29:10'
@@ -27,6 +33,24 @@ Write-Host "PASS Win32 INPUT size and scan-code flags, including key-up ordering
 $temp = [IO.Directory]::CreateTempSubdirectory('psa-windows-keyboard-contract-').FullName
 try {
     $scenario = New-NativeKeyboardScenario $temp
+    # Exercise the replay setup in a normal session so collisions with automatic variables
+    # fail here, before the Windows-only UI Automation and SendInput operations are reached.
+    & {
+        function Wait-ForDesktop([string] $Stage, [scriptblock] $Probe) {
+            if ($Stage -ne 'Find the restored native keyboard fixture') { throw "Unexpected first desktop stage: $Stage" }
+            throw [OperationCanceledException]::new('Portable keyboard contract reached the desktop boundary.')
+        }
+        $report = @{ Stage = ''; Checks = @() }
+        try {
+            Invoke-NativeKeyboardReplay $scenario $null ([IntPtr]::Zero) 0 $report $temp
+            throw 'The replay did not request its first desktop stage.'
+        }
+        catch [OperationCanceledException] {
+            if ($_.Exception.Message -ne 'Portable keyboard contract reached the desktop boundary.' -or
+                $report.Stage -ne 'Prepare native keyboard replay' -or $report.InputMethod -notlike 'Win32 SendInput*') { throw }
+        }
+        Write-Host 'PASS replay setup reaches the first desktop boundary without changing automatic variables.'
+    }
     $profile = Join-Path $temp 'Profile'
     Initialize-NativeKeyboardScenario $scenario $profile
     $restored = Get-Content -LiteralPath (Join-Path $profile 'Workspace/session.json') -Raw | ConvertFrom-Json

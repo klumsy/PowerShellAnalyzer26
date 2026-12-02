@@ -37,6 +37,7 @@ $report = [ordered]@{
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa-win-smoke-' + [Guid]::NewGuid().ToString('N'))
 $previousProfile = $env:PSA_PROFILE_ROOT
 $previousModulePath = $env:PSModulePath
+$previousExecutionPolicy = $env:PSExecutionPolicyPreference
 $app = $null
 $window = $null
 $scenario = $null
@@ -110,6 +111,9 @@ try {
     $env:PSA_PROFILE_ROOT = Join-Path $sandbox 'Profile'
     $env:PSModulePath = Join-Path $publish 'Modules'
     if ($ReplayKeyboard) {
+        # The keyboard fixture is generated locally. Admit it without changing persistent
+        # machine/user policy or disabling signature checks for downloaded scripts.
+        $env:PSExecutionPolicyPreference = 'RemoteSigned'
         . (Join-Path $PSScriptRoot 'NativeKeyboardReplay.ps1')
         $report.Stage = 'Prepare the isolated keyboard fixture'
         if (-not ('PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard' -as [type])) {
@@ -205,6 +209,7 @@ catch {
 finally {
     $env:PSA_PROFILE_ROOT = $previousProfile
     $env:PSModulePath = $previousModulePath
+    $env:PSExecutionPolicyPreference = $previousExecutionPolicy
     if ($app) {
         # Never touch an existing workbench; this Process instance is ours.
         if (-not $app.HasExited) {

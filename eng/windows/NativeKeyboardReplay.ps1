@@ -92,11 +92,12 @@ function Copy-NativeKeyboardEvidence($Scenario, [string] $ReportDirectory) {
 }
 
 function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int] $ProcessId, $Report, [string] $ReportDirectory) {
+    $Report.Stage = 'Prepare native keyboard replay'
     # Set-1 scan codes. E0-prefixed arrows and navigation keys preserve the extended flag.
     $ctrl = 0x1d
     $shift = 0x2a
     $end = 0xe04f
-    $home = 0xe047
+    $homeKey = 0xe047
     $down = 0xe050
     $up = 0xe048
     $left = 0xe04b
@@ -111,7 +112,7 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
     $Report['InputMethod'] = 'Win32 SendInput (keyboard scan codes; Unicode for command text)'
     $Report['Checks'] = [Collections.Generic.List[string]]::new()
 
-    function Send-Keyboard([ushort[]] $Codes, [int] $Repeat = 1) {
+    function Send-Keyboard([System.UInt16[]] $Codes, [int] $Repeat = 1) {
         [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::Chord($Handle, $ProcessId, $Codes, $Repeat)
         Start-Sleep -Milliseconds 65
     }
@@ -122,7 +123,8 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
     function Wait-KeyboardIdle {
         $null = Wait-ForDesktop 'Wait for the runspace to become idle between keystrokes' {
             $element = Find-Element $Window 'PsaConsoleRun'
-            if ($element -and $element.Current.IsEnabled) { $element }
+            $status = Get-KeyboardAutomationName 'PsaDebuggerStatus'
+            if ($element -and $element.Current.IsEnabled -and $status -eq 'Debugger idle.') { $element }
         }
     }
     function Get-KeyboardAutomationName([string] $Id) {
@@ -157,11 +159,11 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
     }
     Add-KeyboardPass 'Ctrl+E, Ctrl+Space, Tab and Ctrl+S saved exactly the completed editor buffer.'
 
-    Send-Keyboard @($ctrl, $home)
+    Send-Keyboard @($ctrl, $homeKey)
     Send-Keyboard @(0x40) # F6
     $null = Wait-ForDesktop 'F6 executed only the first paragraph' { Test-NativeKeyboardFile $proof 'PQ' }
     Wait-KeyboardIdle
-    Send-Keyboard @($ctrl, $home)
+    Send-Keyboard @($ctrl, $homeKey)
     Send-Keyboard @($down) 3
     Send-Keyboard @(0x41) # F7
     $null = Wait-ForDesktop 'F7 executed only the fourth line' { Test-NativeKeyboardFile $proof 'PQL' }
@@ -198,7 +200,7 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
     Send-Keyboard @($ctrl, $editor)
     Send-Keyboard @($ctrl, $end)
     Send-Keyboard @($up) 2
-    Send-Keyboard @($home)
+    Send-Keyboard @($homeKey)
     Send-Keyboard @($shift, $right) $Scenario.Selection.Length
     Send-Keyboard @($ctrl, $enter)
     $null = Wait-ForDesktop 'Ctrl+Enter ran the selection but not the adjacent same-line expression' {
@@ -207,7 +209,7 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
     Wait-KeyboardIdle
     Add-KeyboardPass 'Ctrl+P and Ctrl+E transferred focus; Ctrl+Enter ran only the selected expression.'
 
-    Send-Keyboard @($ctrl, $home)
+    Send-Keyboard @($ctrl, $homeKey)
     Send-Keyboard @($down) ($Scenario.StopLine - 1)
     Send-Keyboard @(0x43) # F9
     $null = Wait-ForDesktop 'F9 set the intended source breakpoint' {

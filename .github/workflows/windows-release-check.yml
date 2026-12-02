@@ -57,13 +57,14 @@ jobs:
           -ReportDirectory TestResults/windows-release/native
 
       - name: Exercise debugger, Watch and WebView on the Windows backend
-        if: always() && !cancelled() && steps.sdk.outcome == 'success'
+        if: always() && !cancelled() && steps.publish.outcome == 'success'
         timeout-minutes: 4
         env:
           AVALONIA_TELEMETRY_OPTOUT: '1'
-        run: >
-          dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release --
-          TestResults/windows-release/desktop
+          PSExecutionPolicyPreference: RemoteSigned
+        run: |
+          $env:PSModulePath = Join-Path $env:RUNNER_TEMP 'psa-win-x64/Modules'
+          dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestResults/windows-release/desktop
 
       - name: Replay native Windows keyboard shortcuts in the published app
         if: always() && !cancelled() && steps.publish.outcome == 'success'
