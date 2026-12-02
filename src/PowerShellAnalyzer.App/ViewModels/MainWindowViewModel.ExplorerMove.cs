@@ -4,14 +4,16 @@ public sealed partial class MainWindowViewModel
 {
     private ExplorerRelocation? _activeExplorerRelocation;
 
-    internal (string Root, Func<bool> IsCurrent, Func<string, Task<string?>> Apply)? CaptureExplorerMove(FileExplorerItemViewModel item)
+    internal (string Root, Func<bool> IsCurrent, Func<string, Task<string?>> Apply)? CaptureExplorerMove(
+        FileExplorerItemViewModel item, bool staged = false)
     {
         const string stale = "The Explorer item changed. Reopen Move to Folder from the current row.";
         var root = WorkspaceFolderPath;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var selectionRevision = _fileExplorerSelectionRevision;
         var source = item.FullPath;
-        if (CaptureExplorerRow(item) is not { } row || GetMoveSegments(root, source) is not { Length: > 0 } segments)
+        if (CaptureExplorerRow(item, requireExpandedAncestors: !staged) is not { } row ||
+            GetMoveSegments(root, source) is not { Length: > 0 } segments)
         {
             return null;
         }
@@ -39,7 +41,8 @@ public sealed partial class MainWindowViewModel
             }
 
             var destination = Path.Combine(root, Path.Combine([.. destinationParent, segments[^1]]));
-            var relocation = new ExplorerRelocation(source, destination, item.IsDirectory, destinationParent, selectionRevision);
+            var relocation = new ExplorerRelocation(source, destination, item.IsDirectory, destinationParent,
+                staged ? _fileExplorerSelectionRevision : selectionRevision);
             if (Runspaces.Any(runspace => runspace.IsBusy || runspace.IsDebuggerStopped) ||
                 OwnedScriptDebugger is { CanReplace: false } debugger && relocation.Contains(debugger.SourcePath))
             {

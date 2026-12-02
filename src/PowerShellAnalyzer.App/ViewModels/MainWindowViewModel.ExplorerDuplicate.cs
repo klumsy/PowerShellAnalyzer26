@@ -15,9 +15,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var parentSegments = segments[..^1];
-        var extension = Path.GetExtension(item.Name);
-        var stem = Path.GetFileNameWithoutExtension(item.Name);
-        var suggested = (stem.Length == 0 ? "Copy" : stem + " copy") + extension;
+        var suggested = SuggestExplorerCopyName(item.Name);
         return (WorkspaceEntryName.IsPortable(suggested) ? suggested : string.Empty, DuplicateAsync);
 
         async Task<string?> DuplicateAsync(string? name)
@@ -82,5 +80,11 @@ public sealed partial class MainWindowViewModel
         }
 
         bool IsSameWorkspace() => !_isDisposing && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath;
+    }
+
+    private static string SuggestExplorerCopyName(string name)
+    {
+        var stem = Path.GetFileNameWithoutExtension(name);
+        return (stem.Length == 0 ? "Copy" : stem + " copy") + Path.GetExtension(name);
     }
 }

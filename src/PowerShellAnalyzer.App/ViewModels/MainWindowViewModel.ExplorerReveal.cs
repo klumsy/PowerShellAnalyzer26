@@ -185,7 +185,8 @@ public sealed partial class MainWindowViewModel
             ? string.Join(Path.DirectorySeparatorChar, segments)
             : null;
 
-    internal (string RelativePath, Func<bool> IsCurrent)? CaptureExplorerRow(FileExplorerItemViewModel item)
+    internal (string RelativePath, Func<bool> IsCurrent)? CaptureExplorerRow(FileExplorerItemViewModel item,
+        bool requireExpandedAncestors = true)
     {
         var root = WorkspaceFolderPath;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
@@ -212,7 +213,7 @@ public sealed partial class MainWindowViewModel
                 path = Path.Combine(path, segments[i]);
                 var folder = siblings.FirstOrDefault(candidate => candidate.IsDirectory && !candidate.IsPlaceholder &&
                     PathsEqual(candidate.FullPath, path));
-                if (folder is null || !folder.IsExpanded)
+                if (folder is null || requireExpandedAncestors && !folder.IsExpanded)
                 {
                     return false;
                 }

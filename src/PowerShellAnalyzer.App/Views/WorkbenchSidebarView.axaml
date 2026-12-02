@@ -21,6 +21,8 @@
     <StreamGeometry x:Key="ExplorerCollapseAllFoldersIcon">M1,4 H12 V14 H1 Z M2.5,5.5 V12.5 H10.5 V5.5 Z M4,8.25 H9 V9.75 H4 Z M5,1 H15 V11 H13.5 V2.5 H5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerRefreshIcon">M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5 L8.5,5 V6.5 H14 V1 H12.5 V4.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerQuickOpenIcon">M7,1 A6,6 0 1 0 10.5,11.9 L14,15 L15,14 L11.8,10.6 A6,6 0 0 0 7,1 Z M7,2.5 A4.5,4.5 0 1 1 7,11.5 A4.5,4.5 0 1 1 7,2.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerPasteIcon">M4,2 H6 V1 H10 V2 H12 V14 H4 Z M5.5,4 V12.5 H10.5 V4 Z M6.5,2 V3 H9.5 V2 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerClearIcon">M4,3 L8,7 L12,3 L13,4 L9,8 L13,12 L12,13 L8,9 L4,13 L3,12 L7,8 L3,4 Z</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -84,7 +86,7 @@
           MinWidth="180">
     <Grid RowDefinitions="Auto,*" Margin="4,0">
       <Border BorderBrush="#273342" BorderThickness="0,0,0,1" Padding="5,3,3,4">
-        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
           <TextBlock Text="Explorer"
                      Foreground="#DBE5EF"
                      FontWeight="SemiBold"
@@ -148,6 +150,26 @@
               </Button>
             </StackPanel>
           </Grid>
+          <Border Grid.Row="2" Grid.ColumnSpan="2" x:Name="ExplorerTransferBar"
+                  IsVisible="{Binding HasExplorerTransfer}" Background="#162333" BorderBrush="#36516A" BorderThickness="1"
+                  CornerRadius="3" Margin="0,3,0,0" Padding="4,1" ToolTip.Tip="{Binding ExplorerTransferHint}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
+              <TextBlock FontWeight="SemiBold" FontSize="10" Foreground="#9FD5FA" VerticalAlignment="Center"
+                         Text="{Binding ExplorerTransferLabel}"/>
+              <TextBlock Grid.Column="1" FontSize="11" TextTrimming="LeadingCharacterEllipsis" VerticalAlignment="Center"
+                         Text="{Binding ExplorerTransferName}"/>
+              <Button Grid.Column="2" x:Name="ExplorerPasteRoot" Classes="workbench icon" Width="21" Padding="2"
+                      AutomationProperties.Name="Paste into workspace root" ToolTip.Tip="Paste into workspace root"
+                      Click="OnPasteExplorerRootClick" GettingFocus="OnExplorerActionGettingFocus">
+                <PathIcon Data="{StaticResource ExplorerPasteIcon}" Width="12" Height="12"/>
+              </Button>
+              <Button Grid.Column="3" Classes="workbench icon" Width="20" Padding="2"
+                      AutomationProperties.Name="Clear staged Explorer item" ToolTip.Tip="Cancel staged item"
+                      Click="OnClearExplorerTransferClick" GettingFocus="OnExplorerActionGettingFocus">
+                <PathIcon Data="{StaticResource ExplorerClearIcon}" Width="11" Height="11"/>
+              </Button>
+            </Grid>
+          </Border>
         </Grid>
       </Border>
 
@@ -156,7 +178,7 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
-                AutomationProperties.HelpText="Type a name to select a visible file or folder. Use Left and Right to move between folders and children. Page Up and Page Down move through visible rows. Press Enter to open or expand the selected row."
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Left and Right navigate, Page Up and Page Down page, and Enter opens or expands. Ctrl/Cmd+X stages a move, Ctrl/Cmd+C stages a saved-file copy, and Ctrl/Cmd+V pastes into the selected folder. Escape cancels a staged item."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">

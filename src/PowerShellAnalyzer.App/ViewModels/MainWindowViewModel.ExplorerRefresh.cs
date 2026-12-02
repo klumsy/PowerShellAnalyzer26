@@ -15,7 +15,7 @@ public sealed partial class MainWindowViewModel
     private Task RefreshFileExplorerAsync(CancellationToken cancellationToken) => RefreshFileExplorerAsync(cancellationToken, null);
 
     private async Task RefreshFileExplorerAsync(CancellationToken cancellationToken, ExplorerRelocation? move,
-        ExplorerAutomaticRefresh? automatic = null)
+        ExplorerAutomaticRefresh? automatic = null, ExplorerCopyReveal? copy = null)
     {
         if (!CanRefreshFileExplorer())
         {
@@ -30,10 +30,10 @@ public sealed partial class MainWindowViewModel
             .Where(item => item.IsDirectory && (item.IsExpanded || item.ChildrenLoaded ||
                 item.LoadState is FileExplorerLoadState.Loading or FileExplorerLoadState.Error))
             .Select(item => move?.Map(item.FullPath) ?? item.FullPath).ToHashSet(ExplorerPathComparer);
-        if (move is not null)
+        if ((move?.DestinationParent ?? copy?.DestinationParent) is { } destinationParent)
         {
             var directory = root;
-            foreach (var part in move.DestinationParent)
+            foreach (var part in destinationParent)
             {
                 directory = Path.Combine(directory, part);
                 knownDirectories.Add(directory);
@@ -53,9 +53,11 @@ public sealed partial class MainWindowViewModel
 
                 var selection = SelectedFileExplorerItem;
                 var revealMove = move is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == move.SelectionRevision;
+                var revealCopy = copy is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == copy.SelectionRevision;
                 var useDestination = revealMove && (selection is null || !move!.Contains(selection.FullPath));
-                var targetPath = useDestination ? move!.To : selection is null ? null : move?.Map(selection.FullPath) ?? selection.FullPath;
-                var targetIsDirectory = useDestination ? move!.IsDirectory : selection?.IsDirectory;
+                var targetPath = revealCopy ? copy!.Path : useDestination ? move!.To :
+                    selection is null ? null : move?.Map(selection.FullPath) ?? selection.FullPath;
+                var targetIsDirectory = revealCopy ? false : useDestination ? move!.IsDirectory : selection?.IsDirectory;
                 var expanded = move is null ? null : EnumerateFileExplorerItems(FileExplorerItems)
                     .Where(item => item.IsDirectory && item.IsExpanded && move.Contains(item.FullPath))
                     .Select(item => move.Map(item.FullPath)).ToHashSet(ExplorerPathComparer);
@@ -74,7 +76,7 @@ public sealed partial class MainWindowViewModel
                     var target = EnumerateFileExplorerItems(FileExplorerItems).FirstOrDefault(item =>
                         !item.IsPlaceholder && item.IsDirectory == targetIsDirectory &&
                         ExplorerPathComparer.Equals(item.FullPath, targetPath));
-                    if (revealMove && target is not null && GetMoveSegments(root, target.FullPath) is { Length: > 0 } segments)
+                    if ((revealMove || revealCopy) && target is not null && GetMoveSegments(root, target.FullPath) is { Length: > 0 } segments)
                     {
                         var directory = root;
                         var siblings = FileExplorerItems;
@@ -107,7 +109,8 @@ public sealed partial class MainWindowViewModel
                 };
                 if (automatic is null)
                 {
-                    StatusText = move is null ? refreshed : MovedStatus(move) + (snapshot.Errors.Count == 0 ? string.Empty : $" {refreshed}");
+                    var fileAction = move is null ? copy?.Status : MovedStatus(move);
+                    StatusText = fileAction is null ? refreshed : fileAction + (snapshot.Errors.Count == 0 ? string.Empty : $" {refreshed}");
                 }
                 SyncExplorerWatches();
             });
@@ -121,7 +124,8 @@ public sealed partial class MainWindowViewModel
             {
                 if (automatic is null && IsCurrent())
                 {
-                    StatusText = (move is null ? "" : MovedStatus(move) + " ") + $"Could not refresh Explorer: {error.Message}";
+                    var fileAction = move is null ? copy?.Status : MovedStatus(move);
+                    StatusText = (fileAction is null ? "" : fileAction + " ") + $"Could not refresh Explorer: {error.Message}";
                 }
             });
         }

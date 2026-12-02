@@ -40,6 +40,15 @@ public partial class WorkbenchSidebarView : UserControl
 
     private void OnQuickOpenClick(object? sender, RoutedEventArgs e) => QuickOpenRequested?.Invoke(this, e);
 
+    private async void OnPasteExplorerRootClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel && viewModel.CaptureExplorerPaste(null) is { } paste)
+            await paste();
+    }
+
+    private void OnClearExplorerTransferClick(object? sender, RoutedEventArgs e) =>
+        (DataContext as MainWindowViewModel)?.ClearExplorerTransfer();
+
     private async void OnNewRootScriptClick(object? sender, RoutedEventArgs e) =>
         await ShowRootCreateDialogAsync(isDirectory: false);
 
@@ -165,6 +174,13 @@ public partial class WorkbenchSidebarView : UserControl
     private async void OnExplorerKeyDown(object? sender, KeyEventArgs e)
     {
         TrackExplorerTypeNavigationKey(e);
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _explorerRowMenu?.IsOpen != true &&
+            DataContext is MainWindowViewModel { HasExplorerTransfer: true } stagedOwner)
+        {
+            e.Handled = true;
+            stagedOwner.ClearExplorerTransfer();
+            return;
+        }
         if (e.Key is Key.Up or Key.Down && e.KeyModifiers == KeyModifiers.None &&
             TryMovePastExplorerStatus(FindRow(e.Source), e.Key == Key.Down ? 1 : -1))
         {
@@ -183,8 +199,21 @@ public partial class WorkbenchSidebarView : UserControl
             return;
         }
 
+        if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key is Key.X or Key.C &&
+            viewModel.StageExplorerTransfer(item, cut: e.Key == Key.X))
+        {
+            e.Handled = true;
+        }
+        else if (e is { Key: Key.V, KeyModifiers: KeyModifiers.Control or KeyModifiers.Meta } &&
+            viewModel.CaptureExplorerPaste(item) is { } paste)
+        {
+            e.Handled = true;
+            await paste();
+            if (SidebarExplorerTree.IsKeyboardFocusWithin)
+                FocusExplorer(viewModel);
+        }
         // Shift can be released before F10-up, so use the modifiers on the press.
-        if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } &&
+        else if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } &&
             ReferenceEquals(SidebarExplorerTree.SelectedItem, item) && TopLevel.GetTopLevel(this) is Window renameOwner &&
             viewModel.CaptureExplorerRename(item) is { } rename)
         {
@@ -382,7 +411,39 @@ public partial class WorkbenchSidebarView : UserControl
             actions.Add(find);
         }
 
-        var copyGesture = new KeyGesture(Key.C, KeyModifiers.Shift | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control));
+        var transferModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        actions.Add(new Separator());
+        AddStageAction("Cut", Key.X, cut: true);
+        if (!item.IsDirectory)
+            AddStageAction("Copy File", Key.C, cut: false);
+        if (viewModel.CaptureExplorerPaste(item) is { } paste)
+        {
+            var pasteAction = new MenuItem
+            {
+                Header = item.IsDirectory ? "Paste into Folder" : "Paste in Containing Folder",
+                InputGesture = new KeyGesture(Key.V, transferModifier)
+            };
+            pasteAction.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                    await paste();
+            };
+            actions.Add(pasteAction);
+        }
+        actions.Add(new Separator());
+
+        void AddStageAction(string title, Key key, bool cut)
+        {
+            var action = new MenuItem { Header = title, InputGesture = new KeyGesture(key, transferModifier) };
+            action.Click += (_, _) =>
+            {
+                if (IsCurrent())
+                    viewModel.StageExplorerTransfer(item, cut);
+            };
+            actions.Add(action);
+        }
+
+        var copyGesture = new KeyGesture(Key.C, KeyModifiers.Shift | transferModifier);
         actions.Add(CopyAction("Copy Path", item.FullPath, copyGesture));
         actions.Add(CopyAction("Copy Relative Path", target.RelativePath));
 

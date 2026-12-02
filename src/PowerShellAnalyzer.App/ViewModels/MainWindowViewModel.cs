@@ -598,6 +598,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _folderSearchRoot?.Dispose();
                 _folderSearchRoot = searchRoot;
                 searchRoot = null;
+                ClearExplorerTransfer();
                 WorkspaceFolderPath = folderPath;
                 ClearWorkspaceReplacementUndo();
                 IsFileExplorerVisible = true;

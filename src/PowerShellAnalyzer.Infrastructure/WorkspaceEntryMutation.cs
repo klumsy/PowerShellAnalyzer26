@@ -156,15 +156,17 @@ internal static class WorkspaceEntryMutation
         }
     }
 
-    internal static void DuplicateFile(string root, string[] segments, string sourceName, string copyName, CancellationToken token)
+    internal static void CopyFile(string root, string[] sourceParent, string[] destinationParent, string sourceName,
+        string copyName, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!Path.IsPathFullyQualified(root) || !IsComponent(sourceName) || !WorkspaceEntryName.IsPortable(copyName) ||
-            segments.Any(part => !IsComponent(part)))
+            sourceParent.Any(part => !IsComponent(part)) || destinationParent.Any(part => !IsComponent(part)))
         {
-            throw new ArgumentException("Duplicate File requires an existing file and a single portable name.");
+            throw new ArgumentException("Copy requires an existing file, workspace folders, and a single portable name.");
         }
-        if (string.Equals(sourceName, copyName, StringComparison.OrdinalIgnoreCase))
+        if (sourceParent.SequenceEqual(destinationParent, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase :
+            StringComparer.Ordinal) && string.Equals(sourceName, copyName, StringComparison.OrdinalIgnoreCase))
         {
             throw new IOException("Choose a different name for the copy.");
         }
@@ -173,16 +175,16 @@ internal static class WorkspaceEntryMutation
         var temporaryName = $".psa-copy-{Guid.NewGuid():N}.tmp";
         if (OperatingSystem.IsWindows())
         {
-            var parentPath = segments.Length == 0 ? root : Path.Combine(root, Path.Combine(segments));
-            var drive = Path.GetPathRoot(parentPath)!;
-            CheckWindowsParent(drive, Path.GetRelativePath(drive, parentPath).Split(Path.DirectorySeparatorChar)
-                .Where(part => part != ".").ToArray(), token);
-            var source = Path.Combine(parentPath, sourceName);
+            var drive = Path.GetPathRoot(root)!;
+            var rootParts = Path.GetRelativePath(drive, root).Split(Path.DirectorySeparatorChar).Where(part => part != ".");
+            var fromPath = CheckWindowsParent(drive, [.. rootParts, .. sourceParent], token);
+            var toPath = CheckWindowsParent(drive, [.. rootParts, .. destinationParent], token);
+            var source = Path.Combine(fromPath, sourceName);
             if ((File.GetAttributes(source) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
             {
                 throw new IOException("Only ordinary, unlinked files can be duplicated.");
             }
-            var staging = Path.Combine(parentPath, temporaryName);
+            var staging = Path.Combine(toPath, temporaryName);
             var ownsStaging = false;
             try
             {
@@ -193,7 +195,7 @@ internal static class WorkspaceEntryMutation
                     CopyBytes(input, output, token);
                 }
                 token.ThrowIfCancellationRequested();
-                File.Move(staging, Path.Combine(parentPath, copyName), overwrite: false);
+                File.Move(staging, Path.Combine(toPath, copyName), overwrite: false);
                 ownsStaging = false;
             }
             finally
@@ -207,22 +209,25 @@ internal static class WorkspaceEntryMutation
             return;
         }
 
-        using var parent = OpenUnixParent(root, segments, token);
+        var flags = GetUnixDirectoryFlags();
+        using var anchor = OpenUnixParent(root, [], token);
+        using var from = DescendUnixParent(new((IntPtr)OpenAt(anchor, ".", flags), ownsHandle: true), sourceParent, flags, token);
+        using var to = DescendUnixParent(new((IntPtr)OpenAt(anchor, ".", flags), ownsHandle: true), destinationParent, flags, token);
         var mac = OperatingSystem.IsMacOS();
         var noFollow = mac ? 0x100 : RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0x8000 : 0x20000;
         var closeOnExec = mac ? 0x01000000 : 0x80000;
         var nonBlockingNoTty = mac ? 0x4 | 0x20000 : 0x800 | 0x100;
-        using var inputHandle = new SafeFileHandle((IntPtr)OpenAt(parent, sourceName, noFollow | closeOnExec | nonBlockingNoTty), true);
+        using var inputHandle = new SafeFileHandle((IntPtr)OpenAt(from, sourceName, noFollow | closeOnExec | nonBlockingNoTty), true);
         if (!UnixWorkspaceSearchAnchor.IsRegularFile(inputHandle))
         {
             throw new IOException("Only existing, ordinary, unlinked files can be duplicated.");
         }
         using var inputFile = new FileStream(inputHandle, FileAccess.Read);
-        // Stage and publish relative to the same retained parent. A partial file never gets the requested name.
+        // Stage and publish relative to the retained destination. A partial file never gets the requested name.
         // The runtime shim uses a fixed signature, unlike Darwin's variadic openat.
         const int writeExclusiveUnlinked = 0x0001 | 0x0010 | 0x0020 | 0x0040 | 0x0200;
         const int ownerReadWrite = (int)(UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        using var outputHandle = new SafeFileHandle(CreateAt(parent, temporaryName, writeExclusiveUnlinked, ownerReadWrite), true);
+        using var outputHandle = new SafeFileHandle(CreateAt(to, temporaryName, writeExclusiveUnlinked, ownerReadWrite), true);
         if (outputHandle.IsInvalid)
         {
             var error = Marshal.GetLastPInvokeError();
@@ -236,14 +241,14 @@ internal static class WorkspaceEntryMutation
                 CopyBytes(inputFile, outputFile, token);
             }
             token.ThrowIfCancellationRequested();
-            PublishUnixExclusive(parent, temporaryName, copyName);
+            PublishUnixExclusive(to, temporaryName, copyName);
             published = true;
         }
         finally
         {
             if (!published)
             {
-                UnlinkAt(parent, temporaryName, 0);
+                UnlinkAt(to, temporaryName, 0);
             }
         }
     }

@@ -186,10 +186,15 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         Task.Run(() => WriteNewResultsCsv(path, columns, rows, cancellationToken), cancellationToken);
 
     public Task DuplicateWorkspaceFileAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string sourceName, string copyName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CopyWorkspaceFileAsync(workspaceRoot, parentSegments, parentSegments, sourceName, copyName, cancellationToken);
+
+    public Task CopyWorkspaceFileAsync(string workspaceRoot, IReadOnlyList<string> sourceParent, IReadOnlyList<string> destinationParent,
+        string sourceName, string copyName, CancellationToken cancellationToken = default)
     {
-        var segments = parentSegments.ToArray();
-        return Task.Run(() => WorkspaceEntryMutation.DuplicateFile(workspaceRoot, segments, sourceName, copyName,
+        var from = sourceParent.ToArray();
+        var to = destinationParent.ToArray();
+        return Task.Run(() => WorkspaceEntryMutation.CopyFile(workspaceRoot, from, to, sourceName, copyName,
             cancellationToken), cancellationToken);
     }
 
