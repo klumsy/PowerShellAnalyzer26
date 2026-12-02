@@ -45,6 +45,8 @@ public partial class MainWindow
                     problem.IsCurrent(owner) && DocumentArea.RevealProblem(problem))
                 {
                     owner.RecordSourceJump(problem.Origin, problem.Document, problem.Document.CaretOffset);
+                    if (problem.Correction is not null)
+                        owner.StatusText = "Applied the suggested fix to the draft. It was not saved or run.";
                 }
             }, DispatcherPriority.Loaded);
         }

@@ -3,12 +3,42 @@ using Avalonia.Input;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class DocumentEditorView
 {
+    internal bool ApplyRuleCorrection(ScriptRuleCorrection correction)
+    {
+        if (DataContext is not DocumentTabViewModel document || Editor.IsReadOnly ||
+            Editor.Document is not { } source || Editor.Text != document.Text ||
+            correction.Offset < 0 || correction.Offset > source.TextLength - correction.Before.Length ||
+            !string.Equals(source.GetText(correction.Offset, correction.Before.Length), correction.Before, StringComparison.Ordinal))
+            return false;
+
+        using (source.RunUpdate())
+            source.Replace(correction.Offset, correction.Before.Length, correction.After);
+        RevealOffset(correction.Offset);
+        Editor.Select(correction.Offset, correction.After.Length);
+        FocusEditor();
+        return true;
+    }
+
+    internal bool NavigateToRuleIssue(ParseIssueViewModel issue)
+    {
+        if (issue.RuleId is null || DataContext is not DocumentTabViewModel document ||
+            Editor.Document is not { } source || Editor.Text != document.Text ||
+            issue.StartOffset < 0 || issue.EndOffset <= issue.StartOffset || issue.EndOffset > source.TextLength)
+            return false;
+        RevealOffset(issue.StartOffset);
+        Editor.Select(issue.StartOffset, issue.EndOffset - issue.StartOffset);
+        RevealDiagnosticSpan(source, issue.StartOffset, issue);
+        FocusEditor();
+        return true;
+    }
+
     private VisualLine? _diagnosticHoverLine;
 
     private void RevealDiagnosticSpan(TextDocument source, int offset, ParseIssueViewModel issue)

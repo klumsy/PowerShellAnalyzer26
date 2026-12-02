@@ -7,29 +7,33 @@ public sealed partial class MainWindowViewModel
 {
     private readonly WorkspaceDiagnosticsService _workspaceDiagnostics;
 
-    internal WorkspaceProblemScope? CaptureWorkspaceProblemScope()
+    internal WorkspaceProblemScope? CaptureWorkspaceProblemScope(bool folder = true)
     {
-        if (_isDisposing || !CanOpenWorkspaceQuickOpen)
+        if (_isDisposing || folder && !CanOpenWorkspaceQuickOpen)
             return null;
 
         var root = WorkspaceFolderPath;
         var request = Volatile.Read(ref _workspaceOpenRequest);
-        return new(root, () => !_isDisposing && root == WorkspaceFolderPath &&
+        return new(folder ? root : null, () => !_isDisposing && root == WorkspaceFolderPath &&
             request == Volatile.Read(ref _workspaceOpenRequest));
     }
 
     internal Task<WorkspaceDiagnosticScan> ScanWorkspaceProblemsAsync(WorkspaceProblemScope scope,
         IReadOnlyList<WorkspaceSymbolBuffer> buffers, CancellationToken token) =>
-        _workspaceDiagnostics.ScanAsync(scope.Root, buffers, token);
+        _workspaceDiagnostics.ScanAsync(scope.Root!, buffers, token);
+
+    internal Task<WorkspaceDiagnosticScan> AnalyzeWorkspaceProblemsAsync(WorkspaceProblemScope scope,
+        IReadOnlyList<WorkspaceSymbolBuffer> buffers, CancellationToken token) =>
+        _workspaceDiagnostics.AnalyzeAsync(scope.Root, buffers, token);
 
     internal bool HasOpenProblemPath(string path) => Documents.Any(document => PathsEqual(document.SourcePath, path));
 
     internal Task<bool> OpenVerifiedProblemSourceAsync(WorkspaceProblemScope scope, WorkspaceSource source,
         Func<bool> stillCurrent, Action<DocumentTabViewModel> opened, CancellationToken token) =>
-        source.Path is not { } path ? Task.FromResult(false) :
+        source.Path is not { } path || scope.Root is not { } root ? Task.FromResult(false) :
             OpenDocumentFromPathAsync(path, token, () => scope.IsCurrent() && stillCurrent() && !HasOpenProblemPath(path),
                 text => string.Equals(text, source.Text, StringComparison.Ordinal), opened,
-                readToken => _workspaceTextSearch.ReadSourceAsync(scope.Root, path, readToken));
+                readToken => _workspaceTextSearch.ReadSourceAsync(root, path, readToken));
 
     internal void ApplyWorkspaceProblemFeedback(DocumentTabViewModel document, ScriptParseResult result,
         IReadOnlyList<ParseIssueViewModel> issues)
@@ -39,5 +43,5 @@ public sealed partial class MainWindowViewModel
         document.SetParseFeedback(FormatParseFeedback(issues.Count, result.IsSyntaxOnly), issues);
     }
 
-    internal sealed record WorkspaceProblemScope(string Root, Func<bool> IsCurrent);
+    internal sealed record WorkspaceProblemScope(string? Root, Func<bool> IsCurrent);
 }

@@ -67,7 +67,8 @@ public sealed class WorkspaceDiagnosticsServiceTests
     }
 
     private static WorkspaceDiagnosticsService WithParser(IScriptParseService parser) =>
-        new(new WorkspaceSymbolIndex(new WorkspaceFileDiscovery(), new WorkspaceTextSearch(), new WorkspaceSymbolParser()), parser);
+        new(new WorkspaceSymbolIndex(new WorkspaceFileDiscovery(), new WorkspaceTextSearch(), new WorkspaceSymbolParser()), parser,
+            new PowerShellWorkspaceRuleAnalyzer());
 
     private sealed class IssueFloodParser : IScriptParseService
     {

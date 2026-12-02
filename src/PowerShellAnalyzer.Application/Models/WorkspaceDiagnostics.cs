@@ -6,4 +6,5 @@ public sealed record WorkspaceDiagnosticScan(IReadOnlyList<WorkspaceDiagnosticRe
     int SkippedByParser, int UnreadableSources, bool LimitReached)
 {
     public int SyntaxOnlySources { get; init; }
+    public string? AnalyzerStatus { get; init; }
 }

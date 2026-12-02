@@ -3,9 +3,17 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Application.Services;
 
-public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IScriptParseService parser)
+public sealed class WorkspaceDiagnosticsService(WorkspaceSymbolIndex catalog, IScriptParseService parser,
+    IWorkspaceRuleAnalyzer analyzer)
 {
     private const int MaxIssues = 2_000;
+
+    public async Task<WorkspaceDiagnosticScan> AnalyzeAsync(string? root, IReadOnlyList<WorkspaceSymbolBuffer> drafts,
+        CancellationToken token)
+    {
+        var sources = await catalog.ReadSourcesAsync(root, drafts, token, includeManifests: true).ConfigureAwait(false);
+        return await analyzer.AnalyzeAsync(sources, token).ConfigureAwait(false);
+    }
 
     public async Task<WorkspaceDiagnosticScan> ScanAsync(string root, IReadOnlyList<WorkspaceSymbolBuffer> drafts,
         CancellationToken token)

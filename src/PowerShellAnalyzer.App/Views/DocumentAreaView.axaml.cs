@@ -210,7 +210,9 @@ public partial class DocumentAreaView : UserControl
     {
         RequestEditorSurface();
         return GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, problem.Document) &&
-            editor.NavigateToParseIssue(problem.Issue, focusEditor: true);
+            (problem.Correction is { } correction ? editor.ApplyRuleCorrection(correction)
+                : problem.Issue.RuleId is null ? editor.NavigateToParseIssue(problem.Issue, focusEditor: true)
+                : editor.NavigateToRuleIssue(problem.Issue));
     }
 
     internal void FocusActiveSearchMatch(DocumentTabViewModel document, int offset, int length)

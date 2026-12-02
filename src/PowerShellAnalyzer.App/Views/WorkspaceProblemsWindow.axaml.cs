@@ -48,6 +48,19 @@ public partial class WorkspaceProblemsWindow : Window
     private async void OnGoToProblemClick(object? sender, RoutedEventArgs e) => await GoToAsync(ProblemsList.SelectedItem);
     private void OnCloseProblemsClick(object? sender, RoutedEventArgs e) => Close();
 
+    private async void OnReviewFixClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not WorkspaceProblemsViewModel model || model.Selected is not { } problem ||
+            !model.Owns(problem) || problem.Issue.Correction is not { } correction) return;
+
+        var review = new RuleCorrectionWindow(problem.Kind, correction);
+        var accepted = await review.ShowDialog<bool>(this);
+        if (!accepted || !IsVisible || !ReferenceEquals(DataContext, model) || !ReferenceEquals(model.Selected, problem))
+            return;
+        if (await model.NavigateAsync(problem, correction) is { } navigation && IsVisible && ReferenceEquals(DataContext, model))
+            Close(navigation);
+    }
+
     private async void OnScanFolderClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is WorkspaceProblemsViewModel model)
@@ -56,6 +69,18 @@ public partial class WorkspaceProblemsWindow : Window
             if (IsVisible && ProblemsScanFolder.IsFocused)
                 ProblemsQuery.Focus();
         }
+    }
+
+    private async void OnAnalyzeDraftsClick(object? sender, RoutedEventArgs e) => await AnalyzeAsync(folder: false);
+    private async void OnAnalyzeFolderClick(object? sender, RoutedEventArgs e) => await AnalyzeAsync(folder: true);
+    private async void OnCancelAnalysisClick(object? sender, RoutedEventArgs e) => await AnalyzeAsync(folder: false);
+
+    private async Task AnalyzeAsync(bool folder)
+    {
+        if (DataContext is not WorkspaceProblemsViewModel model) return;
+        var analysis = model.AnalyzeOrCancelAsync(folder);
+        ProblemsQuery.Focus();
+        await analysis;
     }
 
     private async void OnProblemDoubleTapped(object? sender, TappedEventArgs e)

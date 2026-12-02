@@ -12,6 +12,9 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
     private CancellationTokenSource? _pendingScan;
     private MainWindowViewModel.WorkspaceProblemScope? _scope;
     private IReadOnlyList<ScanFile> _scannedFiles = [];
+    private MainWindowViewModel.WorkspaceProblemScope? _analysisScope;
+    private IReadOnlyList<ScanFile> _analysisFiles = [];
+    private bool _pendingAnalysis;
     private string _scanStatus = string.Empty;
     private bool _navigating;
     private bool _disposed;
@@ -46,11 +49,11 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
     public bool HasNoVisibleProblems => _visible.Count == 0;
     public string EmptyMessage => _pendingScan is not null ? "Checking PowerShell sources..." : _problems.Count != 0
         ? "No issues match this filter."
-        : _scope is not null ? "No current issues in the sources checked."
+        : _scope is not null || _analysisScope is not null ? "No current issues in the sources checked."
         : "No current tab issues. Use F8 to parse the active tab.";
     public string CountLabel => _visible.Count == _problems.Count
-        ? $"{_problems.Count} parse {(_problems.Count == 1 ? "issue" : "issues")}"
-        : $"{_visible.Count} of {_problems.Count} parse issues";
+        ? $"{_problems.Count} {(_problems.Count == 1 ? "issue" : "issues")}"
+        : $"{_visible.Count} of {_problems.Count} issues";
 
     public WorkspaceProblem? Selected
     {
@@ -60,14 +63,19 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
             if (!_projecting && (value is null || _visible.Contains(value)) && SetProperty(ref _selected, value))
             {
                 OnPropertyChanged(nameof(CanGoTo));
+                OnPropertyChanged(nameof(CanReviewCorrection));
             }
         }
     }
 
     public bool CanGoTo => !_navigating && _selected is { } problem && Owns(problem);
+    public bool CanReviewCorrection => CanGoTo && _selected?.Issue.Correction is not null;
 
-    public bool CanScanFolder => !_disposed && !_navigating && _owner.CanOpenWorkspaceQuickOpen;
-    public string ScanButtonLabel => _pendingScan is null ? "Scan Folder" : "Cancel Scan";
+    public bool CanScanFolder => !_disposed && !_navigating && !_pendingAnalysis && _owner.CanOpenWorkspaceQuickOpen;
+    public bool CanAnalyze => !_disposed && !_navigating && _pendingScan is null;
+    public bool CanAnalyzeFolder => CanAnalyze && _owner.CanOpenWorkspaceQuickOpen;
+    public bool CanCancelAnalysis => _pendingAnalysis && _pendingScan is not null;
+    public string ScanButtonLabel => _pendingScan is null || _pendingAnalysis ? "Scan Folder" : "Cancel Scan";
     public bool HasScanStatus => ScanStatus.Length > 0;
     public string ScanStatus
     {
@@ -81,23 +89,38 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
 
     internal bool Owns(WorkspaceProblem problem) => !_disposed && _visible.Contains(problem) && IsCurrent(problem);
 
-    internal async Task ScanOrCancelAsync()
+    internal Task ScanOrCancelAsync() => CheckSourcesAsync(analyze: false, folder: true);
+
+    internal Task AnalyzeOrCancelAsync(bool folder) => CheckSourcesAsync(analyze: true, folder);
+
+    private async Task CheckSourcesAsync(bool analyze, bool folder)
     {
         if (_pendingScan is { } running)
         {
+            if (analyze != _pendingAnalysis) return;
             _pendingScan = null;
+            _pendingAnalysis = false;
             running.Cancel();
-            ScanStatus = "Folder scan canceled.";
+            ScanStatus = analyze ? "Rule analysis canceled." : "Folder scan canceled.";
             OnScanStateChanged();
             return;
         }
-        if (!CanScanFolder || _owner.CaptureWorkspaceProblemScope() is not { } scope)
+        if ((analyze ? !CanAnalyze : !CanScanFolder) || _owner.CaptureWorkspaceProblemScope(folder) is not { } scope)
             return;
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _pendingScan = request;
-        _scope = null;
-        _scannedFiles = [];
+        _pendingAnalysis = analyze;
+        if (analyze)
+        {
+            _analysisScope = null;
+            _analysisFiles = [];
+        }
+        else
+        {
+            _scope = null;
+            _scannedFiles = [];
+        }
         var drafts = new Dictionary<WorkspaceSymbolBuffer, DraftStamp>(ReferenceEqualityComparer.Instance);
         foreach (var document in _owner.Documents)
         {
@@ -105,26 +128,42 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
                 ReferenceEquals(document, _owner.SelectedDocument));
             drafts.Add(buffer, new(document, document.TextRevision, document.SourcePathRevision));
         }
-        ScanStatus = "Scanning folder without running scripts...";
+        ScanStatus = analyze ? "Running built-in ScriptAnalyzer rules without running scripts..." :
+            "Scanning folder without running scripts...";
         OnScanStateChanged();
         Refresh();
 
         try
         {
-            var result = await _owner.ScanWorkspaceProblemsAsync(scope, drafts.Keys.ToArray(), request.Token);
+            var buffers = drafts.Keys.ToArray();
+            var result = analyze ? await _owner.AnalyzeWorkspaceProblemsAsync(scope, buffers, request.Token) :
+                await _owner.ScanWorkspaceProblemsAsync(scope, buffers, request.Token);
             if (_disposed || !ReferenceEquals(_pendingScan, request) || !scope.IsCurrent())
                 return;
 
-            _scope = scope;
-            _scannedFiles = result.Reports.Select(report => new ScanFile(report,
-                report.Source.Buffer is { } buffer ? drafts[buffer] : null)).ToArray();
-            var refreshed = _scannedFiles.Count(file => file.Draft is { } draft && !draft.IsCurrent(_owner));
-            ScanStatus = $"Checked {result.ParsedSources} sources." +
-                (result.SyntaxOnlySources == 0 ? "" : $" {result.SyntaxOnlySources} syntax-only (dependencies not resolved).") +
+            var files = result.Reports.Select(report => new ScanFile(report,
+                report.Source.Buffer is { } buffer ? drafts[buffer] : null, analyze)).ToArray();
+            if (analyze)
+            {
+                _analysisScope = result.AnalyzerStatus is null ? scope : null;
+                _analysisFiles = files;
+            }
+            else
+            {
+                _scope = scope;
+                _scannedFiles = files;
+            }
+            var refreshed = files.Count(file => file.Draft is { } draft && !draft.IsCurrent(_owner));
+            var detail = analyze ? $"Analyzed {result.ParsedSources} sources with built-in ScriptAnalyzer rules." :
+                $"Checked {result.ParsedSources} sources.";
+            ScanStatus = result.AnalyzerStatus ?? (detail +
+                (result.SyntaxOnlySources == 0 ? "" : analyze
+                    ? $" {result.SyntaxOnlySources} analyzed without dependency declarations."
+                    : $" {result.SyntaxOnlySources} syntax-only (dependencies not resolved).") +
                 (result.SkippedByParser == 0 ? "" : $" {result.SkippedByParser} skipped (parser context required).") +
                 (result.UnreadableSources == 0 ? "" : $" {result.UnreadableSources} unreadable.") +
                 (result.LimitReached ? " Scan limit reached." : "") +
-                (refreshed == 0 ? "" : " Some drafts changed. Scan again for their latest issues.");
+                (refreshed == 0 ? "" : " Some drafts changed. Check again for their latest issues."));
             Refresh();
             Selected ??= VisibleProblems.FirstOrDefault();
         }
@@ -134,13 +173,14 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
         catch (Exception error)
         {
             if (!_disposed && ReferenceEquals(_pendingScan, request) && scope.IsCurrent())
-                ScanStatus = $"Could not scan folder: {error.Message}";
+                ScanStatus = $"Could not {(analyze ? "analyze sources" : "scan folder")}: {error.Message}";
         }
         finally
         {
             if (ReferenceEquals(_pendingScan, request))
             {
                 _pendingScan = null;
+                _pendingAnalysis = false;
                 if (!scope.IsCurrent() && !_disposed)
                     ScanStatus = "The folder changed. Scan again.";
                 OnScanStateChanged();
@@ -148,9 +188,9 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
         }
     }
 
-    internal async Task<ProblemNavigation?> NavigateAsync(WorkspaceProblem problem)
+    internal async Task<ProblemNavigation?> NavigateAsync(WorkspaceProblem problem, ScriptRuleCorrection? correction = null)
     {
-        if (_navigating || !Owns(problem))
+        if (_navigating || !Owns(problem) || correction is not null && !ReferenceEquals(correction, problem.Issue.Correction))
             return null;
         Selected = problem;
         var origin = _owner.CaptureSourceNavigationPoint();
@@ -160,10 +200,9 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
         if (scan.Draft is { } draft)
         {
             draft.Document.KeepOpen();
-            _owner.ApplyWorkspaceProblemFeedback(draft.Document, scan.Report.Parse, scan.Issues);
-            return new(draft.Document, problem.Issue, origin);
+            return Navigation(draft.Document);
         }
-        if (_scope is not { } scope)
+        if ((scan.IsAnalysis ? _analysisScope : _scope) is not { } scope)
             return null;
 
         _navigating = true;
@@ -174,13 +213,13 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
             var opened = await _owner.OpenVerifiedProblemSourceAsync(scope, scan.Report.Source,
                 () => Owns(problem) && ReferenceEquals(Selected, problem), document =>
                 {
-                    _owner.ApplyWorkspaceProblemFeedback(document, scan.Report.Parse, scan.Issues);
-                    navigation = new(document, problem.Issue, origin);
+                    navigation = Navigation(document);
                 }, _lifetime.Token);
             if (!opened && !_disposed && ReferenceEquals(Selected, problem))
             {
                 ScanStatus = "The source changed or is unavailable. Scan again before navigating.";
-                _scannedFiles = _scannedFiles.Where(file => !ReferenceEquals(file, scan)).ToArray();
+                if (scan.IsAnalysis) _analysisFiles = _analysisFiles.Where(file => !ReferenceEquals(file, scan)).ToArray();
+                else _scannedFiles = _scannedFiles.Where(file => !ReferenceEquals(file, scan)).ToArray();
                 Refresh();
             }
             return opened && !_disposed ? navigation : null;
@@ -195,13 +234,25 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
             if (!_disposed)
                 OnScanStateChanged();
         }
+
+        ProblemNavigation Navigation(DocumentTabViewModel document)
+        {
+            if (!scan.IsAnalysis)
+                _owner.ApplyWorkspaceProblemFeedback(document, scan.Report.Parse, scan.Issues);
+            return new(document, problem.Issue, origin, scan.IsAnalysis ? scan.Report.Source.Text : null,
+                scan.IsAnalysis ? _analysisScope?.IsCurrent : null, correction);
+        }
     }
 
     private void OnScanStateChanged()
     {
         OnPropertyChanged(nameof(CanScanFolder));
+        OnPropertyChanged(nameof(CanAnalyze));
+        OnPropertyChanged(nameof(CanAnalyzeFolder));
+        OnPropertyChanged(nameof(CanCancelAnalysis));
         OnPropertyChanged(nameof(ScanButtonLabel));
         OnPropertyChanged(nameof(CanGoTo));
+        OnPropertyChanged(nameof(CanReviewCorrection));
         OnPropertyChanged(nameof(EmptyMessage));
     }
 
@@ -212,9 +263,12 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
 
         var pending = _pendingScan;
         _pendingScan = null;
+        _pendingAnalysis = false;
         pending?.Cancel();
         _scope = null;
         _scannedFiles = [];
+        _analysisScope = null;
+        _analysisFiles = [];
         ScanStatus = "The folder changed. Scan again.";
         OnScanStateChanged();
         Refresh();
@@ -228,12 +282,12 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
                 problem.Revision == document.TextRevision && document.ParseFeedbackRevision == problem.Revision &&
                 document.ParseIssues.Contains(problem.Issue);
         }
-        return _scope?.IsCurrent() == true && IsVisibleScanFile(scan);
+        return (scan.IsAnalysis ? _analysisScope : _scope)?.IsCurrent() == true && IsVisibleScanFile(scan);
     }
 
     private bool IsVisibleScanFile(ScanFile file) => file.Draft is { } draft
-        ? draft.IsCurrent(_owner) && !(draft.Document.ParseIssues.Count > 0 &&
-            draft.Document.ParseFeedbackRevision == draft.TextRevision)
+        ? draft.IsCurrent(_owner) && (file.IsAnalysis || !(draft.Document.ParseIssues.Count > 0 &&
+            draft.Document.ParseFeedbackRevision == draft.TextRevision))
         : file.Report.Source.Path is { } path && !_owner.HasOpenProblemPath(path);
 
     private void SyncDocuments()
@@ -266,9 +320,11 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
     {
         var live = _owner.Documents.Where(doc => doc.ParseFeedbackRevision == doc.TextRevision)
             .SelectMany(doc => doc.ParseIssues.Select(issue => new WorkspaceProblem(doc, issue, doc.TextRevision)));
-        _problems = _scope?.IsCurrent() == true
-            ? live.Concat(_scannedFiles.Where(IsVisibleScanFile).SelectMany(file => file.Problems)).ToArray()
-            : live.ToArray();
+        if (_scope?.IsCurrent() == true)
+            live = live.Concat(_scannedFiles.Where(IsVisibleScanFile).SelectMany(file => file.Problems));
+        if (_analysisScope?.IsCurrent() == true)
+            live = live.Concat(_analysisFiles.Where(IsVisibleScanFile).SelectMany(file => file.Problems));
+        _problems = live.ToArray();
         Filter();
     }
 
@@ -288,6 +344,7 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(VisibleProblems));
             OnPropertyChanged(nameof(Selected));
             OnPropertyChanged(nameof(CanGoTo));
+            OnPropertyChanged(nameof(CanReviewCorrection));
             OnPropertyChanged(nameof(HasNoVisibleProblems));
             OnPropertyChanged(nameof(EmptyMessage));
             OnPropertyChanged(nameof(CountLabel));
@@ -321,32 +378,37 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
 
     internal sealed class ScanFile
     {
-        internal ScanFile(WorkspaceDiagnosticReport report, DraftStamp? draft)
+        internal ScanFile(WorkspaceDiagnosticReport report, DraftStamp? draft, bool isAnalysis)
         {
             Report = report;
             Draft = draft;
+            IsAnalysis = isAnalysis;
             Issues = report.Parse.Issues.Select(issue => new ParseIssueViewModel(issue)).ToArray();
             Problems = Issues.Select(issue => new WorkspaceProblem(draft?.Document, issue, draft?.TextRevision ?? 0, this)).ToArray();
         }
 
         internal WorkspaceDiagnosticReport Report { get; }
         internal DraftStamp? Draft { get; }
+        internal bool IsAnalysis { get; }
         internal ParseIssueViewModel[] Issues { get; }
         internal WorkspaceProblem[] Problems { get; }
     }
 
     internal sealed class ProblemNavigation(DocumentTabViewModel document, ParseIssueViewModel issue,
-        MainWindowViewModel.SourceNavigationPoint? origin)
+        MainWindowViewModel.SourceNavigationPoint? origin, string? analyzedText = null, Func<bool>? scopeCurrent = null,
+        ScriptRuleCorrection? correction = null)
     {
         internal DocumentTabViewModel Document { get; } = document;
         internal ParseIssueViewModel Issue { get; } = issue;
         internal MainWindowViewModel.SourceNavigationPoint? Origin { get; } = origin;
+        internal ScriptRuleCorrection? Correction { get; } = correction;
         private long TextRevision { get; } = document.TextRevision;
         private long PathRevision { get; } = document.SourcePathRevision;
 
         internal bool IsCurrent(MainWindowViewModel owner) => owner.Documents.Contains(Document) &&
             TextRevision == Document.TextRevision && PathRevision == Document.SourcePathRevision &&
-            Document.ParseFeedbackRevision == TextRevision && Document.ParseIssues.Contains(Issue);
+            (analyzedText is not null ? scopeCurrent?.Invoke() == true && string.Equals(Document.Text, analyzedText, StringComparison.Ordinal) :
+                Document.ParseFeedbackRevision == TextRevision && Document.ParseIssues.Contains(Issue));
     }
 
     public sealed class WorkspaceProblem
@@ -375,10 +437,14 @@ public sealed class WorkspaceProblemsViewModel : ViewModelBase, IDisposable
         public string FolderLabel { get; }
         public string Location => $"{Issue.Line}:{Issue.Column}";
         public string Message => Issue.Message;
-        public string AccessibleLabel => $"{FileName}, {FolderLabel}, line {Issue.Line}, column {Issue.Column}: {Message}";
+        public bool IsRule => Issue.RuleId is not null;
+        public bool IsWarning => Issue.RuleSeverity is "Warning" or "Information";
+        public string Kind => Issue.RuleId is { } rule ? $"{Issue.RuleSeverity}  /  {rule}" : "Parse error";
+        public string AccessibleLabel => $"{FileName}, {FolderLabel}, line {Issue.Line}, column {Issue.Column}, {Kind}: {Message}";
 
         internal bool Matches(string term) => FileName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
             FilePath.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-            Message.Contains(term, StringComparison.OrdinalIgnoreCase) || Location.Contains(term, StringComparison.Ordinal);
+            Message.Contains(term, StringComparison.OrdinalIgnoreCase) || Location.Contains(term, StringComparison.Ordinal) ||
+            Kind.Contains(term, StringComparison.OrdinalIgnoreCase);
     }
 }

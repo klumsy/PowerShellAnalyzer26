@@ -3,19 +3,31 @@
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         x:Class="PowerShellAnalyzer.App.Views.WorkspaceProblemsWindow"
         x:DataType="vm:WorkspaceProblemsViewModel"
-        Title="Problems" Width="620" Height="360" MinWidth="440" MinHeight="240"
+        Title="Problems" Width="660" Height="390" MinWidth="460" MinHeight="240"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
   <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="7">
-    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-      <TextBlock Text="PowerShell diagnostics" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+      <TextBlock Text="PowerShell diagnostics" FontWeight="SemiBold" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis"/>
       <TextBlock Grid.Column="1" Text="{Binding CountLabel}" Foreground="#AEBBCD" FontSize="11"
                  VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       <Button Grid.Column="2" x:Name="ProblemsScanFolder" Classes="workbench toolbar"
               Content="{Binding ScanButtonLabel}" IsEnabled="{Binding CanScanFolder}" Click="OnScanFolderClick"
               ToolTip.Tip="Check PowerShell scripts, modules and manifests in the open folder. Uses unsaved drafts without running scripts."/>
+      <Button Grid.Column="3" x:Name="ProblemsAnalyze" Classes="workbench toolbar" Content="Analyze"
+              AutomationProperties.Name="Run ScriptAnalyzer rules"
+              ToolTip.Tip="Run built-in rules from your installed PSScriptAnalyzer module in a separate PowerShell process.">
+        <Button.Flyout>
+          <MenuFlyout>
+            <MenuItem Header="Analyze Open Tabs" IsEnabled="{Binding CanAnalyze}" Click="OnAnalyzeDraftsClick"/>
+            <MenuItem Header="Analyze Folder" IsEnabled="{Binding CanAnalyzeFolder}" Click="OnAnalyzeFolderClick"/>
+            <MenuItem Header="Cancel Analysis" IsVisible="{Binding CanCancelAnalysis}" Click="OnCancelAnalysisClick"/>
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
     </Grid>
     <TextBox Grid.Row="1" x:Name="ProblemsQuery" Classes="workbench-input" Text="{Binding Query, Mode=TwoWay}"
-             PlaceholderText="Filter by file, position, or message" AutomationProperties.Name="Filter problems"/>
+             PlaceholderText="Filter by file, message, severity, or rule" AutomationProperties.Name="Filter problems"/>
     <TextBlock Grid.Row="2" x:Name="ProblemsScanStatus" Text="{Binding ScanStatus}" IsVisible="{Binding HasScanStatus}"
                TextWrapping="Wrap" Foreground="#B4C4DA" FontSize="11" AutomationProperties.LiveSetting="Polite"/>
     <Border Grid.Row="3" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
@@ -29,7 +41,7 @@
         </Border>
         <ListBox Grid.Row="1" x:Name="ProblemsList" ItemsSource="{Binding VisibleProblems}"
                  SelectedItem="{Binding Selected, Mode=TwoWay}" DoubleTapped="OnProblemDoubleTapped"
-                 AutomationProperties.Name="Parse issues" Background="Transparent" BorderThickness="0"
+                 AutomationProperties.Name="PowerShell problems" Background="Transparent" BorderThickness="0"
                  Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Visible">
           <ListBox.Styles>
@@ -42,8 +54,12 @@
             <DataTemplate x:DataType="vm:WorkspaceProblemsViewModel+WorkspaceProblem">
               <Grid ColumnDefinitions="22,1.6*,60,2.2*" ColumnSpacing="8">
                 <PathIcon Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,2,0,0"
+                          IsVisible="{Binding !IsWarning}"
                           Foreground="#F39B8C"
                           Data="F0 M7,0 A7,7 0 1 1 7,14 A7,7 0 1 1 7,0 Z M6.25,3 H7.75 L7.5,8 H6.5 Z M6.25,9.5 H7.75 V11 H6.25 Z"/>
+                <PathIcon Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,2,0,0"
+                          IsVisible="{Binding IsWarning}" Foreground="#E8C477"
+                          Data="F0 M7,0 L14,13 H0 Z M6.2,4 H7.8 L7.5,8 H6.5 Z M6.2,9.5 H7.8 V11 H6.2 Z"/>
                 <StackPanel Grid.Column="1" ToolTip.Tip="{Binding FilePath}">
                   <TextBlock Text="{Binding FileName}" TextTrimming="LeadingCharacterEllipsis" FontWeight="SemiBold"/>
                   <TextBlock Text="{Binding FolderLabel}" TextTrimming="LeadingCharacterEllipsis"
@@ -51,8 +67,12 @@
                 </StackPanel>
                 <TextBlock x:Name="ProblemLocation" Grid.Column="2" Text="{Binding Location}" Foreground="#B4C4DA"
                            TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="ProblemMessage" Grid.Column="3" Text="{Binding Message}" TextWrapping="Wrap" MaxLines="2"
-                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Message}"/>
+                <StackPanel Grid.Column="3" Spacing="2">
+                  <TextBlock x:Name="ProblemMessage" Text="{Binding Message}" TextWrapping="Wrap" MaxLines="2"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Message}"/>
+                  <TextBlock Text="{Binding Kind}" IsVisible="{Binding IsRule}" FontSize="10" Foreground="#B4C4DA"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Kind}"/>
+                </StackPanel>
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -62,12 +82,14 @@
                    IsHitTestVisible="False"/>
       </Grid>
     </Border>
-    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
       <TextBlock Text="Up/Down select   Enter go to   Esc close" Foreground="#AEBBCD" FontSize="11"
                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      <Button Grid.Column="1" x:Name="ProblemsGoToButton" Classes="workbench toolbar" Content="Go to Issue"
+      <Button Grid.Column="1" x:Name="ProblemsReviewFix" Classes="workbench toolbar" Content="Review Fix"
+              IsVisible="{Binding CanReviewCorrection}" Click="OnReviewFixClick"/>
+      <Button Grid.Column="2" x:Name="ProblemsGoToButton" Classes="workbench toolbar" Content="Go to Issue"
               IsEnabled="{Binding CanGoTo}" Click="OnGoToProblemClick"/>
-      <Button Grid.Column="2" Classes="workbench toolbar" Content="Close" Click="OnCloseProblemsClick"/>
+      <Button Grid.Column="3" Classes="workbench toolbar" Content="Close" Click="OnCloseProblemsClick"/>
     </Grid>
   </Grid>
 </Window>

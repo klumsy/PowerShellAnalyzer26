@@ -119,7 +119,7 @@ Runspace work happens away from the UI thread. The host streams events to the wo
 
 ## Build, run, and test
 
-Install the [**.NET 11 SDK**](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for your machine's architecture. [global.json](global.json) sets the SDK baseline to **11.0.100**. NuGet restores the PowerShell engine and Avalonia packages. The app runs with the embedded engine, so a separate PowerShell installation is needed only for the formatter and prompt comparison tests.
+Install the [**.NET 11 SDK**](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for your machine's architecture. [global.json](global.json) sets the SDK baseline to **11.0.100**. NuGet restores the PowerShell engine and Avalonia packages. The app runs with the embedded engine; a separate PowerShell installation is only needed for tests that launch it and the optional rule analysis below.
 
 ```sh
 git clone https://github.com/klumsy/PowerShellAnalyzer26.git
@@ -141,6 +141,17 @@ The starter snippets and test fixtures are included in the clone. The app writes
 To reproduce the binary ZIPs on macOS, install [`jq`](https://jqlang.org/download/), make sure the pinned .NET SDK is on `PATH`, and run `bash eng/package-release.sh`. It cross-publishes the three self-contained builds and writes the archives and SHA-256 checksums under `artifacts/releases/<version>/`. The macOS bundle is ad-hoc signed, not notarized.
 
 See [desktop release verification](docs/release-verification.md) for the Windows checks, the native workbench smoke, and the isolated Linux keyboard replay.
+
+### Optional ScriptAnalyzer rules
+
+**Search > Problems > Analyze** can check open tabs or the workspace folder with selected built-in rules for aliases, unused parameters, empty catch blocks, null comparisons, and other common issues. The app uses a separate `pwsh` on its `PATH`, with profiles disabled. Install the trusted [PSScriptAnalyzer module](https://github.com/PowerShell/PSScriptAnalyzer) in that PowerShell:
+
+```powershell
+Install-Module -Name PSScriptAnalyzer -Scope CurrentUser
+Get-Module -ListAvailable PSScriptAnalyzer
+```
+
+The app does not install anything, run the scripts being checked, load custom workspace rules, or apply fixes automatically. **Review Fix** shows the exact replacement for supported findings. Applying it changes only the unsaved draft and can be undone. Some dependency declarations are omitted and unsupported contexts are skipped. Syntax checking still works without the module. PSScriptAnalyzer is [MIT-licensed](https://github.com/PowerShell/PSScriptAnalyzer/blob/main/LICENSE) and is not bundled.
 
 ### Avalonia and optional Developer Tools
 

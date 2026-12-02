@@ -5,6 +5,9 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class ParseIssueViewModel(ParseIssue issue)
 {
     public string Message => issue.Message;
+    public string? RuleId => issue.RuleId;
+    public string? RuleSeverity => issue.RuleSeverity;
+    public ScriptRuleCorrection? Correction => issue.Correction;
 
     public int Line => issue.Line;
 
