@@ -92,7 +92,7 @@ public interface IPowerShellSession : IAsyncDisposable
         DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);
 
-    // Passive help only at the exact opening parenthesis of a supported CLR invocation.
+    // Passive help only at the exact opening parenthesis of a supported method invocation.
     Task<CommandSignatureHelp?> GetMethodOpeningSignatureHelpAsync(
         string scriptText, int cursorIndex, DebugStopInfo? stop, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);
@@ -100,6 +100,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<CommandSignatureHelp?> GetEditorMethodOpeningSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         GetMethodOpeningSignatureHelpAsync(scriptText, cursorIndex, stop: null, cancellationToken);
+
+    Task<CommandSignatureHelp?> GetEditorMethodOpeningSignatureHelpAsync(
+        WorkspaceSignatureHelpRequest request, CancellationToken cancellationToken = default) =>
+        GetEditorMethodOpeningSignatureHelpAsync(request.Caller.Text, request.CaretOffset, cancellationToken);
 
     // Uses the engine's stopped frame, not a selected caller. The stop must be the
     // original snapshot from DebuggerStoppedEvent; expired stops return no candidates.

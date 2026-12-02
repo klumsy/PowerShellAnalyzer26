@@ -123,19 +123,22 @@ public partial class DocumentEditorView
         {
             return;
         }
+        WorkspaceIntelliSenseContext? workspace = null;
+        workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, InvalidateWorkspace);
         owner.PropertyChanged += CancelOnContextChange;
         runspace.PropertyChanged += CancelOnContextChange;
         window.Deactivated += CancelOnDeactivated;
         window.DataContextChanged += CancelOnDeactivated;
         try
         {
-            var help = await _methodOpeningSignature.QueryAsync(runspace.Session, text, caret, stop: null, editorDraft: true);
+            var help = await _methodOpeningSignature.QueryAsync(runspace.Session, text, caret, stop: null, editorDraft: true,
+                workspace: workspace?.SignatureRequest);
             if (help is null || !Editor.TextArea.IsFocused || !Editor.TextArea.Selection.IsEmpty || !IsEffectivelyVisible ||
                 !ReferenceEquals(DataContext, document) || !ReferenceEquals(Editor.Document, buffer) ||
                 !ReferenceEquals(buffer.Version, version) || Editor.CaretOffset != caret ||
                 !ReferenceEquals(this.FindAncestorOfType<MainWindow>(), window) || !ReferenceEquals(window.DataContext, owner) ||
                 !ReferenceEquals(owner.SelectedDocument, document) || !ReferenceEquals(owner.SelectedRunspace, runspace) ||
-                runspace.IsBusy || runspace.IsDebuggerStopped)
+                runspace.IsBusy || runspace.IsDebuggerStopped || workspace?.IsCurrent() == false)
             {
                 return;
             }
@@ -146,6 +149,7 @@ public partial class DocumentEditorView
             CancelAliasExpansion();
             DismissDataTip();
             TrackSignatureOwner(window, owner, runspace);
+            if (help.SourceDiskWitness is not null) _signatureHelpWorkspace = workspace;
             InstallSignatureCard(help, buffer, caret);
             PositionSignatureHelp();
         }
@@ -155,6 +159,15 @@ public partial class DocumentEditorView
             runspace.PropertyChanged -= CancelOnContextChange;
             window.Deactivated -= CancelOnDeactivated;
             window.DataContextChanged -= CancelOnDeactivated;
+            if (!ReferenceEquals(_signatureHelpWorkspace, workspace)) workspace?.Dispose();
+        }
+
+        void InvalidateWorkspace()
+        {
+            if (workspace is not null && ReferenceEquals(_signatureHelpWorkspace, workspace))
+                DismissSignatureHelp();
+            else
+                _methodOpeningSignature.Cancel();
         }
 
         void CancelOnDeactivated(object? sender, EventArgs e) => _methodOpeningSignature.Cancel();

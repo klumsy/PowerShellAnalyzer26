@@ -117,10 +117,13 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         return argument;
     }
 
-    internal CommandSignatureHelp? Project(ReadVariable read, CommandSignatureSource source)
+    internal CommandSignatureHelp? Project(ReadVariable read, CommandSignatureSource source) => Project(read, source, out _);
+
+    internal CommandSignatureHelp? Project(ReadVariable read, CommandSignatureSource source, out bool hasReceiver)
     {
-        if (Name.Length == 0 || SelectReceiver(read, ref source) is not { } receiver ||
-            receiver.Type.GetType() != typeof(string).GetType())
+        var candidate = Name.Length == 0 ? null : SelectReceiver(read, ref source);
+        hasReceiver = candidate is not null;
+        if (candidate is not { } receiver || receiver.Type.GetType() != typeof(string).GetType())
         {
             return null;
         }

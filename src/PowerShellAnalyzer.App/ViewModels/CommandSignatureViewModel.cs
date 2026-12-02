@@ -52,6 +52,8 @@ public sealed class CommandSignatureViewModel : ViewModelBase
                 {
                     CommandSignatureSource.DebuggerFrame => " | Stopped frame",
                     CommandSignatureSource.DebuggerCaller => " | Caller frame",
+                    CommandSignatureSource.LocalModuleDraft => " | Module draft: " + _help.SourceFileName,
+                    CommandSignatureSource.LocalModuleDisk => " | Module file: " + _help.SourceFileName,
                     _ => string.Empty
                 };
                 var kind = IsDotNetMethod ? ".NET" : "PowerShell";

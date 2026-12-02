@@ -8,53 +8,28 @@ internal static class WorkspaceModuleTypeCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
+    internal sealed record Caller(string Workspace, string Path, ScriptBlockAst Script, Token[] Tokens);
+    internal sealed record SourceType(TypeDefinitionAst Declaration, string Path, bool FromDraft);
+    internal sealed record Imports(IReadOnlyDictionary<string, SourceType> Types, WorkspaceModuleExports Reader,
+        WorkspaceModuleCompletion.ModuleBindings Bindings);
+
     internal static CompletionItem[]? Complete(WorkspaceCompletionRequest request, WorkspaceModuleCompletion.Preamble? preamble,
         WorkspaceModuleCompletion.RequirementContext requirements, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirmBindings,
         Func<string, int, CompletionItem[]> complete, CancellationToken token)
     {
-        if (preamble is not { Imports.Count: > 0 and <= 12, UsesVerifiedTypeRoute: true } ||
-            preamble.Imports.Any(module => module.IsName) && requirements.ModulePath is null || request.CaretOffset <= preamble.End ||
-            request.CaretOffset > preamble.Text.Length ||
-            DiskSiblingSource.NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
-            DiskSiblingSource.NormalizeLocalPath(request.Caller.SourcePath) is not { } path || !WorkspaceModuleExports.IsInside(workspace, path) ||
-            PowerShellScriptParseService.ParseGuardedEditorSource(preamble.Text, out var tokens, out var errors) is not
-                { BeginBlock: null, ProcessBlock: null, DynamicParamBlock: null, CleanBlock: null, EndBlock.Unnamed: true } script ||
-            errors.Length > 64 || script.UsingStatements.Any(statement => statement.UsingStatementKind != UsingStatementKind.Namespace) ||
-            FindSlot(tokens, request.CaretOffset) is not { } slot)
-            return null;
-
-        var reader = new WorkspaceModuleExports(request, token, requirements.ModulePath);
-        var types = new Dictionary<string, TypeDefinitionAst>(Names);
-        var typeBindings = new List<WorkspaceModuleCompletion.ModuleTypeBinding>();
-        var neededDirectory = preamble.Imports.Any(module => module.UsingUsesCurrentDirectory) ? requirements.Directory : null;
-        var callerDirectory = Path.GetDirectoryName(path)!;
-        foreach (var import in preamble.Imports)
-        {
-            token.ThrowIfCancellationRequested();
-            var directory = import.UsingUsesCurrentDirectory ? neededDirectory : callerDirectory;
-            if (reader.ReadUsingTypes(workspace, directory, import) is not { } source) return null;
-            foreach (var declaration in source.Types)
-                if (types.Count >= 48 || !types.TryAdd(declaration.Name, declaration)) return null;
-            if (source.Types.Count > 0)
-                typeBindings.Add(new(source.Identity.Path, source.Types.ToDictionary(type => type.Name, type => type.Extent.Text, Names)));
-        }
-
-        if (types.Count == 0 || slot.IsType && !types.Keys.Any(name => name.StartsWith(
+        if (preamble is not { UsesVerifiedTypeRoute: true } ||
+            ReadCaller(request, preamble) is not { } caller || FindSlot(caller.Tokens, request.CaretOffset) is not { } slot ||
+            ReadImports(request, preamble, caller, requirements, token) is not { } imports ||
+            slot.IsType && !imports.Types.Keys.Any(name => name.StartsWith(
                 preamble.Text[slot.Start..request.CaretOffset], StringComparison.OrdinalIgnoreCase)) ||
-            !slot.IsType && !tokens.Any(item => item.TokenFlags.HasFlag(TokenFlags.TypeName) && types.ContainsKey(item.Text)) ||
-            script.Find(node => node is TypeDefinitionAst type && types.ContainsKey(type.Name), searchNestedScriptBlocks: true) is not null)
-            return null;
-
-        var graph = reader.GetDependencyGraph(preamble.Imports.Any(module => module.HasModuleSpecification));
-        var bindings = new WorkspaceModuleCompletion.ModuleBindings(reader.LoaderCommands.ToArray(), reader.UsesFileBaseNames,
-            graph, RequiredDirectory: neededDirectory, NamedModulePath: reader.UsedNamedLookup ? requirements.ModulePath : null, TypeBindings: typeBindings);
-        if (graph.Select(module => module.Name).Distinct(Names).Count() != graph.Count ||
-            BuildMetadata(types.Values, token) is not { } metadata || !reader.IsCurrent() || !confirmBindings(bindings))
+            !slot.IsType && !caller.Tokens.Any(item => item.TokenFlags.HasFlag(TokenFlags.TypeName) && imports.Types.ContainsKey(item.Text)) ||
+            BuildMetadata(imports.Types.Values.Select(type => type.Declaration), token) is not { } metadata ||
+            !imports.Reader.IsCurrent() || !confirmBindings(imports.Bindings))
             return null;
 
         // Preserve the root param block, and leave the caller body unchanged so native
         // inference can follow typed parameters, assignments and constructor expressions.
-        var offset = script.ParamBlock?.Extent.EndOffset ?? preamble.End;
+        var offset = caller.Script.ParamBlock?.Extent.EndOffset ?? preamble.End;
         if (offset < preamble.End || offset > slot.Start && offset < slot.End) return null;
         var suffix = slot.End - request.CaretOffset;
         var insertsBeforeSlot = offset <= slot.Start;
@@ -63,8 +38,8 @@ internal static class WorkspaceModuleTypeCompletion
         var projectedCaret = request.CaretOffset + delta;
         var projected = preamble.Text.Remove(request.CaretOffset, suffix).Insert(insertionOffset, metadata);
         var rows = complete(projected, projectedCaret);
-        if (rows.Length == 0 || !reader.IsCurrent()) return null;
-        var witness = WorkspaceModuleCompletion.WitnessNativeBindings(reader, bindings, requirements);
+        if (rows.Length == 0 || !imports.Reader.IsCurrent()) return null;
+        var witness = WorkspaceModuleCompletion.WitnessNativeBindings(imports.Reader, imports.Bindings, requirements);
         var firstAllowed = insertsBeforeSlot ? offset + delta : 0;
         var lastAllowed = insertsBeforeSlot ? projected.Length : insertionOffset;
         var mapped = rows.Where(row => row.ReplacementIndex >= firstAllowed && row.ReplacementIndex <= projectedCaret &&
@@ -76,6 +51,55 @@ internal static class WorkspaceModuleTypeCompletion
                 SourceDiskWitness = witness
             }).ToArray();
         return mapped.Length == 0 ? null : mapped;
+    }
+
+    internal static Caller? ReadCaller(WorkspaceCompletionRequest request, WorkspaceModuleCompletion.Preamble preamble)
+    {
+        if (preamble.Imports.Count is 0 or > 12 || request.CaretOffset <= preamble.End || request.CaretOffset > preamble.Text.Length ||
+            DiskSiblingSource.NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
+            DiskSiblingSource.NormalizeLocalPath(request.Caller.SourcePath) is not { } path || !WorkspaceModuleExports.IsInside(workspace, path) ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(preamble.Text, out var tokens, out var errors) is not
+                { BeginBlock: null, ProcessBlock: null, DynamicParamBlock: null, CleanBlock: null, EndBlock.Unnamed: true } script ||
+            errors.Length > 64 || script.UsingStatements.Any(statement => statement.UsingStatementKind != UsingStatementKind.Namespace))
+            return null;
+        return new(workspace, path, script, tokens);
+    }
+
+    internal static Imports? ReadImports(WorkspaceCompletionRequest request, WorkspaceModuleCompletion.Preamble preamble,
+        Caller caller, WorkspaceModuleCompletion.RequirementContext requirements, CancellationToken token)
+    {
+        if (preamble.Imports.Any(module => module.IsName) && requirements.ModulePath is null) return null;
+        var reader = new WorkspaceModuleExports(request, token, requirements.ModulePath);
+        var types = new Dictionary<string, SourceType>(Names);
+        var typeBindings = new List<WorkspaceModuleCompletion.ModuleTypeBinding>();
+        var usesCurrentDirectory = preamble.Imports.Any(module => module.UsingUsesCurrentDirectory);
+        var neededDirectory = usesCurrentDirectory ? requirements.Directory : null;
+        var callerDirectory = Path.GetDirectoryName(caller.Path)!;
+        if (usesCurrentDirectory && neededDirectory is null) return null;
+        foreach (var import in preamble.Imports)
+        {
+            token.ThrowIfCancellationRequested();
+            var directory = import.UsingUsesCurrentDirectory ? neededDirectory : callerDirectory;
+            if (reader.ReadUsingTypes(caller.Workspace, directory, import) is not { } source) return null;
+            var scriptPath = source.Identity.ScriptPath;
+            var fromDraft = request.OpenScripts.Any(buffer => string.Equals(
+                DiskSiblingSource.NormalizeLocalPath(buffer.SourcePath), scriptPath,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+            foreach (var declaration in source.Types)
+                if (types.Count >= 48 || !types.TryAdd(declaration.Name, new(declaration, scriptPath, fromDraft))) return null;
+            if (source.Types.Count > 0)
+                typeBindings.Add(new(source.Identity.Path, source.Types.ToDictionary(type => type.Name, type => type.Extent.Text, Names)));
+        }
+
+        if (types.Count == 0 || caller.Script.Find(node => node is TypeDefinitionAst type && types.ContainsKey(type.Name),
+                searchNestedScriptBlocks: true) is not null)
+            return null;
+
+        var graph = reader.GetDependencyGraph(scriptRequirement: true);
+        if (graph.Select(module => module.Name).Distinct(Names).Count() != graph.Count) return null;
+        return new(types, reader, new(reader.LoaderCommands.ToArray(), reader.UsesFileBaseNames,
+            graph, RequiredDirectory: neededDirectory, NamedModulePath: reader.UsedNamedLookup ? requirements.ModulePath : null,
+            TypeBindings: typeBindings, HasRelativeImport: usesCurrentDirectory));
     }
 
     private static (int Start, int End, bool IsType)? FindSlot(Token[] tokens, int caret)

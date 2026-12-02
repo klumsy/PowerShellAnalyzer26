@@ -34,6 +34,10 @@ public sealed partial class PowerShellSession
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         GetCommandSignatureHelpAsync(scriptText, cursorIndex, includeDraft: true, cancellationToken, openingOnly: true);
 
+    public Task<CommandSignatureHelp?> GetEditorMethodOpeningSignatureHelpAsync(
+        WorkspaceSignatureHelpRequest request, CancellationToken cancellationToken = default) =>
+        GetCommandSignatureHelpAsync(request.Caller.Text, request.CaretOffset, includeDraft: true, cancellationToken, request, openingOnly: true);
+
     private async Task<CommandSignatureHelp?> GetPausedSignatureHelpAsync(
         DebugStopInfo stop, string scriptText, int cursorIndex, bool openingOnly, CancellationToken cancellationToken)
     {
@@ -178,8 +182,9 @@ public sealed partial class PowerShellSession
         string scriptText, int cursorIndex, bool includeDraft, CancellationToken cancellationToken,
         WorkspaceSignatureHelpRequest? workspace, bool openingOnly)
     {
-        var preamble = includeDraft && !openingOnly && workspace is not null
-            ? WorkspaceModuleCompletion.MaskWorkspacePreamble(scriptText) : null;
+        var preamble = includeDraft && workspace is not null
+            ? openingOnly ? WorkspaceModuleCompletion.MaskLocalUsingPreamble(scriptText) :
+                WorkspaceModuleCompletion.MaskWorkspacePreamble(scriptText) : null;
         var source = preamble?.Text ?? scriptText;
         if (preamble is not null && !PowerShellScriptParseService.CanParseGuardedEditorSource(source))
             return null;
@@ -199,6 +204,10 @@ public sealed partial class PowerShellSession
         var module = context is { DraftFunction: null } && workspace is not null && sibling is null
             ? ReadWorkspaceModuleSignature(workspace, source, preamble, context, cancellationToken,
                 await CaptureWorkspaceRequirementsAsync(preamble, workspace.Caller.Text, cancellationToken).ConfigureAwait(false)) : null;
+        var workspaceMethod = method is not null && workspace is not null && preamble is { Imports.Count: > 0 } &&
+            WorkspaceModuleMethodSignature.FindTypeName(method) is { } receiver &&
+            await CaptureWorkspaceRequirementsAsync(preamble, workspace.Caller.Text, cancellationToken).ConfigureAwait(false) is { } requirements
+            ? WorkspaceModuleMethodSignature.Read(workspace, preamble, requirements, method, receiver, cancellationToken) : null;
 
         var handoff = Stopwatch.StartNew();
         while (true)
@@ -236,19 +245,10 @@ public sealed partial class PowerShellSession
                 return null;
             }
 
-            if (method is not null)
-            {
-                var overloads = ProjectMethodSignature(method, ReadLiveMethodReceiver, CommandSignatureSource.Runspace);
-                cancellationToken.ThrowIfCancellationRequested();
-                lock (_pipelineSync)
-                {
-                    return _disposed ? null : overloads;
-                }
-            }
-
-            var help = localScript is not null && CanUseWorkspaceScript(_runspace.SessionStateProxy.InvokeCommand,
-                localScript.InvocationPath, localScript.Directory)
-                ? localScript.Help : null;
+            var help = method is not null ? ProjectMethodSignature(method, ReadLiveMethodReceiver, CommandSignatureSource.Runspace,
+                    workspaceMethod, cancellationToken)
+                : localScript is not null && CanUseWorkspaceScript(_runspace.SessionStateProxy.InvokeCommand,
+                    localScript.InvocationPath, localScript.Directory) ? localScript.Help : null;
             if (help is null && context is not null)
             {
                 // Nested, sibling, and module draft help follow editor completion's live precedence.
@@ -299,13 +299,16 @@ public sealed partial class PowerShellSession
     }
 
     private CommandSignatureHelp? ProjectMethodSignature(MethodSignatureContext method, MethodSignatureContext.ReadVariable read,
-        CommandSignatureSource source)
+        CommandSignatureSource source, WorkspaceModuleMethodSignature.Selection? workspace = null, CancellationToken token = default)
     {
         var previous = Runspace.DefaultRunspace;
         try
         {
             Runspace.DefaultRunspace = _runspace;
-            return method.Project(read, source);
+            var native = method.Project(read, source, out var hasReceiver);
+            return !hasReceiver && workspace is not null &&
+                ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, workspace.Bindings, token)
+                ? workspace.Help : native;
         }
         catch (Exception error) when (error is RuntimeException or TypeLoadException or System.IO.FileLoadException or System.IO.FileNotFoundException)
         {

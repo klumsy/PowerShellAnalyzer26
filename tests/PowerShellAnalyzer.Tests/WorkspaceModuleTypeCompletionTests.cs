@@ -45,6 +45,39 @@ public sealed class WorkspaceModuleTypeCompletionTests
     }
 
     [Fact]
+    public async Task ClassSignaturesFollowNamedVersionSelectionWithoutImporting()
+    {
+        using var files = new WorkspaceNamedModuleTests.Fixture();
+        using var environment = new WorkspaceNamedModuleTests.ModuleEnvironment();
+        var marker = WriteTypes(files, WorkspaceNamedModuleTests.Current);
+        WriteTypes(files, "1.0.0");
+        var oldPath = files.Source("1.0.0");
+        var source = await File.ReadAllTextAsync(oldPath, Token);
+        await File.WriteAllTextAsync(oldPath, source.Replace("$limit", "$legacyLimit", StringComparison.Ordinal), Token);
+        await using var session = new PowerShellSession("named-class-signatures");
+        environment.Use(files.ModuleRoot);
+        var current = await OpenAsync(UsingModule);
+        var pinned = await OpenAsync("using module @{ModuleName='" + WorkspaceNamedModuleTests.Module + "';RequiredVersion='1.0.0'}\n");
+        Assert.Equal("limit", Assert.Single(current.Signatures).ActiveParameter);
+        Assert.Equal("legacyLimit", Assert.Single(pinned.Signatures).ActiveParameter);
+        Assert.EndsWith("/1.0.0/" + WorkspaceNamedModuleTests.Module + ".psm1", pinned.SourceFileName);
+        Assert.True(await current.SourceDiskWitness!.IsCurrentAsync(Token));
+        Assert.True(await pinned.SourceDiskWitness!.IsCurrentAsync(Token));
+        files.WriteVersion("3.0.0");
+        WriteTypes(files, "3.0.0");
+        Assert.False(await current.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.True(await pinned.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.False(File.Exists(marker));
+
+        async Task<CommandSignatureHelp> OpenAsync(string preamble)
+        {
+            var request = files.Files.Request(preamble + "[PsaRelayRecord]::new('Pier').Format(^)");
+            return Assert.IsType<CommandSignatureHelp>(await session.GetEditorMethodOpeningSignatureHelpAsync(
+                new WorkspaceSignatureHelpRequest(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts), Token));
+        }
+    }
+
+    [Fact]
     public async Task VersionAndOpenDraftWitnessControlWhichTypeMembersAreVisible()
     {
         using var files = new WorkspaceNamedModuleTests.Fixture();

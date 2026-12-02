@@ -17,6 +17,69 @@ public sealed class MethodSignatureHelpUiTests
 {
     [AvaloniaTheory]
     [InlineData(700)]
+    [InlineData(1060)]
+    public async Task WorkspaceClassOpenerTracksArgumentsAndVerifiesTheModuleAgain(int width)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var marker = WorkspaceModuleMethodSignatureTests.WriteClass(files);
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        window.Width = width;
+        window.Height = 700;
+        vm.AutoParse = false;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        const string head = WorkspaceModuleMethodSignatureTests.Preamble + """
+
+            #region @1  Report a harbor reading
+            $gauge = [PsaHarborGauge]::new('North Pier')
+            $gauge.Describe
+            """;
+        const string tail = ") | Out-Null\n#endregion";
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        editor.Text = head + tail;
+        editor.CaretOffset = head.Length;
+        Assert.True(view.FocusEditor());
+        window.KeyTextInput("(");
+        await UiTestHost.WaitForAsync(() => Model() is { IsRefreshing: false, ActiveParameter.Name: "count" });
+        var card = Assert.IsType<CommandSignatureCard>(Card());
+        Assert.Equal("PowerShell method | PsaHarborGauge | Module file: Route.psm1", Model()!.Origin);
+        window.KeyTextInput("'North Pier'");
+        await UiTestHost.WaitForAsync(() => Model() is { IsRefreshing: false, ActiveParameter.Name: "station" });
+        window.KeyTextInput(",");
+        window.KeyTextInput(" ");
+        await UiTestHost.WaitForAsync(() => Model() is { IsRefreshing: false, ActiveParameter.Name: "limit" });
+        Assert.Same(card, Card());
+        const string arguments = "('North Pier', ";
+        Assert.Equal((head + arguments + tail, head.Length + arguments.Length), (editor.Text, editor.CaretOffset));
+        Assert.True(view.IsEditorFocused);
+        var origin = card.TranslatePoint(default, view)!.Value;
+        Assert.InRange(origin.X + card.Bounds.Width, 0, view.Bounds.Width + 1);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"workspace-class-signature-{width}.png", shell.ContentRoot)));
+        Assert.False(File.Exists(marker));
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.Null(Card());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => Model()?.ActiveParameter?.Name == "limit");
+
+        var before = await File.ReadAllTextAsync(files.ModulePath, token);
+        await File.WriteAllTextAsync(files.ModulePath, before.Replace("$limit", "$ceiling", StringComparison.Ordinal), token);
+        editor.CaretOffset--;
+        // A refresh uses the new declaration, or the workspace watcher invalidates the existing card.
+        await UiTestHost.WaitForAsync(() => Model() is null or { IsRefreshing: false, ActiveParameter.Name: "ceiling" });
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => Model()?.ActiveParameter?.Name == "ceiling");
+
+        CommandSignatureCard? Card() => view.GetVisualDescendants().OfType<CommandSignatureCard>().FirstOrDefault();
+        CommandSignatureViewModel? Model() => Card()?.DataContext as CommandSignatureViewModel;
+    }
+
+    [AvaloniaTheory]
+    [InlineData(700)]
     [InlineData(960)]
     public async Task EditorMethodOpeningAndRefreshUseTheUnexecutedDraftDeclaration(int width)
     {

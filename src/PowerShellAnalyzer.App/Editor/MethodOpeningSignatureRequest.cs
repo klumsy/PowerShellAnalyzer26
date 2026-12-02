@@ -81,16 +81,20 @@ internal sealed class MethodOpeningSignatureRequest
     }
 
     internal async Task<CommandSignatureHelp?> QueryAsync(IPowerShellSession session, string text, int caret, DebugStopInfo? stop,
-        bool editorDraft = false)
+        bool editorDraft = false, WorkspaceSignatureHelpRequest? workspace = null)
     {
         Cancel();
         using var request = new CancellationTokenSource();
         _active = request;
         try
         {
-            var help = editorDraft
+            var help = workspace is not null
+                ? await session.GetEditorMethodOpeningSignatureHelpAsync(workspace, request.Token)
+                : editorDraft
                 ? await session.GetEditorMethodOpeningSignatureHelpAsync(text, caret, request.Token)
                 : await session.GetMethodOpeningSignatureHelpAsync(text, caret, stop, request.Token);
+            if (help?.SourceDiskWitness is { } witness && !await witness.IsCurrentAsync(request.Token))
+                return null;
             return ReferenceEquals(_active, request) && !request.IsCancellationRequested &&
                 help is { IsMethodSignature: true, Signatures.Count: > 0 } && help.InvocationNameEndOffset == caret ? help : null;
         }

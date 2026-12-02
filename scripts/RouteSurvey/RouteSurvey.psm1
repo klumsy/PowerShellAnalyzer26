@@ -14,6 +14,10 @@ class PsaSurveyCheckpoint {
     [string] Describe() {
         return '{0}: {1} m ({2})' -f $this.Station, $this.Depth, $this.Status
     }
+
+    [string] Describe([string] $label, [int] $places) {
+        return '{0} | {1}: {2} m ({3})' -f $label, $this.Station, [Math]::Round($this.Depth, $places), $this.Status
+    }
 }
 
 function Get-PSASurveySummary {
