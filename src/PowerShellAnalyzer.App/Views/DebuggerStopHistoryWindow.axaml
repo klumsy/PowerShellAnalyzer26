@@ -35,21 +35,41 @@
       <Setter Property="Margin" Value="7,0"/>
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
+    <Style Selector="TextBlock.history-difference">
+      <Setter Property="Foreground" Value="#8BDCD4"/>
+    </Style>
+    <Style Selector="TextBlock.history-uncertain">
+      <Setter Property="Foreground" Value="#F2C08C"/>
+    </Style>
+    <Style Selector="TextBlock.history-comparison-cell">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="7,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
   </Window.Styles>
   <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="9" KeyboardNavigation.TabNavigation="Cycle">
-    <Grid ColumnDefinitions="*,Auto">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
       <StackPanel Spacing="2">
         <TextBlock Text="{Binding ContextLabel}" Foreground="#8BDCD4" FontSize="10" FontWeight="SemiBold"
                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ContextLabel}"/>
         <TextBlock Text="Stop history" FontSize="19" FontWeight="SemiBold"/>
       </StackPanel>
-      <Border Grid.Column="1" VerticalAlignment="Bottom" Background="#1C3041" CornerRadius="4" Padding="8,4">
-        <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="#B8D9EC"/>
-      </Border>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Bottom">
+        <Button x:Name="StopHistorySetBaseline" Classes="workbench toolbar" Content="Set Baseline"
+                IsEnabled="{Binding CanSetBaseline}" Click="OnSetBaselineClick"
+                ToolTip.Tip="Pin the selected recorded stop, then choose a different verified stop to compare."/>
+        <Button x:Name="StopHistoryClearBaseline" Classes="workbench toolbar" Content="Clear"
+                IsVisible="{Binding HasBaseline}" Click="OnClearBaselineClick"
+                AutomationProperties.Name="Clear comparison baseline" ToolTip.Tip="Clear the comparison baseline"/>
+        <Border Background="#1C3041" CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
+          <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="#B8D9EC"/>
+        </Border>
+      </StackPanel>
     </Grid>
     <Grid Grid.Row="1" ColumnDefinitions="180,*" ColumnSpacing="8">
       <Border Classes="history-panel">
-        <Grid RowDefinitions="Auto,*">
+        <Grid RowDefinitions="Auto,*,Auto">
           <TextBlock Text="Recorded stops" Margin="8,6" FontWeight="SemiBold" Foreground="#B9CCDE"/>
           <ListBox Grid.Row="1" x:Name="StopHistoryList" ItemsSource="{Binding Stops}"
                    SelectedItem="{Binding SelectedStop, Mode=TwoWay}" SelectionMode="Single"
@@ -66,6 +86,10 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <Border Grid.Row="2" Padding="8,5" Background="#1C3041" IsVisible="{Binding HasBaseline}">
+            <TextBlock x:Name="StopHistoryBaselineLabel" Text="{Binding BaselineLabel}" Foreground="#8BDCD4"
+                       FontSize="11" FontWeight="SemiBold" ToolTip.Tip="{Binding BaselineDetails}"/>
+          </Border>
         </Grid>
       </Border>
       <Grid Grid.Column="1" RowDefinitions="Auto,*,1.35*" RowSpacing="7">
@@ -86,7 +110,7 @@
                        Classes="history-meta" Margin="8,5" IsHitTestVisible="False"/>
           </Grid>
         </Border>
-        <Border Grid.Row="2" Classes="history-panel">
+        <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding !IsComparing}">
           <Grid RowDefinitions="Auto,*">
             <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="5">
               <TextBlock Text="Execution-frame locals" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -112,10 +136,64 @@
             </DataGrid>
           </Grid>
         </Border>
+        <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding IsComparing}">
+          <Grid RowDefinitions="Auto,*">
+            <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="6">
+              <StackPanel>
+                <TextBlock Text="{Binding ComparisonTitle}" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding ComparisonSummary}" Classes="history-meta"
+                           AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+              <ToggleButton Grid.Column="1" x:Name="StopHistoryShowUnchanged" Classes="workbench toolbar"
+                            Content="Show unchanged" IsChecked="{Binding ShowUnchanged, Mode=TwoWay}"
+                            VerticalAlignment="Center" ToolTip.Tip="Include identical recorded scalar values."/>
+            </Grid>
+            <DataGrid Grid.Row="1" x:Name="StopHistoryComparison" ItemsSource="{Binding ComparisonRows}"
+                      IsVisible="{Binding HasComparisonRows}" Classes="compact-grid"
+                      IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
+                      SelectionMode="Single" ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Recorded local differences">
+              <DataGrid.Columns>
+                <DataGridTextColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Local" Width="1*" MinWidth="65"
+                                    FontSize="12" Binding="{Binding Name}"/>
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Baseline" Width="1.25*" MinWidth="76"
+                                        ClipboardContentBinding="{Binding BaselineValue}">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="vm:DebuggerStopComparison+ComparedLocal">
+                      <TextBlock Text="{Binding BaselineValue}" Classes="history-comparison-cell">
+                        <ToolTip.Tip><TextBlock Text="{Binding BaselineDetails}" TextWrapping="Wrap" MaxWidth="320" MaxLines="16"/></ToolTip.Tip>
+                      </TextBlock>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Selected" Width="1.25*" MinWidth="76"
+                                        ClipboardContentBinding="{Binding SelectedValue}">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="vm:DebuggerStopComparison+ComparedLocal">
+                      <TextBlock Text="{Binding SelectedValue}" Classes="history-comparison-cell">
+                        <ToolTip.Tip><TextBlock Text="{Binding SelectedDetails}" TextWrapping="Wrap" MaxWidth="320" MaxLines="16"/></ToolTip.Tip>
+                      </TextBlock>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Status" Width="108"
+                                        ClipboardContentBinding="{Binding Status}">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="vm:DebuggerStopComparison+ComparedLocal">
+                      <TextBlock Text="{Binding Status}" Classes="history-comparison-cell"
+                                 Classes.history-difference="{Binding IsDifference}" Classes.history-uncertain="{Binding IsUncertain}"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+              </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock Grid.Row="1" IsVisible="{Binding !HasComparisonRows}" Text="{Binding EmptyComparisonMessage}"
+                       Classes="history-meta" Margin="8,7"/>
+          </Grid>
+        </Border>
       </Grid>
     </Grid>
     <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-      <TextBlock Text="Read-only. Selecting a recorded stop does not rewind or resume the script."
+      <TextBlock Text="Read-only captures. Comparison matches names, not scopes or live objects."
                  Classes="history-meta" VerticalAlignment="Center"/>
       <Button Grid.Column="1" x:Name="StopHistoryClose" Classes="workbench toolbar" Content="Close" Padding="12,3"
               Click="OnCloseClick"/>

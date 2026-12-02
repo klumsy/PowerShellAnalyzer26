@@ -1,0 +1,83 @@
+using PowerShellAnalyzer.App.ViewModels;
+using static PowerShellAnalyzer.App.ViewModels.DebuggerStopComparison;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class DebuggerStopComparisonTests
+{
+    [Fact]
+    public void ComparesNamesCaseInsensitivelyAndReportsValuesTypesAndPresence()
+    {
+        var archive = new DebuggerStopArchive();
+        Record(archive, 1,
+            [Local("Rate", "41"), Local("same", "stable"), Local("slot", "5"), Local("retired", "yes")]);
+        Record(archive, 2,
+            [Local("rate", "42"), Local("same", "stable"), Local("slot", "5", "String"), Local("new", "")]);
+        var (selected, baseline) = Pair(archive);
+        var rows = Compare(baseline, selected);
+        Assert.Equal(new[] { "rate", "slot", "new", "retired", "same" }, rows.Select(row => row.Name));
+        Assert.Equal(new[] { Difference.Value, Difference.Value, Difference.OnlySelected, Difference.OnlyBaseline, Difference.Same },
+            rows.Select(row => row.Result));
+        Assert.Equal(("41", "42"), (rows[0].BaselineValue, rows[0].SelectedValue));
+        Assert.Contains("String", rows[1].SelectedDetails);
+        Assert.Equal("(empty string)", rows[2].SelectedValue);
+        Assert.Equal("No capture", rows[3].SelectedValue);
+    }
+
+    [Fact]
+    public void PartialSnapshotsDoNotInferAbsenceOrEqualityFromUnrecordedValues()
+    {
+        var archive = new DebuggerStopArchive();
+        var longText = new string('a', 520);
+        var longName = new string('n', 514);
+        Record(archive, 1, [Local("clipped", longText), Local("secret", "<secure value>", complete: false),
+            Local("ambiguous", "1"), Local("AMBIGUOUS", "2"), Local(longName, "3"), Local("known", "1")], count: 110);
+        Record(archive, 2, [Local("clipped", longText + "differs"), Local("secret", "<secure value>", complete: false),
+            Local("ambiguous", "3"), Local(longName, "4"), Local("selected", "5"), Local("known", "2")]);
+        var (selected, baseline) = Pair(archive);
+        var rows = Compare(baseline, selected);
+        Assert.Equal(Difference.Value, Assert.Single(rows, row => row.Name == "known").Result);
+        Assert.All(rows.Where(row => row.Name != "known"), row => Assert.Equal(Difference.Unavailable, row.Result));
+        Assert.DoesNotContain(rows, row => row.BaselineValue.Length > 512 || row.SelectedValue.Length > 512);
+        Assert.Equal("No capture", Assert.Single(rows, row => row.Name == "ambiguous").BaselineValue);
+    }
+
+    [Fact]
+    public void BaselineDoesNotCompareMetadataOnlyStopsAndCanIncludeIdenticalCaptures()
+    {
+        var archive = new DebuggerStopArchive();
+        Record(archive, 1, [Local("value", "1")]);
+        Record(archive, 2, [Local("value", "1")]);
+        Record(archive, 3, [], verified: false);
+        var vm = new DebuggerStopHistoryViewModel(archive.Capture(), "Test");
+        Assert.False(vm.CanSetBaseline);
+        vm.SelectedStop = vm.Stops[2];
+        vm.SetBaseline();
+        Assert.True(vm.HasBaseline);
+        Assert.False(vm.IsComparing);
+        vm.SelectedStop = vm.Stops[0];
+        Assert.False(vm.IsComparing);
+        Assert.Empty(vm.ComparisonRows);
+        vm.SelectedStop = vm.Stops[1];
+        Assert.True(vm.IsComparing);
+        Assert.False(vm.HasComparisonRows);
+        vm.ShowUnchanged = true;
+        Assert.Equal(Difference.Same, Assert.Single(vm.ComparisonRows).Result);
+        vm.ClearBaseline();
+        Assert.False(vm.IsComparing);
+        Assert.Empty(vm.ComparisonRows);
+    }
+
+    private static void Record(DebuggerStopArchive archive, int id, DebuggerStopArchive.RecordedLocal[] locals,
+        int? count = null, bool verified = true) =>
+        Assert.True(archive.Record(id, "test.ps1:1", "Step", "test", DateTimeOffset.UtcNow, null, locals, count ?? locals.Length, verified));
+
+    private static (DebuggerStopArchive.RecordedStop Selected, DebuggerStopArchive.RecordedStop Baseline) Pair(DebuggerStopArchive archive)
+    {
+        var stops = archive.Capture();
+        return (stops[0], stops[1]);
+    }
+
+    private static DebuggerStopArchive.RecordedLocal Local(string name, string value, string type = "Int32", bool complete = true) =>
+        new(name, type, value, null, null) { HasComparableValue = complete };
+}

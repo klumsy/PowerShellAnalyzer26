@@ -15,7 +15,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
         var locals = active is { HasVerifiedLocalScope: true } ? stop.Locals : [];
         _stopHistory.Record(stop.StopId, stop.Location, reason, active?.FunctionName, timestamp, active?.Excerpt,
             locals.Select(static local => new DebuggerStopArchive.RecordedLocal(local.Name, local.Type, local.Value,
-                local.ChangeBadge, local.PreviousValue)), locals.Count);
+                local.ChangeBadge, local.PreviousValue) { HasComparableValue = local.HasComparableCapture }),
+            locals.Count, active is { HasVerifiedLocalScope: true });
     }
 
     private void ResetStopHistory() => _stopHistory.Clear();

@@ -5,6 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
@@ -19,7 +20,7 @@ public sealed class WorkbenchStopHistoryUiTests
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
         const string script = """
-            $reading = 12
+            $reading = 12; $unit = 'ms'
             $secret = [System.Security.SecureString]::new()
             $reading = 34
             $finished = $true
@@ -87,6 +88,45 @@ public sealed class WorkbenchStopHistoryUiTests
         Assert.Equal("$reading # not executed", first.CommandText);
         Assert.Equal(transcript, first.TranscriptBlocks.ToArray());
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "workbench-debugger-stop-history.png", shell.ContentRoot)));
+
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        var setBaseline = dialog.FindControl<Button>("StopHistorySetBaseline")!;
+        await UiTestHost.WaitForAsync(() => setBaseline.IsEnabled && dialog.ClientSize == new Size(600, 380));
+        Click(dialog, setBaseline);
+        Assert.Equal("Baseline: Stop 1", model.BaselineLabel);
+        Assert.True(list.IsKeyboardFocusWithin);
+        dialog.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+        var comparison = dialog.FindControl<DataGrid>("StopHistoryComparison")!;
+        await UiTestHost.WaitForAsync(() => model.IsComparing && comparison.IsEffectivelyVisible &&
+            comparison.GetVisualDescendants().OfType<DataGridRow>().Any(row =>
+                row.DataContext is DebuggerStopComparison.ComparedLocal { Name: "reading", Result: DebuggerStopComparison.Difference.Value } &&
+                row.Bounds.Height > 0));
+        Assert.Equal("Stop 1 vs Stop 2", model.ComparisonTitle);
+        Assert.Equal(("12", "34"), (model.ComparisonRows[0].BaselineValue, model.ComparisonRows[0].SelectedValue));
+        Assert.Contains(model.ComparisonRows, row => row is { Name: "finished", Result: DebuggerStopComparison.Difference.OnlySelected });
+        Assert.Contains(model.ComparisonRows, row => row is { Name: "secret", IsUncertain: true });
+        Assert.DoesNotContain(model.ComparisonRows, row => row.Name == "unit");
+        var unchanged = dialog.FindControl<ToggleButton>("StopHistoryShowUnchanged")!;
+        Click(dialog, unchanged);
+        Assert.Contains(model.ComparisonRows, row => row is { Name: "unit", Status: "Same capture" });
+        Click(dialog, unchanged);
+        Assert.True(comparison.IsReadOnly);
+        Assert.Same(liveStop, first.CurrentDebuggerStop);
+        Assert.Same(frame, first.SelectedCallStackFrame);
+        Assert.Equal(caret, document.CaretOffset);
+        Assert.Equal("$reading # not executed", first.CommandText);
+        Assert.Equal(transcript, first.TranscriptBlocks.ToArray());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "debugger-stop-comparison-600.png", shell.ContentRoot)));
+        foreach (var status in new[] { "Different", "Selected only", "Not compared" })
+        {
+            var cell = Assert.Single(comparison.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Text == status && text.Bounds.Width > 0);
+            var untrimmed = new TextBlock { Text = status, FontFamily = cell.FontFamily, FontSize = cell.FontSize, FontWeight = cell.FontWeight };
+            untrimmed.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(cell.Bounds.Width >= untrimmed.DesiredSize.Width,
+                $"\"{status}\" needs {untrimmed.DesiredSize.Width} DIP but only has {cell.Bounds.Width} DIP.");
+        }
 
         vm.SelectedRunspace = second;
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible && !menu.IsEnabled);

@@ -31,7 +31,8 @@ public sealed partial class RunspaceTabViewModel
         var location = DebuggerSourceLocation.FromStop(stop)?.DisplayText ?? "Source unavailable";
         if (_debuggerStopArchive.Record(stop.StopId, location, reason, frame?.FunctionName, timestamp, source,
             locals.Select(static local => new DebuggerStopArchive.RecordedLocal(local.Name, local.TypeName, local.DisplayValue,
-                local.Change is { } change ? change.IsNew ? "New" : "Changed" : null, local.Change?.PreviousDisplayValue)), locals.Count))
+                local.Change is { } change ? change.IsNew ? "New" : "Changed" : null, local.Change?.PreviousDisplayValue)
+                { HasComparableValue = !local.IsTypeOnly && !local.IsSummary }), locals.Count, verified))
         {
             OnPropertyChanged(nameof(HasDebuggerStopHistory));
             OnPropertyChanged(nameof(CanBrowseDebuggerStopHistory));

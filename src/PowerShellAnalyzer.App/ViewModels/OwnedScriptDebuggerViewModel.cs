@@ -603,6 +603,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             return new Local(item.Name, (item.IsTypeOnly ? structure?.Summary : null) ?? item.DisplayValue, item.TypeName)
             {
                 Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null,
+                HasComparableCapture = verified && !item.IsTypeOnly && !item.IsSummary,
                 Structure = structure
             };
         }).ToArray();
@@ -782,6 +783,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     }
     public sealed record Local(string Name, string Value, string Type)
     {
+        internal bool HasComparableCapture { get; init; }
         public DebugVariableChange? Change { get; init; }
         public DebugCapturedLocalStructure? Structure { get; init; }
         public bool HasCapturedMembers => Structure is { Members.Count: > 0 };

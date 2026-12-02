@@ -74,6 +74,19 @@ public sealed partial class OwnedScriptDebuggerUiTests
         var changeHeader = Assert.Single(locals.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Change");
         Assert.True(changeHeader.Bounds.Width >= changeHeader.TextLayout.WidthIncludingTrailingWhitespace,
             $"Change header has {changeHeader.Bounds.Width} DIP for {changeHeader.TextLayout.WidthIncludingTrailingWhitespace} DIP of text.");
+        Click(dialog, Button(dialog, "StopHistorySetBaseline"));
+        Assert.Equal("Baseline: Stop 2", recording.BaselineLabel);
+        Assert.True(list.IsKeyboardFocusWithin);
+        Press(dialog, Key.Up, PhysicalKey.ArrowUp);
+        await UiTestHost.WaitForAsync(() => recording.IsComparing &&
+            dialog.FindControl<DataGrid>("StopHistoryComparison")!.IsEffectivelyVisible);
+        var reading = Assert.Single(recording.ComparisonRows, row => row.Name == "reading");
+        Assert.Equal(("12", "34", "Different"), (reading.BaselineValue, reading.SelectedValue, reading.Status));
+        Assert.Equal(realStop, debugger.StopId);
+        Assert.Equal(draft, debugger.ImmediateDraft);
+        Click(dialog, Button(dialog, "StopHistoryClearBaseline"));
+        Assert.False(recording.IsComparing);
+        await UiTestHost.WaitForAsync(() => locals.IsEffectivelyVisible);
         dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
 
