@@ -26,6 +26,7 @@ public sealed partial class RunspaceTabViewModel
         _propertyTreeVersion++;
         _treeExpansionTarget = null;
         _expandedPropertyPaths.Clear();
+        ClearInlineInspectorState();
         PropertyTree = [];
     }
 
@@ -41,6 +42,7 @@ public sealed partial class RunspaceTabViewModel
         {
             _treeExpansionTarget = InspectedTarget;
             _expandedPropertyPaths.Clear();
+            ClearInlineInspectorState();
         }
 
         var version = ++_propertyTreeVersion;

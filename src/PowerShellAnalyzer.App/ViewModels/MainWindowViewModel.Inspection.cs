@@ -6,6 +6,23 @@ internal enum InspectorSelectionOrigin { None, Sheet, Tree }
 
 public sealed partial class MainWindowViewModel
 {
+    internal static bool ActivateInspectorInlineRow(RunspaceTabViewModel runspace, InspectorInlineRowViewModel row)
+    {
+        if (row.Node.CapturedPath is not { } path || !ReferenceEquals(runspace.FindInlineSheetRow(path), row)) return false;
+
+        runspace.IsUpdatingInspectorSelection = true;
+        try
+        {
+            CancelSelectedInspectorRead(runspace);
+            runspace.SetInlineSelectionPath(path);
+            runspace.SelectedInspectorEntry = null;
+            runspace.SelectedPropertyNode = row.Node;
+            ActivateInspectorTreeSelection(runspace);
+        }
+        finally { runspace.IsUpdatingInspectorSelection = false; }
+        return true;
+    }
+
     internal static void ClearInspectorTreeSelection(RunspaceTabViewModel runspace)
     {
         if (runspace.InspectorSelectionSource != InspectorSelectionOrigin.Sheet)

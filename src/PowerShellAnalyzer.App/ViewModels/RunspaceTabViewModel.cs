@@ -1387,6 +1387,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (SetProperty(ref _selectedInspectorEntry, value))
             {
                 OnPropertyChanged(nameof(ActiveInspectorEntry));
+                NotifyInlineSheetSelection();
             }
         }
     }

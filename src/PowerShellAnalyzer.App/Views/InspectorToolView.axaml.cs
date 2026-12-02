@@ -276,7 +276,7 @@ public partial class InspectorToolView : UserControl
 
     private async void OnPropertySheetKeyDown(object? sender, KeyEventArgs e)
     {
-        if (HandlePropertySheetPaging(e) || HandleInspectorCategoryKey(e))
+        if (HandlePropertySheetPaging(e) || HandleInspectorCategoryKey(e) || await HandleInlineInspectorKeyAsync(e))
         {
             return;
         }

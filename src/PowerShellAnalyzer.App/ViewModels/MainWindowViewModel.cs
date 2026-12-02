@@ -2501,16 +2501,24 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             // Replace the view in one update. Inserting ahead of a retained row can
             // leave stale native ListBox containers after clearing a filter.
-            runspace.PublishInspectorSheet(visible, categories);
-
-            runspace.SelectedInspectorEntry = selection is null
-                ? previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null
-                : selection.SheetPath is { } sheetPath ? visible.FirstOrDefault(entry => entry.CapturedPath == sheetPath) : null;
             if (reprojectTree)
             {
                 runspace.ProjectInspectorTree(filter);
             }
+            runspace.PublishInspectorSheet(visible, categories);
+            if (runspace.InlineSelectionPath is { } inline && runspace.FindInlineSheetRow(inline) is null)
+            {
+                if (treePath == inline)
+                {
+                    treePath = null;
+                    runspace.SelectedPropertyNode = null;
+                }
+                runspace.SetInlineSelectionPath(null);
+            }
 
+            runspace.SelectedInspectorEntry = selection is null
+                ? previousEntry is not null && matches.Contains(previousEntry) ? previousEntry : null
+                : selection.SheetPath is { } sheetPath ? visible.FirstOrDefault(entry => entry.CapturedPath == sheetPath) : null;
             if (origin == InspectorSelectionOrigin.Sheet && runspace.SelectedInspectorEntry is { } selectedEntry)
             {
                 ApplyInspectorSheetSelection(runspace, selectedEntry);
@@ -2776,6 +2784,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     internal static void ActivateInspectorTreeSelection(RunspaceTabViewModel runspace)
     {
+        if (runspace.InlineSelectionPath != runspace.SelectedPropertyNode?.CapturedPath)
+            runspace.SetInlineSelectionPath(null);
         runspace.InspectorSelectionSource = runspace.SelectedPropertyNode is null
             ? InspectorSelectionOrigin.None : InspectorSelectionOrigin.Tree;
         UpdateSelectedPropertyDetails(runspace);
@@ -2783,6 +2793,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private static void ApplyInspectorSheetSelection(RunspaceTabViewModel runspace, PropertyEntryViewModel entry)
     {
+        runspace.SetInlineSelectionPath(null);
         var path = entry.CapturedPath;
         // Summary rows are root properties, not equally named nested properties or dictionary keys.
         var matchingNode = path is null ? null : runspace.PropertyTree.SelectMany(static root => root.Children)

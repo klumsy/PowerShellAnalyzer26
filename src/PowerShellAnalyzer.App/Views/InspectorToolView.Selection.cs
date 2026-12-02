@@ -138,7 +138,7 @@ public partial class InspectorToolView
         }
         if (ReferenceEquals(InspectorPropertySheetList.ItemsSource, runspace.InspectorSheetItems))
         {
-            InspectorPropertySheetList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, runspace.SelectedInspectorEntry);
+            InspectorPropertySheetList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, runspace.InspectorSheetSelection);
         }
         if (ReferenceEquals(InspectorDetailsTree.ItemsSource, runspace.PropertyTree))
         {
@@ -179,15 +179,19 @@ public partial class InspectorToolView
         {
             runspace.SelectedInspectorEntry = entry;
         }
+        else if (InspectorPropertySheetList.SelectedItem is InspectorInlineRowViewModel nested)
+        {
+            MainWindowViewModel.ActivateInspectorInlineRow(runspace, nested);
+        }
         else if (InspectorPropertySheetList.SelectedItem is InspectorCategoryHeader header &&
-            runspace.SelectedInspectorEntry is { } selected)
+            runspace.InspectorSheetSelection is { } selected)
         {
             // Directional focus may land on a disclosure, but the highlighted data row still owns the actions.
             var items = runspace.InspectorSheetItems;
             Dispatcher.UIThread.Post(() =>
             {
                 if (ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) && ReferenceEquals(runspace.InspectorSheetItems, items) &&
-                    ReferenceEquals(InspectorPropertySheetList.SelectedItem, header) && ReferenceEquals(runspace.SelectedInspectorEntry, selected))
+                    ReferenceEquals(InspectorPropertySheetList.SelectedItem, header) && ReferenceEquals(runspace.InspectorSheetSelection, selected))
                 {
                     InspectorPropertySheetList.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, selected);
                 }
@@ -198,6 +202,12 @@ public partial class InspectorToolView
         {
             // An explicit toggle deselects a row that is still in the source. Ignore clears caused by rebinding.
             runspace.SelectedInspectorEntry = null;
+        }
+        else if (InspectorPropertySheetList.SelectedItem is null && runspace.InspectorSheetSelection is InspectorInlineRowViewModel inline &&
+            e.RemovedItems.Contains(inline))
+        {
+            runspace.SetInlineSelectionPath(null);
+            runspace.SelectedPropertyNode = null;
         }
     }
 

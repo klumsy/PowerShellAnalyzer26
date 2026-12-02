@@ -12,7 +12,7 @@ public sealed partial class RunspaceTabViewModel
         internal set => SetProperty(ref _isInspectorCategorized, value);
     }
 
-    public IReadOnlyList<object> InspectorSheetItems => _categorizedSheetItems ?? InspectorEntries;
+    public IReadOnlyList<object> InspectorSheetItems => _inlineSheetItems ?? _categorizedSheetItems ?? InspectorEntries;
     public bool CanExpandInspectorCategories => HasToggleableInspectorCategory(expanded: false);
     public bool CanCollapseInspectorCategories => HasToggleableInspectorCategory(expanded: true);
 
@@ -88,11 +88,18 @@ public sealed partial class RunspaceTabViewModel
         {
             _categorizedSheetItems = categories;
         }
+        ProjectInlineInspectorSheet();
+        NotifyInspectorSheetReplacement(previous);
+    }
+
+    private void NotifyInspectorSheetReplacement(IReadOnlyList<object> previous)
+    {
         if (!ReferenceEquals(previous, InspectorSheetItems))
         {
             OnPropertyChanged(nameof(InspectorSheetItems));
             OnPropertyChanged(nameof(CanExpandInspectorCategories));
             OnPropertyChanged(nameof(CanCollapseInspectorCategories));
+            NotifyInlineSheetSelection();
         }
     }
 }

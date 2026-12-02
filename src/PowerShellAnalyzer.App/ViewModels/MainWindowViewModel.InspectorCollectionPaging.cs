@@ -50,6 +50,7 @@ public sealed partial class MainWindowViewModel
                 if (IsCurrent() && runspace.AppendInspectorCollectionPage(snapshot, branch, marker, continuation, page))
                 {
                     applied = true;
+                    runspace.RefreshInlineInspectorSheet();
                     runspace.InspectorStatsText = $"{runspace.InspectorEntries.Count} summary entries \u2022 {CountPropertyNodes(runspace.PropertyTree)} tree nodes";
                 }
             });

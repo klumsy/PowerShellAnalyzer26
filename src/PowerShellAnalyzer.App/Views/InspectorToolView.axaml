@@ -102,6 +102,16 @@
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
+    <Style Selector="Button.inspector-disclosure">
+      <Setter Property="Width" Value="16"/>
+      <Setter Property="MinWidth" Value="0"/>
+      <Setter Property="MinHeight" Value="18"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
     <Style Selector="Button.inspector-copy PathIcon">
       <Setter Property="Width" Value="12"/>
       <Setter Property="Height" Value="12"/>
@@ -365,7 +375,7 @@
         <ListBox Grid.Row="2"
                  x:Name="InspectorPropertySheetList"
                  AutomationProperties.Name="Properties"
-                 AutomationProperties.HelpText="Shift+F10 opens captured value, copy, pin, and available variable actions for the focused property."
+                 AutomationProperties.HelpText="Right and Left expand or collapse captured values. Shift+F10 opens the focused property's actions."
                  Background="Transparent"
                  BorderThickness="0"
                  Padding="0"
@@ -374,7 +384,7 @@
                  AutoScrollToSelectedItem="{Binding !SelectedRunspace.IsInspectorCategorized}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ItemsSource="{Binding SelectedRunspace.InspectorSheetItems}"
-                 SelectedItem="{Binding SelectedRunspace.SelectedInspectorEntry, Mode=OneWay}"
+                 SelectedItem="{Binding SelectedRunspace.InspectorSheetSelection, Mode=OneWay}"
                  SelectionChanged="OnPropertySheetSelectionChanged">
           <ListBox.DataTemplates>
             <DataTemplate DataType="vm:InspectorCategoryHeader" x:DataType="vm:InspectorCategoryHeader">
@@ -410,10 +420,18 @@
                           BorderBrush="{StaticResource InspectorGridRuleBrush}"
                           BorderThickness="0,0,1,0"
                           Padding="7,0">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Classes="inspector-line" x:Name="InspectorPropertyName"
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <Button x:Name="InspectorRootDisclosure" Classes="inspector-sort inspector-disclosure"
+                              IsVisible="{Binding CanExpandInline}" AutomationProperties.Name="{Binding InlineExpansionLabel}"
+                              ToolTip.Tip="{Binding InlineExpansionLabel}" Click="OnInspectorInlineExpansionClick">
+                        <Grid Width="8" Height="8" IsHitTestVisible="False">
+                          <Path Stroke="#9CBDE4" StrokeThickness="1.4" IsVisible="{Binding IsExpandedInline}" Data="M0,2 L4,6 8,2"/>
+                          <Path Stroke="#9CBDE4" StrokeThickness="1.4" IsVisible="{Binding !IsExpandedInline}" Data="M2,0 L6,4 2,8"/>
+                        </Grid>
+                      </Button>
+                      <TextBlock Grid.Column="1" Classes="inspector-line" x:Name="InspectorPropertyName"
                                  Text="{Binding Name}" ToolTip.Tip="{Binding Name}"/>
-                      <PathIcon Grid.Column="1" x:Name="InspectorPinnedPropertyMarker" Width="9" Height="10"
+                      <PathIcon Grid.Column="2" x:Name="InspectorPinnedPropertyMarker" Width="9" Height="10"
                                 Margin="4,0,0,0" VerticalAlignment="Center" Foreground="#F0C674"
                                 Data="{StaticResource InspectorPropertyPinIcon}" IsVisible="{Binding IsPinned}"
                                 AutomationProperties.Name="Pinned property" ToolTip.Tip="Pinned property"/>
@@ -509,6 +527,38 @@
                                 Data="M1,9 L1,12 4,12 11,5 8,2 Z M9,1 L12,4 13,3 A1,1 0 0 0 13,2 L11,0 A1,1 0 0 0 10,0 Z"
                                 IsHitTestVisible="False"/>
                     </Button>
+                  </Grid>
+                </Grid>
+              </Border>
+            </DataTemplate>
+            <DataTemplate DataType="vm:InspectorInlineRowViewModel" x:DataType="vm:InspectorInlineRowViewModel">
+              <Border BorderBrush="{StaticResource InspectorGridRuleBrush}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="Auto,*" MinHeight="20">
+                  <Border Width="{Binding #InspectorPropertyGridControl.NameColumnWidth}" ClipToBounds="True"
+                          BorderBrush="{StaticResource InspectorGridRuleBrush}" BorderThickness="0,0,1,0" Padding="7,0">
+                    <Grid ColumnDefinitions="Auto,Auto,*">
+                      <Border Width="{Binding IndentWidth}" Padding="4,0,0,0" IsHitTestVisible="False">
+                        <Border BorderBrush="#45617E" BorderThickness="1,0,0,0"/>
+                      </Border>
+                      <Button Grid.Column="1" x:Name="InspectorNestedDisclosure" Classes="inspector-sort inspector-disclosure"
+                              IsVisible="{Binding CanExpand}" AutomationProperties.Name="{Binding ExpansionLabel}"
+                              ToolTip.Tip="{Binding ExpansionLabel}" Click="OnInspectorInlineExpansionClick">
+                        <Grid Width="8" Height="8" IsHitTestVisible="False">
+                          <Path Stroke="#9CBDE4" StrokeThickness="1.4" IsVisible="{Binding IsExpanded}" Data="M0,2 L4,6 8,2"/>
+                          <Path Stroke="#9CBDE4" StrokeThickness="1.4" IsVisible="{Binding !IsExpanded}" Data="M2,0 L6,4 2,8"/>
+                        </Grid>
+                      </Button>
+                      <TextBlock Grid.Column="2" Classes="inspector-line" Text="{Binding Node.Name}" ToolTip.Tip="{Binding Node.Name}"
+                                 IsVisible="{Binding !Node.IsCollectionPage}"/>
+                    </Grid>
+                  </Border>
+                  <Grid Grid.Column="1" Margin="7,0,6,0" ClipToBounds="True">
+                    <TextBlock x:Name="InspectorNestedValue" Classes="inspector-line" Text="{Binding Node.DisplayValue}"
+                               IsVisible="{Binding !Node.IsCollectionPage}" ToolTip.Tip="{Binding Node.TreePreviewTip}"/>
+                    <Button x:Name="InspectorInlineLoadMore" Classes="inspector-sort" Focusable="False" MinHeight="20" Padding="0"
+                            Content="{Binding Node.CollectionPageLabel}" IsVisible="{Binding Node.IsCollectionPage}"
+                            AutomationProperties.Name="Load more collection items"
+                            ToolTip.Tip="Load another page of captured items (Enter)" Click="OnInspectorInlineLoadMoreClick"/>
                   </Grid>
                 </Grid>
               </Border>

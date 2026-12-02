@@ -18,6 +18,8 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     private bool _isEditing;
     private bool _isCommitting;
     private bool _isPinned;
+    private bool _canExpandInline;
+    private bool _isExpandedInline;
 
     public PropertyEntryViewModel(
         string name,
@@ -62,6 +64,16 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     }
 
     public string? Category { get; init; }
+    public bool CanExpandInline => _canExpandInline;
+    public bool IsExpandedInline => _isExpandedInline;
+    public string InlineExpansionLabel => $"{(IsExpandedInline ? "Collapse" : "Expand")} {Name}";
+
+    internal void SetInlineExpansion(bool canExpand, bool expanded)
+    {
+        SetProperty(ref _canExpandInline, canExpand, nameof(CanExpandInline));
+        if (SetProperty(ref _isExpandedInline, expanded, nameof(IsExpandedInline))) OnPropertyChanged(nameof(InlineExpansionLabel));
+    }
+
     public bool HasCapturedCollectionItems { get; init; }
     public string BrowseItemsLabel => $"Browse captured items in {Name}";
     public bool CanEditCollection { get; init; }

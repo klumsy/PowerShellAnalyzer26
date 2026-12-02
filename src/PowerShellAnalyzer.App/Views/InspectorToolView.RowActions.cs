@@ -108,6 +108,9 @@ public partial class InspectorToolView
         {
             PropertyEntryViewModel entry when isSheet && runspace.InspectorEntries.Contains(entry) =>
                 new InspectorRowCapture(entry.Name, entry.CapturedPath, entry.TypeName, entry.DisplayValue),
+            InspectorInlineRowViewModel { Node.CapturedPath: { } path } inline when isSheet &&
+                ReferenceEquals(runspace.FindInlineSheetRow(path), inline) =>
+                new InspectorRowCapture(inline.Node.Name, path, inline.Node.TypeName, inline.Node.DisplayValue),
             PropertyNodeViewModel { CapturedPath: { } path, IsCollectionPage: false } node when !isSheet =>
                 new InspectorRowCapture(node.Name, path, node.TypeName, node.DisplayValue),
             _ => null,
