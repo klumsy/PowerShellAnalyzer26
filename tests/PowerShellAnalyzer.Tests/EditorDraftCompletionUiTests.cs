@@ -10,6 +10,33 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class EditorDraftCompletionUiTests
 {
+    [AvaloniaFact]
+    public async Task NestedRecordCompletionReplacesOnlyTheMemberToken()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 1120;
+        shell.Window.Height = 800;
+        var document = shell.ViewModel.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        const string prefix = "#region @1 Relay Telemetry\n$relay = [pscustomobject]@{\n" +
+            "    Station = 'North Ridge'\n" +
+            "    Router = [pscustomobject]@{ LatencyMs = 42; 'Last Reading' = 41 }\n" +
+            "}\n$relay.Router.";
+        const string suffix = " | Out-Null # preserve this\n#endregion";
+        document.Text = prefix + "LaTypo" + suffix;
+        document.CaretOffset = prefix.Length + 2;
+        Assert.True(view.FocusEditor());
+        Complete(shell);
+        await UiTestHost.WaitForAsync(() => view.VisibleCompletionItems.Contains("LatencyMs") &&
+            shell.Window.GetVisualDescendants().OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(shell.Window);
+        Assert.Contains("Source record field", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "nested-record-intellisense.png", shell.ContentRoot)));
+        shell.Window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Assert.Equal(prefix + "'Last Reading'" + suffix, document.Text);
+        Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+    }
+
     private const string Definition = """
         function Get-PsaDraftWidget {
             param([string]$Destination, [string]$Detail)

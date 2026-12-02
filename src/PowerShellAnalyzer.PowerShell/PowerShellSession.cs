@@ -1747,6 +1747,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 var baseline = editor
                     ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
                     : Complete(scriptText, cursorIndex);
+                baseline = DraftObjectMemberCompletion.Append(scriptText, cursorIndex, baseline,
+                    path => _watchSessionState.PSVariable.Get(path.UserPath) is not null, cancellationToken);
                 if (editor)
                 {
                     baseline = DraftClrEventCompletion.Append(scriptText, cursorIndex, baseline, _runspace,

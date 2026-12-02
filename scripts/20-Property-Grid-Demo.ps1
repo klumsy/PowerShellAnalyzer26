@@ -38,3 +38,16 @@ $proc = Get-Process | Sort-Object CPU -Descending | Select-Object -First 1
     Alerts   = 2
 }
 #endregion
+
+#region @4 Complete nested record fields before running the script
+# Put the caret after Lat in LatencyMs, then press Ctrl+Space.
+# To also see 'Last Reading', request completion after La instead.
+$telemetryDraft = [pscustomobject]@{
+    Station = 'North Ridge'
+    Router = [pscustomobject]@{
+        LatencyMs = 42
+        'Last Reading' = 41
+    }
+}
+$telemetryDraft.Router.LatencyMs
+#endregion

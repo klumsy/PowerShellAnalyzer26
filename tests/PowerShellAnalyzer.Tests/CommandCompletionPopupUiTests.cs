@@ -15,6 +15,25 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CommandCompletionPopupUiTests
 {
     [AvaloniaFact]
+    public async Task CommandDraftCompletesALiteralRecordWithoutSubmittingIt()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (commandBox, popup) = GetCommandControls(window);
+        const string prefix = "$r = [pscustomobject]@{ Radio = [pscustomobject]@{ SignalDb = -44 } }; $r.Radio.";
+        const string suffix = " | Out-Null # keep";
+        SetDraft(commandBox, prefix + "SigTypo" + suffix, prefix.Length + 3);
+        RequestCompletion(window);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Assert.Equal("SignalDb", Assert.Single(runspace.CommandSuggestions).CompletionText);
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(prefix + "SignalDb" + suffix, commandBox.Text);
+        Assert.False(popup.IsOpen);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task PopupStaysInsideTheCommandBoxWhenTheInspectorChangesWidth()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

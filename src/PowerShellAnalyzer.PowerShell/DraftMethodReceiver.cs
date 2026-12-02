@@ -60,7 +60,7 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
             (variable.VariablePath.IsUnqualified || variable.VariablePath.IsLocal) ? variable : null;
     }
 
-    private static (ScriptBlockAst Scope, NamedBlockAst Block, FunctionDefinitionAst? Function, int Index)? FindBody(
+    internal static (ScriptBlockAst Scope, NamedBlockAst Block, FunctionDefinitionAst? Function, int Index)? FindBody(
         MemberExpressionAst call)
     {
         Ast current = call;
