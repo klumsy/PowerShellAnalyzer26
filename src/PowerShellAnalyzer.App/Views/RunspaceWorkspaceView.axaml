@@ -1643,7 +1643,7 @@
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
-                 ToolTip.Tip="Ctrl+Space opens completion. Ctrl+Shift+Space follows parameters in the current command. In the paused Debug Console, both require the verified top frame; completion is manual."
+                 ToolTip.Tip="Ctrl+Space completion. Ctrl+Shift+Space signature help. Both need the verified top frame when paused. Cmd/Ctrl+Alt+R command history."
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
         <Button Classes="compact" Grid.Row="1" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>

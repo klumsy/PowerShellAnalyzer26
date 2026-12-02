@@ -293,9 +293,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         internal set => SetProperty(ref _commandSuggestions, value);
     }
 
-    private readonly List<string> _commandHistory = [];
-    private int _historyIndex = -1;
-
     private string _commandText = string.Empty;
 
     internal long CommandTextRevision { get; private set; }
@@ -348,6 +345,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (_commandText != value)
             {
+                if (!_applyingHistory) ResetCommandHistoryNavigation();
                 CommandTextRevision++;
                 SetProperty(ref _commandText, value);
             }
@@ -1518,46 +1516,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartSummaryText = ChartEmptySummary;
         ChartExportStatus = "Export chart data to CSV.";
         SelectedChartType = nameof(ChartDisplayKind.Column);
-    }
-
-    public void AddCommandToHistory(string commandText)
-    {
-        if (string.IsNullOrWhiteSpace(commandText))
-        {
-            return;
-        }
-
-        if (_commandHistory.Count == 0 || !string.Equals(_commandHistory[^1], commandText, StringComparison.Ordinal))
-        {
-            _commandHistory.Add(commandText);
-        }
-
-        _historyIndex = -1;
-    }
-
-    public bool TryMoveHistory(int direction)
-    {
-        if (_commandHistory.Count == 0)
-        {
-            return false;
-        }
-
-        if (_historyIndex < 0)
-        {
-            _historyIndex = _commandHistory.Count;
-        }
-
-        _historyIndex = Math.Clamp(_historyIndex + direction, 0, _commandHistory.Count);
-
-        if (_historyIndex == _commandHistory.Count)
-        {
-            CommandText = string.Empty;
-            _historyIndex = -1;
-            return true;
-        }
-
-        CommandText = _commandHistory[_historyIndex];
-        return true;
     }
 
     public void SelectTranscriptBlock(ConsoleTranscriptBlockViewModel? block)

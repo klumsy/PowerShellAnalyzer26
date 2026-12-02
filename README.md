@@ -15,6 +15,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 ## What you can do with it
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, [linked-field snippets](docs/snippets.md), and a file explorer. Fold multiline blocks, hashtables, and numbered regions.
+- Open **Run > Command History** (`Cmd/Ctrl+Alt+R`) to search submitted commands in the selected runspace, including the Debug Console. Recall puts the exact command in the input without running it. Press Down past the newest entry to return to the unfinished draft.
 - Complete commands, parameters, and literal choices from verified local module files without importing them. Signature Help and Go to Definition use the same source, including a supported `begin` import used from `process` or `end`. Try the [pipeline module demo](scripts/66a-Local-Module-Pipeline-Demo.ps1).
 - Use **Search > Find in Files** (`Cmd/Ctrl+Shift+F`) to search the open workspace, including unsaved changes to open files. Preview matches and jump to their exact line and column.
 - Use **Search > Find References** (`Shift+F12`) on a function or filter name or a supported call. Jump to verified source calls in open drafts and the workspace without executing code. Literal dot-sourced functions and local module exports are supported where their bindings can be verified.

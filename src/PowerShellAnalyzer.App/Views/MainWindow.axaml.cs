@@ -100,6 +100,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
+        CloseCommandHistory();
         CloseWorkspaceTextSearch();
         CloseWorkspaceReplacement();
         CloseWorkspaceProblems();
@@ -134,6 +135,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             RetireOwnedScriptDebugger(_trackedViewModel);
         }
         CloseWorkspaceQuickOpen();
+        CloseCommandHistory();
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
         CloseWorkspaceSymbols();
@@ -198,6 +200,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         if (e.PropertyName == nameof(MainWindowViewModel.Snippets)) RebuildSnippetMenu();
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
         {
+            CloseCommandHistory();
             ClearQuickWatchPinReveal();
             TrackPropertiesDockRunspace(_trackedViewModel?.SelectedRunspace);
         }
@@ -467,6 +470,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnSearchShortcutKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.R && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt))
+        {
+            e.Handled = true;
+            _ = ShowCommandHistoryAsync();
+            return;
+        }
+
         if (e.Key == Key.F3 && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
             DocumentArea.NavigateFindInActiveEditor(e.KeyModifiers == KeyModifiers.None))
         {

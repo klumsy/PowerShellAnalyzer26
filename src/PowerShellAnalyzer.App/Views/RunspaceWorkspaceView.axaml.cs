@@ -385,6 +385,25 @@ public partial class RunspaceWorkspaceView : UserControl
 
     public bool CommandEntryHasFocus => CommandBox.IsFocused || CommandBox.IsKeyboardFocusWithin;
 
+    internal void DismissCommandEntryAssist()
+    {
+        DismissCommandSuggestions();
+        DismissCommandSignatureHelp();
+    }
+
+    internal void FocusRecalledCommand()
+    {
+        FocusCommandEntry();
+        ApplyCommandHistoryCaret();
+    }
+
+    private void ApplyCommandHistoryCaret()
+    {
+        if (_trackedRunspace is { } runspace)
+            CommandBox.CaretIndex = Math.Clamp(runspace.CommandCaretIndex, 0, CommandBox.Text?.Length ?? 0);
+        DismissCommandEntryAssist();
+    }
+
     internal ContextHelpSource GetCommandEntryHelpSource() =>
         new(CommandBox.Text ?? string.Empty, CommandBox.CaretIndex, CommandBox.SelectedText);
 
@@ -580,8 +599,7 @@ public partial class RunspaceWorkspaceView : UserControl
         else if (e.Key is Key.Up or Key.Down && viewModel.TryMoveCommandHistory(e.Key == Key.Up ? -1 : 1))
         {
             e.Handled = true;
-            DismissCommandSuggestions();
-            DismissCommandSignatureHelp();
+            ApplyCommandHistoryCaret();
         }
     }
 

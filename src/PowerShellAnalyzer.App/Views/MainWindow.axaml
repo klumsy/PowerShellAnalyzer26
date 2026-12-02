@@ -152,6 +152,8 @@
             </MenuItem>
             <MenuItem Header="_Run">
                 <MenuItem Header="Run Command" Command="{Binding RunCommandCommand}"/>
+                <MenuItem x:Name="CommandHistoryMenuItem" Header="Command History..." Click="OnCommandHistoryClick"
+                          IsEnabled="{Binding !!SelectedRunspace}" InputGesture="Ctrl+Alt+R"/>
                 <MenuItem Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>
                 <MenuItem x:Name="RunWithArgumentsMenuItem" Header="Run with Arguments..." Click="OnRunWithArgumentsClick"/>
                 <MenuItem Header="Run Paragraph" Command="{Binding RunParagraphCommand}" InputGesture="F6"/>

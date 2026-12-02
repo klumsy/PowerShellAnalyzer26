@@ -1995,7 +1995,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 var pending = runspace.PendingDebuggerCommand;
                 if (runspace.CurrentDebuggerStop?.StopId == submission.StopId)
                 {
-                    runspace.AddCommandToHistory(submission.CommandText);
+                    runspace.AddCommandToHistory(submission.CommandText, isDebugger: true);
                     runspace.InvalidateDebuggerCommandContext();
                     BeginTranscriptCommandBlock(runspace, submission.CommandText);
                     runspace.StatusText = $"Debugger command: {submission.CommandText}";
