@@ -198,13 +198,19 @@ internal static class WorkspaceModuleCompletion
     }
 
     internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
-        IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph, string? RequiredDirectory, string? NamedModulePath);
+        IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph, string? RequiredDirectory, string? NamedModulePath,
+        IReadOnlyList<ModuleTypeBinding>? TypeBindings = null);
+
+    internal sealed record ModuleTypeBinding(string ModulePath, IReadOnlyDictionary<string, string> Declarations);
 
     private static IDefinitionDiskWitness CreateWitness(ImportScope scope, RequirementContext? context)
     {
         var files = scope.Reader.CreateWitness();
         return scope.NeedsNativeRecheck && context is not null ? new RequirementWitness(files, scope.NativeBindings, context.ConfirmAsync) : files;
     }
+
+    internal static IDefinitionDiskWitness WitnessNativeBindings(WorkspaceModuleExports reader, ModuleBindings bindings,
+        RequirementContext context) => new RequirementWitness(reader.CreateWitness(), bindings, context.ConfirmAsync);
 
     private sealed record RequirementWitness(IDefinitionDiskWitness Files, ModuleBindings Bindings,
         Func<ModuleBindings, CancellationToken, Task<bool>> ConfirmAsync) : IDefinitionDiskWitness

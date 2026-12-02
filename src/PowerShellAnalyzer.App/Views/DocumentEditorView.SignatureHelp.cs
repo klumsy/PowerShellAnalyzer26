@@ -207,15 +207,16 @@ public partial class DocumentEditorView
             var version = textDocument.Version;
             var caret = Editor.CaretOffset;
             var text = textDocument.Text;
+            var workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissSignatureHelp);
+            _signatureHelpWorkspace = workspace;
+            // Only the workspace resolver can prove the masked directives and bindings.
             if (refresh && _signatureHelpCard?.DataContext is not CommandSignatureViewModel { IsMethodSignature: true } &&
                 !await Task.Run(() => PowerShellScriptParseService.CanParseGuardedEditorSource(
-                    PowerShellScriptParseService.MaskWorkspaceModulePreamble(text)), request.Token))
+                    workspace is null ? text : PowerShellScriptParseService.MaskWorkspaceModulePreamble(text)), request.Token))
             {
                 return;
             }
             request.Token.ThrowIfCancellationRequested();
-            var workspace = CaptureWorkspaceIntelliSense(owner, runspace, document, text, caret, DismissSignatureHelp);
-            _signatureHelpWorkspace = workspace;
             var help = workspace is null
                 ? await runspace.Session.GetEditorCommandSignatureHelpAsync(text, caret, request.Token)
                 : await runspace.Session.GetEditorCommandSignatureHelpAsync(workspace.SignatureRequest, request.Token);

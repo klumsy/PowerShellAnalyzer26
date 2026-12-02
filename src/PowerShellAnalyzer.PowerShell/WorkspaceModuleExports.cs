@@ -33,12 +33,13 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         WorkspaceScriptSnapshot Source, bool FromDraft, int NameOffset);
 
     internal sealed record ModuleIdentity(string Name, string Path, string ScriptPath, Version Version, Guid Guid);
+    internal sealed record UsingTypeSource(ModuleIdentity Identity, IReadOnlyList<TypeDefinitionAst> Types);
 
     private sealed record Definition(FunctionDefinitionAst Function, int Offset, WorkspaceScriptSnapshot Source,
         bool FromDraft, bool LiteralValues);
     private sealed record Manifest(string? Root, string[] Nested, string[]? Functions, string[]? Aliases,
         Requirement[] Required, Version Version, Guid Guid);
-    private sealed record Module(ModuleIdentity Identity, Export[] Exports, Module[] Required)
+    private sealed record Module(ModuleIdentity Identity, Export[] Exports, Module[] Required, TypeDefinitionAst[] RootTypes)
     {
         internal int Depth { get; } = Required.Length == 0 ? 0 : Required.Max(child => child.Depth + 1);
     }
@@ -103,6 +104,16 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     internal IReadOnlyList<Export>? ReadScriptRequirement(string workspace, string? currentDirectory, Requirement requirement) =>
         ReadRequirement(workspace, currentDirectory, requirement, depth: 0) is { } module ? ReadClosure(module) : null;
 
+    internal UsingTypeSource? ReadUsingTypes(string workspace, string callerDirectory, string import)
+    {
+        var module = WorkspaceNamedModuleLookup.IsName(import)
+            ? ReadRequirement(workspace, null, new(import, null, null, null, null), depth: 0)
+            : ResolvePath(workspace, callerDirectory, import) is { } path ? ReadModule(workspace, path, depth: 0) : null;
+        // PowerShell using module brings in declarations made in the root script,
+        // not types from NestedModules or files dot-sourced by that script.
+        return module is null ? null : new(module.Identity, module.RootTypes);
+    }
+
     private Module? ReadRequirement(string workspace, string? directory, Requirement requirement, int depth)
     {
         if (!requirement.IsName)
@@ -154,6 +165,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         var aliases = new Dictionary<string, string>(Names);
         Manifest? manifest = null;
         var required = new List<Module>();
+        var rootTypes = new List<TypeDefinitionAst>();
         var scriptPath = path;
         if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
         {
@@ -183,12 +195,12 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             if (manifest.Root is { Length: > 0 } rootName)
             {
                 if (ResolvePath(workspace, directory, rootName, scriptModuleOnly: true) is not { } root ||
-                    !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases))
+                    !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases, rootTypes))
                     return null;
                 scriptPath = root;
             }
         }
-        else if (!ReadScriptModule(workspace, path, definitions, aliases)) return null;
+        else if (!ReadScriptModule(workspace, path, definitions, aliases, rootTypes)) return null;
 
         if (manifest?.Functions is { } functionPatterns) KeepMatching(definitions, functionPatterns);
         if (manifest?.Aliases is { } aliasPatterns) KeepMatching(aliases, aliasPatterns);
@@ -206,7 +218,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 result.Add(Project(name, definition));
         }
         return new(new(module, path, scriptPath, manifest?.Version ?? new Version(0, 0), manifest?.Guid ?? Guid.Empty),
-            result.ToArray(), required.ToArray());
+            result.ToArray(), required.ToArray(), rootTypes.ToArray());
 
         Export Project(string name, Definition definition) =>
             new(name, module, Path.GetRelativePath(workspace, definition.Source.SourcePath).Replace(Path.DirectorySeparatorChar, '/'),
@@ -215,7 +227,8 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
 
     internal static bool ShadowsLoader(Export export) => IsLoaderBinding(export.Name) || Names.Equals(export.Name, "Import-Module");
 
-    private bool ReadScriptModule(string workspace, string path, Dictionary<string, Definition> definitions, Dictionary<string, string> aliases)
+    private bool ReadScriptModule(string workspace, string path, Dictionary<string, Definition> definitions,
+        Dictionary<string, string> aliases, List<TypeDefinitionAst>? rootTypes = null)
     {
         var sources = new HashSet<string>(Paths);
         var inheritedAliases = aliases.Keys.ToHashSet(Names);
@@ -269,8 +282,11 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                     if (fileLists.ContainsKey(target.VariablePath.UserPath.Split(':')[^1])) return false;
                     continue;
                 }
-                if (depth == 0 && statement is TypeDefinitionAst)
+                if (depth == 0 && statement is TypeDefinitionAst type)
+                {
+                    rootTypes?.Add(type);
                     continue;
+                }
                 if (depth == 0 && WorkspaceModuleFolderLoad.ParseListAssignment(statement) is { } assignment)
                 {
                     if (fileLists.ContainsKey(assignment.Variable) || ReadFolder(file, assignment.Listing) is not { } folder)

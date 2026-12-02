@@ -12,6 +12,59 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceNamedModuleUiTests
 {
     [AvaloniaFact]
+    public async Task TypeMembersAcceptTheBoundVersionAndReplaceOnlyTheActiveToken()
+    {
+        using var files = new WorkspaceNamedModuleTests.Fixture();
+        using var environment = new WorkspaceNamedModuleTests.ModuleEnvironment();
+        var token = TestContext.Current.CancellationToken;
+        var marker = WorkspaceModuleTypeCompletionTests.WriteTypes(files, WorkspaceNamedModuleTests.Current);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        environment.Use(files.ModuleRoot);
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1160;
+        window.Height = 770;
+        vm.AutoParse = false;
+        await vm.OpenFolderAsync(files.Files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.Files.CallerPath, token);
+        var document = vm.SelectedDocument!;
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        const string body = "using module '" + WorkspaceNamedModuleTests.Module + "'\r\n\r\n" +
+            "#region @1 Relay status\r\n$relay = [PsaRelayRecord]::new('North Beacon')\r\n$relay.";
+        const string suffix = "ionTypo # keep this note\r\n#endregion";
+        document.Text = body + "Reg" + suffix;
+        document.CaretOffset = body.Length + 3;
+        Assert.True(editorView.FocusEditor());
+
+        await ShowCompletionAsync("Region");
+        files.WriteVersion("3.0.0");
+        WorkspaceModuleTypeCompletionTests.WriteTypes(files, "3.0.0", "RegionLabel");
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => !editorView.IsCompletionWindowOpen);
+        Assert.Equal(body + "Reg" + suffix, document.Text);
+
+        await ShowCompletionAsync("RegionLabel");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-module-class-member.png", shell.ContentRoot)));
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => document.Text == body + "RegionLabel # keep this note\r\n#endregion");
+        Assert.Equal(body.Length + "RegionLabel".Length, editor.CaretOffset);
+        Assert.False(File.Exists(marker));
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count != 0);
+
+        async Task ShowCompletionAsync(string member)
+        {
+            Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen && editorView.VisibleCompletionItems.Contains(member));
+        }
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task RejectsStaleTabThenCompletesAndNavigatesToTheNewVersion()
     {
         using var files = new WorkspaceNamedModuleTests.Fixture();
@@ -28,7 +81,7 @@ public sealed class WorkspaceNamedModuleUiTests
         var document = vm.SelectedDocument!;
         var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
-        const string preamble = "Import-Module " + WorkspaceNamedModuleTests.Module + "\n\n";
+        const string preamble = "using module '" + WorkspaceNamedModuleTests.Module + "'\n\n";
         const string call = WorkspaceNamedModuleTests.Module + "\\" + WorkspaceNamedModuleTests.Command;
         const string prefix = preamble + call + " -Station Nor";
         const string suffix = "thTypo # leave this comment";
@@ -50,6 +103,11 @@ public sealed class WorkspaceNamedModuleUiTests
         await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
             card.FindControl<TextBlock>("SignatureOrigin")?.Text?.Contains("/3.0.0/", StringComparison.Ordinal) == true &&
             card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
+        var signatureCard = Assert.Single(window.GetVisualDescendants().OfType<CommandSignatureCard>());
+        var oldHelp = signatureCard.DataContext;
+        editor.Document.Insert(preamble.Length, "# Keep refreshing after this edit\n");
+        await UiTestHost.WaitForAsync(() => signatureCard.IsEffectivelyVisible && !ReferenceEquals(oldHelp, signatureCard.DataContext) &&
+            signatureCard.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station");
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-named-module-signature.png", shell.ContentRoot)));
 
         editor.CaretOffset = document.Text.IndexOf(WorkspaceNamedModuleTests.Command, StringComparison.Ordinal) + 4;

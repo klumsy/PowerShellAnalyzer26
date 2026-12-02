@@ -49,7 +49,7 @@ public sealed partial class PowerShellSession
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
         if (bindings.NamedModulePath is { } path && WorkspaceNamedModuleLookup.ReadModulePath() != path) return false;
         if (bindings.DependencyGraph.Count > 0 && (!HasNoModuleInvocationDefaults() ||
-            !ConfirmWorkspaceModuleIdentities(bindings.DependencyGraph, token)))
+            !ConfirmWorkspaceModuleIdentities(bindings, token)))
             return false;
         var hasFolderLoader = false;
         foreach (var name in bindings.Commands)
@@ -127,7 +127,7 @@ public sealed partial class PowerShellSession
             ((Hashtable)defaults).Count == 0;
     }
 
-    private bool ConfirmWorkspaceModuleIdentities(IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> graph, CancellationToken token)
+    private bool ConfirmWorkspaceModuleIdentities(WorkspaceModuleCompletion.ModuleBindings bindings, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         using var query = System.Management.Automation.PowerShell.Create();
@@ -138,9 +138,17 @@ public sealed partial class PowerShellSession
         {
             var loaded = RunWithoutBreakpoints(() => query.Invoke<PSModuleInfo>());
             return !query.HadErrors && loaded.All(module =>
-                graph.FirstOrDefault(node => node.Name.Equals(module.Name, StringComparison.OrdinalIgnoreCase)) is not { } local ||
-                (string.Equals(local.Path, module.Path, pathComparison) || string.Equals(local.ScriptPath, module.Path, pathComparison)) &&
-                local.Version == module.Version && local.Guid == module.Guid);
+            {
+                if (bindings.DependencyGraph.FirstOrDefault(node => node.Name.Equals(module.Name, StringComparison.OrdinalIgnoreCase)) is not { } local)
+                    return true;
+                if (!(string.Equals(local.Path, module.Path, pathComparison) || string.Equals(local.ScriptPath, module.Path, pathComparison)) ||
+                    local.Version != module.Version || local.Guid != module.Guid) return false;
+                if (bindings.TypeBindings?.FirstOrDefault(types => string.Equals(types.ModulePath, local.Path, pathComparison)) is not { } expected)
+                    return true;
+                var declarations = module.GetExportedTypeDefinitions();
+                return expected.Declarations.All(pair => declarations.TryGetValue(pair.Key, out var actual) &&
+                    string.Equals(actual.Extent.File, local.ScriptPath, pathComparison) && actual.Extent.Text == pair.Value);
+            });
         }
         catch (RuntimeException) { return false; }
     }

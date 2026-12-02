@@ -1747,6 +1747,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     return splats;
                 }
+                if (editor && workspace is not null && modulePreamble?.Imports.Any(WorkspaceNamedModuleLookup.IsName) == true &&
+                    WorkspaceModuleTypeCompletion.Complete(workspace, modulePreamble, ReadWorkspaceRequirementContext(modulePreamble),
+                        ConfirmWorkspaceBindings, Complete, cancellationToken) is { } types)
+                {
+                    return types;
+                }
                 // Native qualified completion can auto-load an unimported module. Use the
                 // verified source first when the script explicitly binds the candidate by name.
                 if (editor && workspace is not null && WorkspaceModuleCompletion.CompleteNamed(workspace, scriptText, modulePreamble,

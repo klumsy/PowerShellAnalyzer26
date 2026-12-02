@@ -1,0 +1,167 @@
+using System.Management.Automation.Language;
+using System.Text;
+using PowerShellAnalyzer.Application.Models;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+internal static class WorkspaceModuleTypeCompletion
+{
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+
+    internal static CompletionItem[]? Complete(WorkspaceCompletionRequest request, WorkspaceModuleCompletion.Preamble? preamble,
+        WorkspaceModuleCompletion.RequirementContext requirements, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirmBindings,
+        Func<string, int, CompletionItem[]> complete, CancellationToken token)
+    {
+        if (preamble is not { Imports.Count: > 0 and <= 12 } || !preamble.Imports.Any(WorkspaceNamedModuleLookup.IsName) ||
+            requirements.ModulePath is not { } modulePath || request.CaretOffset <= preamble.End ||
+            request.CaretOffset > preamble.Text.Length ||
+            DiskSiblingSource.NormalizeLocalPath(request.WorkspaceRoot) is not { } workspace ||
+            DiskSiblingSource.NormalizeLocalPath(request.Caller.SourcePath) is not { } path || !WorkspaceModuleExports.IsInside(workspace, path) ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(preamble.Text, out var tokens, out var errors) is not
+                { UsingStatements.Count: 0, BeginBlock: null, ProcessBlock: null, DynamicParamBlock: null, CleanBlock: null, EndBlock.Unnamed: true } script ||
+            errors.Length > 64 || FindSlot(tokens, request.CaretOffset) is not { } slot)
+            return null;
+
+        var reader = new WorkspaceModuleExports(request, token, modulePath);
+        var types = new Dictionary<string, TypeDefinitionAst>(Names);
+        var typeBindings = new List<WorkspaceModuleCompletion.ModuleTypeBinding>();
+        foreach (var import in preamble.Imports)
+        {
+            token.ThrowIfCancellationRequested();
+            if (reader.ReadUsingTypes(workspace, Path.GetDirectoryName(path)!, import) is not { } source) return null;
+            foreach (var declaration in source.Types)
+                if (types.Count >= 48 || !types.TryAdd(declaration.Name, declaration)) return null;
+            if (source.Types.Count > 0)
+                typeBindings.Add(new(source.Identity.Path, source.Types.ToDictionary(type => type.Name, type => type.Extent.Text, Names)));
+        }
+
+        if (types.Count == 0 || slot.IsType && !types.Keys.Any(name => name.StartsWith(
+                preamble.Text[slot.Start..request.CaretOffset], StringComparison.OrdinalIgnoreCase)) ||
+            !slot.IsType && !tokens.Any(item => item.TokenFlags.HasFlag(TokenFlags.TypeName) && types.ContainsKey(item.Text)) ||
+            script.Find(node => node is TypeDefinitionAst type && types.ContainsKey(type.Name), searchNestedScriptBlocks: true) is not null)
+            return null;
+
+        var graph = reader.GetDependencyGraph(scriptRequirement: false);
+        var bindings = new WorkspaceModuleCompletion.ModuleBindings(reader.LoaderCommands.ToArray(), reader.UsesFileBaseNames,
+            graph, RequiredDirectory: null, NamedModulePath: modulePath, TypeBindings: typeBindings);
+        if (graph.Select(module => module.Name).Distinct(Names).Count() != graph.Count ||
+            BuildMetadata(types.Values, token) is not { } metadata || !reader.IsCurrent() || !confirmBindings(bindings))
+            return null;
+
+        // Preserve the root param block, and leave the caller body unchanged so native
+        // inference can follow typed parameters, assignments and constructor expressions.
+        var offset = script.ParamBlock?.Extent.EndOffset ?? preamble.End;
+        if (offset < preamble.End || offset > slot.Start && offset < slot.End) return null;
+        var suffix = slot.End - request.CaretOffset;
+        var insertsBeforeSlot = offset <= slot.Start;
+        var delta = insertsBeforeSlot ? metadata.Length : 0;
+        var insertionOffset = insertsBeforeSlot ? offset : offset - suffix;
+        var projectedCaret = request.CaretOffset + delta;
+        var projected = preamble.Text.Remove(request.CaretOffset, suffix).Insert(insertionOffset, metadata);
+        var rows = complete(projected, projectedCaret);
+        if (rows.Length == 0 || !reader.IsCurrent()) return null;
+        var witness = WorkspaceModuleCompletion.WitnessNativeBindings(reader, bindings, requirements);
+        var firstAllowed = insertsBeforeSlot ? offset + delta : 0;
+        var lastAllowed = insertsBeforeSlot ? projected.Length : insertionOffset;
+        var mapped = rows.Where(row => row.ReplacementIndex >= firstAllowed && row.ReplacementIndex <= projectedCaret &&
+                row.ReplacementLength >= projectedCaret - row.ReplacementIndex && row.ReplacementIndex <= lastAllowed - row.ReplacementLength)
+            .Select(row => row with
+            {
+                ReplacementIndex = row.ReplacementIndex - delta,
+                ReplacementLength = row.ReplacementLength + suffix,
+                SourceDiskWitness = witness
+            }).ToArray();
+        return mapped.Length == 0 ? null : mapped;
+    }
+
+    private static (int Start, int End, bool IsType)? FindSlot(Token[] tokens, int caret)
+    {
+        var atCaret = tokens.FirstOrDefault(token => token.Extent.StartOffset < caret && caret <= token.Extent.EndOffset);
+        if (atCaret is null) return null;
+        if (atCaret.TokenFlags.HasFlag(TokenFlags.TypeName)) return (atCaret.Extent.StartOffset, atCaret.Extent.EndOffset, true);
+        if (atCaret.TokenFlags.HasFlag(TokenFlags.MemberName)) return (atCaret.Extent.StartOffset, atCaret.Extent.EndOffset, false);
+        return atCaret.Extent.EndOffset == caret && atCaret.Kind is TokenKind.Dot or TokenKind.ColonColon or TokenKind.QuestionDot
+            ? (caret, caret, false) : null;
+    }
+
+    private static string? BuildMetadata(IEnumerable<TypeDefinitionAst> declarations, CancellationToken token)
+    {
+        // Only names, modifiers and type constraints are generated here. Do not
+        // carry attributes, initializers, defaults, or any authored method body.
+        var text = new StringBuilder("\n");
+        foreach (var type in declarations)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsIdentifier(type.Name) || !(type.IsEnum || type.IsClass) || type.Members.Count > 256) return null;
+            text.Append(type.IsEnum ? "enum " : "class ").Append(type.Name);
+            if (type.IsClass && type.BaseTypes.Count > 0)
+            {
+                text.Append(" : ");
+                foreach (var (baseType, index) in type.BaseTypes.Select((item, index) => (item, index)))
+                {
+                    if (!IsTypeName(baseType.TypeName.FullName)) return null;
+                    if (index > 0) text.Append(", ");
+                    text.Append(baseType.TypeName.FullName);
+                }
+            }
+            text.AppendLine(" {");
+            foreach (var member in type.Members)
+            {
+                token.ThrowIfCancellationRequested();
+                switch (member)
+                {
+                    case PropertyMemberAst property when IsIdentifier(property.Name):
+                        if (type.IsEnum)
+                        {
+                            text.AppendLine(property.Name);
+                            continue;
+                        }
+                        if (property.IsHidden) text.Append("hidden ");
+                        if (property.IsStatic) text.Append("static ");
+                        if (!AppendConstraint(property.PropertyType)) return null;
+                        text.Append('$').AppendLine(property.Name);
+                        break;
+                    case FunctionMemberAst method when type.IsClass && IsIdentifier(method.Name):
+                        if (method.IsHidden) text.Append("hidden ");
+                        if (method.IsStatic) text.Append("static ");
+                        if (!method.IsConstructor)
+                        {
+                            if (method.ReturnType is null) text.Append("[void] ");
+                            else if (!AppendConstraint(method.ReturnType)) return null;
+                        }
+                        text.Append(method.Name).Append('(');
+                        foreach (var (parameter, index) in method.Parameters.Select((item, index) => (item, index)))
+                        {
+                            if (index > 0) text.Append(", ");
+                            var paramType = parameter.Attributes.OfType<TypeConstraintAst>().Take(2).ToArray();
+                            if (!IsIdentifier(parameter.Name.VariablePath.UserPath) || paramType.Length > 1 ||
+                                !AppendConstraint(paramType.FirstOrDefault())) return null;
+                            text.Append('$').Append(parameter.Name.VariablePath.UserPath);
+                        }
+                        text.AppendLine(") { throw 'Declaration metadata only' }");
+                        break;
+                    default:
+                        return null;
+                }
+                if (text.Length > 64 * 1024) return null;
+            }
+            text.AppendLine("}");
+        }
+        return text.Length <= 64 * 1024 ? text.ToString() : null;
+
+        bool AppendConstraint(TypeConstraintAst? type)
+        {
+            if (type is null) return true;
+            var name = type.TypeName.FullName;
+            if (!IsTypeName(name)) return false;
+            text.Append('[').Append(name).Append("] ");
+            return true;
+        }
+    }
+
+    private static bool IsTypeName(string name) => name.Length is > 0 and <= 512 &&
+        UnqualifiedTypeLiteral.TryFindEnd($"[{name}]".AsSpan(), out var end) && end == name.Length + 1;
+
+    private static bool IsIdentifier(string name) => name.Length is > 0 and <= 128 &&
+        (char.IsLetter(name[0]) || name[0] == '_') && name.All(ch => char.IsLetterOrDigit(ch) || ch == '_');
+}
