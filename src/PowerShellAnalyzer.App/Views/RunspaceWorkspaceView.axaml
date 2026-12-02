@@ -385,7 +385,9 @@
                  SelectedItem="{Binding SelectedRunspace}"
                  Background="Transparent"
                  BorderThickness="0"
-                 Height="22">
+                 ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                 SelectionChanged="OnRunspaceStripSelectionChanged"
+                 Height="24">
           <ListBox.Styles>
             <Style Selector="ListBox#RunspaceStrip ListBoxItem">
               <Setter Property="Padding" Value="0"/>
@@ -404,6 +406,10 @@
               <Setter Property="BorderBrush" Value="Transparent"/>
               <Setter Property="BorderThickness" Value="0"/>
             </Style>
+            <Style Selector="ListBox#RunspaceStrip ListBoxItem:selected Border.runspace-tab">
+              <Setter Property="BorderBrush" Value="#548CCA"/>
+              <Setter Property="Background" Value="#192B44"/>
+            </Style>
           </ListBox.Styles>
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
@@ -412,14 +418,15 @@
           </ListBox.ItemsPanel>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:RunspaceTabViewModel">
-              <Border Padding="7,2"
-                      MinWidth="88"
-                      MaxWidth="168"
+              <Border Classes="runspace-tab" ContextRequested="OnRunspaceTabContextRequested" ToolTip.Tip="{Binding Name}"
+                      Padding="6,1,2,1"
+                      MinWidth="96"
+                      MaxWidth="178"
                       CornerRadius="5"
                       Background="#111827"
                       BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                       BorderThickness="1">
-                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
                   <TextBlock Text="PS"
                              FontWeight="Bold"
                              Foreground="#93C5FD"
@@ -434,6 +441,12 @@
                   <PathIcon Grid.Column="2" IsVisible="{Binding HasPendingHostPrompt}" Width="9" Height="9"
                             Foreground="#F1BD69" Data="M1,1 H9 V7 H5 L2,9 V7 H1 Z M3,3 V5 H7 V3 Z"
                             AutomationProperties.Name="Waiting for PowerShell input" ToolTip.Tip="Waiting for PowerShell input"/>
+                  <Button Grid.Column="3" x:Name="RunspaceTabCloseButton" Classes="compact"
+                          Width="18" Height="18" MinWidth="0" MinHeight="0" Padding="3"
+                          Background="Transparent" IsEnabled="{Binding CanCloseTab}" Click="OnRunspaceTabCloseClick"
+                          AutomationProperties.Name="Close runspace" ToolTip.Tip="Close runspace">
+                    <PathIcon Width="9" Height="9" Data="M1,0 L4.5,3.5 L8,0 L9,1 L5.5,4.5 L9,8 L8,9 L4.5,5.5 L1,9 L0,8 L3.5,4.5 L0,1 Z"/>
+                  </Button>
                 </Grid>
               </Border>
             </DataTemplate>

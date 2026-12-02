@@ -129,7 +129,15 @@
                 <MenuItem x:Name="ExportGroupedResultsMenuItem" Header="Export Grouped Results as CSV..."
                           Command="{Binding ExportGroupedResultsCommand}"/>
                 <Separator/>
-                <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
+                <MenuItem Header="Runspaces">
+                    <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
+                    <MenuItem x:Name="RenameRunspaceMenuItem" Header="Rename Runspace..." Click="OnRenameRunspaceMenuClick"
+                              IsEnabled="{Binding CanRenameSelectedRunspace}"/>
+                    <MenuItem x:Name="ResetRunspaceMenuItem" Header="Reset Runspace..." Click="OnResetRunspaceMenuClick"
+                              IsEnabled="{Binding CanResetSelectedRunspace}"/>
+                    <MenuItem x:Name="CloseRunspaceMenuItem" Header="Close Runspace..." Click="OnCloseRunspaceMenuClick"
+                              IsEnabled="{Binding CanCloseSelectedRunspace}"/>
+                </MenuItem>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
                 <MenuItem Header="Toggle Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
                 <MenuItem Header="Toggle Inspector" Command="{Binding TogglePropertyPaneCommand}"/>

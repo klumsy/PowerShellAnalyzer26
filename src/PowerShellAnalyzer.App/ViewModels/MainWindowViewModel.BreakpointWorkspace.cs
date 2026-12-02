@@ -40,11 +40,11 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private async Task<BreakpointWorkspaceRestore> RestoreBreakpointWorkspaceSlotAsync(string name, IPowerShellSession session)
+    private async Task<BreakpointWorkspaceRestore> RestoreBreakpointWorkspaceSlotAsync(string slot, IPowerShellSession session,
+        IReadOnlyList<SavedWorkspaceBreakpoint>? definitions = null)
     {
         // Capture the slot on the UI thread, then resolve persisted source without touching UI state.
-        var definitions = await Dispatcher.UIThread.InvokeAsync(() =>
-            _unopenedBreakpointSlots.GetValueOrDefault(name));
+        definitions ??= await Dispatcher.UIThread.InvokeAsync(() => _unopenedBreakpointSlots.GetValueOrDefault(slot));
         if (definitions is not { Count: > 0 })
         {
             return new([], []);
@@ -105,20 +105,17 @@ public sealed partial class MainWindowViewModel
 
     private void ApplyRestoredBreakpointWorkspace(RunspaceTabViewModel runspace, BreakpointWorkspaceRestore restore)
     {
-        if (_unopenedBreakpointSlots.ContainsKey(runspace.Name))
-        {
-            _unopenedBreakpointSlots.Remove(runspace.Name);
-        }
+        _unopenedBreakpointSlots.Remove(runspace.WorkspaceSlot);
         if (restore.Failed.Count > 0)
         {
             // Keep entries that failed validation/binding so a shutdown cannot erase them.
-            _unopenedBreakpointSlots[runspace.Name] = restore.Failed;
+            _unopenedBreakpointSlots[runspace.WorkspaceSlot] = restore.Failed;
         }
 
         if (restore.Restored.Count > 0)
         {
             var drafts = new Dictionary<int, BreakpointWorkspaceDraft>();
-            _openBreakpointSlots[runspace.Name] = drafts;
+            _openBreakpointSlots[runspace.WorkspaceSlot] = drafts;
             foreach (var restored in restore.Restored)
             {
                 drafts.Add(restored.NativeId, new(restored.Definition, null));
@@ -159,7 +156,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        _openBreakpointSlots.TryGetValue(runspace.Name, out var previous);
+        _openBreakpointSlots.TryGetValue(runspace.WorkspaceSlot, out var previous);
         var current = new Dictionary<int, BreakpointWorkspaceDraft>();
         foreach (var native in nativeBreakpoints.Where(item => item.IsWorkspaceOwned && !item.HasCustomAction))
         {
@@ -176,7 +173,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        _openBreakpointSlots[runspace.Name] = current;
+        _openBreakpointSlots[runspace.WorkspaceSlot] = current;
         QueueBreakpointWorkspaceWrite();
     }
 
@@ -197,7 +194,7 @@ public sealed partial class MainWindowViewModel
     private static BreakpointWorkspaceDraft? CreateBreakpointWorkspaceDraft(
         RunspaceTabViewModel runspace, BreakpointInfo native, BreakpointWorkspaceDraft? previous)
     {
-        var definition = new SavedWorkspaceBreakpoint(runspace.Name, native.Kind,
+        var definition = new SavedWorkspaceBreakpoint(runspace.WorkspaceSlot, native.Kind,
             string.IsNullOrEmpty(native.Path) ? null : native.Path, native.Line, native.Column,
             native.Enabled, native.Target, native.Access, native.Condition, native.Tracepoint, HitFilter: native.HitFilter);
         if (native.Kind != BreakpointKind.Line)
@@ -245,6 +242,25 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        var definitions = MaterializeBreakpointDrafts(pending);
+        try
+        {
+            await _breakpointWorkspaceStore.SaveAsync(_artifactRoot, definitions).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!_isDisposing && revision == Interlocked.Read(ref _breakpointWriteRevision))
+                {
+                    StatusText = $"Could not save breakpoints: {error.Message}";
+                }
+            });
+        }
+    }
+
+    private static List<SavedWorkspaceBreakpoint> MaterializeBreakpointDrafts(BreakpointWorkspaceDraft[] pending)
+    {
         var definitions = new List<SavedWorkspaceBreakpoint>(pending.Length);
         var sourceIndexes = new Dictionary<string, BreakpointSourceSnapshot>(ReferenceEqualityComparer.Instance);
         foreach (var draft in pending)
@@ -271,20 +287,7 @@ public sealed partial class MainWindowViewModel
             }
         }
 
-        try
-        {
-            await _breakpointWorkspaceStore.SaveAsync(_artifactRoot, definitions).ConfigureAwait(false);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (!_isDisposing && revision == Interlocked.Read(ref _breakpointWriteRevision))
-                {
-                    StatusText = $"Could not save breakpoints: {error.Message}";
-                }
-            });
-        }
+        return definitions;
     }
 
     private sealed class BreakpointSourceSnapshot(string text)

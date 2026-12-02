@@ -3,14 +3,24 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    internal Task<IReadOnlyList<LocalRunspaceInfo>> DiscoverLocalRunspacesAsync(CancellationToken cancellationToken) =>
-        _sessionManager.DiscoverLocalRunspacesAsync(cancellationToken);
+    internal async Task<IReadOnlyList<LocalRunspaceInfo>> DiscoverLocalRunspacesAsync(CancellationToken cancellationToken)
+    {
+        var rows = await _sessionManager.DiscoverLocalRunspacesAsync(cancellationToken).ConfigureAwait(false);
+        return await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var names = Runspaces.Select(tab => (Id: tab.Session.ActiveLocalRunspaceId, tab.Name)).Where(tab => tab.Id.HasValue)
+                .ToDictionary(tab => tab.Id!.Value, tab => tab.Name);
+            return rows.Select(row => row.Ownership == LocalRunspaceOwnership.WorkbenchTab && names.TryGetValue(row.InstanceId, out var name)
+                ? row with { OwnerName = name } : row).ToArray();
+        });
+    }
 
     internal Task<IReadOnlyList<LocalPowerShellProcess>> DiscoverLocalPowerShellProcessesAsync(CancellationToken cancellationToken) =>
         _sessionManager.DiscoverLocalPowerShellProcessesAsync(cancellationToken);
@@ -22,7 +32,7 @@ public sealed partial class MainWindowViewModel
 
     internal bool CanUseLocalAttachController(RunspaceTabViewModel? controller) =>
         !_isDisposing && !_documentFileOperationInProgress && ReferenceEquals(SelectedRunspace, controller) &&
-        controller is { IsBusy: false, IsDebuggerStopped: false, IsUpdatingReloadedBreakpoints: false } &&
+        controller is { IsRetired: false, IsBusy: false, IsDebuggerStopped: false, IsUpdatingReloadedBreakpoints: false } &&
         controller.Session.ActiveLocalRunspaceId is not null;
 
     internal async Task<string?> AttachLocalRunspaceAsync(LocalRunspaceInfo target, RunspaceTabViewModel controller)

@@ -134,7 +134,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         PreviousBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(-1), CanNavigateBookmarks);
         TogglePropertyPaneCommand = new AsyncRelayCommand(TogglePropertyPaneAsync);
         StopCommand = new AsyncRelayCommand(StopAsync, CanStopOrCancelDebuggerCommand);
-        NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync, () => Runspaces.Count > 0 && !_isDisposing);
+        NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync, () => Runspaces.Count > 0 && CanChangeRunspaceList);
         RefreshProvidersCommand = new AsyncRelayCommand(RefreshProvidersAsync, CanExecuteAgainstRunspace);
         LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         OpenHelpOnlineCommand = new AsyncRelayCommand(OpenHelpOnlineAsync, CanOpenHelpOnline);
@@ -309,6 +309,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         get => _selectedRunspace;
         set
         {
+            if (value is { IsRetired: true }) return;
             var previousRunspace = _selectedRunspace;
             if (SetProperty(ref _selectedRunspace, value))
             {
@@ -560,12 +561,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _folderSearchRoot = null;
             foreach (var runspace in Runspaces)
             {
-                runspace.HelpRequest?.Cancel();
-                CancelInspectorInspection(runspace);
-                CancelRichOutputTimer(runspace);
-                RetireResultHistory(runspace);
-                runspace.FinishPendingDebuggerCommand();
-                CancelProviderPropertiesRequest(runspace);
+                RetireRunspaceUi(runspace);
             }
         }
     }
@@ -738,23 +734,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StatusText = $"Created {title}";
     }
 
-    private async Task NewRunspaceAsync()
+    private void InitializeRunspaceProjection(RunspaceTabViewModel runspace, BreakpointWorkspaceRestore restoredBreakpoints)
     {
-        if (_activeExplorerRelocation is not null)
-        {
-            StatusText = "Wait for Explorer to finish moving this item before opening a runspace.";
-            return;
-        }
-
-        var name = $"runspace{Runspaces.Count + 1}";
-        var session = await _sessionManager.CreateSessionAsync(name).ConfigureAwait(false);
-        var runspace = new RunspaceTabViewModel(name, session);
-        var restoredBreakpoints = await RestoreBreakpointWorkspaceSlotAsync(name, session).ConfigureAwait(false);
         runspace.GroupedResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, Array.Empty<ResultTreeNodeViewModel>());
         runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
         runspace.ChartTypeChanged += (_, _) => RefreshChartVisuals(runspace);
         runspace.PropertyChanged += (_, args) =>
         {
+            if (_isDisposing || runspace.IsRetired) return;
             if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedOutput))
             {
                 UpdateInspectorFromSelection(runspace);
@@ -903,21 +890,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
         };
 
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            var hierarchy = CreateHierarchicalResultsTreeSource(runspace.HierarchicalResultRoots);
-            hierarchy.RowExpanded += (_, args) => LoadHierarchyBranch(runspace, args.Row.Model);
-            TrackResultSelection(runspace, hierarchy, ResultExplorerMode.Hierarchical);
-            runspace.HierarchicalResultsTreeSource = hierarchy;
-            ApplyRestoredBreakpointWorkspace(runspace, restoredBreakpoints);
-            Runspaces.Add(runspace);
-            SelectedRunspace = runspace;
-            NewRunspaceCommand.NotifyCanExecuteChanged();
-        });
-
-        await RefreshProvidersAsync().ConfigureAwait(false);
-        await RefreshPromptAsync(runspace).ConfigureAwait(false);
-        UpdateCommandStates();
+        var hierarchy = CreateHierarchicalResultsTreeSource(runspace.HierarchicalResultRoots);
+        hierarchy.RowExpanded += (_, args) => LoadHierarchyBranch(runspace, args.Row.Model);
+        TrackResultSelection(runspace, hierarchy, ResultExplorerMode.Hierarchical);
+        runspace.HierarchicalResultsTreeSource = hierarchy;
+        ApplyRestoredBreakpointWorkspace(runspace, restoredBreakpoints);
     }
 
     private async Task RunCommandAsync()
@@ -1260,19 +1237,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return Task.CompletedTask;
     }
 
-    private async Task RefreshProvidersAsync()
-    {
-        var runspace = SelectedRunspace;
-        if (runspace is null)
-        {
-            return;
-        }
+    private Task RefreshProvidersAsync() => SelectedRunspace is { } runspace ? RefreshProvidersAsync(runspace) : Task.CompletedTask;
 
-        var drives = await runspace.Session.GetDrivesAsync().ConfigureAwait(false);
+    private async Task RefreshProvidersAsync(RunspaceTabViewModel runspace)
+    {
+        if (_isDisposing || runspace.IsRetired) return;
+
+        IReadOnlyList<ProviderEntry> drives;
+        try { drives = await runspace.Session.GetDrivesAsync().ConfigureAwait(false); }
+        catch (ObjectDisposedException) when (_isDisposing || runspace.IsRetired) { return; }
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (_isDisposing)
+            if (_isDisposing || runspace.IsRetired)
             {
                 return;
             }
@@ -1294,7 +1271,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ProviderRootText = string.Empty;
 
             runspace.StatusText = $"Loaded {runspace.ProviderItems.Count} provider roots.";
-            StatusText = runspace.StatusText;
+            if (ReferenceEquals(SelectedRunspace, runspace)) StatusText = runspace.StatusText;
         });
     }
 
@@ -1659,6 +1636,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null,
         DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null)
     {
+        if (_isDisposing || runspace.IsRetired) return;
         Interlocked.Increment(ref _sourceRunIntent);
         if (request.SourcePath is { } path && _activeExplorerRelocation?.Touches(path) == true)
         {
@@ -1690,7 +1668,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
-            if (deliveryId < runspace.ExecutionDeliveryId)
+            if (_isDisposing || runspace.IsRetired || deliveryId < runspace.ExecutionDeliveryId)
             {
                 return;
             }
@@ -1803,6 +1781,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void ApplyEventBatch(RunspaceTabViewModel runspace, long deliveryId, IReadOnlyList<SessionEvent> sessionEvents)
     {
+        if (runspace.IsRetired) return;
         var transcriptBuilder = new StringBuilder();
         var pendingOutputs = new List<OutputReceivedEvent>();
 
@@ -2147,7 +2126,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task RefreshPromptAsync(RunspaceTabViewModel runspace)
     {
-        if (_isDisposing)
+        if (_isDisposing || runspace.IsRetired)
         {
             return;
         }
@@ -2156,7 +2135,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await _uiDispatcher.InvokeAsync(() =>
             {
-                if (_isDisposing)
+                if (_isDisposing || runspace.IsRetired)
                 {
                     return;
                 }
@@ -2173,14 +2152,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             var promptText = await runspace.Session.GetPromptTextAsync().ConfigureAwait(false);
-            if (_isDisposing || string.IsNullOrWhiteSpace(promptText))
+            if (_isDisposing || runspace.IsRetired || string.IsNullOrWhiteSpace(promptText))
             {
                 return;
             }
 
             await _uiDispatcher.InvokeAsync(() =>
             {
-                if (_isDisposing || runspace.IsBusy)
+                if (_isDisposing || runspace.IsRetired || runspace.IsBusy)
                 {
                     return;
                 }
@@ -2938,6 +2917,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void UpdateCommandStates()
     {
+        UpdateRunspaceActionStates();
         if (!Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(UpdateCommandStates);
@@ -3723,7 +3703,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace, ProviderItemViewModel? provider)
     {
-        if (provider is not { IsContainer: true } || string.IsNullOrWhiteSpace(provider.DisplayPath) || provider.IsLoading)
+        if (_isDisposing || runspace.IsRetired || provider is not { IsContainer: true } || string.IsNullOrWhiteSpace(provider.DisplayPath) || provider.IsLoading)
         {
             return;
         }
@@ -3732,7 +3712,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (!ReferenceEquals(runspace.SelectedProvider, provider))
+                if (_isDisposing || runspace.IsRetired || !ReferenceEquals(runspace.SelectedProvider, provider))
                 {
                     return;
                 }
@@ -3753,6 +3733,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var requestVersion = await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            if (_isDisposing || runspace.IsRetired) return -1;
             provider.LoadRequestVersion++;
             provider.LoadErrorText = string.Empty;
             provider.LoadState = ProviderLoadState.Loading;
@@ -3767,6 +3748,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             return provider.LoadRequestVersion;
         });
+        if (requestVersion < 0) return;
 
         try
         {
@@ -3774,7 +3756,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (provider.LoadRequestVersion != requestVersion)
+                if (_isDisposing || runspace.IsRetired || provider.LoadRequestVersion != requestVersion)
                 {
                     return;
                 }
@@ -3811,7 +3793,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (provider.LoadRequestVersion != requestVersion)
+                if (_isDisposing || runspace.IsRetired || provider.LoadRequestVersion != requestVersion)
                 {
                     return;
                 }

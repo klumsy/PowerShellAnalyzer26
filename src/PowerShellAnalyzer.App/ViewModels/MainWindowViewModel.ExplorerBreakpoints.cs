@@ -115,7 +115,7 @@ public sealed partial class MainWindowViewModel
                     }
                 }
 
-                if (_openBreakpointSlots.GetValueOrDefault(plan.Runspace.Name) is { } slot &&
+                if (_openBreakpointSlots.GetValueOrDefault(plan.Runspace.WorkspaceSlot) is { } slot &&
                     slot.TryGetValue(actual.Id, out var draft))
                 {
                     slot[actual.Id] = RemapDraft(draft, target.Path);

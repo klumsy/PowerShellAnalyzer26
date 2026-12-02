@@ -6,6 +6,8 @@ public interface IPowerShellSessionManager : IAsyncDisposable
 {
     Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken = default);
 
+    ValueTask CloseSessionAsync(IPowerShellSession session) => session.DisposeAsync();
+
     Task<IReadOnlyList<LocalRunspaceInfo>> DiscoverLocalRunspacesAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<LocalRunspaceInfo>>([]);
 

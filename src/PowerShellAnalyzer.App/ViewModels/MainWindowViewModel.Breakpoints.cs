@@ -403,6 +403,7 @@ public sealed partial class MainWindowViewModel
 
     private void RefreshBreakpointDisplay(RunspaceTabViewModel runspace)
     {
+        if (runspace.IsRetired) return;
         var breakpoints = runspace.Session.GetBreakpointSnapshot()
             .Select(breakpoint => (Native: breakpoint, Anchor: runspace.SourceBreakpointAnchors.GetValueOrDefault(breakpoint.Id)))
             .OrderBy(static entry => entry.Native.Kind)

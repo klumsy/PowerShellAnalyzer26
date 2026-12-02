@@ -11,15 +11,40 @@ public sealed class PowerShellSessionManager(IObjectInspectionService objectInsp
 {
     private static readonly SemaphoreSlim DiscoveryGate = new(1, 1);
     private static readonly CmdletInfo GetRunspaces = new("Get-Runspace", typeof(GetRunspaceCommand));
-    private readonly ConcurrentBag<PowerShellSession> _sessions = [];
+    private readonly ConcurrentDictionary<PowerShellSession, byte> _sessions = new();
+    private readonly object _lifetimeSync = new();
+    private bool _disposed;
 
-    public Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken = default)
+    public Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken = default) => Task.Run<IPowerShellSession>(async () =>
     {
         cancellationToken.ThrowIfCancellationRequested();
-
+        lock (_lifetimeSync)
+            ObjectDisposedException.ThrowIf(_disposed, this);
         var session = new PowerShellSession(name, objectInspection);
-        _sessions.Add(session);
-        return Task.FromResult<IPowerShellSession>(session);
+        lock (_lifetimeSync)
+        {
+            if (!_disposed && !cancellationToken.IsCancellationRequested)
+            {
+                _sessions.TryAdd(session, 0);
+                return session;
+            }
+        }
+        await session.DisposeAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        throw new ObjectDisposedException(nameof(PowerShellSessionManager));
+    }, cancellationToken);
+
+    public async ValueTask CloseSessionAsync(IPowerShellSession session)
+    {
+        if (session is not PowerShellSession native || !_sessions.ContainsKey(native)) return;
+        try
+        {
+            await native.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _sessions.TryRemove(native, out _);
+        }
     }
 
     public async Task<IReadOnlyList<LocalRunspaceInfo>> DiscoverLocalRunspacesAsync(CancellationToken cancellationToken = default)
@@ -71,7 +96,7 @@ public sealed class PowerShellSessionManager(IObjectInspectionService objectInsp
             throw new InvalidOperationException(command.Streams.Error.FirstOrDefault()?.ToString() ?? "Get-Runspace failed.");
         }
 
-        var owners = _sessions.ToArray().ToDictionary(session => session.NativeRunspace.InstanceId);
+        var owners = _sessions.Keys.ToDictionary(session => session.NativeRunspace.InstanceId);
         var result = new List<LocalRunspaceInfo>(runspaces.Count);
         foreach (var runspace in runspaces)
         {
@@ -109,9 +134,12 @@ public sealed class PowerShellSessionManager(IObjectInspectionService objectInsp
 
     public async ValueTask DisposeAsync()
     {
-        while (_sessions.TryTake(out var session))
+        PowerShellSession[] sessions;
+        lock (_lifetimeSync)
         {
-            await session.DisposeAsync().ConfigureAwait(false);
+            _disposed = true;
+            sessions = _sessions.Keys.ToArray();
         }
+        await Task.WhenAll(sessions.Select(session => CloseSessionAsync(session).AsTask())).ConfigureAwait(false);
     }
 }

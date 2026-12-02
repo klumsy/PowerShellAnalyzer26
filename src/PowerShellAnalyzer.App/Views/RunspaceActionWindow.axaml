@@ -1,0 +1,15 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.RunspaceActionWindow" Width="430" SizeToContent="Height"
+        ShowInTaskbar="False" CanResize="False" WindowStartupLocation="CenterOwner">
+  <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+    <TextBlock x:Name="ActionTarget" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <TextBlock Grid.Row="1" x:Name="ActionDescription" TextWrapping="Wrap" Foreground="#AEBBCD"/>
+    <TextBox Grid.Row="2" x:Name="NameInput" Classes="workbench-input" AutomationProperties.Name="Runspace name"
+             TextChanged="OnRunspaceNameChanged"/>
+    <TextBlock Grid.Row="3" x:Name="NameValidation" Foreground="#F3B787" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+    <StackPanel Grid.Row="4" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="6">
+      <Button x:Name="ConfirmRunspaceActionButton" Classes="workbench toolbar" Click="OnConfirmClick"/>
+      <Button x:Name="CancelRunspaceActionButton" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+    </StackPanel>
+  </Grid>
+</Window>

@@ -20,6 +20,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 - Use [live editor parse diagnostics](docs/screenshots/live-editor-diagnostics.png) to jump to syntax issues by line and column. Press `F8` to parse the current buffer without running it.
 - Hover over a loaded command to see its synopsis when local help is available. Use `F1` to open the full PowerShell help view. Try the [command hover demo](scripts/61-Command-Hover-Demo.ps1).
 - Keep several runspaces open. Each has its own console transcript, provider browser, help view, and results.
+- Name runspaces by task using the tab menu or **File > Runspaces**. Close idle tabs with their close button, or reset a tab to start a fresh session without closing shared scripts. Stop or detach before closing or resetting a running tab.
 - Answer `Read-Host`, `Get-Credential`, confirmations, and supported mandatory parameters in the requesting runspace. Forms support typed scalars, masked credentials, and ordered arrays, including paths with commas. The private debugger can ask for input before its first stop. Try the [workbench demo](scripts/62-Interactive-Input-Demo.ps1) or the [private debugger demo](scripts/93-Owned-Debugger-Input-Demo.ps1).
 - Follow live pipeline, progress, and diagnostic output. Inspect the original objects in grouped or hierarchical grids and the property pane.
 - Store a result or a filtered group in a runspace variable from Results Explorer. Reuse the live objects in the next command without rerunning the original pipeline.

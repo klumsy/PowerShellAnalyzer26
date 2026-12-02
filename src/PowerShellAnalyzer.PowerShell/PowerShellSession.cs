@@ -1479,7 +1479,16 @@ public sealed partial class PowerShellSession : IPowerShellSession
             errors.AsReadOnly());
     }
 
-    public async ValueTask DisposeAsync()
+    private readonly object _disposalSync = new();
+    private Task? _disposeTask;
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_disposalSync)
+            return new(_disposeTask ??= DisposeCoreAsync());
+    }
+
+    private async Task DisposeCoreAsync()
     {
         // Workbench close cancels the owner token, but a direct handle disposal has no token
         // to signal. Veto a pending owned launch before waiting for synchronous SDK Set observers.

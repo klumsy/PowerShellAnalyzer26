@@ -17,9 +17,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public const string TypeResultGrouping = ResultTableColumn.GroupByOutputClass;
     internal const string ChartEmptySummary = "Run a command that returns numbers or objects with numeric properties.";
 
-    public RunspaceTabViewModel(string name, IPowerShellSession session)
+    public RunspaceTabViewModel(string name, IPowerShellSession session, string? workspaceSlot = null)
     {
-        Name = name;
+        _name = name;
+        WorkspaceSlot = workspaceSlot ?? name;
         Session = session;
         ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
         HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
@@ -44,7 +45,18 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     internal IPowerShellSession Session { get; }
 
-    public string Name { get; }
+    private string _name;
+    public string Name => _name;
+    internal void Rename(string name) => SetProperty(ref _name, name, nameof(Name));
+    internal string WorkspaceSlot { get; }
+    internal volatile bool IsRetired;
+
+    private bool _canCloseTab;
+    public bool CanCloseTab
+    {
+        get => _canCloseTab;
+        internal set => SetProperty(ref _canCloseTab, value);
+    }
 
     internal long ExecutionDeliveryId { get; set; }
     // A queued request can supersede a restart before its delivery reaches the UI.
