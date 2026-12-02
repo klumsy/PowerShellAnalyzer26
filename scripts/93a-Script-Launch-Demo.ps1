@@ -2,6 +2,8 @@
 # Named: {"Station":"North Ridge","DryRun":true}
 # Positional: [15]
 # Choose any existing working directory and set a breakpoint on the final $report line.
+# Name the settings "Harbor dry run" and choose Save profile. After reopening,
+# select that profile, click Load, then choose Debug to stop with the same arguments.
 # Restart from the stop to see the same values, then Continue to inspect the result.
 [CmdletBinding(PositionalBinding = $false)]
 param(

@@ -20,12 +20,8 @@ public partial class ScriptLaunchWindow : Window
         LaunchRunspace.Text = $"Launch in {target.Runspace}";
         LaunchRunButton.IsDefault = !preferDebug;
         LaunchDebugButton.IsDefault = preferDebug;
-        if (target.Previous is { } previous)
-        {
-            LaunchDirectory.Text = previous.WorkingDirectory;
-            LaunchNamed.Text = previous.NamedArguments.GetRawText();
-            LaunchPositional.Text = previous.PositionalArguments.GetRawText();
-        }
+        if (target.Previous is { } previous) ApplyOptions(previous);
+        ConfigureProfiles(target.Profiles);
         Opened += (_, _) => LaunchDirectory.Focus();
     }
 
@@ -93,6 +89,13 @@ public partial class ScriptLaunchWindow : Window
         LaunchInputs.IsEnabled = !value;
         LaunchRunButton.IsEnabled = !value;
         LaunchDebugButton.IsEnabled = !value;
+    }
+
+    private void ApplyOptions(ScriptLaunchOptions options)
+    {
+        LaunchDirectory.Text = options.WorkingDirectory;
+        LaunchNamed.Text = options.NamedArguments.GetRawText();
+        LaunchPositional.Text = options.PositionalArguments.GetRawText();
     }
 
     internal sealed record ScriptLaunchChoice(ScriptLaunchOptions Options, bool Debug);

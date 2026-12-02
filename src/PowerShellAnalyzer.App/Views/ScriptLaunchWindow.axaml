@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="PowerShellAnalyzer.App.Views.ScriptLaunchWindow"
-        Title="Script Launch" Width="620" MinWidth="450" MinHeight="355" Height="385"
+        Title="Script Launch" Width="620" MinWidth="450" MinHeight="355" Height="445"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
   <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="9">
     <StackPanel Spacing="3">
@@ -10,6 +10,32 @@
     </StackPanel>
     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
       <StackPanel x:Name="LaunchInputs" Spacing="8">
+        <Border x:Name="LaunchProfilesPanel" IsVisible="False" Background="#141C29" CornerRadius="5" Padding="9,7">
+          <StackPanel Spacing="5">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+              <TextBlock Text="Saved profiles" FontWeight="SemiBold"/>
+              <TextBlock Grid.Column="1" Text="Local plain text. Do not save secrets." FontSize="11"
+                         Foreground="#AEBBCD" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+              <ComboBox x:Name="LaunchProfilesList" HorizontalAlignment="Stretch" PlaceholderText="Choose a saved profile"
+                        AutomationProperties.Name="Saved launch profiles" SelectionChanged="OnProfileSelectionChanged"/>
+              <Button Grid.Column="1" x:Name="LoadLaunchProfileButton" Classes="workbench toolbar" Content="Load"
+                      Click="OnLoadProfileClick" IsEnabled="False"/>
+              <Button Grid.Column="2" x:Name="DeleteLaunchProfileButton" Classes="workbench toolbar" Content="Delete"
+                      Click="OnDeleteProfileClick" IsEnabled="False"/>
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <TextBox x:Name="LaunchProfileName" Classes="workbench-input" PlaceholderText="Name for these settings"
+                       MaxLength="64" AutomationProperties.Name="Launch profile name" TextChanged="OnProfileNameChanged"
+                       KeyDown="OnProfileNameKeyDown"/>
+              <Button Grid.Column="1" x:Name="SaveLaunchProfileButton" Classes="workbench toolbar" Content="Save profile"
+                      Click="OnSaveProfileClick" IsEnabled="False"/>
+            </Grid>
+            <TextBlock x:Name="LaunchProfileStatus" FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+        </Border>
         <StackPanel Spacing="3">
           <TextBlock Text="PowerShell working directory" FontWeight="SemiBold"/>
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">

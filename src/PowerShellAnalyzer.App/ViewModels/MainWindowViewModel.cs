@@ -73,6 +73,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
         IUserSnippetStore userSnippetStore,
         IRunspaceProfileStore runspaceProfileStore,
+        IScriptLaunchProfileStore scriptLaunchProfileStore,
         IScriptParseService scriptParseService,
         IFunctionHelpScaffoldService functionHelpScaffoldService,
         IOwnedScriptDebugLauncher ownedScriptDebugLauncher,
@@ -93,6 +94,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _snippetCatalog = snippetCatalog;
         _userSnippetStore = userSnippetStore;
         _runspaceProfileStore = runspaceProfileStore;
+        _scriptLaunchProfileStore = scriptLaunchProfileStore;
         _workspaceFileService = workspaceFileService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
         _workspaceTextSearch = workspaceTextSearch;

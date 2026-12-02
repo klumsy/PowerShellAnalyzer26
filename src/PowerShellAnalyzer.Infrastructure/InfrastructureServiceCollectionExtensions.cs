@@ -17,6 +17,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IEditorAliasPreferenceStore, JsonEditorAliasPreferenceStore>();
         services.AddSingleton<IUserSnippetStore, JsonUserSnippetStore>();
         services.AddSingleton<IRunspaceProfileStore, JsonRunspaceProfileStore>();
+        services.AddSingleton<IScriptLaunchProfileStore, JsonScriptLaunchProfileStore>();
         services.AddSingleton<IWorkspaceSessionStore, JsonWorkspaceSessionStore>();
         services.AddSingleton<IDebuggerWatchSetStore, JsonDebuggerWatchSetStore>();
         services.AddSingleton<IResultsSnapshotStore, JsonResultsSnapshotStore>();
