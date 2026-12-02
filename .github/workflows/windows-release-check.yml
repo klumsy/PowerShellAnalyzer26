@@ -1,0 +1,61 @@
+name: Windows release check
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned .NET SDK
+        id: sdk
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Publish Windows x64 with its embedded runtime
+        id: publish
+        run: dotnet publish src/PowerShellAnalyzer.App -c Release -r win-x64 --self-contained true -o "$env:RUNNER_TEMP/psa-win-x64"
+
+      - name: Run Windows workbench integration and headless UI tests
+        if: always() && !cancelled() && steps.sdk.outcome == 'success'
+        env:
+          PSA_WINDOWS_TEST_FILTER: >-
+            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation
+        run: >
+          dotnet test tests/PowerShellAnalyzer.Tests -c Release
+          --filter "$env:PSA_WINDOWS_TEST_FILTER"
+          --logger "trx;LogFileName=windows-workbench.trx"
+          --results-directory TestResults/windows-release
+          --blame-hang-timeout 60s --blame-hang-dump-type none
+
+      - name: Exercise the published native Windows window
+        if: always() && !cancelled() && steps.publish.outcome == 'success'
+        timeout-minutes: 5
+        shell: powershell
+        run: >
+          ./eng/windows/Test-NativePackage.ps1
+          -PublishDirectory "$env:RUNNER_TEMP/psa-win-x64"
+          -ReportDirectory TestResults/windows-release/native
+
+      - name: Upload results, native report and test screenshots
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-release-evidence
+          if-no-files-found: warn
+          path: |
+            TestResults/windows-release/
+            Agentworking/UiSnapshots/

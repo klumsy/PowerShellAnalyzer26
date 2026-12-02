@@ -38,4 +38,22 @@
     <ProjectReference Include="..\PowerShellAnalyzer.PowerShell\PowerShellAnalyzer.PowerShell.csproj" />
     <ProjectReference Include="..\..\vendor\Avalonia.Controls.TreeDataGrid\Avalonia.Controls.TreeDataGrid.csproj" />
   </ItemGroup>
+
+  <Target Name="StageBundledPowerShellModules" AfterTargets="Publish"
+          Condition="'$(SelfContained)' == 'true' and '$(RuntimeIdentifier)' != ''">
+    <PropertyGroup>
+      <_PowerShellModulePlatform>unix</_PowerShellModulePlatform>
+      <_PowerShellModulePlatform Condition="$(RuntimeIdentifier.StartsWith('win-'))">win</_PowerShellModulePlatform>
+      <_PowerShellModuleRoot>$(PublishDir)/runtimes/$(_PowerShellModulePlatform)/lib/$(TargetFramework)/Modules</_PowerShellModuleRoot>
+    </PropertyGroup>
+    <ItemGroup>
+      <_BundledPowerShellModuleFiles Include="$(_PowerShellModuleRoot)/**/*" />
+    </ItemGroup>
+    <!-- The embedded SDK resolves its standard modules relative to its engine assembly. -->
+    <Error Condition="!Exists('$(_PowerShellModuleRoot)/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1')"
+           Text="The SDK management module is missing for $(RuntimeIdentifier): $(_PowerShellModuleRoot)" />
+    <Copy SourceFiles="@(_BundledPowerShellModuleFiles)"
+          DestinationFiles="@(_BundledPowerShellModuleFiles->'$(PublishDir)/Modules/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

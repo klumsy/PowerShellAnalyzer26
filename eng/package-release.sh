@@ -11,7 +11,6 @@ dotnet=${DOTNET:-dotnet}
 project=src/PowerShellAnalyzer.App/PowerShellAnalyzer.App.csproj
 assembly=PowerShellAnalyzer.App
 version=$("$dotnet" msbuild "$project" -getProperty:Version)
-framework=$("$dotnet" msbuild "$project" -getProperty:TargetFramework)
 notes="docs/releases/v$version.md"
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! -f $notes ]]; then
     printf 'Expected a stable version and matching release notes: %s\n' "$notes" >&2
@@ -91,13 +90,7 @@ for rid in "${rids[@]}"; do
     test -f "$binaries/System.Management.Automation.dll"
     test -d "$binaries/snippets"
 
-    # RID publishing puts the engine in the root, but leaves its module manifests nested.
-    modulePlatform=unix
-    if [[ $rid == win-* ]]; then
-        modulePlatform=win
-    fi
-    mkdir -p "$binaries/Modules"
-    cp -R "$binaries/runtimes/$modulePlatform/lib/$framework/Modules/." "$binaries/Modules/"
+    # The publish target stages the same platform-specific modules used by native smoke.
     test -f "$binaries/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1"
 
     mkdir -p "$payload/notices"

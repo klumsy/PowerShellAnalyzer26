@@ -28,13 +28,9 @@ public partial class App : Avalonia.Application
                 throw new InvalidOperationException("Application services are not configured.");
             }
 
-            var localData = Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
-            var artifactRoot = string.IsNullOrWhiteSpace(localData)
-                ? Directory.CreateTempSubdirectory("PowerShellAnalyzer26-").FullName
-                : Path.Combine(localData, "PowerShellAnalyzer26");
             var viewModel = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
-                Services, artifactRoot, true, WorkspaceSessionPersistence.Enabled);
+                Services, ResolveProfileRoot(Environment.GetEnvironmentVariable("PSA_PROFILE_ROOT")), true,
+                WorkspaceSessionPersistence.Enabled);
 
             desktop.MainWindow = new MainWindow
             {
@@ -44,5 +40,21 @@ public partial class App : Avalonia.Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    internal static string ResolveProfileRoot(string? overridePath)
+    {
+        if (!string.IsNullOrWhiteSpace(overridePath))
+        {
+            if (!Path.IsPathFullyQualified(overridePath))
+                throw new ArgumentException("PSA_PROFILE_ROOT must be an absolute path.", nameof(overridePath));
+            return Path.GetFullPath(overridePath);
+        }
+
+        var localData = Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+        return string.IsNullOrWhiteSpace(localData)
+            ? Directory.CreateTempSubdirectory("PowerShellAnalyzer26-").FullName
+            : Path.Combine(localData, "PowerShellAnalyzer26");
     }
 }

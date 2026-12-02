@@ -606,6 +606,7 @@
                                    FontSize="11"
                                    FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
                         <TextBlock Text="{Binding OutputTranscriptText}"
+                                   AutomationProperties.AutomationId="PsaConsoleOutput"
                                    Margin="0"
                                    TextWrapping="Wrap"
                                    FontSize="11"
@@ -1657,12 +1658,14 @@
         <views:HostPromptCard x:Name="RunspaceHostPrompt" Grid.ColumnSpan="4" Margin="0,0,0,4"/>
         <TextBox x:Name="CommandBox" Grid.Row="1"
                  Classes="workbench-input"
+                 AutomationProperties.AutomationId="PsaConsoleInput"
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
                  ToolTip.Tip="Ctrl+Space completion. Ctrl+Shift+Space signature help. Both need the verified top frame when paused. Cmd/Ctrl+Alt+R command history."
                  Text="{Binding SelectedRunspace.CommandText}"/>
-        <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}" Command="{Binding RunCommandCommand}"/>
+        <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}"
+                AutomationProperties.AutomationId="PsaConsoleRun" Command="{Binding RunCommandCommand}"/>
         <Button Classes="compact" Grid.Row="1" Grid.Column="2" Content="Debug" Command="{Binding StartOrContinueDebugCommand}"/>
         <Button x:Name="CommandStopButton" Classes="compact" Grid.Row="1" Grid.Column="3" MinWidth="78"
                 Content="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}" Command="{Binding StopCommand}"

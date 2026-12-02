@@ -112,6 +112,8 @@ The starter snippets and test fixtures are included in the clone. The app writes
 
 To reproduce the binary ZIPs on macOS, install [`jq`](https://jqlang.org/download/), make sure the pinned .NET SDK is on `PATH`, and run `bash eng/package-release.sh`. It cross-publishes the three self-contained builds and writes the archives and SHA-256 checksums under `artifacts/releases/<version>/`. The macOS bundle is ad-hoc signed, not notarized.
 
+See [Windows release verification](docs/release-verification.md) for the CI checks and the native smoke test you can run against an extracted ZIP or a local publish.
+
 ### Avalonia and optional Developer Tools
 
 Avalonia supplies the desktop UI, themes, and native HTML viewer. Native HTML uses the system's WKWebView on macOS, WebView2 on Windows, or an available WebKit backend on Linux. The HTML tab has an inline fallback. See Avalonia's [supported platforms](https://docs.avaloniaui.net/docs/supported-platforms) and [native web prerequisites](https://docs.avaloniaui.net/docs/app-development/embedding-web-content#platform-prerequisites).
