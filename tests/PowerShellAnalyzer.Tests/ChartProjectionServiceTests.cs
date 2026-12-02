@@ -88,4 +88,50 @@ public sealed class ChartProjectionServiceTests
         Assert.False(projection.HasData);
         Assert.Empty(projection.Series);
     }
+
+    [Fact]
+    public void CategoryIdentityUsesRowOrderNotTheLabelOrFirstSeries()
+    {
+        var chart = _service.Project([
+            new { Name = "North", Id = 101, Built = 4, Moved = -2 },
+            new { Name = "South", Moved = 8 },
+            new { Name = "North", Built = 5, Moved = 0 }
+        ]);
+
+        Assert.False(chart.UsesScatterCoordinates);
+        Assert.Equal(new[] { "North", "South", "North" }, chart.CategoryLabels);
+        Assert.Equal(new[] { "Built", "Moved" }, chart.Series.Select(series => series.Name));
+        Assert.Equal(new[] { 1d, 3d }, chart.Series[0].Points.Select(point => point.X));
+        Assert.Equal(new[] { 1d, 2d, 3d }, chart.Series[1].Points.Select(point => point.X));
+        Assert.Equal(new[] { -2d, 8d, 0d }, chart.Series[1].Points.Select(point => point.Y));
+        Assert.Equal(15d, chart.Total);
+        Assert.Contains(ChartKind.StackedColumn, chart.SupportedKinds);
+        Assert.Contains(ChartKind.StackedBar, chart.SupportedKinds);
+        Assert.DoesNotContain(ChartKind.Pie, chart.SupportedKinds);
+    }
+
+    [Fact]
+    public void ExplicitCoordinatePairsUseTheirNamesRatherThanPropertyOrder()
+    {
+        var chart = _service.Project([
+            new { Label = "Samples", Y = 2d, X = 1.25 },
+            new { Label = "Final", X = 48.5, Y = 7d }
+        ]);
+
+        Assert.True(chart.UsesScatterCoordinates);
+        Assert.Empty(chart.CategoryLabels);
+        Assert.Equal(new[] { ChartKind.Scatter, ChartKind.Line }, chart.SupportedKinds);
+        Assert.Equal(new[] { (1.25, 2d), (48.5, 7d) }, Assert.Single(chart.Series).Points.Select(point => (point.X, point.Y)));
+    }
+
+    [Fact]
+    public void NonFiniteNumbersAreNotPlotPointsAndSignedDataIsNotASectorChart()
+    {
+        var empty = _service.Project([double.NaN, double.PositiveInfinity, float.NegativeInfinity]);
+        Assert.False(empty.HasData);
+        var chart = _service.Project([double.NaN, -2, double.NegativeInfinity, 7]);
+        Assert.Equal(new[] { string.Empty, "2", string.Empty, "4" }, chart.CategoryLabels);
+        Assert.Equal(new[] { -2d, 7d }, Assert.Single(chart.Series).Points.Select(point => point.Y));
+        Assert.DoesNotContain(ChartKind.Donut, chart.SupportedKinds);
+    }
 }

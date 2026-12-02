@@ -9,6 +9,9 @@ using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
 using LiveChartsCore.Drawing;
 using LiveChartsCore.Measure;
+using LiveChartsCore.Defaults;
+using LiveChartsCore.SkiaSharpView;
+using LiveChartsCore.Kernel;
 using LiveChartsCore.SkiaSharpView.Avalonia;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
@@ -17,6 +20,131 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ChartLayoutUiTests
 {
+    [AvaloniaFact]
+    public async Task StackedAxesKeepSparseCategoriesAndDataAndCsvAgreeWithThePlot()
+    {
+        var artifacts = Directory.CreateTempSubdirectory("psa-chart-series-");
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(artifactRoot: artifacts.FullName);
+            var window = shell.Window;
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            window.Width = 1200;
+            window.Height = 780;
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Chart;
+            var splitter = UiTestHost.FindRequiredDescendant<GridSplitter>(window, "EditorSplitter");
+            await UiTestHost.WaitForAsync(() => window.Bounds.Height == 780 && splitter.Bounds.Width > 100);
+            var grip = Bounds(splitter, window).Center;
+            window.MouseDown(grip, MouseButton.Left);
+            window.MouseMove(grip + new Vector(0, 118));
+            window.MouseUp(grip + new Vector(0, 118), MouseButton.Left);
+
+            const string categorical = """
+                @(
+                    [pscustomobject]@{ Name = 'North hub'; Completed = 12; Deferred = 3 }
+                    [pscustomobject]@{ Name = 'South quay'; Deferred = 7.123456 }
+                    [pscustomobject]@{ Name = 'East pier'; Completed = 8; Deferred = -2 }
+                    [pscustomobject]@{ Name = 'West depot'; Completed = 9; Deferred = 0 }
+                ) | Out-PSAchart
+                """;
+            await RunAsync(categorical, 7);
+            var picker = UiTestHost.FindRequiredDescendant<ComboBox>(window, "ChartTypePicker");
+            var views = UiTestHost.FindRequiredDescendant<TabControl>(window, "ChartViews");
+            var plot = UiTestHost.FindRequiredDescendant<CartesianChart>(window, "VerticalChartPlot");
+            var labels = new[] { "North hub", "South quay", "East pier", "West depot" };
+            Assert.Equal(labels, Assert.Single(plot.XAxes).Labels);
+            Assert.Equal(new double?[] { 12, null, 8, 9 }, Assert.IsType<ColumnSeries<double?>>(plot.Series.First()).Values);
+            Assert.DoesNotContain(nameof(ChartKind.Pie), runspace.ChartTypeOptions);
+
+            await SelectKindAsync(ChartKind.StackedColumn);
+            await WaitForPlotAsync(plot);
+            var stack = plot.Series.Cast<StackedColumnSeries<double?>>().ToArray();
+            Assert.Equal(new[] { "Completed", "Deferred" }, stack.Select(series => series.Name));
+            Assert.Equal(new double?[] { 3, 7.123456, -2, 0 }, stack[1].Values);
+            var deferred = ((LiveChartsCore.ISeries)stack[1]).Fetch(plot.CoreChart).ToArray();
+            Assert.Equal((12d, 15d), (deferred[0].StackedValue!.Start, deferred[0].StackedValue!.End));
+            Assert.Equal(-2d, deferred[2].StackedValue!.NegativeEnd);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "chart-stacked-column.png", shell.ContentRoot)));
+
+            await SelectKindAsync(ChartKind.Bar);
+            var horizontal = UiTestHost.FindRequiredDescendant<CartesianChart>(window, "HorizontalChartPlot");
+            Assert.All(horizontal.Series, series => Assert.IsType<RowSeries<double?>>(series));
+            await SelectKindAsync(ChartKind.StackedBar);
+            await WaitForPlotAsync(horizontal);
+            Assert.All(horizontal.Series, series => Assert.IsType<StackedRowSeries<double?>>(series));
+            Assert.Equal("Value", Assert.Single(horizontal.XAxes).Name);
+            Assert.Equal(labels, Assert.Single(horizontal.YAxes).Labels);
+            var horizontalStack = horizontal.Series.Last().Fetch(horizontal.CoreChart).First().StackedValue;
+            Assert.NotNull(horizontalStack);
+            Assert.Equal((12d, 15d), (horizontalStack.Start, horizontalStack.End));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "chart-stacked-bar.png", shell.ContentRoot)));
+
+            var data = Assert.IsType<TabItem>(views.Items[1]);
+            Click(window, data);
+            var grid = UiTestHost.FindRequiredDescendant<DataGrid>(window, "ChartDataGrid");
+            await UiTestHost.WaitForAsync(() => data.IsSelected && grid.IsEffectivelyVisible &&
+                grid.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.IsEffectivelyVisible && row.DataContext is ChartDataRow));
+            Assert.Same(runspace.ChartDataRows, grid.ItemsSource);
+            var south = Assert.Single(runspace.ChartDataRows, row => row.Label == "South quay");
+            Assert.Equal(new ChartDataRow("Deferred", "South quay", 2, 7.123456), south);
+            Assert.Contains(new ChartDataRow("Deferred", "West depot", 4, 0), runspace.ChartDataRows);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "chart-multi-series-data.png", shell.ContentRoot)));
+            await vm.ExportChartCommand.ExecuteAsync(null);
+            var csv = Assert.Single(artifacts.GetFiles("chart-*.csv", SearchOption.AllDirectories));
+            var rows = await File.ReadAllLinesAsync(csv.FullName, TestContext.Current.CancellationToken);
+            Assert.Equal(runspace.ChartDataRows.Count + 1, rows.Length);
+            Assert.Contains("Deferred,South quay,2,7.123456,7.123", rows);
+
+            Click(window, Assert.IsType<TabItem>(views.Items[0]));
+            await RunAsync(categorical, 7);
+            Assert.Equal(nameof(ChartKind.StackedBar), runspace.SelectedChartType);
+            const string coordinates = """
+                [pscustomobject]@{ Name = 'Start'; Y = 2; X = 0.75 }
+                [pscustomobject]@{ Name = 'Stop'; X = 41.5; Y = 11 }
+                """;
+            await RunAsync(coordinates, 2);
+            Assert.Equal(nameof(ChartKind.Scatter), runspace.SelectedChartType);
+            Assert.Equal("X", Assert.Single(plot.XAxes).Name);
+            await SelectKindAsync(ChartKind.Line);
+            var line = Assert.IsType<LineSeries<ObservablePoint>>(Assert.Single(plot.Series));
+            Assert.Equal(new[] { (0.75, 2d), (41.5, 11d) }, line.Values!.Select(point => (point.X!.Value, point.Y!.Value)));
+
+            async Task RunAsync(string input, int expectedPoints)
+            {
+                runspace.CommandText = input;
+                await vm.RunCommandCommand.ExecuteAsync(null);
+                await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ChartPointCount == expectedPoints && runspace.HasChartData);
+            }
+
+            async Task SelectKindAsync(ChartKind kind)
+            {
+                var index = Array.IndexOf(runspace.ChartTypeOptions.ToArray(), kind.ToString());
+                Assert.True(index >= 0);
+                Click(window, picker);
+                await UiTestHost.WaitForAsync(() => picker.IsDropDownOpen && picker.ContainerFromIndex(index) is { Bounds.Height: > 0 });
+                var item = Assert.IsType<ComboBoxItem>(picker.ContainerFromIndex(index));
+                Click(TopLevel.GetTopLevel(item)!, item);
+                await UiTestHost.WaitForAsync(() => !picker.IsDropDownOpen && runspace.SelectedChartType == kind.ToString());
+            }
+
+            Task WaitForPlotAsync(CartesianChart chart)
+            {
+                chart.CoreChart.Update(new ChartUpdateParams { Throttling = false });
+                return UiTestHost.WaitForAsync(() =>
+                {
+                    using var frame = window.CaptureRenderedFrame();
+                    return chart.IsEffectivelyVisible && chart.CoreChart.Series.SequenceEqual(chart.Series) &&
+                        chart.CoreChart.DrawMarginSize is { Width: > 0, Height: > 0 } && chart.CoreCanvas.IsValid && chart.CoreCanvas.DrawablesCount > 0;
+                });
+            }
+        }
+        finally
+        {
+            artifacts.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task CompactChartFitsAndSwitchesBetweenRealOutputAndAnEmptyState()
     {
@@ -66,7 +194,7 @@ public sealed class ChartLayoutUiTests
             AssertMetric("ChartMinimumValue", 3.125);
 
             var originalHeight = header.Bounds.Height;
-            var plot = views.GetVisualDescendants().OfType<CartesianChart>().Single();
+            var plot = Find<CartesianChart>("VerticalChartPlot");
             Assert.Equal(LegendPosition.Top, plot.LegendPosition);
             foreach (var width in new[] { 800, 1440 })
             {
@@ -102,7 +230,7 @@ public sealed class ChartLayoutUiTests
 
             window.Width = 800;
             await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800);
-            var pieIndex = runspace.ChartTypeOptions.IndexOf(nameof(ChartKind.Pie));
+            var pieIndex = Array.IndexOf(runspace.ChartTypeOptions.ToArray(), nameof(ChartKind.Pie));
             Assert.True(pieIndex >= 0);
             Click(window, type);
             await UiTestHost.WaitForAsync(() => type.IsDropDownOpen && type.ContainerFromIndex(pieIndex) is { Bounds.Width: > 0 });
@@ -116,9 +244,9 @@ public sealed class ChartLayoutUiTests
             await UiTestHost.WaitForAsync(() => data.IsSelected && views.GetVisualDescendants().OfType<DataGrid>()
                 .Any(grid => grid.IsEffectivelyVisible && grid.Bounds.Height > 160));
             var grid = views.GetVisualDescendants().OfType<DataGrid>().Single();
-            Assert.Equal(new[] { "Label", "Value", "Display", "Share %" }, grid.Columns.Select(column => column.Header));
-            Assert.Same(runspace.ChartBars, grid.ItemsSource);
-            Assert.Equal(new[] { "North, A", "South", "West" }, runspace.ChartBars.Select(bar => bar.Label));
+            Assert.Equal(new[] { "Series", "Label", "X", "Value" }, grid.Columns.Select(column => column.Header));
+            Assert.Same(runspace.ChartDataRows, grid.ItemsSource);
+            Assert.Equal(new[] { "North, A", "South", "West" }, runspace.ChartDataRows.Select(row => row.Label));
 
             Assert.True(type.Focus());
             Press(Key.Tab, PhysicalKey.Tab);

@@ -1559,15 +1559,24 @@
 
         <TabItem Header="Chart">
           <Grid x:Name="ChartPane" RowDefinitions="Auto,*" RowSpacing="6" Margin="6">
+            <Grid.Styles>
+              <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+            </Grid.Styles>
             <StackPanel Spacing="4">
               <Grid x:Name="ChartHeader" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                 <TextBlock x:Name="ChartTitle" Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold" FontSize="12"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding $self.Text}"/>
-                <ComboBox x:Name="ChartTypePicker" Grid.Column="1" Classes="workbench-input" Width="88"
+                <ComboBox x:Name="ChartTypePicker" Grid.Column="1" Classes="workbench-input" Width="128"
                           VerticalAlignment="Center" Padding="6,2" PlaceholderText="Chart type"
                           AutomationProperties.Name="Chart type" IsEnabled="{Binding SelectedRunspace.HasChartData}"
                           ItemsSource="{Binding SelectedRunspace.ChartTypeOptions}"
-                          SelectedItem="{Binding SelectedRunspace.SelectedChartType}"/>
+                          SelectedItem="{Binding SelectedRunspace.SelectedChartType}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ChartTypeLabel}}"/>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
                 <Button x:Name="ChartExportButton" Grid.Column="2" Classes="workbench icon" Width="24" Height="24"
                         Padding="0" VerticalAlignment="Center" HorizontalContentAlignment="Center"
                         Command="{Binding ExportChartCommand}"
@@ -1613,10 +1622,15 @@
                   <TabControl x:Name="ChartViews" Classes="tool-tabs" IsVisible="{Binding SelectedRunspace.HasChartData}">
                     <TabItem Header="Visual">
                       <Grid>
-                        <lc:CartesianChart IsVisible="{Binding SelectedRunspace.IsCartesianChartSelected}"
+                        <lc:CartesianChart x:Name="VerticalChartPlot" IsVisible="{Binding SelectedRunspace.IsVerticalChartSelected}"
                                            Series="{Binding SelectedRunspace.ChartCartesianSeries}"
                                            XAxes="{Binding SelectedRunspace.ChartXAxes}"
                                            YAxes="{Binding SelectedRunspace.ChartYAxes}"
+                                           LegendPosition="Top" LegendTextSize="11"/>
+                        <lc:CartesianChart x:Name="HorizontalChartPlot" IsVisible="{Binding SelectedRunspace.IsHorizontalChartSelected}"
+                                           Series="{Binding SelectedRunspace.ChartHorizontalSeries}"
+                                           XAxes="{Binding SelectedRunspace.ChartHorizontalXAxes}"
+                                           YAxes="{Binding SelectedRunspace.ChartHorizontalYAxes}"
                                            LegendPosition="Top" LegendTextSize="11"/>
                         <lc:PieChart IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
                                      Series="{Binding SelectedRunspace.ChartPieSeries}"
@@ -1624,15 +1638,16 @@
                       </Grid>
                     </TabItem>
                     <TabItem Header="Data">
-                      <DataGrid Classes="compact-grid"
-                                ItemsSource="{Binding SelectedRunspace.ChartBars}"
+                      <DataGrid x:Name="ChartDataGrid" Classes="compact-grid"
+                                AutomationProperties.Name="Chart data"
+                                ItemsSource="{Binding SelectedRunspace.ChartDataRows}"
                                 AutoGenerateColumns="False"
                                 IsReadOnly="True">
                         <DataGrid.Columns>
-                          <DataGridTextColumn Header="Label" Binding="{Binding Label}"/>
-                          <DataGridTextColumn Header="Value" Binding="{Binding Value}"/>
-                          <DataGridTextColumn Header="Display" Binding="{Binding DisplayValue}"/>
-                          <DataGridTextColumn Header="Share %" Binding="{Binding SharePercent}"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Series" Binding="{Binding Series}" Width="*" MinWidth="64"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Label" Binding="{Binding Label}" Width="2*" MinWidth="68"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="X" Binding="{Binding X}" Width="*" MinWidth="52"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Value" Binding="{Binding Value}" Width="*" MinWidth="64"/>
                         </DataGrid.Columns>
                       </DataGrid>
                     </TabItem>

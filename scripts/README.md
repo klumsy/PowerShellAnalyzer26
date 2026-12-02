@@ -8,7 +8,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `21-Collection-Editor-Demo.ps1`: `Ctrl+1` emits two stations sharing the same typed array. Select North Ridge in Properties and click the pencil on **Readings**. Move 9 above 7, edit it to 10, and Apply. North Ridge becomes `4, 10, 7`; South Ridge stays `4, 7, 9`. Try Cancel first to see that staging makes no changes.
 - `30-Html-Report-Demo.ps1`: sequential `Write-Host` output for the console transcript. For HTML output, use region `@3` in the hotkey demo.
 - `40-Xml-Demo.ps1`: formatted XML output.
-- `50-Chart-Demo.ps1`: chart-friendly data for `Out-PSAchart`.
+- `50-Chart-Demo.ps1`: **Ctrl+1** plots ticket outcomes by month. Try Stacked column and Stacked bar; Data and CSV distinguish a missing value from zero. **Ctrl+2** plots measured values at uneven X coordinates; switch from Scatter to Line to see the same coordinates connected.
 - `60-Help-And-Html-Demo.ps1`: rich help HTML through `Get-HelpAsHtml`.
 - `61-Command-Hover-Demo.ps1`: press `Ctrl+1` to load a demo function with local help. Hover over its call in the second region to see its synopsis, press `F1` for the full help view, or press `Ctrl+2` to inspect its station records.
 - `62-Interactive-Input-Demo.ps1`: `Ctrl+1` names a report, `Ctrl+2` asks whether to mark it reviewed, `Ctrl+3` collects masked input, and `Ctrl+4` demonstrates `Get-Credential`. `Ctrl+5` asks for typed parameters, `Ctrl+6` demonstrates a default and an optional field, `Ctrl+7` collects a mandatory credential beside a report count, and `Ctrl+8` accepts ordered arrays of stops and readings. Use made-up text for the masked examples; none sign in or print passwords.

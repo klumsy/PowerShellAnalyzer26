@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Globalization;
+using System.Numerics;
 using System.Management.Automation;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -20,12 +21,12 @@ public sealed class ChartProjectionService : IChartProjectionService
             return Empty();
         }
 
-        if (TryBuildScatterProjection(samples, out var scatterProjection))
+        var rows = CaptureRows(samples);
+        if (TryBuildScatterProjection(rows, out var scatterProjection))
         {
             return scatterProjection;
         }
-
-        if (TryBuildSeriesProjection(samples, out var seriesProjection))
+        if (TryBuildSeriesProjection(rows, out var seriesProjection))
         {
             return seriesProjection;
         }
@@ -47,7 +48,8 @@ public sealed class ChartProjectionService : IChartProjectionService
             0,
             0,
             0,
-            false);
+            false,
+            []);
 
     private static bool TryBuildScalarProjection(
         IReadOnlyList<object?> values,
@@ -75,53 +77,18 @@ public sealed class ChartProjectionService : IChartProjectionService
             return false;
         }
 
-        projection = CreateProjection(
-            "Result Chart",
-            [new ChartSeriesProjection("Value", points)],
-            [ChartKind.Column, ChartKind.Line, ChartKind.Area, ChartKind.Pie, ChartKind.Donut, ChartKind.Scatter],
-            usesScatterCoordinates: false);
+        ChartSeriesProjection[] series = [new("Value", points)];
+        projection = CreateProjection("Result Chart", series, CategoricalKinds(series), usesScatterCoordinates: false);
         return true;
     }
 
     private static bool TryBuildScatterProjection(
-        IReadOnlyList<object?> values,
+        IReadOnlyList<NumericRow> rows,
         out ChartProjection projection)
     {
-        var points = new List<ChartPointProjection>();
-
-        foreach (var value in values)
-        {
-            var properties = GetProperties(value);
-            if (properties.Count == 0)
-            {
-                continue;
-            }
-
-            var numericProperties = properties
-                .Where(static property => TryConvertNumber(property.Value, out _))
-                .Take(2)
-                .ToArray();
-
-            if (numericProperties.Length != 2)
-            {
-                projection = Empty();
-                return false;
-            }
-
-            _ = TryConvertNumber(numericProperties[0].Value, out var x);
-            _ = TryConvertNumber(numericProperties[1].Value, out var y);
-            var label = TryGetString(properties, "Name")
-                ?? TryGetString(properties, "Label")
-                ?? $"Item {points.Count + 1}";
-
-            points.Add(new ChartPointProjection(
-                label,
-                x,
-                y,
-                y.ToString("0.###", CultureInfo.InvariantCulture)));
-        }
-
-        if (points.Count < 2)
+        // Two measured properties are normally two series, not implicit X/Y.
+        if (rows.Count == 0 || rows.Any(row => row.Values.Count != 2 ||
+            !row.Values.ContainsKey("X") || !row.Values.ContainsKey("Y")))
         {
             projection = Empty();
             return false;
@@ -129,18 +96,15 @@ public sealed class ChartProjectionService : IChartProjectionService
 
         projection = CreateProjection(
             "Scatter Chart",
-            [new ChartSeriesProjection("Values", points)],
+            [new ChartSeriesProjection("Y", rows.Select(row => CreatePoint(row.Label, row.Values["X"], row.Values["Y"])).ToArray())],
             [ChartKind.Scatter, ChartKind.Line],
             usesScatterCoordinates: true);
         return true;
     }
 
-    private static bool TryBuildSeriesProjection(
-        IReadOnlyList<object?> values,
-        out ChartProjection projection)
+    private static IReadOnlyList<NumericRow> CaptureRows(IReadOnlyList<object?> values)
     {
-        var rows = new List<(string Label, Dictionary<string, double> Values)>();
-        var numericKeys = new List<string>();
+        var rows = new List<NumericRow>();
 
         foreach (var value in values)
         {
@@ -155,16 +119,7 @@ public sealed class ChartProjectionService : IChartProjectionService
             {
                 if (TryConvertNumber(property.Value, out var numeric))
                 {
-                    if (ShouldSkipNumericProperty(property.Key, numericValues.Count == 0))
-                    {
-                        continue;
-                    }
-
                     numericValues[property.Key] = numeric;
-                    if (!numericKeys.Contains(property.Key, StringComparer.OrdinalIgnoreCase))
-                    {
-                        numericKeys.Add(property.Key);
-                    }
                 }
             }
 
@@ -172,24 +127,32 @@ public sealed class ChartProjectionService : IChartProjectionService
             {
                 continue;
             }
+            // Identifiers do not become measurements merely because they were emitted first.
+            if (numericValues.Count > 1) numericValues.Remove("Id");
 
             var label = TryGetString(properties, "Name")
                 ?? TryGetString(properties, "Label")
                 ?? TryGetString(properties, "Category")
                 ?? TryGetString(properties, "ProcessName")
+                ?? properties.Values.OfType<string>().FirstOrDefault(text => !string.IsNullOrWhiteSpace(text))
                 ?? $"Item {rows.Count + 1}";
 
-            rows.Add((label, numericValues));
+            rows.Add(new(label, numericValues));
         }
+        return rows;
+    }
 
-        if (rows.Count == 0 || numericKeys.Count == 0)
+    private static bool TryBuildSeriesProjection(IReadOnlyList<NumericRow> rows, out ChartProjection projection)
+    {
+        if (rows.Count == 0)
         {
             projection = Empty();
             return false;
         }
 
         var series = new List<ChartSeriesProjection>();
-        foreach (var key in numericKeys.Take(4))
+        var numericKeys = rows.SelectMany(row => row.Values.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Take(4);
+        foreach (var key in numericKeys)
         {
             var points = new List<ChartPointProjection>();
             for (var i = 0; i < rows.Count; i++)
@@ -199,11 +162,7 @@ public sealed class ChartProjectionService : IChartProjectionService
                     continue;
                 }
 
-                points.Add(new ChartPointProjection(
-                    rows[i].Label,
-                    i + 1,
-                    numeric,
-                    numeric.ToString("0.###", CultureInfo.InvariantCulture)));
+                points.Add(CreatePoint(rows[i].Label, i + 1, numeric));
             }
 
             if (points.Count > 0)
@@ -212,29 +171,33 @@ public sealed class ChartProjectionService : IChartProjectionService
             }
         }
 
-        if (series.Count == 0)
-        {
-            projection = Empty();
-            return false;
-        }
-
         projection = CreateProjection(
             "Result Chart",
             series,
-            [ChartKind.Column, ChartKind.Line, ChartKind.Area, ChartKind.Pie, ChartKind.Donut],
+            CategoricalKinds(series),
             usesScatterCoordinates: false);
         return true;
     }
 
-    private static bool ShouldSkipNumericProperty(string propertyName, bool isFirstNumericCandidate)
+    private static IReadOnlyList<ChartKind> CategoricalKinds(IReadOnlyList<ChartSeriesProjection> series)
     {
-        if (propertyName.Equals("Id", StringComparison.OrdinalIgnoreCase) && !isFirstNumericCandidate)
+        var kinds = new List<ChartKind> { ChartKind.Column, ChartKind.Bar };
+        if (series.Count > 1)
         {
-            return true;
+            kinds.AddRange([ChartKind.StackedColumn, ChartKind.StackedBar]);
         }
-
-        return false;
+        kinds.AddRange([ChartKind.Line, ChartKind.Area, ChartKind.Scatter]);
+        if (series is [var single] && single.Points.All(point => point.Y >= 0) && single.Points.Any(point => point.Y > 0))
+        {
+            kinds.AddRange([ChartKind.Pie, ChartKind.Donut]);
+        }
+        return kinds;
     }
+
+    private static ChartPointProjection CreatePoint(string label, double x, double y) =>
+        new(label, x, y, y.ToString("0.###", CultureInfo.InvariantCulture));
+
+    private sealed record NumericRow(string Label, Dictionary<string, double> Values);
 
     private static ChartProjection CreateProjection(
         string title,
@@ -242,12 +205,19 @@ public sealed class ChartProjectionService : IChartProjectionService
         IReadOnlyList<ChartKind> supportedKinds,
         bool usesScatterCoordinates)
     {
-        var allValues = series.SelectMany(static item => item.Points).Select(static point => point.Y).ToArray();
+        var points = series.SelectMany(static item => item.Points).ToArray();
+        var allValues = points.Select(static point => point.Y).ToArray();
         var total = allValues.Sum();
         var maximum = allValues.Length == 0 ? 0 : allValues.Max();
         var minimum = allValues.Length == 0 ? 0 : allValues.Min();
         var average = allValues.Length == 0 ? 0 : total / allValues.Length;
 
+        string[] labels = usesScatterCoordinates || points.Length == 0 ? [] : new string[(int)points.Max(point => point.X)];
+        Array.Fill(labels, string.Empty);
+        if (!usesScatterCoordinates)
+        {
+            foreach (var point in points) labels[(int)point.X - 1] = point.Label;
+        }
         return new ChartProjection(
             title,
             series,
@@ -256,7 +226,8 @@ public sealed class ChartProjectionService : IChartProjectionService
             average,
             minimum,
             maximum,
-            usesScatterCoordinates);
+            usesScatterCoordinates,
+            labels);
     }
 
     private static Dictionary<string, object?> GetProperties(object? value)
@@ -312,8 +283,7 @@ public sealed class ChartProjectionService : IChartProjectionService
             : null;
     }
 
-    private static string? GetLabel(object? value) => SensitiveOutputDisplay.GetMarker(value) ??
-        (value is PSObject { BaseObject: PSCustomObject } ? PassiveLabels.DescribePassiveIdentity(value) : value?.ToString());
+    private static string? GetLabel(object? value) => value is null ? null : PassiveLabels.DescribePassiveIdentity(value);
 
     private static bool TryConvertNumber(object? value, out double numericValue)
     {
@@ -323,7 +293,7 @@ public sealed class ChartProjectionService : IChartProjectionService
             return false;
         }
 
-        switch (value)
+        switch (value is PSObject wrapper ? wrapper.BaseObject : value)
         {
             case byte byteValue:
                 numericValue = byteValue;
@@ -351,26 +321,19 @@ public sealed class ChartProjectionService : IChartProjectionService
                 return true;
             case float floatValue:
                 numericValue = floatValue;
-                return true;
+                return float.IsFinite(floatValue);
             case double doubleValue:
                 numericValue = doubleValue;
-                return true;
+                return double.IsFinite(doubleValue);
             case decimal decimalValue:
                 numericValue = (double)decimalValue;
                 return true;
-            case null:
-            case bool:
-            case char:
-            case string:
-            case DateTime:
-            case DateTimeOffset:
-            case TimeSpan:
-            case Guid:
-            case Enum:
+            case BigInteger integer:
+                numericValue = (double)integer;
+                return double.IsFinite(numericValue);
+            default:
                 numericValue = 0;
                 return false;
-            default:
-                return double.TryParse(value.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out numericValue);
         }
     }
 

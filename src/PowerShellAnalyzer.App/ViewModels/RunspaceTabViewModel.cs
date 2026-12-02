@@ -30,7 +30,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         _name = name;
         WorkspaceSlot = workspaceSlot ?? name;
         Session = session;
-        ChartBars.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasChartData));
         HtmlBlocks.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHtmlBlocks));
         InspectorTargets.CollectionChanged += OnInspectorTargetsChanged;
         WatchEntries.CollectionChanged += OnWatchEntriesChanged;
@@ -43,12 +42,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ResultGroupingOptions.Add(NoResultGrouping);
         ResultGroupingOptions.Add(TypeResultGrouping);
         ResultSortColumns.Add("Type");
-        ChartTypeOptions.Add(nameof(ChartDisplayKind.Column));
-        ChartTypeOptions.Add(nameof(ChartDisplayKind.Line));
-        ChartTypeOptions.Add(nameof(ChartDisplayKind.Area));
-        ChartTypeOptions.Add(nameof(ChartDisplayKind.Pie));
-        ChartTypeOptions.Add(nameof(ChartDisplayKind.Donut));
-        ChartTypeOptions.Add(nameof(ChartDisplayKind.Scatter));
     }
 
     internal IPowerShellSession Session { get; }
@@ -290,7 +283,16 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<string> ResultSortColumns { get; } = [];
 
-    public ObservableCollection<ChartBarPoint> ChartBars { get; } = [];
+    private IReadOnlyList<ChartDataRow> _chartDataRows = [];
+
+    public IReadOnlyList<ChartDataRow> ChartDataRows
+    {
+        get => _chartDataRows;
+        set
+        {
+            if (SetProperty(ref _chartDataRows, value)) OnPropertyChanged(nameof(HasChartData));
+        }
+    }
 
     public ObservableCollection<HtmlBlockViewModel> HtmlBlocks { get; } = [];
 
@@ -904,7 +906,20 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _chartMaximum, value);
     }
 
-    public ObservableCollection<string> ChartTypeOptions { get; } = [];
+    private IReadOnlyList<string> _chartTypeOptions = [];
+
+    public IReadOnlyList<string> ChartTypeOptions => _chartTypeOptions;
+
+    public void UpdateChartTypeOptions(IReadOnlyList<string> options)
+    {
+        if (options.Count == 0 || _chartTypeOptions.SequenceEqual(options)) return;
+
+        var selected = SelectedChartType;
+        _chartTypeOptions = options;
+        OnPropertyChanged(nameof(ChartTypeOptions));
+        SelectedChartType = options.Contains(selected, StringComparer.Ordinal) ? selected : options[0];
+        OnPropertyChanged(nameof(SelectedChartType));
+    }
 
     private string _selectedChartType = nameof(ChartDisplayKind.Column);
 
@@ -913,10 +928,12 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         get => _selectedChartType;
         set
         {
-            if (SetProperty(ref _selectedChartType, value))
+            if (_chartTypeOptions.Contains(value, StringComparer.Ordinal) && SetProperty(ref _selectedChartType, value))
             {
                 OnPropertyChanged(nameof(IsPieChartSelected));
                 OnPropertyChanged(nameof(IsCartesianChartSelected));
+                OnPropertyChanged(nameof(IsVerticalChartSelected));
+                OnPropertyChanged(nameof(IsHorizontalChartSelected));
                 ChartTypeChanged?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -936,6 +953,14 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         get => _chartCartesianSeries;
         set => SetProperty(ref _chartCartesianSeries, value);
+    }
+
+    private IEnumerable<ISeries> _chartHorizontalSeries = Array.Empty<ISeries>();
+
+    public IEnumerable<ISeries> ChartHorizontalSeries
+    {
+        get => _chartHorizontalSeries;
+        set => SetProperty(ref _chartHorizontalSeries, value);
     }
 
     private IEnumerable<ISeries> _chartPieSeries = Array.Empty<ISeries>();
@@ -962,11 +987,30 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _chartYAxes, value);
     }
 
+    private IEnumerable<ICartesianAxis> _chartHorizontalXAxes = [];
+    private IEnumerable<ICartesianAxis> _chartHorizontalYAxes = [];
+
+    public IEnumerable<ICartesianAxis> ChartHorizontalXAxes
+    {
+        get => _chartHorizontalXAxes;
+        set => SetProperty(ref _chartHorizontalXAxes, value);
+    }
+
+    public IEnumerable<ICartesianAxis> ChartHorizontalYAxes
+    {
+        get => _chartHorizontalYAxes;
+        set => SetProperty(ref _chartHorizontalYAxes, value);
+    }
+
     public bool IsPieChartSelected =>
         string.Equals(SelectedChartType, nameof(ChartDisplayKind.Pie), StringComparison.Ordinal)
         || string.Equals(SelectedChartType, nameof(ChartDisplayKind.Donut), StringComparison.Ordinal);
 
     public bool IsCartesianChartSelected => !IsPieChartSelected;
+
+    public bool IsHorizontalChartSelected => SelectedChartType is nameof(ChartDisplayKind.Bar) or nameof(ChartDisplayKind.StackedBar);
+
+    public bool IsVerticalChartSelected => IsCartesianChartSelected && !IsHorizontalChartSelected;
 
     internal ChartProjection? CurrentChartProjection { get; set; }
 
@@ -974,7 +1018,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public event EventHandler? ChartTypeChanged;
 
-    public bool HasChartData => ChartBars.Count > 0;
+    public bool HasChartData => ChartDataRows.Count > 0;
 
     private bool _isBusy;
     internal long ExecutionRevision { get; private set; }
@@ -1511,13 +1555,16 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public void ClearChart()
     {
-        ChartBars.Clear();
+        ChartDataRows = [];
         CurrentChartProjection = null;
         ChartSeries = Array.Empty<ISeries>();
         ChartCartesianSeries = Array.Empty<ISeries>();
+        ChartHorizontalSeries = Array.Empty<ISeries>();
         ChartPieSeries = Array.Empty<ISeries>();
         ChartXAxes = Array.Empty<ICartesianAxis>();
         ChartYAxes = Array.Empty<ICartesianAxis>();
+        ChartHorizontalXAxes = [];
+        ChartHorizontalYAxes = [];
         ChartTitle = "Result Chart";
         ChartMaximum = 1;
         ChartPointCount = 0;
@@ -1526,7 +1573,6 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         ChartMinimum = 0;
         ChartSummaryText = ChartEmptySummary;
         ChartExportStatus = "Export chart data to CSV.";
-        SelectedChartType = nameof(ChartDisplayKind.Column);
     }
 
     public void SelectTranscriptBlock(ConsoleTranscriptBlockViewModel? block)

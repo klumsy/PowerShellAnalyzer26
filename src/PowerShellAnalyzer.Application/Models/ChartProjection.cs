@@ -8,7 +8,8 @@ public sealed record ChartProjection(
     double Average,
     double Minimum,
     double Maximum,
-    bool UsesScatterCoordinates)
+    bool UsesScatterCoordinates,
+    IReadOnlyList<string> CategoryLabels)
 {
     public bool HasData => Series.Count > 0;
 }

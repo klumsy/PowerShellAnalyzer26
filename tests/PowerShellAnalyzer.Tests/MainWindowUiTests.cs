@@ -244,13 +244,13 @@ public sealed class MainWindowUiTests
 
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count >= 2 &&
-            runspace.VisibleResultRows.Count >= 2 && runspace.ChartBars.Count >= 2);
+            runspace.VisibleResultRows.Count >= 2 && runspace.ChartDataRows.Count >= 2);
 
         Assert.Contains("alpha", runspace.ConsoleTranscript, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Name", runspace.VisibleResultColumns);
         Assert.Contains("Count", runspace.VisibleResultColumns);
         Assert.True(runspace.VisibleResultRows.Count >= 2);
-        Assert.Equal(2, runspace.ChartBars.Count);
+        Assert.Equal(2, runspace.ChartDataRows.Count);
         Assert.Equal(10d, runspace.ChartTotal);
         Assert.Equal(5d, runspace.ChartAverage);
         Assert.NotEmpty(runspace.ChartSeries);
@@ -1169,7 +1169,7 @@ public sealed class MainWindowUiTests
             } | Out-PSAchart
             """;
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspaceTwo.IsBusy && runspaceTwo.ChartBars.Count == 3);
+        await UiTestHost.WaitForAsync(() => !runspaceTwo.IsBusy && runspaceTwo.ChartDataRows.Count == 3);
         await Dispatcher.UIThread.InvokeAsync(() => tabs.SelectedIndex = (int)RunspaceWorkspaceTab.Chart);
         await UiTestHost.WaitForAsync(() => runspaceTwo.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart);
 
@@ -1183,7 +1183,7 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() =>
             ReferenceEquals(shell.ViewModel.SelectedRunspace, runspaceTwo) &&
             tabs.SelectedIndex == (int)RunspaceWorkspaceTab.Chart &&
-            runspaceTwo.ChartBars.Count == 3);
+            runspaceTwo.ChartDataRows.Count == 3);
     }
 
     [AvaloniaFact]

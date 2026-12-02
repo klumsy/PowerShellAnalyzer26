@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Selection;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform;
@@ -17,6 +18,13 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView : UserControl
 {
+    public static IValueConverter ChartTypeLabel { get; } = new FuncValueConverter<string, string>(kind => kind switch
+    {
+        nameof(ChartKind.StackedColumn) => "Stacked column",
+        nameof(ChartKind.StackedBar) => "Stacked bar",
+        _ => kind ?? string.Empty
+    });
+
     private MainWindowViewModel? _viewModel;
     private RunspaceTabViewModel? _trackedRunspace;
     private HierarchicalTreeDataGridSource<ProviderItemViewModel>? _trackedProviderSource;

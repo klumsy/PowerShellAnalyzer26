@@ -7,5 +7,8 @@ public enum ChartKind
     Area,
     Pie,
     Donut,
-    Scatter
+    Scatter,
+    Bar,
+    StackedColumn,
+    StackedBar
 }
