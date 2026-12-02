@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
         xmlns:views="using:PowerShellAnalyzer.App.Views"
         x:Class="PowerShellAnalyzer.App.Views.DebuggerStopHistoryWindow"
         x:DataType="vm:DebuggerStopHistoryViewModel"
@@ -24,6 +25,11 @@
     <Style Selector="ListBoxItem">
       <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
       <Setter Property="Padding" Value="7,4"/>
+    </Style>
+    <Style Selector="TreeView.history-members TreeViewItem">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="4,0"/>
+      <Setter Property="MinHeight" Value="22"/>
     </Style>
     <Style Selector="DataGridColumnHeader">
       <Setter Property="Padding" Value="7,0"/>
@@ -133,11 +139,19 @@
         </Border>
         <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding ShowLocals}">
           <Grid RowDefinitions="Auto,*">
-            <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="5">
-              <TextBlock Text="{Binding LocalsTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-              <TextBlock Grid.Column="1" Text="{Binding SelectedFrame.LocalsNotice}" Classes="history-meta"/>
+            <Grid ColumnDefinitions="*,Auto,Auto" Margin="8,4" ColumnSpacing="6">
+              <TextBlock Text="{Binding LocalsHeading}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                         ToolTip.Tip="{Binding LocalsHeading}" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="1" Text="{Binding LocalsDetail}" Classes="history-meta" VerticalAlignment="Center" MaxWidth="140"
+                         ToolTip.Tip="{Binding LocalsDetail}"/>
+              <Button Grid.Column="2" x:Name="StopHistoryViewMembers" Classes="workbench toolbar" Content="View Members"
+                      IsVisible="{Binding OfferViewMembers}" IsEnabled="{Binding CanViewMembers}" Click="OnViewMembersClick"
+                      ToolTip.Tip="Open the recorded local's stored members (Enter)"/>
+              <Button Grid.Column="2" x:Name="StopHistoryBackToLocals" Classes="workbench toolbar" Content="Back to Locals"
+                      IsVisible="{Binding ShowMembers}" Click="OnBackToLocalsClick" ToolTip.Tip="Return to the recorded locals (Esc)"/>
             </Grid>
             <DataGrid Grid.Row="1" x:Name="StopHistoryLocals" ItemsSource="{Binding SelectedFrame.Locals}" Classes="compact-grid"
+                      SelectedItem="{Binding SelectedLocal, Mode=TwoWay}" IsVisible="{Binding !ShowMembers}"
                       IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
                       SelectionMode="Single" ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Recorded frame locals">
               <DataGrid.Columns>
@@ -155,6 +169,23 @@
                 <DataGridTextColumn x:DataType="vm:DebuggerStopArchive+RecordedLocal" Header="Change" Width="101" Binding="{Binding Change}"/>
               </DataGrid.Columns>
             </DataGrid>
+            <TreeView Grid.Row="1" x:Name="StopHistoryMembers" Classes="history-members" IsVisible="{Binding ShowMembers}"
+                      ItemsSource="{Binding ViewedStructure.Members}" Background="#0E1722"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      AutomationProperties.Name="Recorded local members"
+                      AutomationProperties.HelpText="Expand stored members with Right. Ctrl or Command+C copies the selected value. Nothing is read from the live runspace.">
+              <TreeView.ItemTemplate>
+                <TreeDataTemplate x:DataType="models:DebugCapturedLocalMember" ItemsSource="{Binding Children}">
+                  <Grid ColumnDefinitions="1*,1.5*" ColumnSpacing="8">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Name}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Value}" Classes="history-meta" ToolTip.Tip="{Binding ValueDetails}"/>
+                  </Grid>
+                </TreeDataTemplate>
+              </TreeView.ItemTemplate>
+            </TreeView>
+            <TextBlock Grid.Row="1" Text="No members recorded." IsVisible="{Binding HasNoMembers}"
+                       Classes="history-meta" Margin="8,5" IsHitTestVisible="False"/>
           </Grid>
         </Border>
         <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding ShowComparison}">

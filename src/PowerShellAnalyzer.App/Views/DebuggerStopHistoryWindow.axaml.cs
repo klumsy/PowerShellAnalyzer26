@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -30,6 +32,12 @@ public partial class DebuggerStopHistoryWindow : Window
             if (_history?.ShowBreakpointHits == true) StopHistoryBreakpointHits.Focus(NavigationMethod.Tab);
             else FocusSelectedStop();
         }, DispatcherPriority.Loaded);
+        StopHistoryLocals.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None })
+                e.Handled = TryOpenRecordedMembers();
+        }, RoutingStrategies.Tunnel);
+        StopHistoryMembers.AddHandler(KeyDownEvent, CopyRecordedMember, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None })
@@ -37,10 +45,54 @@ public partial class DebuggerStopHistoryWindow : Window
                 e.Handled = true;
                 if (StopHistoryFramePicker.IsDropDownOpen)
                     StopHistoryFramePicker.IsDropDownOpen = false;
-                else
+                else if (!TryCloseRecordedMembers())
                     Close();
             }
         }, RoutingStrategies.Tunnel);
+    }
+
+    private void OnViewMembersClick(object? sender, RoutedEventArgs e) => TryOpenRecordedMembers();
+    private void OnBackToLocalsClick(object? sender, RoutedEventArgs e) => TryCloseRecordedMembers();
+
+    private bool TryOpenRecordedMembers()
+    {
+        if (_history is not { } history || !history.OpenMembers()) return false;
+        var structure = history.ViewedStructure;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsVisible || !ReferenceEquals(_history, history) || !ReferenceEquals(history.ViewedStructure, structure)) return;
+            if (structure?.Members.FirstOrDefault() is { } first)
+            {
+                StopHistoryMembers.SelectedItem = first;
+                (StopHistoryMembers.ContainerFromIndex(0) ?? StopHistoryMembers).Focus(NavigationMethod.Tab);
+            }
+            else StopHistoryBackToLocals.Focus(NavigationMethod.Tab);
+        }, DispatcherPriority.Loaded);
+        return true;
+    }
+
+    private bool TryCloseRecordedMembers()
+    {
+        if (_history is not { } history || !history.CloseMembers()) return false;
+        var frame = history.SelectedFrame;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsVisible && ReferenceEquals(_history, history) && ReferenceEquals(history.SelectedFrame, frame) &&
+                history.ShowLocals && !history.ShowMembers)
+                StopHistoryLocals.Focus(NavigationMethod.Tab);
+        }, DispatcherPriority.Loaded);
+        return true;
+    }
+
+    private async void CopyRecordedMember(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
+            _history?.ShowMembers != true || !StopHistoryMembers.IsKeyboardFocusWithin ||
+            StopHistoryMembers.SelectedItem is not DebugCapturedLocalMember member || Clipboard is not { } clipboard)
+            return;
+
+        e.Handled = true;
+        await clipboard.SetTextAsync(member.Value);
     }
 
     private void BindHistory(DebuggerStopHistoryViewModel? history)

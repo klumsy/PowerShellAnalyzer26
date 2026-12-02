@@ -10,6 +10,9 @@ public sealed class DebuggerStopArchive
     internal const int FrameLimit = 12;
     internal const int CallerLocalLimit = 24;
     internal const int BreakpointHitLimit = 16;
+    internal const int MemberLimitPerStop = 384;
+    internal const int MemberLimitPerLocal = 48;
+    private const int MemberDepthLimit = 4;
     private const int TextLimit = 512;
     private readonly Queue<RecordedStop> _stops = new();
     private long _number;
@@ -45,6 +48,7 @@ public sealed class DebuggerStopArchive
         var location = DebuggerSourceLocation.FromStop(stop)?.DisplayText ?? "Source unavailable";
         var executionText = verifiedStop ? execution?.DataTips?.SourceText : null;
         Dictionary<string, string?>? fingerprints = null;
+        var memberBudget = MemberLimitPerStop;
         var executionExcerpt = OwnedSourceExcerpt.FromCapture(executionText, stop.Line, false, stop.Column);
         var primary = ProjectFrame(stop.ActiveFrameIndex, true, execution?.FunctionName ?? stop.FunctionName, location,
             executionExcerpt, stop.Locals.Select(ProjectLocal), stop.Locals.Count, verifiedStop) with
@@ -86,6 +90,14 @@ public sealed class DebuggerStopArchive
                 fingerprints[text] = fingerprint = RuntimeErrorSource.Fingerprint(text);
             return fingerprint is not null ? new(path, excerpt.MarkedLine, column, fingerprint) : null;
         }
+
+        RecordedLocal ProjectLocal(DebugVariableInfo local) =>
+            new(local.Name, local.TypeName, local.CapturedStructure?.Summary ?? local.DisplayValue,
+                local.Change is { } change ? change.IsNew ? "New" : "Changed" : null, local.Change?.PreviousDisplayValue)
+            {
+                HasComparableValue = !local.IsTypeOnly && !local.IsSummary && local.CapturedStructure is null,
+                Structure = CaptureMembers(local.CapturedStructure, ref memberBudget)
+            };
     }
 
     private static RecordedBreakpointHit ProjectBreakpointHit(BreakpointInfo point)
@@ -115,10 +127,40 @@ public sealed class DebuggerStopArchive
     private static string FormatLocation(string path, int line, int column) => line <= 0 ? path
         : column > 0 ? $"{path}:{line}:{column}" : $"{path}:{line}";
 
-    private static RecordedLocal ProjectLocal(DebugVariableInfo local) =>
-        new(local.Name, local.TypeName, local.DisplayValue,
-            local.Change is { } change ? change.IsNew ? "New" : "Changed" : null, local.Change?.PreviousDisplayValue)
-        { HasComparableValue = !local.IsTypeOnly && !local.IsSummary };
+    private static DebugCapturedLocalStructure? CaptureMembers(DebugCapturedLocalStructure? source, ref int stopBudget)
+    {
+        if (source is null || stopBudget == 0) return null;
+        var localBudget = Math.Min(stopBudget, MemberLimitPerLocal);
+        var remaining = localBudget;
+        var complete = source.IsShapeComplete;
+        var members = Copy(source.Members, 1);
+        stopBudget -= localBudget - remaining;
+        return new(Bound(source.Summary), members) { IsShapeComplete = complete };
+
+        IReadOnlyList<DebugCapturedLocalMember> Copy(IReadOnlyList<DebugCapturedLocalMember> items, int depth)
+        {
+            if (items.Count == 0) return [];
+            if (depth > MemberDepthLimit || remaining == 0)
+            {
+                complete = false;
+                return [];
+            }
+            var copy = new List<DebugCapturedLocalMember>(Math.Min(items.Count, remaining));
+            foreach (var item in items)
+            {
+                if (remaining == 0)
+                {
+                    complete = false;
+                    break;
+                }
+                remaining--;
+                // History owns display data only, never watch expressions or live values.
+                copy.Add(new(Bound(item.Name), Bound(item.Value), item.TypeName is { } type ? Bound(type) : null,
+                    Copy(item.Children, depth + 1)));
+            }
+            return copy.AsReadOnly();
+        }
+    }
 
     internal static RecordedFrame ProjectFrame(int index, bool isExecution, string? function, string location,
         OwnedSourceExcerpt? source, IEnumerable<RecordedLocal> locals, int localCount, bool verified)
@@ -206,6 +248,7 @@ public sealed class DebuggerStopArchive
     {
         internal bool HasCompleteName { get; init; } = true;
         internal bool HasComparableValue { get; init; }
+        internal DebugCapturedLocalStructure? Structure { get; init; }
         public string Details => Previous is null ? $"{Type}\n{Value}" : $"{Type}\n{Value}\nPrevious: {Previous}";
     }
 }

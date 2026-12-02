@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -18,6 +19,15 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkbenchStopHistoryUiTests
 {
+    internal const string StructuredScript = """
+        $inventory = [pscustomobject]@{ Station = 'North Relay'; Signals = [ordered]@{ Samples = @(11, 22) } }
+        Add-Member -InputObject $inventory -MemberType ScriptProperty -Name Deferred -Value { $global:psaHistoryGetterRan = $true; 'forbidden' }
+        $first = 'first stop'
+        $inventory.Signals['Samples'][0] = 99
+        $second = 'later stop'
+        $inventory.Signals['Samples'][0]
+        """;
+
     internal const string NestedScript = """
         function Get-LinkReading {
             $reading = 90
@@ -33,6 +43,142 @@ public sealed class WorkbenchStopHistoryUiTests
         }
         Invoke-RelaySurvey
         """;
+
+    [AvaloniaFact]
+    public async Task OpensOldStructuredValuesAfterALiveMutationWithoutChangingTheRunningStop()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(files.CallerPath, StructuredScript, token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(files.CallerPath, 3, cancellationToken: token));
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(files.CallerPath, 5, cancellationToken: token));
+        await vm.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.CurrentDebuggerStop?.Line == 3);
+        await vm.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.CurrentDebuggerStop?.Line == 5);
+        var live = runspace.CurrentDebuggerStop;
+        var frame = runspace.SelectedCallStackFrame;
+        var draft = runspace.CommandText = "'untouched'";
+        var output = runspace.TranscriptBlocks.ToArray();
+
+        var pending = shell.Window.ShowDebuggerStopHistoryAsync();
+        var history = Assert.Single(shell.Window.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+        history.Width = history.MinWidth;
+        var model = Assert.IsType<DebuggerStopHistoryViewModel>(history.DataContext);
+        var newest = model.Stops[0];
+        model.SelectedStop = model.Stops[1];
+        var tree = await OpenInventoryMembersAsync(history, useKeyboard: true);
+        Assert.Contains(tree.Items.Cast<DebugCapturedLocalMember>(), member => member.Name == "Deferred" && member.Value == "Not read");
+        Assert.Equal("11", await SelectSampleAsync(history, tree));
+        history.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
+        Assert.Equal("11", await history.Clipboard!.TryGetTextAsync());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(history, "debugger-stop-history-recorded-members-600.png", shell.ContentRoot)));
+        history.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        var grid = history.FindControl<DataGrid>("StopHistoryLocals")!;
+        await UiTestHost.WaitForAsync(() => !model.ShowMembers && grid.IsKeyboardFocusWithin);
+        Assert.Equal("inventory", model.SelectedLocal?.Name);
+        Assert.True(history.IsVisible);
+
+        model.SelectedStop = newest;
+        tree = await OpenInventoryMembersAsync(history, useKeyboard: false);
+        Assert.Equal("99", await SelectSampleAsync(history, tree));
+        model.SelectedStop = model.Stops[1];
+        Assert.False(model.ShowMembers);
+        Assert.Null(model.SelectedLocal);
+        Assert.Same(live, runspace.CurrentDebuggerStop);
+        Assert.Same(frame, runspace.SelectedCallStackFrame);
+        Assert.Equal(draft, runspace.CommandText);
+        Assert.Equal(output, runspace.TranscriptBlocks.ToArray());
+        history.Close();
+        await pending;
+        await vm.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        var witness = await runspace.Session.ExecuteAsync(new ExecutionRequest("[bool]$global:psaHistoryGetterRan"), token);
+        await foreach (var evt in witness.ReadAllAsync(token))
+            if (evt is ExecutionCompletedEvent completion)
+                Assert.False(Assert.IsType<bool>(Assert.Single(completion.Summary.OutputObjects)));
+    }
+
+    internal static async Task<TreeView> OpenInventoryMembersAsync(DebuggerStopHistoryWindow history, bool useKeyboard)
+    {
+        var model = Assert.IsType<DebuggerStopHistoryViewModel>(history.DataContext);
+        var grid = history.FindControl<DataGrid>("StopHistoryLocals")!;
+        var open = history.FindControl<Button>("StopHistoryViewMembers")!;
+        var tree = history.FindControl<TreeView>("StopHistoryMembers")!;
+        var local = Assert.Single(model.SelectedFrame!.Locals, row => row.Name == "inventory");
+        model.SelectedLocal = local;
+        grid.ScrollIntoView(local, column: null);
+        await UiTestHost.WaitForAsync(() => open.IsEffectivelyEnabled && open.Bounds.Width > 0 && grid.IsEffectivelyVisible &&
+            grid.GetVisualDescendants().OfType<DataGridRow>().Any(row => ReferenceEquals(row.DataContext, local) && row.Bounds.Height > 0));
+        if (useKeyboard)
+        {
+            Click(history, grid.GetVisualDescendants().OfType<DataGridRow>().Single(row => ReferenceEquals(row.DataContext, local)));
+            history.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        }
+        else Click(history, open);
+        await UiTestHost.WaitForAsync(() => tree.IsEffectivelyVisible && tree.IsKeyboardFocusWithin);
+        return tree;
+    }
+
+    internal static async Task<string> SelectSampleAsync(DebuggerStopHistoryWindow history, TreeView tree)
+    {
+        var signals = Assert.Single(tree.Items.Cast<DebugCapturedLocalMember>(), row => row.Name == "Signals");
+        await ExpandAsync(signals);
+        var series = Assert.Single(signals.Children, row => row.Name == "['Samples']");
+        await ExpandAsync(series);
+        var first = Assert.Single(series.Children, row => row.Name == "[0]");
+        var item = await ContainerAsync(first);
+        Click(history, item);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(tree.SelectedItem, first));
+        return first.Value;
+
+        async Task ExpandAsync(DebugCapturedLocalMember member)
+        {
+            var item = await ContainerAsync(member);
+            Click(history, item);
+            history.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+            await UiTestHost.WaitForAsync(() => item.IsExpanded);
+        }
+
+        async Task<TreeViewItem> ContainerAsync(DebugCapturedLocalMember member)
+        {
+            TreeViewItem? result = null;
+            await UiTestHost.WaitForAsync(() => (result = tree.GetVisualDescendants().OfType<TreeViewItem>()
+                .FirstOrDefault(item => ReferenceEquals(member, item.DataContext))) is { IsEffectivelyVisible: true, Bounds.Height: > 0 });
+            return result!;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EmptyStructuredCaptureCanBeReviewedAndClosedWithTheKeyboard()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var frame = DebuggerStopArchive.ProjectFrame(0, true, "Test", "", null,
+            [new("settings", "Hashtable", "0 entries", null, null) { Structure = new("0 entries", []) }], 1, true);
+        var archive = new DebuggerStopArchive();
+        Assert.True(archive.Record(new(1, frame, [frame], 0), "Breakpoint", DateTimeOffset.UtcNow));
+        var model = new DebuggerStopHistoryViewModel(archive.Capture(), "Test");
+        var history = new DebuggerStopHistoryWindow { DataContext = model };
+        var closed = history.ShowDialog(shell.Window);
+        var grid = history.FindControl<DataGrid>("StopHistoryLocals")!;
+        var back = history.FindControl<Button>("StopHistoryBackToLocals")!;
+        model.SelectedLocal = Assert.Single(frame.Locals);
+        await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && grid.Bounds.Height > 0);
+        Assert.True(grid.Focus());
+        history.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => model.HasNoMembers && back.IsFocused);
+        Assert.Empty(history.FindControl<TreeView>("StopHistoryMembers")!.Items);
+        history.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !model.ShowMembers && grid.IsKeyboardFocusWithin);
+        Assert.True(history.IsVisible);
+        Assert.Same(frame.Locals[0], model.SelectedLocal);
+        history.Close();
+        await closed;
+    }
 
     [AvaloniaFact]
     public async Task ReviewsBothNativeHitsAndKeepsTheirOriginalRulesAfterEditingBreakpoints()

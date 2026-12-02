@@ -6,6 +6,40 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerStopArchiveTests
 {
     [Fact]
+    public void StoresDetachedDisplayMembersWithinPerLocalAndPerStopBudgets()
+    {
+        var children = Enumerable.Range(0, 80).Select(number =>
+            new DebugCapturedLocalMember($"Item {number}", new string('x', 600), "String", [])
+                { WatchSuffix = ".NotRetained" }).ToList();
+        var captured = new DebugCapturedLocalStructure("stored items", children);
+        var locals = Enumerable.Range(0, 20).Select(number =>
+            new DebugVariableInfo($"item{number}", "Hashtable", "type only", new object()) { CapturedStructure = captured }).ToArray();
+        var path = Path.GetFullPath("history.ps1");
+        var execution = new DebugCallStackFrameInfo(0, "Test", path, 1, 1, "", locals) { HasVerifiedLocalScope = true };
+        var caller = execution with { Index = 1 };
+        var stop = new DebugStopInfo(path, 1, 1, "Test", "Test", 0, [], [execution, caller], locals);
+        var recording = DebuggerStopArchive.Project(stop);
+        children.Clear();
+
+        var allLocals = recording.Frames.SelectMany(frame => frame.Locals).ToArray();
+        var shapes = allLocals.Select(local => local.Structure).OfType<DebugCapturedLocalStructure>().ToArray();
+        Assert.Equal(DebuggerStopArchive.MemberLimitPerStop, shapes.Sum(shape => shape.Members.Count));
+        Assert.All(shapes, shape =>
+        {
+            Assert.False(shape.IsShapeComplete);
+            Assert.Equal(DebuggerStopArchive.MemberLimitPerLocal, shape.Members.Count);
+            Assert.All(shape.Members, member =>
+            {
+                Assert.Null(member.WatchSuffix);
+                Assert.Null(member.ComparableField);
+                Assert.Equal(512, member.Value.Length);
+            });
+        });
+        Assert.All(allLocals, local => Assert.False(local.HasComparableValue));
+        Assert.Empty(DebuggerStopArchive.Project(stop with { IsAttachedRunspace = true }).Execution.Locals);
+    }
+
+    [Fact]
     public void SnapshotsBoundedReportedHitsAndDoesNotCarryASelectionToAnUnrelatedStop()
     {
         var points = Enumerable.Range(1, 22).Select(id => new BreakpointInfo(id, "/workspace/Relay.ps1", 0, 0, true)

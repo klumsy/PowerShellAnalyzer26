@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class DebuggerStopHistoryViewModel : ViewModelBase
@@ -5,6 +7,8 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     private DebuggerStopArchive.RecordedStop? _selectedStop;
     private DebuggerStopArchive.RecordedFrame? _selectedFrame;
     private DebuggerStopArchive.RecordedBreakpointHit? _selectedBreakpointHit;
+    private DebuggerStopArchive.RecordedLocal? _selectedLocal;
+    private DebuggerStopArchive.RecordedLocal? _viewedLocal;
     private bool _showBreakpointHits;
     private bool _isNavigating;
     private string _navigationStatus = string.Empty;
@@ -91,6 +95,55 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     public string FrameContext => SelectedFrame is { } frame && SelectedStop is { } stop
         ? $"{frame.Role}  /  {frame.Function}  /  {stop.Reason}" : "";
     public string LocalsTitle => SelectedFrame is { IsExecution: false } ? "Caller-frame locals" : "Execution-frame locals";
+    public string LocalsHeading => _viewedLocal is { } local ? $"${local.Name}" : LocalsTitle;
+    public string LocalsDetail => ViewedStructure is { } structure
+        ? structure.IsShapeComplete ? structure.Summary : "Partial capture"
+        : SelectedFrame?.LocalsNotice ?? "";
+    public bool ShowMembers => _viewedLocal is not null;
+    public bool OfferViewMembers => !ShowMembers && SelectedFrame?.Locals.Any(local => local.Structure is not null) == true;
+    public bool HasNoMembers => ViewedStructure is { Members.Count: 0 };
+    public DebugCapturedLocalStructure? ViewedStructure => _viewedLocal?.Structure;
+    public bool CanViewMembers => ShowLocals && _viewedLocal is null && SelectedLocal?.Structure is not null;
+
+    public DebuggerStopArchive.RecordedLocal? SelectedLocal
+    {
+        get => _selectedLocal;
+        set
+        {
+            if (value is not null && SelectedFrame?.Locals.Any(local => ReferenceEquals(local, value)) != true) return;
+            if (ReferenceEquals(_selectedLocal, value)) return;
+            _selectedLocal = value;
+            OnPropertyChanged(nameof(SelectedLocal));
+            OnPropertyChanged(nameof(CanViewMembers));
+        }
+    }
+
+    internal bool OpenMembers()
+    {
+        if (!CanViewMembers) return false;
+        _viewedLocal = SelectedLocal;
+        NotifyMembers();
+        return true;
+    }
+
+    internal bool CloseMembers()
+    {
+        if (_viewedLocal is null) return false;
+        _viewedLocal = null;
+        NotifyMembers();
+        return true;
+    }
+
+    private void NotifyMembers()
+    {
+        OnPropertyChanged(nameof(ViewedStructure));
+        OnPropertyChanged(nameof(HasNoMembers));
+        OnPropertyChanged(nameof(LocalsHeading));
+        OnPropertyChanged(nameof(LocalsDetail));
+        OnPropertyChanged(nameof(ShowMembers));
+        OnPropertyChanged(nameof(OfferViewMembers));
+        OnPropertyChanged(nameof(CanViewMembers));
+    }
 
     public IReadOnlyList<DebuggerStopArchive.RecordedBreakpointHit> BreakpointHits => SelectedStop?.BreakpointHits ?? [];
     public bool HasBreakpointHits => BreakpointHits.Count > 0;
@@ -203,12 +256,16 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
 
     private void NotifyDetailsMode()
     {
+        if (!ShowLocals) CloseMembers();
         OnPropertyChanged(nameof(ShowLocals));
         OnPropertyChanged(nameof(ShowComparison));
+        OnPropertyChanged(nameof(CanViewMembers));
     }
 
     private void RefreshFrame()
     {
+        CloseMembers();
+        SelectedLocal = null;
         SetNavigationStatus(string.Empty);
         OnPropertyChanged(nameof(SelectedFrame));
         OnPropertyChanged(nameof(HasNoSource));
@@ -216,6 +273,9 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanJumpToSource));
         OnPropertyChanged(nameof(FrameContext));
         OnPropertyChanged(nameof(LocalsTitle));
+        OnPropertyChanged(nameof(LocalsHeading));
+        OnPropertyChanged(nameof(LocalsDetail));
+        OnPropertyChanged(nameof(OfferViewMembers));
         RefreshComparison();
     }
 }

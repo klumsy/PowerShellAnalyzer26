@@ -15,6 +15,39 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task CompletedPrivateDebugCanBrowseStructuredLocalsFromAnEarlierStop()
+    {
+        using var files = new ScriptFile(WorkbenchStopHistoryUiTests.StructuredScript);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        await ToggleLineAsync(vm, 3);
+        var (window, debugger) = OpenOwned(shell.Window);
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SourceExcerpt?.MarkedLine == 3);
+        var oldStop = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.Contains("99", debugger.Output);
+        Assert.Null(debugger.StopId);
+        var draft = debugger.ImmediateDraft = "'not evaluated'";
+
+        var history = await OpenHistoryAsync(window);
+        var recording = Assert.IsType<DebuggerStopHistoryViewModel>(history.DataContext);
+        Assert.Equal(oldStop, recording.SelectedStop?.StopId);
+        var tree = await WorkbenchStopHistoryUiTests.OpenInventoryMembersAsync(history, useKeyboard: false);
+        Assert.Equal("11", await WorkbenchStopHistoryUiTests.SelectSampleAsync(history, tree));
+        Click(history, Button(history, "StopHistoryBackToLocals"));
+        await UiTestHost.WaitForAsync(() => !recording.ShowMembers && history.FindControl<DataGrid>("StopHistoryLocals")!.IsKeyboardFocusWithin);
+        Assert.Equal("inventory", recording.SelectedLocal?.Name);
+        Assert.Null(debugger.StopId);
+        Assert.Equal(draft, debugger.ImmediateDraft);
+        history.Close();
+    }
+
+    [AvaloniaFact]
     public async Task PrivateBreakpointHitsOpensTheExactCapturedStopWithoutEvaluating()
     {
         using var files = new ScriptFile("$reading = 2\nWrite-Output $reading\n");
