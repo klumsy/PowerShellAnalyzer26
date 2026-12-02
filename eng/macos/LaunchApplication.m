@@ -41,7 +41,8 @@ int main(int argc, char **argv)
         NSArray<NSString *> *required = @[
             @"PowerShellAnalyzer.App", @"PowerShellAnalyzer.App.dll", @"PowerShellAnalyzer.App.deps.json",
             @"PowerShellAnalyzer.App.runtimeconfig.json", @"Avalonia.Base.dll",
-            @"libhostfxr.dylib", @"libhostpolicy.dylib", @"libcoreclr.dylib", @"System.Private.CoreLib.dll",
+            @"libhostfxr.dylib", @"libhostpolicy.dylib", @"libcoreclr.dylib", @"libSystem.Native.dylib",
+            @"System.Private.CoreLib.dll", @"System.Runtime.dll", @"System.Console.dll",
             @"System.Management.Automation.dll", @"libpsl-native.dylib",
             @"Microsoft.PowerShell.Commands.Management.dll", @"Microsoft.PowerShell.Commands.Utility.dll",
             @"Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1",

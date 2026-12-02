@@ -15,6 +15,8 @@ for %%F in (
     hostpolicy.dll
     coreclr.dll
     System.Private.CoreLib.dll
+    System.Runtime.dll
+    System.Console.dll
     System.Management.Automation.dll
     Microsoft.PowerShell.Commands.Management.dll
     Microsoft.PowerShell.Commands.Utility.dll

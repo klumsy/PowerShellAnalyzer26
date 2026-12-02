@@ -14,7 +14,7 @@ $utility = 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.ps
 $files = @(
     'PowerShellAnalyzer.App.exe', 'PowerShellAnalyzer.App.dll', 'PowerShellAnalyzer.App.deps.json',
     'PowerShellAnalyzer.App.runtimeconfig.json', 'Avalonia.Base.dll', 'hostfxr.dll', 'hostpolicy.dll',
-    'coreclr.dll', 'System.Private.CoreLib.dll', 'System.Management.Automation.dll',
+    'coreclr.dll', 'System.Private.CoreLib.dll', 'System.Runtime.dll', 'System.Console.dll', 'System.Management.Automation.dll',
     'Microsoft.PowerShell.Commands.Management.dll', 'Microsoft.PowerShell.Commands.Utility.dll', $management, $utility
 )
 
@@ -30,6 +30,7 @@ function Invoke-Preflight([int] $Expected, [string] $Witness, [string] $Mode = '
     $start.EnvironmentVariables.Remove('DOTNET_ROOT')
     $start.EnvironmentVariables.Remove('DOTNET_ROOT_X64')
     $start.EnvironmentVariables['PSModulePath'] = $sandbox
+    $start.EnvironmentVariables['PSA_STARTUP_NO_DIALOG'] = '1'
     $process = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
@@ -55,11 +56,14 @@ try {
         Copy-Item -LiteralPath (Join-Path $publish $item) -Destination $target
     }
     Invoke-Preflight 0 'bundled startup files found'
-    foreach ($missing in @('coreclr.dll', 'System.Management.Automation.dll', 'Microsoft.PowerShell.Commands.Utility.dll', $management)) {
+    foreach ($missing in @('coreclr.dll', 'System.Runtime.dll', 'System.Console.dll', 'System.Management.Automation.dll',
+            'Microsoft.PowerShell.Commands.Utility.dll', $management)) {
         $target = Join-Path $sandbox $missing
         Remove-Item -LiteralPath $target
         Invoke-Preflight 78 "Missing bundled file: $missing"
         Invoke-Preflight 78 'No separate .NET or PowerShell installation is needed.'
+        Invoke-Preflight 78 "Missing bundled file: $missing" '--check-runtime'
+        Invoke-Preflight 78 "Missing bundled file: $missing" ''
         Copy-Item -LiteralPath (Join-Path $publish $missing) -Destination $target
     }
 

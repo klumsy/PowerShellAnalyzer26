@@ -41,7 +41,7 @@ After building the release ZIPs on Apple Silicon, run:
 bash eng/test-release-launchers.sh artifacts/releases/1.1.0 1.1.0
 ```
 
-This verifies the signed macOS bundle and the Linux launcher's file checks in extracted scratch copies, then removes individual runtime or module files to check the failure messages. On macOS it also runs a PowerShell pipeline in the bundled .NET host with a minimal `PATH`, then checks the error for an invalid module manifest. Test substitutes check Linux alert invocation, fallback, and suppression without a Linux desktop. No desktop window or real dialog opens. Run `./launch-psa.sh --check-runtime` on a supported Linux x64 host to test that archive's embedded engine. The Windows launcher check above runs on Windows CI separately.
+This verifies the signed macOS bundle and the Linux launcher's file checks in extracted scratch copies. It removes .NET startup files (including `System.Runtime.dll`, `System.Console.dll`, and the native Unix runtime helper) and PowerShell files to check the failure messages in normal and diagnostic launches. On macOS it also runs a PowerShell pipeline in the bundled .NET host with a minimal `PATH`, then checks the error for an invalid module manifest. Test substitutes check Linux alert invocation, fallback, and suppression without a Linux desktop. No desktop window or real dialog opens. Run `./launch-psa.sh --check-runtime` on a supported Linux x64 host to test that archive's embedded engine. The Windows launcher check above runs on Windows CI separately.
 
 ## Run The Native Workbench Smoke
 

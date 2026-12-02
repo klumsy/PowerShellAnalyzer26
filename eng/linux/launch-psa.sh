@@ -24,7 +24,8 @@ fail() {
 for relative in \
     PowerShellAnalyzer.App PowerShellAnalyzer.App.dll PowerShellAnalyzer.App.deps.json \
     PowerShellAnalyzer.App.runtimeconfig.json Avalonia.Base.dll \
-    libhostfxr.so libhostpolicy.so libcoreclr.so System.Private.CoreLib.dll System.Management.Automation.dll \
+    libhostfxr.so libhostpolicy.so libcoreclr.so libSystem.Native.so \
+    System.Private.CoreLib.dll System.Runtime.dll System.Console.dll System.Management.Automation.dll \
     libpsl-native.so Microsoft.PowerShell.Commands.Management.dll Microsoft.PowerShell.Commands.Utility.dll \
     Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1 \
     Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1

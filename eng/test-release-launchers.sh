@@ -40,8 +40,9 @@ verify_with_environment() {
 test_missing() {
     local payload=$1 relative=$2 launcher=$3
     mv "$payload/$relative" "$scratch/withheld"
-    verify 78 "$relative" "$launcher"
+    verify 78 "Missing or unreadable bundled file: $relative" "$launcher"
     verify 78 "extract the whole archive" "$launcher" --check-install
+    verify 78 "Missing or unreadable bundled file: $relative" "$launcher" --check-runtime
     mv "$scratch/withheld" "$payload/$relative"
 }
 
@@ -52,10 +53,17 @@ verify 0 'bundled startup files found' "$linux_launcher" --check-install
 verify 0 'passed the runtime check' "$mac_launcher" --check-runtime
 
 test_missing "$mac" libcoreclr.dylib "$mac_launcher"
+test_missing "$mac" libSystem.Native.dylib "$mac_launcher"
+# Simulate a partial extraction with the launcher-facing links still present.
+test_missing "$mac/../Resources" System.Runtime.dll "$mac_launcher"
+test_missing "$mac/../Resources" System.Console.dll "$mac_launcher"
 test_missing "$mac" System.Management.Automation.dll "$mac_launcher"
 test_missing "$mac" libpsl-native.dylib "$mac_launcher"
 test_missing "$mac" Microsoft.PowerShell.Commands.Utility.dll "$mac_launcher"
 test_missing "$linux" libcoreclr.so "$linux_launcher"
+test_missing "$linux" libSystem.Native.so "$linux_launcher"
+test_missing "$linux" System.Runtime.dll "$linux_launcher"
+test_missing "$linux" System.Console.dll "$linux_launcher"
 test_missing "$linux" Microsoft.PowerShell.Commands.Utility.dll "$linux_launcher"
 test_missing "$linux" Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1 "$linux_launcher"
 
