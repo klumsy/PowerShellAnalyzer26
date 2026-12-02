@@ -53,7 +53,7 @@ public sealed class ProviderRowActionsUiTests
         Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
         menu = await OpenMenuAsync(tree);
         await window.Clipboard!.SetTextAsync("keyboard");
-        var item = Assert.Single(menu.Items.OfType<MenuItem>());
+        var item = FindAction(menu, "Copy Path");
         Assert.True(item.Focus());
         Press((TopLevel)TopLevel.GetTopLevel(item)!, Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() => !menu.IsOpen);
@@ -71,7 +71,7 @@ public sealed class ProviderRowActionsUiTests
 
         RightClick(driveLabel);
         var retired = await OpenMenuAsync(tree);
-        var retiredAction = Assert.Single(retired.Items.OfType<MenuItem>());
+        var retiredAction = FindAction(retired, "Copy Path");
         await vm.RefreshProvidersCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !retired.IsOpen && !ReferenceEquals(runspace.ProviderTreeSource, source));
         await AssertRetiredAsync(window.Clipboard!, retiredAction);
@@ -88,6 +88,103 @@ public sealed class ProviderRowActionsUiTests
             Assert.Equal(children, runspace.ProviderChildren);
             Assert.Single(vm.Documents);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task ContextLocationUsesTheClickedChildWithoutSelectingItOrChangingPeerState()
+    {
+        var directory = Directory.CreateTempSubdirectory("psa-provider-location-ui-");
+        try
+        {
+            directory.CreateSubdirectory("North Harbor");
+            directory.CreateSubdirectory("North Ridge [staging]'");
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            var window = shell.Window;
+            window.Width = 1120;
+            window.Height = 740;
+            var owner = Assert.Single(vm.Runspaces);
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            var peer = vm.SelectedRunspace!;
+            await UiTestHost.WaitForAsync(() => peer.CurrentLocationPath is not null);
+            var peerLocation = peer.CurrentLocationPath;
+            peer.CommandText = "'peer draft'";
+            vm.SelectedRunspace = owner;
+            owner.CommandText = $"New-PSDrive -Name Survey -PSProvider FileSystem -Root '{directory.FullName.Replace("'", "''")}' -Scope Global | Out-Null; [pscustomobject]@{{ Report = 'Relay survey' }}";
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.ResultRows.Count > 0);
+            await vm.RefreshProvidersCommand.ExecuteAsync(null);
+            owner.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+            var tabs = workspace.FindControl<TabControl>("ProviderDetailsTabs")!;
+            var grid = workspace.FindControl<DataGrid>("ProviderChildGrid")!;
+            var currentLocation = workspace.FindControl<TextBlock>("ProviderCurrentLocation")!;
+            var survey = Assert.Single(owner.ProviderItems, item => item.Name == "Survey");
+            Click(await TreeLabelAsync(tree, survey));
+            await UiTestHost.WaitForAsync(() => owner.ProviderChildren.Count == 2);
+            tabs.SelectedIndex = 1;
+            var harbor = Assert.Single(owner.ProviderChildren, item => item.Name == "North Harbor");
+            var ridge = Assert.Single(owner.ProviderChildren, item => item.Name == "North Ridge [staging]'");
+            Click(await ChildLabelAsync(grid, harbor));
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(owner.SelectedProviderChild, harbor));
+            owner.CommandText = "Get-ChildItem -LiteralPath";
+            var before = owner.LatestExecutionRequestId;
+            var transcript = owner.TranscriptBlocks.Count;
+            var results = owner.ResultRows.ToArray();
+
+            RightClick(await ChildLabelAsync(grid, ridge));
+            var menu = await OpenMenuAsync(grid);
+            var action = FindAction(menu, "Set as Runspace Location");
+            await UiTestHost.WaitForAsync(() => action.Bounds.Width > 0 && action.IsEnabled);
+            Click(action);
+            await UiTestHost.WaitForAsync(() => !menu.IsOpen && owner.CurrentLocationPath == ridge.LocationPath &&
+                currentLocation.Text == $"Location: {ridge.LocationPath}" && owner.StatusText.StartsWith("Location set to", StringComparison.Ordinal));
+            Assert.Same(harbor, owner.SelectedProviderChild);
+            Assert.Equal("Get-ChildItem -LiteralPath", owner.CommandText);
+            Assert.Equal(before, owner.LatestExecutionRequestId);
+            Assert.Equal(transcript, owner.TranscriptBlocks.Count);
+            Assert.Equal(results, owner.ResultRows);
+            Assert.Equal(peerLocation, peer.CurrentLocationPath);
+            Assert.Equal("'peer draft'", peer.CommandText);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-location-current.png", shell.ContentRoot)));
+
+            RightClick(await ChildLabelAsync(grid, harbor));
+            menu = await OpenMenuAsync(grid);
+            var stale = FindAction(menu, "Set as Runspace Location");
+            vm.SelectedRunspace = peer;
+            await UiTestHost.WaitForAsync(() => !menu.IsOpen);
+            stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(ridge.LocationPath, owner.CurrentLocationPath);
+            Assert.Equal(peerLocation, peer.CurrentLocationPath);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task DetailsActionCanSwitchToEnvironmentAndReplUpdatesTheLocationReadout()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        var window = shell.Window;
+        owner.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+        var button = workspace.FindControl<Button>("ProviderSetLocationButton")!;
+        var current = workspace.FindControl<TextBlock>("ProviderCurrentLocation")!;
+        await UiTestHost.WaitForAsync(() => owner.ProviderItems.Any(item => item.Name == "Env"));
+        var env = Assert.Single(owner.ProviderItems, item => item.Name == "Env");
+        Click(await TreeLabelAsync(tree, env));
+        await UiTestHost.WaitForAsync(() => button.IsEnabled && button.Bounds.Width > 0);
+        Click(button);
+        await UiTestHost.WaitForAsync(() => owner.CurrentLocationPath == env.LocationPath &&
+            current.Text == $"Location: {env.LocationPath}");
+        owner.CommandText = "Set-Location -LiteralPath Variable:/; Get-Location";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.CurrentLocationPath?.StartsWith("Variable:", StringComparison.Ordinal) == true);
+        Assert.Equal($"Location: {owner.CurrentLocationPath}", current.Text);
+        Assert.Same(env, owner.SelectedProvider);
     }
 
     [AvaloniaFact]

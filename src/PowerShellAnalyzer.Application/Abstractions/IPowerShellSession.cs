@@ -112,7 +112,15 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default);
 
+    ProviderLocationContext? CaptureProviderLocationContext() => null;
+
+    Task<ProviderLocationChange> TrySetProviderLocationAsync(ProviderLocationContext context, string literalPath,
+        CancellationToken cancellationToken = default) => Task.FromResult(ProviderLocationChange.Unavailable);
+
     Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default);
+
+    async Task<RunspacePromptInfo> GetPromptInfoAsync(CancellationToken cancellationToken = default) =>
+        new(await GetPromptTextAsync(cancellationToken).ConfigureAwait(false));
 
     Task<BreakpointInfo?> ToggleLineBreakpointAsync(
         string sourcePath,

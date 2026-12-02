@@ -13,6 +13,14 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class RunspaceTabViewModel : ViewModelBase
 {
+    private string? _currentLocationPath;
+
+    public string? CurrentLocationPath
+    {
+        get => _currentLocationPath;
+        internal set => SetProperty(ref _currentLocationPath, value);
+    }
+
     public const string NoResultGrouping = ResultTableColumn.NoGrouping;
     public const string TypeResultGrouping = ResultTableColumn.GroupByOutputClass;
     internal const string ChartEmptySummary = "Run a command that returns numbers or objects with numeric properties.";

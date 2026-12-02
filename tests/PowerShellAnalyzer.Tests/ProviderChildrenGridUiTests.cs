@@ -50,6 +50,7 @@ public sealed class ProviderChildrenGridUiTests
             var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
             var reload = workspace.FindControl<Button>("ProviderReloadButton")!;
             var open = workspace.FindControl<Button>("ProviderOpenInEditorButton")!;
+            var setLocation = workspace.FindControl<Button>("ProviderSetLocationButton")!;
             var heading = workspace.FindControl<TextBlock>("ProviderDetailsHeading")!;
             var source = runspace.ProviderTreeSource!;
             source.RowSelection!.Select(runspace.ProviderItems.IndexOf(drive));
@@ -75,7 +76,7 @@ public sealed class ProviderChildrenGridUiTests
             await UiTestHost.WaitForAsync(() => Math.Abs(pane.ColumnDefinitions[2].ActualWidth - 120) <= 0.5);
             Assert.Same(drive, source.RowSelection.SelectedItem);
 
-            Assert.Equal("Details", heading.Text);
+            Assert.Equal("Item", heading.Text);
             Assert.Equal(runspace.ProviderSummaryText, ToolTip.GetTip(heading));
             Assert.Equal("Reload provider", new ButtonAutomationPeer(reload).GetName());
             var openPeer = new ButtonAutomationPeer(open);
@@ -83,19 +84,26 @@ public sealed class ProviderChildrenGridUiTests
             Assert.Equal(runspace.ProviderActionSummaryText, openPeer.GetHelpText());
             Assert.Equal(runspace.ProviderActionSummaryText, ToolTip.GetTip(open));
             Assert.False(open.IsEffectivelyEnabled);
+            Assert.True(setLocation.IsEffectivelyEnabled);
+            Assert.Equal("Set runspace location", new ButtonAutomationPeer(setLocation).GetName());
             var reloadBounds = BoundsInWindow(reload);
             var openBounds = BoundsInWindow(open);
-            Assert.All(new[] { reload, open }, button =>
+            var setLocationBounds = BoundsInWindow(setLocation);
+            Assert.All(new[] { reload, open, setLocation }, button =>
             {
                 var bounds = BoundsInWindow(button);
                 Assert.True(bounds.Width >= 24 && bounds.Height >= 22 && BoundsInWindow(details).Contains(bounds));
                 Assert.Contains(button.GetVisualDescendants().OfType<PathIcon>(), icon => icon.IsEffectivelyVisible);
             });
             Assert.Equal(reloadBounds.Top, openBounds.Top);
+            Assert.Equal(openBounds.Top, setLocationBounds.Top);
             Assert.True(BoundsInWindow(heading).Right <= reloadBounds.Left && reloadBounds.Right <= openBounds.Left);
+            Assert.True(openBounds.Right <= setLocationBounds.Left);
             Assert.Contains(reload, ((Visual)window.InputHitTest(reloadBounds.Center)!).GetSelfAndVisualAncestors());
             Press(Key.Tab, PhysicalKey.Tab);
             Assert.True(reload.IsFocused);
+            Press(Key.Tab, PhysicalKey.Tab);
+            Assert.True(setLocation.IsFocused);
 
             var propertiesTab = BoundsInWindow(Assert.IsType<TabItem>(tabs.Items[0]));
             var childrenTab = BoundsInWindow(Assert.IsType<TabItem>(tabs.Items[1]));
@@ -134,6 +142,7 @@ public sealed class ProviderChildrenGridUiTests
             Click(FullChildRowPoint("child.ps1"));
             var file = Assert.Single(runspace.ProviderChildren);
             await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProviderChild, file) && open.IsEffectivelyEnabled);
+            Assert.False(setLocation.IsEffectivelyEnabled);
             Assert.Contains(open, ((Visual)window.InputHitTest(BoundsInWindow(open).Center)!).GetSelfAndVisualAncestors());
             Assert.True(reload.Focus());
             Press(Key.Tab, PhysicalKey.Tab);

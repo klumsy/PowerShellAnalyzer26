@@ -163,6 +163,24 @@ public partial class RunspaceWorkspaceView
         }
 
         _providerRowMenu = menu;
+        if (target.Item is { IsContainer: true, LocationPath: { Length: > 0 } })
+        {
+            var location = new MenuItem
+            {
+                Header = "Set as Runspace Location",
+                IsEnabled = _viewModel?.CanSetProviderLocation(target.Runspace, target.Item) == true,
+                StaysOpenOnClick = true
+            };
+            location.Click += async (_, _) =>
+            {
+                if (!ReferenceEquals(_providerRowMenu, menu) || !menu.IsOpen) return;
+                var change = IsCurrentProviderRow(target) && _viewModel is { } owner
+                    ? owner.SetProviderLocationAsync(target.Runspace, target.Item) : Task.CompletedTask;
+                menu.Close();
+                await change;
+            };
+            menu.Items.Add(location);
+        }
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_providerRowMenu, menu))

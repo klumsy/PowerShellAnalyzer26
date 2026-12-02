@@ -11,6 +11,7 @@
   <UserControl.Resources>
     <StreamGeometry x:Key="ProviderReloadGlyph">M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5.5 H8 V7 H14 V1 H12.5 V4.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ProviderOpenInEditorGlyph">M2,4 H7 V5.5 H3.5 V12.5 H10.5 V9 H12 V14 H2 Z M8,2 H14 V8 H12.5 V4.56 L7.53,9.53 L6.47,8.47 L11.44,3.5 H8 Z</StreamGeometry>
+    <StreamGeometry x:Key="ProviderLocationGlyph">M1,4 H6 L7,5.5 H15 V13.5 H1 Z M2.5,5.5 V12 H13.5 V7 H6.2 L5.2,5.5 Z M5,8 L7,9.5 L5,11 L4,10 L4.8,9.5 L4,9 Z M8,10.5 H11 V11.5 H8 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsGroupGlyph">M1,1 H5 V6 H1 Z M7,1 H15 V2.5 H7 Z M7,4.5 H13 V6 H7 Z M1,9 H5 V14 H1 Z M7,9 H15 V10.5 H7 Z M7,12.5 H13 V14 H7 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsSortGlyph">M1,2 H9 V3.5 H1 Z M1,6 H7 V7.5 H1 Z M1,10 H5 V11.5 H1 Z M11,2 H12.5 V10.5 L15,8 V10 L11.75,13.25 L8.5,10 V8 L11,10.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ResultsSortKeysGlyph">M2,2 H4 V4 H2 Z M2,7 H4 V9 H2 Z M2,12 H4 V14 H2 Z M6,2 H14 V4 H6 Z M6,7 H14 V9 H6 Z M6,12 H14 V14 H6 Z</StreamGeometry>
@@ -299,7 +300,7 @@
       <Setter Property="IsVisible" Value="False"/>
     </Style>
     <Style Selector="Grid#ProviderDetailsPane.compact-actions Button.provider-action">
-      <Setter Property="Width" Value="26"/>
+      <Setter Property="Width" Value="24"/>
       <Setter Property="Padding" Value="4,2"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
     </Style>
@@ -308,14 +309,17 @@
       <Setter Property="Grid.ColumnSpan" Value="2"/>
     </Style>
     <Style Selector="Grid#ProviderDetailsPane.compact-actions TextBlock#ProviderDetailsHeading">
-      <Setter Property="Text" Value="Details"/>
+      <Setter Property="Text" Value="Item"/>
       <Setter Property="Grid.ColumnSpan" Value="1"/>
     </Style>
     <Style Selector="Grid#ProviderDetailsPane.compact-actions TextBlock#ProviderSelectionDetail">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
+    <Style Selector="Grid#ProviderDetailsPane.compact-actions TextBlock#ProviderChildrenStatus">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
     <Style Selector="WrapPanel#ProviderDetailsActions">
-      <Setter Property="Grid.Row" Value="3"/>
+      <Setter Property="Grid.Row" Value="4"/>
       <Setter Property="Grid.ColumnSpan" Value="2"/>
       <Setter Property="Margin" Value="0,2,0,0"/>
     </Style>
@@ -1070,7 +1074,7 @@
             <TreeDataGrid x:Name="ProviderTreeGrid"
                           Classes="compact-grid explorer-grid"
                           AutomationProperties.Name="Provider tree"
-                          AutomationProperties.HelpText="Right-click or press Shift+F10 on a row to copy its literal provider path."
+                          AutomationProperties.HelpText="Right-click or press Shift+F10 to copy a path or set a container as the runspace location."
                           Source="{Binding SelectedRunspace.ProviderTreeSource}"
                           ScrollViewer.BringIntoViewOnFocusChange="False"
                           CanUserSortColumns="False"
@@ -1087,16 +1091,20 @@
 
             <Grid x:Name="ProviderDetailsPane" Grid.Column="2" RowDefinitions="Auto,*" RowSpacing="4" Margin="4,0,0,0"
                   SizeChanged="OnProviderDetailsPaneSizeChanged">
-              <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="2" Margin="2,0">
+              <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="2" Margin="2,0">
                 <TextBlock x:Name="ProviderDetailsHeading" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
                            ToolTip.Tip="{Binding SelectedRunspace.ProviderSummaryText}"
                            AutomationProperties.HelpText="{Binding SelectedRunspace.ProviderSelectionDetailText}"/>
                 <TextBlock x:Name="ProviderSelectionDetail" Grid.Row="1" Grid.ColumnSpan="2" Classes="explorer-meta"
                            ToolTip.Tip="{Binding SelectedRunspace.ProviderSummaryText}"
                            Text="{Binding SelectedRunspace.ProviderSelectionDetailText}"/>
-                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="explorer-meta"
+                <TextBlock x:Name="ProviderChildrenStatus" Grid.Row="2" Grid.ColumnSpan="2" Classes="explorer-meta"
                            Text="{Binding SelectedRunspace.ProviderChildrenStatusText}"
                            Opacity="0.8"/>
+                <TextBlock x:Name="ProviderCurrentLocation" Grid.Row="3" Grid.ColumnSpan="2" Classes="explorer-meta"
+                           Text="{Binding SelectedRunspace.CurrentLocationPath, StringFormat='Location: {0}', TargetNullValue='Location unavailable'}"
+                           ToolTip.Tip="{Binding SelectedRunspace.CurrentLocationPath}"
+                           AutomationProperties.Name="Current runspace location" Opacity="0.8"/>
                 <WrapPanel x:Name="ProviderDetailsActions" ItemSpacing="4" LineSpacing="3">
                   <Button x:Name="ProviderReloadButton" Classes="workbench compact provider-action"
                           AutomationProperties.Name="Reload provider"
@@ -1116,6 +1124,15 @@
                     <Panel>
                       <TextBlock Classes="provider-action-label" Text="Open In Editor"/>
                       <PathIcon Classes="provider-action-icon" Data="{StaticResource ProviderOpenInEditorGlyph}" Width="13" Height="13"/>
+                    </Panel>
+                  </Button>
+                  <Button x:Name="ProviderSetLocationButton" Classes="workbench compact provider-action"
+                          AutomationProperties.Name="Set runspace location"
+                          ToolTip.Tip="Use the selected container as this runspace's working location. The runspace must be idle."
+                          ToolTip.ShowOnDisabled="True" Command="{Binding SetSelectedProviderLocationCommand}">
+                    <Panel>
+                      <TextBlock Classes="provider-action-label" Text="Set Location"/>
+                      <PathIcon Classes="provider-action-icon" Data="{StaticResource ProviderLocationGlyph}" Width="13" Height="13"/>
                     </Panel>
                   </Button>
                 </WrapPanel>
@@ -1166,7 +1183,7 @@
                 <TabItem Header="Children">
                   <DataGrid x:Name="ProviderChildGrid" Classes="compact-grid explorer-grid"
                             AutomationProperties.Name="Provider children"
-                            AutomationProperties.HelpText="Select a row to inspect it. Press Enter to browse or open it. Right-click or press Shift+F10 for copy actions. Sort using column headers."
+                            AutomationProperties.HelpText="Select a row to inspect it. Press Enter to browse or open it. Right-click or press Shift+F10 to copy or set the runspace location. Sort using column headers."
                             ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
                             SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}"
                             AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"

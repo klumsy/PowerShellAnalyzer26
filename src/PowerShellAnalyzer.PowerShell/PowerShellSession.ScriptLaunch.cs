@@ -36,12 +36,18 @@ public sealed partial class PowerShellSession
 
     private void SetLaunchLocation(string path)
     {
-        using var location = System.Management.Automation.PowerShell.Create();
+        using var location = BuildLiteralLocationPipeline(path);
+        location.Invoke();
+    }
+
+    private System.Management.Automation.PowerShell BuildLiteralLocationPipeline(string path)
+    {
+        var location = System.Management.Automation.PowerShell.Create();
         location.Runspace = _runspace;
         location.AddCommand(new CmdletInfo("Set-Location", typeof(SetLocationCommand)))
             .AddParameter("LiteralPath", path)
             .AddParameter("ErrorAction", ActionPreference.Stop);
-        location.Invoke();
+        return location;
     }
 
     private sealed record LaunchLocation(string Current, string FileSystem);

@@ -188,6 +188,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             RevealActiveFileInExplorerAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         OpenSelectedProviderItemCommand = new AsyncRelayCommand(OpenSelectedProviderItemAsync, CanOpenSelectedProviderItem);
         ReloadSelectedProviderCommand = new AsyncRelayCommand(ReloadSelectedProviderAsync, CanReloadSelectedProvider);
+        SetSelectedProviderLocationCommand = new AsyncRelayCommand(SetSelectedProviderLocationAsync,
+            CanSetSelectedProviderLocation, AsyncRelayCommandOptions.AllowConcurrentExecutions);
     }
 
     public ObservableCollection<RunspaceTabViewModel> Runspaces { get; } = [];
@@ -788,6 +790,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 UpdateProviderInspectionTarget(runspace);
                 OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
+                SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.InspectorSearchText))
             {
@@ -873,6 +876,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 if (ReferenceEquals(SelectedRunspace, runspace))
                 {
                     ExportGroupedResultsCommand.NotifyCanExecuteChanged();
+                    SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();
                     if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
                         runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)
                     {
@@ -2136,7 +2140,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _activeTranscriptBlocks.Remove(runspace);
     }
 
-    private async Task RefreshPromptAsync(RunspaceTabViewModel runspace)
+    private async Task RefreshPromptAsync(RunspaceTabViewModel runspace, bool appendToTranscript = true)
     {
         if (_isDisposing || runspace.IsRetired)
         {
@@ -2145,6 +2149,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         if (runspace.IsDebuggerStopped)
         {
+            if (!appendToTranscript) return;
             await _uiDispatcher.InvokeAsync(() =>
             {
                 if (_isDisposing || runspace.IsRetired)
@@ -2163,22 +2168,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         try
         {
-            var promptText = await runspace.Session.GetPromptTextAsync().ConfigureAwait(false);
-            if (_isDisposing || runspace.IsRetired || string.IsNullOrWhiteSpace(promptText))
+            var request = runspace.LatestExecutionRequestId;
+            var prompt = await runspace.Session.GetPromptInfoAsync().ConfigureAwait(false);
+            if (_isDisposing || runspace.IsRetired || string.IsNullOrWhiteSpace(prompt.Text))
             {
                 return;
             }
 
             await _uiDispatcher.InvokeAsync(() =>
             {
-                if (_isDisposing || runspace.IsRetired || runspace.IsBusy)
+                if (_isDisposing || runspace.IsRetired || runspace.IsBusy || runspace.LatestExecutionRequestId != request)
                 {
                     return;
                 }
 
-                runspace.CurrentPromptText = promptText;
-                AppendConsoleLine(runspace, promptText);
-                AppendPromptBlock(runspace, promptText);
+                runspace.CurrentLocationPath = prompt.Location ?? runspace.CurrentLocationPath;
+                runspace.CurrentPromptText = prompt.Text;
+                if (appendToTranscript)
+                {
+                    AppendConsoleLine(runspace, prompt.Text);
+                    AppendPromptBlock(runspace, prompt.Text);
+                }
             });
         }
         catch (ObjectDisposedException)
@@ -2989,6 +2999,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();
+        SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanExecuteAgainstRunspace() => SelectedRunspace is not null;
@@ -3210,6 +3221,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             entry.RawValue)
         {
             LiteralProviderPath = entry.LiteralProviderPath,
+            LocationPath = entry.LocationPath,
             SizeBytes = entry.SizeBytes,
             LastModifiedUtc = entry.LastModifiedUtc
         };
@@ -3767,7 +3779,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         try
         {
-            var children = await runspace.Session.GetChildrenAsync(provider.DisplayPath).ConfigureAwait(false);
+            var children = await runspace.Session.GetChildrenAsync(provider.LocationPath ?? provider.DisplayPath).ConfigureAwait(false);
 
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {

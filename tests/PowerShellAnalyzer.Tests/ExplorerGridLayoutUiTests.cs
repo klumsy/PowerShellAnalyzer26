@@ -74,7 +74,7 @@ public sealed class ExplorerGridLayoutUiTests
                 .Any(header => header.IsEffectivelyVisible && header.Bounds.Height > 0 && Equals(header.Content, "Value")));
 
         AssertGridHeader(providerTree);
-        AssertWrapPanelFits(detailsActions, 2);
+        AssertWrapPanelFits(detailsActions, 3);
         var providerLabels = new[] { "Name", "Value", "FileSystem" };
         Assert.All(providerLabels, text =>
         {

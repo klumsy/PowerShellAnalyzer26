@@ -1043,6 +1043,14 @@ public sealed partial class PowerShellSession : IPowerShellSession
             Microsoft.PowerShell.Management\Get-PSDrive |
                 Microsoft.PowerShell.Utility\Select-Object Name, Root, Description, CurrentLocation,
                     @{Name='ProviderName';Expression={$_.Provider.Name}},
+                    @{Name='LocationPath';Expression={
+                        if ($_.Name -ne '/') {
+                            try {
+                                $location = Microsoft.PowerShell.Management\Get-Location -PSDrive $_.Name -ErrorAction Stop
+                                if ($location.Drive.Name -eq $_.Name) { $location.Path }
+                            } catch { $null }
+                        }
+                    }},
                     @{Name='PSPath';Expression={
                         $provider = $null
                         $drive = $null
@@ -1073,23 +1081,30 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 GetStringProperty(record, "Description"),
                 record)
             {
-                LiteralProviderPath = ReadLiteralProviderPath(record)
+                LiteralProviderPath = ReadLiteralProviderPath(record),
+                LocationPath = ReadProviderPath(record, "LocationPath") ?? ReadLiteralProviderPath(record)
             })
             .ToArray();
     }
 
     public async Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default)
     {
-        var scriptText =
-            "Microsoft.PowerShell.Management\\Get-ChildItem -Force -ErrorAction Stop -LiteralPath " + EscapeSingleQuoted(path) +
-            " | Microsoft.PowerShell.Utility\\Select-Object Name, FullName, PSPath, PSIsContainer," +
-            " @{Name='ProviderName';Expression={$_.PSProvider.Name}}," +
-            " @{Name='SizeBytes';Expression={if ($_ -is [System.IO.FileInfo]) { $_.Length } else { $null }}}," +
-            " @{Name='LastModifiedUtc';Expression={if ($_ -is [System.IO.FileSystemInfo]) { $_.LastWriteTimeUtc } else { $null }}}";
-
         var records = await InvokeObjectsAsync(
-            scriptText,
-            cancellationToken).ConfigureAwait(false);
+            """
+            param($containerPath)
+            $driveQualified = $containerPath -match '^[^:/\\]+:[/\\]'
+            Microsoft.PowerShell.Management\Get-ChildItem -Force -ErrorAction Stop -LiteralPath $containerPath |
+                Microsoft.PowerShell.Utility\Select-Object Name, FullName, PSPath, PSIsContainer,
+                    @{Name='ProviderName';Expression={$_.PSProvider.Name}},
+                    @{Name='LocationPath';Expression={
+                        if ($driveQualified -and $_.PSIsContainer -and $_.PSChildName) {
+                            try { $ExecutionContext.SessionState.Path.Combine($containerPath, $_.PSChildName) } catch { $null }
+                        }
+                    }},
+                    @{Name='SizeBytes';Expression={if ($_ -is [System.IO.FileInfo]) { $_.Length } else { $null }}},
+                    @{Name='LastModifiedUtc';Expression={if ($_ -is [System.IO.FileSystemInfo]) { $_.LastWriteTimeUtc } else { $null }}}
+            """,
+            cancellationToken, argument: path).ConfigureAwait(false);
 
         return records
             .Select(record => new ProviderEntry(
@@ -1102,6 +1117,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
                 record)
             {
                 LiteralProviderPath = ReadLiteralProviderPath(record),
+                LocationPath = ReadProviderPath(record, "LocationPath") ?? ReadLiteralProviderPath(record),
                 SizeBytes = ReadProviderMetadata<long>(record, "SizeBytes"),
                 LastModifiedUtc = ReadProviderMetadata<DateTime>(record, "LastModifiedUtc")
             })
@@ -1109,7 +1125,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
     }
 
     private static string? ReadLiteralProviderPath(PSObject record) =>
-        GetStringProperty(record, "PSPath") is { Length: > 0 } path ? path : null;
+        ReadProviderPath(record, "PSPath");
+
+    private static string? ReadProviderPath(PSObject record, string name) =>
+        GetStringProperty(record, name) is { Length: > 0 } path ? path : null;
 
     private static T? ReadProviderMetadata<T>(PSObject record, string name) where T : struct
     {
@@ -1163,7 +1182,10 @@ public sealed partial class PowerShellSession : IPowerShellSession
         return normalizedRoot + Path.DirectorySeparatorChar + normalizedCurrent;
     }
 
-    public async Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default)
+    public async Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default) =>
+        (await GetPromptInfoAsync(cancellationToken).ConfigureAwait(false)).Text;
+
+    public async Task<RunspacePromptInfo> GetPromptInfoAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -1175,20 +1197,34 @@ public sealed partial class PowerShellSession : IPowerShellSession
             powerShell.Runspace = _runspace;
             powerShell.AddScript("$PSStyle.OutputRendering = 'PlainText'; & prompt", useLocalScope: false);
 
-            var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
-            var promptText = string.Concat(result.Select(static item => item?.BaseObject?.ToString() ?? string.Empty));
-            promptText = NormalizePromptText(promptText);
+            return await Task.Run(ReadPrompt, cancellationToken).ConfigureAwait(false);
 
-            if (!string.IsNullOrWhiteSpace(promptText))
+            RunspacePromptInfo ReadPrompt()
             {
-                return promptText;
-            }
+                string promptText;
+                try
+                {
+                    var result = RunWithoutBreakpoints(() => powerShell.Invoke());
+                    promptText = NormalizePromptText(string.Concat(result.Select(static item => item?.BaseObject?.ToString() ?? string.Empty)));
+                }
+                catch (RuntimeException)
+                {
+                    promptText = string.Empty;
+                }
 
-            return BuildFallbackPrompt();
-        }
-        catch (RuntimeException)
-        {
-            return BuildFallbackPrompt();
+                var text = string.IsNullOrWhiteSpace(promptText) ? BuildFallbackPrompt() : promptText;
+                try
+                {
+                    var current = _runspace.SessionStateProxy.Path.CurrentLocation;
+                    // The Unix filesystem root has no drive-qualified spelling.
+                    var path = current.Drive is null && current.Provider.Name == "FileSystem" ? current.ProviderPath : current.Path;
+                    return new(text, path);
+                }
+                catch (RuntimeException)
+                {
+                    return new(text);
+                }
+            }
         }
         finally
         {
@@ -1565,7 +1601,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
     }
 
     private async Task<IReadOnlyList<PSObject>> InvokeObjectsAsync(
-        string scriptText, CancellationToken cancellationToken, TimeSpan? gateTimeout = null)
+        string scriptText, CancellationToken cancellationToken, TimeSpan? gateTimeout = null, string? argument = null)
     {
         if (!await _executionGate.WaitAsync(gateTimeout ?? Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false))
         {
@@ -1577,6 +1613,7 @@ public sealed partial class PowerShellSession : IPowerShellSession
             using var powerShell = System.Management.Automation.PowerShell.Create();
             powerShell.Runspace = _runspace;
             powerShell.AddScript(scriptText, useLocalScope: true);
+            if (argument is not null) powerShell.AddArgument(argument);
 
             var result = await Task.Run(() => RunWithoutBreakpoints(() => powerShell.Invoke()), cancellationToken).ConfigureAwait(false);
             return result;

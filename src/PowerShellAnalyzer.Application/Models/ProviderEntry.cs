@@ -10,6 +10,7 @@ public sealed record ProviderEntry(
     object? RawValue = null)
 {
     public string? LiteralProviderPath { get; init; }
+    public string? LocationPath { get; init; }
     public long? SizeBytes { get; init; }
     public DateTime? LastModifiedUtc { get; init; }
 }

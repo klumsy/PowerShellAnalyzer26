@@ -44,6 +44,8 @@ public sealed class ProviderItemViewModel : ViewModelBase
 
     public string? LiteralProviderPath { get; init; }
 
+    public string? LocationPath { get; init; }
+
     public string ProviderName { get; }
 
     public bool IsContainer { get; }
