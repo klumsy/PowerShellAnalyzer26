@@ -167,7 +167,8 @@ public sealed class PausedEditorMemberOverlayUiTests
 
         Press(window, Key.Tab, PhysicalKey.Tab);
         ui.AssertNoPopup();
-        ui.AssertEditorState(SourceWithMember(member, receiver, suffix), start + completionText.Length, dirty: true);
+        // Acceptance restores the original saved member, so the buffer is clean again.
+        ui.AssertEditorState(SourceWithMember(member, receiver, suffix), start + completionText.Length, dirty: false);
         ui.AssertStillParked();
         await ui.AssertSavedBytesAsync();
     }, receiver, member, arguments + Comment);
