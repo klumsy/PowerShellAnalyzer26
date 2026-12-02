@@ -130,10 +130,6 @@ public partial class RunspaceWorkspaceView
             }
         };
         menu.Items.Add(chooseColumns);
-        menu.Items.Add(fit);
-        menu.Items.Add(fitAll);
-        menu.Items.Add(resetWidths);
-        menu.Items.Add(new Separator());
         var choices = new List<(string Name, MenuItem Item)>();
         foreach (var name in names)
         {
@@ -159,9 +155,7 @@ public partial class RunspaceWorkspaceView
                 }
             };
             choices.Add((name, item));
-            menu.Items.Add(item);
         }
-        menu.Items.Add(new Separator());
         var restore = new MenuItem { Header = "Show All Columns" };
         restore.Click += (_, _) =>
         {
@@ -170,8 +164,6 @@ public partial class RunspaceWorkspaceView
                 viewModel.ShowAllGroupedResultColumns(runspace);
             }
         };
-        menu.Items.Add(restore);
-        menu.Items.Add(new Separator());
         fit.Click += async (_, _) => await FitAsync(fitActive);
         fitAll.Click += async (_, _) => await FitAsync(fitTargets);
         resetWidths.Click += (_, _) =>
@@ -187,8 +179,6 @@ public partial class RunspaceWorkspaceView
                 }
             }
         };
-        menu.Items.Add(moveLeft);
-        menu.Items.Add(moveRight);
         resetOrder.Click += (_, _) =>
         {
             if (IsCurrent())
@@ -197,8 +187,6 @@ public partial class RunspaceWorkspaceView
                 ChangeGroupedColumnAndFollow(runspace, activeColumn, () => viewModel.ResetGroupedResultColumnOrder(runspace));
             }
         };
-        menu.Items.Add(resetOrder);
-        menu.Items.Add(new Separator());
         var export = new MenuItem
         {
             Header = "Export Grouped Results as CSV...",
@@ -228,6 +216,39 @@ public partial class RunspaceWorkspaceView
                 if (current) await window.ShowResultChartAsync(runspace, fitSource);
             };
             menu.Items.Add(chart);
+            var summary = new MenuItem
+            {
+                Header = "Summarize Grouped Results...", StaysOpenOnClick = true,
+                IsEnabled = viewModel.CanSummarizeGroupedResults(runspace)
+            };
+            summary.Click += async (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current) await window.ShowResultSummaryAsync(runspace, fitSource);
+            };
+            menu.Items.Add(summary);
+        }
+
+        menu.Items.Add(new Separator());
+        menu.Items.Add(fit);
+        menu.Items.Add(fitAll);
+        menu.Items.Add(resetWidths);
+        menu.Items.Add(moveLeft);
+        menu.Items.Add(moveRight);
+        menu.Items.Add(resetOrder);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(restore);
+        if (choices.Count > 3)
+        {
+            // Keep the primary actions in the viewport even for very wide captures.
+            var columns = new MenuItem { Header = "Column Visibility" };
+            foreach (var (_, item) in choices) columns.Items.Add(item);
+            menu.Items.Add(columns);
+        }
+        else
+        {
+            foreach (var (_, item) in choices) menu.Items.Add(item);
         }
         UpdateChecks();
         menu.Closed += (_, _) =>

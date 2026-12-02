@@ -262,9 +262,12 @@ public sealed class ResultsGroupingFollowUpUiTests
         ui.Click(typeHeader, MouseButton.Right);
         await UiTestHost.WaitForAsync(() => ui.Grid.ContextMenu?.IsOpen == true);
         var menu = ui.Grid.ContextMenu!;
-        var team = Assert.Single(menu.Items.OfType<MenuItem>(), item => AutomationProperties.GetName(item) == "Team");
+        var visibility = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Column Visibility"));
+        await UiTestHost.WaitForAsync(() => visibility.IsEffectivelyVisible && visibility.Bounds.Height > 0);
+        ClickPopupItem(visibility);
+        var team = Assert.Single(visibility.Items.OfType<MenuItem>(), item => AutomationProperties.GetName(item) == "Team");
         await UiTestHost.WaitForAsync(() => team.IsEffectivelyVisible && team.Bounds.Height > 0);
-        ui.Click(team);
+        ClickPopupItem(team);
         await UiTestHost.WaitForAsync(() => !ReferenceEquals(first, ui.Source) && ui.Grid.Source!.Columns.All(column => !Equals(column.Header, "Team")));
         menu.Close();
         parent = ui.Source.Items.First();
@@ -277,6 +280,14 @@ public sealed class ResultsGroupingFollowUpUiTests
         Assert.Contains(ui.Source.Rows, row => ReferenceEquals(row.Model, ready.Children[0]));
         Assert.DoesNotContain(ui.Source.Rows, row => ReferenceEquals(row.Model, untouched.Children[0]));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(ui.Window, "results-grouping-expansion-restored-700.png", shell.ContentRoot)));
+
+        static void ClickPopupItem(MenuItem item)
+        {
+            var root = TopLevel.GetTopLevel(item)!;
+            var point = item.TranslatePoint(new Rect(item.Bounds.Size).Center, root)!.Value;
+            root.MouseDown(point, MouseButton.Left);
+            root.MouseUp(point, MouseButton.Left);
+        }
     }
 
     [AvaloniaFact]

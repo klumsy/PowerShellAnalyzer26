@@ -11,16 +11,21 @@ internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
     private readonly BigInteger _numerator;
     private readonly BigInteger _denominator;
     private readonly double _chartNumber;
+    private readonly bool _floating;
 
-    private ResultNumberSortKey(Kind kind, BigInteger numerator = default, BigInteger denominator = default, double chartNumber = 0)
+    private ResultNumberSortKey(Kind kind, BigInteger numerator = default, BigInteger denominator = default, double chartNumber = 0,
+        bool floating = false)
     {
         _kind = kind;
         _numerator = numerator;
         _denominator = denominator;
         _chartNumber = chartNumber;
+        _floating = floating;
     }
 
     internal double? ChartNumber => _kind == Kind.Finite && double.IsFinite(_chartNumber) ? _chartNumber : null;
+    internal bool IsFinite => _kind == Kind.Finite;
+    internal (BigInteger Numerator, BigInteger Denominator, bool Floating) FiniteRatio => (_numerator, _denominator, _floating);
 
     public static ResultNumberSortKey? Capture(object value) => value switch
     {
@@ -112,7 +117,7 @@ internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
         }
 
         BigInteger numerator = value < 0 ? -(BigInteger)significand : significand;
-        return exponent >= 0 ? new(Kind.Finite, numerator << exponent, BigInteger.One, value)
-            : new(Kind.Finite, numerator, BigInteger.One << -exponent, value);
+        return exponent >= 0 ? new(Kind.Finite, numerator << exponent, BigInteger.One, value, floating: true)
+            : new(Kind.Finite, numerator, BigInteger.One << -exponent, value, floating: true);
     }
 }

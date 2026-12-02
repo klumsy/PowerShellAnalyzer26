@@ -38,6 +38,10 @@ public sealed class ResultTableRow
 
     public double? GetCapturedChartNumber(string columnName) => GetSortKey(columnName).ChartNumber;
 
+    public IEnumerable<string> CapturedNumericColumns => _typedSortKeys is null ? [] :
+        _typedSortKeys.Where(pair => pair.Key != ResultTableColumn.OutputClassKey && pair.Value.FiniteNumber is not null)
+            .Select(pair => pair.Key);
+
     internal ResultTableRow WithConfirmedArray(string column, object previous, Array replacement, string display)
     {
         if (_capturedArrayNotes?.TryGetValue(column, out var captured) != true || !ReferenceEquals(captured, previous))

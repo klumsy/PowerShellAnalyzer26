@@ -221,6 +221,20 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             _report["ResultsRows"] = runspace.GroupedResultsTreeSource!.Rows.Count;
             await CaptureAsync(window, "native-results.png");
 
+            Stage("Summarize captured rows in the native results window");
+            window.FindControl<MenuItem>("SummarizeGroupedResultsMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var summary = window.OwnedWindows.OfType<ResultSummaryWindow>().Single();
+            var summaryModel = (ResultSummaryDraft)summary.DataContext!;
+            await WaitUntilAsync(() => summary.TryGetPlatformHandle() is { Handle: var handle } && handle != IntPtr.Zero &&
+                summaryModel.CanCopy && summaryModel.Rows.Count == 1);
+            var aggregate = summaryModel.Rows.Single().Statistics;
+            if (summaryModel.Measure?.Key != "Reading" || aggregate is not { Rows: 1, Numbers: 1, Sum.Text: "42", Average.Text: "42" })
+                throw new InvalidOperationException("Native captured result statistics did not match the typed result.");
+            await CaptureAsync(summary, "native-results-summary.png");
+            _report["GroupedResultSummary"] = new { Measure = summaryModel.Measure.Name, aggregate.Rows, Sum = aggregate.Sum.Text };
+            Peer<IInvokeProvider>(FindByName<Button>(summary, "SummaryClose")).Invoke();
+            await WaitUntilAsync(() => !summary.IsVisible);
+
             Stage("Render HTML and replace it in the native WebView");
             await VerifyHtmlAsync(runspace, "North relay 42");
             await VerifyHtmlAsync(runspace, "Updated relay 43");

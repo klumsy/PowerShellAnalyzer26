@@ -28,6 +28,37 @@ public static class ResultsCsvWriter
         }
     }
 
+    public static void WriteSummary(TextWriter writer, IEnumerable<(string Group, CapturedResultStatistics Statistics)> rows,
+        string? measure, CancellationToken token = default)
+    {
+        writer.Write("Group,Rows");
+        if (measure is not null) writer.Write(",Column,Numbers,Sum,Average,Minimum,Maximum,Rounded");
+        writer.Write("\r\n");
+        foreach (var (group, statistics) in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            WriteField(writer, group, isNumber: false);
+            writer.Write(',');
+            writer.Write(statistics.Rows.ToString(CultureInfo.InvariantCulture));
+            if (measure is not null)
+            {
+                writer.Write(',');
+                WriteField(writer, measure, isNumber: false);
+                writer.Write(',');
+                writer.Write(statistics.Numbers.ToString(CultureInfo.InvariantCulture));
+                ResultStatistic?[] values = [statistics.Sum, statistics.Average, statistics.Minimum, statistics.Maximum];
+                foreach (var value in values)
+                {
+                    writer.Write(',');
+                    // Calculated fields are known invariant numeric literals, including integers beyond Double's range.
+                    writer.Write(value?.Text);
+                }
+                writer.Write(values.Any(value => value?.IsRounded == true) ? ",true" : ",false");
+            }
+            writer.Write("\r\n");
+        }
+    }
+
     private static void WriteField(TextWriter writer, string text, bool isNumber)
     {
         var span = text.AsSpan();

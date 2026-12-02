@@ -97,6 +97,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     private async void OnClosed(object? sender, EventArgs e)
     {
         _debuggerSessionsWindow?.Close();
+        _resultSummaryWindow?.Close();
         _scriptLaunchWindow?.Close();
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();

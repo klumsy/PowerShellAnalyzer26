@@ -149,3 +149,15 @@ $relay
 $relay
 [pscustomobject]@{ Region = 'North'; Kind = 'Router'; Station = 'North gate'; Details = [ordered]@{ State = 'Open' } }
 #endregion
+
+#region @8 Summarize Captured Groups
+# Group by Zone, then add Team under Group keys. Filter results on Ready.
+# File > Summarize Grouped Results includes collapsed groups. Try the Watts
+# measure, Incidents, and Count only. Right-click a group to summarize just it.
+[pscustomobject]@{ Station = 'North beacon'; Zone = 'North'; Team = 'Ops'; Status = 'Ready'; Watts = [decimal]10.25; Incidents = 1 }
+[pscustomobject]@{ Station = 'North lantern'; Zone = 'North'; Team = 'Ops'; Status = 'Ready'; Watts = [decimal]20.75; Incidents = 2 }
+[pscustomobject]@{ Station = 'Bench 1'; Zone = 'North'; Team = 'Lab'; Status = 'Ready'; Watts = 'Not reported'; Incidents = 3 }
+[pscustomobject]@{ Station = 'South pier'; Zone = 'South'; Team = 'Ops'; Status = 'Ready'; Watts = [decimal]45.5; Incidents = 0 }
+[pscustomobject]@{ Station = 'South crane'; Zone = 'South'; Team = 'Ops'; Status = 'Ready'; Watts = [decimal]12.5; Incidents = 1 }
+[pscustomobject]@{ Station = 'Old pier'; Zone = 'South'; Team = 'Ops'; Status = 'Archived'; Watts = [decimal]89; Incidents = 9 }
+#endregion

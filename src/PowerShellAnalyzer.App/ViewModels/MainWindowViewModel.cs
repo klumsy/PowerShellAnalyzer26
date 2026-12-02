@@ -896,6 +896,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 {
                     ExportGroupedResultsCommand.NotifyCanExecuteChanged();
                     OnPropertyChanged(nameof(CanOpenGroupedResultChart));
+                    OnPropertyChanged(nameof(CanOpenGroupedResultSummary));
                     SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();
                     if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
                         runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)
@@ -2903,6 +2904,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ExportChartCommand.NotifyCanExecuteChanged();
         ExportGroupedResultsCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanOpenGroupedResultChart));
+        OnPropertyChanged(nameof(CanOpenGroupedResultSummary));
         SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();

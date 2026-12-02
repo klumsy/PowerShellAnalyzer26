@@ -1,0 +1,94 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.ResultSummaryWindow" x:DataType="vm:ResultSummaryDraft"
+        Title="Grouped Results Summary" Width="870" Height="445" MinWidth="675" MinHeight="305"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="Grouped Results Summary">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Padding" Value="7,0"/>
+      <Setter Property="Background" Value="#1C2836"/>
+      <Setter Property="Foreground" Value="#B6C9DD"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}" BorderBrush="#304255" BorderThickness="0,0,1,1"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter x:Name="SummaryHeaderContent" Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center"/>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="TextBlock#CellTextBlock">
+      <Setter Property="Margin" Value="6,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <Style Selector="TextBlock.summary-meta">
+      <Setter Property="Foreground" Value="#A5B7D1"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="13" RowDefinitions="Auto,*,Auto" RowSpacing="10" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <StackPanel Spacing="3">
+        <TextBlock Text="Grouped Results Summary" FontWeight="SemiBold" FontSize="18"/>
+        <TextBlock Text="{Binding Scope}" Classes="summary-meta" Foreground="#A5E2D7" ToolTip.Tip="{Binding Scope}"/>
+        <TextBlock Text="{Binding Coverage}" Classes="summary-meta" ToolTip.Tip="{Binding Coverage}"/>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+        <TextBlock Text="Measure" Classes="summary-meta"/>
+        <ComboBox x:Name="SummaryMeasure" ItemsSource="{Binding Measures}" SelectedItem="{Binding Measure, Mode=TwoWay}"
+                  Classes="workbench-input" Width="186" AutomationProperties.Name="Captured numeric measure">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ResultSummaryColumn">
+              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"/>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="1" BorderBrush="#304255" BorderThickness="1" CornerRadius="5" Background="#0E1722" ClipToBounds="True">
+      <Grid>
+        <DataGrid x:Name="SummaryGrid" Classes="compact-grid" ItemsSource="{Binding Rows}" IsReadOnly="True"
+                  AutoGenerateColumns="False" CanUserSortColumns="False" CanUserResizeColumns="False"
+                  HeadersVisibility="Column" SelectionMode="Single"
+                  RowHeight="24" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#263647"
+                  AutomationProperties.Name="Captured grouped results statistics">
+          <DataGrid.Columns>
+            <DataGridTemplateColumn Header="Group" Width="1.8*" MinWidth="130">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="vm:ResultSummaryRow">
+                  <TextBlock Text="{Binding Caption}" Margin="{Binding Indent}" ToolTip.Tip="{Binding Path}" FontSize="12"
+                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn x:DataType="vm:ResultSummaryRow" Header="Rows" Width="52" Binding="{Binding Statistics.Rows}"/>
+            <DataGridTextColumn x:DataType="vm:ResultSummaryRow" Header="Numbers" Width="68" Binding="{Binding Statistics.Numbers}"/>
+            <DataGridTextColumn x:DataType="vm:ResultSummaryRow" Header="Sum" Width="*" MinWidth="70" Binding="{Binding Sum}"/>
+            <DataGridTextColumn x:DataType="vm:ResultSummaryRow" Header="Average" Width="*" MinWidth="70" Binding="{Binding Average}"/>
+            <DataGridTextColumn x:DataType="vm:ResultSummaryRow" Header="Minimum" Width="*" MinWidth="70" Binding="{Binding Minimum}"/>
+            <DataGridTextColumn x:DataType="vm:ResultSummaryRow" Header="Maximum" Width="*" MinWidth="70" Binding="{Binding Maximum}"/>
+          </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock Text="Calculating..." IsVisible="{Binding IsCalculating}" Foreground="#A5E2D7"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="SummaryNotice" Text="{Binding Notice}" Classes="summary-meta" TextWrapping="Wrap"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="SummaryCopy" Classes="workbench toolbar" Content="Copy CSV" Click="OnCopyClick"
+              IsEnabled="{Binding CanCopy}" VerticalAlignment="Center"/>
+      <Button Grid.Column="2" x:Name="SummaryClose" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"
+              VerticalAlignment="Center"/>
+    </Grid>
+  </Grid>
+</Window>

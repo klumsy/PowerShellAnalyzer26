@@ -374,6 +374,17 @@ public partial class RunspaceWorkspaceView
                 if (current) await window.ShowResultChartAsync(runspace, groupSource, group);
             };
             menu.Items.Add(chart);
+            if (chartOwner.CanSummarizeGroupedResults(runspace))
+            {
+                var summary = new MenuItem { Header = "Summarize This Group...", StaysOpenOnClick = true };
+                summary.Click += async (_, _) =>
+                {
+                    var current = IsCurrent();
+                    menu.Close();
+                    if (current) await window.ShowResultSummaryAsync(runspace, groupSource, group);
+                };
+                menu.Items.Add(summary);
+            }
         }
 
         var find = new MenuItem { Header = "Find in Results", InputGesture = new KeyGesture(Key.F, primary), StaysOpenOnClick = true };

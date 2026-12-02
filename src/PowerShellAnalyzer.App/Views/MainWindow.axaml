@@ -132,6 +132,8 @@
                           Command="{Binding ExportGroupedResultsCommand}"/>
                 <MenuItem x:Name="ChartGroupedResultsMenuItem" Header="Chart Grouped Results..." Click="OnChartGroupedResultsClick"
                           IsEnabled="{Binding CanOpenGroupedResultChart}"/>
+                <MenuItem x:Name="SummarizeGroupedResultsMenuItem" Header="Summarize Grouped Results..." Click="OnSummarizeGroupedResultsClick"
+                          IsEnabled="{Binding CanOpenGroupedResultSummary}"/>
                 <MenuItem x:Name="SaveResultsSnapshotMenuItem" Header="Save Results Snapshot..."
                           Command="{Binding SaveResultsSnapshotCommand}"/>
                 <MenuItem x:Name="OpenResultsSnapshotMenuItem" Header="Open Results Snapshot..."
