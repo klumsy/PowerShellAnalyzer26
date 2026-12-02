@@ -1744,6 +1744,13 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 if (editor && WorkspaceModuleCompletion.BlocksQualifiedNativeFallback(modulePreamble, cursorIndex))
                     return [];
 
+                if (editor && workspace is not null &&
+                    WorkspaceOutputTypeCompletion.TryComplete(workspace,
+                        proof => ReadWorkspaceOutputDeclaration(proof, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
+                        path => _watchSessionState.PSVariable.Get(path.UserPath) is not null,
+                        FindContextCommand, Complete, WitnessOutputConsumer, cancellationToken) is { } outputMembers)
+                    return outputMembers;
+
                 var baseline = editor
                     ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
                     : Complete(scriptText, cursorIndex);

@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Management.Automation;
+using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using PowerShellAnalyzer.Application.Models;
 
@@ -10,6 +11,46 @@ public sealed partial class PowerShellSession
     public Task<WorkspaceModuleDefinitionLocation?> GetWorkspaceModuleDefinitionAsync(
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindWorkspaceModuleDefinitionAsync(request, cancellationToken), cancellationToken);
+
+    private WorkspaceOutputTypeCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request,
+        Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm, CancellationToken token)
+    {
+        var source = request.Caller.Text;
+        var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(source);
+        if (PowerShellScriptParseService.MightImportWorkspaceModule(source) &&
+            WorkspaceModuleCompletion.Resolve(request, preamble?.Text ?? source, preamble, context: null, token,
+                ReadWorkspaceRequirementContext(preamble, source), resultProducer: true) is { } module)
+            return !hasLiveCommand(module.InvocationName) && confirm(module.NativeBindings)
+                ? Project(module.Export.Function, module.Export.RelativePath, module.PossibleShadows!, module.Witness, module.InvocationName)
+                : null;
+        if (preamble is null && DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
+                token, resultProducer: true) is { } site && !site.LocalNames.Contains(site.Name.Value) && !hasLiveCommand(site.Name.Value) &&
+            DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, token) is { } graph &&
+            graph.Find(site.Name.Value) is { } declaration && graph.IsCurrent(token))
+            return Project(declaration.Definition, declaration.Source.RelativePath,
+                graph.Declarations.Select(command => command.Definition.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                DotSourcedDefinitionResolver.CreateWitness(graph), site.Name.Value);
+        return null;
+
+        WorkspaceOutputTypeCompletion.Declaration Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
+            IDefinitionDiskWitness witness, string invocation) => new(function, path, shadows, new OutputTypeWitness(witness, async cancellation =>
+                await ConfirmDefinitionAsync(commands => HasEditorCompletionCommand(commands, invocation) ? null : invocation,
+                    cancellation).ConfigureAwait(false) is not null));
+    }
+
+    private sealed record OutputTypeWitness(IDefinitionDiskWitness Source, Func<CancellationToken, Task<bool>> Binding)
+        : IDefinitionDiskWitness
+    {
+        public async Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
+            await Source.IsCurrentAsync(cancellationToken).ConfigureAwait(false) &&
+            await Binding(cancellationToken).ConfigureAwait(false);
+    }
+
+    private IDefinitionDiskWitness WitnessOutputConsumer(IDefinitionDiskWitness source, string name, Type expected) =>
+        new OutputTypeWitness(source, async token =>
+            await ConfirmDefinitionAsync(commands =>
+                ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is CmdletInfo { ImplementingType: var actual } &&
+                actual == expected ? name : null, token).ConfigureAwait(false) is not null);
 
     private SplatKeyCompletion.WorkspaceParameters? ReadWorkspaceSplatParameters(WorkspaceCompletionRequest proof,
         int initializerOffset, Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm,

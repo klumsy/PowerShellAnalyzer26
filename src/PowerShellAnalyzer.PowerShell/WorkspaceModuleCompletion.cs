@@ -167,7 +167,8 @@ internal static class WorkspaceModuleCompletion
     }
 
     internal static BoundExport? Resolve(WorkspaceCompletionRequest request, string source, Preamble? preamble,
-        CommandSignatureContext? context, CancellationToken token, RequirementContext? requirements = null)
+        CommandSignatureContext? context, CancellationToken token, RequirementContext? requirements = null,
+        bool resultProducer = false)
     {
         if (ParseCaller(request, source, preamble, token) is not { } caller)
             return null;
@@ -179,12 +180,14 @@ internal static class WorkspaceModuleCompletion
                 Names.Equals(context.InvocationName, word.Value)), true) as CommandAst;
         if (invocation is null || GetName(invocation) is not { } name || !CommandSignatureContext.IsCommandName(name.Value) ||
             context is not null && EditorDraftScope.HasUncertainParameters(invocation) ||
-            ReadImports(request, caller, invocation, preamble, token, requirements) is not { } scope || scope.LocalNames.Contains(name.Value))
+            ReadImports(request, caller, invocation, preamble, token, requirements, resultProducer) is not { } scope ||
+            scope.LocalNames.Contains(name.Value))
             return null;
         var qualified = name.Value.Contains('\\');
         return scope.Exports.Where(export => Names.Equals(name.Value, qualified ? $"{export.Module}\\{export.Name}" : export.Name))
             .Take(2).ToArray() is [var match] && scope.Reader.IsCurrent()
-            ? new(name.Value, match, scope.NativeBindings, CreateWitness(scope, requirements)) : null;
+            ? new(name.Value, match, scope.NativeBindings, CreateWitness(scope, requirements),
+                resultProducer ? scope.Exports.Select(export => export.Name).ToHashSet(Names) : null) : null;
     }
 
     internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
@@ -214,7 +217,7 @@ internal static class WorkspaceModuleCompletion
     }
 
     internal sealed record BoundExport(string InvocationName, WorkspaceModuleExports.Export Export,
-        ModuleBindings NativeBindings, IDefinitionDiskWitness Witness);
+        ModuleBindings NativeBindings, IDefinitionDiskWitness Witness, IReadOnlySet<string>? PossibleShadows);
 
     private sealed record Caller(string Workspace, string Path, ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
     private sealed record ImportScope(WorkspaceModuleExports Reader, IReadOnlyList<WorkspaceModuleExports.Export> Exports,
@@ -244,12 +247,13 @@ internal static class WorkspaceModuleCompletion
             name.Value == name.Extent.Text && IsCommandSpelling(name.Value) ? name : null;
 
     private static ImportScope? ReadImports(WorkspaceCompletionRequest request, Caller caller, CommandAst invocation,
-        Preamble? preamble, CancellationToken token, RequirementContext? context)
+        Preamble? preamble, CancellationToken token, RequirementContext? context, bool resultProducer = false)
     {
         var (workspace, callerPath, script, tokens, errors) = caller;
         if (invocation is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst active } ||
             EditorDraftScope.FindInvocationBody(script, invocation, tokens, errors, allowNamedBlocks: true) is not { } body ||
-            !ReferenceEquals(active.Parent, body.Block) || body.Block.Traps is { Count: > 0 } ||
+            (resultProducer ? WorkspaceOutputTypeCompletion.FindProducerStatement(active, body.Block)
+                : ReferenceEquals(active.Parent, body.Block) ? active : null) is not { } use || body.Block.Traps is { Count: > 0 } ||
             !body.Block.Unnamed && body.Block.BlockKind is not (TokenKind.Begin or TokenKind.Process or TokenKind.End) ||
             active.PipelineElements.TakeWhile(element => !ReferenceEquals(element, invocation)).Any(element => !IsSupportedPipelineInput(element)) ||
             !ReferenceEquals(body.Scope, script) && (body.Scope.Parent is not FunctionDefinitionAst owner ||
@@ -284,7 +288,7 @@ internal static class WorkspaceModuleCompletion
                      node is CommandAst { InvocationOperator: TokenKind.Dot or TokenKind.Ampersand }), true) is not null)
                 return null;
         }
-        if (!ScanBlock(body.Block, active, allowImport: body.Block.Unnamed || phase != TokenKind.Process,
+        if (!ScanBlock(body.Block, use, allowImport: body.Block.Unnamed || phase != TokenKind.Process,
                 repeat: !body.Block.Unnamed && phase == TokenKind.Process) ||
             imports.Count == 0 && namedImports.Count == 0 && usingImports.Count == 0 && !hasRequirements || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
             return null;
@@ -352,7 +356,7 @@ internal static class WorkspaceModuleCompletion
             return true;
         }
 
-        bool ScanBlock(NamedBlockAst? block, PipelineAst? call, bool allowImport, bool repeat = false)
+        bool ScanBlock(NamedBlockAst? block, StatementAst? call, bool allowImport, bool repeat = false)
         {
             if (block is null) return call is null;
             if (block.Traps is { Count: > 0 }) return false;

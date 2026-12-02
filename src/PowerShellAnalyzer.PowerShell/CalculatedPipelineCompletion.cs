@@ -63,7 +63,7 @@ internal static class CalculatedPipelineCompletion
                 CompletionKind.Property)).ToArray();
     }
 
-    private static Consumer? FindConsumer(StringConstantExpressionAst target)
+    internal static Consumer? FindConsumer(StringConstantExpressionAst target)
     {
         if (target.Parent is MemberExpressionAst { Static: false, Expression: VariableExpressionAst variable } member &&
             member is not InvokeMemberExpressionAst && ReferenceEquals(member.Member, target) &&
@@ -122,7 +122,7 @@ internal static class CalculatedPipelineCompletion
         _ => null
     };
 
-    private static bool SupportsConsumer(Type type, Consumer use)
+    internal static bool SupportsConsumer(Type type, Consumer use)
     {
         if (use.IsMember)
         {
@@ -204,6 +204,6 @@ internal static class CalculatedPipelineCompletion
         value.Length > 0 && (char.IsLetter(value[0]) || value[0] == '_') &&
         value.All(static ch => char.IsLetterOrDigit(ch) || ch == '_');
 
-    private sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember);
+    internal sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember);
     private sealed record Argument(string? Parameter, ExpressionAst Value);
 }
