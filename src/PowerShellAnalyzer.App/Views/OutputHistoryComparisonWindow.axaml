@@ -1,0 +1,165 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:cmp="using:PowerShellAnalyzer.Application.Services"
+        x:Class="PowerShellAnalyzer.App.Views.OutputHistoryComparisonWindow"
+        x:DataType="vm:OutputHistoryComparisonViewModel"
+        Title="Compare Pipeline Runs" Width="860" Height="545" MinWidth="620" MinHeight="410"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="TextBlock.compare-caption">
+      <Setter Property="Foreground" Value="#A8BED4"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="Border.compare-grid">
+      <Setter Property="Background" Value="#101A24"/>
+      <Setter Property="BorderBrush" Value="#2C4053"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="TextBlock.compare-state">
+      <Setter Property="Margin" Value="8,0,2,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.compare-state.added">
+      <Setter Property="Foreground" Value="#85D9B5"/>
+    </Style>
+    <Style Selector="TextBlock.compare-state.removed">
+      <Setter Property="Foreground" Value="#F29D98"/>
+    </Style>
+    <Style Selector="TextBlock.compare-state.changed">
+      <Setter Property="Foreground" Value="#F2CA85"/>
+    </Style>
+    <Style Selector="TextBlock.compare-state.unavailable">
+      <Setter Property="Foreground" Value="#A8BED4"/>
+    </Style>
+    <Style Selector="DataGrid.compare-table DataGridColumnHeader">
+      <Setter Property="Padding" Value="7,2"/>
+      <Setter Property="FontSize" Value="11"/>
+    </Style>
+    <Style Selector="DataGrid.compare-table DataGridCell TextBlock">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,1*,5,1.08*,Auto" RowSpacing="7" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto,*,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="2">
+        <TextBlock Text="Baseline" Classes="compare-caption"/>
+        <ComboBox x:Name="CompareBaselinePicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Baseline recorded run"
+                  SelectedItem="{Binding Baseline, Mode=TwoWay}" ItemsSource="{Binding Runs}" ToolTip.Tip="{Binding Baseline.Description}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:OutputHistoryComparisonViewModel+RunChoice">
+              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </StackPanel>
+      <Button Grid.Column="1" x:Name="CompareSwap" Content="Swap" Classes="workbench toolbar" VerticalAlignment="Bottom"
+              IsEnabled="{Binding CanSwap}" Click="OnSwapClick" AutomationProperties.Name="Swap baseline and current"/>
+      <StackPanel Grid.Column="2" Spacing="2">
+        <TextBlock Text="Current" Classes="compare-caption"/>
+        <ComboBox x:Name="CompareCurrentPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Current recorded run"
+                  SelectedItem="{Binding Current, Mode=TwoWay}" ItemsSource="{Binding Runs}" ToolTip.Tip="{Binding Current.Description}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:OutputHistoryComparisonViewModel+RunChoice">
+              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </StackPanel>
+      <StackPanel Grid.Column="3" Spacing="2" MinWidth="130" MaxWidth="170">
+        <TextBlock Text="Match by" Classes="compare-caption"/>
+        <ComboBox x:Name="CompareMatchPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Match captured rows by"
+                  SelectedItem="{Binding Match, Mode=TwoWay}" ItemsSource="{Binding MatchChoices}" IsEnabled="{Binding CanChooseMatch}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:OutputHistoryComparisonViewModel+MatchChoice">
+              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </StackPanel>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" Background="#172331" Margin="0,1">
+      <TextBlock Text="{Binding Summary}" x:Name="CompareSummary" Margin="8,4" FontSize="12" FontWeight="SemiBold"
+                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+      <CheckBox Grid.Column="1" x:Name="CompareShowSame" Margin="0,0,6,0" MinHeight="22" Content="Show Same"
+                IsChecked="{Binding ShowSame, Mode=TwoWay}" ToolTip.Tip="Show rows with no differences in captured fields"/>
+    </Grid>
+    <TextBlock Grid.Row="2" Text="{Binding Coverage}" Classes="compare-caption" TextWrapping="Wrap"
+               AutomationProperties.LiveSetting="Polite"/>
+    <Border Grid.Row="3" Classes="compare-grid">
+      <Panel>
+        <DataGrid x:Name="CompareRows" Classes="compare-table" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                  IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="26"
+                  AutomationProperties.Name="Compared pipeline rows">
+          <DataGrid.Columns>
+            <DataGridTemplateColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputRow" Header="State" Width="108">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="cmp:CapturedOutputComparison+ComparedOutputRow">
+                  <TextBlock Text="{Binding State}" Classes="compare-state" Classes.added="{Binding IsAdded}"
+                             Classes.removed="{Binding IsRemoved}" Classes.changed="{Binding IsChanged}"
+                             Classes.unavailable="{Binding IsUnavailable}"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputRow" Header="Key / Position" Binding="{Binding Identity}" Width="1.25*"/>
+            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputRow" Header="Old #" Binding="{Binding BeforeRow}" Width="66"/>
+            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputRow" Header="New #" Binding="{Binding AfterRow}" Width="66"/>
+            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputRow" Header="Observed difference" Binding="{Binding Detail}" Width="2*"/>
+          </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock IsVisible="{Binding HasNoRows}" Text="{Binding EmptyMessage}" HorizontalAlignment="Center"
+                   VerticalAlignment="Center" Margin="10" Classes="compare-caption" IsHitTestVisible="False"/>
+      </Panel>
+    </Border>
+    <GridSplitter Grid.Row="4" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="#304255"
+                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="Resize compared fields"/>
+    <Border Grid.Row="5" Classes="compare-grid">
+      <Grid RowDefinitions="Auto,*">
+        <TextBlock Text="{Binding RowDetails}" Margin="8,5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding RowDetails}"/>
+        <DataGrid Grid.Row="1" x:Name="CompareFields" Classes="compare-table" ItemsSource="{Binding SelectedRow.Fields}" IsReadOnly="True"
+                  AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="35"
+                  AutomationProperties.Name="Captured fields for selected row">
+          <DataGrid.Columns>
+            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="Field" Binding="{Binding Name}" Width="0.8*"/>
+            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="State" Binding="{Binding State}" Width="108"/>
+            <DataGridTemplateColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="Baseline value" Width="1.2*">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="cmp:CapturedOutputComparison+ComparedOutputField">
+                  <StackPanel Margin="8,1" VerticalAlignment="Center" ToolTip.Tip="{Binding BeforeText}">
+                    <TextBlock Text="{Binding BeforeText}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding BeforeType}" Classes="compare-caption"/>
+                  </StackPanel>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="Current value" Width="1.2*">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="cmp:CapturedOutputComparison+ComparedOutputField">
+                  <StackPanel Margin="8,1" VerticalAlignment="Center" ToolTip.Tip="{Binding AfterText}">
+                    <TextBlock Text="{Binding AfterText}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding AfterType}" Classes="compare-caption"/>
+                  </StackPanel>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="6" ColumnDefinitions="*,Auto">
+      <TextBlock Text="Read-only. Nothing is rerun or read from live objects." Classes="compare-caption" VerticalAlignment="Center"/>
+      <Button Grid.Column="1" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

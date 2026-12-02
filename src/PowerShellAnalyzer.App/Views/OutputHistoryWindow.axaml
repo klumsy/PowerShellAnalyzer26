@@ -106,10 +106,12 @@
                  FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace"/>
       </Grid>
     </Grid>
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
       <TextBlock Text="Read-only previews for this session. Live and deferred values are not reopened."
                  Classes="archive-note" VerticalAlignment="Center"/>
-      <Button Grid.Column="1" x:Name="OutputHistoryClose" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+      <Button Grid.Column="1" x:Name="OutputHistoryCompare" Classes="workbench toolbar" Content="Compare Runs..."
+              IsEnabled="{Binding CanCompareRuns}" Click="OnCompareClick"/>
+      <Button Grid.Column="2" x:Name="OutputHistoryClose" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
     </Grid>
   </Grid>
 </Window>

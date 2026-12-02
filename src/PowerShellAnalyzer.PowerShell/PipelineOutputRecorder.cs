@@ -36,7 +36,15 @@ internal sealed class PipelineOutputRecorder
             }
             if (preview == "<type only>" && !string.IsNullOrEmpty(passiveIdentity) && passiveIdentity != typeLabel)
                 preview = passiveIdentity;
-            _rows.Add(new(number, type, typeLabel, Clip(preview), structure?.Members ?? []));
+            CapturedOutputShape? shape = null;
+            if (marker is null && raw is PSCustomObject && structure is not null)
+            {
+                var fields = structure.Members.Select(member => member.ComparableField).OfType<CapturedOutputField>().ToArray();
+                shape = new(structure.IsShapeComplete && fields.Length == structure.Members.Count, fields);
+            }
+            else if (marker is null && CapturedScalarOutput.Read(raw) is { } captured)
+                shape = new(true, [new("Value", captured)]);
+            _rows.Add(new(number, type, typeLabel, Clip(preview), structure?.Members ?? []) { ComparableShape = shape });
         }
         catch (Exception)
         {
@@ -54,7 +62,8 @@ internal sealed class PipelineOutputRecorder
 
     internal PipelineOutputCapture? Finish() => _rows.Count == 0 ? null : new(_total, Array.AsReadOnly(_rows.ToArray()));
 
-    private static DebuggerLocalStructureCapture CreateStructureRecorder() => new(allowMemberWatch: false, includeTypeMetadata: false);
+    private static DebuggerLocalStructureCapture CreateStructureRecorder() => new(
+        allowMemberWatch: false, includeTypeMetadata: false, captureOutputFields: true);
 
     internal static string Clip(string value)
     {

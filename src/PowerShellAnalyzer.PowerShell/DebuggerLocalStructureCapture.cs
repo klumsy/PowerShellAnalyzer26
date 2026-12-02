@@ -9,7 +9,8 @@ using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true, bool includeTypeMetadata = true)
+internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true, bool includeTypeMetadata = true,
+    bool captureOutputFields = false)
 {
     internal const int MaxMembersPerBranch = 12;
     internal const int MaxDepth = 4;
@@ -63,7 +64,7 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
             const string summary = "PowerShell property bag";
             return InstanceMemberCount?.GetValue(stored) is int count && count <= MaxStoredMemberTable
                 ? CaptureContainer(bag, summary, depth, parentSuffix, StoredMembers(stored), incomplete: count > MaxMembersPerBranch + 1)
-                : new($"{summary} (capture limit)", []);
+                : new($"{summary} (capture limit)", []) { IsShapeComplete = false };
         }
         return null;
     }
@@ -73,11 +74,11 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
     {
         if (_ancestors.Contains(identity))
         {
-            return new("<cycle>", []);
+            return new("<cycle>", []) { IsShapeComplete = false };
         }
         if (depth == MaxDepth || _localNodesRemaining == 0 || _stopNodesRemaining == 0)
         {
-            return new($"{summary} (capture limit)", []);
+            return new($"{summary} (capture limit)", []) { IsShapeComplete = false };
         }
 
         var children = new List<DebugCapturedLocalMember>();
@@ -88,7 +89,7 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
             {
                 if (children.Count == MaxMembersPerBranch || _localNodesRemaining == 0 || _stopNodesRemaining == 0)
                 {
-                    return new($"{summary} (capture limit)", children.AsReadOnly());
+                    return new($"{summary} (capture limit)", children.AsReadOnly()) { IsShapeComplete = false };
                 }
                 _localNodesRemaining--;
                 _stopNodesRemaining--;
@@ -97,36 +98,41 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
         }
         catch (InvalidOperationException)
         {
-            return new($"{summary} (changed during capture)", []);
+            return new($"{summary} (changed during capture)", []) { IsShapeComplete = false };
         }
         finally
         {
             _ancestors.Remove(identity);
         }
-        return new(incomplete ? $"{summary} (capture limit)" : summary, children.AsReadOnly());
+        return new(incomplete ? $"{summary} (capture limit)" : summary, children.AsReadOnly()) { IsShapeComplete = !incomplete };
     }
 
     private DebugCapturedLocalMember CaptureMember(Slot slot, int depth, string? parentSuffix)
     {
         var name = SingleLine(slot.Name, NameLimit);
+        var captureField = captureOutputFields && depth == 1 && name == slot.Name;
         if (slot.NotRead)
         {
-            return new(name, "Not read", null, []);
+            return new(name, "Not read", null, []) { ComparableField = Field(null) };
         }
         var marker = SensitiveOutputDisplay.GetMarker(slot.Value);
         var raw = slot.Value is PSObject wrapper ? wrapper.BaseObject : slot.Value;
         var type = raw?.GetType().FullName ?? "null";
         if (marker is not null)
         {
-            return new(name, marker, type, []);
+            return new(name, marker, type, []) { ComparableField = Field(null) };
         }
         var suffix = parentSuffix is not null && slot.WatchSegment is { } segment ? parentSuffix + segment : null;
         if (CaptureStructure(slot.Value, depth, suffix) is { } structure)
         {
-            return new(name, structure.Summary, SingleLine(type, TextLimit), structure.Members) { WatchSuffix = suffix };
+            return new(name, structure.Summary, SingleLine(type, TextLimit), structure.Members)
+                { WatchSuffix = suffix, ComparableField = Field(null) };
         }
         var (_, display) = DebuggerLocalPreview.Describe(raw);
-        return new(name, SingleLine(display ?? "<type only>", TextLimit), SingleLine(type, TextLimit), []) { WatchSuffix = suffix };
+        return new(name, SingleLine(display ?? "<type only>", TextLimit), SingleLine(type, TextLimit), [])
+            { WatchSuffix = suffix, ComparableField = Field(captureField ? CapturedScalarOutput.Read(raw) : null) };
+
+        CapturedOutputField? Field(CapturedOutputScalar? value) => captureField ? new(slot.Name, value) : null;
     }
 
     private IEnumerable<Slot> StoredMembers(IEnumerable<PSMemberInfo> members)

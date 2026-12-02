@@ -17,6 +17,7 @@ public sealed class OutputHistoryViewModel : ViewModelBase
 
     public string Runspace { get; }
     public IReadOnlyList<RecordedPipelineOutput> Runs { get; }
+    public bool CanCompareRuns => Runs.Count > 1;
 
     public RecordedPipelineOutput? SelectedRun
     {

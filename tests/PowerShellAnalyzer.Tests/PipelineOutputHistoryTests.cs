@@ -30,6 +30,25 @@ public sealed class PipelineOutputHistoryTests
         Assert.Equal("<secure value>", capture.Value);
         Assert.Empty(capture.Children);
         Assert.Equal("Not read", Assert.Single(row.Members, member => member.Name == "Deferred").Value);
+        var comparable = Assert.IsType<CapturedOutputShape>(row.ComparableShape);
+        Assert.Equal(new[] { "Samples", "Secret", "Deferred" }, comparable.Fields.Select(field => field.Name));
+        Assert.All(comparable.Fields, field => Assert.Null(field.Scalar));
+    }
+
+    [Fact]
+    public void ScalarEvidenceUsesExactBoundedTextWithoutDependingOnThePreview()
+    {
+        var item = new PSObject();
+        item.Properties.Add(new PSNoteProperty("Exact", "first\r\nsecond"));
+        item.Properties.Add(new PSNoteProperty("Before", (decimal)1.00));
+        item.Properties.Add(new PSNoteProperty("Long", new string('x', 321)));
+        var recorder = new PipelineOutputRecorder();
+        recorder.Add(item);
+        var row = Assert.Single(recorder.Finish()!.Objects);
+        var fields = row.ComparableShape!.Fields;
+        Assert.Equal(new CapturedOutputScalar("System.String", "first\r\nsecond"), fields[0].Scalar);
+        Assert.Equal(new CapturedOutputScalar("System.Decimal", "1"), fields[1].Scalar);
+        Assert.Null(fields[2].Scalar);
     }
 
     [Fact]

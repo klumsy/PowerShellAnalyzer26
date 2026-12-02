@@ -2,11 +2,13 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class OutputHistoryWindow : Window
 {
+    private OutputHistoryComparisonWindow? _comparison;
     public OutputHistoryWindow()
     {
         InitializeComponent();
@@ -28,4 +30,23 @@ public partial class OutputHistoryWindow : Window
     }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!e.Cancel) _comparison?.Close();
+    }
+
+    private async void OnCompareClick(object? sender, RoutedEventArgs e)
+    {
+        if (_comparison is not null || DataContext is not OutputHistoryViewModel { CanCompareRuns: true } history) return;
+        using var model = new OutputHistoryComparisonViewModel(history.Runs, history.SelectedRun);
+        var dialog = _comparison = new OutputHistoryComparisonWindow { DataContext = model };
+        try { await dialog.ShowDialog(this); }
+        finally
+        {
+            _comparison = null;
+            if (IsVisible) OutputHistoryCompare.Focus();
+        }
+    }
 }
