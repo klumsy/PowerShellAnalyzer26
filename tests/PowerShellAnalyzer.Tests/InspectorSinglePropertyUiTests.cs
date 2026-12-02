@@ -532,9 +532,12 @@ public sealed class InspectorSinglePropertyUiTests
         Assert.Same(voltage, list.SelectedItem);
         Assert.Equal("$.Voltage", runspace.SelectedPropertyPath);
         Assert.True(readOne.IsEffectivelyVisible);
-        Assert.True(Bounds(inspector, filter).Right < Bounds(inspector, count).Left);
+        var filterBounds = Bounds(inspector, filter);
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollViewer>(filter);
+        Assert.True(filterBounds.Contains(Bounds(inspector, count)));
+        Assert.True(Bounds(inspector, viewport).Right <= Bounds(inspector, count).Left);
         Assert.True(Bounds(inspector, count).Right < Bounds(inspector, clear).Left);
-        Assert.True(Bounds(inspector, clear).Right <= inspector.Bounds.Width);
+        Assert.True(filterBounds.Contains(Bounds(inspector, clear)));
         Assert.False(Assert.Single(count.TextLayout.TextLines).HasCollapsed);
         var cell = Assert.Single(list.GetVisualDescendants().OfType<TextBlock>(),
             control => control.Name == "InspectorValueDisplay" && control.IsEffectivelyVisible);

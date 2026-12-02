@@ -38,6 +38,7 @@ public sealed class TraceResultsUiTests
         var view = FindView(shell);
         var workspace = view.FindAncestorOfType<RunspaceWorkspaceView>()!;
         var filter = workspace.FindControl<TextBox>("TraceFilterInput")!;
+        var clear = workspace.FindControl<Button>("TraceFilterClear")!;
         Assert.NotNull(filter);
         var summary = workspace.FindControl<TextBlock>("TraceExplorerSummary")!;
         var toggle = workspace.FindControl<ToggleButton>("TraceResultsToggle")!;
@@ -54,6 +55,15 @@ public sealed class TraceResultsUiTests
         Assert.True(source.IsEffectivelyEnabled);
         Assert.True((filter.TranslatePoint(default, toggle)?.X ?? 1) + filter.Bounds.Width <= 0);
         Assert.InRange(filter.Bounds.Width, 84, 280);
+        Assert.True(clear.IsEffectivelyVisible);
+        Assert.True(new Rect(filter.Bounds.Size).Contains(new Rect(clear.TranslatePoint(default, filter)!.Value, clear.Bounds.Size)));
+        var clearPoint = clear.TranslatePoint(new Point(clear.Bounds.Width / 2, clear.Bounds.Height / 2), window)!.Value;
+        window.MouseMove(clearPoint);
+        window.MouseDown(clearPoint, MouseButton.Left);
+        window.MouseUp(clearPoint, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => filter.IsFocused && !clear.IsEffectivelyVisible &&
+            hits.ItemsSource!.Cast<object>().Count() == 2);
+        Assert.Same(north, runspace.SelectedTraceCapture);
 
         Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
         window.KeyTextInput("south degraded");

@@ -730,7 +730,14 @@ public sealed partial class OwnedScriptDebuggerUiTests
             hits.ItemsSource!.Cast<object>().SequenceEqual([debugger.TraceCaptures[1]]));
         Assert.Null(hits.SelectedItem);
         Assert.False(values.IsEffectivelyVisible);
-        Assert.True(window.FindControl<TextBlock>("OwnedDebugTraceFilterCount")!.IsEffectivelyVisible);
+        var filterCount = window.FindControl<TextBlock>("OwnedDebugTraceFilterCount")!;
+        var filterClear = Button(window, "OwnedDebugTraceFilterClear");
+        var inputBounds = new Rect(filter.Bounds.Size);
+        var countBounds = new Rect(filterCount.TranslatePoint(default, filter)!.Value, filterCount.Bounds.Size);
+        var clearBounds = new Rect(filterClear.TranslatePoint(default, filter)!.Value, filterClear.Bounds.Size);
+        Assert.True(filterCount.IsEffectivelyVisible && filterClear.IsEffectivelyVisible);
+        Assert.True(inputBounds.Contains(countBounds) && inputBounds.Contains(clearBounds));
+        Assert.True(countBounds.Right < clearBounds.Left);
         Assert.True((filter.TranslatePoint(default, traceToggle)?.X ?? 1) + filter.Bounds.Width <= 0);
         Assert.InRange(filter.Bounds.Width, 84, 300);
         Assert.True(traceToggle.Focus());
@@ -746,8 +753,10 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
         window.KeyTextInput("after");
         await UiTestHost.WaitForAsync(() => !values.IsEffectivelyVisible && debugger.SelectedTraceCapture is null);
+        Assert.True(filterClear.Focus());
         Press(window, Key.Escape, PhysicalKey.Escape);
-        await UiTestHost.WaitForAsync(() => hits.ItemsSource!.Cast<object>().Count() == 2);
+        await UiTestHost.WaitForAsync(() => hits.ItemsSource!.Cast<object>().Count() == 2 &&
+            filter.IsFocused && !filterClear.IsEffectivelyVisible);
         Assert.Null(hits.SelectedItem);
         Press(window, Key.Down, PhysicalKey.ArrowDown);
         await UiTestHost.WaitForAsync(() => ReferenceEquals(hits.SelectedItem, initial));

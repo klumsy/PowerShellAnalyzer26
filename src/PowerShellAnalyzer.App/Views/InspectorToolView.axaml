@@ -219,24 +219,26 @@
           </ToggleButton>
         </Grid>
 
-        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto">
-          <TextBox x:Name="InspectorPropertyFilter" Classes="workbench-input"
-                   AutomationProperties.Name="Filter properties"
-                   AutomationProperties.HelpText="Filter captured names, types or values. Cmd/Ctrl+F in Properties focuses the filter. Down moves to properties. Escape clears the filter."
-                   MinWidth="0" MinHeight="22" Padding="7,2" VerticalContentAlignment="Center"
-                   Text="{Binding SelectedRunspace.InspectorSearchText}" PlaceholderText="Filter properties"/>
-          <TextBlock Grid.Column="1" x:Name="InspectorPropertyFilterCount" Classes="inspector-line secondary" Margin="3,0,0,0"
-                     Text="{Binding SelectedRunspace.InspectorFilterCount}"
-                     IsVisible="{Binding SelectedRunspace.InspectorFilterCount, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
-                     ToolTip.Tip="Matching properties / captured properties" AutomationProperties.LiveSetting="Polite"/>
-          <Button Grid.Column="2" x:Name="InspectorClearPropertyFilter" Classes="workbench icon"
-                  Margin="3,0,0,0" Padding="2" Width="22" MinWidth="22" VerticalAlignment="Center"
-                  IsVisible="{Binding SelectedRunspace.InspectorSearchText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
-                  AutomationProperties.Name="Clear property filter" ToolTip.Tip="Clear property filter (Esc)"
-                  Click="OnInspectorClearPropertyFilterClick">
-            <PathIcon Width="9" Height="9" Data="M 1,0 L 5,4 9,0 10,1 6,5 10,9 9,10 5,6 1,10 0,9 4,5 0,1 Z"/>
-          </Button>
-        </Grid>
+        <TextBox Grid.Row="2" x:Name="InspectorPropertyFilter" Classes="workbench-input"
+                 AutomationProperties.Name="Filter properties"
+                 AutomationProperties.HelpText="Filter captured names, types or values. Cmd/Ctrl+F in Properties focuses the filter. Down moves to properties. Escape clears the filter."
+                 MinWidth="0" MinHeight="24" Padding="7,2,2,2" VerticalContentAlignment="Center"
+                 Text="{Binding SelectedRunspace.InspectorSearchText}" PlaceholderText="Filter properties">
+          <TextBox.InnerRightContent>
+            <StackPanel Orientation="Horizontal" Spacing="3" Margin="3,0,2,0"
+                        IsVisible="{Binding SelectedRunspace.InspectorSearchText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
+              <TextBlock x:Name="InspectorPropertyFilterCount" Classes="inspector-line secondary"
+                         Text="{Binding SelectedRunspace.InspectorFilterCount}"
+                         IsVisible="{Binding SelectedRunspace.InspectorFilterCount, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                         ToolTip.Tip="Matching properties / captured properties" AutomationProperties.LiveSetting="Polite"/>
+              <Button x:Name="InspectorClearPropertyFilter" Classes="workbench-filter-clear"
+                      AutomationProperties.Name="Clear property filter" ToolTip.Tip="Clear property filter (Esc)"
+                      Click="OnInspectorClearPropertyFilterClick">
+                <PathIcon Width="9" Height="9" Data="{StaticResource WorkbenchClearFilterIcon}"/>
+              </Button>
+            </StackPanel>
+          </TextBox.InnerRightContent>
+        </TextBox>
       </Grid>
     </Border>
 

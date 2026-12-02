@@ -115,6 +115,7 @@ public partial class InspectorToolView : UserControl
 
         if (e.Key == Key.Escape && !string.IsNullOrEmpty(InspectorPropertyFilter.Text))
         {
+            InspectorPropertyFilter.Focus(NavigationMethod.Tab);
             InspectorPropertyFilter.Clear();
             e.Handled = true;
         }

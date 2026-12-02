@@ -43,10 +43,12 @@ public partial class OwnedScriptDebuggerWindow
         }
     }
 
-    private void OnOwnedTraceClearClick(object? sender, RoutedEventArgs e)
+    private void OnOwnedTraceClearClick(object? sender, RoutedEventArgs e) => ClearOwnedTraceFilter();
+
+    private void ClearOwnedTraceFilter()
     {
-        OwnedDebugTraceFilter.Clear();
         OwnedDebugTraceFilter.Focus(NavigationMethod.Tab);
+        OwnedDebugTraceFilter.Clear();
     }
 
     private void OnOwnedTraceKeyDown(object? sender, KeyEventArgs e)
@@ -66,11 +68,11 @@ public partial class OwnedScriptDebuggerWindow
                 OwnedDebugTraceFilter.SelectAll();
             }
         }
-        else if (OwnedDebugTraceFilter.IsFocused && e.KeyModifiers == KeyModifiers.None)
+        else if (OwnedDebugTraceFilter.IsKeyboardFocusWithin && e.KeyModifiers == KeyModifiers.None)
         {
             if (e.Key == Key.Escape && !string.IsNullOrEmpty(OwnedDebugTraceFilter.Text))
             {
-                OwnedDebugTraceFilter.Clear();
+                ClearOwnedTraceFilter();
                 e.Handled = true;
             }
             else if (e.Key == Key.Down && debugger.VisibleTraceCaptures.FirstOrDefault() is { } first)

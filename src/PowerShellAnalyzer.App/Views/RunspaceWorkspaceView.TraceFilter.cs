@@ -5,10 +5,12 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
-    private void OnClearTraceFilterClick(object? sender, RoutedEventArgs e)
+    private void OnClearTraceFilterClick(object? sender, RoutedEventArgs e) => ClearTraceFilter();
+
+    private void ClearTraceFilter()
     {
-        TraceFilterInput.Clear();
         TraceFilterInput.Focus(NavigationMethod.Tab);
+        TraceFilterInput.Clear();
     }
 
     internal bool TryFocusTraceFilter()
@@ -26,11 +28,11 @@ public partial class RunspaceWorkspaceView
 
     private void OnTraceFilterKeyDown(object? sender, KeyEventArgs e)
     {
-        if (TraceFilterInput.IsFocused && e.KeyModifiers == KeyModifiers.None)
+        if (TraceFilterInput.IsKeyboardFocusWithin && e.KeyModifiers == KeyModifiers.None)
         {
             if (e.Key == Key.Escape && !string.IsNullOrEmpty(TraceFilterInput.Text))
             {
-                TraceFilterInput.Clear();
+                ClearTraceFilter();
                 e.Handled = true;
             }
             else if (e.Key == Key.Down)
