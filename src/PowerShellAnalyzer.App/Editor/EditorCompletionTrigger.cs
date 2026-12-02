@@ -25,11 +25,14 @@ internal static class EditorCompletionTrigger
         {
             return usingPreamble;
         }
+        var maskedModulePreamble = false;
         if (char.IsLetterOrDigit(typed) || typed is '-' or '_')
         {
             // Module export matching needs a typed name or value prefix. Opting
             // into that must not admit the other discovery-free triggers.
-            text = PowerShellScriptParseService.MaskWorkspaceModulePreamble(text);
+            var masked = PowerShellScriptParseService.MaskWorkspaceModulePreamble(text);
+            maskedModulePreamble = !ReferenceEquals(text, masked);
+            text = masked;
             if (text[typedOffset] != typed) return false;
         }
         if (typed == '[')
@@ -73,6 +76,11 @@ internal static class EditorCompletionTrigger
 
         if (tokenAtEdit?.Kind == TokenKind.Comment)
         {
+            if (maskedModulePreamble)
+            {
+                return false;
+            }
+
             var start = tokenAtEdit.Extent.StartOffset;
             if (text.AsSpan(start).StartsWith("<#", StringComparison.Ordinal))
             {
