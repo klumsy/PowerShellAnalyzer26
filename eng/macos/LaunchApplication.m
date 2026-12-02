@@ -30,18 +30,20 @@ int main(int argc, char **argv)
 {
     @autoreleasepool {
         BOOL checkOnly = argc == 2 && strcmp(argv[1], "--check-install") == 0;
+        BOOL diagnostic = checkOnly || (argc == 2 && strcmp(argv[1], "--check-runtime") == 0);
 #if !defined(__arm64__)
-        return failure(@"This package requires an Apple Silicon Mac. It does not run on Intel Macs or in Rosetta mode.", checkOnly);
+        return failure(@"This package requires an Apple Silicon Mac. It does not run on Intel Macs or in Rosetta mode.", diagnostic);
 #endif
         NSString *launcher = NSBundle.mainBundle.executablePath;
         NSString *folder = launcher.stringByDeletingLastPathComponent;
-        if (!folder) return failure(@"Could not find the app bundle's launch directory.", checkOnly);
+        if (!folder) return failure(@"Could not find the app bundle's launch directory.", diagnostic);
 
         NSArray<NSString *> *required = @[
             @"PowerShellAnalyzer.App", @"PowerShellAnalyzer.App.dll", @"PowerShellAnalyzer.App.deps.json",
             @"PowerShellAnalyzer.App.runtimeconfig.json", @"Avalonia.Base.dll",
             @"libhostfxr.dylib", @"libhostpolicy.dylib", @"libcoreclr.dylib", @"System.Private.CoreLib.dll",
-            @"System.Management.Automation.dll",
+            @"System.Management.Automation.dll", @"libpsl-native.dylib",
+            @"Microsoft.PowerShell.Commands.Management.dll", @"Microsoft.PowerShell.Commands.Utility.dll",
             @"Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1",
             @"Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1"
         ];
@@ -49,17 +51,17 @@ int main(int argc, char **argv)
             const char *path = [folder stringByAppendingPathComponent:relative].fileSystemRepresentation;
             struct stat file;
             if (stat(path, &file) != 0 || !S_ISREG(file.st_mode) || access(path, R_OK) != 0)
-                return failure([NSString stringWithFormat:@"Missing or unreadable bundled file: %@", relative], checkOnly);
+                return failure([NSString stringWithFormat:@"Missing or unreadable bundled file: %@", relative], diagnostic);
         }
         NSString *app = [folder stringByAppendingPathComponent:@"PowerShellAnalyzer.App"];
         if (access(app.fileSystemRepresentation, X_OK) != 0)
-            return failure(@"The bundled app has lost its executable permission.", checkOnly);
+            return failure(@"The bundled app has lost its executable permission.", diagnostic);
         if (checkOnly) {
             puts("PowerShell Analyzer 2026: bundled startup files found.");
             return 0;
         }
         argv[0] = (char *)app.fileSystemRepresentation;
         execv(argv[0], argv);
-        return failure([NSString stringWithFormat:@"macOS could not open the bundled app: %s", strerror(errno)], checkOnly);
+        return failure([NSString stringWithFormat:@"macOS could not open the bundled app: %s", strerror(errno)], diagnostic);
     }
 }

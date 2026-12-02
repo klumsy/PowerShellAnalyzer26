@@ -49,11 +49,23 @@ mac_launcher="$mac/LaunchPowerShellAnalyzer"
 linux_launcher="$linux/launch-psa.sh"
 verify 0 'bundled startup files found' "$mac_launcher" --check-install
 verify 0 'bundled startup files found' "$linux_launcher" --check-install
+verify 0 'passed the runtime check' "$mac_launcher" --check-runtime
 
 test_missing "$mac" libcoreclr.dylib "$mac_launcher"
 test_missing "$mac" System.Management.Automation.dll "$mac_launcher"
+test_missing "$mac" libpsl-native.dylib "$mac_launcher"
+test_missing "$mac" Microsoft.PowerShell.Commands.Utility.dll "$mac_launcher"
 test_missing "$linux" libcoreclr.so "$linux_launcher"
+test_missing "$linux" Microsoft.PowerShell.Commands.Utility.dll "$linux_launcher"
 test_missing "$linux" Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1 "$linux_launcher"
+
+# A present but invalid manifest is not a file-check failure. The engine probe must catch it.
+utility="$mac/Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1"
+mv "$utility" "$scratch/withheld-utility"
+printf 'this is not a PowerShell module manifest\n' > "$utility"
+verify 0 'bundled startup files found' "$mac_launcher" --check-install
+verify 78 'embedded PowerShell runspace could not be initialized' "$mac_launcher" --check-runtime
+mv "$scratch/withheld-utility" "$utility"
 
 # Exercise the desktop alert contract without opening a real window.
 helpers="$scratch/helpers"
@@ -71,7 +83,7 @@ verify_with_environment "PATH=$helpers:/usr/bin:/bin" DISPLAY=:99 78 \
     "$linux_launcher"
 
 # Neither checking an install nor explicitly suppressing dialogs may invoke a helper.
-for flag in --check-install normal; do
+for flag in --check-install --check-runtime normal; do
     output=$(env -i "PATH=$helpers:/usr/bin:/bin" DISPLAY=:99 HOME="$HOME" \
         PSA_STARTUP_NO_DIALOG="$([[ $flag == normal ]] && printf 1 || printf 0)" \
         "$linux_launcher" "$flag" 2>&1) && status=0 || status=$?

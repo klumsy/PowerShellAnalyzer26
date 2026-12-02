@@ -119,6 +119,7 @@ for rid in "${rids[@]}"; do
     if [[ $rid == osx-arm64 ]]; then
         make_mac_bundle "$contents"
         "$contents/MacOS/LaunchPowerShellAnalyzer" --check-install
+        env -i PATH=/usr/bin:/bin HOME="$HOME" "$contents/MacOS/LaunchPowerShellAnalyzer" --check-runtime
         ditto -c -k --keepParent "$payload" "$staging/$archive"
     else
         if [[ $rid == win-x64 ]]; then

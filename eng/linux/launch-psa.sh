@@ -3,11 +3,13 @@
 app_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 78
 app="$app_dir/PowerShellAnalyzer.App"
 check_only=false
+check_runtime=false
 [ "$#" -eq 1 ] && [ "$1" = "--check-install" ] && check_only=true
+[ "$#" -eq 1 ] && [ "$1" = "--check-runtime" ] && check_runtime=true
 
 fail() {
     printf 'PowerShell Analyzer 2026 could not start.\n%s\n' "$1" >&2
-    if ! "$check_only" && [ "${PSA_STARTUP_NO_DIALOG:-}" != 1 ] && [ -n "${DISPLAY:-}" ]; then
+    if ! "$check_only" && ! "$check_runtime" && [ "${PSA_STARTUP_NO_DIALOG:-}" != 1 ] && [ -n "${DISPLAY:-}" ]; then
         title='PowerShell Analyzer 2026 could not start'
         if command -v zenity >/dev/null 2>&1 &&
             zenity --error --title "$title" --text "$1" 2>/dev/null; then
@@ -23,6 +25,7 @@ for relative in \
     PowerShellAnalyzer.App PowerShellAnalyzer.App.dll PowerShellAnalyzer.App.deps.json \
     PowerShellAnalyzer.App.runtimeconfig.json Avalonia.Base.dll \
     libhostfxr.so libhostpolicy.so libcoreclr.so System.Private.CoreLib.dll System.Management.Automation.dll \
+    libpsl-native.so Microsoft.PowerShell.Commands.Management.dll Microsoft.PowerShell.Commands.Utility.dll \
     Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1 \
     Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1
 do
@@ -41,8 +44,9 @@ fi
 
 [ "$(uname -s):$(uname -m)" = "Linux:x86_64" ] ||
     fail "This archive is for 64-bit Intel/AMD Linux (glibc), not this operating system or processor."
-[ -n "$DISPLAY" ] ||
+if ! "$check_runtime" && [ -z "$DISPLAY" ]; then
     fail "No X11 display was found. Open the app in a Linux desktop session with X11 or XWayland."
+fi
 
 "$app" "$@"
 status=$?

@@ -2,7 +2,7 @@
 
 The [Windows release check](../.github/workflows/windows-release-check.yml) has five independent checks on the Windows x64 runner:
 
-- Check the release launcher in a scratch package. A complete package passes with no window opened; missing .NET and PowerShell payload files must produce a named error and nonzero exit before either runtime loads.
+- Check the release launcher in a scratch package with no installed runtime on `PATH`. Missing .NET and PowerShell payload files produce a named error before either runtime loads. A complete package runs an embedded pipeline; a corrupt PowerShell manifest fails with repair instructions. Neither check opens a window.
 - Run the workbench integration and Avalonia Headless tests on Windows. These cover the embedded PowerShell runtime, IntelliSense, debugger, results, and workspace workflows.
 - Launch the self-contained `win-x64` executable on the Windows desktop. The smoke test uses Windows UI Automation to set the command box, invoke Run, read the evaluated result from the live transcript, and close the app normally.
 - Run a separate native-backend workbench smoke with the production controls and embedded PowerShell. It tests completion, exact editor selections, debugger steps, pinned Watch refresh, same-line stop and trace rules, typed results, the split editor and center layout, and native HTML including a streamed `ConvertTo-Html` page.
@@ -41,7 +41,7 @@ After building the release ZIPs on Apple Silicon, run:
 bash eng/test-release-launchers.sh artifacts/releases/1.1.0 1.1.0
 ```
 
-This verifies the signed macOS bundle and the Linux launcher in extracted scratch copies, then removes individual runtime or module files to check the failure messages. Test substitutes check Linux alert invocation, fallback, and suppression without a Linux desktop. The check needs no separate PowerShell and does not launch the app or a real dialog. The Windows launcher check above runs on Windows CI separately.
+This verifies the signed macOS bundle and the Linux launcher's file checks in extracted scratch copies, then removes individual runtime or module files to check the failure messages. On macOS it also runs a PowerShell pipeline in the bundled .NET host with a minimal `PATH`, then checks the error for an invalid module manifest. Test substitutes check Linux alert invocation, fallback, and suppression without a Linux desktop. No desktop window or real dialog opens. Run `./launch-psa.sh --check-runtime` on a supported Linux x64 host to test that archive's embedded engine. The Windows launcher check above runs on Windows CI separately.
 
 ## Run The Native Workbench Smoke
 

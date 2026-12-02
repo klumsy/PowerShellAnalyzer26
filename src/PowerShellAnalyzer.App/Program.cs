@@ -17,17 +17,30 @@ sealed class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        var checkRuntime = args is ["--check-runtime"];
         try
         {
-            RunDesktop(args);
+            if (checkRuntime)
+                CheckRuntime();
+            else
+                RunDesktop(args);
             return 0;
         }
         catch (Exception error)
         {
             var message = StartupFailure.Describe(error, StartupFailure.CurrentPlatform);
-            StartupFailure.Report(error, message, showDialog: true);
+            StartupFailure.Report(error, message, showDialog: !checkRuntime);
             return StartupFailure.ExitCode;
         }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CheckRuntime()
+    {
+        string version;
+        try { version = BundledRuntimeProbe.Run(); }
+        catch (Exception error) { throw new RunspaceStartupException(error); }
+        Console.WriteLine($"PowerShell Analyzer 2026: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} and embedded PowerShell {version} passed the runtime check.");
     }
 
     // Keep the outer exception handler usable even if Avalonia or the host cannot be loaded.

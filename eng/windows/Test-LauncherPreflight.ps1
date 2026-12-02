@@ -14,17 +14,22 @@ $utility = 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.ps
 $files = @(
     'PowerShellAnalyzer.App.exe', 'PowerShellAnalyzer.App.dll', 'PowerShellAnalyzer.App.deps.json',
     'PowerShellAnalyzer.App.runtimeconfig.json', 'Avalonia.Base.dll', 'hostfxr.dll', 'hostpolicy.dll',
-    'coreclr.dll', 'System.Private.CoreLib.dll', 'System.Management.Automation.dll', $management, $utility
+    'coreclr.dll', 'System.Private.CoreLib.dll', 'System.Management.Automation.dll',
+    'Microsoft.PowerShell.Commands.Management.dll', 'Microsoft.PowerShell.Commands.Utility.dll', $management, $utility
 )
 
-function Invoke-Preflight([int] $Expected, [string] $Witness) {
+function Invoke-Preflight([int] $Expected, [string] $Witness, [string] $Mode = '--check-install') {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $env:ComSpec
-    $start.Arguments = '/D /V:OFF /C ""Start PowerShell Analyzer.cmd" --check-install"'
+    $start.Arguments = '/D /V:OFF /C ""Start PowerShell Analyzer.cmd" ' + $Mode + '"'
     $start.WorkingDirectory = $sandbox
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    $start.EnvironmentVariables['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+    $start.EnvironmentVariables.Remove('DOTNET_ROOT')
+    $start.EnvironmentVariables.Remove('DOTNET_ROOT_X64')
+    $start.EnvironmentVariables['PSModulePath'] = $sandbox
     $process = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
@@ -50,14 +55,20 @@ try {
         Copy-Item -LiteralPath (Join-Path $publish $item) -Destination $target
     }
     Invoke-Preflight 0 'bundled startup files found'
-    foreach ($missing in @('coreclr.dll', 'System.Management.Automation.dll', $management)) {
+    foreach ($missing in @('coreclr.dll', 'System.Management.Automation.dll', 'Microsoft.PowerShell.Commands.Utility.dll', $management)) {
         $target = Join-Path $sandbox $missing
         Remove-Item -LiteralPath $target
         Invoke-Preflight 78 "Missing bundled file: $missing"
         Invoke-Preflight 78 'No separate .NET or PowerShell installation is needed.'
         Copy-Item -LiteralPath (Join-Path $publish $missing) -Destination $target
     }
-    Write-Output 'Windows launcher preflight reports incomplete .NET and PowerShell payloads.'
+
+    Copy-Item -Path (Join-Path $publish '*') -Destination $sandbox -Recurse -Force
+    Invoke-Preflight 0 'bundled runtime check passed' '--check-runtime'
+    Set-Content -LiteralPath (Join-Path $sandbox $utility) -Value 'this is not a PowerShell module manifest'
+    Invoke-Preflight 0 'bundled startup files found'
+    Invoke-Preflight 78 'Installing .NET or PowerShell separately will not repair it.' '--check-runtime'
+    Write-Output 'Windows launcher names missing dependencies and detects a broken embedded engine without opening a window.'
 }
 finally {
     if (Test-Path -LiteralPath $sandbox) { Remove-Item -LiteralPath $sandbox -Recurse -Force }

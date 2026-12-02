@@ -4,7 +4,7 @@
 
 [Download v1.0.0 for macOS, Windows, or Linux](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.0.0). See the [release guide](docs/releases/v1.0.0.md) for launch instructions, dependencies, and signing status.
 
-The release ZIPs bundle .NET and PowerShell. Extract the entire ZIP before launching. Installing a separate runtime will not fix files that are missing from the archive. See the [v1.1 startup and dependency guide](docs/releases/v1.1.0.md) for the current branch's launchers and optional features.
+The release ZIPs bundle .NET and PowerShell. Extract the entire ZIP before launching. Installing a separate runtime will not fix files that are missing from the archive. The [v1.1 startup and dependency guide](docs/releases/v1.1.0.md) shows how to check the embedded runtime without opening a window and lists the OS and optional dependencies.
 
 In 2006, when PowerShell was still known as Monad, our workbench took its cues from SQL Query Analyzer. PowerShell's pipeline carries rich objects with types, properties, and nested values, and Analyzer could bind those objects directly to a property grid. The same results could become grouped tables, expandable object trees, charts and graphs, or HTML reports. You could inspect a single value and then zoom back out to see patterns across the whole result set. It brought rich, mixed output to an interactive shell years before Jupyter notebooks made that style of working familiar to a wider audience. [Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/)
 
