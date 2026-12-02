@@ -9,13 +9,21 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal;
+    private const int MaximumNestedModules = 12;
+    private const int MaximumSourceReads = 64;
+    private const int MaximumSourceCharacters = 2 * 1024 * 1024;
     private static readonly Regex LocalPath = new(
         @"\A(?:[A-Za-z0-9_][A-Za-z0-9_. -]*[/\\])*[A-Za-z0-9_][A-Za-z0-9_. -]*\.ps(?:m|d)1\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly List<(string Path, DiskSiblingSource.Stamp? Stamp)> _reads = [];
+    private int _readCharacters;
 
     internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues,
         WorkspaceScriptSnapshot Source, bool FromDraft, int NameOffset);
+
+    private sealed record Definition(FunctionDefinitionAst Function, int Offset, WorkspaceScriptSnapshot Source,
+        bool FromDraft, bool LiteralValues);
+    private sealed record Manifest(string? Root, string[] Nested, string[]? Functions, string[]? Aliases);
 
     public bool IsCurrent() => CheckSources(request.Caller.SourcePath, _reads, token);
 
@@ -46,6 +54,8 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             directory = parent;
             relative = relative[3..];
         }
+        if (scriptModuleOnly && relative.StartsWith("./", StringComparison.Ordinal))
+            relative = relative[2..];
         if (!LocalPath.IsMatch(relative) || scriptModuleOnly && !relative.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase))
             return null;
         var safeRelative = relative.Replace('/', Path.DirectorySeparatorChar);
@@ -67,23 +77,67 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
     {
         token.ThrowIfCancellationRequested();
         var module = Path.GetFileNameWithoutExtension(path);
-        var sourcePath = path;
-        string[]? functions = null, aliases = null;
+        var definitions = new Dictionary<string, Definition>(Names);
+        var aliases = new Dictionary<string, string>(Names);
+        Manifest? manifest = null;
         if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
         {
-            if (ReadSource(path) is not { } data || ReadManifest(data.Snapshot.Text) is not { } manifest ||
-                ResolvePath(workspace, Path.GetDirectoryName(path)!, manifest.Root, scriptModuleOnly: true) is not { } root)
+            if (ReadSource(path) is not { } data || ReadManifest(data.Snapshot.Text) is not { } parsed)
                 return null;
-            sourcePath = root;
-            functions = manifest.Functions;
-            aliases = manifest.Aliases;
+            manifest = parsed;
+            var directory = Path.GetDirectoryName(path)!;
+            var modulePaths = new HashSet<string>(Paths);
+            foreach (var name in manifest.Nested)
+            {
+                if (ResolvePath(workspace, directory, name, scriptModuleOnly: true) is not { } child ||
+                    !modulePaths.Add(child))
+                    return null;
+                var childFunctions = new Dictionary<string, Definition>(Names);
+                var childAliases = new Dictionary<string, string>(Names);
+                if (!ReadScriptModule(child, childFunctions, childAliases)) return null;
+                foreach (var (nameOfFunction, definition) in childFunctions) definitions[nameOfFunction] = definition;
+                foreach (var (nameOfAlias, target) in childAliases) aliases[nameOfAlias] = target;
+            }
+            if (manifest.Root is { Length: > 0 } rootName &&
+                (ResolvePath(workspace, directory, rootName, scriptModuleOnly: true) is not { } root ||
+                 !modulePaths.Add(root) || !ReadScriptModule(root, definitions, aliases)))
+                return null;
         }
+        else if (!ReadScriptModule(path, definitions, aliases)) return null;
 
-        if (ReadSource(sourcePath) is not { } source || ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not
+        if (manifest?.Functions is { } functionPatterns) KeepMatching(definitions, functionPatterns);
+        if (manifest?.Aliases is { } aliasPatterns) KeepMatching(aliases, aliasPatterns);
+
+        var result = new List<Export>();
+        foreach (var (name, definition) in definitions)
+        {
+            if (!aliases.ContainsKey(name)) result.Add(Project(name, definition));
+        }
+        foreach (var (name, target) in aliases)
+        {
+            // An alias is a name binding, not a stored reference to the child AST.
+            // It can call a replacement function, or no longer resolve at all.
+            if (!aliases.ContainsKey(target) && definitions.TryGetValue(target, out var definition))
+                result.Add(Project(name, definition));
+        }
+        return result;
+
+        Export Project(string name, Definition definition) =>
+            new(name, module, Path.GetRelativePath(workspace, definition.Source.SourcePath).Replace(Path.DirectorySeparatorChar, '/'),
+                definition.Function, definition.LiteralValues, definition.Source, definition.FromDraft, definition.Offset);
+    }
+
+    private bool ReadScriptModule(string path, Dictionary<string, Definition> definitions, Dictionary<string, string> aliases)
+    {
+        token.ThrowIfCancellationRequested();
+        if (ReadSource(path) is not { } source || ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not
             { EndBlock.Statements.Count: <= 512 } script)
-            return null;
-        var definitions = new Dictionary<string, (FunctionDefinitionAst Function, int Offset)>(Names);
-        var localAliases = new Dictionary<string, string>(Names);
+            return false;
+        var literalValues = !script.FindAll(node => node is TypeDefinitionAst type &&
+            (Names.Equals(type.Name, "ValidateSet") || Names.Equals(type.Name, "ValidateSetAttribute")), true).Any();
+        var inheritedAliases = aliases.Keys.ToHashSet(Names);
+        var localFunctions = new HashSet<string>(Names);
+        var localAliases = new HashSet<string>(Names);
         var functionExports = new List<string>();
         var aliasExports = new List<string>();
         var explicitExports = false;
@@ -93,74 +147,75 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             if (statement is FunctionDefinitionAst definition && CommandSignatureContext.GetFunctionNameToken(definition, tokens) is { } nameToken &&
                 CommandSignatureContext.IsDeclarationIn(script.EndBlock, definition, nameToken, tokens, errors, script.Extent.EndOffset, allowFilter: true))
             {
-                if (explicitExports || !definitions.TryAdd(definition.Name, (definition, nameToken.Extent.StartOffset))) return null;
+                if (explicitExports || !localFunctions.Add(definition.Name)) return false;
+                definitions[definition.Name] = new(definition, nameToken.Extent.StartOffset, source.Snapshot, source.FromDraft, literalValues);
                 continue;
             }
             if (statement is TypeDefinitionAst || IsLiteralInitializer(statement))
                 continue;
             if (GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Unknown } command)
-                return null;
+                return false;
             var invokedName = command.GetCommandName();
-            if (invokedName is null || definitions.ContainsKey(invokedName) || localAliases.ContainsKey(invokedName))
-                return null;
+            if (invokedName is null || definitions.ContainsKey(invokedName) || aliases.ContainsKey(invokedName))
+                return false;
 
             if (IsCommand(command, "Export-ModuleMember"))
             {
-                if (!ReadExportCommand(command, functionExports, aliasExports)) return null;
+                if (!ReadExportCommand(command, functionExports, aliasExports)) return false;
                 explicitExports = true;
             }
             else if ((IsCommand(command, "Set-Alias") || IsCommand(command, "New-Alias")) &&
                 command.CommandElements is [_, StringConstantExpressionAst name, StringConstantExpressionAst target] &&
-                !explicitExports && IsBare(name.Value) && IsBare(target.Value) && localAliases.TryAdd(name.Value, target.Value))
+                !explicitExports && IsBare(name.Value) && IsBare(target.Value) && localAliases.Add(name.Value))
             {
+                aliases[name.Value] = target.Value;
                 continue;
             }
-            else return null;
+            else return false;
         }
 
-        var relative = Path.GetRelativePath(workspace, sourcePath).Replace(Path.DirectorySeparatorChar, '/');
-        var literalValues = !script.FindAll(node => node is TypeDefinitionAst type &&
-            (Names.Equals(type.Name, "ValidateSet") || Names.Equals(type.Name, "ValidateSetAttribute")), true).Any();
-        var result = new List<Export>();
-        foreach (var (name, definition) in definitions)
+        if (explicitExports)
         {
-            if ((!explicitExports || Matches(name, functionExports)) && (functions is null || Matches(name, functions)))
-                result.Add(Project(name, definition));
+            KeepMatching(definitions, functionExports);
+            KeepMatching(aliases, aliasExports);
         }
-        foreach (var (name, target) in localAliases)
+        else
         {
-            if (explicitExports && Matches(name, aliasExports) && (aliases is null || Matches(name, aliases)) &&
-                !definitions.ContainsKey(name) && definitions.TryGetValue(target, out var definition))
-                result.Add(Project(name, definition));
+            foreach (var name in localAliases.Where(name => !inheritedAliases.Contains(name))) aliases.Remove(name);
         }
-        return result;
+        return true;
+    }
 
-        Export Project(string name, (FunctionDefinitionAst Function, int Offset) definition) =>
-            new(name, module, relative, definition.Function, literalValues, source.Snapshot, source.FromDraft, definition.Offset);
+    private static void KeepMatching<T>(Dictionary<string, T> binding, IReadOnlyList<string> patterns)
+    {
+        foreach (var name in binding.Keys.Where(name => !Matches(name, patterns)).ToArray()) binding.Remove(name);
     }
 
     private (WorkspaceScriptSnapshot Snapshot, bool FromDraft)? ReadSource(string path)
     {
+        if (_reads.Count >= MaximumSourceReads) return null;
         var open = request.OpenScripts.Where(buffer => DiskSiblingSource.NormalizeLocalPath(buffer.SourcePath) is { } resolved &&
             Paths.Equals(path, resolved)).Take(2).ToArray();
         if (open.Length > 0)
         {
             if (open is not [var draft] || draft.Text.Length > DiskSiblingSource.MaximumBytes || !DiskSiblingSource.IsOrdinaryFile(path, token))
                 return null;
+            if ((_readCharacters += draft.Text.Length) > MaximumSourceCharacters) return null;
             _reads.Add((path, null));
             return (draft, true);
         }
         if (DiskSiblingSource.Read(path, token) is not { } disk) return null;
+        if ((_readCharacters += disk.Text.Length) > MaximumSourceCharacters) return null;
         _reads.Add((path, disk.Version));
         return (new(path, disk.Text, 0), false);
     }
 
-    private static (string Root, string[]? Functions, string[]? Aliases)? ReadManifest(string source)
+    private static Manifest? ReadManifest(string source)
     {
         if (ParseScript(source, out _, out _) is not { EndBlock.Statements: [var only] } ||
             GetExpression(only) is not HashtableAst table) return null;
         string? root = null;
-        string[]? functions = null, aliases = null;
+        string[]? nested = null, functions = null, aliases = null;
         var keys = new HashSet<string>(Names);
         foreach (var entry in table.KeyValuePairs)
         {
@@ -181,6 +236,12 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                 if (ReadPatterns(value) is not { } names) return null;
                 aliases = names;
             }
+            else if (Names.Equals(key.Value, "NestedModules"))
+            {
+                if (ReadLiterals(value, static name => name.Length is > 0 and <= 4096, MaximumNestedModules) is not { } names)
+                    return null;
+                nested = names;
+            }
             else if (Names.Equals(key.Value, "DefaultCommandPrefix"))
             {
                 if (value is not StringConstantExpressionAst { Value.Length: 0 }) return null;
@@ -191,10 +252,11 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             }
             else if (!IsLiteralData(value)) return null;
         }
-        return root is null ? null : (root, functions, aliases);
+        return string.IsNullOrEmpty(root) && nested is not { Length: > 0 }
+            ? null : new(root, nested ?? [], functions, aliases);
     }
 
-    private static bool IsDependencyKey(string key) => new[] { "NestedModules", "RequiredModules", "RequiredAssemblies",
+    private static bool IsDependencyKey(string key) => new[] { "RequiredModules", "RequiredAssemblies",
         "ScriptsToProcess", "TypesToProcess", "FormatsToProcess", "ModuleList" }.Contains(key, Names);
 
     private static bool IsLiteralData(ExpressionAst value) => value switch
@@ -225,15 +287,18 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         return true;
     }
 
-    private static string[]? ReadPatterns(ExpressionAst value)
+    private static string[]? ReadPatterns(ExpressionAst value) => ReadLiterals(value,
+        static name => name.Length is > 0 and <= 128 &&
+            name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '*' or '?'), 512);
+
+    private static string[]? ReadLiterals(ExpressionAst value, Func<string, bool> accept, int maximum)
     {
         var values = new List<string>();
-        return Read(value) && values.Count <= 512 ? values.ToArray() : null;
+        return Read(value) ? values.ToArray() : null;
 
         bool Read(ExpressionAst item)
         {
-            if (item is StringConstantExpressionAst literal && literal.Value.Length is > 0 and <= 128 &&
-                literal.Value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '*' or '?'))
+            if (item is StringConstantExpressionAst literal && values.Count < maximum && accept(literal.Value))
             {
                 values.Add(literal.Value);
                 return true;

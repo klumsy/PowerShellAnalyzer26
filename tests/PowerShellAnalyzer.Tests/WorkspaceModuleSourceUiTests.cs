@@ -72,6 +72,58 @@ public sealed class WorkspaceModuleSourceUiTests
     }
 
     [AvaloniaFact]
+    public async Task NestedModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        var child = await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 1120;
+        window.Height = 720;
+        vm.AutoParse = false;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var caller = vm.SelectedDocument!;
+        const string prefix = WorkspaceModuleNestedTests.ManifestImport + "\nNetwork\\Get-PsaRidgeReading -Station No";
+        const string comment = " # keep this note";
+        caller.Text = prefix + "Typo" + comment;
+        caller.CaretOffset = prefix.Length;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        Assert.True(view.FocusEditor());
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(["'North Lab'"], view.VisibleCompletionItems);
+        Press(Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(prefix[..^2] + "'North Lab'" + comment, caller.Text);
+
+        editor.CaretOffset = caller.Text.IndexOf("North Lab", StringComparison.Ordinal) + 2;
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
+            card.FindControl<TextBlock>("SignatureOrigin")?.Text == "Module file | Network | Parts/Ridge.psm1" &&
+            card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
+        Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == child || doc.SourcePath == files.ManifestPath);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-nested-module-signature.png", shell.ContentRoot)));
+
+        editor.CaretOffset = caller.Text.IndexOf(WorkspaceModuleNestedTests.NestedFunction, StringComparison.Ordinal) + 3;
+        Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+        var offset = WorkspaceModuleNestedTests.NestedSource.IndexOf(WorkspaceModuleNestedTests.NestedFunction, StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == child &&
+            UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == offset);
+        Assert.False(vm.SelectedDocument!.IsDirty);
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-nested-module-definition.png", shell.ContentRoot)));
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ManifestDraftEditRetiresTheCardAndJumpUsesTheExactOpenModuleDraft()
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
