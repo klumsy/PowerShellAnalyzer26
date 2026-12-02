@@ -201,14 +201,28 @@ public sealed class TraceResultsUiTests
             "Marker only", []), DateTimeOffset.UtcNow));
         runspace.ReportTracepointLimit(1000);
         await ToggleTraceAsync(shell);
-        await UiTestHost.WaitForAsync(() => view.GetVisualDescendants().OfType<TextBlock>().Any(block =>
-            block.IsEffectivelyVisible && block.Text?.StartsWith("Capture limit reached", StringComparison.Ordinal) == true));
+        var notice = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!
+            .FindControl<TextBlock>("TraceExplorerLimitNotice")!;
+        await UiTestHost.WaitForAsync(() => notice.IsEffectivelyVisible &&
+            notice.Text?.StartsWith("Capture limit reached", StringComparison.Ordinal) == true);
         var hits = view.FindControl<DataGrid>("TraceCaptureGrid")!;
-        await UiTestHost.WaitForAsync(() => IsFullyVisibleRow(hits, row => row is TracepointHitViewModel { Number: 1 }));
+        try
+        {
+            await UiTestHost.WaitForAsync(() => IsFullyVisibleRow(hits, row => row is TracepointHitViewModel { Number: 1 }));
+        }
+        catch (TimeoutException)
+        {
+            var presenter = hits.GetVisualDescendants().OfType<DataGridRowsPresenter>().SingleOrDefault();
+            var rows = hits.GetVisualDescendants().OfType<DataGridRow>().Select(row => row.Bounds.ToString());
+            var screenshot = await UiTestHost.CaptureAsync(shell.Window, "trace-limit-layout-failed.png", shell.ContentRoot);
+            throw new InvalidOperationException(
+                $"Trace hit clipped: view {view.Bounds}; grid {hits.Bounds}; rows viewport {presenter?.Bounds}; rows {string.Join(", ", rows)}. Screenshot: {screenshot}");
+        }
         Assert.False(view.FindControl<Button>("TraceGoToSource")!.IsEffectivelyEnabled);
         Assert.False(view.FindControl<DataGrid>("TraceValuesGrid")!.IsEffectivelyVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "trace-limit-layout-700.png", shell.ContentRoot)));
         await ToggleTraceAsync(shell);
-        await UiTestHost.WaitForAsync(() => !view.IsEffectivelyVisible && runspace.ShowHierarchicalResults);
+        await UiTestHost.WaitForAsync(() => !notice.IsEffectivelyVisible && !view.IsEffectivelyVisible && runspace.ShowHierarchicalResults);
         Assert.Equal(ResultExplorerMode.Hierarchical, runspace.SelectedResultExplorerMode);
     }
 

@@ -32,12 +32,8 @@
       <Setter Property="ToolTip.Tip" Value="{ReflectionBinding Text, RelativeSource={RelativeSource Self}}"/>
     </Style>
   </UserControl.Styles>
-  <Grid RowDefinitions="Auto,*" RowSpacing="3" ClipToBounds="True">
-    <Border IsVisible="{Binding HasTraceLimitNotice}" Background="#302619" BorderBrush="#7F6536"
-            BorderThickness="1" CornerRadius="4" Padding="7,2" ToolTip.Tip="{Binding TraceLimitNotice}">
-      <TextBlock Text="{Binding TraceLimitNotice}" Foreground="#F3CB89" FontSize="11" TextTrimming="CharacterEllipsis"/>
-    </Border>
-    <Border Grid.Row="1" IsVisible="{Binding !HasTraceCaptures}" Background="#101923"
+  <Grid ClipToBounds="True">
+    <Border IsVisible="{Binding !HasTraceCaptures}" Background="#101923"
             BorderBrush="#263344" BorderThickness="1" CornerRadius="4" Padding="12">
       <StackPanel Spacing="4">
         <TextBlock Classes="trace-heading" Text="No trace captures yet"/>
@@ -45,7 +41,7 @@
                    Text="In Debug > Breakpoints, configure a tracepoint on a line, then run the script. Tracepoints record values without stopping."/>
       </StackPanel>
     </Border>
-    <Grid Grid.Row="1" x:Name="TraceCaptureLayout" IsVisible="{Binding HasTraceCaptures}"
+    <Grid x:Name="TraceCaptureLayout" IsVisible="{Binding HasTraceCaptures}"
           RowDefinitions="*,6,*" ColumnDefinitions="*" SizeChanged="OnTraceLayoutSizeChanged">
       <Grid x:Name="TraceCompactSelector" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="4" Margin="0,0,0,3" IsVisible="False">
         <ToggleButton x:Name="TraceShowHits" Classes="workbench toolbar" Content="Hits"
