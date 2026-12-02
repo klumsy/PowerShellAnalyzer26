@@ -13,10 +13,24 @@ public interface IWorkspacePathPicker
     Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
     Task<string?> PickBreakpointSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
+    Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf)
+    {
+        using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = rtf ? "Export PowerShell Source as RTF" : "Export PowerShell Source as HTML",
+            SuggestedFileName = suggestedName, DefaultExtension = rtf ? "rtf" : "html", ShowOverwritePrompt = false,
+            FileTypeChoices = rtf
+                ? [new("Rich text") { Patterns = ["*.rtf"], MimeTypes = ["text/rtf"] }]
+                : [new("HTML document") { Patterns = ["*.html"], MimeTypes = ["text/html"] }]
+        });
+        return GetLocalPath(item);
+    }
+
     public async Task<string?> PickBreakpointSetPathAsync(Window owner, bool export)
     {
         var json = new FilePickerFileType("Breakpoint set") { Patterns = ["*.json"], MimeTypes = ["application/json"] };

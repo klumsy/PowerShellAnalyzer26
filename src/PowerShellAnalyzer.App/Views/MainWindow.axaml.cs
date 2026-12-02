@@ -114,6 +114,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceSymbols();
         CloseWorkspaceReferences();
         CloseDiskComparison();
+        CloseSourcePublication();
+        _sourcePublicationFiles.Dispose();
         _snippetLibraryWindow?.Close();
         _runspaceProfileWindow?.Close();
         if (_propertiesDockRunspace is not null)
@@ -149,6 +151,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceSymbols();
         CloseWorkspaceReferences();
         CloseDiskComparison();
+        CloseSourcePublication();
         UnsubscribeFromViewModel(_trackedViewModel);
         _trackedViewModel = DataContext as MainWindowViewModel;
         _localRunspacesWindow?.Close();

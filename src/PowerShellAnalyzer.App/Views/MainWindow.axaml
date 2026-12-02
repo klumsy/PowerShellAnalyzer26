@@ -125,6 +125,8 @@
                 <MenuItem x:Name="MergeDiskChangesMenuItem" Header="Merge Disk Changes..." Click="OnMergeDiskChangesClick"
                           IsEnabled="{Binding SelectedDocument.SourcePath, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
                 <MenuItem x:Name="RevertFileMenuItem" Header="Revert File" Command="{Binding RevertSelectedDocumentCommand}"/>
+                <MenuItem x:Name="PublishSourceMenuItem" Header="Publish Source..." Click="OnPublishSourceClick"
+                          IsEnabled="{Binding !!SelectedDocument}"/>
                 <MenuItem x:Name="WorkspaceCrashRecoveryMenuItem" Header="Crash Recovery (Store Drafts Locally)"
                           ToggleType="CheckBox" IsChecked="{Binding WorkspaceCrashRecoveryEnabled, Mode=OneWay}"
                           Command="{Binding ToggleWorkspaceCrashRecoveryCommand}"/>

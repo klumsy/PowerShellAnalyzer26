@@ -1,0 +1,54 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        xmlns:editor="using:PowerShellAnalyzer.App.Editor"
+        x:Class="PowerShellAnalyzer.App.Views.SourcePublicationWindow"
+        Title="Publish Source" WindowStartupLocation="CenterOwner"
+        Width="840" Height="630" MinWidth="500" MinHeight="400">
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="16" RowSpacing="10">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+    <StackPanel Spacing="3">
+      <TextBlock Text="POWERSHELL SOURCE" FontSize="10" LetterSpacing="1.7" FontWeight="SemiBold" Foreground="#9CBCEB"/>
+      <TextBlock x:Name="SourceTitle" FontSize="21" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="SourceScope" FontSize="12" Foreground="#BBC9DD" TextWrapping="Wrap"/>
+    </StackPanel>
+    <CheckBox Grid.Column="1" x:Name="SourceSelectionOnly" Content="Selection only" IsVisible="False"
+              IsCheckedChanged="OnScopeChanged" VerticalAlignment="Bottom"/>
+    </Grid>
+    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#C8D6E9" BorderThickness="1" CornerRadius="5" ClipToBounds="True">
+      <ListBox x:Name="SourcePreview" Padding="0,10" Background="Transparent"
+               AutomationProperties.Name="Read-only source preview"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="MinHeight" Value="18"/>
+            <Setter Property="Padding" Value="0"/>
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="editor:SourcePublicationLine">
+            <Grid ColumnDefinitions="48,*" Margin="0,0,12,0" MinHeight="18">
+              <TextBlock Text="{Binding Number}" Foreground="#52627C" HorizontalAlignment="Right"
+                         Margin="0,0,10,0" FontSize="11" FontFamily="Consolas, Menlo, monospace"/>
+              <views:SourcePublicationLineView Grid.Column="1" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                                               FontFamily="Consolas, Menlo, monospace"/>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+    <TextBlock Grid.Row="2" x:Name="SourceStatus" Text="Preparing preview..." FontSize="12"
+               Foreground="#BBC9DD" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto">
+      <WrapPanel x:Name="SourceActions" IsEnabled="False" ItemSpacing="6" LineSpacing="6">
+        <Button x:Name="SourceCopyRich" Content="Copy Rich Text" Click="OnCopyRichClick"/>
+        <Button x:Name="SourceExportHtml" Content="Export HTML..." Click="OnExportHtmlClick"/>
+        <Button x:Name="SourceExportRtf" Content="Export RTF..." Click="OnExportRtfClick"/>
+        <Button x:Name="SourcePrint" Content="Browser Print Preview" Click="OnPrintClick"/>
+      </WrapPanel>
+      <Button Grid.Column="1" x:Name="SourceClose" Content="Close" VerticalAlignment="Top"
+              IsCancel="True" Click="OnCloseClick" Margin="8,0,0,0"/>
+    </Grid>
+  </Grid>
+</Window>
