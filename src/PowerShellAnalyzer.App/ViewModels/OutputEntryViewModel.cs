@@ -24,14 +24,16 @@ public sealed class OutputEntryViewModel
 
     public bool IsPlainConsoleText => string.Equals(Category, "console", StringComparison.Ordinal);
 
-    public string TranscriptText => Category switch
+    private string TranscriptPrefix => Category switch
     {
-        "warning" => $"WARNING: {Text}",
-        "verbose" => $"VERBOSE: {Text}",
-        "debug" => $"DEBUG: {Text}",
-        "info" => Text,
-        _ => Text
+        "warning" => "WARNING: ",
+        "verbose" => "VERBOSE: ",
+        "debug" => "DEBUG: ",
+        _ => ""
     };
+
+    public string TranscriptText => TranscriptPrefix + Text;
+    internal int TranscriptTextLength => TranscriptPrefix.Length + Text.Length;
 
     public string DisplayText => $"[{Timestamp:HH:mm:ss}] {Category}: {Text}";
 }

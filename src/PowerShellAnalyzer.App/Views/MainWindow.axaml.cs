@@ -555,7 +555,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
 
         if (e.Key == Key.F3 && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
-            DocumentArea.NavigateFindInActiveEditor(e.KeyModifiers == KeyModifiers.None))
+            (RunspaceWorkspace.TryNavigateConsoleFind(e.KeyModifiers == KeyModifiers.None) ||
+             DocumentArea.NavigateFindInActiveEditor(e.KeyModifiers == KeyModifiers.None)))
         {
             e.Handled = true;
             return;
@@ -567,7 +568,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
         if (e.Key == Key.F && (InspectorPropertiesView.TryHandleFilterShortcut() ||
             InspectorDebuggerView.TryFocusDebuggerLocalFilter() || InspectorDebuggerView.TryFocusWatchFilter() ||
-            RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind()))
+            RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind() || RunspaceWorkspace.TryFocusConsoleFind()))
         {
             e.Handled = true;
             return;
@@ -597,6 +598,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnFindNextInEditorClick(object? sender, RoutedEventArgs e) =>
         DocumentArea.NavigateFindInActiveEditor(forward: true);
+
+    private void OnFindConsoleOutputClick(object? sender, RoutedEventArgs e) => RunspaceWorkspace.OpenConsoleFind();
 
     private void OnFindPreviousInEditorClick(object? sender, RoutedEventArgs e) =>
         DocumentArea.NavigateFindInActiveEditor(forward: false);

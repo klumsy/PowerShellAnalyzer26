@@ -232,6 +232,8 @@
             </MenuItem>
             <MenuItem x:Name="WorkbenchSearchMenu" Header="_Search">
                 <MenuItem Header="Find" Click="OnFindMenuItemClick" InputGesture="Ctrl+F"/>
+                <MenuItem x:Name="FindConsoleOutputMenuItem" Header="Find in Console..."
+                          Click="OnFindConsoleOutputClick" IsEnabled="{Binding !!SelectedRunspace}"/>
                 <MenuItem x:Name="FindNextInEditorMenuItem" Header="Find Next" Click="OnFindNextInEditorClick" InputGesture="F3"/>
                 <MenuItem x:Name="FindPreviousInEditorMenuItem" Header="Find Previous" Click="OnFindPreviousInEditorClick" InputGesture="Shift+F3"/>
                 <MenuItem x:Name="FindInFilesMenuItem" Header="Find in Files..." Click="OnFindInFilesClick"

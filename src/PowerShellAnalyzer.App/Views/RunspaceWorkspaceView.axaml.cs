@@ -44,6 +44,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureResultRowActions(ResultsTreeGrid);
         ConfigureResultRowActions(HierarchicalResultsTreeGrid);
         ConfigureResultsFind();
+        ConfigureConsoleFind();
         ConfigureResultColumnChooser();
         ConfigureResultFilter();
         ConfigureHierarchyViewportHeadings();
@@ -195,6 +196,7 @@ public partial class RunspaceWorkspaceView : UserControl
         _resultHeaderFocusRequest++;
         _groupChildRevealRequest++;
         CloseResultsFind(restoreFocus: false);
+        CloseConsoleFind(restoreFocus: false);
         EndResultGroupDrag();
         ResultSortKeysButton.Flyout?.Hide();
         ResultGroupKeysButton.Flyout?.Hide();
@@ -231,6 +233,9 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
+            _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Console)
+            CloseConsoleFind(restoreFocus: false);
         if (e.PropertyName == nameof(RunspaceTabViewModel.HelpContent)) ResetHelpArticleScroll();
         UpdateResultsFindContext(e.PropertyName);
         if (_resultColumnChooser is { } columns && !IsCurrentColumnChooser(columns))
@@ -372,6 +377,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTranscriptBlocksChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        OnConsoleFindCorpusChanged(e);
         if (e.OldItems is not null)
         {
             foreach (var item in e.OldItems.OfType<ConsoleTranscriptBlockViewModel>())
@@ -445,6 +451,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private async void FollowConsoleOutputToBottom()
     {
+        if (_consoleFindHit is not null) return;
         if (_trackedRunspace?.TranscriptBlocks.LastOrDefault() is { } latestBlock)
         {
             TranscriptHistoryList.ScrollIntoView(latestBlock);
@@ -461,6 +468,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void ApplyTranscriptScrollToBottom()
     {
+        if (_consoleFindHit is not null) return;
         var scrollViewer = FindTranscriptScrollViewer();
         if (scrollViewer is null)
         {
@@ -472,7 +480,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTranscriptScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if ((e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0) ||
+        if (_consoleFindHit is not null || (e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0) ||
             e.Source is not ScrollViewer scroll || !ReferenceEquals(scroll.TemplatedParent, TranscriptHistoryList) ||
             !TranscriptHistoryList.IsEffectivelyVisible || _trackedRunspace?.SelectedTranscriptBlock is not { } selected ||
             !ReferenceEquals(selected, _trackedRunspace.TranscriptBlocks.LastOrDefault()))
@@ -512,6 +520,9 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTranscriptBlockPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(ConsoleTranscriptBlockViewModel.CommandText) or nameof(ConsoleTranscriptBlockViewModel.PromptText) or
+            nameof(ConsoleTranscriptBlockViewModel.CompletionPromptText))
+            QueueConsoleFind();
         if (e.PropertyName is nameof(ConsoleTranscriptBlockViewModel.IsExpanded)
             or nameof(ConsoleTranscriptBlockViewModel.CompletionPromptText)
             or nameof(ConsoleTranscriptBlockViewModel.CommandText)
@@ -524,6 +535,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTranscriptEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        OnConsoleFindCorpusChanged(e);
         ScheduleConsoleFollow();
     }
 
@@ -531,6 +543,7 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         _ = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            if (_consoleFindHit is not null) return;
             if (_trackedRunspace?.SelectedTranscriptBlock is null ||
                 ReferenceEquals(_trackedRunspace.SelectedTranscriptBlock, _trackedRunspace.TranscriptBlocks.LastOrDefault()))
             {
@@ -763,7 +776,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void BringSelectedTranscriptBlockIntoView()
     {
-        if (_trackedRunspace?.SelectedTranscriptBlock is null)
+        if (_consoleFindHit is not null || _trackedRunspace?.SelectedTranscriptBlock is null)
         {
             return;
         }

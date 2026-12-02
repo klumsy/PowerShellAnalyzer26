@@ -550,87 +550,115 @@
           <Border x:Name="ConsoleSurface" Background="#0F141C"
                   BorderBrush="{DynamicResource ThemeBorderLowBrush}"
                   BorderThickness="0,1,0,0">
-            <ListBox x:Name="TranscriptHistoryList"
-                     Background="Transparent"
-                     BorderThickness="0"
-                     Padding="0"
-                     Focusable="True"
-                     ScrollViewer.AllowAutoHide="False"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto"
-                     ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}"
-                     SelectedItem="{Binding SelectedRunspace.SelectedTranscriptBlock}">
-              <ListBox.Resources>
-                <x:Double x:Key="ScrollBarSize">12</x:Double>
-              </ListBox.Resources>
-              <ListBox.Styles>
-                <Style Selector="ListBoxItem">
-                  <Setter Property="Padding" Value="0"/>
-                  <Setter Property="MinHeight" Value="22"/>
-                  <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                </Style>
-              </ListBox.Styles>
-              <ListBox.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <StackPanel Spacing="2"/>
-                </ItemsPanelTemplate>
-              </ListBox.ItemsPanel>
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:ConsoleTranscriptBlockViewModel">
-                  <Border Name="TranscriptBlockSurface" BorderBrush="{Binding HeaderBorderBrush}"
-                          BorderThickness="0,0,0,1"
-                          Background="#141414">
-                    <StackPanel Spacing="0">
-                      <Border Background="{Binding HeaderBackground}" Padding="6,0,2,0">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-                          <TextBlock Name="TranscriptHeaderText"
-                                     Text="{Binding HeaderPreview}"
-                                     Foreground="{Binding HeaderForeground}"
-                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                                     FontWeight="SemiBold"
-                                     FontSize="11"
-                                     TextTrimming="CharacterEllipsis"
-                                     VerticalAlignment="Center"/>
-                          <Button Grid.Column="1"
-                                  Name="TranscriptDisclosureButton"
-                                  Classes="workbench icon"
-                                  Width="22"
-                                  Height="22"
-                                  Padding="0"
-                                  Background="Transparent"
-                                  BorderThickness="0"
-                                  AutomationProperties.Name="Toggle transcript entry"
-                                  ToolTip.Tip="Expand or collapse transcript entry"
-                                  Click="OnTranscriptToggleClicked">
-                            <TextBlock Text="{Binding ExpandGlyph}"
+            <Grid RowDefinitions="Auto,*">
+              <Border x:Name="ConsoleFindBar" IsVisible="False" Padding="4,3"
+                      Background="#182331" BorderBrush="#2A3A4D" BorderThickness="0,0,0,1"
+                      AutomationProperties.Name="Find in Console">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4">
+                  <TextBox x:Name="ConsoleFindInput" Classes="workbench-input" PlaceholderText="Find in Console"
+                           AutomationProperties.Name="Find literal text in Console" MaxLength="512"/>
+                  <TextBlock x:Name="ConsoleFindStatus" Grid.Column="1" FontSize="11" VerticalAlignment="Center"
+                             AutomationProperties.LiveSetting="Polite" MaxWidth="88" TextTrimming="CharacterEllipsis"/>
+                  <Button x:Name="ConsoleFindPrevious" Grid.Column="2" Classes="workbench icon" Width="24" Height="24"
+                          IsEnabled="False" Padding="0" Click="OnConsoleFindPreviousClick"
+                          AutomationProperties.Name="Previous Console match" ToolTip.Tip="Previous match (Shift+Enter)">
+                    <PathIcon Width="9" Height="9" Data="M1,6 L5,2 L9,6 L8,7 L5,4 L2,7 Z"/>
+                  </Button>
+                  <Button x:Name="ConsoleFindNext" Grid.Column="3" Classes="workbench icon" Width="24" Height="24"
+                          IsEnabled="False" Padding="0" Click="OnConsoleFindNextClick"
+                          AutomationProperties.Name="Next Console match" ToolTip.Tip="Next match (Enter)">
+                    <PathIcon Width="9" Height="9" Data="M1,4 L2,3 L5,6 L8,3 L9,4 L5,8 Z"/>
+                  </Button>
+                  <Button Grid.Column="4" Classes="workbench icon" Width="24" Height="24" Padding="0" Click="OnConsoleFindCloseClick"
+                          AutomationProperties.Name="Close Console Find" ToolTip.Tip="Close Find (Esc)">
+                    <PathIcon Width="9" Height="9" Data="M1,2 L2,1 L5,4 L8,1 L9,2 L6,5 L9,8 L8,9 L5,6 L2,9 L1,8 L4,5 Z"/>
+                  </Button>
+                </Grid>
+              </Border>
+              <ListBox x:Name="TranscriptHistoryList" Grid.Row="1"
+                       Background="Transparent"
+                       BorderThickness="0"
+                       Padding="0"
+                       Focusable="True"
+                       ScrollViewer.AllowAutoHide="False"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       ScrollViewer.VerticalScrollBarVisibility="Auto"
+                       ItemsSource="{Binding SelectedRunspace.TranscriptBlocks}"
+                       SelectedItem="{Binding SelectedRunspace.SelectedTranscriptBlock}">
+                <ListBox.Resources>
+                  <x:Double x:Key="ScrollBarSize">12</x:Double>
+                </ListBox.Resources>
+                <ListBox.Styles>
+                  <Style Selector="ListBoxItem">
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="MinHeight" Value="22"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                  </Style>
+                </ListBox.Styles>
+                <ListBox.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="2"/>
+                  </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ConsoleTranscriptBlockViewModel">
+                    <Border Name="TranscriptBlockSurface" BorderBrush="{Binding HeaderBorderBrush}"
+                            BorderThickness="0,0,0,1"
+                            Background="#141414">
+                      <StackPanel Spacing="0">
+                        <Border Background="{Binding HeaderBackground}" Padding="6,0,2,0">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                            <TextBlock Name="TranscriptHeaderText"
+                                       Text="{Binding HeaderPreview}"
                                        Foreground="{Binding HeaderForeground}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       FontSize="12"/>
-                          </Button>
-                        </Grid>
-                      </Border>
-                      <StackPanel IsVisible="{Binding IsExpanded}" Spacing="0" Margin="6,3,6,4">
-                        <TextBlock Name="TranscriptInputText" Text="{Binding InputDisplay}"
-                                   TextWrapping="Wrap"
-                                   FontSize="11"
-                                   FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
-                        <TextBlock Text="{Binding OutputTranscriptText}"
-                                   AutomationProperties.AutomationId="PsaConsoleOutput"
-                                   Margin="0"
-                                   TextWrapping="Wrap"
-                                   FontSize="11"
-                                   FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
-                        <TextBlock IsVisible="{Binding HasCompletionPrompt}"
-                                   Text="{Binding CompletionPromptText}"
-                                   FontSize="11"
-                                   FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                                       FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                       FontWeight="SemiBold"
+                                       FontSize="11"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"/>
+                            <Button Grid.Column="1"
+                                    Name="TranscriptDisclosureButton"
+                                    Classes="workbench icon"
+                                    Width="22"
+                                    Height="22"
+                                    Padding="0"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    AutomationProperties.Name="Toggle transcript entry"
+                                    ToolTip.Tip="Expand or collapse transcript entry"
+                                    Click="OnTranscriptToggleClicked">
+                              <TextBlock Text="{Binding ExpandGlyph}"
+                                         Foreground="{Binding HeaderForeground}"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center"
+                                         FontSize="12"/>
+                            </Button>
+                          </Grid>
+                        </Border>
+                        <StackPanel IsVisible="{Binding IsExpanded}" Spacing="0" Margin="6,3,6,4">
+                          <SelectableTextBlock Name="TranscriptInputText" Focusable="False" IsHitTestVisible="False" Text="{Binding InputDisplay}"
+                                     TextWrapping="Wrap"
+                                     FontSize="11"
+                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                          <SelectableTextBlock Name="TranscriptOutputText" Text="{Binding OutputTranscriptText}"
+                                     Focusable="False" IsHitTestVisible="False"
+                                     AutomationProperties.AutomationId="PsaConsoleOutput"
+                                     Margin="0"
+                                     TextWrapping="Wrap"
+                                     FontSize="11"
+                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                          <SelectableTextBlock Name="TranscriptCompletionPrompt" IsVisible="{Binding HasCompletionPrompt}"
+                                     Focusable="False" IsHitTestVisible="False"
+                                     Text="{Binding CompletionPromptText}"
+                                     FontSize="11"
+                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                        </StackPanel>
                       </StackPanel>
-                    </StackPanel>
-                  </Border>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
+                    </Border>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Grid>
           </Border>
         </TabItem>
 
