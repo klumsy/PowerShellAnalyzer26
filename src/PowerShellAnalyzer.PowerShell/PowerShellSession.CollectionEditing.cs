@@ -154,6 +154,7 @@ public sealed partial class PowerShellSession
             _collectionEditOwners.Remove(snapshot);
             _collectionEditWriteVersion++;
             _collectionEditOwners.Add(updated, owner with { Slots = updatedSlots });
+            updated = CaptureNestedNoteEdits(owner.Target, updated);
             if (_inspectorSnapshotOwners.TryGetValue(snapshot, out var inspectionOwner))
             {
                 RememberInspectionOwner(updated, inspectionOwner);

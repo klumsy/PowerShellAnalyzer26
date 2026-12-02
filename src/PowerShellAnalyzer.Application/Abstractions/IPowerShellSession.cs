@@ -345,6 +345,14 @@ public interface IPowerShellSession : IAsyncDisposable
         DebugStopInfo? debuggerStop, int debuggerFrame, CancellationToken cancellationToken = default) =>
         Task.FromResult<ObjectInspectionSnapshot?>(null);
 
+    Task<InspectorNestedNoteDraft?> OpenInspectorNestedNoteEditAsync(object target, ObjectInspectionSnapshot snapshot,
+        string path, CancellationToken cancellationToken = default) => Task.FromResult<InspectorNestedNoteDraft?>(null);
+
+    Task<InspectorNestedNoteEditResult> ApplyInspectorNestedNoteEditAsync(InspectorNestedNoteDraft draft, string text,
+        CancellationToken cancellationToken = default) => Task.FromResult(new InspectorNestedNoteEditResult(null, "This session cannot edit nested notes."));
+
+    void DiscardInspectorNestedNoteEdit(InspectorNestedNoteDraft draft) { }
+
     Task<InspectorCollectionEditDraft?> OpenInspectorCollectionEditAsync(object target, ObjectInspectionSnapshot snapshot,
         string propertyName, CancellationToken cancellationToken = default) =>
         Task.FromResult<InspectorCollectionEditDraft?>(null);

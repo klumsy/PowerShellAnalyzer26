@@ -250,8 +250,8 @@ public sealed partial class MainWindowViewModel
                             ReferenceEquals(runspace.InspectedTarget, target) &&
                             ReferenceEquals(runspace.SelectedInspectorTarget, target) && CanInspectTargetLive(runspace, target))
                         {
-                            RefreshHierarchyAfterNoteEdit(runspace, resultHistoryAtRequest, target, snapshotAtRequest, confirmedEdit,
-                                snapshot.PassiveObjectIdentity);
+                            RefreshHierarchyAfterNoteEdit(runspace, resultHistoryAtRequest, target.RawValue, snapshotAtRequest, confirmedEdit,
+                                snapshot.PassiveObjectIdentity, target);
                         }
                         applied = true;
                     }

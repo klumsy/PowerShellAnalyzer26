@@ -53,6 +53,21 @@ public sealed class ResultTableRow
         return new ResultTableRow(Source, cells, OutputIndex, _typedSortKeys, OutputClass, arrays);
     }
 
+    internal ResultTableRow WithConfirmedScalar(string column, string previousDisplay, ResultSortKey previous,
+        object replacement, string display)
+    {
+        if (!_cells.TryGetValue(column, out var captured) || captured != previousDisplay ||
+            !GetSortKey(column).ToGroupingKey().Equals(previous.ToGroupingKey()))
+            return this;
+
+        var cells = new Dictionary<string, string>(_cells, StringComparer.Ordinal) { [column] = display };
+        var sort = _typedSortKeys is null ? new(StringComparer.Ordinal) :
+            new Dictionary<string, ResultSortKey>(_typedSortKeys, StringComparer.Ordinal);
+        if (ResultSortKey.CaptureTyped(replacement, display) is { } key) sort[column] = key;
+        else sort.Remove(column);
+        return new ResultTableRow(Source, cells, OutputIndex, sort, OutputClass, _capturedArrayNotes);
+    }
+
     internal ResultSortKey GetSortKey(string columnName) =>
         columnName == ResultTableColumn.OutputClassKey && _cells.TryGetValue(columnName, out var outputClass)
             ? ResultSortKey.OutputClass(outputClass, OutputClass)

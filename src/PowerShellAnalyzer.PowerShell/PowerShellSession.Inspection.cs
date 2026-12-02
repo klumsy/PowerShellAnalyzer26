@@ -26,6 +26,7 @@ public sealed partial class PowerShellSession
             if (debuggerStop is null)
             {
                 snapshot = CaptureCollectionEdits(target, snapshot);
+                if (!evaluateDeferred) snapshot = CaptureNestedNoteEdits(target, snapshot, cancellationToken);
             }
             return RememberInspectionOwner(snapshot, new(target, debuggerStop, debuggerFrame));
         }
@@ -94,6 +95,7 @@ public sealed partial class PowerShellSession
                     return null;
                 }
                 TransferCollectionEdits(snapshot, updated);
+                if (debuggerStop is null) updated = CaptureNestedNoteEdits(target, updated, cancellationToken);
                 return RememberInspectionOwner(updated, owner);
             });
 

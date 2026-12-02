@@ -110,6 +110,57 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         ObjectInspectionEntry original, IDictionary replacement, IReadOnlyList<object?> values, IReadOnlyList<string> keys) =>
         ReplaceCapturedCollection(snapshot, original, replacement, values, keys);
 
+    public static (ObjectInspectionEntry Entry, string Caption) DescribeStoredScalarEdit(ObjectInspectionSnapshot before,
+        ObjectInspectionEntry original, object replacement)
+    {
+        var confirmed = original with
+        {
+            RawValue = replacement,
+            Value = DescribeValue(replacement, evaluate: false),
+            CapturedValue = CaptureReusableValue(replacement)
+        };
+        var entries = before.SummaryEntries.Select(entry => ReferenceEquals(entry, original) ? confirmed : entry).ToArray();
+        return (confirmed, ObjectDisplayTextService.DescribeCapturedNoteIdentity(entries));
+    }
+
+    public static ObjectInspectionSnapshot ReplaceCapturedNestedScalar(ObjectInspectionSnapshot snapshot, object owner,
+        ObjectInspectionEntry confirmed, object previous)
+    {
+        if (confirmed is not { IsDirectNote: true, IsError: false, CapturedValue: not null, RawValue: { } value } ||
+            !IsScalar(previous.GetType()) || previous.GetType() != value.GetType())
+            return snapshot;
+        var tree = ReplaceChildren(snapshot.Tree, null);
+        return ReferenceEquals(snapshot.Tree, tree) ? snapshot : snapshot with { Tree = tree };
+
+        IReadOnlyList<ObjectInspectionNode> ReplaceChildren(IReadOnlyList<ObjectInspectionNode> nodes, string? member)
+        {
+            ObjectInspectionNode[]? updated = null;
+            for (var index = 0; index < nodes.Count; index++)
+            {
+                var node = nodes[index];
+                ObjectInspectionNode changed;
+                if (member is not null && node.CapturedPath == member && node.CapturedValue?.Value is { } raw &&
+                    raw.GetType() == previous.GetType() && Equals(raw, previous))
+                {
+                    changed = node with { DisplayValue = confirmed.Value, CapturedValue = confirmed.CapturedValue };
+                }
+                else
+                {
+                    var path = ReferenceEquals(node.CapturedValue?.Value, owner) && node.CapturedPath is { } parent
+                        ? CapturedPropertyPath.Property(parent, confirmed.Name) : null;
+                    var children = ReplaceChildren(node.Children, path);
+                    changed = ReferenceEquals(children, node.Children) ? node : node with { Children = children };
+                }
+                if (!ReferenceEquals(changed, node))
+                {
+                    updated ??= nodes.ToArray();
+                    updated[index] = changed;
+                }
+            }
+            return updated ?? nodes;
+        }
+    }
+
     private static ObjectInspectionSnapshot ReplaceCapturedCollection(ObjectInspectionSnapshot snapshot,
         ObjectInspectionEntry original, object replacement, IReadOnlyList<object?> values, IReadOnlyList<string>? keys)
     {

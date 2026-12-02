@@ -61,9 +61,26 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         string.Join(", ", confirmedItems.Take(5).Select(DescribeInlineValue));
 
     public static ResultTableProjection ReplaceCapturedArrayPreview(ResultTableProjection projection, object owner,
-        string member, object previous, Array replacement, string display)
+        string member, object previous, Array replacement, string display) =>
+        ReplaceCapturedRows(projection, owner, row => row.WithConfirmedArray(ResultTableColumn.PropertyKey(member), previous, replacement, display));
+
+    public static ResultTableProjection ReplaceCapturedScalar(ResultTableProjection projection, object owner,
+        string member, object previous, object replacement)
     {
+        if (owner is not PSObject { BaseObject: PSCustomObject } ||
+            previous.GetType() != replacement.GetType() || previous is PSObject || !IsScalar(previous))
+            return projection;
+        // On PSCustomObject, the passive table captures stored notes and marks other ETS members deferred.
         var column = ResultTableColumn.PropertyKey(member);
+        var previousDisplay = DescribeInlineValue(previous);
+        var previousSortKey = ResultSortKey.CaptureTyped(previous, previousDisplay) ?? ResultSortKey.Display(previousDisplay);
+        var display = DescribeInlineValue(replacement);
+        return ReplaceCapturedRows(projection, owner, row => row.WithConfirmedScalar(column, previousDisplay, previousSortKey, replacement, display));
+    }
+
+    private static ResultTableProjection ReplaceCapturedRows(ResultTableProjection projection, object owner,
+        Func<ResultTableRow, ResultTableRow> patch)
+    {
         ResultTableRow[]? rows = null;
         for (var i = 0; i < projection.Rows.Count; i++)
         {
@@ -72,7 +89,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             {
                 continue;
             }
-            var updated = row.WithConfirmedArray(column, previous, replacement, display);
+            var updated = patch(row);
             if (!ReferenceEquals(row, updated))
             {
                 rows ??= projection.Rows.ToArray();

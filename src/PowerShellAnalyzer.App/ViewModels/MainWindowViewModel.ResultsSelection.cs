@@ -15,7 +15,7 @@ public sealed partial class MainWindowViewModel
     private readonly ConditionalWeakTable<CancellationTokenSource,
         ConditionalWeakTable<object, PublishedHierarchyObject>> _publishedHierarchyObjects = new();
     private readonly ConditionalWeakTable<CancellationTokenSource, PendingHierarchyPages> _pendingHierarchyPages = new();
-    private readonly ConditionalWeakTable<object, List<ResultHierarchyArrayEdit>> _pendingTableArrayEdits = new();
+    private readonly ConditionalWeakTable<object, List<Func<ResultTableProjection, ResultTableProjection>>> _pendingTableEdits = new();
     private readonly ConditionalWeakTable<HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>,
         PublishedGroupedLayout> _publishedGroupedLayouts = new();
 
@@ -149,13 +149,13 @@ public sealed partial class MainWindowViewModel
                 runspace.TableProjectionRequest = null;
                 if (table is not null && roots is not null)
                 {
-                    if (_pendingTableArrayEdits.TryGetValue(request, out var edits))
+                    if (_pendingTableEdits.TryGetValue(request, out var edits))
                     {
                         foreach (var edit in edits)
                         {
-                            table = edit.ApplyToTable(table);
+                            table = edit(table);
                         }
-                        _pendingTableArrayEdits.Remove(request);
+                        _pendingTableEdits.Remove(request);
                     }
                     runspace.CachedResultProjection = table;
                     TrackHierarchyCaptions(history, roots);
@@ -285,7 +285,8 @@ public sealed partial class MainWindowViewModel
     }
 
     private void RefreshHierarchyAfterNoteEdit(RunspaceTabViewModel runspace, CancellationTokenSource history,
-        InspectorTargetViewModel target, ObjectInspectionSnapshot? before, ObjectInspectionEntry confirmed, string? caption)
+        object owner, ObjectInspectionSnapshot? before, ObjectInspectionEntry confirmed, string? caption,
+        InspectorTargetViewModel? target = null)
     {
         if (!IsCurrent() || confirmed is not { RawValue: { } value, ValueType: { } type } ||
             ResultHierarchyProjection.GetScalarType(value) != type)
@@ -295,10 +296,10 @@ public sealed partial class MainWindowViewModel
 
         if (_pendingHierarchyPages.TryGetValue(history, out var pending))
         {
-            pending.RecordEdit(target.RawValue, before, confirmed, caption);
+            pending.RecordEdit(owner, before, confirmed, caption);
         }
 
-        if (caption is not null)
+        if (caption is not null && target is not null)
         {
             target.RefreshPassiveIdentity(caption);
             if (IsCurrent() && ReferenceEquals(runspace.SelectedInspectorTarget, target))
@@ -307,7 +308,7 @@ public sealed partial class MainWindowViewModel
             }
         }
 
-        if (!_publishedHierarchyObjects.TryGetValue(history, out var owners) || !owners.TryGetValue(target.RawValue, out var published))
+        if (!_publishedHierarchyObjects.TryGetValue(history, out var owners) || !owners.TryGetValue(owner, out var published))
         {
             return;
         }
@@ -370,13 +371,18 @@ public sealed partial class MainWindowViewModel
         {
             return; // The grouped cell for a dictionary shows its unchanged CLR type, not its entries.
         }
+        RefreshCapturedResultTable(runspace, array.ApplyToTable);
+    }
+
+    private void RefreshCapturedResultTable(RunspaceTabViewModel runspace, Func<ResultTableProjection, ResultTableProjection> patch)
+    {
         if (runspace.TableProjectionRequest is { } request)
         {
-            _pendingTableArrayEdits.GetOrCreateValue(request).Add(array);
+            _pendingTableEdits.GetOrCreateValue(request).Add(patch);
         }
         if (runspace.CachedResultProjection is { } table)
         {
-            var patched = array.ApplyToTable(table);
+            var patched = patch(table);
             if (!ReferenceEquals(patched, table))
             {
                 runspace.CachedResultProjection = patched;

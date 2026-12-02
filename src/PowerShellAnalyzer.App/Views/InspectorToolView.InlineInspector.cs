@@ -43,6 +43,13 @@ public partial class InspectorToolView
             return true;
         }
 
+        if (e.Key == Key.Enter && item is InspectorInlineRowViewModel { Node.CanEditNestedNote: true } nested)
+        {
+            e.Handled = true;
+            await ShowNestedInspectorEditorAsync(runspace, nested);
+            return true;
+        }
+
         if (e.Key == Key.Enter) return false;
         if (TryGetInlineBranch(item, out var expanded))
         {

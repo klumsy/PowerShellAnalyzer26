@@ -92,7 +92,7 @@ public sealed partial class RunspaceTabViewModel
                 {
                     _expandedPropertyPaths.Remove(path);
                 }
-            }) { CapturedValue = node.CapturedValue };
+            }) { CapturedValue = node.CapturedValue, CanEditNestedNote = node.CanEditNestedNote };
     }
 
     internal PropertyNodeViewModel? FindInspectorPageParent(PropertyNodeViewModel marker) => Find(PropertyTree, marker);

@@ -552,13 +552,22 @@
                                  IsVisible="{Binding !Node.IsCollectionPage}"/>
                     </Grid>
                   </Border>
-                  <Grid Grid.Column="1" Margin="7,0,6,0" ClipToBounds="True">
+                  <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="7,0,6,0" ClipToBounds="True">
                     <TextBlock x:Name="InspectorNestedValue" Classes="inspector-line" Text="{Binding Node.DisplayValue}"
                                IsVisible="{Binding !Node.IsCollectionPage}" ToolTip.Tip="{Binding Node.TreePreviewTip}"/>
                     <Button x:Name="InspectorInlineLoadMore" Classes="inspector-sort" Focusable="False" MinHeight="20" Padding="0"
                             Content="{Binding Node.CollectionPageLabel}" IsVisible="{Binding Node.IsCollectionPage}"
                             AutomationProperties.Name="Load more collection items"
                             ToolTip.Tip="Load another page of captured items (Enter)" Click="OnInspectorInlineLoadMoreClick"/>
+                    <Button Grid.Column="1" x:Name="InspectorSetNestedValue" Classes="inspector-sort"
+                            IsVisible="{Binding Node.CanEditNestedNote}" Focusable="False"
+                            Width="22" MinWidth="22" MinHeight="20" Padding="0"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            AutomationProperties.Name="Set nested property value" ToolTip.Tip="Set Value (Enter)"
+                            Click="OnSetNestedInspectorValueClick">
+                      <PathIcon Width="12" Height="12" Foreground="#9CBDE4" IsHitTestVisible="False"
+                                Data="M1,9 L1,12 4,12 11,5 8,2 Z M9,1 L12,4 13,3 A1,1 0 0 0 13,2 L11,0 A1,1 0 0 0 10,0 Z"/>
+                    </Button>
                   </Grid>
                 </Grid>
               </Border>
