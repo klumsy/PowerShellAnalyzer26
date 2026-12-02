@@ -22,7 +22,12 @@ public sealed record HelpContent(
     bool HasOnlineEnrichment = false)
 {
     public bool HasOnlineHelp => !string.IsNullOrWhiteSpace(OnlineHelpUri);
+    public IReadOnlyList<ConceptHelpSection> ConceptSections { get; init; } = [];
 }
+
+public sealed record ConceptHelpSection(string Heading, IReadOnlyList<ConceptHelpBlock> Blocks);
+
+public sealed record ConceptHelpBlock(string Text, bool IsCode);
 
 public sealed record HelpParameter(
     string Name,

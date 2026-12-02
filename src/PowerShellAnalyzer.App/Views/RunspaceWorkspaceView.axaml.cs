@@ -37,6 +37,7 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         InitializeComponent();
         ConfigureHostPrompt();
+        ConfigureHelpKeyboard();
         ConfigureOutputTabs();
         ConfigureOutputPropertiesDock();
         ConfigureXmlViewer();
@@ -222,6 +223,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
         SyncXmlSurface();
         SyncHtmlSurface();
+        ResetHelpArticleScroll(force: true);
         SyncOutputPropertiesLayout();
         SyncHostPrompt(focusNewRequest: false);
         FollowConsoleOutputToBottom();
@@ -229,6 +231,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RunspaceTabViewModel.HelpContent)) ResetHelpArticleScroll();
         UpdateResultsFindContext(e.PropertyName);
         if (_resultColumnChooser is { } columns && !IsCurrentColumnChooser(columns))
         {

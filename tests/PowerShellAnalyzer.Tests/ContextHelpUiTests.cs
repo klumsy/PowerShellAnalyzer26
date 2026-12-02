@@ -70,6 +70,8 @@ public sealed class ContextHelpUiTests
         var original = vm.SelectedRunspace!;
         var firstLoad = vm.LoadHelpForQueryAsync("Get-Process");
         await delayed.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal("Get-Process", original.HelpContent?.CommandName);
+        Assert.False(original.HelpContent?.HasOnlineEnrichment);
 
         await vm.LoadHelpForQueryAsync("Get-Location");
         Assert.Equal("Get-Location", original.HelpContent?.CommandName);

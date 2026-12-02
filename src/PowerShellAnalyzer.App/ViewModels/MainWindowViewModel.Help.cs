@@ -5,6 +5,85 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    private async Task ShowHelpTopicsAsync(string? action)
+    {
+        if (SelectedRunspace is not { } runspace || _isDisposing) return;
+        var browser = runspace.HelpBrowser;
+        if (action == "toggle" && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Help && browser.IsOpen)
+        {
+            browser.IsOpen = false;
+            browser.Request?.Cancel();
+            return;
+        }
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Help;
+        browser.IsOpen = true;
+        if (!browser.HasCatalog && (!browser.IsLoading || browser.Request?.IsCancellationRequested == true))
+            await LoadHelpTopicsAsync(runspace);
+    }
+
+    private Task RefreshHelpTopicsAsync() => SelectedRunspace is { HelpBrowser.IsOpen: true } runspace
+        ? LoadHelpTopicsAsync(runspace) : Task.CompletedTask;
+
+    private Task OpenHelpTopicAsync(HelpTopic? topic) => topic is not null && SelectedRunspace?.HelpBrowser.Owns(topic) == true
+        ? LoadHelpForQueryAsync(topic.LookupName) : Task.CompletedTask;
+
+    private async Task LoadHelpTopicsAsync(RunspaceTabViewModel runspace)
+    {
+        var browser = runspace.HelpBrowser;
+        if (_isDisposing || runspace.IsBusy || runspace.IsDebuggerStopped)
+        {
+            browser.Status = "Wait for the runspace to be idle, then refresh the topic list.";
+            return;
+        }
+        using var request = new CancellationTokenSource();
+        var previous = browser.Request;
+        browser.Request = request;
+        previous?.Cancel();
+        browser.IsLoading = true;
+        browser.Status = "Reading available topics...";
+        try
+        {
+            var topics = await runspace.Session.ListHelpTopicsAsync(request.Token).ConfigureAwait(false);
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (IsCurrent() && browser.IsOpen) browser.ReplaceCatalog(topics);
+            });
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (IsCurrent()) browser.Status = $"Could not list topics. {error.Message}";
+            });
+        }
+        finally
+        {
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                if (!ReferenceEquals(browser.Request, request)) return;
+                browser.Request = null;
+                browser.IsLoading = false;
+                if (browser.Status == "Reading available topics...") browser.UpdateSummary();
+            });
+        }
+
+        bool IsCurrent() => !_isDisposing && !request.IsCancellationRequested && ReferenceEquals(browser.Request, request);
+    }
+
+    private void NavigateHelp(int direction)
+    {
+        if (SelectedRunspace is not { } runspace || runspace.HelpBrowser.Navigate(direction) is not { } article) return;
+        runspace.HelpRequest?.Cancel();
+        runspace.HelpRequest = null;
+        runspace.HelpBrowser.IsOpen = false;
+        runspace.HelpQuery = article.Query;
+        runspace.HelpContent = article;
+        SetHelpStatus(runspace, DescribeLoadedHelp(article));
+    }
+
     private Task LoadHelpAsync() =>
         LoadHelpForQueryAsync(SelectedRunspace?.HelpQuery ?? string.Empty, activateHelpTab: false);
 
@@ -56,6 +135,8 @@ public sealed partial class MainWindowViewModel
                     return false;
                 }
 
+                runspace.HelpBrowser.IsOpen = false;
+                runspace.HelpBrowser.Request?.Cancel();
                 runspace.HelpQuery = query;
                 runspace.HelpContent = null;
                 if (activateHelpTab && ReferenceEquals(SelectedRunspace, runspace) &&
@@ -75,12 +156,9 @@ public sealed partial class MainWindowViewModel
 
             // Local aliases, functions, and module help can change inside a runspace.
             var local = await runspace.Session.GetHelpAsync(query, request.Token).ConfigureAwait(false);
+            await ApplyResultAsync(local, DescribeLoadedHelp(local), visit: true);
             var help = await _onlineHelpEnrichmentService.EnrichAsync(local, request.Token).ConfigureAwait(false);
-            await ApplyResultAsync(help, help.HasOnlineEnrichment
-                ? $"Loaded help for {help.CommandName} with online examples and prose."
-                : help.IsPartialLocalHelp
-                    ? $"Loaded partial local help for {help.CommandName}. Open Web Help for the full reference."
-                    : $"Loaded help for {help.CommandName}.");
+            if (!ReferenceEquals(help, local)) await ApplyResultAsync(help, DescribeLoadedHelp(help), before: local);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -100,7 +178,7 @@ public sealed partial class MainWindowViewModel
             });
         }
 
-        Task ApplyResultAsync(HelpContent? help, string status) => _uiDispatcher.InvokeAsync(() =>
+        Task ApplyResultAsync(HelpContent? help, string status, bool visit = false, HelpContent? before = null) => _uiDispatcher.InvokeAsync(() =>
         {
             if (!IsCurrent())
             {
@@ -113,10 +191,21 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            runspace.HelpContent = help;
+            if (help is not null)
+            {
+                if (visit) runspace.HelpBrowser.Visit(help);
+                else if (before is not null) runspace.HelpBrowser.UpdateVisit(before, help);
+            }
+            if (help is not null || runspace.HelpContent is null) runspace.HelpContent = help;
             SetHelpStatus(runspace, status);
         }).GetTask();
     }
+
+    private static string DescribeLoadedHelp(HelpContent help) => help.HasOnlineEnrichment
+        ? $"Loaded online reference content for {help.CommandName}."
+        : help.IsPartialLocalHelp
+            ? $"Local help is incomplete for {help.CommandName}. Open Web Help for the full reference."
+            : $"Loaded help for {help.CommandName}.";
 
     private void SetHelpStatus(RunspaceTabViewModel runspace, string status)
     {

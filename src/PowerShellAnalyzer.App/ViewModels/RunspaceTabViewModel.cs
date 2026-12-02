@@ -653,6 +653,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private string _helpQuery = "Get-Process";
     internal CancellationTokenSource? HelpRequest { get; set; }
+    public HelpBrowserViewModel HelpBrowser { get; } = new();
 
     public string HelpQuery
     {
@@ -674,6 +675,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(HasHelpSynopsis));
                 OnPropertyChanged(nameof(HasHelpSyntax));
                 OnPropertyChanged(nameof(HasHelpDescription));
+                OnPropertyChanged(nameof(HasConceptSections));
+                OnPropertyChanged(nameof(HasLocalConceptText));
                 OnPropertyChanged(nameof(HasHelpParameters));
                 OnPropertyChanged(nameof(HasHelpExamples));
                 OnPropertyChanged(nameof(HasHelpInputs));
@@ -697,11 +700,16 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public bool ShowHelpPlaceholder => HelpContent is null;
 
-    public bool HasHelpSynopsis => !string.IsNullOrWhiteSpace(HelpContent?.Synopsis);
+    public bool HasHelpSynopsis => !HasLocalConceptText && !string.IsNullOrWhiteSpace(HelpContent?.Synopsis);
 
     public bool HasHelpSyntax => HelpContent?.SyntaxItems.Count > 0;
 
     public bool HasHelpDescription => HelpContent?.DescriptionParagraphs.Count > 0;
+
+    public bool HasConceptSections => HelpContent?.ConceptSections.Count > 0;
+
+    public bool HasLocalConceptText => HelpContent is { CommandType: "Concept", HasOnlineEnrichment: false } article &&
+        !string.IsNullOrWhiteSpace(article.RawText);
 
     public bool HasHelpParameters => HelpContent?.Parameters.Count > 0;
 
@@ -715,13 +723,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public bool HasHelpRelatedLinks => HelpContent?.RelatedLinks.Count > 0;
 
-    public bool HasHelpRawText => !string.IsNullOrWhiteSpace(HelpContent?.RawText);
+    public bool HasHelpRawText => !HasLocalConceptText && !string.IsNullOrWhiteSpace(HelpContent?.RawText);
 
     public bool HasHelpOnlineLink => !string.IsNullOrWhiteSpace(HelpContent?.OnlineHelpUri);
 
     public bool HasHelpEnrichmentNote =>
         HelpContent?.HasOnlineEnrichment == true
-        || HelpContent?.IsPartialLocalHelp == true;
+        || HelpContent is { IsPartialLocalHelp: true, CommandType: not "Concept" };
 
     public string HelpEnrichmentNoteText
     {
@@ -729,7 +737,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (HelpContent?.HasOnlineEnrichment == true)
             {
-                return "Examples and prose were enriched from online docs.";
+                return HasConceptSections ? "Online concept reference from Microsoft Learn." : "Examples and prose were enriched from online docs.";
             }
 
             if (HelpContent?.IsPartialLocalHelp == true)

@@ -942,17 +942,25 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var values = await InvokeObjectsAsync(
-            BuildStructuredHelpScript(commandName),
-            cancellationToken,
+        var conceptUri = PowerShellConceptTopics.GetReferenceUri(commandName);
+        var values = await InvokeObjectsAsync(BuildStructuredHelpScript(commandName, conceptUri is not null), cancellationToken,
             gateTimeout: TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        if (values.Count == 0 && conceptUri is not null)
+            return PowerShellConceptTopics.MissingLocalReference(commandName, conceptUri);
         var json = string.Join(Environment.NewLine, values.Select(static item => item?.ToString()));
 
         var help = JsonSerializer.Deserialize<HelpContent>(json, HelpJsonOptions)
             ?? throw new InvalidOperationException($"Failed to deserialize structured help for '{commandName}'.");
 
-        return NormalizeHelpContent(help, commandName);
+        var normalized = NormalizeHelpContent(help, commandName);
+        return conceptUri is null ? normalized : normalized with
+        {
+            CommandType = "Concept",
+            OnlineHelpUri = normalized.OnlineHelpUri ?? (PowerShellConceptTopics.Suggested.Any(topic =>
+                string.Equals(topic.Name, commandName, StringComparison.OrdinalIgnoreCase)) ? conceptUri : null),
+            IsPartialLocalHelp = false
+        };
     }
 
     private SessionState InitializeInternalCommands(bool preloadBundledManagement)
@@ -3524,7 +3532,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         return descriptionParagraphs.Count == 0 || examples.Count == 0;
     }
 
-    private static string BuildStructuredHelpScript(string commandName)
+    private static string BuildStructuredHelpScript(string commandName, bool concept)
     {
         return $$"""
         $topicName = {{EscapeSingleQuoted(commandName)}}
@@ -3680,15 +3688,19 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
         }
 
-        $help = Get-Help -Name $topicName -Full -ErrorAction Stop
-        $command = Get-Command -Name $topicName -ErrorAction SilentlyContinue | Select-Object -First 1
+        $matches = @(Microsoft.PowerShell.Core\Get-Help -Name $topicName -Full {{(concept ? "-Category HelpFile -ErrorAction SilentlyContinue" : "-ErrorAction Stop")}})
+        {{(concept ? "$matches = @($matches.Where({ $_.Name -ieq $topicName }))" : "")}}
+        if ($matches.Count -eq 0) { return }
+        if ($matches.Count -ne 1) { throw 'More than one help topic matched. Choose an exact topic from Topics.' }
+        $help = $matches[0]
+        $command = {{(concept ? "$null" : "Microsoft.PowerShell.Core\\Get-Command -Name $topicName -ErrorAction SilentlyContinue | Select-Object -First 1")}}
         $commandType = if ($command) { [string]$command.CommandType } elseif ($help.PSObject.Properties.Match('Category').Count -gt 0) { [string]$help.Category } else { '' }
         $moduleName = if ($command -and $command.ModuleName) { [string]$command.ModuleName } elseif ($help.PSObject.Properties.Match('ModuleName').Count -gt 0) { [string]$help.ModuleName } else { '' }
         $aliasTarget = if ($command -is [System.Management.Automation.AliasInfo]) { [string]$command.Definition } else { $null }
         $resolvedCommandName = if ($command -and $command -is [System.Management.Automation.AliasInfo]) { $aliasTarget } elseif ($command) { [string]$command.Name } else { [string]$help.Name }
         $relatedLinks = @($help.RelatedLinks.NavigationLink | ForEach-Object { ConvertTo-PSARelatedLink $_ })
         $onlineHelpUri = ($relatedLinks | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Uri) } | Select-Object -First 1 -ExpandProperty Uri)
-        $rawText = Get-Help -Name $topicName -Full | Out-String -Width 220
+        $rawText = $help | Out-String -Width 220
 
         [pscustomobject]@{
             Query = $topicName

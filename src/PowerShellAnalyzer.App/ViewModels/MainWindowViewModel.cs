@@ -147,6 +147,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync, () => Runspaces.Count > 0 && CanChangeRunspaceList);
         RefreshProvidersCommand = new AsyncRelayCommand(RefreshProvidersAsync, CanExecuteAgainstRunspace);
         LoadHelpCommand = new AsyncRelayCommand(LoadHelpAsync, CanExecuteAgainstRunspace, AsyncRelayCommandOptions.AllowConcurrentExecutions);
+        ToggleHelpTopicsCommand = new AsyncRelayCommand<string>(ShowHelpTopicsAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
+        RefreshHelpTopicsCommand = new AsyncRelayCommand(RefreshHelpTopicsAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
+        OpenHelpTopicCommand = new AsyncRelayCommand<HelpTopic>(OpenHelpTopicAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
+        HelpBackCommand = new RelayCommand(() => NavigateHelp(-1));
+        HelpForwardCommand = new RelayCommand(() => NavigateHelp(1));
         OpenHelpOnlineCommand = new AsyncRelayCommand(OpenHelpOnlineAsync, CanOpenHelpOnline);
         OpenHelpLinkCommand = new AsyncRelayCommand<string?>(OpenHelpLinkAsync);
         RunRegion1Command = CreateRegionCommand(1);
@@ -241,6 +246,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public IAsyncRelayCommand RefreshProvidersCommand { get; }
 
     public IAsyncRelayCommand LoadHelpCommand { get; }
+    public IAsyncRelayCommand<string> ToggleHelpTopicsCommand { get; }
+    public IAsyncRelayCommand RefreshHelpTopicsCommand { get; }
+    public IAsyncRelayCommand<HelpTopic> OpenHelpTopicCommand { get; }
+    public IRelayCommand HelpBackCommand { get; }
+    public IRelayCommand HelpForwardCommand { get; }
 
     public IAsyncRelayCommand OpenHelpOnlineCommand { get; }
 
@@ -1243,7 +1253,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task OpenHelpLinkAsync(string? uriText)
     {
-        if (!Uri.TryCreate(uriText, UriKind.Absolute, out var uri))
+        if (ParseWebHelpUri(uriText) is not { } uri)
         {
             return;
         }
@@ -2901,7 +2911,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
 
-    private bool CanOpenHelpOnline() => !string.IsNullOrWhiteSpace(SelectedRunspace?.HelpContent?.OnlineHelpUri);
+    private bool CanOpenHelpOnline() => ParseWebHelpUri(SelectedRunspace?.HelpContent?.OnlineHelpUri) is not null;
+
+    private static Uri? ParseWebHelpUri(string? text) => Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+        ? uri : null;
 
     private bool CanExportChart() => SelectedRunspace?.HasChartData == true;
 

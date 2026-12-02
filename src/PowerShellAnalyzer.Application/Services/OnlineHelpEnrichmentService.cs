@@ -30,7 +30,8 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
 
         if (!localHelp.IsPartialLocalHelp
             || string.IsNullOrWhiteSpace(localHelp.OnlineHelpUri)
-            || !Uri.TryCreate(localHelp.OnlineHelpUri, UriKind.Absolute, out var uri))
+            || !Uri.TryCreate(localHelp.OnlineHelpUri, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("https" or "http"))
         {
             return localHelp;
         }
@@ -60,6 +61,9 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
 
         var document = new HtmlDocument();
         document.LoadHtml(html);
+
+        if (PowerShellConceptTopics.GetReferenceUri(localHelp.CommandName) is not null && localHelp.IsPartialLocalHelp)
+            return EnrichConcept(localHelp, document);
 
         var parsed = ParseDocument(document);
         var mergedDescription = localHelp.DescriptionParagraphs.Count > 0
@@ -91,6 +95,65 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
             Examples = mergedExamples,
             HasOnlineEnrichment = true
         };
+    }
+
+    private static HelpContent EnrichConcept(HelpContent localHelp, HtmlDocument document)
+    {
+        var heading = document.DocumentNode.Descendants("h1").FirstOrDefault(node =>
+            NormalizeText(node.InnerText).Equals(localHelp.CommandName, StringComparison.OrdinalIgnoreCase));
+        if (heading is null) return localHelp;
+        var scope = heading.Ancestors("main").FirstOrDefault() ?? heading.ParentNode;
+        var bodyStart = scope?.Descendants("h2").FirstOrDefault(node => node.Id == "short-description") ?? heading.NextSibling;
+
+        var sections = new List<ConceptHelpSection>();
+        var blocks = new List<ConceptHelpBlock>();
+        var sectionTitle = string.Empty;
+        var synopsis = string.Empty;
+        var readingIntro = false;
+        for (var node = bodyStart; node is not null && sections.Count < 64; node = node.NextSibling)
+        {
+            if (node.Name is "h2" or "h3" or "h4")
+            {
+                FinishSection();
+                sectionTitle = NormalizeText(node.InnerText);
+                readingIntro = sectionTitle.Equals("Short description", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (node.Name == "p" && readingIntro && synopsis.Length == 0)
+            {
+                synopsis = NormalizeText(node.InnerText);
+            }
+            else if (node.Name is "p" or "blockquote") Add(NormalizeText(node.InnerText));
+            else if (node.Name == "pre") Add(NormalizeCode(node.InnerText), code: true);
+            else if (node.Name is "ul" or "ol")
+            {
+                var index = 0;
+                foreach (var item in node.Elements("li"))
+                    Add((node.Name == "ol" ? $"{++index}. " : "\u2022 ") + NormalizeText(item.InnerText));
+            }
+            else if (node.Name == "table")
+            {
+                var rows = node.Descendants("tr").Take(80).Select(row =>
+                    string.Join("  |  ", row.ChildNodes.Where(cell => cell.Name is "th" or "td").Select(cell => NormalizeText(cell.InnerText))));
+                Add(string.Join('\n', rows), code: true);
+            }
+            else if (node.Name == "div" && node.HasClass("NOTE")) Add(NormalizeText(node.InnerText));
+        }
+        FinishSection();
+        if (sections.Count == 0) return localHelp;
+        return localHelp with { ConceptSections = sections.AsReadOnly(), Synopsis = synopsis, HasOnlineEnrichment = true };
+
+        void Add(string text, bool code = false)
+        {
+            if (blocks.Count == 160 || string.IsNullOrWhiteSpace(text)) return;
+            blocks.Add(new(text.Length <= 16000 ? text : text[..16000], code));
+        }
+
+        void FinishSection()
+        {
+            if (blocks.Count == 0) return;
+            sections.Add(new(sectionTitle, blocks.AsReadOnly()));
+            blocks = [];
+        }
     }
 
     private static IReadOnlyList<HelpParameter> MergeParameters(
@@ -332,7 +395,7 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
 
     private static Func<Uri, CancellationToken, Task<string>> CreateDefaultFetcher()
     {
-        var httpClient = new HttpClient();
+        var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
         httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("PowerShellAnalyzer26/1.0");
         return (uri, cancellationToken) => httpClient.GetStringAsync(uri, cancellationToken);
     }

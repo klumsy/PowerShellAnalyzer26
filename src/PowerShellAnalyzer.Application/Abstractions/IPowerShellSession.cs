@@ -120,6 +120,9 @@ public interface IPowerShellSession : IAsyncDisposable
 
     Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<HelpTopic>> ListHelpTopicsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<HelpTopic>>(PowerShellConceptTopics.Suggested);
+
     Task<IReadOnlyList<ProviderEntry>> GetDrivesAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ProviderEntry>> GetChildrenAsync(string path, CancellationToken cancellationToken = default);

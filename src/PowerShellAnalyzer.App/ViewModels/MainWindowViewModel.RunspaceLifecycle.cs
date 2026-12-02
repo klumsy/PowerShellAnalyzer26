@@ -179,6 +179,7 @@ public sealed partial class MainWindowViewModel
         if (runspace.IsRetired) return;
         runspace.IsRetired = true;
         runspace.HelpRequest?.Cancel();
+        runspace.HelpBrowser.Request?.Cancel();
         RetireDocumentPreviews(runspace);
         CancelInspectorInspection(runspace);
         CancelRichOutputTimer(runspace);
