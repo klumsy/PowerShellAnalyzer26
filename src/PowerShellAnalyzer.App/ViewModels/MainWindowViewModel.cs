@@ -2745,6 +2745,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 CanReadLive = allowEditing && property.CanReadLive,
                 CanEditCollection = allowEditing && stop is null && property.CanEditCollection,
                 Category = property.Category,
+                CapturedValue = property.CapturedValue,
                 HasCapturedCollectionItems = collectionPaths?.Contains(
                     CapturedPropertyPath.Property(CapturedPropertyPath.Root, property.Name)) == true
             };

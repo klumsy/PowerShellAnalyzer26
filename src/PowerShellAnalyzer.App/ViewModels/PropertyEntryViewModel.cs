@@ -51,6 +51,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
 
     public string Name { get; }
     internal string CapturedPath { get; }
+    internal CapturedInspectionValue? CapturedValue { get; init; }
 
     public string TypeName { get; }
 

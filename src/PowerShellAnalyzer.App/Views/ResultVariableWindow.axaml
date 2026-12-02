@@ -3,7 +3,7 @@
         ShowInTaskbar="False" CanResize="False" WindowStartupLocation="CenterOwner" Title="Store Result in Variable">
   <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
     <TextBlock x:Name="ResultSummary" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
-    <TextBlock Grid.Row="1" Text="Store the live result in this runspace. An existing variable will not be replaced."
+    <TextBlock Grid.Row="1" Text="Store the captured value in this runspace. An existing variable will not be replaced."
                TextWrapping="Wrap" Foreground="#AEBBCD"/>
     <TextBox Grid.Row="2" x:Name="VariableInput" Classes="workbench-input" PlaceholderText="$result"
              AutomationProperties.Name="PowerShell variable name" TextChanged="OnVariableNameChanged"/>

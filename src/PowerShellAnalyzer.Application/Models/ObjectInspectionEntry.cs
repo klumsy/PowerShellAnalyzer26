@@ -9,4 +9,6 @@ public sealed record ObjectInspectionEntry(
     internal Type? DeferredGetterType { get; init; }
     public bool CanReadLive => DeferredGetterType is not null;
     public bool CanEditCollection { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CapturedInspectionValue? CapturedValue { get; internal init; }
 }

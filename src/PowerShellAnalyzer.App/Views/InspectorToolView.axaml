@@ -365,7 +365,7 @@
         <ListBox Grid.Row="2"
                  x:Name="InspectorPropertySheetList"
                  AutomationProperties.Name="Properties"
-                 AutomationProperties.HelpText="Shift+F10 opens captured value, pin, and copy actions for the focused property."
+                 AutomationProperties.HelpText="Shift+F10 opens captured value, copy, pin, and available variable actions for the focused property."
                  Background="Transparent"
                  BorderThickness="0"
                  Padding="0"
@@ -615,7 +615,7 @@
           <Grid>
             <views:InspectorDetailsTreeView x:Name="InspectorDetailsTree" Classes="compact-tree"
                       AutomationProperties.Name="Captured property tree"
-                      AutomationProperties.HelpText="Shift+F10 opens captured value and copy actions for the focused node."
+                      AutomationProperties.HelpText="Shift+F10 opens captured value, copy, and available variable actions for the focused node."
                       ScrollViewer.VerticalScrollBarVisibility="Auto"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ItemsSource="{Binding SelectedRunspace.PropertyTree}"

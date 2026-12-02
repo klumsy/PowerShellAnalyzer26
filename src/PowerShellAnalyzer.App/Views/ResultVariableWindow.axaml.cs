@@ -25,13 +25,15 @@ public partial class ResultVariableWindow : Window
         };
     }
 
-    internal ResultVariableWindow(string summary, bool group, Func<string, CancellationToken, Task<ResultVariableAssignment>> store)
+    internal ResultVariableWindow(string summary, bool group, Func<string, CancellationToken, Task<ResultVariableAssignment>> store,
+        bool property = false)
         : this()
     {
         _store = store;
         if (group) Title = "Store Result Group in Variable";
+        if (property) Title = "Store Inspector Value in Variable";
         ResultSummary.Text = summary;
-        VariableInput.Text = group ? "$results" : "$result";
+        VariableInput.Text = property ? "$value" : group ? "$results" : "$result";
     }
 
     private void OnVariableNameChanged(object? sender, TextChangedEventArgs e)
@@ -62,7 +64,7 @@ public partial class ResultVariableWindow : Window
                 {
                     ResultVariableAssignment.ExistingVariable => $"A variable named ${name} already exists. Choose a new name.",
                     ResultVariableAssignment.InvalidName => "Enter a valid PowerShell variable name.",
-                    _ => "The result or idle runspace changed. Close this dialog and select the result again."
+                    _ => "The capture or idle runspace changed. Close this dialog and select the value again."
                 });
                 VariableInput.Focus();
                 VariableInput.SelectAll();

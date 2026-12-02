@@ -37,6 +37,7 @@ public sealed class PropertyNodeViewModel : ViewModelBase
     public string TreePreviewTip => string.IsNullOrEmpty(TypeName) ? DisplayValue : $"{DisplayValue}\n{TypeName}";
 
     public string? CapturedPath { get; }
+    internal CapturedInspectionValue? CapturedValue { get; init; }
 
     internal IObjectInspectionCollectionContinuation? CollectionContinuation { get; private set; }
 

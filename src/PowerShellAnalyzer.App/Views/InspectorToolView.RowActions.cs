@@ -138,6 +138,12 @@ public partial class InspectorToolView
             pin.Click += (_, _) => ApplyInspectorRowPin(action, property, pinned);
             menu.Items.Add(pin);
         }
+        if (GetReusableInspectorValue(action) is { } reusable)
+        {
+            var store = new MenuItem { Header = "Store Value in Variable...", StaysOpenOnClick = true };
+            store.Click += async (_, _) => await StoreInspectorValueAsync(action, reusable);
+            menu.Items.Add(store);
+        }
         menu.Items.Add(new Separator());
         AddCopy("Copy Value", capture.Value);
         AddCopy("Copy Path", capture.Path);
@@ -214,7 +220,10 @@ public partial class InspectorToolView
     }
 
     private bool IsCurrentInspectorRowAction(InspectorRowAction action) =>
-        ReferenceEquals(_rowAction, action) && ReferenceEquals(DataContext, action.Owner) && !HasActiveInspectorEdit &&
+        ReferenceEquals(_rowAction, action) && IsCurrentInspectorRowCapture(action);
+
+    private bool IsCurrentInspectorRowCapture(InspectorRowAction action) =>
+        ReferenceEquals(DataContext, action.Owner) && !HasActiveInspectorEdit &&
         ReferenceEquals(action.Owner.SelectedRunspace, action.Runspace) &&
         ReferenceEquals(action.Runspace.InspectedTarget, action.Target) && ReferenceEquals(action.Runspace.SelectedInspectorTarget, action.Target) &&
         ReferenceEquals(action.Runspace.CurrentInspectorSnapshot, action.Snapshot) && ReferenceEquals(action.Surface.ItemsSource, action.Projection) &&

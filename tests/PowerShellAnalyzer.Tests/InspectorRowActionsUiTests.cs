@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -9,12 +10,126 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorRowActionsUiTests
 {
     private const string Report = "North relay\n  Status: ready\n  Retry policy: 3 attempts\n  Service: uplink";
+    private const string StoreValueAction = "Store Value in Variable...";
+
+    [AvaloniaFact]
+    public async Task StoresExactNestedValueAndPreservesTheCommandAndExistingVariables()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1050;
+        window.Height = 760;
+        window.SetInspectorPaneWidth(260);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
+        var goTo = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
+        runspace.CommandText = """
+            $value = 'keep this'
+            $plan = [pscustomobject]@{ Station = 'North relay'; Retries = 3 }
+            [pscustomobject]@{ Route = [pscustomobject]@{ 'Retry plan' = $plan } }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.PropertyTree.Count == 1);
+        var variables = Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace.SessionStateProxy.PSVariable;
+        var original = PSObject.AsPSObject(variables.GetValue("plan"));
+        runspace.CommandText = "$unfinished |";
+        var transcript = runspace.TranscriptBlocks.ToArray();
+        runspace.InspectorSearchText = "Retry plan";
+        await UiTestHost.WaitForAsync(() => goTo.IsEffectivelyVisible && goTo.Bounds.Width > 0);
+        Click(goTo);
+        var row = await FindNestedRowAsync(tree, "Retry plan");
+        var header = row.GetVisualDescendants().OfType<Control>().Single(control =>
+            control.Name == "PART_Header" && ReferenceEquals(control.TemplatedParent, row));
+        Assert.True(row.Focus());
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        var action = await MenuOptionAsync(header, StoreValueAction);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-store-value-menu.png", shell.ContentRoot)));
+        Click(action);
+        var dialog = Assert.Single(window.OwnedWindows.OfType<ResultVariableWindow>());
+        var input = dialog.FindControl<TextBox>("VariableInput")!;
+        var store = dialog.FindControl<Button>("StoreResultButton")!;
+        await UiTestHost.WaitForAsync(() => input.IsFocused && store.Bounds.Width > 0);
+        Click(store);
+        await UiTestHost.WaitForAsync(() => dialog.FindControl<TextBlock>("VariableFeedback")!.Text?.Contains("already exists", StringComparison.Ordinal) == true);
+        Assert.Equal("keep this", variables.GetValue("value"));
+        input.Text = "$savedPlan";
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "inspector-store-nested-value.png", shell.ContentRoot)));
+        Click(store);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.StatusText.Contains("$savedPlan", StringComparison.Ordinal));
+        var stored = PSObject.AsPSObject(variables.GetValue("savedPlan"));
+        Assert.Same(original, stored);
+        Assert.Equal(3, stored.Properties["Retries"].Value);
+        Assert.Equal("$unfinished |", runspace.CommandText);
+        Assert.Equal(transcript, runspace.TranscriptBlocks.ToArray());
+    }
+
+    [AvaloniaFact]
+    public async Task StoresCapturedNullButNotRedactedOrUnreadPropertiesAndRetiresStaleDialogs()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        runspace.CommandText = """
+            $global:psaInspectorReads = 0
+            $item = [pscustomobject]@{ Missing = $null; Secret = [System.Security.SecureString]::new() }
+            $item | Add-Member -MemberType ScriptProperty -Name Deferred -Value { $global:psaInspectorReads++; 99 }
+            $item
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && FindSheetRow(list, "Missing") is { Bounds.Height: > 0 });
+        var variables = Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace.SessionStateProxy.PSVariable;
+
+        foreach (var name in new[] { "Deferred", "Secret" })
+        {
+            var protectedRow = FindSheetRow(list, name)!;
+            Click(protectedRow, MouseButton.Right);
+            await MenuOptionAsync(protectedRow, "Copy Path");
+            Assert.DoesNotContain(protectedRow.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, StoreValueAction));
+            protectedRow.ContextMenu.Close();
+        }
+
+        var dialog = await OpenMissingAsync();
+        var store = dialog.FindControl<Button>("StoreResultButton")!;
+        await UiTestHost.WaitForAsync(() => store.Bounds.Width > 0);
+        Click(store);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.StatusText.Contains("$value", StringComparison.Ordinal));
+        Assert.Null(Assert.IsType<PSVariable>(variables.Get("value")).Value);
+
+        dialog = await OpenMissingAsync();
+        dialog.FindControl<TextBox>("VariableInput")!.Text = "$staleValue";
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var other = vm.SelectedRunspace!;
+        Assert.NotSame(runspace, other);
+        vm.SelectedRunspace = runspace;
+        store = dialog.FindControl<Button>("StoreResultButton")!;
+        await UiTestHost.WaitForAsync(() => store.Bounds.Width > 0);
+        Click(store);
+        await UiTestHost.WaitForAsync(() => dialog.FindControl<TextBlock>("VariableFeedback")!.Text?.Contains("changed", StringComparison.Ordinal) == true);
+        Assert.Null(variables.Get("staleValue"));
+        Assert.Null(Assert.IsType<PowerShellSession>(other.Session).NativeRunspace.SessionStateProxy.PSVariable.Get("staleValue"));
+        Assert.Equal(0, variables.GetValue("psaInspectorReads"));
+        dialog.Close();
+
+        async Task<ResultVariableWindow> OpenMissingAsync()
+        {
+            var missing = FindSheetRow(list, "Missing")!;
+            Click(missing, MouseButton.Right);
+            Click(await MenuOptionAsync(missing, StoreValueAction));
+            return Assert.Single(window.OwnedWindows.OfType<ResultVariableWindow>());
+        }
+    }
 
     [AvaloniaFact]
     public async Task SheetMenuShowsExactMultilineValueAndKeepsTheCompactLayout()

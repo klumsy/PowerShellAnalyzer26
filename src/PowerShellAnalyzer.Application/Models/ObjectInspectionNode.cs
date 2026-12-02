@@ -9,4 +9,6 @@ public sealed record ObjectInspectionNode(
 {
     public bool HasCapturedCollectionItems { get; init; }
     public IObjectInspectionCollectionContinuation? CollectionContinuation { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CapturedInspectionValue? CapturedValue { get; internal init; }
 }
