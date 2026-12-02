@@ -64,6 +64,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         WorkspaceSymbolIndex workspaceSymbolIndex,
         WorkspaceDiagnosticsService workspaceDiagnostics,
         IWorkspaceSessionStore workspaceSessionStore,
+        IDebuggerWatchWorkspaceStore watchWorkspaceStore,
         IRecentWorkspaceStore recentWorkspaceStore,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
@@ -99,6 +100,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceTextSearch = workspaceTextSearch;
         _workspaceSymbolIndex = workspaceSymbolIndex;
         _workspaceSessionStore = workspaceSessionStore;
+        _watchWorkspaceStore = watchWorkspaceStore;
         _recentWorkspaceStore = recentWorkspaceStore;
         WorkspaceSessionEnabled = workspaceSessionPersistence == WorkspaceSessionPersistence.Enabled;
         ToggleWorkspaceCrashRecoveryCommand = new AsyncRelayCommand(ToggleCrashRecoveryAsync, CanToggleCrashRecovery);
@@ -527,13 +529,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
 
-    internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted || !_recentWorkspaceWrite.IsCompleted;
+    internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted ||
+        !_recentWorkspaceWrite.IsCompleted || !_watchWorkspaceWrite.IsCompleted || !_watchWorkspacePreferenceWrite.IsCompleted;
 
     internal async Task FlushProfileWritesAsync()
     {
         do
         {
-            await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite, _recentWorkspaceWrite);
+            await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite, _recentWorkspaceWrite,
+                _watchWorkspaceWrite, _watchWorkspacePreferenceWrite);
         } while (IsProfileWritePending);
     }
 
@@ -552,7 +556,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite,
-                _workspaceRecoveryWrite, _workspaceRecoveryPreferenceWrite, _recentWorkspaceWrite).ConfigureAwait(false);
+                _workspaceRecoveryWrite, _workspaceRecoveryPreferenceWrite, _recentWorkspaceWrite,
+                _watchWorkspaceWrite, _watchWorkspacePreferenceWrite).ConfigureAwait(false);
         }
         finally
         {
@@ -564,6 +569,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             ClearExplorerTransfer();
             StopWorkspaceRecovery();
+            StopWatchWorkspaceTracking();
             QueueDocumentMap();
             _pendingDebugRestart?.Cancellation.Cancel();
             if (SelectedDocument is { } document)

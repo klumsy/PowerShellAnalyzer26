@@ -1,0 +1,18 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.WatchWorkspaceWindow"
+        Title="Watch Expressions" Width="474" MinWidth="380" SizeToContent="Height"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+  <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10">
+    <TextBlock x:Name="WatchWorkspaceHeading" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/>
+    <TextBlock x:Name="WatchWorkspaceDetails" Grid.Row="1" Foreground="#BAC9DC" TextWrapping="Wrap"/>
+    <Border Grid.Row="2" Background="#172230" BorderBrush="#2D3D51" BorderThickness="1" CornerRadius="4" Padding="9,7">
+      <TextBlock x:Name="WatchWorkspaceNotice" TextWrapping="Wrap" Foreground="#D0DDF0" FontSize="11"/>
+    </Border>
+    <StackPanel Grid.Row="3" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="6">
+      <Button x:Name="WatchWorkspaceCancel" Classes="workbench toolbar" Content="Cancel" IsCancel="True"
+              Click="OnCancelClick"/>
+      <Button x:Name="WatchWorkspaceApply" Classes="workbench toolbar" Click="OnApplyClick"/>
+    </StackPanel>
+  </Grid>
+</Window>

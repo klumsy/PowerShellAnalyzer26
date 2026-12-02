@@ -63,6 +63,7 @@ public sealed partial class MainWindowViewModel
                 if (_isDisposing) return false;
                 InitializeRunspaceProjection(runspace, restored);
                 Runspaces.Add(runspace);
+                TrackRunspaceWatchWorkspace(runspace);
                 SelectedRunspace = runspace;
                 EndRunspaceListChange();
                 ownsListChange = false;
@@ -114,6 +115,7 @@ public sealed partial class MainWindowViewModel
                 {
                     InitializeRunspaceProjection(replacement, restored!);
                     Runspaces.Insert(index, replacement);
+                    TrackRunspaceWatchWorkspace(replacement);
                 }
                 else if (definitions.Count > 0)
                     _unopenedBreakpointSlots[runspace.WorkspaceSlot] = definitions;
@@ -122,6 +124,7 @@ public sealed partial class MainWindowViewModel
                     SelectedRunspace = replacement ?? Runspaces[index + 1 < Runspaces.Count ? index + 1 : index - 1];
                 RetireRunspaceUi(runspace);
                 Runspaces.Remove(runspace);
+                StopTrackingRunspaceWatches(runspace, explicitlyClosed: replacement is null);
                 QueueBreakpointWorkspaceWrite();
                 if (replacement is null) StatusText = $"Closed {runspace.Name}.";
                 return true;

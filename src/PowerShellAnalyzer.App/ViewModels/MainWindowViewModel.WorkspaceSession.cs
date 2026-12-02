@@ -82,10 +82,11 @@ public sealed partial class MainWindowViewModel
             });
             if (_isDisposing) return null;
 
+            var watchNotice = await RestoreWatchWorkspaceAsync().ConfigureAwait(false);
             await RestoreRecentWorkspaceAsync().ConfigureAwait(false);
 
             if (await _workspaceSessionStore.LoadAsync(_artifactRoot, CancellationToken.None).ConfigureAwait(false) is not { } session)
-                return null;
+                return watchNotice;
 
             var restored = new List<RestoredTab>();
             var available = MaxRestoredSource;
@@ -173,7 +174,7 @@ public sealed partial class MainWindowViewModel
                 if (session.OmittedDrafts > 0)
                     summary = $"{summary}{Omissions(session.OmittedDrafts)}".TrimStart();
             });
-            return summary;
+            return watchNotice is null ? summary : summary is null ? watchNotice : $"{summary} {watchNotice}";
         }
         catch (Exception error) when (IsWorkspaceSessionError(error))
         {
@@ -186,6 +187,7 @@ public sealed partial class MainWindowViewModel
                 _workspaceSessionReady = true;
                 if (!_isDisposing && OwnsWorkspaceSession) TrackWorkspaceRecovery();
                 ToggleWorkspaceCrashRecoveryCommand.NotifyCanExecuteChanged();
+                OnPropertyChanged(nameof(CanChangeWatchWorkspace));
             });
         }
 

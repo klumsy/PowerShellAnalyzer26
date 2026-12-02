@@ -65,6 +65,7 @@ public sealed partial class MainWindowViewModel
             _ownedScriptDebugLauncher, path, savedText, CanLaunchSource, CaptureBreakpointsAsync, _commandTextEditService);
         debugger.LaunchProfiles = CreateScriptLaunchProfileAccess(path,
             () => ReferenceEquals(OwnedScriptDebugger, debugger) && debugger.CanLaunch && CanLaunchSource());
+        TrackOwnedWatchWorkspace(debugger);
         return OwnedScriptDebugger = debugger;
 
         bool CanLaunchSource() => !_isDisposing && ReferenceEquals(SelectedDocument, document) && Documents.Contains(document) &&

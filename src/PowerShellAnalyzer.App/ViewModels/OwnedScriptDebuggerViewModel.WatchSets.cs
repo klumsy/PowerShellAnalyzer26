@@ -9,6 +9,19 @@ public sealed partial class OwnedScriptDebuggerViewModel
     internal DebuggerWatchSetEntry[] CaptureWatchSet() =>
         Watches.Select(row => new DebuggerWatchSetEntry(row.Expression, row.IsPinned)).ToArray();
 
+    internal void RestoreWatchWorkspaceDefinitions(IEnumerable<SavedWatchDefinition> definitions)
+    {
+        foreach (var saved in definitions)
+        {
+            var row = new WatchRow(saved.Expression);
+            row.SetEnabled(saved.Enabled);
+            if (saved.PinOrder.HasValue) row.TogglePin();
+            Watches.Add(row);
+        }
+        if (Watches.Count > 0) IsWatchPaneOpen = true;
+        NotifyWatchActions();
+    }
+
     internal int MergeWatchSet(IReadOnlyList<DebuggerWatchSetEntry> set)
     {
         if (!CanTransferWatchSet) return 0;

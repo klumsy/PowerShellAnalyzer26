@@ -21,6 +21,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IWorkspaceSessionStore, JsonWorkspaceSessionStore>();
         services.AddSingleton<IRecentWorkspaceStore, JsonRecentWorkspaceStore>();
         services.AddSingleton<IDebuggerWatchSetStore, JsonDebuggerWatchSetStore>();
+        services.AddSingleton<IDebuggerWatchWorkspaceStore, JsonDebuggerWatchWorkspaceStore>();
         services.AddSingleton<IBreakpointSetStore, JsonBreakpointSetStore>();
         services.AddSingleton<IResultsSnapshotStore, JsonResultsSnapshotStore>();
         return services;

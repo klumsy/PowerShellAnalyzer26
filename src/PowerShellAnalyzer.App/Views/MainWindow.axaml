@@ -293,6 +293,8 @@
                           IsEnabled="{Binding !!OwnedScriptDebugger}" Click="OnShowOwnedScriptDebuggerClick"/>
                 <MenuItem x:Name="QuickWatchMenuItem" Header="Quick Watch..." InputGesture="Shift+F9"
                           IsEnabled="{Binding CanOpenQuickWatch}" Click="OnQuickWatchMenuItemClick"/>
+                <MenuItem x:Name="WatchWorkspaceMenuItem" Header="{Binding WatchWorkspaceMenuLabel}"
+                          IsEnabled="{Binding CanChangeWatchWorkspace}" Click="OnWatchWorkspaceClick"/>
                 <MenuItem Header="Toggle Property Pane" Command="{Binding TogglePropertyPaneCommand}" InputGesture="F4"/>
                 <MenuItem Header="Step Over" Command="{Binding StepOverCommand}" InputGesture="F10"/>
                 <MenuItem x:Name="RunToCursorMenuItem" Header="Run to Cursor" Command="{Binding RunToCursorCommand}" InputGesture="Ctrl+F10"/>
