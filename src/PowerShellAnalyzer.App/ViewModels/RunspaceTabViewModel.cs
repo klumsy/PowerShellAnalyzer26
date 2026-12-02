@@ -432,13 +432,18 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _statusText, value);
     }
 
-    private string _xmlText = string.Empty;
+    private XmlPresentationResult? _xmlPreview;
 
-    public string XmlText
+    public XmlPresentationResult? XmlPreview
     {
-        get => _xmlText;
-        set => SetProperty(ref _xmlText, value);
+        get => _xmlPreview;
+        internal set
+        {
+            if (SetProperty(ref _xmlPreview, value)) OnPropertyChanged(nameof(XmlText));
+        }
     }
+
+    public string XmlText => XmlPreview?.Text ?? string.Empty;
 
     private string _xmlStatusText = "XML output will appear here.";
 

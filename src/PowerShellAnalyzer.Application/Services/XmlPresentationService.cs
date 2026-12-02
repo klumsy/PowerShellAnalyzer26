@@ -6,10 +6,23 @@ namespace PowerShellAnalyzer.Application.Services;
 
 public sealed class XmlPresentationService : IXmlPresentationService
 {
+    private const int MaxInputCharacters = 8 * 1024 * 1024;
+
     public XmlPresentationResult Format(XmlDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
-        return new XmlPresentationResult(WriteFormatted(document), true, null);
+        return FormatTree(document, ConformanceLevel.Document);
+    }
+
+    public XmlPresentationResult FormatNode(XmlNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node switch
+        {
+            XmlDocument document => Format(document),
+            XmlElement or XmlDocumentFragment => FormatTree(node, ConformanceLevel.Fragment),
+            _ => new XmlPresentationResult(node.OuterXml, false, null)
+        };
     }
 
     public XmlPresentationResult Format(string xmlText)
@@ -26,9 +39,11 @@ public sealed class XmlPresentationService : IXmlPresentationService
 
         try
         {
-            var document = new XmlDocument();
-            document.LoadXml(xmlText);
-            return new XmlPresentationResult(WriteFormatted(document), true, null);
+            using var text = new StringReader(xmlText);
+            using var reader = XmlReader.Create(text, CreateReaderSettings(ConformanceLevel.Document, MaxInputCharacters));
+            var document = new XmlDocument { XmlResolver = null };
+            document.Load(reader);
+            return Format(document);
         }
         catch (XmlException exception)
         {
@@ -42,7 +57,15 @@ public sealed class XmlPresentationService : IXmlPresentationService
             && value.TrimStart().StartsWith('<');
     }
 
-    private static string WriteFormatted(XmlDocument document)
+    internal static XmlReaderSettings CreateReaderSettings(ConformanceLevel level, int maxCharacters) => new()
+    {
+        ConformanceLevel = level,
+        DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+        MaxCharactersInDocument = maxCharacters
+    };
+
+    private static XmlPresentationResult FormatTree(XmlNode node, ConformanceLevel level)
     {
         var settings = new XmlWriterSettings
         {
@@ -50,13 +73,17 @@ public sealed class XmlPresentationService : IXmlPresentationService
             IndentChars = "  ",
             NewLineChars = Environment.NewLine,
             NewLineHandling = NewLineHandling.Replace,
-            OmitXmlDeclaration = document.FirstChild is not XmlDeclaration
+            ConformanceLevel = level,
+            OmitXmlDeclaration = level != ConformanceLevel.Document || node.FirstChild is not XmlDeclaration
         };
 
         using var stringWriter = new StringWriter();
         using var xmlWriter = XmlWriter.Create(stringWriter, settings);
-        document.Save(xmlWriter);
+        if (node is XmlDocument document) document.Save(xmlWriter);
+        else node.WriteTo(xmlWriter);
         xmlWriter.Flush();
-        return stringWriter.ToString();
+        var text = stringWriter.ToString();
+        var (elements, limited) = XmlOutlineIndexer.Read(text, level);
+        return new XmlPresentationResult(text, true, null) { Elements = elements, IsOutlineLimited = limited };
     }
 }

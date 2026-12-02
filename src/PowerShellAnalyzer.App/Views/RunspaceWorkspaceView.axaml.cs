@@ -92,23 +92,6 @@ public partial class RunspaceWorkspaceView : UserControl
         DataContextChanged += OnDataContextChanged;
     }
 
-    private void ConfigureXmlViewer()
-    {
-        XmlEditor.IsReadOnly = true;
-        XmlEditor.ShowLineNumbers = true;
-        XmlEditor.SyntaxHighlighting = XmlSyntaxHighlighting.GetDefinition();
-        XmlEditor.Options.HighlightCurrentLine = true;
-    }
-
-    private void SyncXmlSurface()
-    {
-        var text = _trackedRunspace?.XmlText ?? string.Empty;
-        if (!string.Equals(XmlEditor.Text, text, StringComparison.Ordinal))
-        {
-            XmlEditor.Text = text;
-        }
-    }
-
     private void SyncHtmlSurface()
     {
         if (_trackedRunspace is not { } runspace || TopLevel.GetTopLevel(HtmlPaneHost) is not { } topLevel)
@@ -234,6 +217,9 @@ public partial class RunspaceWorkspaceView : UserControl
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
+            _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Xml)
+            XmlOutlineButton.Flyout?.Hide();
+        if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
             _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Console)
             CloseConsoleFind(restoreFocus: false);
         if (e.PropertyName == nameof(RunspaceTabViewModel.HelpContent)) ResetHelpArticleScroll();
@@ -327,7 +313,7 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (e.PropertyName == nameof(RunspaceTabViewModel.XmlText))
+        if (e.PropertyName == nameof(RunspaceTabViewModel.XmlPreview))
         {
             SyncXmlSurface();
             return;

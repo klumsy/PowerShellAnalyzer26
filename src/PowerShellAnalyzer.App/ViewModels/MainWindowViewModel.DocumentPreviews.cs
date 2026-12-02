@@ -1,4 +1,5 @@
 using System.Net;
+using System.Management.Automation;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Xml;
@@ -19,9 +20,10 @@ public sealed partial class MainWindowViewModel
         object? xml = null;
         foreach (var output in outputs)
         {
-            if (output.Value is XmlDocument xmlDocument)
+            if ((output.Value is PSObject wrapper ? wrapper.BaseObject : output.Value) is XmlNode node &&
+                node.GetType().Assembly == typeof(XmlNode).Assembly)
             {
-                xml = xmlDocument;
+                xml = node;
                 continue;
             }
 
@@ -52,7 +54,7 @@ public sealed partial class MainWindowViewModel
                 error => PublishHtmlPreviewError(runspace, error));
         if (xml is not null)
             QueuePreview(runspace, state.Xml, deliveryId, xml,
-                source => source is XmlDocument document ? _xmlPresentationService.Format(document) : _xmlPresentationService.Format((string)source),
+                source => source is XmlNode node ? _xmlPresentationService.FormatNode(node) : _xmlPresentationService.Format((string)source),
                 result => ApplyXmlPreview(runspace, result), error => runspace.XmlStatusText = $"XML preview unavailable: {error.Message}");
     }
 
@@ -129,9 +131,13 @@ public sealed partial class MainWindowViewModel
 
     private static void ApplyXmlPreview(RunspaceTabViewModel runspace, XmlPresentationResult result)
     {
-        runspace.XmlText = result.Text;
-        runspace.XmlStatusText = result.IsWellFormed ? "Formatted XML view." : string.IsNullOrWhiteSpace(result.ErrorMessage)
+        runspace.XmlPreview = result;
+        runspace.XmlStatusText = result.IsWellFormed ? XmlCaption(result) : string.IsNullOrWhiteSpace(result.ErrorMessage)
             ? "Raw XML-like text view." : $"XML parse fallback: {result.ErrorMessage}";
+
+        static string XmlCaption(XmlPresentationResult result) => result.Elements.Count > 0
+            ? $"XML  /  {result.Elements.Count:N0}{(result.IsOutlineLimited ? "+" : "")} elements indexed"
+            : result.IsOutlineLimited ? "Formatted XML  /  Outline unavailable" : "Formatted XML view.";
     }
 
     private void RetireDocumentPreviews(RunspaceTabViewModel runspace)

@@ -666,11 +666,56 @@
           <Border Background="{DynamicResource ThemeControlLowBrush}"
                   CornerRadius="6"
                   Padding="6">
-            <Grid RowDefinitions="Auto,*" RowSpacing="6">
-              <TextBlock Text="{Binding SelectedRunspace.XmlStatusText}"
-                         FontSize="10.5"
-                         Opacity="0.78"
-                         TextWrapping="Wrap"/>
+            <Grid RowDefinitions="Auto,*" RowSpacing="4">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <TextBlock Text="{Binding SelectedRunspace.XmlStatusText}" FontSize="10.5"
+                           VerticalAlignment="Center" Opacity="0.8" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding SelectedRunspace.XmlStatusText}"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
+                  <Button x:Name="XmlOutlineButton" Content="Elements" Classes="workbench toolbar" IsEnabled="False"
+                          AutomationProperties.Name="Find XML element" ToolTip.Tip="Find an element by name, path or ID">
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight" Opened="OnXmlOutlineOpened" Closed="OnXmlOutlineClosed">
+                        <Grid x:Name="XmlOutlinePane" Width="338" Height="300" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
+                          <TextBlock Text="XML elements" FontSize="13" FontWeight="SemiBold"/>
+                          <TextBox x:Name="XmlOutlineQuery" Grid.Row="1" Classes="workbench-input" MaxLength="256"
+                                   PlaceholderText="Find name, path, or ID" AutomationProperties.Name="Filter XML elements"/>
+                          <ListBox x:Name="XmlOutlineList" Grid.Row="2" Background="#101721"
+                                   AutomationProperties.Name="Indexed XML elements" DoubleTapped="OnXmlOutlineDoubleTapped"
+                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                              <DataTemplate x:DataType="models:XmlElementSpan">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding Path}">
+                                  <StackPanel Spacing="1">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Path}" FontSize="10" Opacity="0.7" TextTrimming="LeadingCharacterEllipsis"/>
+                                  </StackPanel>
+                                  <StackPanel Grid.Column="1" Spacing="1" MaxWidth="100">
+                                    <TextBlock Text="{Binding Line, StringFormat='L{0}'}" HorizontalAlignment="Right" FontSize="11"/>
+                                    <TextBlock Text="{Binding Key}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis"/>
+                                  </StackPanel>
+                                </Grid>
+                              </DataTemplate>
+                            </ListBox.ItemTemplate>
+                          </ListBox>
+                          <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock x:Name="XmlOutlineStatus" FontSize="11" Opacity="0.8" VerticalAlignment="Center"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                            <Button x:Name="XmlGo" Grid.Column="1" Classes="workbench toolbar" Content="Go to Element"
+                                    Click="OnXmlGoClick"/>
+                          </Grid>
+                        </Grid>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                  <Button x:Name="XmlCollapseAll" Classes="workbench icon" Width="24" Height="24" Padding="0" Content="-"
+                          IsEnabled="False" Click="OnXmlCollapseAllClick" AutomationProperties.Name="Collapse XML elements"
+                          ToolTip.Tip="Collapse all XML elements"/>
+                  <Button x:Name="XmlExpandAll" Classes="workbench icon" Width="24" Height="24" Padding="0" Content="+"
+                          IsEnabled="False" Click="OnXmlExpandAllClick" AutomationProperties.Name="Expand XML elements"
+                          ToolTip.Tip="Expand all XML elements"/>
+                </StackPanel>
+              </Grid>
               <edit:TextEditor x:Name="XmlEditor"
                                Grid.Row="1"
                                IsReadOnly="True"
