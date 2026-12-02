@@ -9,6 +9,13 @@ public interface IWorkspaceFileService
     Task<IDisposable?> WatchDirectoryEntriesAsync(string workspaceRoot, string directoryPath, Action changed,
         CancellationToken cancellationToken = default) => Task.FromResult<IDisposable?>(null);
 
+    // A null path requests a rescan after the native watcher loses events.
+    Task<IDisposable?> WatchOpenDocumentDirectoryAsync(string directoryPath, Action<string?> changed,
+        CancellationToken cancellationToken = default) => Task.FromResult<IDisposable?>(null);
+
+    Task<OpenDocumentDiskState> ReadOpenDocumentDiskStateAsync(string filePath, string committedText,
+        CancellationToken cancellationToken = default) => Task.FromResult(OpenDocumentDiskState.Unchecked);
+
     Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default);
 
     // Return null rather than a partial file if the decoded text exceeds the limit.

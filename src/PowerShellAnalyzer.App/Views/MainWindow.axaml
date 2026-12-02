@@ -125,6 +125,7 @@
                 <MenuItem Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
                 <MenuItem x:Name="CompareWithDiskMenuItem" Header="Compare with Disk..." Click="OnCompareWithDiskClick"
                           IsEnabled="{Binding SelectedDocument.SourcePath, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
+                <MenuItem x:Name="ExternalFileChangesMenuItem" Header="External File Changes..." Click="OnExternalFileChangesClick"/>
                 <MenuItem x:Name="MergeDiskChangesMenuItem" Header="Merge Disk Changes..." Click="OnMergeDiskChangesClick"
                           IsEnabled="{Binding SelectedDocument.SourcePath, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
                 <MenuItem x:Name="RevertFileMenuItem" Header="Revert File" Command="{Binding RevertSelectedDocumentCommand}"/>

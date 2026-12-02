@@ -218,6 +218,7 @@ public sealed partial class MainWindowViewModel
             ReopenClosedEditorCommand.NotifyCanExecuteChanged();
             ToggleBreakpointCommand.NotifyCanExecuteChanged();
             ResumeExplorerWatchAfterDocumentOperation();
+            ScheduleOpenDiskChecks();
         }
     }
 

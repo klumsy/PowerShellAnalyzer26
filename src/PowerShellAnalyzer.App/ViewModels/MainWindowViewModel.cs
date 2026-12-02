@@ -120,6 +120,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         NavigateSourceBackCommand = new RelayCommand(() => NavigateSourceHistory(forward: false), () => _canNavigateSourceBack);
         NavigateSourceForwardCommand = new RelayCommand(() => NavigateSourceHistory(forward: true), () => _canNavigateSourceForward);
         Documents.CollectionChanged += OnSourceNavigationDocumentsChanged;
+        Documents.CollectionChanged += OnOpenDiskDocumentsChanged;
         CloseSelectedDocumentCommand = new AsyncRelayCommand(() => CloseDocumentAsync(SelectedDocument), CanCloseSelectedDocument);
         ReopenClosedEditorCommand = new AsyncRelayCommand(ReopenClosedEditorAsync, CanReopenClosedEditor);
         CloseDocumentCommand = new AsyncRelayCommand<DocumentTabViewModel?>(CloseDocumentAsync);
@@ -407,6 +408,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 UpdateCommandStates();
                 QueueExplorerFollow();
+                QueueOpenDiskWatcherSync();
             }
         }
     }
@@ -586,6 +588,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             RefreshFileExplorerCommand.Cancel();
             ExportChartImageCommand.Cancel();
             StopExplorerWatches();
+            StopOpenDiskWatchers();
             _folderSearchRoot?.Dispose();
             _folderSearchRoot = null;
             foreach (var runspace in Runspaces)

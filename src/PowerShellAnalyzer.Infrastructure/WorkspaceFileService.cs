@@ -11,6 +11,14 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         CancellationToken cancellationToken = default) =>
         Task.Run(() => WorkspaceDirectoryWatcher.Open(workspaceRoot, directoryPath, changed, cancellationToken), cancellationToken);
 
+    public Task<IDisposable?> WatchOpenDocumentDirectoryAsync(string directoryPath, Action<string?> changed,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => OpenDocumentDiskMonitor.Watch(directoryPath, changed, cancellationToken), cancellationToken);
+
+    public Task<OpenDocumentDiskState> ReadOpenDocumentDiskStateAsync(string filePath, string committedText,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => OpenDocumentDiskMonitor.ReadAsync(filePath, committedText, cancellationToken), cancellationToken);
+
     public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

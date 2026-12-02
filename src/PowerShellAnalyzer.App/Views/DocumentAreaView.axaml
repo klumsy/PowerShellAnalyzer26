@@ -73,6 +73,9 @@
                   ToolTip.Tip="{Binding StateSummary}">
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                  <PathIcon Name="DocumentDiskChangeMark" Width="9" Height="9" Foreground="#F2BC73"
+                            Data="F1 M1,1 H8 V8 H1 Z M2.4,2.4 V6.6 H6.6 V2.4 Z"
+                            IsVisible="{Binding HasExternalDiskState}" AutomationProperties.Name="{Binding DiskStateMessage}"/>
                   <TextBlock Text="!" Foreground="#F59E0B" FontWeight="Bold" IsVisible="{Binding HasParseIssues}"/>
                   <TextBlock Text="●" Foreground="#EF4444" FontWeight="Bold" IsVisible="{Binding HasStoppingBreakpoints}"/>
                   <TextBlock Text="◆" Foreground="#65C9C5" FontWeight="Bold" IsVisible="{Binding HasTracepoints}"/>
@@ -98,7 +101,26 @@
         </TabControl.ItemTemplate>
         <TabControl.ContentTemplate>
           <DataTemplate x:DataType="vm:DocumentTabViewModel">
-            <views:DocumentEditorSplitView/>
+            <Grid RowDefinitions="Auto,*">
+              <Border Name="DocumentDiskChangeBanner" IsVisible="{Binding HasExternalDiskState}" Padding="5,2"
+                      Background="#30241A" BorderBrush="#785538" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
+                  <TextBlock Text="{Binding DiskStateMessage}" Foreground="#F6D4A4" FontSize="11"
+                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                             AutomationProperties.LiveSetting="Polite" ToolTip.Tip="{Binding DiskStateMessage}"/>
+                  <Button Name="ReviewDocumentDiskChange" Grid.Column="1" Classes="workbench toolbar"
+                          Content="Review..." Click="OnDocumentDiskActionClick" IsVisible="{Binding CanReviewDiskChange}"
+                          AutomationProperties.Name="Review external disk changes" ToolTip.Tip="Compare this draft with the file on disk"/>
+                  <Button Name="SaveMissingDocumentCopy" Grid.Column="1" Classes="workbench toolbar"
+                          Content="Save As..." Click="OnDocumentDiskActionClick" IsVisible="{Binding CanSaveMissingDocument}"
+                          AutomationProperties.Name="Save the missing file's editor text as a new file"/>
+                  <Button Name="RecheckDocumentDiskChange" Grid.Column="2" Classes="workbench toolbar"
+                          Content="Check" Click="OnDocumentDiskRecheckClick" ToolTip.Tip="Check open files against their saved versions"
+                          AutomationProperties.Name="Check open files again"/>
+                </Grid>
+              </Border>
+              <views:DocumentEditorSplitView Grid.Row="1"/>
+            </Grid>
           </DataTemplate>
         </TabControl.ContentTemplate>
       </TabControl>

@@ -58,6 +58,7 @@ public partial class MainWindow
 
     private void CloseDiskComparison()
     {
+        CloseExternalFileChanges();
         CloseDiskMerge();
         var window = _documentDiskComparisonWindow;
         _documentDiskComparisonWindow = null;

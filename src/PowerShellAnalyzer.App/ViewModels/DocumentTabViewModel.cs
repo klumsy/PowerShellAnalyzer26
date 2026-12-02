@@ -64,6 +64,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             }
             KeepOpen();
             SourcePathRevision++;
+            DiskState = OpenDocumentDiskState.Unchecked;
             SetProperty(ref _sourcePath, value);
         }
     }
@@ -438,6 +439,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
                 states.Add($"Stopped on line {CurrentExecutionLine}");
             }
 
+            if (HasExternalDiskState) states.Add(DiskStateMessage);
             return states.Count == 0 ? "No diagnostics or markers." : string.Join(" • ", states);
         }
     }
@@ -454,6 +456,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         _sourcePath = sourcePath ?? _sourcePath;
         _workingCopyPath = null;
         _isDirty = false;
+        DiskState = OpenDocumentDiskState.Unchecked;
         if (!string.Equals(previous, text, StringComparison.Ordinal))
         {
             TextRevision++;
@@ -465,6 +468,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(DisplayTitle));
         OnPropertyChanged(nameof(StateSummary));
+        OnPropertyChanged(nameof(DiskBaseline));
     }
 
     internal void MarkSaved(string text, string path)
@@ -474,6 +478,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         SourcePath = path;
         Title = Path.GetFileName(path);
         IsDirty = !string.Equals(Text, text, StringComparison.Ordinal);
+        DiskState = OpenDocumentDiskState.Unchecked;
+        OnPropertyChanged(nameof(DiskBaseline));
     }
 
     internal bool TryReplaceDiskBaseline(DocumentDiskBaseline expected, DocumentDiskBaseline replacement)
@@ -481,6 +487,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         if (!ReferenceEquals(DiskBaseline, expected)) return false;
         DiskBaseline = replacement;
         IsDirty = !string.Equals(Text, replacement.Text, StringComparison.Ordinal);
+        DiskState = OpenDocumentDiskState.Unchecked;
         OnPropertyChanged(nameof(DiskBaseline));
         return true;
     }
